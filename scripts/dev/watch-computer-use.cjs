@@ -271,13 +271,35 @@ async function retire(beforePrepare){
    if(descriptor.endpoint!==legacy)throw Error('Original process has no verified native control socket; preserving it');
    endpoint=legacy;
   }else throw Error('Original process has no unique native control socket; preserving it');
+  // Dev never waits indefinitely for the running app to agree to a reload. A Dev
+  // app that keeps deferring (chats that never go idle, a pipeline controller
+  // that cannot answer) is quit after a bounded wait; interrupted chats resume
+  // when the candidate starts. An unanswering controller holds no owners to wait for.
+  let deferredSince=0,deferredReason='',deferredLoggedAt=0;
   for(;;){if(closing)throw Error('Watcher closing');const state=await nativeControl(endpoint,'update-status');
    if(state.supported!==true||state.pid!==pid||typeof state.busy!=='boolean')throw Error('Original source process changed');
    // Preparation retires idle resident providers before checking for executing work.
    await beforePrepare(pid);
    const result=await nativeControl(endpoint,'update-prepare');if(result.pid!==pid)throw Error('Source process changed');
    if(!result.quitting&&result.activation==='next-launch')throw Object.assign(Error('Native update prepared for next launch; running app preserved'),{code:'AGLIT_NATIVE_UPDATE_DEFERRED'});
-   if(!result.quitting){log('Native reload deferred: '+(typeof result.busyReason==='string'&&result.busyReason.trim()?result.busyReason:'native update preparation has not confirmed shutdown'));await wait(2000);continue;}
+   if(!result.quitting){
+    const reason=typeof result.busyReason==='string'&&result.busyReason.trim()?result.busyReason:'native update preparation has not confirmed shutdown';
+    deferredSince||=Date.now();
+    // One line per reason, then one a minute: this loop used to write a line every 2 s.
+    if(reason!==deferredReason||Date.now()-deferredLoggedAt>=60000){log('Native reload deferred: '+reason);deferredReason=reason;deferredLoggedAt=Date.now();}
+    const unanswering=/unavailable/i.test(typeof result.busyDetail==='string'?result.busyDetail:'');
+    const limit=unanswering?deferLimitUnavailableMs:deferLimitMs;
+    // 'building' keeps the project page's reader working; the message says why it waits.
+    writeStatus({state:'building',deferred_since:new Date(deferredSince).toISOString(),message:'Built; waiting for the running Dev app: '+reason+(limit>0&&!windows?' (restarts it at '+new Date(deferredSince+limit).toISOString()+')':'')});
+    if(!windows&&limit>0&&Date.now()-deferredSince>=limit){
+     log('Native reload deferred for '+Math.round((Date.now()-deferredSince)/1000)+' s ('+reason+'); quitting Dev app PID '+pid+' to start the candidate');
+     process.kill(pid,'SIGTERM');
+     const quitBy=Date.now()+60000;while(alive(pid)&&Date.now()<quitBy)await wait(250);
+     if(alive(pid)){log('Dev app PID '+pid+' ignored SIGTERM for 60 s; stopping it');process.kill(pid,'SIGKILL');const killBy=Date.now()+10000;while(alive(pid)&&Date.now()<killBy)await wait(250);}
+     if(alive(pid))throw Error('Dev app did not exit; preserving it');
+     break;
+    }
+    await wait(2000);continue;}
    const deadline=Date.now()+60000;for(;;){if(closing)throw Error('Watcher closing');try{process.kill(pid,0);}catch(e){if(e.code==='ESRCH')break;throw e;}if(Date.now()>deadline)throw Error('Normal shutdown pending; preserving original process');await wait(250);}break;
   }
  }
@@ -285,6 +307,9 @@ async function retire(beforePrepare){
  log('Replacement launch decision: live originals='+survivingOriginals.length+'; '+(survivingOriginals.length?'awaiting verified source readiness':'starting owned candidate'));
  return survivingOriginals.length > 0;
 }
+// Bounded wait before a deferring Dev app is quit for its replacement (0 disables).
+const deferLimit=(name,fallback)=>{const value=Number(process.env[name]);return Number.isFinite(value)&&value>=0?value:fallback;};
+const deferLimitMs=deferLimit('AGLIT_DEV_RELOAD_DEFER_LIMIT_MS',90000),deferLimitUnavailableMs=deferLimit('AGLIT_DEV_RELOAD_DEFER_UNAVAILABLE_LIMIT_MS',15000);
 let retryDelay=1000,failedCommittedSource=null;
 const candidateReadinessMs=90000;
 const launchEnvFor=directory=>({...env,AGLIT_DEV_RUNTIME_ROOT_BASE:path.join(directory,'runtime-emulation'),VITE_DEV_SERVER_URL:process.env.VITE_DEV_SERVER_URL||'http://127.0.0.1:58884/remote-access/',VITE_DESKTOP_APP_PORT:process.env.VITE_DESKTOP_APP_PORT||'58884',AGLIT_DEV_CAPTURE_STARTUP:'1'});
