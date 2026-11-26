@@ -2351,7 +2351,7 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
  .aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-surface'] {
    border-radius: inherit;
    overflow: hidden;
-   background: var(--aglit-surface) !important;
+  background-color: var(--aglit-surface) !important;
  }
 
 .aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-surface'],

@@ -2262,7 +2262,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           ) : null}
           <div
             data-testid="webrtc-live-stream-surface"
-            className={`relative z-10 flex items-center justify-center overflow-hidden bg-black ${streamSurfaceRadiusClass}`}
+            className={`relative z-10 flex items-center justify-center overflow-hidden bg-[var(--aglit-surface)] ${streamSurfaceRadiusClass}`}
             style={{
               ...(isInteractive ? { touchAction: 'none' as const } : null),
               cursor: localCursorCss,
