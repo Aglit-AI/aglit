@@ -31,3 +31,24 @@ an unknown owner must remain explicit. Do not infer full runtime adoption from
 Git state. A whole-tree merge conflict still requires explicit reconciliation;
 partial mode initially handles fast-forward publication targets.
 Freeze is for release cuts, never ordinary Dev propagation.
+
+## Publish safety after review
+
+Publication requires `--base <full-commit-SHA>` captured when reading the files.
+There is deliberately no current-HEAD default: a whole-file write from an old
+read must be merged against its actual base, not a newer checkout-wide
+publication record. The helper merges each selected path against the latest
+remote tip and refuses conflicts before pushing. Callers that omit the read-time
+SHA fail closed; fetching a new SHA at publish time is not a substitute for
+re-reading the file. This is a publication safety check, not a pause/rebase step.
+
+For an isolated hunk in a file with unrelated local work, prepare the complete
+intended published file against the read-time base outside the checkout, then
+pass `--content path/to/file=/absolute/prepared-file` together with `--base`.
+The working file and shared index are never swapped to publish selected content.
+The normal post-publish advance merges the incoming change with local edits.
+Selected sources are not recorded as if the working file grew from them.
+
+The publish queue lock is released immediately after a successful push and its
+publication record, before any checkout advance begins. An expensive advance
+cannot hold other chats in the 180-second publish queue.
