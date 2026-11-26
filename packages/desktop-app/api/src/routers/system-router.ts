@@ -1841,7 +1841,8 @@ export function createSystemRouter(
         try {
           const result = await changeAnywhereAccessSetting(req.body, {
             account: resolveAnywhereAccessSession,
-            computerUse: process.argv.includes('--computer-use'),
+            // A VM computer binds its registration owner exactly like this machine.
+            computerUse: process.argv.includes('--computer-use') || process.argv.includes('--aglit-mini-computer-cli'),
             deviceId: () => container.resolve<RemoteAccessService>('RemoteAccessService').getRegisteredDeviceId(),
             owner: () => storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner'),
             rememberOwner: owner => storage.put('computer-use', 'registration-owner', owner),

@@ -11,6 +11,9 @@ async function signOut(control) {
   return state;
 }
 
+// Aglit's own sign-in providers, completed by this computer's runtime.
+const AGLIT_PROVIDERS = ['google', 'apple', 'microsoft', 'email'];
+
 async function selectSetupAccountServer(control, ui, state, { interactive, origin, providerId }) {
   if (!interactive && origin === undefined && providerId === undefined)
     return { state };
@@ -31,7 +34,8 @@ async function selectSetupAccountServer(control, ui, state, { interactive, origi
     const serverUrl = useDefault ? '' : next.trim();
     const sameSelection = useDefault ? !current.custom : [current.origin, current.origin + '/'].includes(serverUrl);
     if (!sameSelection) {
-      if (useDefault && providerId !== undefined) throw Error('--auth-provider requires a company account server.');
+      if (useDefault && providerId !== undefined && !AGLIT_PROVIDERS.includes(providerId))
+        throw Error('--auth-provider names a company provider; use google, apple, microsoft or email with the Aglit server.');
       if (state.email || current.user?.email) {
         if (!interactive) throw Error('Run aglit init interactively to change the server while signed in.');
         // Verify the endpoint before changing the current account or registration.
@@ -45,8 +49,8 @@ async function selectSetupAccountServer(control, ui, state, { interactive, origi
       ui.selection('Account server', accountServer.origin);
     }
   }
-  if (providerId !== undefined && !accountServer.custom)
-    throw Error('--auth-provider requires a company account server.');
+  if (providerId !== undefined && !accountServer.custom && !AGLIT_PROVIDERS.includes(providerId))
+    throw Error('--auth-provider names a company provider; use google, apple, microsoft or email with the Aglit server.');
   return { state, accountServer };
 }
 
@@ -69,6 +73,18 @@ async function setupAccount(control, ui, state, {
         control('account-server', { operation: 'inspect', server_url: accountServer.origin }));
       if (providers.length > 1) providerId = await ui.accountProvider(providers);
     }
+    if (!providerId && interactive && !accountServer?.custom) providerId = await ui.aglitProvider();
+    if (providerId === 'email') {
+      // The code goes from the person to this computer's runtime; it is never stored.
+      const email = expectedEmail ?? await ui.signInEmail();
+      await ui.step('Send a sign-in code', () => control('login', { provider_id: 'email', email }));
+      const code = await ui.signInCode(email);
+      state = await ui.step('Sign in to Aglit', () => control('login', { provider_id: 'email', email, code }));
+      if (!state.email) throw Error('Email sign-in did not complete. Run aglit init to retry.');
+      ui.selection('Aglit account', state.email);
+    }
+  }
+  if (!state.email) {
     state = await ui.step('Sign in to Aglit in your browser', async () => {
       await control('login', providerId ? { provider_id: providerId } : {});
       const deadline = Date.now() + 5 * 60000;

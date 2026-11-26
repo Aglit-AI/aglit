@@ -1,0 +1,304 @@
+import { createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
+import { shell } from 'electron';
+import { container } from 'tsyringe';
+import { openRemoteBootstrapEnvelope } from '@aglit-ai/crypto/remote-bootstrap-envelope';
+import { decryptRemoteSessionPayload } from '@aglit-ai/crypto/remote-session-crypto';
+import { createTeamAccessClient, createTeamEnrollmentClient, isPersonalTeam, noApprovalDevicesMessage } from '@aglit-ai/runtime-api/provider/teams';
+import { nodeTeamEnrollmentAdapter } from '../../runtime-api/src/node/teams-enrollment-client';
+import { selectedAccountServerOrigin } from '../api/src/services/user/account-server-state';
+import { requireApplicationAuthorization } from '../api/src/services/user/account-server-service';
+import { getAppBaseUrl, getPublicApiBaseUrl } from '../api/src/config/remote-config';
+import { sshTunnels } from '../api/src/services/remote/ssh-tunnel-service';
+import { readRemoteDeviceIdentity } from '../api/src/services/remote/remote-device-identity';
+import { BaseRouter } from '../api/src/utils/base-router';
+import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
+import type { SystemSettingsService } from '../api/src/services/system-settings-service';
+import type { RemoteAccessService } from '../api/src/services/remote/remote-access-service';
+import { RemoteSessionService } from '../api/src/services/remote/remote-session-service';
+import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../api/src/utils/public-api-client';
+
+/** Account, registration, Anywhere Access and team actions a computer performs
+ * from its own runtime. "This machine" (computer-use.ts) and a VM computer
+ * (mini-computer-cli.ts) share them; keys and account tokens stay in this
+ * runtime, and no outer app supplies or receives them. */
+export { COMPUTER_ACCOUNT_ACTIONS } from '../api/src/services/sdk/computer-use-control';
+// Providers whose sign-in completes in this computer's own browser.
+const BROWSER_PROVIDERS = ['google', 'apple', 'microsoft'];
+
+export function createComputerAccountControl(deps: {
+  storage: FileStorageManager;
+  settings: SystemSettingsService;
+  remote: RemoteAccessService;
+  status: () => Promise<unknown>;
+  /** "This machine" requires its control permissions before Anywhere Access; a VM's are granted by its setup. */
+  permissions?: () => Promise<unknown>;
+}) {
+  const { storage, settings, remote, status } = deps;
+  const local = (method: string, route: string) => BaseRouter.handleApiRequest({ method, path: route }, { isIpc: true });
+
+  // Aglit account operations use the original, origin-bound application session.
+  async function account() {
+    const { session: current, credentials, token, origin } = await requireApplicationAuthorization(storage);
+    const headers: Record<string, string> = current.user.provider === 'oidc'
+      ? createBearerAuthHeaders(token) as Record<string, string>
+      : { Cookie: `aglit_session_id=${encodeURIComponent(credentials.sessionId)}`, 'X-AGLIT-CSRF': credentials.csrfToken };
+    return { userId: current.user.id, email: current.user.email, headers, origin };
+  }
+
+  async function publicRequest(route: string, input: Record<string, unknown>, method: 'GET' | 'POST' | 'DELETE' = 'GET', expectedUserId?: string) {
+    const { headers, userId } = await account();
+    if (expectedUserId && userId !== expectedUserId) throw Error('The setup account changed during team registration.');
+    if (method === 'DELETE' && route === '/users/me/devices/:deviceId') {
+      const owner = await storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
+      if (!owner || owner.userId !== userId || owner.deviceId !== input.deviceId)
+        throw new Error('Sign in as this Computer Use installation owner to revoke its registration');
+    }
+    const client = createDesktopPublicApiClient();
+    const url = client.resolveUrl(route as never, input as never);
+    const body = Object.fromEntries(Object.entries(input).filter(([key]) => !route.includes(':' + key)));
+    const response = await fetch(url, {
+      method, headers: { ...headers, Origin: new URL(url).origin, ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}) },
+      ...(method === 'POST' ? { body: JSON.stringify(body) } : {}),
+      redirect: 'error', signal: AbortSignal.timeout(15000),
+    });
+    if (response.status === 404 && method === 'DELETE' && route === '/users/me/devices/:deviceId') return { deleted: true, alreadyAbsent: true };
+    if (route === '/team/enrollment' && response.status === 503) {
+      const failure = await response.json().catch(() => null) as {error?: unknown} | null;
+      if (failure?.error === noApprovalDevicesMessage) throw Error(noApprovalDevicesMessage);
+    }
+    if (!response.ok) throw new Error(`Account/team request denied (${response.status})`);
+    return response.json();
+  }
+
+  async function disable() {
+    await sshTunnels(storage).stop();
+    await settings.updateSettings({ enableAnywhereAccess: false });
+    await container.resolve(RemoteSessionService).revokeAllSessions('anywhere_access_disabled');
+    await remote.stopComputerUseRemoteAccess();
+    const config = await settings.getSettings();
+    let cloudRevocation = 'not-registered';
+    if (config.remoteAccessDeviceId && await storage.get('computer-use', 'registration-owner')) {
+      try {
+        await publicRequest('/users/me/devices/:deviceId', { deviceId: config.remoteAccessDeviceId }, 'DELETE');
+        cloudRevocation = 'confirmed';
+      } catch { cloudRevocation = 'pending'; }
+    }
+    return { enabled: false, cloudRevocation };
+  }
+
+  const teams = (expectedUserId?: string) => createTeamAccessClient(body => publicRequest('/team/access', body ?? {}, body ? 'POST' : 'GET', expectedUserId));
+
+  async function run(input: Record<string, string>): Promise<unknown> {
+    switch (input.action) {
+      case 'account-sign-out': {
+        await account();
+        await require('./computer-use-sign-out.cjs').signOutComputerUse({
+          registeredDevice: async () => {
+            const config = await settings.getSettings();
+            return config.remoteAccessDeviceId && await storage.get('computer-use','registration-owner') ? config.remoteAccessDeviceId : null;
+          }, disable,
+          isDisabled: async () => !(await settings.getSettings()).enableAnywhereAccess,
+          revoke: async (deviceId: string) => publicRequest('/users/me/devices/:deviceId', {deviceId}, 'DELETE'),
+          logout: () => local('POST','/oauth/logout'),
+          forgetRegistration: async () => {
+            await storage.delete('computer-use', 'team');
+            await storage.delete('computer-use', 'pending-team-setup');
+            await storage.delete('computer-use', 'registration-owner');
+          },
+        });
+        return status();
+      }
+      case 'account-server': {
+        const {accountServerController}=await import('../api/src/services/user/account-server-service');
+        const operations:Record<string,'get_account_server'|'inspect_account_server'|'set_account_server'|'sign_in_account_server'>={get:'get_account_server',inspect:'inspect_account_server',set:'set_account_server','sign-in':'sign_in_account_server'};
+        const action=operations[input.operation||'get'];
+        if(!Object.hasOwn(operations,input.operation||'get'))throw new Error('Unknown account server operation');
+        return accountServerController(storage).run({action,...(input.server_url!==undefined?{server_url:input.server_url}:{}),...(input.provider_id!==undefined?{provider_id:input.provider_id}:{})});
+      }
+      case 'login': {
+        if (selectedAccountServerOrigin()) {
+          const { accountServerController } = await import('../api/src/services/user/account-server-service');
+          const controller = accountServerController(storage);
+          const discovery = await controller.run({action:'inspect_account_server',server_url:selectedAccountServerOrigin()!});
+          const providers = (discovery as {providers?: Array<{id:string}>}).providers;
+          const provider=providers?.find(p=>p.id===input.provider_id)??(!input.provider_id&&providers?.length===1?providers[0]:null);
+          if (!provider) throw new Error('Choose a company sign-in provider in Account Management or run aglit init --auth-provider ID');
+          return controller.run({action:'sign_in_account_server',provider_id:provider.id});
+        }
+        if (input.provider_id === 'email') {
+          // One-time code sent to the address; the code is typed by the person, never stored here.
+          const { localEmailSignIn } = await import('../api/src/services/user/account-server-service');
+          const result = await localEmailSignIn(storage, { email: input.email, ...(input.code ? { code: input.code } : {}) });
+          if (!result.available) throw Error('Email sign-in is unavailable for this account server');
+          if (!result.ok) throw Error(result.message || 'Email sign-in failed');
+          return input.code ? status() : { codeSent: true };
+        }
+        const provider = input.provider_id || 'google';
+        if (!BROWSER_PROVIDERS.includes(provider)) throw Error('Choose Google, Apple, Microsoft or email sign-in');
+        // The provider page opens in this computer's own browser, so its callback
+        // returns to this runtime; for a VM that is the VM's desktop, shown in its viewer.
+        const result = await local('GET', `/oauth/${provider}/auth-url`) as { authUrl?: string };
+        const url = new URL(result.authUrl || '');
+        const hosts: Record<string, string> = { google: 'accounts.google.com', apple: 'appleid.apple.com', microsoft: 'login.microsoftonline.com' };
+        if (url.protocol !== 'https:' || url.hostname !== hosts[provider]) throw new Error('Unexpected sign-in URL');
+        await shell.openExternal(url.href);
+        return { opened: true, provider };
+      }
+      case 'register-local-device':
+        return require('./computer-use-local-device-registration.cjs').registerLocalDevice({ account, settings, storage, status });
+      case 'enable': {
+        await account();
+        const permissions = await deps.permissions?.() as { supported?: boolean; screenRecording?: string; accessibility?: string } | undefined;
+        if (permissions?.supported && (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted'))
+          throw new Error('Screen Recording and Accessibility permissions are required');
+        const result = await BaseRouter.handleApiRequest({ method: 'PUT', path: '/system/settings/anywhere-access',
+          body: { enableAnywhereAccess: true, ...(input.requireTwoFactor === 'true' ? { requireTwoFactor: true } : {}) } }, { isIpc: true }) as { success?: boolean; error?: string };
+        if (result?.success !== true) throw Error(result?.error || 'Anywhere Access change failed');
+        return status();
+      }
+      case 'disable': {
+        const result = await BaseRouter.handleApiRequest({ method: 'PUT', path: '/system/settings/anywhere-access',
+          body: { enableAnywhereAccess: false } }, { isIpc: true }) as { success?: boolean; error?: string };
+        if (result?.success !== true) throw Error(result?.error || 'Anywhere Access change failed');
+        return status();
+      }
+      case 'open-teams': {
+        await account();
+        await shell.openExternal(`${getAppBaseUrl()}/?settings=teams`);
+        return { opened: true, url: `${getAppBaseUrl()}/?settings=teams` };
+      }
+      case 'teams': return teams().list();
+      case 'register-team': {
+        const actor = await account();
+        const config = await settings.getSettings();
+        if (actor.email !== input.accountEmail || config.remoteAccessDeviceId !== input.deviceId || !config.enableAnywhereAccess)
+          throw Error('The setup account or computer changed. Rerun aglit init to choose its team.');
+        const client = teams(actor.userId);
+        const { teams: list, partial } = await client.list();
+        const assigned = list.filter(team => team.agents.some(agent => agent.deviceId === input.deviceId));
+        const [source] = assigned;
+        const target = list.find(team => input.teamId === 'personal'
+          ? team.canManageDevices && isPersonalTeam(team)
+          : team.teamId === input.teamId);
+        if (partial || assigned.length !== 1 || !source?.canManageDevices || !target?.canManageDevices)
+          throw Error('Could not verify team registration and current device administration. Rerun aglit init to retry.');
+        if (source.teamId !== target.teamId) {
+          if (input.sourceTeamId ? source.teamId !== input.sourceTeamId : !isPersonalTeam(source))
+            throw Error('The computer changed teams during setup. Rerun aglit init to review its registration.');
+          const moved = await client.update({ action: 'move_device', sourceTeamId: source.teamId, teamId: target.teamId, deviceId: input.deviceId });
+          if (moved.teamId !== target.teamId || !moved.agents.some(agent => agent.deviceId === input.deviceId))
+            throw Error('Team registration could not be confirmed. Rerun aglit init to check the assignment.');
+        }
+        if ((await account()).userId !== actor.userId) throw Error('The setup account changed during team registration.');
+        await storage.put('computer-use', 'team', { teamId: target.teamId, accountUserId: actor.userId });
+        return { teamId: target.teamId, teamName: target.teamName };
+      }
+      case 'setup-team': {
+        const actor = await account();
+        const { createAccountTeam } = await import('../api/src/services/remote/account-team-setup');
+        const signature = JSON.stringify([actor.userId, input]);
+        const pending = await storage.get<{ signature: string; requestId: string }>('computer-use', 'pending-team-setup');
+        const requestId = pending?.signature === signature ? pending.requestId : randomUUID();
+        await storage.put('computer-use', 'pending-team-setup', { signature, requestId });
+        const team = await createAccountTeam(storage, settings, { name: input.name,
+          teamId: input.teamId, requestId }, body => publicRequest('/team/setup', body, 'POST')) as { teamId: string };
+        await storage.put('computer-use', 'team', { teamId: team.teamId, accountUserId: actor.userId });
+        await storage.delete('computer-use', 'pending-team-setup');
+        return { ...team, managementUrl: `${getAppBaseUrl()}/?settings=teams` };
+      }
+      case 'enroll-team': return enrollTeam(input);
+      case 'invite': return teams().invite(input.teamId, input.email);
+      default: throw new Error('Unsupported computer account command');
+    }
+  }
+
+  async function enrollTeam(input: Record<string, string>) {
+    const actor = await account();
+    const key = JSON.stringify([actor.userId, input.teamId]);
+    let client = await storage.get<{ clientInstanceId: string; privateKey: string; encryptionPrivateKey: string; encryptionPublicKey: string }>('security/team-client-identities', actor.userId);
+    if (!client) {
+      const encryption = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+      client = { clientInstanceId: randomUUID(),
+        privateKey: generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+        encryptionPrivateKey: encryption.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+        encryptionPublicKey: encryption.publicKey.export({ type: 'spki', format: 'der' }).toString('base64') };
+      await storage.put('security/team-client-identities', actor.userId, client);
+    }
+    let workflow = await storage.get<any>('security/team-client-workflows', key);
+    if (workflow?.clientInstanceId !== client.clientInstanceId) workflow = undefined;
+    if (!workflow || Date.now() - workflow.createdAt > 5 * 60000) {
+      const candidate = await publicRequest('/team/enrollment', { teamId: input.teamId }, 'POST') as any;
+      workflow = { ...candidate, createdAt: Date.now(), clientInstanceId: client.clientInstanceId,
+        encryptionPublicKey: client.encryptionPublicKey, progress: { approvals: [], activated: [] } };
+      await storage.put('security/team-client-workflows', key, workflow);
+    }
+    const codes = JSON.parse(input.codes);
+    if (Object.keys(codes).some(id => !workflow.proposal.computers.some((peer: any) => peer.deviceId === id)))
+      throw Error('A code targets a computer outside this team');
+    const localDeviceId = (await settings.getSettings()).remoteAccessDeviceId;
+    const registered = workflow.proposal.computers.find((peer: { deviceId: string }) => peer.deviceId === localDeviceId);
+    const device = registered ? await readRemoteDeviceIdentity(storage.userDataPath) : undefined;
+    if (registered && registered.publicKey !== device?.publicKey)
+      throw Error('The registered computer identity changed during enrollment.');
+    const signingKey = device?.key ?? client.privateKey;
+    const clientSigningPublicKey = createPublicKey(signingKey)
+      .export({ type: 'spki', format: 'der' }).toString('base64');
+    const adapter = nodeTeamEnrollmentAdapter({ account: actor.email.toLowerCase(),
+      clientInstanceId: workflow.clientInstanceId, encryptionPublicKey: workflow.encryptionPublicKey,
+      privateKey: signingKey,
+      request: async (deviceId, body, resetChallenge) => {
+        const url = new URL('/remote-access/api/auth', getPublicApiBaseUrl());
+        url.searchParams.set('deviceId', deviceId);
+        if (!body) url.searchParams.set('pairDevice', '1');
+        if (resetChallenge) url.searchParams.set('resetChallenge', '1');
+        const current = await account();
+        if (current.userId !== actor.userId) throw Error('Account changed during team enrollment');
+        const bootstrapNonce = body ? randomBytes(32).toString('base64url') : null;
+        const response = await fetch(url, { method: body ? 'POST' : 'GET', redirect: 'error',
+          headers: { ...current.headers, Origin: url.origin, 'Content-Type': 'application/json',
+            'X-Aglit-Client-Instance': workflow.clientInstanceId,
+            'X-Aglit-Device-Label': 'Aglit CLI',
+            ...(bootstrapNonce ? { 'X-Aglit-Bootstrap-Version': '2', 'X-Aglit-Bootstrap-Nonce': bootstrapNonce } : {}) },
+          ...(body ? { body: JSON.stringify({ ...body, deviceId }) } : {}), signal: AbortSignal.timeout(15000) });
+        if (!response.ok) throw Error(`Computer unavailable or approval denied (${response.status})`);
+        const payload: unknown = await response.json();
+        if (!body) return payload;
+        const pairing = body.pairing;
+        if (pairing && typeof pairing === 'object' && !Array.isArray(pairing) &&
+            (pairing as { stage?: unknown }).stage === 'start') return payload;
+        return openRemoteBootstrapEnvelope(payload, {
+          requestNonce: bootstrapNonce!, httpStatus: response.status,
+          path: '/remote-access/api/auth', deviceId,
+          authenticatedEmail: actor.email.toLowerCase(),
+          clientEncryptionPublicKey: workflow.encryptionPublicKey,
+          clientSigningPublicKey,
+        }, (envelope, serverPublicKey) => {
+          const sharedSecret = diffieHellman({
+            privateKey: createPrivateKey(client!.encryptionPrivateKey),
+            publicKey: createPublicKey({ key: Buffer.from(serverPublicKey, 'base64'), type: 'spki', format: 'der' }),
+          });
+          const key = createHash('sha256').update(sharedSecret).digest();
+          try {
+            return decryptRemoteSessionPayload(key, envelope);
+          } finally {
+            key.fill(0);
+            sharedSecret.fill(0);
+          }
+        });
+      },
+    });
+    const result = await createTeamEnrollmentClient({ ...adapter, save: async progress => {
+      workflow.progress = progress; await storage.put('security/team-client-workflows', key, workflow);
+    } }).enroll(workflow.proposal, codes, workflow.progress);
+    if (result.complete) {
+      await storage.put('security/team-client-grants', key, result.approvals[0]);
+      await storage.delete('security/team-client-workflows', key);
+    }
+    return { complete: result.complete, activated: result.activated,
+      requested: (result.requested ?? []).map(deviceId => ({ deviceId, name: workflow.computerNames[deviceId] || deviceId })),
+      pending: result.pending.map(value => ({ computer: workflow.computerNames[value.deviceId] || value.deviceId, reason: value.reason })),
+      managementUrl: `${getAppBaseUrl()}/?settings=teams` };
+  }
+
+  return { account, publicRequest, disable, run };
+}

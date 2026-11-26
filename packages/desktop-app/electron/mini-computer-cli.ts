@@ -1,6 +1,7 @@
 import {app} from 'electron';
 import {miniComputerCliRuntime} from './mini-computer-environment';
-import {registerMiniComputerNativeControl} from '../api/src/services/sdk/computer-use-control';
+import {COMPUTER_ACCOUNT_ACTIONS,registerMiniComputerNativeControl} from '../api/src/services/sdk/computer-use-control';
+import {createComputerAccountControl} from './computer-account-control';
 import {getRuntimeDrainStatus} from '../api/src/services/deploy/deployment-continuity';
 import {prepareDevicePipelineNativeRetirement} from '../api/src/services/core/device-pipeline-runtime';
 import {createComputerUseUpdateControl} from './computer-use-update';
@@ -57,7 +58,11 @@ export function initializeMiniComputerCli(interruptedChats: ReturnType<typeof re
     enabled:config.enableAnywhereAccess===true,
     connected:Boolean(email&&config.enableAnywhereAccess&&access?.enabled&&access.tunnelUrl),
     provider:config.providerSettings?.chatProvider||null,mode:'headless',miniComputerOwnerSha256:runtime.ownerSha256,
+    teamId:email?(await storage.get<{teamId?:string}>('computer-use','team'))?.teamId??null:null,
   };};
+  // Same sign-in, registration and team actions as this machine. The VM's
+  // control permissions are granted by its own setup, so none are checked here.
+  const account=createComputerAccountControl({storage,settings,remote,status});
   const recovery=createComputerUseUpdateChatRecovery(storage);
   recovery.start(interruptedChats);
   app.on('before-quit', recovery.beforeQuit);
@@ -83,5 +88,6 @@ export function initializeMiniComputerCli(interruptedChats: ReturnType<typeof re
       });
     },
   });
-  registerMiniComputerNativeControl(async input=>input.action === 'status' ? status() : update(input.action));
+  registerMiniComputerNativeControl(async input=>input.action === 'status' ? status()
+    : COMPUTER_ACCOUNT_ACTIONS.includes(input.action) ? account.run(input) : update(input.action));
 }

@@ -113,6 +113,19 @@ async function createUi(interactive, prompts) {
       message: 'Change servers? This signs out and removes this computer’s current Anywhere Access registration.',
       initialValue: false,
     })),
+    aglitProvider: () => answer(p.select({
+      message: 'Sign in with',
+      options: [{value:'google',label:'Google'},{value:'apple',label:'Apple'},{value:'microsoft',label:'Microsoft'},
+        {value:'email',label:'Email',hint:'Get a one-time code'}],
+    })),
+    signInEmail: () => answer(p.text({
+      message: 'Email address',
+      validate: value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value?.trim() ?? '') ? undefined : 'Enter an email address.',
+    })).then(value => value.trim()),
+    signInCode: email => answer(p.password({
+      message: `Enter the 6-digit code sent to ${clean(email)}`,
+      validate: value => /^\d{6}$/.test(value?.trim() ?? '') ? undefined : 'Enter the 6-digit code.',
+    })).then(value => value.trim()),
     accountProvider: providers => answer(p.select({
       message: 'Company sign-in provider',
       options: providers.map(provider => ({value:provider.id, label:clean(provider.displayName)})),

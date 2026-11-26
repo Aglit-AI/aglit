@@ -157,3 +157,71 @@ Mac both saved `15276bb488391658`. Its status file also shows that id, or
 Run on Agle with a scratch profile: a fresh VM profile with the old hash saved
 got a UUID; a second run returned the same UUID; a different enrolment hash
 rotated it; a published install kept `e0677a88-…`. The identity file is 0600.
+
+## C. A computer signs in and registers from its own runtime
+
+### What changed
+
+- **One implementation for every computer.** Sign-in, registration, Anywhere
+  Access and team actions (`login`, `account-server`, `account-sign-out`,
+  `register-local-device`, `enable`, `disable`, `open-teams`, `teams`,
+  `register-team`, `setup-team`, `enroll-team`, `invite`) moved out of
+  `packages/desktop-app/electron/computer-use.ts` into
+  `packages/desktop-app/electron/computer-account-control.ts`. "This machine"
+  and a VM computer (`mini-computer-cli.ts`) both run it, so the CLI's
+  `aglit init` does the same thing on either.
+- **Restriction removed.** `computer-use-control.ts` no longer throws "Mini
+  computer enrollment and settings remain owned by the Host"; a VM computer
+  admits the same account actions (`COMPUTER_ACCOUNT_ACTIONS`). Anything else
+  is still refused there.
+- **Owner binding for a VM.** `PUT /system/settings/anywhere-access` now binds
+  the registration owner on a VM computer exactly as on this machine
+  (`system-router.ts`, `computerUse` includes `--aglit-mini-computer-cli`). So
+  sign-out revokes the VM's device registration, and a different account cannot
+  take over the VM's registration.
+- **Publishing on a Mac VM.** `remote-config.ts` turns the remote-access master
+  switch on for a CLI mini computer. As on this machine, nothing is published
+  until the signed-in owner turns Anywhere Access on. The launch flag
+  `AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED` is left as it was, because the
+  supervisor's "guest is safe" check reads it during setup and updates
+  (`native-execution-admission.ts`, `runtime-generation-supervisor.ts`).
+- **Providers.** `login` now takes `provider_id` `google`, `apple`,
+  `microsoft` or `email`; a company account server keeps its own providers.
+  - Google, Apple and Microsoft open in **the computer's own browser**: the VM's
+    browser for a VM, shown in its desktop viewer. The provider's callback comes
+    back to that runtime's loopback or URL scheme, so no outer app sees a code
+    or token. A browser on the outer Mac cannot be used: Google's hosted relay
+    returns the code to the loopback of the machine that ran the browser
+    (`user-oauth-router.ts` `DEFAULT_REDIRECT_URI`, `buildDesktopOAuthState`), so
+    an outer app would have to carry the code.
+  - Email: `localEmailSignIn` (`account-server-service.ts`, formerly
+    development-only) now also works against Aglit's hosted account servers.
+    The runtime requests the code, the person types it, and the runtime stores
+    the session. The local window's Email button uses it too.
+  - CLI: `aglit init` asks which provider to use on the Aglit server, and
+    `--auth-provider google|apple|microsoft|email` is accepted there
+    (`packages/cli/src/setup-account.cjs`, `ui.cjs`).
+
+### Zero-trust checks
+
+- Keys and the account session are created and kept in the computer's own
+  profile. The Host only relays native control calls it already carried; it
+  never receives a token, code or key.
+- Revocation and user removal paths are unchanged and now cover VM computers:
+  `disable` and `account-sign-out` delete `/users/me/devices/:deviceId` for the
+  VM's own registration, and Anywhere Access refuses a different signed-in
+  owner.
+
+### Not done in this step
+
+- **Host window UI.** When the runtime UI runs inside the Host window with the
+  `customerHost` bridge, `useAuth.ts:239-246` still sends sign-in to the
+  Console. The bridge carries only runtime API operations marked `localSdk`,
+  and the OAuth routes are not among them. Moving that button onto the
+  computer's own sign-in needs a `localSdk` runtime route. That belongs to the
+  local access layer, where the window shows the VM's own UI (plan, phase 2/3).
+  Until then a VM computer signs in through its CLI (`aglit init` inside the
+  VM) or its own window.
+- **Apple inside a VM.** Apple returns through the `aglit-ai://` URL scheme
+  (`electron/main.ts`, `oauth/apple/callback`). Whether a CLI-installed runtime
+  inside a VM owns that scheme is checked in the live run below.
