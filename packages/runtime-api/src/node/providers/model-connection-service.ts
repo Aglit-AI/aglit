@@ -312,7 +312,7 @@ export class ModelConnectionService {
     const published = this.publications(localViews.filter(connection => !connection.id.startsWith('local:team-pool:')));
     return { revision: state.revision, proxying_enabled: true, serving_enabled: published.length > 0,
       preferred_connection_id: state.preferred_connection_id, published_models: published, connections,
-      selection: selectModelConnection(connections, preferred, model) };
+      selection: selectModelConnection(connections, preferred ?? null, model) };
   }
   private publications(local: Array<Pick<LocalModelConnection, 'id' | 'models' | 'available' | 'expiresAt'>>) {
     return local.filter(value => value.available && (value.expiresAt ?? Infinity) > Date.now()).flatMap(value =>
