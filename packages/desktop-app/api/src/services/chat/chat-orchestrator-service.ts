@@ -4586,7 +4586,7 @@ async function escalateStalledTaskTodos(employeeId: string, sessionId: string, i
   console.warn(`[PendingTodoFollowUp] ${task.ticketId ?? task.id}: no progress after a reminder (${input.todos.length} open); paused for direction`);
   const { EmployeeManagementService } = await import('../agent/employee-management-service');
   await container.resolve(EmployeeManagementService)
-    .sendTaskClarificationRequiredPushNotification(employeeId, '', sessionId, input.reason);
+    .sendTaskClarificationRequiredPushNotification(employeeId, '', sessionId, input.reason, undefined, undefined, 'stalled');
 }
 
 /** The owning task's saved blocker, named in pending-todo hints. */
