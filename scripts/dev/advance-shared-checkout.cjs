@@ -164,6 +164,11 @@ function advanceSharedCheckout({ root, merge = null, target: targetRef = null, d
 
     const { plan, conflicts } = result;
     for (const entry of appliedChanges(git, gitDir, head, result.target)) {
+      if (entry.historyConflict) {
+        conflicts.push({ path: entry.path, kind: 'local', applied_commit: entry.appliedCommit,
+          reason: 'incoming history differs from the applied published version; merge integration with the base first' });
+        continue;
+      }
       if (entry.oldMode === '160000' || entry.newMode === '160000') {
         conflicts.push({ path: entry.path, reason: 'submodule change; update it by hand', kind: 'local' });
         continue;

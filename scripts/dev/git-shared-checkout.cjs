@@ -307,14 +307,16 @@ function appliedChanges(git, gitDir, head, target) {
   const entries = new Map(changedEntries(git, head, target).map(entry => [entry.path, entry]));
   for (const [file, applied] of Object.entries(readAppliedPaths(gitDir))) {
     if (git.run(['merge-base', '--is-ancestor', applied.commit, head], { allowFail: true }).status === 0) continue;
-    if (git.run(['merge-base', '--is-ancestor', applied.commit, target], { allowFail: true }).status !== 0) {
-      throw Error(`Applied base for ${file} is outside incoming history; reconcile explicitly`);
-    }
+    const outsideHistory = git.run(['merge-base', '--is-ancestor', applied.commit, target], { allowFail: true }).status !== 0;
     const line = git.text(['ls-tree', target, '--', file]);
     const fields = line ? line.split(/\s+/) : null;
     const newMode = fields?.[0] ?? '000000', newBlob = fields?.[2] ?? ZERO;
     // Include reversions to HEAD too: they are absent from HEAD..target.
     entries.set(file, { path: file, oldMode: applied.mode, oldBlob: applied.blob,
+      // A base-only target must not roll back published integration work. Equal
+      // bytes need no ancestry; differing bytes wait on this file, not the tree.
+      historyConflict: outsideHistory && (newBlob !== applied.blob || newMode !== applied.mode),
+      appliedCommit: applied.commit,
       newMode, newBlob, status: applied.blob === ZERO ? 'A' : newBlob === ZERO ? 'D' : 'M' });
   }
   return [...entries.values()];
