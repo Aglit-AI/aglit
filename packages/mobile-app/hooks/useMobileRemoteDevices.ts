@@ -221,7 +221,11 @@ export function useMobileRemoteDevices(props: any) {
     remoteSessionByDeviceRef,
     persistRemoteSessionMap,
     applyRemoteSessionForDevice,
+    onAccountSessionRejected,
   } = props;
+  // Read through a ref so a new callback identity never restarts the inventory load.
+  const onAccountSessionRejectedRef = useRef<(() => void) | undefined>(onAccountSessionRejected);
+  onAccountSessionRejectedRef.current = onAccountSessionRejected;
 
   const [remoteDevices, setRemoteDevices] = useState<RemoteDesktopDevice[]>([]);
   const [remoteDevicesLoading, setRemoteDevicesLoading] = useState(false);
@@ -379,6 +383,10 @@ export function useMobileRemoteDevices(props: any) {
         return requireFresh ? undefined : verified.devices;
       }
       verifiedInventoryRef.current = null;
+      // The account session was still refused after a token refresh. Another
+      // retry or device code cannot fix that: hand over to session recovery,
+      // which confirms the rejection and then requires a new sign-in.
+      if (authRejected && (status === 401 || status === 403)) onAccountSessionRejectedRef.current?.();
       setRemoteDevicesError('Failed to load devices');
       setRemoteDevicesLoaded(false);
       setRemoteDevicesAccountId(null);

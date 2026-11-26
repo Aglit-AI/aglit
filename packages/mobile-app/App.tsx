@@ -1295,6 +1295,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     remoteSessionByDeviceRef,
     persistRemoteSessionMap,
     applyRemoteSessionForDevice,
+    onAccountSessionRejected: recoverWebSessionSync,
   });
 
   const remoteEmployeeAccount = hasSession && !isPublicLoginRequired && remoteAuthBootstrapReady && !isRestoringSession

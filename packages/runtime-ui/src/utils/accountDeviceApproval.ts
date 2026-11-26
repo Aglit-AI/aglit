@@ -14,6 +14,8 @@ import { deriveScopedConnectionAesKey } from '../api/scoped-remote-connection-ca
 import { rememberVerifiedTeamConnection } from '../api/scoped-remote-request';
 import { verifyClientEnrollment, type RemoteClientEnrollment } from '@aglit-ai/crypto/remote-client-enrollment';
 import { authenticateRemoteSurface, checkRemoteSurfaceAuth } from './remoteSurfaceAuthApi';
+import { buildRemoteWorkspaceHomepageLoginUrl } from './remoteWorkspaceAuthRedirect';
+import { detectMobileEmbed } from './mobileEmbed';
 
 export type DeviceApprovalChallenge = { deviceId: string; challengeId: string; clientInstanceId: string; expiresAt?: number; teamLabel?: string };
 export type AccountApprovalTeam = { id: string; label: string; deviceIds: string[]; teamId?: string; verified: boolean };
@@ -58,13 +60,26 @@ async function eachBounded<T>(items: T[], run: (item: T) => Promise<void>, done:
   }));
 }
 
+/** A refused account session cannot be repaired by a device code: the account must sign in again.
+ * The mobile app owns its own sign-in screen and detects the same refusal natively. */
+async function loadApprovalInventory(force: boolean) {
+  try {
+    return await loadRemoteDeviceInventory(undefined, { force });
+  } catch (error) {
+    if ((error as { status?: unknown } | null)?.status !== 401) return null;
+    if (typeof window !== 'undefined' && !detectMobileEmbed())
+      window.location.assign(buildRemoteWorkspaceHomepageLoginUrl(window.location.href));
+    throw Error('Your session expired. Sign in again to continue.');
+  }
+}
+
 export async function requestAccountDeviceApprovals(account: string, currentDeviceId: string | null,
   current: () => boolean, reset = false, only?: readonly string[]): Promise<DeviceApprovalChallenge[]> {
   account = account.trim().toLowerCase();
   const identity = await approvalIdentity(account);
   if (!current()) return [];
   // An approval retry must see devices that have just connected.
-  const inventory = await loadRemoteDeviceInventory(undefined, { force: !only || reset }).catch(() => null);
+  const inventory = await loadApprovalInventory(!only || reset);
   if (!current()) return [];
   const devices = Array.isArray(inventory?.devices) ? inventory.devices : [];
   const candidates = devices.filter(device => device.enabled !== false && !device.localOnly &&
@@ -214,7 +229,7 @@ export async function findAcceptedDevice(account: string, challenges: DeviceAppr
 
 export async function listAccountApprovalTeams(account: string, destination: string | null, current: () => boolean,
   requireDestination = true): Promise<AccountApprovalTeam[]> {
-  const inventory = await loadRemoteDeviceInventory(undefined, { force: true }).catch(() => null);
+  const inventory = await loadApprovalInventory(true);
   if (!current()) return [];
   const teams = new Map<string, AccountApprovalTeam & { ownerEmail?: string }>();
   for (const device of inventory?.devices ?? []) {
