@@ -2,7 +2,10 @@
 # Install the two LaunchAgents that keep a second Dev computer on current commits.
 #
 #   On the follower (for example Mike), run from its source folder:
-#     bash scripts/dev/install-dev-follower.sh watcher "/Users/aglit/.aglit-ai/dev/local/Aglit Computer Use"
+#     bash scripts/dev/install-dev-follower.sh watcher "/Users/aglit/.aglit-ai/dev/local/Aglit Computer Use" \
+#       VITE_DEV_SERVER_URL=https://console.dev.aglit.ai/remote-access/
+#   Extra KEY=VALUE arguments become the service environment. A follower has no renderer
+#   server of its own: its Dev window loads the web UI that the canonical computer serves.
 #   The watcher compiles the folder when files change and replaces the Dev app
 #   (watch-computer-use.cjs --reload-native), and starts the app if it is not running.
 #
@@ -14,6 +17,7 @@
 #   launchctl bootout gui/$(id -u)/<label> && rm ~/Library/LaunchAgents/<label>.plist
 set -euo pipefail
 kind="${1:-}"
+extra=()
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 node="$(command -v node || true)"; [ -x "$HOME/.local/bin/node" ] && node="$HOME/.local/bin/node"
 [ -x "$node" ] || { echo "node not found" >&2; exit 2; }
@@ -21,7 +25,8 @@ logs="$HOME/.aglit-ai/development/logs"; mkdir -p "$logs"; chmod 700 "$HOME/.agl
 domain="gui/$(id -u)"
 case "$kind" in
   watcher)
-    profile_root="${2:?Use: watcher ABSOLUTE_DEV_ROOT}"
+    profile_root="${2:?Use: watcher ABSOLUTE_DEV_ROOT [KEY=VALUE ...]}"
+    shift 2; extra=("$@")
     [ -f "$profile_root/installation.json" ] || { echo "No Dev installation at $profile_root" >&2; exit 2; }
     label=ai.aglit.development.follower-runtime
     args=("$node" "$root/scripts/dev/watch-computer-use.cjs" --root "$profile_root" --reload-native)
@@ -34,9 +39,10 @@ case "$kind" in
   *) echo "Use: $0 watcher DEV_ROOT | pusher USER@HOST FOLDER" >&2; exit 2;;
 esac
 plist="$HOME/Library/LaunchAgents/$label.plist"
-/usr/bin/python3 - "$plist" "$label" "$root" "$logs" "$(dirname "$node")" "${args[@]}" <<'PY'
+AGLIT_FOLLOWER_EXTRA_ENV="$(printf '%s\n' ${extra[@]+"${extra[@]}"})" /usr/bin/python3 - "$plist" "$label" "$root" "$logs" "$(dirname "$node")" "${args[@]}" <<'PY'
 import plistlib, sys, os
 plist, label, root, logs, node_dir, *args = sys.argv[1:]
+extra = dict(row.split('=', 1) for row in os.environ.get('AGLIT_FOLLOWER_EXTRA_ENV', '').splitlines() if '=' in row)
 value = {
     'Label': label, 'ProgramArguments': args, 'WorkingDirectory': root,
     'RunAtLoad': True, 'KeepAlive': True, 'ThrottleInterval': 15,
@@ -45,7 +51,7 @@ value = {
     'EnvironmentVariables': {
         'PATH': os.pathsep.join([node_dir, os.path.expanduser('~/.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin']),
         'HOME': os.path.expanduser('~'),
-        **({'AGLIT_SKIP_LOCAL_WINDOW': '1'} if label.endswith('follower-runtime') else {}),
+        **extra,
     },
 }
 temp = plist + '.tmp'
