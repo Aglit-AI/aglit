@@ -32,7 +32,7 @@ export async function handleTaskApprovalAction(
     !isEmployeeDelegationId(context.employeeId) ||
     context.employeeTaskDelegation || !isEmployeeDelegationId(context.sessionId)
   )
-    throw new Error('An authenticated originating agent session is required.');
+    throw new Error('Use this action from the authenticated agent session that owns the original task. If human approval is required, the original requester should use the pending approval card in the original chat.');
   const storage = container.resolve(FileStorageManager);
   const paused = container.resolve(PausedToolService);
   const management = container.resolve(EmployeeManagementService);
