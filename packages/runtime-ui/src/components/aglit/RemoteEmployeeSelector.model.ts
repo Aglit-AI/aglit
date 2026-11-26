@@ -250,7 +250,7 @@ export const getDeviceEmployeeEmail = (
   if (normalizedPreferredLocalPart) {
     const preferredBox = boxes.find(box => {
       const emailAlias = box.emailAlias?.trim().toLowerCase() || '';
-      return emailAlias === `${normalizedPreferredLocalPart}@aglit.ai`;
+      return emailAlias === [normalizedPreferredLocalPart, 'aglit.ai'].join('@');
     });
     if (preferredBox?.emailAlias?.trim()) {
       return preferredBox.emailAlias.trim();
