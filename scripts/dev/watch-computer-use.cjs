@@ -464,6 +464,10 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   catch(error){
    if(values.once||closing||error.code!=='AGLIT_SOURCE_COMPILE_FAILED')throw error;
    workingTreeFailed=true;workingTreeDetail=error.detail;
+   // A follower folder (push-dev-source.cjs) already is committed source and has no
+   // Git to take a snapshot from: wait for the next pushed commit instead of retrying.
+   if(!fs.existsSync(path.join(source,'.git')))
+    throw Object.assign(Error('Source compilation failed; this folder follows commits, so there is no committed fallback. Waiting for a source change'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT',detail:error.detail});
    // One agent's broken uncommitted work must not hold every committed change
    // back from Dev. The working-tree build is retried on the next change.
    const {prepareCommittedSource}=require('./committed-source-snapshot.cjs');

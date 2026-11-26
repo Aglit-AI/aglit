@@ -179,13 +179,30 @@ function readDevelopmentSourceManifest() {
   return source;
 }
 
+// A Dev follower (scripts/dev/push-dev-source.cjs) holds the committed tree as a plain
+// folder with no .git; the pusher records which commit it sent. Only development
+// builds accept that record, and only when Git itself cannot answer.
+function checkoutCommit() {
+  try {
+    return execFileSync('git',['rev-parse','HEAD'],{cwd:packageDir,encoding:'utf8',timeout:sourceApi ? 30000 : 5000,stdio:['ignore','pipe','pipe']}).trim();
+  } catch (error) {
+    if (process.env.NODE_ENV==='development') {
+      try {
+        const follow=JSON.parse(fs.readFileSync(path.resolve(packageDir,'../../.aglit-dev-follow.json'),'utf8'));
+        if (follow?.kind==='aglit-dev-follow-v1'&&/^[a-f0-9]{40}$/.test(follow.commit)) return follow.commit;
+      } catch { /* No follower record: report the Git failure. */ }
+    }
+    throw error;
+  }
+}
+
 function stagePipelineControllerManifest(outputDir) {
   const {createManifest}=require(path.resolve(packageDir,'../pipeline-app/src/pipeline-controller-manifest.cjs'));
   const developmentSource=process.env.NODE_ENV==='development'&&
     (process.env.AGLIT_LOCAL_GUEST==='1'||Boolean(process.env.AGLIT_DEV_SOURCE_MANIFEST));
   const sourceCommit=developmentSource
     ? readDevelopmentSourceManifest().baseCommit
-    : execFileSync('git',['rev-parse','HEAD'],{cwd:packageDir,encoding:'utf8',timeout:sourceApi ? 30000 : 5000}).trim();
+    : checkoutCommit();
   const manifest=createManifest({root:outputDir,sourceCommit,entry:'pipeline-controller-worker.js',files:[
     'pipeline-controller-worker.js','device-pipeline-command.js',
     'pipeline-resources/create-task-worktree.py','pipeline-resources/task-worktree-profile.json',
