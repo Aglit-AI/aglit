@@ -66,6 +66,7 @@ import {
 } from '../../../agent/agent-memory-storage';
 import { buildSystemPromptWithAssets } from '../../../agent/agent-system-prompt-service';
 import { PausedToolService, PendingApprovalEntry } from '../../../../runtime/desktop-approvals';
+import { isSavedCredentialApproval, SAVED_CREDENTIAL_APPROVAL_REFUSAL } from '../../../agent/saved-credential-approval';
 import {
   ChatHistoryService,
   readSessionConfig,
@@ -4362,6 +4363,11 @@ export class SystemToolsProvider {
 
     try {
       if (action === 'approve') {
+        // An agent's own approve action never covers saved-password entry. A person
+        // on an authenticated remote session still may.
+        const held = typeof toolExecutionId === 'string' ? this.toolApprovalService.getPendingApproval(toolExecutionId) : undefined;
+        if (held && context?.isRemoteSession !== true && isSavedCredentialApproval(held))
+          return { content: [{ type: 'text', text: SAVED_CREDENTIAL_APPROVAL_REFUSAL }], isError: true };
         // Remote sessions are already guarded by OAuth + 2FA + signed requests.
         // Keep local desktop approvals gated by Touch ID, but avoid blocking
         // remote/mobile approvals on a local biometric prompt.

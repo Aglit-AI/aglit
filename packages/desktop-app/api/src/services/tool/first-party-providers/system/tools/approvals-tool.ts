@@ -9,6 +9,7 @@ import type {
 import type { EmployeeManagementService } from '../../../../agent/employee-management-service';
 import type { SystemSettingsService } from '../../../../system-settings-service';
 import { requireBiometricToolApproval } from './biometric-approval';
+import { isSavedCredentialApproval, SAVED_CREDENTIAL_APPROVAL_REFUSAL } from '../../../../agent/saved-credential-approval';
 
 /**
  * Input types for p1_approvals tool
@@ -174,11 +175,7 @@ export class ApprovalsTool extends BaseTool {
    * these, from any chat: the same agent could otherwise start the fill in one
    * chat and approve it from another. */
   private isSavedCredentialFill(approval: PendingApprovalEntry): boolean {
-    const entry = approval as unknown as Record<string, unknown>;
-    const args = (entry.arguments ?? entry.args ?? entry.toolArguments ?? entry.input) as Record<string, unknown> | undefined;
-    if (!args || typeof args !== 'object') return false;
-    return args.action === 'fill_saved_password' ||
-      (args.action === 'respond_system_prompt' && args.credential_id !== undefined);
+    return isSavedCredentialApproval(approval);
   }
 
   private createSelfApprovalError(action: 'approve' | 'approve_all'): CallToolResult {
@@ -417,7 +414,7 @@ export class ApprovalsTool extends BaseTool {
         return this.createSelfApprovalError('approve');
       }
       if (this.isSavedCredentialFill(targetApproval))
-        return this.createErrorResult('Entering a saved password is approved by a person in the Aglit app, not by an agent.');
+        return this.createErrorResult(SAVED_CREDENTIAL_APPROVAL_REFUSAL);
 
       let userInputAnswers: NativeUserInputAnswers | undefined;
       if (targetApproval.userInputRequest) {

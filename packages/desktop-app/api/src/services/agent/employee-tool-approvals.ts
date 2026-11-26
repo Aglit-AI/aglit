@@ -9,6 +9,7 @@ import { buildApprovalRejectionFollowUpResult } from './tool-rejection-followup'
 import type { EmployeeToolExecution } from './employee-tool-execution';
 import type { EmployeeToolHistory } from './employee-tool-history';
 import { SystemSettingsServiceLike, verboseLog, isRecord } from './employee-tool-support';
+import { isSavedCredentialApproval, SAVED_CREDENTIAL_APPROVAL_REFUSAL } from './saved-credential-approval';
 
 const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
 
@@ -399,6 +400,11 @@ export class EmployeeToolApprovals {
       .replace(/[.!?\s]+$/g, '')
       .trim();
     if (normalizedDirectIntent === 'approve' || normalizedDirectIntent === 'approved') {
+      // A chat message can be posted by an agent. Saved-password entry is approved
+      // on its approval card, by a person.
+      if (isSavedCredentialApproval(latest))
+        return { handled: true, success: false, action: 'approve', toolExecutionId: latest.id,
+          intentSource: 'regex', error: SAVED_CREDENTIAL_APPROVAL_REFUSAL };
       if (options.skipBiometricApproval !== true) {
         const biometricSettingsService =
           this.ports.systemSettingsService ??
@@ -532,6 +538,9 @@ export class EmployeeToolApprovals {
       }
     }
     const shouldApprove = intentClassification.action === 'approve';
+    if (shouldApprove && isSavedCredentialApproval(latest))
+      return { handled: true, success: false, action: 'approve', toolExecutionId: latest.id,
+        intentSource: intentClassification.source, error: SAVED_CREDENTIAL_APPROVAL_REFUSAL };
     if (DEBUG_REJECTION_REASON) {
       console.log('🔎 [RejectionReason] resolvePendingApprovalFromUserMessage', {
         sessionId,

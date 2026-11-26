@@ -325,6 +325,11 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
           return credentialFillResult('site_mismatch');
         const securityAgent = appId === 'com.apple.securityagent';
         const systemPrompt = securityAgent || appId === 'com.apple.passwords';
+        // This computer's own password goes only into the macOS password and
+        // Keychain dialogs, into their secure field, never into another app's
+        // window (a browser page's field is readable by its page) or visible text.
+        if (reference.website === 'system' && (!systemPrompt || args.allow_visible_input === true))
+          return credentialFillResult('site_mismatch');
         const desktop = this.desktop ??= container.resolve(DesktopService);
         let attempted = false;
         try {
