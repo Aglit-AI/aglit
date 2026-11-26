@@ -112,8 +112,11 @@ export function getRemoteInfraConfig(accountOrigin: string | null = selectedAcco
 
   const managedRuntime = process.env.AGLIT_MANAGED_DEVICE === '1' ||
     process.env.AGLIT_MANAGED_RUNTIME === '1';
+  // A CLI mini computer is a computer of its own: like this machine, it publishes
+  // only after its signed-in owner turns Anywhere Access on. Older Host guests keep
+  // their launch flag.
   const masterSwitch = accountOrigin?true:process.env.AGLIT_LOCAL_GUEST === '1'
-    ? parseBooleanEnv(process.env.AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED, false)
+    ? process.argv.includes('--aglit-mini-computer-cli') || parseBooleanEnv(process.env.AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED, false)
     : parseBooleanEnv(process.env.AGLIT_REMOTE_ACCESS_ENABLED, managedRuntime);
 
   const tunnelsEnabledFallback = providerId === 'cloudflare';

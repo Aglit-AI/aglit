@@ -23,6 +23,10 @@ export function registerComputerUseAccessControl(handler: Handler): void {
 export function registerComputerUseNativeControl(handler: NativeControl): void {
   state.nativeControl = handler;
 }
+/** Account, registration and team actions every computer runs from its own runtime
+ * (electron/computer-account-control.ts), on this machine and on a VM computer. */
+export const COMPUTER_ACCOUNT_ACTIONS: readonly string[] = ['login', 'account-server', 'account-sign-out', 'register-local-device', 'enable', 'disable',
+  'open-teams', 'teams', 'register-team', 'setup-team', 'enroll-team', 'invite'];
 export function registerMiniComputerNativeControl(handler: (input: Record<string,string>)=>Promise<unknown>):void {
   if (!process.argv.includes('--aglit-mini-computer-cli') || process.env.AGLIT_LOCAL_GUEST !== '1')
     throw Error('Original CLI mini computer runtime required');
@@ -41,7 +45,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'ssh-discover': [], 'ssh-status': [], 'ssh-configure': ['enabled'], 'ssh-connect': ['device_id', 'identity_fingerprint', 'challenge_id', 'code', 'purpose', 'project_id'],
     'ssh-exchange': ['tunnel_id', 'sequence', 'data', 'eof'], 'ssh-close': ['tunnel_id'],
     'application-status': [], 'application-prepare': ['archive_sha256'], 'application-activate': ['archive_sha256'], 'application-accept': ['source'],
-    'update-status': [], 'remote-codes': [], 'update-prepare': [], 'update-accept': [], status: ['repair_activity'], 'open-web': ['environment', 'browser'], 'open-console': ['environment', 'employee_id', 'device_id', 'browser'], login: ['provider_id'], 'account-server':['operation','server_url','provider_id'], 'account-sign-out': [], 'pipelines-list': [], 'pipelines-cli-acceptance': ['run_id','source'], 'pipelines-init': ['repository_url','branch'], permissions: ['permission'], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id', 'model_id'], window: ['mode'],
+    'update-status': [], 'remote-codes': [], 'update-prepare': [], 'update-accept': [], status: ['repair_activity'], 'open-web': ['environment', 'browser'], 'open-console': ['environment', 'employee_id', 'device_id', 'browser'], login: ['provider_id','email','code'], 'account-server':['operation','server_url','provider_id'], 'account-sign-out': [], 'pipelines-list': [], 'pipelines-cli-acceptance': ['run_id','source'], 'pipelines-init': ['repository_url','branch'], permissions: ['permission'], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id', 'model_id'], window: ['mode'],
     'models-list': ['local_only'], 'models-setup': ['connection_id', 'provider', 'model_id'], 'models-import': ['provider_id','home','name'], 'models-proxying': ['enabled'], 'models-login': ['provider_id','reauth'], 'models-login-status': ['provider_id','attempt_id'], 'models-register': ['device_id','name','identity_fingerprint','challenge_id','code'],
     'models-grant': ['connection_id','device_id','identity_fingerprint'], 'models-revoke': ['connection_id','device_id','identity_fingerprint'],
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
@@ -92,6 +96,15 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   if (input.action === 'pipelines-init' && (typeof input.repository_url !== 'string' || !input.repository_url || input.repository_url.length > 2048 || /[\r\n\0]/.test(input.repository_url) || typeof input.branch !== 'string' || !input.branch || input.branch.length > 256 || /[\r\n\0]/.test(input.branch)))
     throw new Error('Expected repository URL and branch');
   if(input.action==='pipelines-cli-acceptance'&&(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(input.run_id||'')||!/^[a-f0-9]{40}$/.test(input.source||'')))throw Error('Invalid original CLI acceptance input');
+  if (input.action === 'login') {
+    const provider = input.provider_id;
+    const invalidProvider = provider !== undefined && (typeof provider !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(provider));
+    const invalidEmail = provider === 'email'
+      ? typeof input.email !== 'string' || input.email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email) ||
+        input.code !== undefined && (typeof input.code !== 'string' || !/^\d{6}$/.test(input.code))
+      : input.email !== undefined || input.code !== undefined;
+    if (invalidProvider || invalidEmail) throw Error('Choose a sign-in provider; email sign-in needs an address and, to finish, its 6-digit code');
+  }
   if (input.action === 'enable' && input.requireTwoFactor !== undefined && input.requireTwoFactor !== 'true')
     throw new Error('Security codes are required and cannot be disabled');
   if (input.action.startsWith('models-') && Object.entries(input).some(([key,value]) => typeof value !== 'string' || value.length > (key === 'connection_ids' ? 8192 : key === 'home' ? 4096 : 512) || /[\x00-\x1f\x7f]/.test(value)))
@@ -186,8 +199,9 @@ async function dispatch(request: ControlRequest, permissionSignal?: AbortSignal)
       [request.params,request.headers].some(value=>value!==undefined&&(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length)))
       throw Error('Invalid native mini computer request');
     const input = validateComputerUseInput(request.body);
-    if (!['status','update-status','update-prepare','update-accept'].includes(input.action))
-      throw Error('Mini computer enrollment and settings remain owned by the Host');
+    // A VM computer signs in, registers and joins teams from its own runtime, like this machine.
+    if (!['status','update-status','update-prepare','update-accept',...COMPUTER_ACCOUNT_ACTIONS].includes(input.action))
+      throw Error('This command is not available on a VM computer');
     return state.miniComputerControl(input);
   }
   if (!process.argv.includes('--computer-use') || process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_LOCAL_GUEST === '1' || !nativeControl || !accessControl)

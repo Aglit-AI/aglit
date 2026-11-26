@@ -49,15 +49,19 @@ export async function requireApplicationAuthorization(storage: FileStorageManage
  return authorization;
 }
 
-export async function localDevEmailSignIn(storage: FileStorageManager, input: unknown) {
+/** Email one-time-code sign-in performed by this runtime against Aglit's own
+ * account server, so the session lands in this computer, not in a browser or an
+ * outer app. A selected company account server keeps its own providers. */
+export async function localEmailSignIn(storage: FileStorageManager, input: unknown) {
  const development = require('../../../../shared/computer-use-development.cjs');
  const source = development.readComputerUseDevelopment();
  const url = new URL(getPublicApiBaseUrl());
  const origin = url.origin;
  const loopback = url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) &&
-   source && development.resolveComputerUseDevelopmentPublicOrigin() === origin;
- if (source?.profile !== storage.userDataPath || readAccountServerSelection().origin ||
-     (!loopback && !['https://console.aglit.app', 'https://dev.aglit.ai'].includes(origin))) {
+   source?.profile === storage.userDataPath && development.resolveComputerUseDevelopmentPublicOrigin() === origin;
+ const hosted = url.protocol === 'https:' && (['console.aglit.app', 'dev.aglit.ai'].includes(url.hostname) ||
+   isProductionAppHostname(url.hostname) || isHostedEnvironmentAppHostname(url.hostname));
+ if (readAccountServerSelection().origin || !loopback && !hosted) {
   return { available: false, ok: false };
  }
  if (input === null) return { available: true, ok: true };
@@ -84,7 +88,7 @@ export async function localDevEmailSignIn(storage: FileStorageManager, input: un
      typeof value.sessionId !== 'string' || !value.sessionId || typeof value.csrfToken !== 'string' ||
      !value.csrfToken || typeof value.expiresAt !== 'string' || !(Date.parse(value.expiresAt) > Date.now()) ||
      readAccountServerSelection().origin || new URL(getPublicApiBaseUrl()).origin !== origin) {
-  throw Error('Dev email sign-in did not return a valid account session.');
+  throw Error('Email sign-in did not return a valid account session.');
  }
  const now = new Date().toISOString();
  const { sessionId, csrfToken, expiresAt } = value;
@@ -105,6 +109,8 @@ export async function localDevEmailSignIn(storage: FileStorageManager, input: un
  await storage.put(OAuthStorageHelper.STORAGE_KEY, 'sessions', OAuthStorageHelper.addSession(data, session));
  return { available: true, ok: true };
 }
+/** The local window's Email sign-in (main.ts IPC). */
+export const localDevEmailSignIn = localEmailSignIn;
 
 const controllers=new Map<string,ReturnType<typeof createAccountServerController>>();
 export function accountServerController(storage:FileStorageManager){
