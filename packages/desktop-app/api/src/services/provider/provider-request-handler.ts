@@ -1727,6 +1727,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     let queuedMessageFinalized = false;
     let durableTaskProviderFailureFinalized = false;
     let terminalProviderFailureObserved = false;
+    // Why the turn failed before a provider ran (model or account selection, setup).
+    let handlerFailureDetail: string | null = null;
     let finalizeQueuedMessage: (status: 'completed' | 'failed') => Promise<void> = async () => {};
 
     try {
@@ -3197,7 +3199,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           !isDesktopAppQuitting()
         ) {
           providerFailureNotePersisted = true;
-          const detail = terminalPolicyFailure?.message ?? lastProviderErrorMessage ??
+          const detail = terminalPolicyFailure?.message ?? lastProviderErrorMessage ?? handlerFailureDetail ??
             buildProviderFallbackMessage(effectiveProviderForAgent, providerErrorDetailHint);
           try {
             const entry = appendSessionTimelineEntry(sessionPath, {
@@ -5667,6 +5669,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     } catch (error) {
       console.error('âŒ [ProviderInvocationRouter] Handler error:', error);
       terminalProviderFailureObserved = true;
+      handlerFailureDetail = sanitizeProviderErrorDetail(error instanceof Error ? error.message : String(error));
 
       // Send error as SSE event
       if (!res.writableEnded) {

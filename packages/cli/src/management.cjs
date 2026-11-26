@@ -315,7 +315,7 @@ async function managementCommand(configPath, control, command, argument, values,
       const signal = AbortSignal.timeout(30000), maxPages = 20;
       const read = args => callInstalledTool(input => request({...input,signal}),employee,
         'CLI chats get','p1_chat',args);
-      let detail, pagesRead = 0, truncated = false, truncationReason = null;
+      let detail, pagesRead = 0, truncated = false, truncationReason = null, newestAssistant;
       while (messages.length < count) {
         if (signal.aborted || pagesRead >= maxPages) {
           truncated = true; truncationReason = signal.aborted ? 'deadline' : 'page_limit'; break;
@@ -330,8 +330,10 @@ async function managementCommand(configPath, control, command, argument, values,
         if (page?.id !== argument || !Array.isArray(page.messages)) throw Error('The runtime did not return the selected chat.');
         detail ??= page;
         for (const message of [...page.messages].reverse()) {
-          if (message.role === 'assistant' && message.hidden !== true && typeof message.content === 'string' && message.content.trim())
+          if (message.role === 'assistant' && message.hidden !== true && typeof message.content === 'string' && message.content.trim()) {
+            newestAssistant ??= message;
             messages.push({content:message.content,timestamp:message.timestamp});
+          }
         }
         const context = page.sessionContext ?? {};
         if (messages.length >= count || !(context.hasOlderMessages ?? page.hasOlderMessages)) break;
@@ -362,6 +364,9 @@ async function managementCommand(configPath, control, command, argument, values,
       return {employeeId:employee,sessionId:argument,title:detail?.title,
         executionStatus:summary?.executionStatus ?? detail?.executionStatus ?? context.executionStatus ?? 'unknown',
         ...(context.usage ? {usage:context.usage} : {}),
+        // The newest reply is a model or provider failure note: surface its reason.
+        lastError:['provider_error','provider_quota_exceeded'].includes(newestAssistant?.metadata?.providerEventType)
+          ? String(newestAssistant.content).split('\n')[0].replace(/[\s\x00-\x1f\x7f-\x9f]+/g,' ').trim().slice(0,400) : null,
         waiting,todoSummary:context.todoSummary ?? null,messages:messages.slice(0,count),
         history:{truncated,reason:truncationReason,pagesRead,requestedAssistantReplies:count}};
     }
@@ -396,11 +401,11 @@ async function managementCommand(configPath, control, command, argument, values,
     if (values.chat && model && !provider) {
       const catalog = await require('./model-connections.cjs').listModelConnections(control);
       if (catalog.selection.status === 'discovery-unavailable') throw Error('Cannot verify --model: model discovery is unavailable.');
-      const connectionId = catalog.selection.connection_id;
-      const providers = new Set(catalog.connections.filter(connection => connection.available &&
-        (connection.id === connectionId || connection.connection_ids?.includes(connectionId)))
+      // Any available account may serve the model, not only the selected default; the
+      // receiving employee then picks the connection and has the final say.
+      const providers = new Set(catalog.connections.filter(connection => connection.available)
         .flatMap(connection => (connection.models ?? []).filter(model => model.id === values.model).map(model => model.provider)));
-      if (providers.size !== 1) throw Error('Model is unavailable or ambiguous on the selected connection. See aglit models list.');
+      if (providers.size !== 1) throw Error('Model is unavailable or ambiguous on the available connections. See aglit models list.');
       [provider] = providers;
     }
     let chatId = values.chat || messageId;

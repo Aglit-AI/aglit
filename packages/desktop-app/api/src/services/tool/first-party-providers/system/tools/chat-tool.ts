@@ -4329,8 +4329,71 @@ export class ChatTool extends ChatInvocationTool {
     }
     const { sessionPath } = resolvedSession;
 
+    // The receiving employee decides which account serves an explicit model. A sender's
+    // catalog or a chat's earlier provider label must not pin a provider that cannot run it.
+    // Codex keeps its pinned-model path, and a host without a broker saves as before.
+    let admittedDeviceRoute = false;
+    const requestedModel = cleanedSettings.chatModel;
+    if (requestedModel && !isProviderDefaultModelSelection(requestedModel)) {
+      const savedSettings = readSessionConfig(sessionPath)?.providerSettings;
+      const requestedProvider = cleanedSettings.chatProvider ?? undefined;
+      const keepsCodexPin =
+        (requestedProvider ?? normalizeProviderInput(savedSettings?.chatProvider ?? undefined)) === 'codex';
+      const storage = container.resolve(FileStorageManager);
+      try {
+        await prepareSelectedUserModelConnection(storage);
+        if (hasUserModelConnectionBroker()) {
+          const device = (await container.resolve(SystemSettingsService).getSettings()).providerSettings;
+          const useModelProxy =
+            cleanedSettings.useModelProxy ?? savedSettings?.useModelProxy ?? device?.useModelProxy ?? true;
+          const sessionEndpoint = Object.prototype.hasOwnProperty.call(cleanedSettings, 'chatEndpointId')
+            ? cleanedSettings.chatEndpointId
+            : savedSettings?.chatEndpointId;
+          const endpointId = useModelProxy ? sessionEndpoint || device?.chatEndpointId || undefined : undefined;
+          let route = await discoverExplicitModelRoute(storage, {
+            model: requestedModel, provider: requestedProvider, useModelProxy, endpointId,
+          });
+          if (!('provider' in route) && requestedProvider && route.reason === 'model_unavailable') {
+            // The model id decides; a provider label carried over from the previous model does not.
+            route = await discoverExplicitModelRoute(storage, { model: requestedModel, useModelProxy, endpointId });
+          }
+          const routeProvider = 'provider' in route ? normalizeProviderInput(route.provider) : null;
+          const alternatives = route.availableModels.filter(model => model !== requestedModel);
+          const unavailable = (message: string) => this.createErrorResult(
+            `${message} The chat's model was not changed.` +
+              (alternatives.length ? ` Available models: ${alternatives.join(', ')}.` : '')
+          );
+          if (routeProvider && routeProvider !== 'codex') {
+            try {
+              await resolveUserModelConnection(storage, routeProvider, useModelProxy, endpointId, requestedModel, true);
+            } catch {
+              return unavailable(`No eligible ${routeProvider} connection could be selected for ${requestedModel}.`);
+            }
+            cleanedSettings.chatProvider = routeProvider as Provider;
+            admittedDeviceRoute = true;
+          } else if (!routeProvider && !keepsCodexPin) {
+            return unavailable('reason' in route && route.reason === 'ambiguous_provider'
+              ? `${requestedModel} is listed for multiple providers. Select a provider explicitly.`
+              : `No eligible ${requestedProvider ? `${requestedProvider} ` : ''}account on this employee serves ${requestedModel}.`);
+          }
+        }
+      } catch {
+        if (!keepsCodexPin) {
+          return this.createErrorResult(
+            `Could not verify eligibility for ${requestedModel} on this employee. The chat's model was not changed.`
+          );
+        }
+      }
+    }
+
     try {
       await updateSessionProviderSettings(sessionPath, cleanedSettings, { requireSaved: true });
+      if (admittedDeviceRoute) {
+        // Execution then prefers the connection that serves this model over the saved default.
+        await patchSessionConfigFile(path.join(sessionPath, 'session-config.json'), () => ({
+          modelConnectionSource: 'device',
+        }));
+      }
 
       return {
         content: [

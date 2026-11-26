@@ -150,8 +150,21 @@ export async function resolveCustomerHarnessSelection(options: {
   const explicitModel = isProviderDefaultModelSelection(options.model) ? null : options.model;
   const catalog = await readCustomerModelCatalog(options.connectionId, explicitModel);
   if(!catalog)throw new Error('Connected provider catalog unavailable');
-  const selected=resolveModelExecutionSelection({provider:options.provider,
-    model:explicitModel,catalog});
+  let selected: ReturnType<typeof resolveModelExecutionSelection>;
+  try {
+    selected=resolveModelExecutionSelection({provider:options.provider,model:explicitModel,catalog});
+  } catch {
+    // Name the model, the account provider and the connection: this text is the
+    // failure note a person reads in the chat, the CLI and the chat summary.
+    const served=[...new Set(catalog.models.filter(entry=>entry.provider===options.provider).map(entry=>entry.id))].sort();
+    const owners=explicitModel?[...new Set(catalog.models.filter(entry=>entry.id===explicitModel).map(entry=>entry.provider))]:[];
+    const where=options.connectionId?` (${options.connectionId})`:'';
+    const listed=served.length?` It serves: ${served.slice(0,16).join(', ')}${served.length>16?', …':''}.`:` It serves no ${options.provider} models.`;
+    throw new Error(explicitModel
+      ? `${explicitModel} is not available from the ${options.provider} account on this chat's model connection${where}.`+
+        (owners.length?` The connection lists it under ${owners.join(', ')}; select the model again to correct the chat.`:listed)
+      : `This chat's model connection${where} has no ${options.provider} model to use. Select a model for this chat.`);
+  }
   return {provider:selected.harnessProvider,accountProvider:selected.provider,model:selected.model};
 
 }
