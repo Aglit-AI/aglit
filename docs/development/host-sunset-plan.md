@@ -1,6 +1,22 @@
 # Sunset the Host app: one Desktop app, two kinds of computer
 
-Status: plan for review, 2026-11-25. Nothing in this document is built yet.
+Status: approved by Allen on 2026-11-25 ("Do the refactor ... Remove the host app
+and have the logic in the desktop app"). Work is in progress by phase; nothing in
+this document is built until its phase says so.
+
+## Requirements from Allen
+
+- Remove the Host app; its logic lives in the Desktop app.
+- The CLI and the Desktop app both offer two ways to set up a computer:
+  **this machine**, which needs the browser extension, Accessibility and the other
+  control permissions, or **a VM**.
+- A user can add several computers: their own machines and VMs, as many as needed,
+  with at most one "this machine" per machine.
+- As little code to maintain as possible, with confidence in the Desktop app, and
+  problems caught in local development before a release.
+- The store builds cannot carry the Desktop app's logic verbatim; see the store
+  variant below.
+- The Production demo team setup resumes after this refactor.
 
 ## Goal
 
@@ -66,7 +82,21 @@ dead, and how much Windows code is engine versus setup.
 
 1. **Computer kinds.** The Desktop app's "computers" list holds one optional "this
    machine" entry and any number of VM entries. A VM entry owns its VM files, its
-   first-boot bootstrap and its local transport.
+   first-boot bootstrap and its local transport. "Add a computer" is the same
+   choice in the app and in the CLI (`aglit` setup): this machine or a VM. Other
+   machines the user owns are added by installing on them and signing in; they
+   appear in the same list.
+   - **This machine** setup walks through what control needs: the browser
+     extension, Accessibility, Screen Recording and the other control permissions,
+     each shown as required, granted or missing.
+   - **Identity.** Every computer, VM or not, gets its own random persistent
+     identity. Today a VM's fallback device id is a hash of hostname, platform and
+     chip, which is identical for every VM made from the same image; that is
+     removed.
+   - **Registration.** A computer registers itself to the owner's account from its
+     own runtime after sign-in, and shows up in Teams as itself, labelled by its
+     own name. The 2026-11-25 Production attempt showed the Host never registered
+     the mini computer after sign-in.
 2. **Local access layer.** For a VM computer the app shows the UI and API served by
    the runtime inside the VM, through an authenticated loopback transport bound to
    this app install and this VM. No hosted web console inside the window, no
