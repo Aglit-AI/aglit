@@ -5349,6 +5349,11 @@ const refreshStatusTrayMenu = async (): Promise<void> => {
             await refreshStatusTrayMenu();
           }
         },
+        restartForUpdate: async () => {
+          const result = await control({ action: 'update-prepare' }) as { busy?: boolean; busyReason?: string } | undefined;
+          // Pipeline work keeps the update staged; say what it waits for.
+          if (result?.busy) showTrayNotification('Aglit', 'The update waits for ' + (result.busyReason || 'running work') + '. It applies when that finishes.');
+        },
         onError: (message: string) => showTrayNotification('Aglit', message),
       };
       configureComputerUseTray(tray, actions, environment, state, changingTrayAccess);

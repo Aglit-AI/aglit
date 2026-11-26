@@ -58,15 +58,24 @@ async function main() {
   if (!pipeline) throw Error(`No pipeline named "${pipelineName}" on this controller`);
   const source = values('--source')[0] ?? pipeline.sourceCommit;
   if (!/^[0-9a-f]{40}$/.test(source || '')) throw Error('--source must be a full 40-character commit');
-  const keys = new Set();
-  const walk = stages => { for (const stage of stages || []) {
-    if (stage.id) keys.add(stage.id);
-    for (const [branch, list] of Object.entries(stage.parallel || {})) for (const item of list || []) if (item.id) keys.add(`${branch}/${item.id}`);
+  // A deployment run may contain only one branch. Discover all configured
+  // stages and workflows before overlaying its resolved nodes.
+  const nodes = new Map();
+  const walk = (stages, branch = '') => { for (const stage of stages || []) {
+    const prefix = branch ? `${branch}/` : '';
+    if (stage.id) {
+      const key = prefix + stage.id;
+      nodes.set(key, { key, branch, stageId: stage.id });
+      for (const workflow of stage.workflows || []) if (workflow.id) {
+        const key = prefix + workflow.id;
+        nodes.set(key, { key, branch, stageId: stage.id, workflow: true });
+      }
+    }
+    for (const [name, list] of Object.entries(stage.parallel || {})) walk(list, prefix + name);
   } };
   walk(pipeline.config?.stages);
-  // Run records carry the resolved stage keys; prefer them over the YAML walk.
-  const current = pipeline.currentRun;
-  const known = current?.nodes?.length ? current.nodes.map(node => node.key) : [...keys];
+  for (const node of pipeline.currentRun?.nodes || []) nodes.set(node.key, node);
+  const known = [...nodes.keys()];
   const stages = values('--stage').length ? values('--stage') : known.filter(key => /(?:^|\/|-)publish-staging$/.test(key));
   if (!stages.length) throw Error(`No publish-staging stage found in "${pipelineName}"; pass --stage`);
   for (const stage of stages) if (known.length && !known.includes(stage)) throw Error(`Stage ${stage} is not in "${pipelineName}" (known: ${known.join(', ')})`);
@@ -81,7 +90,7 @@ async function main() {
     const before = new Set(cli(['list']).pipelines.find(item => item.id === pipeline.id).openRunIds || []);
     // Publish commands are workflows; deploy accepts their owning stage.
     // Its normal successors include the publish workflow and preserve approval gates.
-    const node = current?.nodes?.find(item => item.key === stage);
+    const node = nodes.get(stage);
     const deployStage = node?.workflow ? (node.branch ? `${node.branch}/` : '') + node.stageId : stage;
     const candidate = (pipeline.stageCandidates?.[deployStage] || []).some(item => item.sourceCommit === source);
     const args = ['deploy', pipeline.id, '--to', deployStage, '--source', source, '--rebuild'];
