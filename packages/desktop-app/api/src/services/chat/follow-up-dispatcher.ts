@@ -6,6 +6,7 @@ export interface FollowUpIntent {
   sessionPath: string;
   messageId: string;
   userInitiated: boolean;
+  verifiedInput?: true;
 }
 
 export interface FollowUpDispatchRecord {
@@ -22,6 +23,7 @@ interface FollowUpDispatchDependencies {
   };
   hasOwner(sessionId: string): boolean;
   hasPending(sessionId: string, messageId: string): boolean;
+  reconcileVerified?(intent: FollowUpIntent, canPublish: () => boolean): Promise<'missing' | 'delivered' | 'pending' | 'ready'>;
   stopped(intent: FollowUpIntent, acceptedAt: number): boolean;
   launch(intent: FollowUpIntent): Promise<boolean>;
 }
@@ -92,12 +94,30 @@ export class FollowUpDispatcher {
     try {
       // Rotate blocked work so a full batch of active sessions cannot starve later input.
       await storage.taskRuntime('follow-up.defer', { id: record.id });
-      if (this.deps.stopped(intent, record.created_at)) {
+      const stopped = this.deps.stopped(intent, record.created_at);
+      if (intent.verifiedInput) {
+        if (!this.deps.reconcileVerified) return false;
+        try {
+          const canPublish = () => !stopped && !this.deps.stopped(intent, record.created_at);
+          const state = await this.deps.reconcileVerified(intent, canPublish);
+          if (state === 'missing' || state === 'delivered') {
+            launchPacing.delete(record.id);
+            return false;
+          }
+          if (!canPublish()) return false;
+          this.retry(intent.sessionId);
+          if (state !== 'ready') return false;
+        } catch (error) {
+          if (!stopped) this.retry(intent.sessionId);
+          throw error;
+        }
+      }
+      if (!intent.verifiedInput && stopped) {
         await storage.taskRuntime('follow-up.delete', { id: record.id });
         return false;
       }
       if (this.deps.hasOwner(intent.sessionId)) return false;
-      if (!this.deps.hasPending(intent.sessionId, intent.messageId)) {
+      if (!intent.verifiedInput && !this.deps.hasPending(intent.sessionId, intent.messageId)) {
         // A prepare without a mailbox entry can still be an in-flight acceptance. Never
         // delete it here: a crash after publication but before ready must also recover.
         if (record.ready) await storage.taskRuntime('follow-up.delete', { id: record.id });

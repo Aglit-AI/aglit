@@ -37,6 +37,9 @@
       "device-identity": [
         "dist/device-identity.d.ts"
       ],
+      "chat-sender-proof": [
+        "dist/chat-sender-proof.d.ts"
+      ],
       "request-proof": [
         "dist/request-proof.d.ts"
       ],
@@ -133,6 +136,13 @@
       "import": "./dist/esm/device-identity.js",
       "require": "./dist/device-identity.js",
       "default": "./dist/device-identity.js"
+    },
+    "./chat-sender-proof": {
+      "types": "./dist/chat-sender-proof.d.ts",
+      "react-native": "./src/chat-sender-proof.ts",
+      "import": "./dist/esm/chat-sender-proof.js",
+      "require": "./dist/chat-sender-proof.js",
+      "default": "./dist/chat-sender-proof.js"
     },
     "./request-proof": {
       "types": "./dist/request-proof.d.ts",

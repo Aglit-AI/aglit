@@ -11,7 +11,7 @@ export type AttentionSessionState = {
 
 /** Project persisted facts; pending work and old tool errors are never failed runs. */
 export function projectTaskAttention(task: Task, state: AttentionSessionState = {}) {
-  if (task.status === 'completed') return undefined;
+  if (task.status === 'completed' || task.status === 'cancelled') return undefined;
   const record = task as Task & { latestRunStatus?: string; latestRunSummary?: string };
   const reasons: Array<'needs_input' | 'blocked' | 'errored' | 'pending_approval'> = [];
   const pendingApproval = state.hasPendingApproval === true;

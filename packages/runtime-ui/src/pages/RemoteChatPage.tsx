@@ -1280,25 +1280,8 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
   useEffect(() => {
     if (resolution !== 'loading' && authorizedHistory.current?.key === key) {
       props.onLocalSubmissionResolved?.();
-      const { conversation } = authorizedHistory.current.snapshot;
-      const dock = useWebChatDockStore.getState();
-      if (resolution === 'ready' && accountScopeKey && accountScopeKey === dock.accountScopeKey &&
-          deviceId && identifier === conversation.id && !new URLSearchParams(window.location.search).has('audit') &&
-          !dock.chats.some(chat => chat.sessionId === identifier && chat.deviceId === deviceId &&
-            chat.employeeId === conversation.employeeId)) {
-        // A verified expanded chat is an open chat too. Record it now, so
-        // selecting a different employee simply reveals it in the global dock.
-        dock.openChat({
-          deviceId,
-          sessionId: conversation.id,
-          employeeId: conversation.employeeId,
-          title: conversation.title,
-          participants: [{ id: conversation.employeeId, name: conversation.agentName || 'Assistant' }],
-          returnView: 'new-chat',
-        }, { authenticatedOwner: true });
-      }
     }
-  }, [resolution, key, props.onLocalSubmissionResolved, accountScopeKey, deviceId, identifier]);
+  }, [resolution, key, props.onLocalSubmissionResolved]);
 
   if (identifier) {
     // Transport readiness can drop on foreground. The scoped receipt itself

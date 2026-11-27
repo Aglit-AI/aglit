@@ -1,4 +1,4 @@
-import type { P1ChatConversationSummary, SessionModelUsage } from '@aglit-ai/types';
+import type { P1ChatConversationSummary } from '@aglit-ai/types';
 import { AlertTriangle, Bot, CheckCircle2, CircleDot, Clock3, Loader2, PauseCircle, Play, Settings2 } from 'lucide-react';
 
 import {
@@ -20,7 +20,6 @@ import { isTaskSummaryFocused } from './taskFocus';
 import { isTaskRunActive } from './taskMetadata';
 import { resolveTaskRecordProofPath } from './taskProofPreview';
 import { getTaskDependencyIds, getTaskExecutionLabel } from './taskStatus';
-import { formatUsageCost } from '../chat/shared/UsageSummary';
 
 type TaskListPanelProps = {
   onTaskClick?: (summary: P1ChatConversationSummary, context: RecentConversationContext) => void;
@@ -238,13 +237,6 @@ export function TaskListPanel({
             const requesterEmail = getRequesterEmail(summary);
             const triggerTags = getTaskTriggerTags(summary);
             const taskActionId = getTaskActionId(summary);
-            const taskContext = summary.sessionContext as { task?: { usage?: SessionModelUsage } } | undefined;
-            const usage = taskContext?.task?.usage;
-            const usageSummary = usage ? (
-              <p className="mt-1 text-xs text-neutral-600 tabular-nums">
-                {(usage.inputTokens + usage.outputTokens).toLocaleString()} tokens · Estimated USD: {formatUsageCost(usage.estimatedCostUsd)}
-              </p>
-            ) : null;
             const canRunTask = Boolean(onRunTask && taskActionId && triggerTags.length > 0);
             const isRunningTask =
               isTaskRunActive(summary) || Boolean(taskActionId && runningTaskId === taskActionId);
@@ -311,8 +303,8 @@ export function TaskListPanel({
                       {summary.title || summary.id}
                     </div>
                     <TaskCardDetails summary={summary} />
-                    {usageSummary}
                     <TaskCompactMetadata
+                      showUsage="tokens-and-cost"
                       summary={summary}
                       progressLoading={loading}
                       issueKey={issueKey}
@@ -413,6 +405,7 @@ export function TaskListPanel({
                   </div>
                   <TaskCardDetails summary={summary} />
                   <TaskCompactMetadata
+                    showUsage="tokens-and-cost"
                     summary={summary}
                     progressLoading={loading}
                     onOpenParentTask={onOpenParentTask}

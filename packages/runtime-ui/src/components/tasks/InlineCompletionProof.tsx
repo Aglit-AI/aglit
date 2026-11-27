@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { SessionTodoProof } from '@aglit-ai/types';
 import { SecureImage, SecureVideo } from '../shared/SecureMedia';
 import { useProofAssetUrl } from '../shared/useProofAssetUrl';
-import { MediaAssetDialog } from '../shared/ExpandableSecureMedia';
+import { MediaAssetDialog, compactImageCardClassName, compactImageCropClassName } from '../shared/ExpandableSecureMedia';
 
 function ProofLoadError({ onFailure }: { onFailure: () => void }) {
   useEffect(onFailure, [onFailure]);
@@ -36,16 +36,16 @@ export function CompletionProofThumbnail({ proof, src: uri, failed, onRetry }: {
   const title = proof.description || 'Completion proof';
   const video = proof.mimeType?.startsWith('video/') || /\.(?:mp4|webm|mov)(?:[?#]|$)/i.test(asset);
   const unavailable = failed || mediaFailed;
-  return <div data-swipe-ignore className="h-11 w-16 shrink-0 overflow-hidden rounded border border-[var(--aglit-line-soft)]">
+  return <div data-swipe-ignore className={`overflow-hidden rounded-lg ${compactImageCardClassName}`}>
     {unavailable ? <button type="button" className="h-full w-full text-xs"
       aria-label={`Retry unavailable proof: ${title}`} title={`Proof unavailable. Retry: ${title}`}
       onClick={() => { setMediaFailed(false); onRetry(); }}>Retry</button>
       : !uri ? <span role="status" className="grid h-full place-items-center text-xs">Loading…</span> : <>
-      <button type="button" aria-label={`Enlarge proof: ${title}`} title={title}
-        className="block h-full w-full cursor-zoom-in rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+      <button type="button" aria-label={`Enlarge proof: ${title}`} aria-haspopup="dialog" title={title}
+        className="block h-full w-full cursor-zoom-in rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--aglit-color-focus)]"
         onClick={() => setExpanded(true)}>
         {video ? <SecureVideo src={uri} onError={failMedia} muted playsInline preload="metadata" className="pointer-events-none block h-full w-full object-contain" /> :
-          <SecureImage src={uri} alt={title} className="block h-full w-full object-contain" errorFallback={<ProofLoadError onFailure={failMedia} />} />}
+          <SecureImage src={uri} alt={title} className={compactImageCropClassName} errorFallback={<ProofLoadError onFailure={failMedia} />} />}
       </button>
       {expanded && <MediaAssetDialog isOpen onClose={() => setExpanded(false)} src={uri}
         kind={video ? 'video' : 'image'} title={title} closeOnImageClick />}

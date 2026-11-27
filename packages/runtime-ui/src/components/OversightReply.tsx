@@ -1,3 +1,4 @@
+import { NotificationActions } from './notifications/NotificationActions';
 import { useEffect, useRef, useState } from 'react';
 import { useNotificationTodo } from './notifications/ChatTodoButton';
 
@@ -115,10 +116,12 @@ export function OversightReply({ row, onBusyChange, onAnswered, onSkip, onSend }
   return <div className="space-y-3">
     {!ready && !error && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Loading reply request…</p>}
     {prompt && <div data-swipe-ignore className={notificationMessageClass}><MarkdownRenderer content={prompt} /></div>}
-    {ready && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={sessionId}
+    <NotificationActions>
+    {<div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={sessionId}
       attachmentStorageKey={attachmentKey} followUpMessage={draft} onMessageChange={setDraft}
-      onSendClick={() => void send()} followUpDisabled={busy} isLoadingOverride={busy} placeholder="Reply…" /></div>}
+      onSendClick={() => void send()} followUpDisabled={!ready || busy} isLoadingOverride={!ready || busy} placeholder="Reply…" /></div>}
     {ready && onSkip && <button type="button" disabled={busy} onClick={onSkip} className={`${glassButtonClass} ${glassSecondaryClass}`}>Skip</button>}
     {error && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>}
+    </NotificationActions>
   </div>;
 }

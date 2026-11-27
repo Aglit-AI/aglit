@@ -1,4 +1,6 @@
 import { subscribeWarmChatReads, warmChatReadInvalidation, revokeWarmChatRead } from '../../../utils/warmChatRead';
+import { LoadState } from '../../shared/LoadState';
+import { reportLoadFailure } from '../../../utils/failureLog';
 import { chatReadReconnectDelay, isInterruptedChatRead, shouldRevokeChatRead } from '../../../utils/restoredChatRead';
 import {
   type RefObject,
@@ -560,6 +562,7 @@ const MiniChat = memo(function MiniChat({
         }
         setHydrationFailure({ scopeKey: chatReadScopeKey, reason: classifyChatHydrationFailure(error) });
         setHydrationError(chatReadScopeKey);
+        reportLoadFailure({ what: 'dock-chat', reason: 'The chat could not be read', deviceId: chat.deviceId, sessionId: chat.sessionId });
         // Open-chat layout is user state. A remote 404 is not safe deletion evidence: during
         // refresh it can come from an unready runtime generation, stale auth binding, or a
         // temporarily incomplete remote index. Keep the persisted descriptor and cached history;
@@ -798,7 +801,7 @@ const MiniChat = memo(function MiniChat({
           </button>
         ) : null}
         {!minimized && hasRenderableConversation ? (
-          <div key={hydrationScopeKey} className="min-h-0 flex-1">
+          <div key={hydrationScopeKey} data-load-state="ready" data-load-what="dock-chat" className="min-h-0 flex-1">
             <ChatDialog
               isOpen={true}
               onClose={() => {
@@ -845,7 +848,7 @@ const MiniChat = memo(function MiniChat({
           >
             {hydrationError === chatReadScopeKey ? (
               <>
-                <p role="status">{chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey) ?? "Couldn't load this chat."}</p>
+                <p role="alert" data-load-state="failed" data-load-what="dock-chat">{chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey) ?? "Couldn't load this chat."}</p>
                 <button
                   type="button"
                   className="rounded-full border border-neutral-300 px-4 py-2 text-neutral-950 hover:bg-neutral-100"
@@ -855,7 +858,11 @@ const MiniChat = memo(function MiniChat({
                 </button>
               </>
             ) : (
-              <p className="aglit-skeleton-bar px-2 py-1" role={isRuntimeInRange ? 'status' : undefined}>Loading chat…</p>
+              isRuntimeInRange
+                ? <LoadState what="dock-chat" label="Loading chat…" className="contents" loadingClassName="aglit-skeleton-bar px-2 py-1"
+                    onRetry={retryHistory} retryLabel="Retry loading chat"
+                    ids={{ deviceId: chat.deviceId, employeeId: renderedChat.employeeId, sessionId: chat.sessionId }} />
+                : <p className="aglit-skeleton-bar px-2 py-1">Loading chat…</p>
             )}
           </div>
         ) : null}
@@ -1014,12 +1021,18 @@ export function WebChatDock({
         requestedTarget.getAnimations?.().find(animation => animation.id === highlightId)?.cancel();
         const existingShadow = window.getComputedStyle(requestedTarget).boxShadow;
         const baseShadow = existingShadow && existingShadow !== 'none' ? `, ${existingShadow}` : '';
+        // Two clear pulses: an already-visible card must still show it was focused.
+        const ring = (alpha: number) =>
+          `0 0 0 3px rgba(59, 130, 246, ${alpha}), 0 0 18px 4px rgba(59, 130, 246, ${alpha * 0.5})${baseShadow}`;
         requestedTarget.animate?.(
           [
-            { boxShadow: `0 0 14px 3px rgba(0, 0, 0, 0.20)${baseShadow}` },
-            { boxShadow: `0 0 14px 3px rgba(0, 0, 0, 0)${baseShadow}` },
+            { boxShadow: ring(0), offset: 0 },
+            { boxShadow: ring(0.9), offset: 0.2 },
+            { boxShadow: ring(0.15), offset: 0.5 },
+            { boxShadow: ring(0.9), offset: 0.7 },
+            { boxShadow: ring(0), offset: 1 },
           ],
-          { id: highlightId, duration: 650, easing: 'ease-out' }
+          { id: highlightId, duration: 1100, easing: 'ease-out' }
         );
       }
       acknowledgeChatReveal(chatRevealRequest);
@@ -1129,9 +1142,10 @@ export function WebChatDock({
                 />
                 {!chat.minimized && (
                   <div className="flex flex-1 flex-col items-center justify-center gap-3 p-5 text-center">
-                    {restoringSavedChats ? <span className="aglit-skeleton-bar" role="status">Loading chat…</span> : (
+                    {restoringSavedChats ? <LoadState what="dock-saved-chat" label="Loading chat…" className="contents" loadingClassName="aglit-skeleton-bar"
+                      onRetry={onRetryRestore} retryLabel="Retry opening saved chats" /> : (
                       <>
-                        <p>Couldn’t open this saved chat.</p>
+                        <p role="alert" data-load-state="failed" data-load-what="dock-saved-chat">Couldn’t open this saved chat.</p>
                         <button type="button" onClick={onRetryRestore}
                           className="rounded-full border border-neutral-300 px-4 py-2 text-neutral-950 hover:bg-neutral-100">
                           Retry opening saved chats

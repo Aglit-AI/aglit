@@ -500,7 +500,7 @@ const getTaskRunActivityAt = (
 ): string | undefined => run?.finishedAt ?? run?.startedAt;
 
 const getTaskAwareLatestRun = (task: Task, run: TaskRunDetail): TaskRunDetail => {
-  if (task.status !== 'completed' || run.status !== 'running') {
+  if ((task.status !== 'completed' && task.status !== 'cancelled') || run.status !== 'running') {
     return run;
   }
 
@@ -509,7 +509,7 @@ const getTaskAwareLatestRun = (task: Task, run: TaskRunDetail): TaskRunDetail =>
   // running again. Keep the original run identity and evidence while projecting its terminal
   // state from the exact typed task resolution.
   const terminalStatus =
-    task.resolution && task.resolution !== 'completed' ? 'cancelled' : 'succeeded';
+    task.status === 'cancelled' || (task.resolution && task.resolution !== 'completed') ? 'cancelled' : 'succeeded';
   return {
     ...run,
     status: terminalStatus,
@@ -3607,7 +3607,7 @@ export class TaskService {
     if (!existing) {
       throw new Error(`Task not found: ${canonicalTaskId}`);
     }
-    if (options?.preserveCompleted && existing.status === 'completed') return existing;
+    if (options?.preserveCompleted && (existing.status === 'completed' || existing.status === 'cancelled')) return existing;
 
     const now = new Date().toISOString();
     const updateRecord = updates as Record<string, unknown>;
@@ -3712,15 +3712,12 @@ export class TaskService {
         ? undefined
         : toOptionalTaskResolution(updateRecord.resolution);
     const resolvedStatus = (
-      requestedResolution ? 'completed' : (updates.status ??
+      requestedResolution === 'cancelled' ? 'cancelled' : requestedResolution ? 'completed' : (updates.status ??
         (updates.attentionReason?.trim() && existing.status === 'completed' ? 'active' : existing.status))
     ) as TaskStatus;
-    const clearsResolutionForReopen = resolvedStatus !== 'completed';
-    const resolution = clearsResolutionForReopen
-      ? undefined
-      : updateRecord.resolution === undefined
-        ? toOptionalTaskResolution((existing as Record<string, unknown>).resolution)
-        : requestedResolution;
+    const resolution = resolvedStatus === 'cancelled' ? 'cancelled' : resolvedStatus !== 'completed'
+      ? undefined : updateRecord.resolution === undefined
+        ? toOptionalTaskResolution((existing as Record<string, unknown>).resolution) : requestedResolution;
     const resolutionNote = !resolution
       ? undefined
       : updateRecord.resolutionNote === undefined
@@ -3735,14 +3732,14 @@ export class TaskService {
       icon: updateRecord.icon === undefined ? existing.icon : taskHeaderIcon(updateRecord.icon),
       projectColor: kind === 'task' ? requestedProjectColor : undefined,
       // nextRunAt is allowed to be explicitly cleared with null
-      nextRunAt:
+      nextRunAt: resolvedStatus === 'cancelled' ? undefined :
         updates.nextRunAt !== undefined
           ? (updates.nextRunAt ?? undefined)
           : updates.trigger !== undefined &&
               JSON.stringify(normalizeTaskTriggers(updates.trigger)) !==
                 JSON.stringify(normalizeTaskTriggers(existing.trigger))
             ? undefined
-            : existing.nextRunAt,
+            : (existing.nextRunAt ?? undefined),
       categories:
         updates.categories === undefined
           ? normalizeTaskCategories(existing.categories)
@@ -3771,7 +3768,7 @@ export class TaskService {
         ? withDefaultTaskExecutionMetadata(updates.sequence)
         : existing.sequence,
       status: resolvedStatus,
-      attentionReason: resolvedStatus === 'completed'
+      attentionReason: resolvedStatus === 'completed' || resolvedStatus === 'cancelled'
         ? null
         : updates.attentionReason !== undefined
           ? updates.attentionReason?.trim() ?? null

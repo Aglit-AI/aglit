@@ -49,6 +49,7 @@ function mergeIntoBase({ root, base, integration, through, remote = 'origin', dr
     const push = git.run(['push', '-q', remote, `${result.commit}:refs/heads/${base}`], { allowFail: true });
     if (push.status === 0) {
       git.run(['update-ref', baseRef, result.commit, baseTip], { allowFail: true });
+      require('./advance-published-paths.cjs').advancePublishedPaths({ root, commit: result.commit, branch: base, integrationBranch: integration, hooks });
       return { ...result, pushed: true };
     }
     if (attempt === attempts) throw Error(`Push to ${base} was refused: ${String(push.stderr).trim().split('\n').pop()}`);
@@ -76,6 +77,8 @@ if (require.main === module) (async () => {
       const push = git.run(['push', '-q', options.remote, `${result.commit}:refs/heads/${result.base}`], { allowFail: true });
       if (push.status !== 0) throw Error(`push to ${result.base} was refused (it may have moved); run again: ${String(push.stderr).trim().split('\n').pop()}`);
       git.run(['update-ref', `refs/remotes/${options.remote}/${result.base}`, result.commit, result.base_tip], { allowFail: true });
+      require('./advance-published-paths.cjs').advancePublishedPaths({ root: options.root, commit: result.commit, branch: result.base,
+        integrationBranch: result.integration });
       result = { ...result, pushed: true };
     }
     if (result.conflicts.length) {

@@ -210,7 +210,7 @@ export default function App(props: AppProps = {}) {
         }, '', url.pathname + url.search + url.hash);
         window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
       } else if (requested === 'teams') {
-        useSettingsStore.getState().openSettings('account', 'account-teams');
+        useSettingsStore.getState().openSettings('teams');
       } else if (requested === 'devices') {
         useSettingsStore.getState().openSettings('devices');
       }
@@ -1923,7 +1923,7 @@ function AppShell({
       </RemoteSecurityCodeDialog>
 
       {shouldRedirectBrowserHostedLogin ? (
-        <div className="fixed inset-0 z-[2000] bg-white" aria-hidden="true" />
+        <div className="fixed inset-0 z-[2000] bg-[var(--aglit-color-canvas)]" aria-hidden="true" />
       ) : null}
     </div>
   );

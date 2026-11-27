@@ -242,15 +242,18 @@
 html[data-aglit-mobile-layout='true'] body .aglit-new-chat-composer-surface,
 html.aglit-mobile-webview-embed body .aglit-new-chat-composer-surface { background: none; box-shadow: none; }
 
+html :is(.aglit-remote-workspace-actions.aglit-header-segment, .aglit-header-chat-search .aglit-chat-search-input) {
+  background: var(--aglit-material-bar);
+  -webkit-backdrop-filter: var(--aglit-material-filter);
+  backdrop-filter: var(--aglit-material-filter);
+}
+
 /* Header actions (every width): New chat, Chats, Notifications and Menu share one capsule. */
 html .aglit-remote-workspace-actions.aglit-header-segment {
   gap: 2px;
   height: 44px;
   padding: 0 4px;
   border-radius: 16px;
-  background: var(--aglit-material-bar);
-  -webkit-backdrop-filter: var(--aglit-material-filter);
-  backdrop-filter: var(--aglit-material-filter);
   box-shadow: var(--aglit-elev-1), var(--aglit-elev-2);
 }
 html .aglit-header-segment :is(.aglit-remote-header-icon-button, .aglit-new-chat-account-button) {
@@ -350,15 +353,51 @@ html.aglit-route-transition::view-transition-new(root) { animation: aglit-route-
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }
 
-/* Header capsule, refreshed: a pill with a hairline edge, lighter 20px glyphs,
-   a filled New chat button and a compact notification count. */
-html .aglit-remote-workspace-actions.aglit-header-segment {
-  gap: 4px;
+html :is(.aglit-remote-workspace-actions.aglit-header-segment, .aglit-header-chat-search .aglit-chat-search-input) {
   height: 46px;
-  padding: 0 5px;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--aglit-ink-1, #0a0a0a) 9%, transparent);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 10px 28px -14px rgb(0 0 0 / 0.35);
+}
+html .aglit-header-chat-search input[type='search'] {
+  height: 100%;
+  padding-inline: 42px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--aglit-ink-1);
+}
+html .aglit-header-chat-search input::placeholder,
+html .aglit-header-chat-search .aglit-chat-search-input > :is(svg, button) {
+  color: var(--aglit-ink-2);
+}
+html .aglit-header-chat-search .aglit-chat-search-input > svg {
+  left: 15px;
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.75;
+}
+html .aglit-header-chat-search .aglit-chat-search-input > button {
+  right: 4px;
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border-radius: 999px;
+}
+@media (hover: hover) {
+  html .aglit-header-chat-search .aglit-chat-search-input > button:hover {
+    background: var(--aglit-sunken);
+    color: var(--aglit-ink-1);
+  }
+}
+html .aglit-header-chat-search :is(input, button):focus-visible {
+  outline: 2px solid var(--aglit-accent);
+  outline-offset: 1px;
+}
+html .aglit-remote-workspace-actions.aglit-header-segment {
+  gap: 4px;
+  padding: 0 5px;
 }
 html .aglit-header-segment :is(.aglit-remote-header-icon-button, .aglit-new-chat-account-button) {
   width: 36px;
@@ -420,12 +459,12 @@ html .aglit-header-segment .aglit-count-badge.aglit-notification-count-badge {
 :root {
   --aglit-ease-spring: cubic-bezier(0.32, 1.25, 0.6, 1);
   /* Mostly opaque so dialog text stays legible over busy pages; the blur still hints at what is behind. */
-  --aglit-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.96);
+  --aglit-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.98);
   --aglit-glass-edge: rgb(255 255 255 / 0.55);
   --aglit-glass-filter: blur(28px) saturate(1.8);
 }
 html.dark {
-  --aglit-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.95);
+  --aglit-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.97);
   --aglit-glass-edge: rgb(255 255 255 / 0.09);
 }
 :root:root :is(.aglit-overlay-surface, [data-appearance-surface='dialog'])[data-dialog-layout='modal'],
@@ -492,13 +531,12 @@ html.dark [data-dialog-root='true'].aglit-motion-fade { background-color: rgb(0 
   border-color: var(--aglit-glass-edge);
 }
 
-/* Menus hold short text over busy content (desktop streams), so they use a
-   denser glass than dialogs: still frosted, but readable at a glance. */
+/* Menus stay frosted but readable over busy content like desktop streams. */
 :root {
-  --aglit-menu-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.92);
+  --aglit-menu-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.96);
 }
 html.dark {
-  --aglit-menu-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.9);
+  --aglit-menu-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.95);
 }
 :root:root:root .aglit-motion-pop > .aglit-overlay-surface,
 :root:root:root [data-employee-selector-dialog="true"] {
@@ -508,7 +546,7 @@ html.dark {
   background-color: transparent !important;
 }
 :root:root:root .aglit-motion-page[data-motion-state] {
-  background-color: rgb(var(--aglit-color-surface-rgb) / 0.9) !important;
+  background-color: var(--aglit-menu-glass-fill) !important;
 }
 
 /* Phones: full-page dialogs open as a glass sheet that slides up over the
@@ -544,7 +582,7 @@ html.dark {
   max-height: none !important;
   border-radius: 28px 28px 0 0 !important;
   border-top: 1px solid var(--aglit-glass-edge, rgb(255 255 255 / 0.5)) !important;
-  background-color: rgb(var(--aglit-color-surface-rgb) / 0.86) !important;
+  background-color: var(--aglit-glass-fill) !important;
   -webkit-backdrop-filter: blur(36px) saturate(1.7);
   backdrop-filter: blur(36px) saturate(1.7);
   box-shadow: 0 -18px 60px -30px rgb(0 0 0 / 0.45) !important;

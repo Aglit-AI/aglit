@@ -1,6 +1,7 @@
 import { isRemoteClientLeaseRevoked } from '../../remote/remote-client-revocation-lease';
 import { remoteClientRequestContext } from '../../remote/remote-client-request-context';
 import { RemoteSessionService } from '../../remote/remote-session-service';
+import type { RemoteAccessService } from '../../remote/remote-access-service';
 import * as fs from 'node:fs';
 import { getLocalSdkAuthorizationHeaders } from '../../sdk/local-sdk-authorization';
 import * as path from 'node:path';
@@ -10,6 +11,11 @@ import { PathManager } from '../../../utils/path-manager';
 import { FileStorageManager } from '../file-storage-manager';
 
 type WebRtcRole = 'host' | 'viewer';
+
+const revokeSessionTurn = (sessionId: string): void => {
+  if (!container.isRegistered('RemoteAccessService')) return;
+  void container.resolve<RemoteAccessService>('RemoteAccessService').revokeRemoteDesktopTurnSession(sessionId);
+};
 type RemoteDesktopWebRtcStreamType = 'desktop' | 'app' | 'browser';
 
 type SupervisorRoutingState = {
@@ -70,6 +76,7 @@ interface RemoteDesktopWebRtcSession {
   streamId: string;
   target?: RemoteDesktopWebRtcSessionTarget;
   iceServers?: RemoteDesktopWebRtcIceServer[];
+  tailnetOnly?: true;
   hostUfrag?: string;
   createdAt: number;
   updatedAt: number;
@@ -993,6 +1000,7 @@ export class RemoteDesktopWebRtcService {
     let removedRevoked = false;
     for (const [sessionId, session] of merged) {
       if (session.remoteClientSessionId && isRemoteClientLeaseRevoked(this.userDataPath, session.remoteClientSessionId)) {
+        revokeSessionTurn(sessionId);
         removedRevoked = true;
         continue;
       }
@@ -1017,6 +1025,7 @@ export class RemoteDesktopWebRtcService {
           : pendingAgeMs > UNANSWERED_SESSION_VIEWER_IDLE_TTL_MS);
       if (answeredViewerIdle || unansweredViewerIdle || now - session.updatedAt > SESSION_TTL_MS) {
         this.sessions.delete(id);
+        revokeSessionTurn(id);
         removed = true;
       }
     }
@@ -1049,7 +1058,8 @@ export class RemoteDesktopWebRtcService {
     chatSessionId: string,
     streamId: string,
     target?: RemoteDesktopWebRtcSessionTarget,
-    iceServers?: RemoteDesktopWebRtcIceServer[]
+    iceServers?: RemoteDesktopWebRtcIceServer[],
+    tailnetOnly = false
   ): RemoteDesktopWebRtcSession {
     this.syncSessions();
     const now = Date.now();
@@ -1069,9 +1079,9 @@ export class RemoteDesktopWebRtcService {
       target,
       // An explicit empty list is the authenticated local guest's host-only
       // policy. Persist it so discovery and reconnect never restore public ICE.
-      ...(Array.isArray(iceServers)
-        ? { iceServers: cloneIceServers(iceServers) }
-        : {}),
+      ...(tailnetOnly
+        ? { tailnetOnly: true as const, iceServers: [] }
+        : Array.isArray(iceServers) ? { iceServers: cloneIceServers(iceServers) } : {}),
       createdAt: now,
       updatedAt: now,
       discoveryUpdatedAt: now,
@@ -1120,6 +1130,7 @@ export class RemoteDesktopWebRtcService {
       return null;
     }
     this.sessions.delete(sessionId);
+    revokeSessionTurn(sessionId);
     this.persistSessionsToDisk();
     return session;
   }
@@ -1407,6 +1418,7 @@ export class RemoteDesktopWebRtcService {
     discoveryUpdatedAt: number;
     target?: RemoteDesktopWebRtcSessionTarget;
     iceServers: RemoteDesktopWebRtcIceServer[];
+    tailnetOnly?: true;
   }> {
     this.syncSessions();
     const threshold = Number.isFinite(since) ? since : 0;
@@ -1442,6 +1454,7 @@ export class RemoteDesktopWebRtcService {
             : session.updatedAt,
         target: session.target,
         iceServers: cloneIceServers(session.iceServers ?? getRemoteDesktopWebRtcIceServers()),
+        ...(session.tailnetOnly === true ? { tailnetOnly: true as const } : {}),
       }));
   }
 
@@ -1456,6 +1469,7 @@ export class RemoteDesktopWebRtcService {
     discoveryUpdatedAt: number;
     target?: RemoteDesktopWebRtcSessionTarget;
     iceServers: RemoteDesktopWebRtcIceServer[];
+    tailnetOnly?: true;
   }> {
     this.syncSessions();
     const threshold = Number.isFinite(since) ? since : 0;
@@ -1487,6 +1501,7 @@ export class RemoteDesktopWebRtcService {
             : session.updatedAt,
         target: session.target,
         iceServers: cloneIceServers(session.iceServers ?? getRemoteDesktopWebRtcIceServers()),
+        ...(session.tailnetOnly === true ? { tailnetOnly: true as const } : {}),
       }));
   }
 

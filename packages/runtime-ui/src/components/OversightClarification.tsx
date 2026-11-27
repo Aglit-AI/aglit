@@ -1,3 +1,4 @@
+import { NotificationActions } from './notifications/NotificationActions';
 import type { NativeUserInputAnswers, SessionPausedAction } from '@aglit-ai/types';
 import { useNotificationTodo } from './notifications/ChatTodoButton';
 import { useRef, useState } from 'react';
@@ -8,6 +9,7 @@ import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { RuntimeAPI } from '../api/runtime-api';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import { submitNativeInputAnswer } from './chat/nativeUserInputReply';
+import { NativeUserInputQuestion, NativeUserInputTakeover } from './chat/NativeUserInputResource';
 
 export function OversightClarification({ row, action, onBusyChange, onAnswered, onSkip, onSend }: {
   row: Extract<OversightItem, { kind: 'clarification' }>;
@@ -93,13 +95,16 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
   };
   if (sent) return null;
   if (!question) return null;
+  const resourceScope = { employeeId: row.employeeId, sessionId: row.sessionId, deviceId: row.deviceId ?? undefined };
   return <div className="space-y-3">
+      {questions.length > 1 && <p className="text-xs text-[var(--aglit-color-secondary)]">Question {questionIndex + 1} of {questions.length}</p>}
+      <p className="whitespace-pre-wrap break-words text-sm font-semibold leading-snug text-[var(--aglit-color-text)]"><NativeUserInputQuestion text={question.question} scope={resourceScope} /></p>
+      {action.approvalResource && <div data-swipe-ignore><NativeUserInputTakeover resource={action.approvalResource} scope={resourceScope} /></div>}
+    <NotificationActions>
     <form className="space-y-2" onSubmit={event => {
       event.preventDefault();
       void submitReply(answer);
     }}>
-      {questions.length > 1 && <p className="text-xs text-[var(--aglit-color-secondary)]">Question {questionIndex + 1} of {questions.length}</p>}
-      <p className="whitespace-pre-wrap break-words text-sm font-semibold leading-snug text-[var(--aglit-color-text)]">{question.question}</p>
       {question.isSecret ? <label className="block">
         <span className="sr-only">Private answer</span>
         <input type="password" autoComplete="off" value={answer} disabled={busy}
@@ -114,5 +119,6 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
       followUpDisabled={busy} isLoadingOverride={busy}
       placeholder={options.length ? 'Or write an answer…' : lastQuestion ? 'Answer…' : 'Answer, then next question…'} /></div>}
     {error && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>}
+    </NotificationActions>
   </div>;
 }

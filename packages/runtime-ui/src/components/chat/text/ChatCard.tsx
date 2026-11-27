@@ -14,7 +14,9 @@ export type ChatCardKind =
 type CardProps = HTMLAttributes<HTMLDivElement> & { onOpenReasoning?: () => void };
 /** The primary agent is plain; every incoming participant uses the same user card. */
 export function getChatCardBubbleClass(kind: ChatCardKind, interactive = false): string {
-  const horizontalInset = 'border-x px-4';
+  // Plain assistant cards have no side border: the interactive hover rule
+  // otherwise colors those two edges blue. User/agent input keeps its neutral bubble.
+  const horizontalInset = kind === 'user' || kind === 'agent-input' ? 'border-x px-4' : 'px-4';
   if (kind === 'user' || kind === 'agent-input')
     return `chat-message-user-bubble chat-message-font w-full min-w-0 max-w-[640px] rounded-3xl border-y ${horizontalInset} py-4 break-words relative overflow-hidden`;
   return interactive && kind === 'thought'

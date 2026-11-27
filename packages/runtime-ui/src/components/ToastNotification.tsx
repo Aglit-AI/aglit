@@ -19,7 +19,7 @@ const ToastNotification = memo(function ToastNotification({
   const { t } = useTypedTranslation();
   const [isVisible, setIsVisible] = useState(true);
   const chromeClassName =
-    'rounded-lg border border-white/30 bg-black text-white shadow-[0_20px_48px_rgba(0,0,0,0.45)]';
+    'rounded-lg border border-[var(--aglit-color-border)] bg-black text-white shadow-[0_20px_48px_rgba(0,0,0,0.45)]';
 
   useEffect(() => {
     const timer = setTimeout(() => {

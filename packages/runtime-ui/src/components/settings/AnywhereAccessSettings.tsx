@@ -5,6 +5,11 @@ import { useAuth } from '../../hooks/useAuth';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { getRemoteRuntime } from '../../config/remote-runtime';
 
+type AnywhereAccessSettingsReadback = {
+  success: boolean;
+  settings?: { enableAnywhereAccess?: boolean; requireTwoFactor?: boolean; remoteDesktopTailnetOnly?: boolean };
+};
+
 /** Uses the existing device setting and OAuth boundary; agent IDs grant no access. */
 export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnly = false }: {
   onChange?: (enabled: boolean) => void;
@@ -15,6 +20,8 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnl
   const titleId = useId();
   const descriptionId = useId();
   const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [tailnetOnly, setTailnetOnly] = useState<boolean | null>(null);
+  const [tailnetSaving, setTailnetSaving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
@@ -24,18 +31,22 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnl
   useEffect(() => {
     let current = true;
     setEnabled(null);
+    setTailnetOnly(null);
     setError(null);
-    void typedApi.get('/system/settings').then(result => {
+    void typedApi.call<AnywhereAccessSettingsReadback>({ method: 'GET', path: '/system/settings' }).then(result => {
       if (!result.success) throw new Error('Unable to load Anywhere Access.');
       if (current) {
         setEnabled(result.settings?.enableAnywhereAccess === true);
+        if (typeof result.settings?.remoteDesktopTailnetOnly === 'boolean') {
+          setTailnetOnly(result.settings.remoteDesktopTailnetOnly);
+        }
         onChange?.(result.settings?.enableAnywhereAccess === true);
       }
     }).catch(() => { if (current) setError('Unable to load Anywhere Access.'); });
     return () => { current = false; };
   }, [user?.id, reload, onChange]);
   async function toggle() {
-    if (busy || isSigningIn) return;
+    if (busy || tailnetSaving || isSigningIn) return;
     setBusy(true);
     setError(null);
     try {
@@ -86,6 +97,29 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnl
     }
     finally { setBusy(false); }
   }
+  async function toggleTailnetOnly() {
+    if (!user || getRemoteRuntime().enabled || tailnetOnly === null || tailnetSaving || busy || isSigningIn) return;
+    setTailnetSaving(true);
+    setError(null);
+    try {
+      const desired = !tailnetOnly;
+      const result = await typedApi.call<{ success: boolean; tailnetOnly?: boolean }>({
+        method: 'PUT', path: '/system/settings/remote-desktop/tailnet-only', body: { tailnetOnly: desired },
+      });
+      const readback = await typedApi.call<AnywhereAccessSettingsReadback>({
+        method: 'GET', path: '/system/settings', skipCache: true,
+      });
+      if (readback.success && typeof readback.settings?.remoteDesktopTailnetOnly === 'boolean') {
+        setTailnetOnly(readback.settings.remoteDesktopTailnetOnly);
+      }
+      if (!result.success || result.tailnetOnly !== desired || !readback.success ||
+          readback.settings?.remoteDesktopTailnetOnly !== desired) {
+        throw new Error('Tailnet only setting not confirmed');
+      }
+    } catch {
+      setError('Unable to confirm the Tailnet only setting.');
+    } finally { setTailnetSaving(false); }
+  }
   async function showFingerprint() {
     setFingerprintError(false);
     try {
@@ -97,7 +131,7 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnl
       setFingerprint(value);
     } catch { setFingerprintError(true); }
   }
-  const pending = busy || isSigningIn;
+  const pending = busy || tailnetSaving || isSigningIn;
   return <section aria-labelledby={titleId} className="rounded-xl border border-neutral-200 bg-white p-5 text-sm text-neutral-950">
     <div className="flex items-center justify-between gap-5">
       <div className="min-w-0">
@@ -123,6 +157,16 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnl
       ))}
     </div>
     {!securityOnly && <p className="mt-4 border-t border-neutral-100 pt-3 text-xs leading-5 text-neutral-500">New devices need a one-time code from this computer.</p>}
+    {!securityOnly && Boolean(user) && !getRemoteRuntime().enabled && tailnetOnly !== null && (
+      <label className="mt-3 flex min-h-11 items-center justify-between gap-4 text-xs">
+        <span>
+          <span className="block font-medium">Tailnet only</span>
+          <span className="block text-neutral-500">New remote desktop sessions must connect over Tailscale.</span>
+        </span>
+        <input type="checkbox" className="h-5 w-5 shrink-0" checked={tailnetOnly} disabled={pending}
+          onChange={() => void toggleTailnetOnly()} />
+      </label>
+    )}
     {canShowFingerprint && <div className="mt-3 text-xs">
       {fingerprint ? <>
         <span className="font-medium">Computer fingerprint</span>

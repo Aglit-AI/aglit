@@ -1,3 +1,4 @@
+import { NotificationActions } from './notifications/NotificationActions';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNotificationTodo } from './notifications/ChatTodoButton';
 import { useQuery } from '@tanstack/react-query';
@@ -165,6 +166,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
       {proofs.length > 0 && <CompletionProofGallery proofs={proofs} deviceId={deviceId} employeeId={employeeId} />}
     </div>
     {todos.isError && !todoItems && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">To-dos could not be loaded.</p>}
+    <NotificationActions>
     {canDecide && <div className="space-y-2">
       {/* The decision this card waits for: two buttons, the filled one completes. */}
       <div className="flex items-center justify-end gap-2">
@@ -184,6 +186,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     </div>}
     {notice && <p role="status" className="text-xs font-medium text-[var(--aglit-color-secondary)]">{notice}</p>}
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
+    </NotificationActions>
   </>;
 
   return <ChatScreenStage scope={scope} top={chrome.top} card={card} cardOnly />;

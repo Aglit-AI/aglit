@@ -6094,7 +6094,7 @@ components:
             type: string
         status:
           type: string
-          enum: [draft, active, paused, ready_for_review, completed]
+          enum: [draft, active, paused, ready_for_review, completed, cancelled]
         priority:
           type: string
           enum: [p0, p1, p2]
@@ -6400,7 +6400,7 @@ components:
           $ref: '#/components/schemas/TaskSequenceGraph'
         status:
           type: string
-          enum: [draft, active, paused, ready_for_review, completed]
+          enum: [draft, active, paused, ready_for_review, completed, cancelled]
         priority:
           type: string
           enum: [p0, p1, p2]
@@ -6493,7 +6493,7 @@ components:
                 minLength: 1
         status:
           type: string
-          enum: [draft, active, paused, ready_for_review, completed]
+          enum: [draft, active, paused, ready_for_review, completed, cancelled]
         priority:
           type: string
           enum: [p0, p1, p2]

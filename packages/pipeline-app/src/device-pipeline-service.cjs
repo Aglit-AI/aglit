@@ -486,13 +486,13 @@ function createDevicePipelineService(options = {}) {
         for(const value of Object.values(state.pipelines))for(const openId of openRunIds(value)){
           const run=getRunRecord(value.id,openId);
           const admittedSource=run.cacheReuse?.source?.layout==='reusable-v1'?run.buildDirectory:undefined;
-          const owns=run.buildDirectory===directory||run.nodes.some(node=>node.branch&&reusable.buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch),admittedSource)===directory);
+          const owns=run.buildDirectory===directory||run.nodes.some(node=>node.branch&&reusable.buildSourceDirectory(branchCache(run,node.branch),admittedSource)===directory);
           if(!owns)continue;
           // Open runs share lanes: another commit may take this directory once
           // no unclosed step of an open run is inside it. A run's later local
           // step restores its own commit first (see launch).
           for(const command of run.commands){
-            const node=run.nodes.find(item=>item.key===command.key),selected=node?.branch?reusable.buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch),admittedSource):run.buildDirectory;
+            const node=run.nodes.find(item=>item.key===command.key),selected=node?.branch?reusable.buildSourceDirectory(branchCache(run,node.branch),admittedSource):run.buildDirectory;
             if(selected===directory&&command.attempts.some(attempt=>['running','interrupted'].includes(attempt.status)&&attempt.closureConfirmed!==true))throw Error('Original Pipeline command retains its source');
           }
         }
@@ -546,6 +546,7 @@ function createDevicePipelineService(options = {}) {
     const run={id,pipelineId:value.id,repositoryId:value.repositoryId,sourceCommit:value.sourceCommit,configRevision:value.configRevision,
       config:clone(value.config),nodes:clone(value.nodes),sourcePaths:clone(value.sourcePaths),packagePath:value.packagePath,packageName:value.packageName,cacheDirectory,buildDirectory,
       scriptDefinitions,previousRunId:previous?.id,cacheReuse:{source:sourceReuse,branches:{}},status:'running',createdAt:now(),startedAt:now(),commands:value.nodes.map(node=>({id:node.key,key:node.key,status:'pending',attempts:[]}))};
+    if(isReleaseRehearsal(value)&&sourceReuse.layout==='reusable-v1')run.isolatedReleaseRehearsal=true;
     saveRun(run);
     value.runIds=[id,...value.runIds].slice(0,MAX_HISTORY);openRun(value,id);delete value.pendingSourceCommit;delete value.waitReason;delete value.admissionWaitReason;value.status='running';save();
   }
@@ -564,6 +565,14 @@ function createDevicePipelineService(options = {}) {
     }
     return scriptDefinitions;
   }
+  function isReleaseRehearsal(value){
+    return value.packagePath==='examples/pipeline-release-rehearsal'&&process.platform==='darwin'&&
+      stateRoot===path.join(os.homedir(),'.aglit-ai','pipeline','pdev','Aglit Computer Use','profile','pipelines');
+  }
+  function branchCache(run,branch){
+    const cache=path.join(run.cacheDirectory,'branches',branch);
+    return openRuns.isRehearsalBranch(run,branch)?path.join(cache,'rehearsal-runs',run.id):cache;
+  }
   // A lane is one source directory. It is held while any open run has an
   // unclosed local attempt there; remote targets serialize their own lanes.
   // A platform lane no working run still holds, when every step of this
@@ -571,6 +580,11 @@ function createDevicePipelineService(options = {}) {
   function freeLane(value,working){
     const lanes=new Set(value.nodes.map(node=>node.branch));
     if(lanes.has(undefined)||lanes.has(null)||lanes.has(''))return null;
+    if(isReleaseRehearsal(value)){
+      const newcomer={packagePath:value.packagePath,isolatedReleaseRehearsal:true};
+      return value.nodes.find(node=>!node.needs.length&&(value.gates[node.key]??node.enabledByDefault)!==false&&
+        working.every(run=>!openRuns.laneBlocksStep(value,run,newcomer,node,{isRunPromoted,isRepairActive})))?.branch??null;
+    }
     const busy=new Set();
     for(const run of working){
       const branches=openRuns.busyBranches(value,run,{isRunPromoted,isRepairActive});
@@ -580,14 +594,13 @@ function createDevicePipelineService(options = {}) {
     return [...lanes].find(branch=>!busy.has(branch))||null;
   }
   // The older open run that still works in this platform lane, if any.
-  function olderLaneHolder(value,run,branch){
+  function olderLaneHolder(value,run,node){
     const ids=openRunIds(value),position=ids.indexOf(run.id);
     if(position<0)return null;
     for(const id of ids.slice(position+1)){
       let other;try{other=getRunRecord(value.id,id);}catch{continue;}
       if(other.deployment)continue;
-      const busy=openRuns.busyBranches(value,other,{isRunPromoted,isRepairActive});
-      if(!busy||busy.has(branch))return other;
+      if(openRuns.laneBlocksStep(value,other,run,node,{isRunPromoted,isRepairActive}))return other;
     }
     return null;
   }
@@ -621,7 +634,7 @@ function createDevicePipelineService(options = {}) {
       const admittedSource=run.cacheReuse?.source?.layout==='reusable-v1'?run.buildDirectory:undefined;
       for(const command of run.commands){
         const node=run.nodes.find(item=>item.key===command.key);
-        const selected=node?.branch?reusable.buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch),admittedSource):run.buildDirectory;
+        const selected=node?.branch?reusable.buildSourceDirectory(branchCache(run,node.branch),admittedSource):run.buildDirectory;
         if(selected===directory&&command.attempts.some(attempt=>attempt.kind!=='remote'&&['running','interrupted'].includes(attempt.status)&&attempt.closureConfirmed!==true))return true;
       }
     }
@@ -999,7 +1012,7 @@ function createDevicePipelineService(options = {}) {
     // The common reusable source remains frozen for common/join stages.
     if(node.branch && !remote){
       if(run.cacheReuse?.source?.layout==='reusable-v1'){
-        buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch),run.buildDirectory);
+        buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(branchCache(run,node.branch),run.buildDirectory);
         if(waitForSourceLane())return;
         privateMkdir(path.dirname(buildDirectory));
         // Checkout once per branch/run. Following commands share its workspace,
@@ -1062,7 +1075,7 @@ function createDevicePipelineService(options = {}) {
     const directory=attemptDirectory(run,attempt);privateMkdir(directory);
     delete command.retainedRetryAttemptId;
     command.attempts.push(attempt);command.status='running';delete command.waitReason;delete command.admissionNotStarted;saveRun(run);
-    const nodeCache=node.branch?path.join(run.cacheDirectory,'branches',node.branch):run.cacheDirectory;
+    const nodeCache=node.branch?branchCache(run,node.branch):run.cacheDirectory;
     const context={pipelineId:run.pipelineId,runId:run.id,commandId:node.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,
       node:clone(node),scriptSha256:node.command?digest(run.scriptDefinitions[scriptKey(node)]):undefined,instructionSha256:node.agent?digest(node.agent):undefined,cwd:path.resolve(buildDirectory,node.packageSource || run.packagePath),cacheDirectory:nodeCache,buildDirectory};
     let admissionStarted=false;
@@ -1301,7 +1314,7 @@ function createDevicePipelineService(options = {}) {
         command.deferredForNewerAt??=now();command.waitReason='Builds when Production is approved; a newer commit has this lane';continue;
       }
       delete command.deferredForNewerAt;
-      const holder=node.branch&&!run.deployment?olderLaneHolder(value,run,node.branch):null;
+      const holder=node.branch&&!run.deployment?olderLaneHolder(value,run,node):null;
       if(holder){command.waitReason='Waiting for run '+holder.sourceCommit.slice(0,10)+' to close its '+node.branch+' lane';continue;}
       await launch(run,node,command);
     }

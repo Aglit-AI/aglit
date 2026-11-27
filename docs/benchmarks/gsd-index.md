@@ -61,7 +61,7 @@ answering `fleet_health` returns `model_benchmarks`: raw counters for chats acti
 past 7 days, grouped by the model that produced most output tokens and the effective
 reasoning effort (session override → legacy session setting for unmanaged agents → agent
 default → "Provider default"). The dialog sums groups across computers, then shows rates.
-Groups under 10 chats are hidden by default; green marks the best group per metric.
+Groups under 10 chats are hidden by default unless they have a recorded incident; green marks the best eligible group per metric.
 
 | Metric | Source |
 | --- | --- |
@@ -73,6 +73,9 @@ Groups under 10 chats are hidden by default; green marks the best group per metr
 | Todos given up | `todo-list.json` cancellations except `no_longer_needed`; reopened todos shown alongside |
 | Tokens, cost | `chat_session_model_usage`; cost only for priced models |
 | Tool failures, system failures | usage events; failed turns and failed/recovered/restarted runs (not counted against the model) |
+| High severity events, low severity events | Explicit incidents recorded in the evaluation window, grouped by the model at the time of recording |
+
+Use `p1_system` with `action: record_incident` in the originating chat or task. Provide a brief `summary` and either `severity: high` (serious impact) or `severity: low` (limited impact). The runtime captures the chat, linked task if any, model, and registered project. **Projects → Incidents** shows the selected computer's recent project incidents with model and severity filters and a link back to each source chat. Evaluation sums counts from reporting computers; incidents are not inferred or backfilled from chat history.
 
 Counters started Nov 23 2026; turn time, model quits and person stops start with the
 release that added this tab, so early numbers cover fewer turns than chats.

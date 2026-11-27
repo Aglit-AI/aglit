@@ -205,6 +205,7 @@ $defs:
           commits: {type: integer}
           fast_forward: {type: boolean}
           pushed: {type: boolean}
+          reason: {type: string, enum: [nothing_to_merge], description: 'The reviewed range produces no file changes against the base; no push is needed.'}
           conflicts: {type: array, items: {type: string}}
           build_check:
             type: object
@@ -317,6 +318,7 @@ $defs:
                 sha: {type: string}
                 title: {type: string}
                 date: {type: string}
+                is_merge: {type: boolean}
                 chat_url: {type: string}
                 comment_url: {type: string}
                 proofs:

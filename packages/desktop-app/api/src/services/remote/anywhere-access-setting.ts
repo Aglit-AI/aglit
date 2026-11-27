@@ -12,6 +12,21 @@ export class AnywhereAccessSettingError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
+export async function requireAnywhereAccessOwner(
+  deps: Pick<AnywhereAccessSettingDependencies, 'account' | 'computerUse' | 'deviceId' | 'owner'>
+) {
+  let account: { userId: string; email?: string };
+  try { account = await deps.account(); }
+  catch { throw new AnywhereAccessSettingError(401, 'Aglit account session expired. Sign in again.'); }
+  const deviceId = deps.computerUse ? await deps.deviceId() : undefined;
+  if (deviceId !== undefined) {
+    const owner = await deps.owner();
+    if (owner && (owner.userId !== account.userId || owner.deviceId !== deviceId))
+      throw new AnywhereAccessSettingError(403, 'Sign in as this Computer Use installation owner before changing remote access.');
+  }
+  return { account, deviceId };
+}
+
 /** Shared owner-authorized operation for tools, settings and the native CLI. */
 export async function changeAnywhereAccessSetting(body: unknown, deps: AnywhereAccessSettingDependencies) {
   if (!body || typeof body !== 'object' || Array.isArray(body) ||
@@ -22,17 +37,9 @@ export async function changeAnywhereAccessSetting(body: unknown, deps: AnywhereA
     throw new AnywhereAccessSettingError(400, 'Invalid enableAnywhereAccess. Must be a boolean');
   if (requireTwoFactor !== undefined && requireTwoFactor !== true)
     throw new AnywhereAccessSettingError(400, 'Security codes are required and cannot be disabled');
-  let session: { userId: string; email?: string };
-  try { session = await deps.account(); }
-  catch { throw new AnywhereAccessSettingError(401, 'Aglit account session expired. Sign in again.'); }
-  if (deps.computerUse) {
-    const deviceId = await deps.deviceId();
-    const owner = await deps.owner();
-    if (owner && (owner.userId !== session.userId || owner.deviceId !== deviceId))
-      throw new AnywhereAccessSettingError(403, 'Sign in as this Computer Use installation owner before changing remote access.');
-    if (enableAnywhereAccess) await deps.rememberOwner({ userId: session.userId, deviceId });
-  }
-  const result = await deps.apply(session.userId, enableAnywhereAccess, requireTwoFactor as true | undefined);
+  const { account, deviceId } = await requireAnywhereAccessOwner(deps);
+  if (deviceId !== undefined && enableAnywhereAccess) await deps.rememberOwner({ userId: account.userId, deviceId });
+  const result = await deps.apply(account.userId, enableAnywhereAccess, requireTwoFactor as true | undefined);
   return { success: true as const, message: 'Anywhere access setting updated successfully',
     enableAnywhereAccess, publicUrl: result.publicUrl, requireTwoFactor: result.requireTwoFactor };
 }

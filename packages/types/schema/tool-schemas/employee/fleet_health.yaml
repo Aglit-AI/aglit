@@ -107,6 +107,8 @@ $defs:
             model_stops: {type: integer, minimum: 0}
             user_stops: {type: integer, minimum: 0}
             stopped_for_wrong_work: {type: integer, minimum: 0}
+            high_severity_events: {type: integer, minimum: 0}
+            low_severity_events: {type: integer, minimum: 0}
             questions_asked: {type: integer, minimum: 0}
             turn_questions_asked: {type: integer, minimum: 0}
             task_questions_asked: {type: integer, minimum: 0}

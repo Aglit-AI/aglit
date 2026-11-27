@@ -49,7 +49,8 @@ export function resolveCodexUserInput(params: unknown, options: {
 }): Promise<CodexUserInputResponse>;
 export function validateCodexUserInputRequest(params: unknown, scope: { threadId: string; turnId: string }): CodexUserInputRequest;
 export function validateCodexUserInputResponse(request: CodexUserInputRequest, response: unknown): CodexUserInputResponse;
-export function codexUserInputHistory(request: CodexUserInputRequest, answers?: CodexUserInputResponse['answers']): {
+export function codexUserInputHistory(request: CodexUserInputRequest, answers?: CodexUserInputResponse['answers'],
+  resource?: { uri: string; label: string }): {
   role: 'assistant' | 'user'; content: string;
   metadata: { source: string; excludeFromLLM: boolean; nativeUserInputItemId: string;
     nativeThreadId: string; nativeTurnId: string; messageId: string };

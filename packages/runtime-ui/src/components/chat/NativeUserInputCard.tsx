@@ -1,16 +1,20 @@
-import { useId, useRef, useState } from 'react';
+import { type ContextType, useContext, useId, useRef, useState } from 'react';
 import type { NativeUserInputAnswers, NativeUserInputRequest } from '@aglit-ai/types';
 
 import { canReplyToNativeInput } from './nativeUserInputReply';
+import { NativeUserInputQuestion, NativeUserInputResourceContext, NativeUserInputTakeover } from './NativeUserInputResource';
 
 type Props = {
   request: NativeUserInputRequest;
   onAnswer: (answers: NativeUserInputAnswers) => Promise<void>;
   answerInPlace?: boolean;
+  takeover?: ContextType<typeof NativeUserInputResourceContext>;
 };
 
 /** One compact presentation for every native request. */
-export function NativeUserInputCard({ request, onAnswer, answerInPlace = false }: Props) {
+export function NativeUserInputCard({ request, onAnswer, answerInPlace = false, takeover }: Props) {
+  const contextTakeover = useContext(NativeUserInputResourceContext);
+  const resourceContext = takeover ?? contextTakeover;
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
   const [answered, setAnswered] = useState(false);
@@ -48,7 +52,7 @@ export function NativeUserInputCard({ request, onAnswer, answerInPlace = false }
       className="my-2 min-w-0 max-w-[720px] space-y-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-neutral-900">
       {request.questions.map((question, index) => (
         <div key={question.id} role="group" aria-labelledby={`${questionId}-${index}`} className="min-w-0 space-y-1.5">
-          <p id={`${questionId}-${index}`} className="whitespace-pre-wrap break-words text-xs leading-4">{question.question}</p>
+          <p id={`${questionId}-${index}`} className="whitespace-pre-wrap break-words text-xs leading-4"><NativeUserInputQuestion text={question.question} scope={resourceContext?.scope} /></p>
           {question.options?.length ? (
             <div className="flex flex-wrap gap-1.5">
               {question.options.map(option => (
@@ -77,6 +81,7 @@ export function NativeUserInputCard({ request, onAnswer, answerInPlace = false }
           ) : null}
         </div>
       ))}
+      {resourceContext && <NativeUserInputTakeover {...resourceContext} />}
       {!chatReply ? <button type="button" disabled={!complete || sending} onClick={() => submit(answers)}
         className="min-h-8 rounded-lg bg-neutral-950 px-3 py-1 text-xs font-medium text-white disabled:opacity-40">
         {sending ? 'Sending answer…' : hasPrivateAnswer ? 'Send private answer' : 'Send answer'}

@@ -31,7 +31,7 @@ const ErrorToast = memo(function ErrorToast({
   return (
     <div
       data-aglit-toast="true"
-      className="min-w-80 max-w-md rounded-lg border border-white/30 bg-black p-4 text-white shadow-[0_20px_48px_rgba(0,0,0,0.45)]"
+      className="min-w-80 max-w-md rounded-lg border border-[var(--aglit-color-border)] bg-black p-4 text-white shadow-[0_20px_48px_rgba(0,0,0,0.45)]"
       style={{ backgroundColor: '#000000', color: '#ffffff' }}
     >
       <div className="flex items-start gap-3">

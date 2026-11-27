@@ -11,6 +11,7 @@ import { SplitDiffPreview } from '../live-stream/SplitDiffPreview';
 import { GuideHostProvider, type GuideDiffRendererProps } from './plannotator/host';
 import type { DiffFile } from './plannotator/types';
 import { plannotatorTheme } from './plannotator-theme';
+import { ReviewChatProgress } from './ReviewChatProgress';
 
 const GuideView = lazy(() => import('./plannotator/GuideView').then(module => ({ default: module.GuideView })));
 
@@ -26,7 +27,7 @@ type Props = {
   /** Feature chapters of the loaded review; null while loading. */
   onGuideChange?(guide: NonNullable<Review['guide']> | null): void;
   /** Starts a chat that shows one feature working; draws a Demonstrate button in each feature section. */
-  onDemonstrate?(feature: NonNullable<Review['guide']>[number]): Promise<void>;
+  onDemonstrate?(feature: NonNullable<Review['guide']>[number], onStarted: (sessionId: string) => void): Promise<void>;
 };
 
 class ReviewLoadError extends Error {}
@@ -259,13 +260,18 @@ function PlannotatorDiff({ files, mountCollapsed, fileScrollTarget, onFileCollap
   </details>;
 }
 
-function PublishedGuide({ review, feedback, onDemonstrate }: { review: Review; feedback?: FeedbackScope; onDemonstrate?: Props['onDemonstrate'] }) {
-  const [demo, setDemo] = useState<{ title: string; state: 'starting' | 'started' | 'failed'; message?: string }>();
-  const demonstrate = async (feature: NonNullable<Review['guide']>[number]) => {
-    if (!onDemonstrate || demo?.state === 'starting') return;
-    setDemo({ title: feature.title, state: 'starting' });
-    try { await onDemonstrate(feature); setDemo({ title: feature.title, state: 'started' }); }
-    catch (failure) { setDemo({ title: feature.title, state: 'failed', message: failure instanceof Error ? failure.message : 'Couldn’t start the chat.' }); }
+function PublishedGuide({ review, feedback, employeeId, deviceId, onDemonstrate }: Pick<Props, 'employeeId' | 'deviceId' | 'onDemonstrate'> & { review: Review; feedback?: FeedbackScope }) {
+  const [starting, setStarting] = useState<number>();
+  const [demos, setDemos] = useState<Record<number, { sessionId?: string; error?: string }>>({});
+  const demonstrate = async (feature: NonNullable<Review['guide']>[number], index: number, retry = false) => {
+    if (!onDemonstrate || starting !== undefined || (!retry && demos[index]?.sessionId)) return;
+    setStarting(index);
+    setDemos(previous => ({ ...previous, [index]: {} }));
+    try { await onDemonstrate(feature, sessionId => setDemos(previous => ({ ...previous, [index]: { sessionId } }))); }
+    catch (failure) {
+      const error = failure instanceof Error ? failure.message : 'Couldn’t start the chat.';
+      setDemos(previous => ({ ...previous, [index]: { ...previous[index], error } }));
+    } finally { setStarting(undefined); }
   };
   const [reviewed, setReviewed] = useState<boolean[]>([]);
   const [focusedFile, setFocusedFile] = useState<string | null>(null);
@@ -298,16 +304,18 @@ function PublishedGuide({ review, feedback, onDemonstrate }: { review: Review; f
     renderSectionAction: onDemonstrate ? (index: number) => {
       const feature = review.guide?.[index];
       if (!feature) return null;
-      const mine = demo?.title === feature.title ? demo : undefined;
-      return <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <button type="button" disabled={demo?.state === 'starting'} aria-label={`Demonstrate ${feature.title}`} onClick={() => void demonstrate(feature)}
+      const mine = demos[index];
+      return <div className="min-w-0 space-y-2">
+        {!mine?.sessionId && <button type="button" disabled={starting !== undefined} aria-label={`Demonstrate ${feature.title}`} onClick={() => void demonstrate(feature, index)}
           className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-[var(--aglit-color-border)] px-3 text-sm font-medium hover:enabled:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50">
-          <Play size={14} aria-hidden="true" />{mine?.state === 'starting' ? 'Starting…' : mine?.state === 'started' ? 'Started' : 'Demonstrate'}</button>
-        <span className="text-xs text-[var(--aglit-color-secondary)]">{mine?.state === 'failed' ? mine.message : 'Starts a chat that shows this feature working.'}</span>
+          <Play size={14} className={starting === index ? 'animate-pulse' : undefined} aria-hidden="true" />{starting === index ? 'Starting…' : 'Demonstrate'}</button>}
+        {mine?.sessionId && <ReviewChatProgress key={mine.sessionId} employeeId={employeeId} deviceId={deviceId} sessionId={mine.sessionId} kind="demonstration"
+          onRetry={starting === undefined ? () => void demonstrate(feature, index, true) : undefined} />}
+        {mine?.error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{mine.error}</p>}
       </div>;
     } : undefined,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [review.files, review.guide, feedback, onDemonstrate, demo]);
+  }), [review.files, review.guide, feedback, onDemonstrate, demos, starting, employeeId, deviceId]);
 
   const regroupRequest = async () => {
     const request = [
@@ -430,6 +438,9 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
   const pending = !review && !error && !unavailable;
   const selectedIndex = review?.commits.findIndex(commit => commit.sha === revision) ?? -1;
   const commits = review?.commits.slice(Math.max(0, selectedIndex)) ?? [];
+  const isMergeCommit = (commit: Review['commits'][number]) => 'is_merge' in commit && commit.is_merge === true;
+  const featureCommits = commits.filter(commit => !isMergeCommit(commit));
+  const mergeCommits = commits.filter(isMergeCommit);
   const filesByPath = new Map(review?.files.map(file => [file.path, file]));
   const guide = review?.guide ?? [];
   const guidedFiles = new Set(guide.flatMap(chapter => chapter.files.map(file => file.path)));
@@ -439,7 +450,8 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
     { sha: '', title: `Latest published ${current.review.integration_branch ?? 'dev-swarm'} commit` },
     ...current.review.commits,
   ] : [];
-  const mergeTarget = embedded && current && !current.target.projectId && review && !local && review.commits.length
+  const nothingToMerge = embedded && current && !current.target.projectId && review && !local && review.files.length === 0;
+  const mergeTarget = embedded && current && !current.target.projectId && review && !local && !nothingToMerge && review.commits.length
     ? (revision || review.head) : undefined;
   const mergeRange = async (through: string) => {
     const run = ++mergeRun.current;
@@ -453,13 +465,13 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
       });
       if (!result.success) throw Error(result.error ? String(result.error).replace(/^.*?Error:\s*/, '').slice(0, 400) : 'The project computer did not answer.');
       if (run !== mergeRun.current) return;
-      const merged = (result.data as { range_merge?: { pushed: boolean; commit: string; commits: number; fast_forward: boolean; conflicts: string[]; base: string;
+      const merged = (result.data as { range_merge?: { pushed: boolean; commit: string; commits: number; fast_forward: boolean; conflicts: string[]; base: string; reason?: string;
         build_check?: { state: string; current?: string | null; message?: string; failures?: { name: string; output: string }[] } } } | undefined)?.range_merge;
       if (!merged) throw Error('The project computer returned no merge result.');
       if (merged.conflicts.length) throw Error(`Conflicts with ${merged.base}: ${merged.conflicts.slice(0, 8).join(', ')}. Sync from ${merged.base} first, then merge again.`);
       // The exact merged tree builds on its own before anything is pushed (scripts/dev/verify-merge-tree.cjs).
       const check = merged.build_check;
-      if (check && !merged.pushed && merged.commits) {
+      if (check && !merged.pushed) {
         if (check.state === 'failed') {
           setMergeState({ step: 'failed', through, failures: check.failures,
             message: `Not merged: ${merged.base} plus this range doesn’t build on its own. It probably needs a later commit or someone’s uncommitted change.` });
@@ -472,9 +484,10 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
         if (run !== mergeRun.current) return;
         continue;
       }
-      setMergeState({ step: 'done', through, message: merged.commits
-        ? `Merged ${merged.commits} commit(s) into ${merged.base} as ${merged.commit.slice(0, 8)}${merged.fast_forward ? ' (fast-forward)' : ''}.`
-        : `${merged.base} already contains ${through.slice(0, 8)}.` });
+      if (!merged.pushed && merged.reason !== 'nothing_to_merge') throw Error('The merge was not published.');
+      setMergeState({ step: 'done', through, message: merged.pushed
+        ? `Merged the reviewed range into ${merged.base} as ${merged.commit.slice(0, 8)}${merged.fast_forward ? ' (fast-forward)' : ''}.`
+        : 'Nothing to merge.' });
       setRevision('');
       setRetry(value => value + 1);
       return;
@@ -520,6 +533,7 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
             </select>
           </label>
           {embedded && review && !local && githubLink(review, true)}
+          {nothingToMerge && <span role="status" className="text-xs text-[var(--aglit-color-secondary)]">Nothing to merge</span>}
           {mergeTarget && mergeState?.step !== 'confirm' && <button type="button" disabled={mergeState?.step === 'merging' || mergeState?.step === 'checking'}
             onClick={() => setMergeState({ step: 'confirm', through: mergeTarget })}
             className="min-h-10 rounded-lg bg-[var(--aglit-color-primary)] px-3 text-xs font-semibold text-[var(--aglit-color-on-primary)] hover:opacity-90 disabled:opacity-50">
@@ -527,7 +541,7 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
           </button>}
           {mergeState?.step === 'checking' && <button type="button" className="min-h-10 rounded-lg border border-[var(--aglit-color-border)] px-3 text-xs"
             onClick={() => { mergeRun.current++; setMergeState(undefined); }}>Stop waiting</button>}
-          {mergeState?.step === 'confirm' && mergeState.through && <div role="group" aria-label="Confirm merge" className="flex w-full flex-wrap items-center gap-2 rounded-lg bg-[var(--aglit-color-raised)] p-2 text-xs">
+          {mergeTarget && mergeState?.step === 'confirm' && mergeState.through === mergeTarget && <div role="group" aria-label="Confirm merge" className="flex w-full flex-wrap items-center gap-2 rounded-lg bg-[var(--aglit-color-raised)] p-2 text-xs">
             <p className="min-w-0 flex-1">Merge {review?.integration_branch ?? 'dev-swarm'} through <code>{mergeState.through.slice(0, 8)}</code> ({commits.length} commit(s)) into {current.review.base_branch ?? 'the base'} and push? The merged result is built on its own first, without later commits or uncommitted changes, and pushed only if it builds. Later commits stay on {review?.integration_branch ?? 'dev-swarm'}. Commits are merged as published, never rewritten.</p>
             <button type="button" className="min-h-9 rounded-md bg-[var(--aglit-color-primary)] px-3 font-semibold text-[var(--aglit-color-on-primary)]" onClick={() => void mergeRange(mergeState.through!)}>Merge and push</button>
             <button type="button" className="min-h-9 rounded-md border border-[var(--aglit-color-border)] px-3" onClick={() => setMergeState(undefined)}>Cancel</button>
@@ -561,7 +575,7 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
             </div>
             </>}
           </details>}
-          {!local && !review.commits.length && <p className="text-sm text-[var(--aglit-color-secondary)]">Nothing is waiting to merge: everything published on {review.integration_branch ?? 'dev-swarm'} is already in {review.base_branch ?? 'the base branch'}.</p>}
+          {!local && !nothingToMerge && !review.files.length && !review.commits.length && <p className="text-sm text-[var(--aglit-color-secondary)]">Nothing is waiting to merge: everything published on {review.integration_branch ?? 'dev-swarm'} is already in {review.base_branch ?? 'the base branch'}.</p>}
           {embedded && !local && !!review.local_changes?.files.length && <p className="flex flex-wrap items-center gap-2 text-sm">
             <span>{review.local_changes.files.length}{review.local_changes.files_limited ? '+' : ''} uncommitted {review.local_changes.files.length === 1 ? 'file' : 'files'} on this computer {review.local_changes.files.length === 1 ? 'is' : 'are'} not in this review.</span>
             <button type="button" className="min-h-10 rounded-full border border-[var(--aglit-color-border)] px-3 text-sm font-medium hover:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500"
@@ -575,7 +589,7 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
             {embedded && !local && review.files.length > 0 && feedback && <p className="text-xs text-[var(--aglit-color-secondary)]">
               Open a file and use the comment icon next to an added line to send feedback to its publishing chat.</p>}
             {embedded && !local && !guide.length && ungroupedFiles.length > 0 && <p className="text-sm text-[var(--aglit-color-secondary)]">No feature chapters were published for this range. Files are still available below.</p>}
-            {embedded && !local && review.files.length > 0 && <PublishedGuide review={review} feedback={feedback} onDemonstrate={props.onDemonstrate} />}
+            {embedded && !local && review.files.length > 0 && <PublishedGuide review={review} feedback={feedback} employeeId={employeeId} deviceId={deviceId} onDemonstrate={props.onDemonstrate} />}
             {local && (embedded ? <LocalChangeGroups files={review.files} />
               : <div className="divide-y divide-neutral-200">{review.files.map(file => <FileDiff key={file.path} file={file} local />)}</div>)}
             {!embedded && guide.map(chapter => <article key={chapter.title + chapter.files[0]?.path} className="rounded-lg border border-[var(--aglit-color-border)]">
@@ -595,9 +609,11 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
               {ungroupedFiles.map(file => <FileDiff key={file.path} file={file} />)}
             </details>}
           </section>
-          <details open={embedded ? undefined : true} className="space-y-2">
-            <summary className="cursor-pointer text-sm font-semibold">Commits <span className="font-normal text-[var(--aglit-color-secondary)]">{commits.length}</span></summary>
-            {commits.map(commit => <article key={commit.sha} className="space-y-2 rounded-lg border border-[var(--aglit-color-border)] p-3 text-xs">
+          {[{ label: 'Feature commits', entries: featureCommits, open: !embedded || undefined },
+            { label: 'Merge commits', entries: mergeCommits, open: undefined }].map(({ label, entries, open }) => entries.length > 0 && (
+          <details key={label} open={open} className="space-y-2">
+            <summary className="cursor-pointer text-sm font-semibold">{label} <span className="font-normal text-[var(--aglit-color-secondary)]">{entries.length}</span></summary>
+            {entries.map(commit => <article key={commit.sha} className="space-y-2 rounded-lg border border-[var(--aglit-color-border)] p-3 text-xs">
               <p className="break-words font-semibold">{commit.title}</p>
               <p className="flex flex-wrap gap-x-2 text-[var(--aglit-color-secondary)]">
                 <code>{commit.sha.slice(0, 7)}</code>
@@ -618,7 +634,7 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
                 </li>)}
               </ul>}
             </article>)}
-          </details>
+          </details>))}
         </div>}
       </div>;
   return embedded ? content : <Dialog isOpen onClose={onClose} title="Status" showHeaderIcon={false} maxWidth="3xl"

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { readCommitLinks, commitLinkFacts } from './benchmark-commit-links';
 import path from 'node:path';
 import { container } from 'tsyringe';
 import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
@@ -6,6 +7,8 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import { ensureBenchmarkHistory, readEvaluationHistory, type EvaluationQuestion, type EvaluationTurn } from './benchmark-history-backfill';
 import { summarizeModelUsage, type ModelUsageRow } from '../task/task-session-lifecycle';
+import type { IncidentCount } from '../chat/chat-incidents';
+import { currentModelOwner } from '../provider/user-model-connections';
 
 // GSD benchmark per model + reasoning effort, computed on this computer only from counters
 // (never task or message text). Every field is a raw sum so the Console can add computers
@@ -16,6 +19,7 @@ export type ModelBenchmark = {
   // system failure (failed turn, or a failed, recovered or restarted run) that is not the model's doing.
   employee_id: string; employee_name: string; interrupted: boolean;
   sessions: number; turns: number;
+  git_measured_sessions: number; linked_commit_sessions: number; shipped_to_master_sessions: number;
   timed_turns: number; working_ms: number; waiting_ms: number;
   input_tokens: number; output_tokens: number; cached_input_tokens: number;
   cost_usd?: number; cost_partial?: boolean;
@@ -23,6 +27,7 @@ export type ModelBenchmark = {
   tool_calls: number; tool_failures: number;
   failed_turns: number; stuck_sessions: number; model_stops: number; user_stops: number;
   stopped_for_wrong_work: number; questions_asked: number; turn_questions_asked: number; task_questions_asked: number;
+  high_severity_events: number; low_severity_events: number;
   evaluated_turns: number; evaluated_tasks: number;
   todos: number; todos_completed: number; todos_cancelled: number; todos_reopened: number;
   tasks: number; tasks_completed: number; rated_good: number; rated_bad: number;
@@ -68,7 +73,7 @@ type TodoFacts = { total: number; completed: number; cancelled: number; reopened
 // What a chat's own files say: its model setting, effort override, linked task and todo counts.
 type SessionFacts = {
   chatModel?: string; effortOverride?: string; hasOverrideKey: boolean; legacyEffort?: string; taskId?: string; todos?: TodoFacts;
-  explicitStops: number[];
+  explicitStops: number[]; project?: string; thread?: string;
 };
 type CachedFacts = { configMtime: number; todoMtime: number; facts: SessionFacts };
 const factsCache = new Map<string, CachedFacts>();
@@ -103,6 +108,8 @@ async function sessionFacts(sessionPath: string): Promise<SessionFacts> {
     chatModel: text(settings.chatModel), effortOverride: text(config?.reasoningEffortOverride),
     hasOverrideKey: Object.prototype.hasOwnProperty.call(config ?? {}, 'reasoningEffortOverride'),
     legacyEffort: text(settings.reasoningEffort), taskId: text(config?.taskId), todos,
+    project: text(config.project) ?? text(config.workingDirectory),
+    thread: text(config.nativeCodexHistory?.threadId),
     explicitStops: (Array.isArray(config.stopAudit) ? config.stopAudit : [])
       .filter(stop => stop?.routeToolOrigin === 'chat_stop_route' && stop.explicitUserActionSource === 'stop_button')
       .map(stop => Date.parse(stop.timestamp)).filter(Number.isFinite),
@@ -127,9 +134,11 @@ function emptyGroup(model: string, effort: string, employee_id: string, employee
     questions: 0, approvals_requested: 0, approvals_approved: 0, approvals_rejected: 0,
     tool_calls: 0, tool_failures: 0, failed_turns: 0, stuck_sessions: 0, model_stops: 0, user_stops: 0,
     stopped_for_wrong_work: 0, questions_asked: 0, turn_questions_asked: 0, task_questions_asked: 0,
+    high_severity_events: 0, low_severity_events: 0,
     evaluated_turns: 0, evaluated_tasks: 0,
     todos: 0, todos_completed: 0, todos_cancelled: 0, todos_reopened: 0,
     tasks: 0, tasks_completed: 0, rated_good: 0, rated_bad: 0, tools: [],
+    git_measured_sessions: 0, linked_commit_sessions: 0, shipped_to_master_sessions: 0,
   };
 }
 
@@ -144,7 +153,24 @@ export async function readModelBenchmarks(storage: FileStorageManager, since: nu
     cachedResult = { at: Date.now(), rows };
     rows.catch(() => { if (cachedResult?.rows === rows) cachedResult = undefined; });
   }
-  return { history, ...await cachedResult.rows };
+  const [benchmarks, owner] = await Promise.all([cachedResult.rows, currentModelOwner(storage).catch(() => undefined)]);
+  if (!owner) return { history, ...benchmarks };
+  const incidents = await storage.taskRuntime<IncidentCount[]>('session.lifecycle.incidentCounts', { ownerId: owner.ownerId, since });
+  const key = (model: string, effort: string, employeeId: string) => [model, effort, employeeId].join('\u0000');
+  const rows = benchmarks.rows.map(row => ({ ...row }));
+  const byKey = new Map(rows.filter(row => !row.interrupted).map(row => [key(row.model, row.effort, row.employee_id), row]));
+  const employeeNames = new Map(rows.map(row => [row.employee_id, row.employee_name]));
+  for (const incident of incidents) {
+    const groupKey = key(incident.model, incident.effort, incident.employeeId);
+    let row = byKey.get(groupKey);
+    if (!row) {
+      row = emptyGroup(incident.model, incident.effort, incident.employeeId, employeeNames.get(incident.employeeId) ?? 'Unknown employee', false);
+      rows.push(row);
+      byKey.set(groupKey, row);
+    }
+    row[incident.severity === 'high' ? 'high_severity_events' : 'low_severity_events'] += incident.count;
+  }
+  return { history, ...benchmarks, rows };
 }
 
 async function computeModelBenchmarks(storage: FileStorageManager, since: number): Promise<Benchmarks> {
@@ -182,6 +208,9 @@ async function computeModelBenchmarks(storage: FileStorageManager, since: number
       questionEvents.get(id(session)) ?? [], fact.explicitStops, since);
     return { fact, evaluation };
   });
+  // Read each chat's selected repository once; unavailable synced folders remain unknown.
+  const projects = [...new Set(sessionEvidence.map(({ fact }) => fact.project).filter((value): value is string => Boolean(value)))];
+  const commitLinks = new Map(await mapLimit(projects, 4, async project => [project, await readCommitLinks(project, since)] as const));
   // Linked tasks' status and rating, read in SQL rather than loading every task.
   const taskIds = [...new Set(sessionEvidence.map(({ fact }) => fact.taskId).filter((value): value is string => Boolean(value)))];
   const tasks = new Map((taskIds.length
@@ -214,6 +243,12 @@ async function computeModelBenchmarks(storage: FileStorageManager, since: number
     const before = { ...row };
 
     row.sessions += 1;
+    const commits = commitLinkFacts(fact.project ? commitLinks.get(fact.project) : undefined, session.sessionId, fact.thread);
+    if (commits) {
+      row.git_measured_sessions += 1;
+      if (commits.linked) row.linked_commit_sessions += 1;
+      if (commits.shipped) row.shipped_to_master_sessions += 1;
+    }
     row.stopped_for_wrong_work += evaluation.stoppedForWrongWork;
     row.questions_asked += evaluation.questionsAsked;
     row.turn_questions_asked += evaluation.questionsInEvaluatedTurns;

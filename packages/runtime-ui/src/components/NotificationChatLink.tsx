@@ -44,14 +44,14 @@ export function NotificationChatTitleLink({ href, label, onOpen, compact }: {
   // hover and pressed background and a trailing chevron.
   return <a href={href} data-managed-chat-link
     className={`group min-w-0 max-w-full gap-1 leading-5 text-[var(--aglit-color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 ${compact
-      ? '-mx-2 flex w-[calc(100%+1rem)] items-center rounded-lg px-2 py-1 text-xs font-medium transition-colors hover:bg-neutral-500/10 active:bg-neutral-500/15'
+      ? '-mx-2 flex w-[calc(100%+1rem)] items-center rounded-lg px-2 py-1 text-sm font-semibold transition-colors hover:bg-neutral-500/10 active:bg-neutral-500/15'
       : 'inline-flex items-start text-sm font-semibold underline-offset-4 hover:underline focus-visible:rounded'}`}
     onClick={event => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       navigateEmployeeChatLink(href, event);
       onOpen?.();
     }}>
-    <span className={`min-w-0 whitespace-normal [overflow-wrap:anywhere] ${compact ? 'flex-1' : ''}`} title={label}>{label}</span>
+    <span className={compact ? 'min-w-0 flex-1 truncate' : 'min-w-0 whitespace-normal [overflow-wrap:anywhere]'} title={label}>{label}</span>
     <ChevronRight className={`h-4 w-4 shrink-0 text-[var(--aglit-color-secondary)] transition-transform group-hover:text-[var(--aglit-color-text)] ${compact ? 'group-hover:translate-x-0.5' : 'mt-0.5'}`} aria-hidden="true" />
   </a>;
 }

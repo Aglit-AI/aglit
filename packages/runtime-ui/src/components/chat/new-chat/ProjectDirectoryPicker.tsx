@@ -7,7 +7,8 @@ import { Dialog } from '../../Dialog';
 import { MiddleEllipsis } from '../../ui/MiddleEllipsis';
 import { browseProject, directoryCompletionQuery, isVisibleProjectDirectory, projectName, projectSeparator, type ProjectDirectory } from './projectDirectory';
 
-const button = 'rounded-lg border border-neutral-200 px-3 py-2 text-xs text-neutral-900 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-neutral-500';
+const primaryButtonStyle = { backgroundColor: 'var(--aglit-ink)', color: 'var(--aglit-surface)' };
+const button = 'rounded-lg border border-neutral-200 px-3 py-2 text-xs disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-neutral-500';
 type Props = { employeeId: string; teamId?: string; value: string | null; projects: string[]; preferenceError?: string; supported: boolean; onSelect(path: string): void; onClose(): void; onAddProject?(): void; embedded?: boolean; initiallyCreating?: boolean };
 
 export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, preferenceError, supported, onSelect, onClose, onAddProject, embedded = false, initiallyCreating = false }: Props) {
@@ -128,7 +129,7 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
       {!creating && saving && <p role="status" className="text-xs text-neutral-600">Opening project…</p>}
       {!creating && error && <p role="alert" className="text-xs text-red-700">{error}</p>}
       {!creating && !embedded && <>
-        <div className="flex justify-end gap-2"><button type="button" className={button} onClick={onClose}>Cancel</button><button type="button" className={`${button} bg-black text-white`} onClick={onAddProject ?? (() => setCreating(true))}>Add project</button></div>
+        <div className="flex justify-end gap-2"><button type="button" className={button} onClick={onClose}>Cancel</button><button type="button" className={button} style={primaryButtonStyle} onClick={onAddProject ?? (() => setCreating(true))}>Add project</button></div>
       </>}
       {creating && <form className="space-y-3" onSubmit={event => { event.preventDefault(); void choose(); }}>
         <p className="text-sm text-neutral-600">Choose an existing folder.</p>
@@ -158,7 +159,7 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
           {!loading && supported && !suggestions.length && <li role="presentation" className="p-3 text-xs text-neutral-500">No matching subfolders. You can still add the directory you entered.</li>}
         </ul>
         {directory?.truncated && <p className="text-xs text-neutral-500">Some folders are omitted. Type a more specific directory path.</p>}
-        <div className="flex justify-end gap-2"><button type="button" className={button} disabled={saving} onClick={() => embedded ? onClose() : setCreating(false)}>Back</button><button type="submit" className={`${button} bg-black text-white`} disabled={saving || !supported || !input.trim()}>{saving ? 'Adding…' : 'Add project'}</button></div>
+        <div className="flex justify-end gap-2"><button type="button" className={button} disabled={saving} onClick={() => embedded ? onClose() : setCreating(false)}>Back</button><button type="submit" className={button} style={primaryButtonStyle} disabled={saving || !supported || !input.trim()}>{saving ? 'Adding…' : 'Add project'}</button></div>
       </form>}
     </div>;
   return embedded ? content : <Dialog isOpen onClose={() => { if (!saving) onClose(); }} title={creating ? 'Add project' : 'Choose a project'} maxWidth="lg"

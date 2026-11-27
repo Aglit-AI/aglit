@@ -6,7 +6,8 @@ import { customerHostChatDeviceMatches, subscribeCustomerHostTransport } from '.
 import { privateNativeRuntimeBridge, subscribePrivateNativeRuntimeInvalidation } from '../api/private-native-runtime';
 import { chatReadReconnectDelay, isConfirmedMissingChatError, shouldRevokeChatRead } from '../utils/restoredChatRead';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
-import { nativeChatReadScope } from '../utils/warmChatRead';
+import { captureWarmChatRead, nativeChatReadScope, revokeWarmChatRead } from '../utils/warmChatRead';
+import { deleteRecentChatSnapshot, readRecentChatSnapshot } from '../utils/recentChatSnapshotCache';
 import { readLegacyNativeChatDevice } from '../utils/legacyNativeDockChat';
 import { followOpenTaskReassignment } from '../utils/taskReassignmentNavigation';
 import { IdentitySingleFlight } from '../components/chat/multi-chat/identitySingleFlight';
@@ -201,6 +202,22 @@ export function useRestoredDockChatState(
           if (!currentRequest()) return;
           const key = miniChatIdentityKey(chat);
           let includeFirstPage = initialPages.has(key) && !keys.has(key);
+          const cacheIdentity = includeFirstPage && chat.deviceId && accountScopeKey.startsWith('email:')
+            ? { account: accountScopeKey, deviceId: chat.deviceId, employeeId: chat.employeeId, sessionId: chat.sessionId }
+            : null;
+          const cached = cacheIdentity && await Promise.race([
+            readRecentChatSnapshot(cacheIdentity),
+            waitForRestoreRetry(controller.signal, 150).then(() => null),
+          ]);
+          if (!currentRequest()) return;
+          const cachedHistory = cached && !cached.sessionContext?.__aglitPlaceholderSnapshot && cached.messages.some(message =>
+            message.role === 'assistant' && !message.hidden && message.messageType !== 'thought' &&
+            message.metadata?.isReasoning !== true && typeof message.content === 'string' && Boolean(message.content.trim())
+          ) ? cached : null;
+          if (cachedHistory) includeFirstPage = false;
+          const closedReceipt = chat.openReason === 'restored' && chat.deviceId && accountScopeKey.startsWith('email:')
+            ? useWebChatDockStore.getState().refreshViewedUpdate(chat).then(result => result.closed, () => false)
+            : null;
           let silentReconnect = false;
           const readQueued = () => deviceQueue.run(
             JSON.stringify([accountScopeKey, key, requestGeneration]),
@@ -267,15 +284,14 @@ export function useRestoredDockChatState(
               checkedKeys.add(key);
               return;
             }
-            const context = conversation?.sessionContext as Record<string, unknown> | undefined;
-            if (
-              conversation.id !== chat.sessionId ||
-              conversation.employeeId !== chat.employeeId ||
-              (context?.deviceId != null && typeof context.deviceId !== 'string') ||
-              !customerHostChatDeviceMatches(
-                chat.deviceId, context?.deviceId as string | null | undefined, chat.employeeId
-              )
-            ) {
+            const matchesChat = (candidate: SessionConversation) => {
+              const candidateDeviceId = candidate.sessionContext?.deviceId;
+              return candidate.id === chat.sessionId && candidate.employeeId === chat.employeeId &&
+                (candidateDeviceId == null || typeof candidateDeviceId === 'string') &&
+                customerHostChatDeviceMatches(chat.deviceId, candidateDeviceId, chat.employeeId);
+            };
+            if (!matchesChat(conversation)) {
+              if (cacheIdentity) void deleteRecentChatSnapshot(cacheIdentity);
               checkedKeys.add(key);
               revoke(key);
               return;
@@ -286,10 +302,47 @@ export function useRestoredDockChatState(
               chat, destination, taskId, controller.signal
             ).catch(() => false)) return;
             if (!currentRequest()) return;
-            if (includeFirstPage) {
+            if (closedReceipt) {
+              const applyClose = (closed: boolean) => {
+                if (!closed || !currentRequest()) return false;
+                const dock = useWebChatDockStore.getState();
+                const restored = dock.chats.find(candidate =>
+                  candidate.openReason === 'restored' && miniChatIdentityKey(candidate) === key);
+                if (!restored) return false;
+                dock.forgetRestoredChat(accountScopeKey, restored, true);
+                revoke(key);
+                return true;
+              };
+              const removed = closedReceipt.then(applyClose);
+              if (await Promise.race([removed, waitForRestoreRetry(controller.signal, 300).then(() => false)]) || !currentRequest()) return;
+            }
+            const updateHistory = (history: SessionConversation) =>
               useSessionConversationStore.getState().updateConversation(chat.sessionId, {
+                ...history,
+                sessionContext: { ...history.sessionContext, deviceId: deviceKey },
+              });
+            const cacheMatchesWorkspace = cachedHistory &&
+              (cachedHistory.sessionContext?.workspaceId ?? null) === (conversation.sessionContext?.workspaceId ?? null);
+            if (cachedHistory && !cacheMatchesWorkspace && cacheIdentity) void deleteRecentChatSnapshot(cacheIdentity);
+            const canPaintCache = cacheMatchesWorkspace &&
+              captureWarmChatRead(accountScopeKey, chat.deviceId, conversation)?.();
+            if (includeFirstPage) updateHistory(conversation);
+            if (canPaintCache) {
+              updateHistory({
                 ...conversation,
-                sessionContext: { ...conversation.sessionContext, deviceId: deviceKey },
+                title: conversation.title || cachedHistory.title,
+                messages: cachedHistory.messages,
+                toolExecutions: [],
+                sessionContext: {
+                  ...conversation.sessionContext,
+                  nextMessageOffset: cachedHistory.messages.length,
+                  loadedMessageCount: cachedHistory.messages.length,
+                  hasOlderMessages: Boolean(cachedHistory.sessionContext?.hasOlderMessages ||
+                    Number(conversation.sessionContext?.totalMessages) > cachedHistory.messages.length),
+                  nextToolExecutionOffset: 0,
+                  loadedToolExecutionCount: 0,
+                  hasOlderToolExecutions: Number(conversation.sessionContext?.totalToolCalls) > 0,
+                },
               });
             }
             // Account layouts omit task metadata. Recover the binding from this
@@ -304,12 +357,37 @@ export function useRestoredDockChatState(
             // Publish each authenticated identity in saved layout order without
             // waiting for another device. The dock reserves pending positions.
             publish();
+            if (cachedHistory) {
+              try {
+                const refreshed = await getRuntimeAPI().getChat(chat.sessionId, chat.employeeId,
+                  INITIAL_CHAT_HISTORY_READ, chat.deviceId,
+                  { revalidateAuthorization: true, signal: controller.signal });
+                if (!currentRequest()) return;
+                if (refreshed.success === false) throw refreshed;
+                const latest = (refreshed.conversation ?? refreshed.chat) as SessionConversation | undefined;
+                if (latest && matchesChat(latest) &&
+                    (latest.sessionContext?.workspaceId ?? null) === (conversation.sessionContext?.workspaceId ?? null)) {
+                  if (useWebChatDockStore.getState().chats.some(candidate => miniChatIdentityKey(candidate) === key)) {
+                    updateHistory(latest);
+                  }
+                } else if (latest) {
+                  throw Object.assign(new Error('Chat identity mismatch'), { code: 'chat_identity_mismatch' });
+                }
+              } catch (error) {
+                if (!currentRequest() || !shouldRevokeChatRead(error)) return;
+                if (chat.deviceId) revokeWarmChatRead(accountScopeKey, chat.deviceId, chat.sessionId);
+                throw error;
+              }
+            }
           } catch (error) {
             if (!currentRequest()) return;
             if (isConfirmedMissingChatError(error)) {
-              useWebChatDockStore.getState().forgetMissingRestoredChat(accountScopeKey, chat);
+              useWebChatDockStore.getState().forgetRestoredChat(accountScopeKey, chat);
             }
-            if (shouldRevokeChatRead(error)) revoke(key);
+            if (shouldRevokeChatRead(error)) {
+              if (cacheIdentity) void deleteRecentChatSnapshot(cacheIdentity);
+              revoke(key);
+            }
             const attempt = retryCounts.get(key) ?? (silentReconnect ? 1 : 0);
             const delayMs = chatReadReconnectDelay(error, attempt);
             if (delayMs !== null) {

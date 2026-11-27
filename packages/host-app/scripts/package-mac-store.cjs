@@ -86,12 +86,24 @@ function cleanupUploadedWork(work,candidate,observed){
 }
 // Preserve completed builds awaiting promotion and existing upload custody;
 // retire only incomplete, unsubmitted producer outputs.
-function retireUnuploadedBuilds(parent,current){
+function retireUnuploadedBuilds(parent,current,openSources){
+ if(!openSources)return;
  for(const name of fs.readdirSync(parent)){
   const work=path.join(parent,name),match=/^(\d+\.\d+\.\d+)-([1-9][0-9]{0,3})$/.exec(name);
-  if(!match||work===current||fs.existsSync(path.join(work,'build-complete.json'))||fs.existsSync(path.join(work,'upload-intent.json')))continue;
-  for(const directory of [path.join(work,'distribution'),path.join(work,'runtime'),path.join(work,'oauth-proxy'),controllerOutput(match[1],match[2])])
-   fs.rmSync(directory,{recursive:true,force:true});
+  if(!match||work===current)continue;
+  try{
+   files.directory(work,true);
+   if(['build-complete.json','upload-intent.json','uploaded-build.json'].some(file=>files.read(path.join(work,file))))continue;
+   const intent=files.read(path.join(work,'build-intent.json'));
+   if(!intent)continue;
+   const {source}=JSON.parse(intent.bytes);
+   if(!/^[a-f0-9]{40}$/.test(source||'')||openSources.has(source))continue;
+   for(const directory of [path.join(work,'distribution'),path.join(work,'runtime'),path.join(work,'oauth-proxy'),controllerOutput(match[1],match[2])]){
+    let stat;try{stat=fs.lstatSync(directory);}catch(error){if(error.code==='ENOENT')continue;throw error;}
+    need(stat.isDirectory()&&!stat.isSymbolicLink());files.directory(directory);
+    fs.rmSync(directory,{recursive:true});
+   }
+  }catch{continue;}
  }
 }
 // Every master commit allocates a new build number, so completed but never
@@ -104,11 +116,10 @@ function retireUnuploadedBuilds(parent,current){
 // at a manual Production gate; a build such a run may still promote is never
 // retired. The catalog (state.json openRunIds + retainedRunIds) is the
 // authority, since a record can say cancelled while its run awaits closure.
-// Without a readable catalog, fall back to run.status. Read-only; null means
-// the run state is unknown.
-const FINISHED_RUN_STATES=new Set(['succeeded','failed','cancelled']);
+// Candidate and deployment references are pins even for closed runs. Without
+// a readable catalog the references are unknown and no payload is retired.
 function openRunSources(buildRoot=root,home=require('node:os').homedir()){
- const pipelineId=/(?:^|\/)(pipeline-[a-f0-9]{32})(?:\/|$)/.exec(buildRoot)?.[1];
+ const pipelineId=buildRoot.split(path.sep).find(part=>/^pipeline-[a-f0-9]{32}$/.test(part));
  if(!pipelineId)return null;
  const stateRoots=[
   path.join(home,'Library/Application Support/Aglit Computer Use (Staging)/Aglit AI (Staging)/pipelines'),
@@ -121,30 +132,29 @@ function openRunSources(buildRoot=root,home=require('node:os').homedir()){
  };
  const sources=new Set();let found=false;
  for(const stateRoot of stateRoots){
-  const runs=path.join(stateRoot,'runs',pipelineId);
   let catalog=null;
   try{
    const state=JSON.parse(fs.readFileSync(path.join(stateRoot,'state.json'),'utf8'));
    const entries=state?.pipelines;
    catalog=(Array.isArray(entries)?entries.find(entry=>entry?.id===pipelineId):entries?.[pipelineId])??null;
-  }catch(error){if(error.code!=='ENOENT')catalog=undefined;}
-  if(catalog){
-   found=true;
-   const ids=[...(Array.isArray(catalog.openRunIds)?catalog.openRunIds:[]),...(Array.isArray(catalog.retainedRunIds)?catalog.retainedRunIds:[])];
-   if(!Array.isArray(catalog.openRunIds))return null;
-   for(const id of ids){
-    if(!/^[a-f0-9-]{36}$/.test(id))return null;
-    try{sources.add(readRun(runs,id).sourceCommit);}catch{return null;}
-   }
-   continue;
-  }
-  let names;try{names=fs.readdirSync(runs);}catch(error){if(error.code==='ENOENT'&&catalog===null)continue;return null;}
+  }catch(error){if(error.code!=='ENOENT')return null;}
+  if(!catalog)continue;
   found=true;
-  for(const name of names){
-   if(!/^[a-f0-9-]{36}\.json$/.test(name))continue;
-   let run;try{run=readRun(runs,name.slice(0,-5));}catch{return null;}
-   if(typeof run.status!=='string')return null;
-   if(!FINISHED_RUN_STATES.has(run.status))sources.add(run.sourceCommit);
+  if(!Array.isArray(catalog.openRunIds))return null;
+  if(catalog.retainedRunIds!==undefined&&!Array.isArray(catalog.retainedRunIds))return null;
+  for(const id of [...catalog.openRunIds,...(catalog.retainedRunIds??[])]){
+   if(typeof id!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id))return null;
+   try{sources.add(readRun(path.join(stateRoot,'runs',pipelineId),id).sourceCommit);}catch{return null;}
+  }
+  for(const [index,candidates] of [[catalog.stageCandidates,true],[catalog.stageDeployed,false]]){
+   if(!index||typeof index!=='object'||Array.isArray(index))return null;
+   for(const entry of Object.values(index)){
+    if(candidates&&!Array.isArray(entry))return null;
+    for(const reference of candidates?entry:[entry]){
+     if(!/^[a-f0-9]{40}$/.test(reference?.sourceCommit||''))return null;
+     sources.add(reference.sourceCommit);
+    }
+   }
   }
  }
  return found?sources:null;
@@ -162,14 +172,15 @@ function retireSupersededBuilds(parent,current,keepNewest=2,openSources=openRunS
  }).sort((a,b)=>a.version===b.version?b.build-a.build:b.version.localeCompare(a.version,undefined,{numeric:true}));
  for(const [index,entry] of completed.entries()){
   if(index<keepNewest){result.kept.push(entry.name);continue;}
-  let source=null;try{source=JSON.parse(fs.readFileSync(path.join(entry.work,'build-complete.json'),'utf8')).source;}catch{}
-  if(typeof source!=='string'){result.deferred.push(entry.name);continue;}
+  let source=null;try{source=JSON.parse(files.read(path.join(entry.work,'build-complete.json')).bytes).source;}catch{}
+  if(typeof source!=='string'||!/^[a-f0-9]{40}$/.test(source)){result.deferred.push(entry.name);continue;}
   if(openSources.has(source)){result.protectedByOpenRuns.push(entry.name);continue;}
   const removed=[];
   try{
+   files.directory(entry.work,true);
    for(const directory of [path.join(entry.work,'distribution'),path.join(entry.work,'runtime'),path.join(entry.work,'oauth-proxy'),controllerOutput(entry.version,String(entry.build))]){
     let s;try{s=fs.lstatSync(directory);}catch(error){if(error.code==='ENOENT')continue;throw error;}
-    need(s.isDirectory()&&!s.isSymbolicLink());
+    need(s.isDirectory()&&!s.isSymbolicLink());files.directory(directory);
     fs.rmSync(directory,{recursive:true});removed.push(path.basename(directory));
    }
    if(removed.length){
@@ -189,8 +200,14 @@ async function macAppStore({source,nativeAdmission},buildOnly){
  const parent=path.join(root,'.deploy-state/mac-app-store');await files.privateDirectory(parent,true);
  const work=path.join(parent,value.marketingVersion+'-'+value.buildNumber),recordFile=path.join(work,'build-complete.json');
  await nativeAdmission.verify();
+ if(buildOnly){
+  try{
+   const openSources=openRunSources();
+   retireUnuploadedBuilds(parent,work,openSources);
+   console.log(JSON.stringify({phase:'mac-app-store-retention',...retireSupersededBuilds(parent,work,2,openSources)}));
+  }catch(error){console.warn('Mac App Store build retention deferred: '+error.message);}
+ }
  if(!fs.existsSync(work)){
-  retireUnuploadedBuilds(parent,work);
   process.env.CSC_KEYCHAIN=require('../../../scripts/deploy/mac-store-signing-keychain.cjs').prepare().keychainPath;
   files.exclusiveDirectory(work);
   files.exclusive(path.join(work,'build-intent.json'),JSON.stringify({source,descriptorSha256:original.sha256,nativeBuildInputSha256:nativeAdmission.identity,createdAt:Date.now()})+'\n');
@@ -262,4 +279,4 @@ if(require.main===module){
  try{const args=process.argv.slice(2);need(args.length===2&&args[0]==='--native-build');nativeBuild(args[1]);}
  catch(error){console.error(error?.code==='AGLIT_MAC_STORE_NATIVE_BUILD'&&['runtime','controller','oauth','package'].includes(error.stage)?'Mac App Store native build failed ('+error.stage+'); retain the original private output.':'Mac App Store distribution build is unconfirmed; retain the original private output.');process.exitCode=1;}
 }
-module.exports={retireSupersededBuilds,openRunSources,parseRelease,readProfile,unchangedProfile,retainIncompleteNativeBuild,nativeBuild,buildMacAppStore,publishMacAppStore};
+module.exports={retireSupersededBuilds,retireUnuploadedBuilds,openRunSources,parseRelease,readProfile,unchangedProfile,retainIncompleteNativeBuild,nativeBuild,buildMacAppStore,publishMacAppStore};

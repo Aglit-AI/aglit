@@ -227,7 +227,7 @@ export function validateTaskDefinition(
       return reject(source, 'invalid_task_definition', `task definition requires ${field}`);
     }
   }
-  if (!['draft', 'active', 'paused', 'ready_for_review', 'completed'].includes(String(source.status))) {
+  if (!['draft', 'active', 'paused', 'ready_for_review', 'completed', 'cancelled'].includes(String(source.status))) {
     return reject(source, 'invalid_task_definition', 'task definition has invalid status');
   }
   if (!Array.isArray(source.trigger)) {

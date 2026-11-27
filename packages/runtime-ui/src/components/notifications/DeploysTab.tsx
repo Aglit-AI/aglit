@@ -2,8 +2,10 @@
 // review, verify each feature) or Release features (its Pipelines tab, with every gate). Below, each Pipeline
 // step reads like its phone notification: "Pipeline · step succeeded", newest first.
 import { useEffect, useRef, useState } from 'react';
-import { useQueries } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
+import { RuntimeApiEndpoint } from '@aglit-ai/types';
 import { Check, ChevronRight, Circle, GitMerge, Loader2, Rocket, X } from 'lucide-react';
+import { getRuntimeAPI } from '../../api/runtime-api';
 import { p1_systemTools } from '../../generated/tool-client';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
@@ -13,7 +15,7 @@ import { ProjectPickerButton } from '../chat/new-chat/NewChatProjectCard';
 import { readLastUsedProject, rememberLastUsedProject } from '../chat/new-chat/useNewChatProjectDirectory';
 
 type Computer = { deviceId: string; employeeId: string; name: string };
-type Project = Computer & { key: string; projectName: string; path: string };
+type Project = Computer & { id: string; key: string; projectName: string; path: string };
 type StepRow = { key: string; title: string; outcome: 'succeeded' | 'failed' | 'running' | 'waiting';
   detail?: string; commit?: string; at?: string; deviceId: string; computer: string };
 
@@ -33,50 +35,77 @@ const action = 'flex min-h-14 w-full items-center gap-3 rounded-2xl border borde
 export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
   const account = useWebChatDockStore(state => state.accountScopeKey);
   const devices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
-  const computers: Computer[] = devices.flatMap(device => device.employeeId
-    ? [{ deviceId: device.deviceId, employeeId: device.employeeId, name: device.deviceName?.trim() || device.deviceId }] : []);
-  // Each read goes to its own computer, so readiness follows that target rather than the page's.
-  const identity = useTaskQueryIdentity(computers[0]?.deviceId);
-  const enabled = identity.ready && computers.length > 0;
+  const identity = useTaskQueryIdentity();
+  const canLoadRegistry = identity.ready || Boolean(account);
+  const registry = useQuery({
+    queryKey: ['deploys-registered-projects', identity.key, account],
+    enabled: canLoadRegistry, staleTime: 60_000, retry: false,
+    queryFn: async ({ signal }) => {
+      const catalog = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_ACCOUNT_FOLDER_CATALOG, {
+        input: {}, cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+      });
+      return catalog.groups.filter(group => group.enabled && !group.deleted && !group.name.startsWith('_'));
+    },
+  });
+  const groups = registry.data ?? [];
+  const computers = [...new Map(groups.map(({ source }) => [JSON.stringify([source.device_id, source.employee_id]), {
+    deviceId: source.device_id, employeeId: source.employee_id,
+    name: devices.find(device => device.deviceId === source.device_id)?.deviceName?.trim() || source.device_id,
+  }])).values()];
+  const enabled = registry.isSuccess;
 
   const catalogs = useQueries({ queries: computers.map(computer => ({
-    queryKey: ['deploys-projects', identity.key, computer.deviceId, computer.employeeId],
+    queryKey: ['deploys-projects', identity.key, account, computer.deviceId, computer.employeeId],
     enabled, staleTime: 60_000, retry: false,
     queryFn: async (): Promise<Project[]> => {
       const result = await p1_systemTools.system({ action: 'get_team_projects', employee_id: computer.employeeId },
         'Load projects for Deploys', hidden(computer));
-      const listed = result.success && result.data && typeof result.data === 'object' && 'team_projects' in result.data
-        && Array.isArray(result.data.team_projects) ? result.data.team_projects as Array<Record<string, unknown>> : [];
+      const data = result.data as { team_projects?: unknown; sync_unavailable?: boolean } | undefined;
+      if (!result.success || result.isError || result.deferred || !Array.isArray(data?.team_projects) || data.sync_unavailable) {
+        throw new Error('Project catalog unavailable');
+      }
+      const listed = data.team_projects as Array<Record<string, unknown>>;
       return listed.flatMap(project => {
         const path = typeof project.mountedPath === 'string' ? project.mountedPath : project.requires_mount ? undefined : project.path;
         // Underscore folders (provider accounts, credentials) are app internals, not projects to ship.
-        return project.enabled === true && typeof project.name === 'string' && !project.name.startsWith('_') && typeof path === 'string' && path
-          ? [{ ...computer, key: `${computer.deviceId}:${path}`, projectName: project.name, path }] : [];
+        return project.enabled === true && typeof project.id === 'string' && typeof project.name === 'string' && !project.name.startsWith('_') && typeof path === 'string' && path
+          ? [{ ...computer, id: project.id, key: `${computer.deviceId}:${path}`, projectName: project.name, path }] : [];
       });
     },
   })) });
-  const projects = catalogs.flatMap(query => query.data ?? []);
-  const loadingProjects = catalogs.some(query => query.isPending && query.fetchStatus !== 'idle');
-  const [selection, setSelection] = useState<{ account: typeof account; key: string }>();
+  const projects = catalogs.flatMap(query => query.isError ? [] : query.data ?? []).filter(project => groups.some(group =>
+    group.id === project.id && group.source.device_id === project.deviceId && group.source.employee_id === project.employeeId));
+  const loadingProjects = (registry.isPending && registry.fetchStatus !== 'idle')
+    || catalogs.some(query => query.isPending && query.fetchStatus !== 'idle');
+  const failedCatalogs = catalogs.flatMap((query, index) => query.isError ? [{ query, computer: computers[index] }] : []);
+  const [selection, setSelection] = useState<{ account: typeof account; key: string; deviceId: string }>();
   const choose = (key: string) => {
     const project = projects.find(project => project.key === key);
     if (!project) return;
-    setSelection({ account, key });
+    setSelection({ account, key, deviceId: project.deviceId });
     rememberLastUsedProject(account, project.deviceId, project.path);
   };
   const preferred = readLastUsedProject(account);
-  const selectedKey = selection?.account === account && selection ? selection.key
-    : preferred && `${preferred.deviceId}:${preferred.path}`;
-  const selected = projects.find(project => project.key === selectedKey) ?? (loadingProjects ? undefined : projects[0]);
+  const explicitSelection = selection?.account === account ? selection : undefined;
+  const selectedKey = explicitSelection?.key ?? (preferred && `${preferred.deviceId}:${preferred.path}`);
+  const selectedComputerId = explicitSelection?.deviceId ?? preferred?.deviceId;
+  const selectedCatalogFailed = failedCatalogs.some(({ computer }) => computer.deviceId === selectedComputerId);
+  const selected = selectedCatalogFailed ? undefined
+    : projects.find(project => project.key === selectedKey) ?? (loadingProjects || (!selectedKey && failedCatalogs.length) ? undefined : projects[0]);
 
-  const histories = useQueries({ queries: computers.map(computer => ({
-    queryKey: ['deploys-steps', identity.key, computer.deviceId, computer.employeeId],
-    enabled, staleTime: 30_000, refetchInterval: 60_000, retry: false,
+  const history = useQuery({
+    queryKey: ['deploys-steps', identity.key, account, selected?.deviceId, selected?.employeeId],
+    enabled: enabled && Boolean(selected), staleTime: 30_000, refetchInterval: 60_000, retry: false,
     queryFn: async (): Promise<StepRow[]> => {
+      const computer = selected;
+      if (!computer) return [];
       const result = await executeTool({ toolName: 'p1_pipeline', args: { action: 'list' }, ...hidden(computer),
         x_aglit_ai_tool_reason: 'Show recent Pipeline steps' } as Parameters<typeof executeTool>[0]);
       const data = result.data as { pipelines?: unknown } | undefined;
-      const pipelines = result.success && Array.isArray(data?.pipelines) ? data.pipelines as Array<Record<string, any>> : [];
+      if (!result.success || result.isError || result.deferred || !Array.isArray(data?.pipelines)) {
+        throw new Error('Pipeline history unavailable');
+      }
+      const pipelines = data.pipelines as Array<Record<string, any>>;
       return pipelines.flatMap(pipeline => {
         const run = pipeline.currentRun;
         if (!run || !Array.isArray(run.commands)) return [];
@@ -96,17 +125,25 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
         });
       });
     },
-  })) });
-  const steps = histories.flatMap(query => query.data ?? [])
+  });
+  const steps = [...(history.data ?? [])]
     .sort((a, b) => (Date.parse(b.at ?? '') || 0) - (Date.parse(a.at ?? '') || 0)).slice(0, 30);
 
-  if (!computers.length) return <p className="py-6 text-center text-sm text-[var(--aglit-color-secondary)]">No connected computers.</p>;
+  if (registry.isError) return <div className="space-y-2 py-6 text-center text-sm">
+    <p role="status">Couldn’t load registered projects.</p>
+    <button type="button" className="min-h-11 rounded-lg px-3 underline disabled:opacity-50" disabled={registry.isFetching}
+      onClick={() => void registry.refetch()}>{registry.isFetching ? 'Retrying…' : 'Retry'}</button>
+  </div>;
+  if (!canLoadRegistry || (loadingProjects && !computers.length)) return <p role="status" className="py-6 text-center text-sm">Loading projects…</p>;
+  if (!computers.length) return <p className="py-6 text-center text-sm text-[var(--aglit-color-secondary)]">No registered projects.</p>;
   return <div className="space-y-4 py-2">
     <ProjectActions projects={projects} selected={selected} loading={loadingProjects}
       showComputer={computers.length > 1} onChoose={choose} onNavigate={onNavigate} />
+    <DeploysReadError label="Projects unavailable" failures={failedCatalogs} />
     <section aria-label="Pipeline steps">
-      {!steps.length && <p className="py-8 text-center text-sm text-[var(--aglit-color-secondary)]">
-        {histories.some(query => query.isPending && query.fetchStatus !== 'idle') ? 'Loading steps…' : 'No Pipeline steps yet.'}</p>}
+      {selected && history.isError && <DeploysReadError label="Pipeline steps unavailable" failures={[{ query: history, computer: selected }]} />}
+      {selected && !steps.length && !history.isError && <p className="py-8 text-center text-sm text-[var(--aglit-color-secondary)]">
+        {history.isPending ? 'Loading steps…' : 'No Pipeline steps yet.'}</p>}
       {steps.map(step => <a key={step.key} href={`/projects?settings=pipelines&deviceId=${encodeURIComponent(step.deviceId)}`}
         onClick={event => { event.preventDefault(); openPipelines(step.deviceId); }}
         className="flex gap-3 border-b border-[var(--aglit-color-border)] px-2 py-3 hover:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500">
@@ -122,6 +159,23 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
         </div>
       </a>)}
     </section>
+  </div>;
+}
+
+function DeploysReadError({ label, failures }: {
+  label: string;
+  failures: Array<{ computer: Computer; query: { isFetching: boolean; refetch(): Promise<unknown> } }>;
+}) {
+  if (!failures.length) return null;
+  const retrying = failures.some(({ query }) => query.isFetching);
+  return <div className="flex flex-wrap items-center justify-between gap-x-3 text-sm">
+    <p role="status" className="min-w-0 break-words text-[var(--aglit-color-secondary)]">
+      {label}: {failures.map(({ computer }) => computer.name).join(', ')}.
+    </p>
+    <button type="button" disabled={retrying} className="min-h-11 rounded-lg px-3 underline disabled:opacity-50"
+      onClick={() => { for (const { query } of failures) void query.refetch(); }}>
+      {retrying ? 'Retrying…' : 'Retry'}
+    </button>
   </div>;
 }
 
@@ -145,7 +199,7 @@ function openPipelines(deviceId?: string) {
 /** Opens a project page tab for the chosen project on its own computer. */
 function openProject(project: Project, view: 'review' | 'pipelines') {
   const path = `/projects?${new URLSearchParams({ view, project: project.path })}`;
-  window.history.pushState({ aglitRemoteRouteScope: { deviceId: project.deviceId, employeeId: null, sessionId: null } }, '', path);
+  window.history.pushState({ aglitRemoteRouteScope: { deviceId: project.deviceId, employeeId: project.employeeId, sessionId: null } }, '', path);
   const state = window.history.state;
   window.dispatchEvent(new Event('aglit:remote-url-changed'));
   window.dispatchEvent(new PopStateEvent('popstate', { state }));
@@ -175,8 +229,8 @@ function ProjectActions({ projects, selected, loading, showComputer, onChoose, o
     </button>;
   return <section aria-label="Project" className="space-y-3">
     <div ref={menu} className="relative min-w-0">
-      <ProjectPickerButton path={selected?.path ?? null} label={selected ? label(selected) : loading ? 'Loading projects…' : 'No projects'}
-        disabled={projects.length < 2} open={open} onClick={() => setOpen(value => !value)} />
+      <ProjectPickerButton path={selected?.path ?? null} label={selected ? label(selected) : loading ? 'Loading projects…' : projects.length ? 'Choose a project' : 'No projects'}
+        disabled={projects.length === 0 || (Boolean(selected) && projects.length === 1)} open={open} onClick={() => setOpen(value => !value)} />
       {open && <ul role="listbox" aria-label="Projects"
         className="absolute left-0 top-full z-10 mt-1 max-h-72 w-72 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] p-1 shadow-lg">
         {projects.map(project => <li key={project.key} role="option" aria-selected={project.key === selected?.key}>

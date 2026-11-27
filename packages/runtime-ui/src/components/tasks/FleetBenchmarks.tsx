@@ -28,6 +28,10 @@ const minutes = (ms: number) => ms >= 360_000_000 ? `${Math.round(ms / 3_600_000
 const effortLabel = (effort: string) => effort === 'default' ? 'Provider default' : effort.replace(/^\w/, letter => letter.toUpperCase());
 
 const METRICS: Metric[] = [
+  { id: 'highSeverity', label: 'High severity events', hint: 'High severity incidents recorded for this model in the evaluation window.',
+    value: group => group.high_severity_events, format: value => value.toLocaleString() },
+  { id: 'lowSeverity', label: 'Low severity events', hint: 'Low severity incidents recorded for this model in the evaluation window.',
+    value: group => group.low_severity_events, format: value => value.toLocaleString() },
   { id: 'done', label: 'Tasks completed', hint: 'Linked tasks completed (not cancelled) out of tasks worked.', better: 1,
     value: g => ratio(g.tasks_completed, g.tasks), format: pct, detail: g => `${g.tasks_completed} of ${g.tasks}` },
   { id: 'rating', label: 'Satisfaction', hint: 'Thumbs up out of rated reviews.', better: 1,
@@ -148,6 +152,7 @@ const BOARD: Array<{ id: string; short: string; mobile?: boolean }> = [
   { id: 'wrongwork', short: 'Wrong work', mobile: true }, { id: 'stops', short: 'Quits', mobile: true },
   { id: 'interruptions', short: 'Interruptions' }, { id: 'questionsTurn', short: 'Questions/turn' }, { id: 'questionsTask', short: 'Questions/task' },
   { id: 'gaveup', short: 'Gave up' }, { id: 'throughput', short: 'Done/h' }, { id: 'tools', short: 'Tool fails' },
+  { id: 'highSeverity', short: 'High severity', mobile: true }, { id: 'lowSeverity', short: 'Low severity', mobile: true },
 ];
 const BOARD_COLUMNS: ScoreColumn<Row>[] = BOARD.map(column => {
   const metric = METRICS.find(candidate => candidate.id === column.id)!;
@@ -176,7 +181,7 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
     return { chats, interrupted };
   }, [devices]);
   const compared = groups.filter(group => group.sessions >= MIN_SESSIONS);
-  const shown = showSmall ? groups : compared;
+  const shown = showSmall ? groups : groups.filter(group => group.sessions >= MIN_SESSIONS || group.high_severity_events || group.low_severity_events);
   // Best value per metric among groups large enough to compare.
   const best = useMemo(() => new Map(METRICS.filter(metric => metric.better).map(metric => {
     const values = compared.map(group => metric.value(group)).filter((value): value is number => value !== undefined);

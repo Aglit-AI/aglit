@@ -765,12 +765,14 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true) {
       skipTouchId,
       deviceId,
       employeeId,
+      sessionId,
     }: {
       taskId: string;
       updates: UpdateTaskRequest;
       skipTouchId?: boolean;
       deviceId?: string;
       employeeId?: string;
+      sessionId?: string;
     }): Promise<Task> => {
       requireMutationScope();
       if (!skipTouchId && shouldRequireTouchId()) {
@@ -803,6 +805,7 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true) {
         } as P1TaskInput,
         ...requireMutationScope(),
         x_aglit_ai_tool_reason: 'Update task from Console',
+        ...(sessionId ? { sessionId } : {}),
         ...(deviceId ? { deviceId } : {}),
         ...(employeeId ? { employeeId } : {}),
       });

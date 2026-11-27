@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react';
 
-import type { P1ChatConversationSummary } from '@aglit-ai/types';
+import type { P1ChatConversationSummary, SessionModelUsage } from '@aglit-ai/types';
 import { AlertTriangle, CircleDot, ListChecks } from 'lucide-react';
 
 import { ChatParticipantAvatar } from '../chat/shared/ChatParticipantAvatar';
+import { formatUsageCost } from '../chat/shared/UsageSummary';
 import { TaskChecklistProgress } from './TaskChecklistProgress';
 import { getTaskDisplayCategories } from './taskDisplayCategories';
 import { getTaskPriority } from './taskMetadata';
@@ -67,6 +68,7 @@ export function TaskCompactMetadata({
   parentTaskLabels,
   onOpenParentTask,
   showStatus = true,
+  showUsage,
   conversation,
   progressLoading = false,
 }: {
@@ -76,6 +78,7 @@ export function TaskCompactMetadata({
   parentTaskLabels?: Map<string, ParentTaskLabel>;
   onOpenParentTask?: (parentId: string) => void;
   showStatus?: boolean;
+  showUsage?: 'cost' | 'tokens-and-cost';
   conversation?: { sessionContext?: unknown };
   progressLoading?: boolean;
 }) {
@@ -111,6 +114,8 @@ export function TaskCompactMetadata({
     requesterEmail ??
     (typeof task?.requestedByEmail === 'string' ? task.requestedByEmail.trim() : '');
   const status = getTaskExecutionLabel(summary);
+  const usage = task?.usage as SessionModelUsage | undefined;
+  const estimatedCost = usage?.estimatedCostUsd;
 
   return (
     <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5 text-[10px] font-medium text-neutral-500">
@@ -130,6 +135,16 @@ export function TaskCompactMetadata({
       ) : null}
       {priority ? (
         <TaskMetadataPill title={`Priority ${priority}`}>{priority}</TaskMetadataPill>
+      ) : null}
+      {showUsage === 'tokens-and-cost' && usage ? (
+        <span className="tabular-nums">
+          {(usage.inputTokens + usage.outputTokens).toLocaleString()} tokens
+        </span>
+      ) : null}
+      {showUsage && typeof estimatedCost === 'number' && Number.isFinite(estimatedCost) ? (
+        <span className="shrink-0 whitespace-nowrap tabular-nums" title="Estimated model cost (USD)">
+          Est. {formatUsageCost(estimatedCost)}
+        </span>
       ) : null}
       {categories.slice(0, 2).map(category => (
         <TaskMetadataPill key={category} title={category}>

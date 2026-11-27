@@ -37,6 +37,7 @@ export interface SystemSettings {
   preferredUIMode?: 'text' | 'voice';
   providerSettings?: ProviderModelSettings;
   enableAnywhereAccess?: boolean;
+  remoteDesktopTailnetOnly?: boolean;
   requireAnywhereAccessTwoFactor?: boolean;
   /**
    * Optional user-facing label for this computer in Anywhere Access flows.

@@ -16,6 +16,8 @@ p1_system:
     set_dev_swarm_automation: "Set dev swarm automation"
     list_credential_files: "List credential files"
     list_project_chats: "List project chats"
+    list_project_incidents: "List project incidents"
+    record_incident: "Record incident"
     start_merge_coordinator: "Start merge coordinator chat"
     rebind_project: "Adopt local project source"
     get_account_server: "View account server"
@@ -51,6 +53,7 @@ p1_system:
     - inspect_dev_swarm_setup
     - list_credential_files
     - list_project_chats
+    - list_project_incidents
     - get_team_projects
     - get_agent_settings
     - get_device_metadata
@@ -78,6 +81,8 @@ p1_system:
       - $ref: ./native_mcp_legacy_cancel.yaml#/$defs/P1SystemNativeMcpLegacyCancelInput
       - $ref: ./native_mcp_approval_coverage.yaml#/$defs/P1SystemNativeMcpApprovalCoverageInput
       - $ref: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
+      - $ref: ./incidents.yaml#/$defs/P1SystemListProjectIncidentsInput
+      - $ref: ./incidents.yaml#/$defs/P1SystemRecordIncidentInput
       - $ref: ./agent_settings.yaml#/$defs/P1SystemAgentSettingsInput
       - $ref: ./agent_settings.yaml#/$defs/P1SystemUpdateAgentHintsInput
       - $ref: ./model_proxy.yaml#/$defs/P1SystemModelProxyInput
@@ -140,6 +145,8 @@ p1_system:
         set_dev_swarm_automation: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         list_credential_files: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         list_project_chats: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
+        list_project_incidents: ./incidents.yaml#/$defs/P1SystemListProjectIncidentsInput
+        record_incident: ./incidents.yaml#/$defs/P1SystemRecordIncidentInput
         start_merge_coordinator: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         get_team_projects: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         initialize_project: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
@@ -192,6 +199,8 @@ p1_system:
       - $ref: ./native_mcp_approval_coverage.yaml#/$defs/P1SystemNativeMcpApprovalCoverageOutput
       - $ref: ./account_server.yaml#/$defs/P1SystemAccountServerOutput
       - $ref: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesOutput
+      - $ref: ./incidents.yaml#/$defs/P1SystemListProjectIncidentsOutput
+      - $ref: ./incidents.yaml#/$defs/P1SystemRecordIncidentOutput
       - $ref: ./agent_settings.yaml#/$defs/P1SystemAgentSettingsOutput
       - $ref: ./model_proxy.yaml#/$defs/P1SystemModelProxyOutput
       - $ref: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigOutput

@@ -7,6 +7,7 @@ import { type CredentialFolder, ensureProjectCredentialFolder, listCredentialFol
 import {projectPreferencePrincipal} from './project-preference-resolution';
 import type {ToolExecutionContext} from '../tool/tool-provider-types';
 import { listProjectChats } from '../chat/project-chat-index';
+import { listChatIncidents } from '../chat/chat-incidents';
 import { startMergeCoordinator } from './dev-swarm-merge-coordinator';
 import { stat, lstat, realpath, mkdir, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -40,7 +41,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   const reviewAction = action === 'review_dev_swarm';
   const wikiAction = action === 'read_project_wiki';
   // Project page checkout actions: path-based, on this computer's checkout only.
-  const setupActions = ['inspect_dev_swarm_setup','set_dev_swarm_branches','set_dev_swarm_automation','list_credential_files','list_project_chats','start_merge_coordinator'];
+  const setupActions = ['inspect_dev_swarm_setup','set_dev_swarm_branches','set_dev_swarm_automation','list_credential_files','list_project_chats','list_project_incidents','start_merge_coordinator'];
   const checkoutAction = ['inspect_dev_swarm_checkout','sync_dev_swarm_checkout','merge_dev_swarm_range','check_dev_swarm_range','rebuild_dev_runtime','stress_test_dev_swarm',...setupActions].includes(action);
   const isReviewAction = reviewAction || publicationAction || feedbackAction || checkoutAction;
   const byProjectId = (reviewAction || feedbackAction || wikiAction) && args.project_id !== undefined;
@@ -114,9 +115,11 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       const source = local ? await realpath(folder.local_path).catch(() => undefined) : folder.local_path;
       // A local source that no longer resolves (archived, deleted, broken temp alias) is not pickable.
       if (!source) { hiddenGroups.add(folder.account_group_id); continue; }
-      const hidden = local ? await hiddenProjectKind(source) :
+      // Preserve the legacy underscore convention alongside explicit .aglit-config markers.
+      const legacyInternal = folder.name.startsWith('_') || source.split(/[\\/]/).filter(Boolean).at(-1)?.startsWith('_');
+      const hidden = legacyInternal || (local ? await hiddenProjectKind(source) :
         // Followers cannot read the source's .aglit-config without mounting it.
-        /\bcredentials\b/i.test(folder.name);
+        /\bcredentials\b/i.test(folder.name));
       if (hidden || /^(?:\/private)?\/(?:tmp|var\/folders)\//.test(source) || local && seenSources.has(source)) hiddenGroups.add(folder.account_group_id);
       else if (local) seenSources.add(source);
     }
@@ -192,6 +195,11 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
         if (action === 'set_dev_swarm_automation') {
           await assertOwner();
           return { action, success: true, projects: [], swarm_setup: { automation: await setDevSwarmAutomation(projectPath, { auto_sync: args.auto_sync, stress_every_hours: args.stress_every_hours }) } };
+        }
+        if (action === 'list_project_incidents') {
+          const incidents = await listChatIncidents(storage, owner.ownerId, folder.account_group_id);
+          await assertOwner();
+          return { action, success: true, incidents };
         }
         if (action === 'list_project_chats') {
           // Chats on this computer working in this project: the merge coordinator's roster.

@@ -1128,6 +1128,9 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
         // The importer's native index can see the rollout before conversion is verified.
         // Only the importer may establish the first binding for an external source.
         if (metadata.externalProviderImport && !metadata.nativeCodexHistory) continue;
+        const needle = options.searchTerm?.trim().toLowerCase();
+        const matchesTask = !scope.deviceNative && Boolean(needle) &&
+          [metadata.taskId, metadata.ticketId].some(value => typeof value === 'string' && value.toLowerCase() === needle);
         const moved = typeof metadata.taskId === 'string' && bindings.isReassignedSourceChat?.(
           storage, metadata.taskId, { sessionId: scope.sourceSessionId,
             employeeId: scope.employeeId, deviceId: scope.originalDeviceId }
@@ -1135,7 +1138,7 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
         output[index] = await readCatalogue(scope, async (history, readSelectedThread, cursor) => {
           let selectedBinding: CodexHistoryBinding | undefined;
           const { summaries, exhausted } = await history.listAdmitted({
-            count: desired, searchTerm: options.searchTerm, cursor,
+            count: desired, searchTerm: matchesTask ? undefined : options.searchTerm, cursor,
             onPage: () => options.signal?.throwIfAborted(),
             admit: async (summary, rolloutPath) => {
               if (typeof summary.id !== 'string' || !safeId(summary.id)) throw Error('Native chat identity is unavailable');
@@ -1187,6 +1190,7 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
               nativeHistoryReadOnly: !canResumeNativeHistory(scope, selected),
               ...(foreign ? foreignHistoryContext(foreign.scope) : {}),
               ...(metadata.participantEmails ? { participantEmails: metadata.participantEmails } : {}),
+              ...(metadata.ticketId ? { ticketId: metadata.ticketId } : {}),
               ...(metadata.taskId ? { taskId: metadata.taskId } : {}) };
           }
           return summaries;

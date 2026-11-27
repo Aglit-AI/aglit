@@ -170,6 +170,9 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
       onSubmit={event => { event.preventDefault(); void submit(); }}>
       <TwoFactorHeader title={stage === 'complete' ? 'Device verified' : 'Verify this device'}
         description="Approve sign-in on an available computer, then enter its security code. Aglit connects to the computer that approved." />
+      {window.location.hostname === 'console.dev.aglit.ai' && stage !== 'complete' && <p className="text-sm text-[var(--aglit-color-secondary)]">
+        Using local Dev? Run <code>aglit-dev console</code> on your enrolled Dev computer to open Console with its Desktop sign-in in the agent Chrome profile.
+      </p>}
       {teams.length > 0 && <section className="space-y-1 text-sm text-[var(--aglit-color-secondary)]" aria-label="Teams receiving approval requests">
         <p className="font-medium text-[var(--aglit-color-text)]">{teams.length === 1 ? 'Team receiving the request' : 'Teams receiving the request'}</p>
         <ul className="space-y-1 break-words">

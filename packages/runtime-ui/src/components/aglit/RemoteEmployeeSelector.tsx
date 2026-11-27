@@ -436,7 +436,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
             const hasCachedEmployeeOptions =
               employeeOptions.length > 0 ||
               lastNonEmptyEmployeeOptionsRef.current.length > 0;
-            if (deferOpenUntilOptionsReady && !hasCachedEmployeeOptions) {
+            if (deferOpenUntilOptionsReady && !hasCachedEmployeeOptions && !getMobileComputersBridge()) {
               setOpeningSelectorRefresh(true);
               setOpeningSelectedLabel(selectedLabel);
               setPendingOpen(true);

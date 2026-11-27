@@ -10,6 +10,7 @@ type RemoteDesktopWebRtcRequestPayload = {
   chatSessionId: string;
   employeeId?: string;
   iceServers?: RemoteDesktopWebRtcIceServer[];
+  tailnetOnly?: true;
   streamType?: 'desktop' | 'app' | 'browser';
   appId?: string;
   appName?: string;

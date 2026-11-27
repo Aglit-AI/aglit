@@ -62,22 +62,9 @@ export async function readChatRouteSession(
       ? { account: history.account, deviceId: scope.deviceId, employeeId: scope.employeeId, sessionId }
       : null;
   let offlineFallback: SessionConversation | null = null;
+  let allowPersistedFallback = !history?.skipPersistedSnapshot;
   try {
     let cached = history?.cachedConversation ?? null;
-    if (!cached && identity && !history?.skipPersistedSnapshot) {
-      // Storage is an accelerator; blocked/private WebViews must never delay navigation.
-      let timeout: ReturnType<typeof setTimeout> | undefined;
-      try {
-        cached = await Promise.race([
-          readRecentChatSnapshot(identity),
-          new Promise<null>(resolve => {
-            timeout = setTimeout(() => resolve(null), 150);
-          }),
-        ]);
-      } finally {
-        if (timeout) clearTimeout(timeout);
-      }
-    }
     if (
       cached?.id !== sessionId ||
       cached.employeeId !== scope.employeeId ||
@@ -138,6 +125,8 @@ export async function readChatRouteSession(
         // cannot serve that chat; read the actual owner's history before delivery.
         const actualOwner = conversation.employeeId;
         cached = null;
+        offlineFallback = null;
+        allowPersistedFallback = false;
         includeHistory = true;
         result = await readWithRetry(actualOwner);
         conversation = (result.conversation ?? result.chat) as unknown as SessionConversation;
@@ -190,9 +179,24 @@ export async function readChatRouteSession(
     if ((error as { status?: number }).status === 404) return false;
     // Only an unreachable device keeps the last authorized snapshot on screen.
     // Any denial was handled above and still fails; nothing new is trusted here.
-    if (history && offlineFallback && !shouldRevokeChatRead(error) && isTransientChatReadFailure(error)) {
-      history.onAuthorized({ conversation: offlineFallback, freshHistory: false, offline: true });
-      return true;
+    if (history && !shouldRevokeChatRead(error) && isTransientChatReadFailure(error)) {
+      if (!offlineFallback && identity && allowPersistedFallback) {
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        try {
+          offlineFallback = await Promise.race([
+            readRecentChatSnapshot(identity),
+            new Promise<null>(resolve => {
+              timeout = setTimeout(() => resolve(null), 150);
+            }),
+          ]);
+        } finally {
+          if (timeout) clearTimeout(timeout);
+        }
+      }
+      if (offlineFallback && !offlineFallback.sessionContext?.__aglitPlaceholderSnapshot) {
+        history.onAuthorized({ conversation: offlineFallback, freshHistory: false, offline: true });
+        return true;
+      }
     }
     throw error;
   }

@@ -53,6 +53,23 @@ export const openWindowedChat = (chat: MiniChatDescriptor): void => {
   }
 };
 
+// Task links name the task ID in the session slot, while the open card is keyed by
+// its run session. Match either so the existing card is focused in place instead
+// of mounting a second card (and a second desktop stream) for the same task.
+const findOpenDockChat = (
+  deviceId: string | null,
+  identifier: string,
+  employeeId?: string,
+  expectedSessionId?: string
+): MiniChatDescriptor | undefined =>
+  useWebChatDockStore.getState().chats.find(
+    chat =>
+      (chat.sessionId === identifier || chat.taskId === identifier) &&
+      (!deviceId || chat.deviceId === deviceId) &&
+      (!expectedSessionId || chat.sessionId === expectedSessionId || chat.taskId === identifier) &&
+      (!employeeId || chat.employeeId === employeeId)
+  );
+
 const openLinkedChat = async (
   deviceId: string,
   sessionId: string,
@@ -62,13 +79,7 @@ const openLinkedChat = async (
   const dock = useWebChatDockStore.getState();
   const accountScopeKey = dock.accountScopeKey;
   if (!accountScopeKey) throw new Error('Sign in to open this chat.');
-  const existing = dock.chats.find(
-    chat =>
-      chat.sessionId === sessionId &&
-      chat.deviceId === deviceId &&
-      (!expectedSessionId || chat.sessionId === expectedSessionId) &&
-      (!expectedEmployeeId || chat.employeeId === expectedEmployeeId)
-  );
+  const existing = findOpenDockChat(deviceId, sessionId, expectedEmployeeId, expectedSessionId);
   if (existing) {
     openWindowedChat(existing);
     return;
@@ -120,7 +131,7 @@ const openLinkedChat = async (
   );
   if (!target || !result ||
       (expectedSessionId && target.sessionId !== expectedSessionId && !expectedSessionForwarded))
-    throw new Error('No matching existing task chat is available.');
+    throw new Error('This chat is closed or no longer available.');
   const conversation = result.conversation ?? result.chat;
   const employeeId = conversation?.employeeId?.trim();
   if (
@@ -131,6 +142,12 @@ const openLinkedChat = async (
     useWebChatDockStore.getState().accountScopeKey !== accountScopeKey
   )
     throw new Error('This chat could not be opened with the current account.');
+  const resolvedExisting = findOpenDockChat(target.deviceId, target.sessionId, employeeId) ??
+    (target.sessionId !== sessionId ? findOpenDockChat(target.deviceId, sessionId, employeeId) : undefined);
+  if (resolvedExisting) {
+    openWindowedChat(resolvedExisting);
+    return;
+  }
   openWindowedChat({
     sessionId: target.sessionId,
     deviceId: target.deviceId,
@@ -144,7 +161,18 @@ const openLinkedChat = async (
 type LinkClick = Pick<
   MouseEvent,
   'defaultPrevented' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'button' | 'preventDefault'
->;
+> & { target?: EventTarget | null };
+
+// A link whose chat can no longer be opened (closed, removed or not shared)
+// flickers so the click visibly registered, and a toast says why.
+const flickerUnavailableLink = (event: LinkClick): void => {
+  const anchor = event.target instanceof Element ? event.target.closest('a') : null;
+  if (!anchor?.isConnected || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  anchor.animate?.(
+    [{ opacity: 1 }, { opacity: 0.25 }, { opacity: 1 }, { opacity: 0.25 }, { opacity: 1 }],
+    { duration: 600, easing: 'ease-in-out' }
+  );
+};
 
 export const openWindowedEmployeeChat = (deviceId: string, sessionId: string): void => {
   if (openFullSizeEmployeeChat(deviceId, sessionId)) return;
@@ -195,6 +223,18 @@ export const navigateEmployeeChatLink = (
   event.preventDefault();
   const taskId = url.searchParams.get('taskId')?.trim();
   const { employeeId, sessionId } = route;
+  // Already open in the dock: focus that card now. No route change, remount or
+  // network round trip, so its live desktop stream keeps playing.
+  const openCard = !isFloatingChatViewport(window) ? undefined : findOpenDockChat(
+    url.searchParams.get('deviceId')?.trim() || null,
+    taskId || sessionId,
+    employeeId,
+    taskId && taskId !== sessionId ? sessionId : undefined
+  );
+  if (openCard) {
+    openWindowedChat(openCard);
+    return true;
+  }
   const account = useWebChatDockStore.getState().accountScopeKey;
   void (async () => {
     const inventory = await loadRemoteDeviceInventory();
@@ -206,9 +246,10 @@ export const navigateEmployeeChatLink = (
     await openLinkedChat(target.deviceId, taskId || sessionId,
       taskId && taskId !== sessionId ? sessionId : undefined, employeeId);
   })().catch(error => {
+    flickerUnavailableLink(event);
     useToastStore
       .getState()
-      .addToast(error instanceof Error ? error.message : 'Unable to open this chat.', 'error');
+      .addToast(error instanceof Error ? error.message : 'This chat is closed or no longer available.', 'error');
   });
   return true;
 };

@@ -44,6 +44,7 @@ import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { approvePendingToolRequest } from '../../utils/chatApprovalRequests';
 import { resolveToolReason } from '../chat/utils/toolReason';
+import { notificationReasonLabel, type NotificationReason } from '../notifications/notificationReasons';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
 import { VirtualList } from '../shared/VirtualList';
 import { TaskCardDetails } from './TaskCardDetails';
@@ -64,10 +65,25 @@ import {
   type TaskStatusBucket,
   getTaskAttentionReason,
   getTaskDependencyIds,
+  getTaskExecution,
   getTaskExecutionLabel,
   getTaskStatusBucket,
   isOnDemandTaskSummary,
 } from './taskStatus';
+
+function getBoardAttentionBadge(summary: P1ChatConversationSummary): { reason?: NotificationReason; label: string } {
+  const execution = getTaskExecution(summary);
+  const executionLabel = getTaskExecutionLabel(summary);
+  const waitingReason = execution?.state === 'paused' ? execution.reason : undefined;
+  const reason: NotificationReason | undefined =
+    summary.hasPendingApproval || waitingReason === 'approval' ? 'approval' :
+    waitingReason === 'reply' ? 'reply' :
+    executionLabel === 'Needs input' ? 'question' :
+    executionLabel === 'Ready for review' ? 'review' :
+    summary.hasErrors || executionLabel === 'Run failed' || getTaskAttentionReason(summary) ? 'stopped' :
+    undefined;
+  return { reason, label: reason === 'stopped' ? 'Employee stuck' : reason ? notificationReasonLabel(reason) : 'Needs attention' };
+}
 
 type TaskBoardPanelProps = {
   issuePrefix?: string;
@@ -1462,6 +1478,7 @@ export function TaskBoardPanel({
                     );
                     const isFocusedTask = isTaskSummaryFocused(summary, focusedTaskId);
                     const triggerTags = getTaskTriggerTags(summary);
+                    const attentionBadge = column.id === 'paused' ? getBoardAttentionBadge(summary) : null;
                     const requesterEmail = getRequesterEmail(summary);
                     const taskActionId = getTaskActionId(summary);
                     const lastAgentUpdateLabel = formatRelativeTimestamp(
@@ -1554,6 +1571,15 @@ export function TaskBoardPanel({
                         <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
                           <span className="flex min-w-0 items-center gap-1.5">
                             <span>{issueKey}</span>
+                            {attentionBadge ? (
+                              <span
+                                data-task-attention-reason={attentionBadge.reason}
+                                title={attentionBadge.label}
+                                className="min-w-0 truncate rounded-full bg-neutral-100 px-1.5 text-[10px] font-medium normal-case leading-none tracking-normal text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
+                              >
+                                {attentionBadge.label}
+                              </span>
+                            ) : null}
                           </span>
                           {compactCards ? (
                             <TaskAssigneeAvatar
@@ -1629,6 +1655,7 @@ export function TaskBoardPanel({
                           progressLoading={loading}
                           requesterEmail={requesterEmail ?? undefined}
                           showStatus={compactCards}
+                          showUsage="cost"
                           onOpenParentTask={onOpenParentTask}
                           parentTaskLabels={parentTaskLabels}
                         />

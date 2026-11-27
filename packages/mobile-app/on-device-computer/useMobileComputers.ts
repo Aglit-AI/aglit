@@ -230,9 +230,18 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
   useEffect(() => {
     if (!registry) { setSeed(null); return; }
     let alive = true;
-    void readPhoneEmployee().then(({ ref }) => { if (alive) setSeed({ registry, verifiedAccountKey, ref }); }).catch(() => {});
+    void readPhoneEmployee().then(async ({ ref, source }) => {
+      if (!alive || scope.current !== accountScope) return;
+      setSeed({ registry, verifiedAccountKey, ref });
+      const owner = authority.current;
+      if (automatic || source !== registry || !owner || owner.accountId !== accountId) return;
+      owner.assertCurrent();
+      if (!await registry.isConfigured(ref) || !alive || scope.current !== accountScope) return;
+      owner.assertCurrent();
+      setActive(previous => previous ?? ref);
+    }).catch(() => {});
     return () => { alive = false; };
-  }, [registry, readPhoneEmployee, verifiedAccountKey]);
+  }, [registry, readPhoneEmployee, verifiedAccountKey, automatic, accountId, accountScope]);
   const computers = useMemo<NativeMobileComputersBridge | undefined>(() => {
     if (!registry || !accountId) return undefined;
     const current = () => { if (scope.current !== accountScope) throw new Error('Mobile account changed'); };

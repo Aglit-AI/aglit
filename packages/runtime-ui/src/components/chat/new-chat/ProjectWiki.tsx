@@ -1,6 +1,7 @@
 import { cloneElement, isValidElement, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Components } from 'react-markdown';
 import { p1_systemTools } from '../../../generated/tool-client';
+import { Dialog } from '../../Dialog';
 import { MarkdownRenderer } from '../../MarkdownRenderer';
 
 type WikiPage = {
@@ -63,6 +64,7 @@ function AlertQuote({ children }: { children?: ReactNode }) {
 
 const groupOrder = ['', 'product', 'code'];
 const groupLabel: Record<string, string> = { '': 'Start', product: 'Product', code: 'Code' };
+const wikiSplitLayoutQuery = '(min-width: 768px)';
 
 function groupOf(path: string) {
   const slash = path.indexOf('/');
@@ -148,12 +150,26 @@ export function ProjectWiki({ employeeId, deviceId, teamId, path }: Props) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const requestId = useRef(0);
+  const articleRef = useRef<HTMLElement>(null);
+  const pageButtonRef = useRef<HTMLButtonElement>(null);
+  const [splitLayout, setSplitLayout] = useState(() => typeof window !== 'undefined' && window.matchMedia(wikiSplitLayoutQuery).matches);
+  const [readerOpen, setReaderOpen] = useState(false);
+  const showReader = !splitLayout && readerOpen;
   if (scope !== projectKey) {
     setScope(projectKey);
     setRequested(undefined);
     setHeading(undefined);
     setCurrent(undefined);
+    setReaderOpen(false);
   }
+
+  useEffect(() => {
+    const media = window.matchMedia(wikiSplitLayoutQuery);
+    const updateLayout = () => setSplitLayout(media.matches);
+    updateLayout();
+    media.addEventListener('change', updateLayout);
+    return () => media.removeEventListener('change', updateLayout);
+  }, []);
 
   useEffect(() => {
     const id = ++requestId.current;
@@ -171,17 +187,34 @@ export function ProjectWiki({ employeeId, deviceId, teamId, path }: Props) {
     });
   }, [employeeId, deviceId, teamId, path, requested]);
 
+  const visiblePage = !requested || current?.path === requested ? current : undefined;
+
   useEffect(() => {
-    if (!heading || !current) return;
-    window.document.getElementById(heading)?.scrollIntoView({ block: 'start' });
-  }, [heading, current]);
+    if (showReader) articleRef.current?.focus({ preventScroll: true });
+  }, [showReader]);
+
+  useEffect(() => {
+    if (!visiblePage) return;
+    const article = articleRef.current;
+    if (heading) {
+      article?.querySelector(`#${CSS.escape(heading)}`)?.scrollIntoView({ block: 'start' });
+    } else if (showReader) {
+      article?.parentElement?.scrollTo({ top: 0 });
+    }
+  }, [heading, visiblePage, showReader]);
 
   const open = (next: string, nextHeading?: string) => {
     setHeading(nextHeading);
     setRequested(next);
+    setReaderOpen(true);
   };
 
-  const markdown = current ? linkWikiPages(current.markdown, current.path) : '';
+  const closeReader = () => {
+    setReaderOpen(false);
+    pageButtonRef.current?.focus({ preventScroll: true });
+  };
+
+  const markdown = visiblePage ? linkWikiPages(visiblePage.markdown, visiblePage.path) : '';
   const components = useMemo<Components>(() => ({
     a: ({ href, children, className }) => {
       const target = typeof href === 'string' ? wikiTarget(href) : undefined;
@@ -194,7 +227,8 @@ export function ProjectWiki({ employeeId, deviceId, teamId, path }: Props) {
       if (typeof href === 'string' && href.startsWith('#') && !href.startsWith('#wiki/')) {
         return <a href={href} className={className} onClick={event => {
           event.preventDefault();
-          window.document.getElementById(href.slice(1))?.scrollIntoView({ block: 'start' });
+          const anchor = href.slice(1);
+          if (anchor) articleRef.current?.querySelector(`#${CSS.escape(anchor)}`)?.scrollIntoView({ block: 'start' });
         }}>{children}</a>;
       }
       const external = typeof href === 'string' && /^https?:/i.test(href);
@@ -221,14 +255,35 @@ export function ProjectWiki({ employeeId, deviceId, teamId, path }: Props) {
     return (ai < 0 ? groupOrder.length : ai) - (bi < 0 ? groupOrder.length : bi) || a.localeCompare(b);
   });
 
+  const status = error
+    ? <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>
+    : (loading || requested) && !visiblePage
+      ? <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Opening the wiki…</p>
+      : null;
+  const article = <article ref={articleRef} tabIndex={showReader ? -1 : undefined} className="min-w-0">
+    {status}
+    {visiblePage && <>
+      <h1 className="text-2xl font-semibold text-[var(--aglit-color-text)]">{visiblePage.title}</h1>
+      {visiblePage.description && <p className="mt-2 text-sm text-[var(--aglit-color-secondary)]">{visiblePage.description}</p>}
+      <div className="mt-4 text-sm text-[var(--aglit-color-text)]">
+        <MarkdownRenderer content={markdown} components={components} />
+      </div>
+    </>}
+  </article>;
+
   return <div className="grid gap-6 px-4 py-4 sm:px-6 md:grid-cols-[15rem_minmax(0,1fr)]">
     <nav aria-label="Wiki pages" className="md:sticky md:top-0 md:max-h-[calc(100vh-8rem)] md:self-start md:overflow-y-auto">
+      {!splitLayout && !showReader && pages.length === 0 && status}
       {pages.length === 0 && !loading && !error && <p className="text-sm text-[var(--aglit-color-secondary)]">No pages in .aglit/wiki yet.</p>}
       {orderedGroups.map(group => <div key={group || 'start'} className="mb-4">
         <h2 className="px-2 text-xs font-semibold text-[var(--aglit-color-secondary)]">{groupLabel[group] ?? group}</h2>
         <ul className="mt-1">
           {groups.get(group)?.map(page => <li key={page.path}>
-            <button type="button" aria-current={page.path === current?.path ? 'page' : undefined} onClick={() => open(page.path)}
+            <button type="button" aria-current={page.path === visiblePage?.path ? 'page' : undefined}
+              aria-haspopup={splitLayout ? undefined : 'dialog'} onClick={event => {
+                pageButtonRef.current = event.currentTarget;
+                open(page.path);
+              }}
               className="block min-h-11 w-full rounded-md px-2 text-left text-sm text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)] aria-[current=page]:bg-[var(--aglit-color-raised)] aria-[current=page]:font-semibold">
               <span className="flex min-h-11 items-center">{page.title}</span>
             </button>
@@ -236,16 +291,9 @@ export function ProjectWiki({ employeeId, deviceId, teamId, path }: Props) {
         </ul>
       </div>)}
     </nav>
-    <article className="min-w-0">
-      {loading && !current && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Opening the wiki…</p>}
-      {error && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>}
-      {current && <>
-        <h1 className="text-2xl font-semibold text-[var(--aglit-color-text)]">{current.title}</h1>
-        {current.description && <p className="mt-2 text-sm text-[var(--aglit-color-secondary)]">{current.description}</p>}
-        <div className="mt-4 text-sm text-[var(--aglit-color-text)]">
-          <MarkdownRenderer content={markdown} components={components} />
-        </div>
-      </>}
-    </article>
+    {splitLayout ? article : showReader && <Dialog isOpen onClose={closeReader} title="Wiki" showHeaderIcon={false} sheetOnCompact={false} fullScreen
+      className="[&>div:first-child>button]:!text-[var(--aglit-color-text)] [&>div:first-child_h2]:!text-[var(--aglit-color-text)]">
+      {article}
+    </Dialog>}
   </div>;
 }

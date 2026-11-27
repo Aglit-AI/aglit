@@ -209,7 +209,7 @@ const UpdateNotification = memo(function UpdateNotification({
               <button
                 onClick={onClose}
                 disabled={isUpdating}
-                className="rounded border border-white/20 px-3 py-1 text-sm text-white/80 transition-colors hover:bg-white/10 hover:text-white"
+                className="rounded border border-[var(--aglit-color-border)] px-3 py-1 text-sm text-white/80 transition-colors hover:bg-white/10 hover:text-white"
               >
                 {t('common.update.later')}
               </button>

@@ -174,9 +174,16 @@ export async function dispatchEmployeeTool(
     (getAuthenticatedRemoteChannel(req)?.kind === 'viewer' || Boolean(customerGuestConsoleReceipt(req)))
     ? 'user' : 'automation';
   const userHidden = toolSource === 'user' && req.body?.context?.userHidden === true;
-  const userAuthor = toolSource === 'user' && !userHidden &&
-    getAuthenticatedRemoteChannel(req)?.kind === 'viewer'
-    ? await resolveAuthenticatedMessageAuthor(this.ports.storageManager, (req as RemoteAccessRequest).remoteUser?.email)
+  // A relayed viewer or Console guest can be identified by either request field.
+  // Without an author, a user's own action (for example a cancel) shows as "User".
+  const userAuthorEmail = toolSource === 'user' && !userHidden
+    ? [(req as RemoteAccessRequest).remoteUser?.email, (req as any).userEmail]
+      .find((value): value is string => typeof value === 'string' && /^[^\s@]+@[^\s@]+$/u.test(value.trim()))
+      ?.trim()
+    : undefined;
+  const userAuthor = userAuthorEmail && userAuthorEmail.length <= 254 &&
+    !(await import('../../middleware/remote-api-access-security-middleware')).isWorkerApiKeyIdentityEmail(userAuthorEmail)
+    ? await resolveAuthenticatedMessageAuthor(this.ports.storageManager, userAuthorEmail)
     : null;
   let toolDisplayName = tool.displayName || toolName;
   let resolvedToolIdForMetadata = tool.id;

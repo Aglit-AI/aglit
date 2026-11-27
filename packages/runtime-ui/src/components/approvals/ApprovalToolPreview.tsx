@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { useContext, useMemo } from 'react';
+import { NotificationActionsContext } from '../notifications/NotificationActions';
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { useToolPresentationStore } from '../../stores/toolPresentationStore';
 import { FormattedToolRequestAndResponse, hasMeaningfulFormattedRequest } from '../chat/FormattedToolRequestAndResponse';
@@ -16,9 +17,10 @@ export function useApprovalToolExecution(approval: SessionPausedAction): ToolExe
   }, [build, approval]);
 }
 
-/** Scrolls on its own, so long previews stay readable. */
+/** Notifications scrolls the whole card; standalone previews retain their own limit. */
 export function ApprovalToolPreview({ execution, sessionId }: { execution: ToolExecutionRecord; sessionId?: string | null }) {
-  return <div className="max-h-40 overflow-y-auto overscroll-contain rounded-xl text-xs">
+  const inNotifications = useContext(NotificationActionsContext) !== null;
+  return <div className={inNotifications ? "min-w-0 rounded-xl text-xs" : "max-h-40 overflow-y-auto overscroll-contain rounded-xl text-xs"}>
     <ToolPreviewBodyProvider value={true}>
       <FormattedToolRequestAndResponse execution={execution} showHeader={false} showResponse={false}
         sessionId={sessionId} showApprovalFallback />

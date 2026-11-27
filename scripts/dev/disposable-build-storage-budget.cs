@@ -144,7 +144,7 @@ public static class AglitStorageBudget {
  }
  static int Collect(bool apply) {
   long before=Free(), total=new DriveInfo(System.IO.Path.GetPathRoot(Home)).TotalSize;
-  long reserve=Math.Min(50*GiB,total/5), pool=0; int attempts=0; Results.Clear();
+  long reserve=Math.Min(50*GiB,total/5), poolLimit=total/25, pool=0; int attempts=0; Results.Clear();
   var eligible=new List<Tuple<Candidate,Scan>>(); NativeReferences();
   foreach(var c in Candidates()) {
    try {
@@ -157,7 +157,7 @@ public static class AglitStorageBudget {
   }
   long originalPool=pool;
   foreach(var item in eligible.OrderBy(t=>t.Item2.Latest)) {
-   if(Free()>=reserve && pool<=40*GiB) break;
+   if(Free()>=reserve && pool<=poolLimit) break;
    if(++attempts>4 || Clock.Elapsed.TotalSeconds>100) break;
    string path=item.Item1.Path;
    try {
@@ -169,7 +169,7 @@ public static class AglitStorageBudget {
     pool-=fresh.Bytes;
    } catch(Exception e) { Results.Add(new{path=path,reason=e.Message}); }
   }
-  long after=Free(); var report=new{version=1,computer=Environment.MachineName,userSid=Sid,checkedAt=DateTime.UtcNow.ToString("o"),apply=apply,beforeFreeBytes=before,afterFreeBytes=after,reserveBytes=reserve,poolLimitBytes=40*GiB,poolBytesBefore=originalPool,poolBytesAfter=pool,pressureUnresolved=after<reserve || pool>40*GiB,results=Results.Take(120).ToArray()};
+  long after=Free(); var report=new{version=1,computer=Environment.MachineName,userSid=Sid,checkedAt=DateTime.UtcNow.ToString("o"),apply=apply,beforeFreeBytes=before,afterFreeBytes=after,reserveBytes=reserve,poolLimitBytes=poolLimit,poolBytesBefore=originalPool,poolBytesAfter=pool,pressureUnresolved=after<reserve || pool>poolLimit,results=Results.Take(120).ToArray()};
   Status(report); Console.WriteLine(Json.Serialize(report)); return 0;
  }
 

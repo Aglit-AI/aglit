@@ -136,7 +136,7 @@ async function createUi(interactive, prompts) {
     registrationTeam: (teams, initialValue) => answer(p.select({
       message: 'Team for this computer',
       initialValue,
-      options: teams.map(({ id, label }) => ({ value: id, label: clean(label) })),
+      options: teams.map(({ id, label, hint }) => ({ value: id, label: clean(label), hint })),
     })),
     async enrollmentCode(computers) {
       activeSpinner?.stop('Requested Anywhere Access verification');

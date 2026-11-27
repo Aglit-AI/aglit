@@ -390,10 +390,10 @@ const getLastMessageActivityMs = (
   );
 };
 
-const chatsMatchAttention = (chats: MiniChatDescriptor[], data: unknown): boolean => {
-  if (!data || typeof data !== 'object') return false;
+const findChatMatchingAttention = (chats: MiniChatDescriptor[], data: unknown) => {
+  if (!data || typeof data !== 'object') return undefined;
   const event = data as Record<string, unknown>;
-  return chats.some(
+  return chats.find(
     chat =>
       chat.sessionId === event.sessionId &&
       chat.employeeId === event.employeeId &&
@@ -1155,7 +1155,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const getStoreActivityState = useSessionStreamingStore(state => state.getActivityState);
   const conversations = useSessionConversationStore(state => state.conversations);
   const [searchResults, setSearchResults] = React.useState<ConversationSearchResult[]>([]);
-  const [searchResultScope, setSearchResultScope] = React.useState<string | null>(null);
+  const [searchResultScope, setSearchResultScope] = React.useState<{ identity: string; query: string } | null>(null);
   const searchGenerationRef = React.useRef(0);
   const searchIdentityRef = React.useRef(recentConversationsIdentityKey);
   searchIdentityRef.current = recentConversationsIdentityKey;
@@ -1174,7 +1174,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         .map(entry => entry.summary)
         .filter(summary => matchesRecentChatScope(summary, employeeScope)),
       ...(defaultSummaries ?? []).filter(summary => matchesRecentChatScope(summary, employeeScope)),
-      ...searchResults.map(result => ({
+      ...(searchResultScope?.identity === recentConversationsIdentityKey ? searchResults : []).map(result => ({
         id: result.sessionId,
         employeeId: result.employeeId,
         sessionContext: {
@@ -1182,7 +1182,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         },
       })),
     ],
-    [customEntries, searchResults, summaries, defaultSummaries, employeeScope]
+    [customEntries, searchResults, searchResultScope, recentConversationsIdentityKey, summaries, defaultSummaries, employeeScope]
   );
   React.useEffect(() => {
     let cancelled = false;
@@ -1376,8 +1376,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     }
 
     lastIdentityFetchKeyRef.current = recentConversationsIdentityKey;
-    // Existing rows can render immediately, but reopening must read current history.
-    void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true }).then(({ success }) => {
+    void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0).then(({ success }) => {
       if (!success && lastIdentityFetchKeyRef.current === recentConversationsIdentityKey) {
         lastIdentityFetchKeyRef.current = null;
       }
@@ -1941,7 +1940,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     const onFocus = () => void refreshReceipts();
     const onAttention = (event: Event) => {
       const data = (event as CustomEvent)?.detail?.data;
-      if (chatsMatchAttention(receiptChatsRef.current, data)) void refreshReceipts();
+      const chat = findChatMatchingAttention(receiptChatsRef.current, data);
+      if (chat) void refreshViewedUpdate(chat).catch(() => undefined);
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') void refreshReceipts();
@@ -2166,7 +2166,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         });
 
         if (!isCurrent()) return;
-        setSearchResultScope(identity);
+        setSearchResultScope({ identity, query });
         if (result?.success && result.data?.results) {
           setSearchResults(result.data.results as unknown as ConversationSearchResult[]);
           setShowSearchResults(true);
@@ -2176,7 +2176,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         }
       } catch {
         if (!isCurrent()) return;
-        setSearchResultScope(identity);
+        setSearchResultScope({ identity, query });
         setSearchResults([]);
         setShowSearchResults(true);
       } finally {
@@ -2215,7 +2215,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       },
     };
   const scopedDeviceSearchResults =
-    searchResultScope === recentConversationsIdentityKey ? searchResults : [];
+    searchResultScope?.identity === recentConversationsIdentityKey &&
+    searchResultScope.query === searchQuery.trim() ? searchResults : [];
   const filteredSearchResults =
     searchQuery.trim()
       ? [
@@ -2225,7 +2226,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 .filter(
                   entry =>
                     matchesRecentChatScope(entry.summary, employeeScope) &&
-                    matchesRecentChatSearch(entry.summary, searchQuery)
+                    matchesRecentChatSearch(entry.summary, searchQuery, taskPresentationBySessionId[entry.summary.id]?.ticketLabel)
                 )
                 .map(entry => ({
                   sessionId: entry.summary.id,
@@ -2275,6 +2276,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
   const handleSearchChange = React.useCallback(
     (query: string) => {
+      ++searchGenerationRef.current;
       setSearchQuery(query);
 
       // Clear previous debounce

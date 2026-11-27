@@ -3333,6 +3333,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let sessionWorkingDirectoryIsExplicit = false;
       let boundSyncedProject = false;
       let syncedProjectBinding: unknown;
+      let projectGitBinding: unknown;
       let sessionAglitReferenceId: string | undefined;
       let sessionConfigTaskId: string | undefined;
       let sessionConfigTaskRunId: string | undefined;
@@ -3401,6 +3402,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           }
           boundSyncedProject = Boolean(parsed.syncedProject || parsed.reassignedProject);
           syncedProjectBinding = parsed.syncedProject;
+          projectGitBinding = parsed.syncedProject ?? parsed.reassignedProject;
           const configuredWorkingDirectory =
             (typeof parsed.workingDirectory === 'string' && parsed.workingDirectory.trim()) ||
             (typeof parsed.project === 'string' && parsed.project.trim()) ||
@@ -4222,8 +4224,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
-      const sessionContextForPrompt =
-        typeof sessionContextValue === 'string' ? sessionContextValue.trim() : null;
+      const projectGitGuidance = projectGitBinding ? await import('../devices/task-reassignment-project')
+        .then(({ describeSyncedProjectGitHost }) => describeSyncedProjectGitHost(storageManager, employeeId, projectGitBinding))
+        .catch(() => undefined) : undefined;
+      const sessionContextForPrompt = [
+        projectGitGuidance,
+        typeof sessionContextValue === 'string' ? sessionContextValue.trim() : null,
+      ].filter(Boolean).join('\n\n') || null;
       const endAppendContext = timeStart('appendSessionContext');
       systemPromptForSession = appendSessionContext(
         systemPromptForSession,

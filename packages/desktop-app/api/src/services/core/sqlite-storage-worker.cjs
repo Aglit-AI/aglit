@@ -860,6 +860,7 @@ if (Number.isFinite(systemUptimeSeconds) && systemUptimeSeconds > 0) {
 }
 const executeChatProjectIndex = require('./sqlite-chat-project-index.cjs')(database, runTransaction);
 const executeChatStars = require('./sqlite-chat-stars.cjs')(database, runTransaction);
+const executeVerifiedChatInput = require('./sqlite-verified-chat-input.cjs')(database, runTransaction);
 
 // Execution callbacks and admission maintain this index; never reconstruct it by scanning history.
 database.exec(`CREATE TABLE IF NOT EXISTS chat_tool_execution_ids (
@@ -884,6 +885,7 @@ function executeTaskRuntime(action, payload) {
   if (action.startsWith('session.lifecycle.')) return executeSessionLifecycle(action, payload);
   if (action.startsWith('chat.project.')) return executeChatProjectIndex(action, payload);
   if (action.startsWith('chat.stars.')) return executeChatStars(action, payload);
+  if (action.startsWith('chat.verified-input.')) return executeVerifiedChatInput(action, payload);
   const now = Number(payload.now || Date.now());
   if (action === 'follow-up.prepare') {
     database.prepare(`INSERT INTO chat_follow_up_dispatch

@@ -51,20 +51,19 @@ export function buildPendingTodoFollowUp(input: {
     '3. Only as a last resort, for a step that truly needs a human (a physical approval, a device only they hold), ' +
       'call request_user_input once with every such step batched into one concrete ask. ' +
       'Never ask the user for work you are allowed to do yourself.',
+    'If the last reply only narrated what you would do and you still cannot continue, replace it before ending this turn with one status paragraph: Done: [verified work]. Left: [remaining work and blocker]. Needed from you: [one human-only action, or None].',
     'Do not re-check a blocker that has not changed. Never weaken end-to-end encryption, pairing or revocation checks to get unblocked. ' +
       'Keep blocked todos open; cancel one only if it was abandoned or is impossible. Ending with only a description of the blocker counts as stuck.',
   ].join('\n');
 }
 
 /** The task's waiting reason once a hint got no progress; it names what is open and how to resume. */
-export function buildStalledTodoReason(todos: PendingTodo[], blocker?: string | null, failure?: string | null): string {
+export function buildStalledTodoReason(todos: PendingTodo[], blocker?: string | null): string {
   const named = todos.slice(0, 2).map(todo => clip(todo.content || todo.id, 120)).join('; ');
   const more = todos.length > 2 ? ` and ${todos.length - 2} more` : '';
   return [
     `Stopped after a reminder with ${todos.length} todo${todos.length === 1 ? '' : 's'} still open and no progress: ${named}${more}.`,
     blocker?.trim() ? `Blocker: ${clip(blocker, 300)}` : '',
-    failure?.trim() ? `Last turn failed: ${clip(failure, 240)}` : '',
-    'Reply in the task chat with direction to resume it.',
   ].filter(Boolean).join(' ');
 }
 
@@ -195,7 +194,7 @@ async function escalateStalledTodos(options: Parameters<typeof queuePendingTodoF
   if (!previous || !todos || mailbox.hasPending(sessionId) || !(await options.canContinue())) return;
   const continuation = JSON.stringify(previous), openTodos = JSON.stringify(todos);
   const blocker = await options.readBlocker?.().catch(() => null);
-  await options.escalate!({ todos, reason: buildStalledTodoReason(todos, blocker, options.failure),
+  await options.escalate!({ todos, reason: buildStalledTodoReason(todos, blocker),
     // The caller resolves the owning task before claiming, so its async reads
     // cannot let an obsolete hint pause a task after new input or todo progress.
     claimEscalation: async () => {

@@ -6,12 +6,14 @@ import { ManagementSettings } from '../../settings/ManagementSettings';
 import { MiddleEllipsis } from '../../ui/MiddleEllipsis';
 import { DevSwarmReview } from './DevSwarmReview';
 import { ProjectWiki } from './ProjectWiki';
+import { ProjectIncidents } from './ProjectIncidents';
 import { DevSwarmSetup } from './DevSwarmSetup';
 import { demoMessage, MergeSteps } from './MergeSteps';
 import { ProjectPickerButton } from './NewChatProjectCard';
 import { ProjectDirectoryPicker } from './ProjectDirectoryPicker';
 import { ProjectRemoval } from './ProjectRemoval';
 import { projectName } from './projectDirectory';
+import { rememberProjectsHost } from '../../../utils/appNavigation';
 
 type Props = {
   employeeId: string | null;
@@ -26,22 +28,26 @@ type Props = {
   employeeSelector?: ReactNode;
   onSelect(path: string): void;
   onCommitLocalChanges?(path: string): Promise<void>;
-  onStartProjectChat?(path: string, message: string): Promise<void>;
+  onStartProjectChat?: import('./ReviewChatProgress').StartReviewChat;
   onClose(): void;
 };
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--aglit-color-border)] px-3 py-2 text-sm text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500';
-const projectViews = ['Setup', 'Review', 'Pipelines', 'Wiki'] as const;
+const projectViews = ['Setup', 'Review', 'Pipelines', 'Wiki', 'Incidents'] as const;
 
 export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectLabel, projects = [], preferenceError, supported = true, standalone = false, employeeSelector, onSelect, onCommitLocalChanges, onStartProjectChat, onClose }: Props) {
   const [projectView, setProjectView] = useState<typeof projectViews[number]>(() => {
     const view = new URLSearchParams(window.location.search).get('view');
     if (view === 'pipelines') return 'Pipelines';
     if (view === 'wiki') return 'Wiki';
+    if (view === 'incidents') return 'Incidents';
     if (view === 'setup' || view === 'credentials') return 'Setup';
     return 'Review';
   });
   const [projectPicker, setProjectPicker] = useState<'select' | 'add' | null>(null);
+  useEffect(() => {
+    if (standalone && employeeId && deviceId && path && !preferenceError) rememberProjectsHost(deviceId);
+  }, [standalone, employeeId, deviceId, path, preferenceError]);
   useEffect(() => {
     // /projects?project=<path> (from Notifications → Deploys) opens that project once.
     if (!standalone || !employeeId) return;
@@ -89,7 +95,7 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
       {standalone && <MergeSteps key={`steps:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path}
         active={projectView === 'Review'} onStartProjectChat={onStartProjectChat}
         review={<DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded collapseLocalChanges onCommitLocalChanges={onCommitLocalChanges}
-          onDemonstrate={onStartProjectChat ? feature => onStartProjectChat(path, demoMessage(path, feature)) : undefined} />} />}
+          onDemonstrate={onStartProjectChat ? (feature, onStarted) => onStartProjectChat(path, demoMessage(path, feature), `Demonstrate ${feature.title}`, onStarted, true) : undefined} />} />}
       {!standalone && <DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded />}
     </div>;
   const picker = view !== 'changes' && employeeId && <div className="px-4 py-4 sm:px-6">
@@ -108,12 +114,13 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
           items={projectViews.map(label => ({ id: label, label }))}>
       {error}{review}
       {!employeeId && <p role="status" className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Connecting to your projects…</p>}
-      {employeeId && !path && !preferenceError && <p className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Select a project to open its setup, review, pipelines, or wiki.</p>}
+      {employeeId && !path && !preferenceError && <p className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Select a project to see its views.</p>}
       {employeeId && path && projectView === 'Setup' && <DevSwarmSetup key={`setup:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path}
         onStartProjectChat={onStartProjectChat} onOpenView={setProjectView} />}
       {employeeId && path && projectView === 'Setup' && <ProjectRemoval key={`remove:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} name={projectLabel || projectName(path)} />}
       {employeeId && path && projectView === 'Pipelines' && <div className="py-4"><ManagementSettings view="pipelines" /></div>}
       {employeeId && path && projectView === 'Wiki' && <ProjectWiki key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} />}
+      {employeeId && path && projectView === 'Incidents' && <ProjectIncidents key={`${employeeId}:${deviceId ?? ''}:${teamId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} />}
         </DialogTabs>
       </div>
       {projectPicker === 'select' && employeeId && <ProjectDirectoryPicker employeeId={employeeId} teamId={teamId} value={path} projects={projects}

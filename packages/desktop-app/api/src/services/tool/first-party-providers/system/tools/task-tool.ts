@@ -1817,14 +1817,14 @@ this.notifyTaskCreated(
     }
 
     const requestsTerminalState =
-      updateRequest.status === 'completed' ||
+      updateRequest.status === 'completed' || updateRequest.status === 'cancelled' ||
       (updateRequest.resolution !== undefined && updateRequest.resolution !== null);
 
-    if (updateRequest.resolution === 'cancelled') {
+    if (updateRequest.resolution === 'cancelled' || updateRequest.status === 'cancelled') {
       if (existingTask.delegatedExecution?.role === 'manager') {
         return this.createErrorResult('Cancel this task on the employee device that owns its execution.');
       }
-      updateRequest.status = 'completed';
+      updateRequest.status = 'cancelled';
       updateRequest.nextRunAt = null;
     }
 
@@ -1851,7 +1851,7 @@ this.notifyTaskCreated(
     if (
       (requestsTerminalState || updateRequest.status === 'paused') &&
       task.delegatedExecution?.role !== 'manager' &&
-      (task.status === 'completed' || task.status === 'paused')
+      (task.status === 'completed' || task.status === 'cancelled' || task.status === 'paused')
     ) {
       const scheduler = container.resolve(TaskExecutionService);
       await scheduler.stopTaskForTerminalStatus(task, {
@@ -2986,7 +2986,7 @@ this.notifyTaskCreated(
     const adopted = remote?.alreadyClosed === true && typeof remote.task?.resolution === 'string' &&
       remote.task.resolution !== 'cancelled' ? remote.task : undefined;
     const source = await this.taskService.getTaskForLifecycle(task.id);
-    if (source && source.status !== 'completed') {
+    if (source && source.status !== 'completed' && source.status !== 'cancelled') {
       await this.taskService.updateTask(task.id, { status: 'completed', nextRunAt: null,
         resolution: adopted ? adopted.resolution : 'cancelled',
         resolutionNote: adopted
@@ -2998,10 +2998,10 @@ this.notifyTaskCreated(
       } as Parameters<TaskService['updateTask']>[1]);
     }
     const closed = await this.taskService.getTaskForLifecycle(task.id);
-    if (closed && closed.status !== 'completed')
+    if (closed && closed.status !== 'completed' && closed.status !== 'cancelled')
       return this.createErrorResult(receiverProblem
-        ? 'The receiving computer did not confirm the cancel (' + receiverProblem + '), and this original record could not be verified as completed.'
-        : 'The task was cancelled on the receiving employee, but this original record could not be verified as completed.');
+        ? 'The receiving computer did not confirm the cancel (' + receiverProblem + '), and this original record could not be verified as closed.'
+        : 'The task was cancelled on the receiving employee, but this original record could not be verified as closed.');
     try {
       const todos = container.resolve(SessionTodoService);
       const summary = await todos.getSummary(employeeId, sessionId);
@@ -3048,8 +3048,8 @@ this.notifyTaskCreated(
         requiredTaskId: task.id, requirePersistedScope: true,
       });
       assertTaskNotReassigning(userDataPath, task.id, terminatingSession);
-      if (task.status === 'completed') return this.createSuccessResult({
-        success: true, action: 'cancel', taskId: task.id, cancelled: false,
+      if (task.status === 'completed' || task.status === 'cancelled') return this.createSuccessResult({
+        success: true, action: 'cancel', taskId: task.id, cancelled: task.status === 'cancelled',
       });
     }
     const schedulerCancelled = scheduler.requestCancel(task.id);
@@ -3066,8 +3066,10 @@ this.notifyTaskCreated(
       for (const item of summary.unresolvedItems) {
         if (item.type !== 'message') await todos.markCancelled(employeeId, terminatingSession, item.id, 'no_longer_needed', reason);
       }
-      const completed = await this.taskService.updateTask(task.id, { status: 'completed', nextRunAt: null, resolutionNote: reason });
-      if (completed?.status !== 'completed') return this.createErrorResult('The task could not be verified as completed.');
+      const closed = await this.taskService.updateTask(task.id, { status: 'cancelled', nextRunAt: null, resolution: 'cancelled', resolutionNote: reason });
+      if (closed.status !== 'cancelled') return this.createErrorResult('The task could not be verified as cancelled.');
+      this.notifyTaskUpdated(materializeTaskForOutput(closed), args._publicApiAccessToken);
+      return this.createSuccessResult({ success: true, action: 'cancel', taskId: task.id, cancelled: true });
     }
 
     return this.createSuccessResult({
