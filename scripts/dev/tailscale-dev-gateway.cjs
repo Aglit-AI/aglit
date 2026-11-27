@@ -8,7 +8,7 @@ const http = require('node:http');
 const net = require('node:net');
 const tls = require('node:tls');
 const {createGzip} = require('node:zlib');
-const {X509Certificate} = require('node:crypto');
+const {createHash, X509Certificate} = require('node:crypto');
 const {stripInlineDevSourcemap} = require('./strip-inline-dev-sourcemap.cjs');
 const {serveEnvironment} = require('./private-web-environment.cjs');
 
@@ -235,6 +235,21 @@ function start(filename) {
     if (isDevHost(name) && devLeaf?.checkHost(name)) return callback(null, devContext);
     return callback(null, isStagingHost(name) && stagingLeaf?.checkHost(name) ? stagingContext : undefined);
   };
+  // The Dev splash and Console share these public images. Serve them from
+  // the gateway checkout so cold mobile startup can render while Vite flips.
+  const devBranding = new Map();
+  if (!stagingOnly) {
+    for (const filename of ['favicon.ico', 'favicon.png', 'logo-icon.png', 'logo-icon-white.png']) {
+      const filepath = path.join(__dirname, '../../packages/web-app/public', filename);
+      if (!fs.existsSync(filepath)) continue;
+      const asset = fs.readFileSync(filepath);
+      devBranding.set(filename, {
+        asset,
+        contentType: filename.endsWith('.ico') ? 'image/x-icon' : 'image/png',
+        etag: '"' + createHash('sha256').update(asset).digest('hex') + '"',
+      });
+    }
+  }
   // One cold Vite client can request hundreds of modules through the same SSH
   // transport. Bound source sockets across the three UI servers so the API
   // and TLS connections can continue to use the transport during startup.
@@ -252,12 +267,22 @@ function start(filename) {
     const browserRoute = browserConsoleRoute(request, requestedHost);
     const destination = target(request, browserRoute?.upstreamPath);
     if (!destination) {response.writeHead(421).end(); return;}
-    // Staging serves every route from its activated, source-bound artifact.
-    // Dev pages and the Console both use the source checkout's public branding.
-    const devBrandingAsset = ['dev.aglit.ai', 'console.dev.aglit.ai'].includes(requestedHost) &&
-      ['GET', 'HEAD'].includes(request.method) &&
-      /^\/(?:favicon\.(?:ico|png)|logo-icon(?:-white)?\.png)(?:\?|$)/.test(request.url);
-    if (devBrandingAsset) destination.port = config.webPort;
+    if (isConsoleHost(requestedHost) && ['GET', 'HEAD'].includes(request.method)) {
+      const brandingPath = /^\/(remote-access\/)?(favicon\.(?:ico|png)|logo-icon(?:-white)?\.png)(?:\?|$)/.exec(request.url);
+      const branding = devBranding.get(brandingPath?.[2]);
+      if (branding) {
+        const headers = {'Content-Type': branding.contentType, 'Cache-Control': 'public, no-cache', ETag: branding.etag};
+        const validators = String(request.headers['if-none-match'] || '').split(',').map(value => value.trim());
+        if (validators.includes(branding.etag) || validators.includes('*')) {
+          response.writeHead(304, headers).end();
+          return;
+        }
+        response.writeHead(200, {...headers, 'Content-Length': branding.asset.length});
+        response.end(request.method === 'HEAD' ? undefined : branding.asset);
+        return;
+      }
+      if (brandingPath && !brandingPath[1]) destination.port = config.webPort;
+    }
     if (!browserRoute?.upstreamPath && !isStagingHost(String(upstreamHost).replace(/:443$/, '')) &&
         serveEnvironment(request, response)) return;
     if (!isStagingHost(String(forwardedHost).replace(/:443$/, '')) && new URL(request.url, 'https://aglit.app').pathname === '/__aglit_dev_startup_error') {
