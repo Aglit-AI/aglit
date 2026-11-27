@@ -18,7 +18,12 @@ export type NotificationChatTarget = ChatSessionTarget & {
 type OpenPipelineAction = { kind: 'open_pipeline'; target: PipelineNavigationTarget & { deviceId: string; employeeId: string } };
 type OpenTaskAction = { kind: 'open_task'; target: { deviceId: string; taskId: string } };
 type OpenChatAction = { kind: 'open'; target: NotificationChatTarget; followUp: string | null };
-type ReplyChatAction = { kind: 'reply'; target: NotificationChatTarget; text: string };
+type ReplyChatAction = {
+  kind: 'reply';
+  target: NotificationChatTarget;
+  text: string;
+  question?: { requestId: string; questionId: string };
+};
 type ApprovalAction = ({ kind: 'approve' } | { kind: 'reject' }) & {
   target: ChatSessionTarget;
   toolExecutionId: string;
@@ -217,9 +222,14 @@ export function readMobileNotificationAction(
     audit: shouldOpenProofAudit(data) || (sameChat && linkedChat.audit === true),
     loginToken: sameChat ? linkedChat.loginToken ?? null : null,
   };
-  return isReply
-    ? { kind: 'reply', target, text }
-    : { kind: 'open', target, followUp: sameChat ? linkedChat.followUp ?? null : null };
+  if (isReply) {
+    if (type === 'task_clarification_required' && data.nativeQuestionRequiresChat === true) return null;
+    const questionId = type === 'task_clarification_required' ? readNonEmptyString(data, 'nativeQuestionId') : undefined;
+    const requestId = questionId ? readNonEmptyString(data, 'id') : undefined;
+    if (questionId && !requestId) return null;
+    return { kind: 'reply', target, text, ...(requestId && questionId ? { question: { requestId, questionId } } : {}) };
+  }
+  return { kind: 'open', target, followUp: sameChat ? linkedChat.followUp ?? null : null };
 }
 
 export function prepareMobileNotificationChatRequest(
@@ -229,6 +239,13 @@ export function prepareMobileNotificationChatRequest(
   const { employeeId, deviceId, sessionId } = action.target;
   const options = { query: { deviceId } };
   if (action.kind === 'reply') {
+    if (action.question) {
+      const { requestId, questionId } = action.question;
+      return client.prepare(RuntimeApiEndpoint.APPROVE_TOOL_PUBLIC, {
+        employeeId, targetSessionId: sessionId, toolExecutionId: requestId,
+        userInputAnswers: { [questionId]: { answers: [action.text] } },
+      }, options);
+    }
     return client.prepare(RuntimeApiEndpoint.PROVIDER_STREAM_PUBLIC, {
       employeeId, sessionId, query: action.text, message: action.text,
     }, options);
@@ -238,6 +255,19 @@ export function prepareMobileNotificationChatRequest(
     { employeeId, targetSessionId: sessionId, toolExecutionId: action.toolExecutionId, reason: action.reason },
     options
   );
+}
+
+export function wasMobileNotificationReplyAccepted(
+  action: ReplyChatAction,
+  value: { success?: boolean; error?: unknown; sessionId?: string;
+    result?: { success?: boolean; alreadyResolved?: boolean; toolExecutionId?: string } } | null
+): boolean {
+  if (!value || value.success !== true || value.error) return false;
+  if (action.question) {
+    return value.result?.success === true && !value.result.alreadyResolved &&
+      value.result.toolExecutionId === action.question.requestId;
+  }
+  return value.sessionId === action.target.sessionId;
 }
 
 /** Inline replies send without replacing the user's current chat or viewport. */

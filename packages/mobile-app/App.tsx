@@ -137,6 +137,7 @@ import {
   dispatchMobileNotificationChatAction,
   prepareMobileNotificationChatRequest,
   readMobileNotificationAction,
+  wasMobileNotificationReplyAccepted,
   type NotificationChatTarget,
   type VerifiedMobileNotificationData,
 } from './notifications/mobileNotificationTarget';
@@ -1613,6 +1614,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         const value = launchParams.get(key);
         if (value) rendererLaunchUrl.searchParams.set(key, value);
       }
+      if (routeTarget?.pipeline) rendererLaunchUrl.searchParams.set('settings', 'pipelines');
       if (routeTarget?.sessionId) rendererLaunchUrl.searchParams.set('view', 'chat');
     }
     const uri = rendererLaunchUrl?.toString() ?? scopedUri;
@@ -1790,7 +1792,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         // without it a root-agent chat resolves to whichever computer the roster picks.
         var query = target.searchParams;
         history.pushState({ aglitRemoteRouteScope: {
-          deviceId: query.get('deviceId'), employeeId: query.get('employeeId'), sessionId: query.get('sessionId'),
+          deviceId: ${JSON.stringify(mobileWebChatDeviceId)},
+          employeeId: query.get('employeeId'), sessionId: query.get('sessionId'),
         } }, '', target.pathname + target.search + target.hash);
         window.dispatchEvent(new PopStateEvent('popstate'));
         window.dispatchEvent(new Event('aglitMobileBridgeRuntimeUpdated'));
@@ -2408,17 +2411,20 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         | undefined;
       const rawData = { ...contentData, ...trigger?.payload };
       const isDefaultTap = actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER ||
-        actionIdentifier === 'view_notification';
+        (actionIdentifier === 'view_notification' || actionIdentifier === 'view_session');
       // The app's own "chat finished" notifications carry no sender envelope. Only
       // a local (non-push) trigger may open one, and only on a computer this
       // account already lists; it navigates and never writes.
       const requestTrigger = response.notification.request.trigger as { type?: unknown } | null;
-      if (isDefaultTap && !rawData.encryptedPayload && (!requestTrigger || requestTrigger.type !== 'push')) {
-        const localTarget = readChatSessionTarget({
+      const isLocalChatReply = actionIdentifier === 'reply' &&
+        response.notification.request.content.categoryIdentifier === 'local_chat_reply';
+      const localTarget = !rawData.encryptedPayload && requestTrigger?.type !== 'push' &&
+        (isDefaultTap || isLocalChatReply) ? readChatSessionTarget({
           deviceId: contentData?.deviceId, employeeId: contentData?.employeeId, sessionId: contentData?.sessionId,
-        });
-        if (!localTarget || !accountId || notificationCatalogRef.current.accountId !== accountId ||
-            !notificationCatalogRef.current.deviceIds.has(localTarget.deviceId)) return false;
+        }) : null;
+      if (localTarget && (!accountId || notificationCatalogRef.current.accountId !== accountId ||
+          !notificationCatalogRef.current.deviceIds.has(localTarget.deviceId))) return false;
+      if (localTarget && isDefaultTap) {
         if (responseKey) handledNotificationResponsesRef.current.set(responseKey, Date.now());
         leaveLocalComputer();
         activeRemoteDeviceIdRef.current = localTarget.deviceId;
@@ -2432,7 +2438,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       }
       // A notification left in the tray past its envelope lifetime still opens
       // its chat or run; replies, approvals and to-do writes require a live one.
-      const notificationData = await decryptNotificationData(rawData, isDefaultTap);
+      const notificationData: VerifiedMobileNotificationData | null = localTarget
+        ? { ...localTarget, type: 'session_completed' }
+        : await decryptNotificationData(rawData, isDefaultTap);
       if (!notificationData || !accountId || accountId !== nativeSessionScopeRef.current.accountId) {
         console.warn('[Notifications] Ignoring notification without current-account sender proof');
         return false;
@@ -2571,7 +2579,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         return { ...prepared, readResponse: (response: Response) =>
           readRemoteSessionJsonResponse<{
             success?: boolean; sessionId?: string; error?: unknown;
-            result?: { isError?: boolean; success?: boolean };
+            result?: { isError?: boolean; success?: boolean; alreadyResolved?: boolean; toolExecutionId?: string };
           }>(response, prepared.decryptResponse) };
 
       };
@@ -2617,7 +2625,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           const awaitingReply = await dispatchMobileNotificationChatAction(action, openNotificationChat, async reply => {
             const request = prepareMobileNotificationChatRequest(remoteRuntimeClient, reply);
             const result = await postActionRequest(reply.target, request);
-            if (result.error || result.success !== true || result.sessionId !== reply.target.sessionId) {
+            if (!wasMobileNotificationReplyAccepted(reply, result)) {
               throw new Error('The runtime did not accept the notification reply for this chat');
             }
             console.log('[Notifications] Sent native reply', { sessionId: reply.target.sessionId });
@@ -2666,8 +2674,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     const handleRemoteResponseOnce = async (response: Notifications.NotificationResponse) => {
       // Use the same durable claim/send ledger for Expo's foreground listener,
       // cached response and the headless task; none of them navigate the UI.
+      const category = response.notification.request.content.categoryIdentifier ?? '';
       if (Platform.OS === 'android' && response.actionIdentifier === 'reply' &&
-          SharedKeychainModule?.verifyNotificationPayload) {
+          category !== 'local_chat_reply' && SharedKeychainModule?.verifyNotificationPayload) {
         try {
           const { handleAndroidNotificationReply } = require('./notifications/androidNotificationReplyRuntime') as
             typeof import('./notifications/androidNotificationReplyRuntime');
@@ -2685,7 +2694,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       notificationResponsesInFlightRef.current.add(inFlightKey);
       const isNativeBackgroundAction = Platform.OS === 'ios' && responseKey &&
         (response.actionIdentifier === 'approve' || response.actionIdentifier === 'reject' ||
-          (response.actionIdentifier === 'reply' && SharedKeychainModule?.pendingNotificationActions)) &&
+          (response.actionIdentifier === 'reply' && SharedKeychainModule?.pendingNotificationActions &&
+            !['local_chat_reply', 'tool_approval', 'tool_approval_resource'].includes(category))) &&
         SharedKeychainModule?.notificationApprovalDeadline && SharedKeychainModule.finishNotificationApproval;
       let waitingForScope = false;
       try {
@@ -2714,19 +2724,20 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         const source = envelope?.authentication?.sourceDeviceId;
         const account = nativeSessionScopeRef.current.accountId;
         const isDefaultTap = response.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER ||
-          response.actionIdentifier === 'view_notification';
+          (response.actionIdentifier === 'view_notification' || response.actionIdentifier === 'view_session');
         const rosterReady = notificationCatalogRef.current.accountId === account;
         const sourceSession = typeof source === 'string' && account
           ? readVerifiedNotificationSource(source, account) : null;
         if (!account || notificationEnrollmentPausedRef.current ||
-            (isDefaultTap && !rosterReady) ||
+            ((isDefaultTap || category === 'local_chat_reply') && !rosterReady) ||
             (typeof source === 'string' && (!sourceSession?.verifiedIdentityPublicKey ||
               sourceSession.verifiedAccountId !== account))) {
           if (Date.now() < pending.expiresAt) {
             waitingForScope = true;
             // A background launch has no foreground roster refresh. Fetch
             // the authenticated inventory once after session restoration.
-            if ((isDefaultTap || typeof source === 'string') && account && remoteAuthBootstrapReady && !isRestoringSession &&
+            if ((isDefaultTap || category === 'local_chat_reply' || typeof source === 'string') &&
+                account && remoteAuthBootstrapReady && !isRestoringSession &&
                 !isPublicLoginRequired && !rosterReady && !pending.requestedInventory) {
               pending.requestedInventory = true;
               void loadRemoteDevices();

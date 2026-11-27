@@ -939,7 +939,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   function navigate() { render(); }
   listen('popstate', () => {
     notifiedTarget = readNotifiedTarget();
-    if (notifiedTarget) selectedPage = notifiedTarget.pipelineId;
+    if (notifiedTarget) {
+      selectedPage = notifiedTarget.pipelineId;
+      openedNotifiedAttempts.delete(notifiedTarget.runId + ':' + notifiedTarget.attemptId);
+    }
     render();
   });
   listen('aglit:pipeline-access-revoked', () => {

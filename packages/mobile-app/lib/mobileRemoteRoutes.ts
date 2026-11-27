@@ -176,6 +176,18 @@ export const buildMobileRemoteChatPath = (
     taskUrl.searchParams.set('client', 'mobile');
     return `${taskUrl.pathname}${taskUrl.search}`;
   }
+  if (options.pipeline && deviceId) {
+    const params = new URLSearchParams({
+      view: 'pipelines',
+      pipelineDeviceId: deviceId,
+      pipelineId: options.pipeline.pipelineId,
+      pipelineRunId: options.pipeline.runId,
+      pipelineAttemptId: options.pipeline.attemptId,
+      client: 'mobile',
+    });
+    if (normalizedEmployeeId) params.set('employeeId', normalizedEmployeeId);
+    return `/projects?${params}`;
+  }
   const path = normalizedEmployeeId
     ? buildEmployeeChatPath(normalizedEmployeeId, { sessionId, deviceId })
     : deviceId ? buildCanonicalRemoteDeviceViewPath(deviceId) : '/remote-access';
@@ -184,12 +196,6 @@ export const buildMobileRemoteChatPath = (
 
   if (!normalizedEmployeeId && sessionId) params.set('sessionId', sessionId);
   appendChatContextParams(params, options);
-  if (options.pipeline) {
-    params.set('settings', 'pipelines');
-    params.set('pipelineId', options.pipeline.pipelineId);
-    params.set('pipelineRunId', options.pipeline.runId);
-    params.set('pipelineAttemptId', options.pipeline.attemptId);
-  }
   if (options.audit === true) {
     params.set('audit', '1');
   }

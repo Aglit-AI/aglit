@@ -18,7 +18,7 @@ import { buildMobilePublicAuthHeaders } from '../remote-access/mobilePublicAuthH
 import { bootstrapVerifiedMobileDeviceSession } from '../remote-access/bootstrapVerifiedMobileDeviceSession';
 import type { RemoteSessionRecord } from '../remote-access/deviceSessionSelection';
 import { readMobileNotificationEnvelope } from './mobileNotificationTrust';
-import { readMobileNotificationAction, prepareMobileNotificationChatRequest } from './mobileNotificationTarget';
+import { readMobileNotificationAction, prepareMobileNotificationChatRequest, wasMobileNotificationReplyAccepted } from './mobileNotificationTarget';
 import {
   createAndroidNotificationReplyHandler, registerAndroidNotificationReplyTask,
   type AndroidReplyResponse,
@@ -105,7 +105,10 @@ async function prepareReply(response: AndroidReplyResponse) {
           body: JSON.stringify(prepared.jsonBody),
         });
         if (!result.ok) throw new Error('Android notification Reply was not accepted');
-        return await readRemoteSessionJsonResponse(result, prepared.decryptResponse);
+        const receipt = await readRemoteSessionJsonResponse<Parameters<typeof wasMobileNotificationReplyAccepted>[1]>(
+          result, prepared.decryptResponse);
+        return wasMobileNotificationReplyAccepted(action, receipt)
+          ? { success: true, sessionId: action.target.sessionId } : null;
       } finally { clearTimeout(timeout); }
     },
   };

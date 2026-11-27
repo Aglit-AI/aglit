@@ -312,20 +312,30 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         ...input, deepLink: `${APP_SCHEME}://dashboard?${query}`,
       });
     },
-    async notifyRepair(input: {task?: PipelineAgentTask;event: string;pipelineId: string;runId: string;commandId: string;summary?: string}) {
+    async notifyRepair(input: {task?: PipelineAgentTask;event: string;pipelineId: string;runId: string;commandId: string;attemptId?: string;summary?: string}) {
       const owner=await localOwner(),reference=input.task;
       if(reference&&(reference.deviceId!==owner.deviceId||reference.employeeId!==owner.employeeId||reference.ownerEmail!==owner.ownerEmail))throw Error('Original repair notification owner differs');
       const {PushNotificationService}=await import('../remote/push-notification-service');
       const push=dependencies.resolve(PushNotificationService);
       const labels:Record<string,string>={started:'task created',repaired:'verified',blocked:'needs attention','source-change':'needs a new source run','retry-failed':'retry failed'};
       const messages:Record<string,string>={started:'Automatic repair was admitted on its original computer. Open the task for progress.',repaired:'The local fix is verified; a fresh command may retry once after closure.',blocked:'Open the original repair task or Pipelines page for the blocker.','source-change':'Open the repair task for the reviewed source change; the frozen run was preserved.','retry-failed':'The repaired command failed again. No further automatic retry was started.'};
-      const query=new URLSearchParams({deviceId:owner.deviceId,...(reference?.taskId?{taskId:reference.taskId}:{})});
+      const query = new URLSearchParams({ deviceId: owner.deviceId, employeeId: owner.employeeId });
+      const pipelineTarget = input.attemptId ? {
+        pipelineId: input.pipelineId, pipelineRunId: input.runId, pipelineAttemptId: input.attemptId,
+      } : {};
+      if (input.attemptId) {
+        query.set('settings', 'pipelines');
+        for (const [key, value] of Object.entries(pipelineTarget)) if (value) query.set(key, value);
+      } else if (reference?.taskId) query.set('taskId', reference.taskId);
       const preferenceCategory: 'taskUpdates' | 'pipelineHealth' = input.event === 'started' || input.event === 'repaired' ? 'taskUpdates' : 'pipelineHealth';
-      const data={employeeId:owner.employeeId,deviceId:owner.deviceId,...(reference?.taskId?{taskId:reference.taskId}:{}),...(reference?.sessionId?{sessionId:reference.sessionId}:{}),preferenceCategory,deepLink:`${APP_SCHEME}://dashboard?${query}`};
+      const data={employeeId:owner.employeeId,deviceId:owner.deviceId,...(reference?.taskId?{taskId:reference.taskId}:{}),...(reference?.sessionId?{sessionId:reference.sessionId}:{}),...pipelineTarget,preferenceCategory,deepLink:`${APP_SCHEME}://dashboard?${query}`};
       const summary = input.summary?.replace(/\s+/g, ' ').trim().slice(0, 300);
       const title='Pipeline repair '+(labels[input.event]||labels.blocked);
       const body=[summary,messages[input.event]||messages.blocked].filter(Boolean).join(' ');
-      const result=await push.sendToUser(null,{type:'task_updated',title,body,actionable:false,data},{type:'task_updated',title,body,...data},{recipientEmails:[owner.ownerEmail]});
+      const result = await push.sendToUser(null, {
+        type: 'task_updated', title, body, actionable: Boolean(reference?.sessionId),
+        ...(reference?.sessionId ? { category: 'session_reply' } : {}), data,
+      }, { type: 'task_updated', title, body, ...data }, { recipientEmails: [owner.ownerEmail] });
       return {delivered:result.some(item=>item.success)};
     },
     async poll(reference: PipelineAgentTask) {

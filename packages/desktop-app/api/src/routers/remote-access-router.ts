@@ -687,6 +687,9 @@ const handleToolApproval = async (
     }
 
     if (action === 'approve') {
+      if (body.userInputAnswers !== undefined && !pendingEntry.userInputRequest) {
+        return res.status(400).json({ success: false, error: 'Original native question required for a reply' });
+      }
       const hadAuthoritativePendingApproval = Boolean(
         pausedToolService.getPendingApproval(pendingEntry.id)
       );

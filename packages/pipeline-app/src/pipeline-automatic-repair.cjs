@@ -45,7 +45,7 @@ async function stepRepair({holder,policy,context,adapter,save,now=()=>new Date()
  async function notify(event){
   if(policy.notify===false||repair.notifications?.[event])return;
   repair.notifications||={};repair.notifications[event]={attemptedAt:now()};save();
-  try{const result=await adapter?.notifyRepair?.({task:repair.remote?undefined:repair.task,event,pipelineId:context.pipelineId,runId:context.runId,commandId:context.commandId,summary:repair.summary||String(context.reason||'Blocked execution').slice(0,300)});repair.notifications[event].delivered=result?.delivered===true;if(!repair.notifications[event].delivered)repair.notifications[event].error='Owner notification delivery unavailable';}
+  try{const result=await adapter?.notifyRepair?.({task:repair.remote?undefined:repair.task,event,pipelineId:context.pipelineId,runId:context.runId,commandId:context.commandId,attemptId:repair.originalAttemptId,summary:repair.summary||String(context.reason||'Blocked execution').slice(0,300)});repair.notifications[event].delivered=result?.delivered===true;if(!repair.notifications[event].delivered)repair.notifications[event].error='Owner notification delivery unavailable';}
   catch{repair.notifications[event].error='Owner notification delivery unavailable';}save();
  }
  if(!repair){

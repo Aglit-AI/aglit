@@ -1915,7 +1915,8 @@ export class PushNotificationService {
       deviceId?: string;
       toolExecutionId?: string;
       reason?: 'question' | 'stalled';
-          imageUrl?: string;
+      nativeQuestionId?: string | null;
+      imageUrl?: string;
       allowedNotificationRecipientEmails?: string[];
     }
   ): Promise<PushNotificationDeliveryResult[]> {
@@ -1963,6 +1964,9 @@ export class PushNotificationService {
       body,
       employeeId,
       sessionId,
+      ...(options?.nativeQuestionId === null ? { nativeQuestionRequiresChat: true } :
+        options?.nativeQuestionId && options.toolExecutionId
+          ? { nativeQuestionId: options.nativeQuestionId, id: options.toolExecutionId } : {}),
       ...notificationActionCredentialPayload(actionCredential),
       taskId: options?.taskId,
       taskName: options?.taskName,
@@ -1980,7 +1984,7 @@ export class PushNotificationService {
         title,
         body,
         actionable: true,
-        category: 'session_reply',
+        category: options?.nativeQuestionId === null ? undefined : 'session_reply',
         autoDismiss: false,
         data: {
           employeeId,
@@ -2047,7 +2051,7 @@ export class PushNotificationService {
     };
     return this.sendToUser(
       accessToken,
-      { type: 'agent_message', title, body, actionable: false, data },
+      { type: 'agent_message', title, body, actionable: true, category: 'session_reply', data },
       { type: 'agent_message', title, body, ...data },
       { recipientEmails: options.allowedNotificationRecipientEmails }
     );
@@ -2104,7 +2108,8 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
         deepLink: input.deepLink,
       };
       const results = await this.sendToUser(null,
-        { type: 'task_updated', title, body, actionable: false, data, ...(imageUrl ? { imageUrl } : {}) },
+        { type: 'task_updated', title, body, actionable: Boolean(localTask),
+          ...(localTask ? { category: 'session_reply' } : {}), data, ...(imageUrl ? { imageUrl } : {}) },
         { type: 'task_updated', title, body, ...data, ...(imageUrl ? { imageUrl } : {}) },
         { recipientEmails: [input.scope.ownerEmail] }
       );
@@ -2692,6 +2697,8 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
       type: 'session_error',
       title: 'Aglit AI',
       body: 'Something went wrong',
+      actionable: true,
+      category: 'session_reply',
       data: { employeeId, sessionId, deviceId },
     };
 

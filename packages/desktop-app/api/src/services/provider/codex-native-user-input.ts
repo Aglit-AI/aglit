@@ -83,7 +83,9 @@ export async function requestCodexUserInput(options: {
     void import('../agent/employee-management-service').then(({ EmployeeManagementService }) => {
       if (options.signal.aborted || !approvals.getPendingApproval(entry.id)) return;
       return container.resolve(EmployeeManagementService).sendTaskClarificationRequiredPushNotification(
-        options.employeeId, '', options.sessionId, entry.message!, undefined, entry.id
+        options.employeeId, '', options.sessionId, entry.message!, undefined, entry.id, 'question',
+        options.request.questions.length === 1 && !options.request.questions[0]?.isSecret
+          ? options.request.questions[0]!.id : null
       );
     }).catch(error => console.warn('[CodexUserInput] Failed to notify pending question:', error));
     const resolution = await approvals.waitForApprovalResolution(entry.id, { abortSignal: options.signal });

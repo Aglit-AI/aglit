@@ -63,6 +63,27 @@ export function configureMobileNotificationSetup(refresh = false): void {
   // questions Reply, reviews Request changes, updates Reply / Add to-do.
   void setMobileNotificationCategoryAsync('notification_open', []);
 
+  // Old native shells must keep their foreground fallback until rebuilt with
+  // the response-completion handoff; otherwise iOS can suspend a reply mid-send.
+  const replyOpensApp = Platform.OS === 'android' ? !androidBackgroundRepliesReady :
+    Platform.OS !== 'ios' || !SharedKeychainModule?.pendingNotificationActions ||
+    !SharedKeychainModule.notificationApprovalDeadline || !SharedKeychainModule.finishNotificationApproval;
+  const replyOptions = {
+    opensAppToForeground: replyOpensApp,
+    isAuthenticationRequired: !replyOpensApp,
+  };
+  const replyAction = {
+    identifier: 'reply',
+    buttonTitle: 'Reply',
+    options: replyOptions,
+    textInput: { submitButtonTitle: 'Send', placeholder: 'Type your reply…' },
+  };
+  // Older iOS delegates only retain background execution for chat replies.
+  const foregroundReplyAction = {
+    ...replyAction,
+    options: { opensAppToForeground: true, isAuthenticationRequired: true },
+  };
+
   // Older shells and platforms without a background response handoff still
   // need the foreground to submit a verified request.
   const approvalOpensApp = Platform.OS !== 'ios' ||
@@ -91,80 +112,30 @@ export function configureMobileNotificationSetup(refresh = false): void {
       },
     },
   ];
-  void setMobileNotificationCategoryAsync('tool_approval', approvalActions);
+  void setMobileNotificationCategoryAsync('tool_approval', [...approvalActions, foregroundReplyAction]);
   void setMobileNotificationCategoryAsync('tool_approval_resource', [
     { identifier: 'open_approval_resource', buttonTitle: 'Open resource', options: { opensAppToForeground: true, isAuthenticationRequired: true } },
-    ...approvalActions,
+    ...approvalActions, foregroundReplyAction,
   ]);
 
-  // Old native shells must keep their foreground fallback until rebuilt with
-  // the response-completion handoff; otherwise iOS can suspend a reply mid-send.
-  const replyOpensApp = Platform.OS === 'android' ? !androidBackgroundRepliesReady :
-    Platform.OS !== 'ios' || !SharedKeychainModule?.pendingNotificationActions ||
-    !SharedKeychainModule.notificationApprovalDeadline || !SharedKeychainModule.finishNotificationApproval;
-  const replyOptions = {
-    opensAppToForeground: replyOpensApp,
-    isAuthenticationRequired: !replyOpensApp,
-  };
-  const continueAction = {
-    identifier: 'view_session',
-    buttonTitle: 'Continue',
-    options: { opensAppToForeground: true, isAuthenticationRequired: true },
-  };
-  void setMobileNotificationCategoryAsync('session_reply', [
-    continueAction,
-    {
-      identifier: 'reply',
-      buttonTitle: 'Reply',
-      options: replyOptions,
-      textInput: {
-        submitButtonTitle: 'Send',
-        placeholder: 'Type your reply...',
-      },
-    },
-  ]);
-
+  void setMobileNotificationCategoryAsync('session_reply', [replyAction]);
+  void setMobileNotificationCategoryAsync('local_chat_reply', [foregroundReplyAction]);
   void setMobileNotificationCategoryAsync('task_actions', [
-    continueAction,
-    {
-      identifier: 'reply',
-      buttonTitle: 'Reply',
-      options: replyOptions,
-      textInput: {
-        submitButtonTitle: 'Send',
-        placeholder: 'Type your reply...',
-      },
-    },
+    replyAction,
     {
       identifier: 'add_todo',
       buttonTitle: 'Add to-do',
       options: { opensAppToForeground: true },
-      textInput: {
-        submitButtonTitle: 'Add',
-        placeholder: 'Add one or more todos…',
-      },
+      textInput: { submitButtonTitle: 'Add', placeholder: 'Add one or more todos…' },
     },
   ]);
-
   void setMobileNotificationCategoryAsync('todo_actions', [
-    continueAction,
+    replyAction,
     {
       identifier: 'reopen_todo',
       buttonTitle: 'Request changes',
       options: { opensAppToForeground: true },
-      textInput: {
-        submitButtonTitle: 'Send',
-        placeholder: 'What should change?',
-      },
-    },
-    {
-      identifier: 'reply',
-      buttonTitle: 'Reply',
-      options: replyOptions,
-      textInput: {
-        submitButtonTitle: 'Send',
-        placeholder: 'Type your reply...',
-      },
+      textInput: { submitButtonTitle: 'Send', placeholder: 'What should change?' },
     },
   ]);
 }

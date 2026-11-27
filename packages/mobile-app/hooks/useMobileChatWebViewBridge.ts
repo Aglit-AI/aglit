@@ -1664,6 +1664,7 @@ export function useMobileChatWebViewBridge(props: any) {
           content: {
             title,
             body,
+            ...(notificationDeviceId && payload.employeeId ? { categoryIdentifier: 'local_chat_reply' } : {}),
             data: {
               sessionId,
               employeeId: payload.employeeId ?? null,
