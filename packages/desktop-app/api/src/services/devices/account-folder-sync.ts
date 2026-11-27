@@ -251,7 +251,7 @@ export class AccountFolderSync {
       const folders=records.map(record=>config(record.folder));
       const index=folders.findIndex(value=>value.id===folder.id);
       if(index<0)folders.push(folder);else folders[index]=folder;
-      if (input.initialize && folder.role === 'share') {
+      if (input.initialize && (existing?.folder.account_group_id || retained) && folder.role === 'share') {
         await ensureProjectCredentialFolder(this.storage.userDataPath, folder.account_group_id!);
       }
       await this.configureNow(scope,folders,teamId,{folderId:folder.id,registration:!existing&&!retained});
@@ -309,6 +309,7 @@ export class AccountFolderSync {
         if(!source&&(!group||group.name!==folder.name||group.enabled!==folder.enabled||JSON.stringify(group.excludes)!==JSON.stringify(folder.excludes)))
           throw Error('Change this project on its original source computer');
         if(!group&&folder.role!=='share')throw Error('Start an account group from its original folder');
+        if(!group)await ensureProjectCredentialFolder(this.storage.userDataPath,folder.account_group_id!);
       }
       for(const batch of batches)await this.engine.configure(batch.scope,batch.folders);
       if(!registry)return;
