@@ -59,7 +59,7 @@ const MAX_TOOLS_PER_GROUP = 25;
 const COMPLETED_RESOLUTIONS = new Set([undefined, null, 'completed', 'merged']);
 // The fleet dialog asks every computer at once; one answer serves everyone who opens it within a minute.
 const RESULT_TTL_MS = 60_000;
-const READ_CONCURRENCY = 64;
+const TIMELINE_PROJECTION_CONCURRENCY = 4;
 const EVENT_FIELDS: Record<string, keyof ModelBenchmark> = {
   turn: 'turns', question: 'questions', failedTurn: 'failed_turns',
   toolCall: 'tool_calls', toolFailure: 'tool_failures',
@@ -150,8 +150,11 @@ export async function readModelBenchmarks(storage: FileStorageManager, since: nu
   const history = ensureBenchmarkHistory(storage);
   if (!cachedResult || Date.now() - cachedResult.at > RESULT_TTL_MS) {
     const rows = computeModelBenchmarks(storage, since);
-    cachedResult = { at: Date.now(), rows };
-    rows.catch(() => { if (cachedResult?.rows === rows) cachedResult = undefined; });
+    cachedResult = { at: Infinity, rows };
+    void rows.then(
+      () => { if (cachedResult?.rows === rows) cachedResult.at = Date.now(); },
+      () => { if (cachedResult?.rows === rows) cachedResult = undefined; },
+    );
   }
   const [benchmarks, owner] = await Promise.all([cachedResult.rows, currentModelOwner(storage).catch(() => undefined)]);
   if (!owner) return { history, ...benchmarks };
@@ -201,11 +204,13 @@ async function computeModelBenchmarks(storage: FileStorageManager, since: number
   };
   const turnWindows = indexSessions(rows.turnWindows ?? []);
   const questionEvents = indexSessions(rows.questionEvents ?? []);
-  const sessionEvidence = await mapLimit(sessions, READ_CONCURRENCY, async session => {
+  const sessionEvidence = await mapLimit(sessions, TIMELINE_PROJECTION_CONCURRENCY, async session => {
     const sessionPath = getAgentSessionPath(storage as any, session.employeeId, session.sessionId);
     const fact = await sessionFacts(sessionPath);
     const evaluation = await readEvaluationHistory(sessionPath, turnWindows.get(id(session)) ?? [],
-      questionEvents.get(id(session)) ?? [], fact.explicitStops, since);
+      questionEvents.get(id(session)) ?? [], fact.explicitStops, since, {
+        storage, employeeId: session.employeeId, sessionId: session.sessionId,
+      });
     return { fact, evaluation };
   });
   // Read each chat's selected repository once; unavailable synced folders remain unknown.

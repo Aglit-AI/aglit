@@ -46,6 +46,13 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
     );
     CREATE INDEX IF NOT EXISTS chat_session_turn_time_started ON chat_session_turn_time(started_at);
     CREATE TABLE IF NOT EXISTS chat_session_benchmark_backfill (version INTEGER PRIMARY KEY, completed_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS chat_session_evaluation_projection (
+      employee_id TEXT NOT NULL, session_id TEXT NOT NULL,
+      version INTEGER NOT NULL, updated_at INTEGER NOT NULL, chunks TEXT NOT NULL,
+      PRIMARY KEY(employee_id, session_id)
+    );
+    CREATE INDEX IF NOT EXISTS chat_session_evaluation_projection_age
+      ON chat_session_evaluation_projection(updated_at);
     CREATE TABLE IF NOT EXISTS chat_session_tool_usage (
       employee_id TEXT NOT NULL, session_id TEXT NOT NULL, execution_id TEXT NOT NULL,
       tool TEXT NOT NULL, action TEXT, failed INTEGER NOT NULL DEFAULT 0,
@@ -142,6 +149,17 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
   const benchmarkSessions = `SELECT employee_id, session_id FROM chat_session_lifecycle WHERE updated_at >= @since`;
   let benchmarkQueries;
   let benchmarkTaskFacts;
+  const evaluationProjection = database.prepare(`SELECT chunks FROM chat_session_evaluation_projection
+    WHERE employee_id = @employeeId AND session_id = @sessionId AND version = @version`);
+  const putEvaluationProjection = database.prepare(`INSERT INTO chat_session_evaluation_projection
+    (employee_id, session_id, version, updated_at, chunks)
+    VALUES (@employeeId, @sessionId, @version, @updatedAt, @chunks)
+    ON CONFLICT(employee_id, session_id) DO UPDATE SET
+      version = excluded.version, updated_at = excluded.updated_at, chunks = excluded.chunks
+    WHERE excluded.version >= version AND excluded.updated_at >= updated_at`);
+  const pruneEvaluationProjections = database.prepare(`DELETE FROM chat_session_evaluation_projection
+    WHERE updated_at < ?`);
+  let nextProjectionPrune = 0;
   const readBenchmarkRows = input => {
     const since = Number(input?.since);
     if (!Number.isSafeInteger(since) || since < 0) throw new Error('Benchmark rows require a since timestamp');
@@ -273,6 +291,18 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       return modelUsageByRun.all(input.runId);
     }
     if (action === 'session.lifecycle.benchmarkRows') return readBenchmarkRows(input);
+    if (action === 'session.lifecycle.evaluationProjection') {
+      return evaluationProjection.get(input)?.chunks ?? null;
+    }
+    if (action === 'session.lifecycle.putEvaluationProjection') {
+      const now = Date.now();
+      if (now >= nextProjectionPrune) {
+        pruneEvaluationProjections.run(now - 14 * 86_400_000);
+        nextProjectionPrune = now + 86_400_000;
+      }
+      putEvaluationProjection.run(input);
+      return null;
+    }
     if (action === 'session.lifecycle.recordIncident') { insertIncident.run(input); return input.id; }
     if (action === 'session.lifecycle.listIncidents') return incidentList.all(input);
     if (action === 'session.lifecycle.incidentCounts') return incidentCounts.all(input);

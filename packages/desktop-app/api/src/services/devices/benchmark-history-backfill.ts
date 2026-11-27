@@ -27,6 +27,9 @@ type Entry = { t: number; role?: string; m: Record<string, any>; tool?: string; 
 export type EvaluationTurn = { turnId: string; startedAt: number; endedAt: number; state: string };
 export type EvaluationQuestion = { turnId: string; itemId: string };
 type EvaluationCounts = { stoppedForWrongWork: number; questionsAsked: number; questionsInEvaluatedTurns: number; evaluatedTurns: number };
+type EvaluationProjection = { storage: FileStorageManager; employeeId: string; sessionId: string };
+type EvaluationChunk = { signature: string; entries: Entry[] };
+const EVALUATION_PROJECTION_VERSION = 1;
 
 const timeOf = (value: unknown) => {
   const parsed = typeof value === 'string' ? Date.parse(value) : NaN;
@@ -53,10 +56,85 @@ async function readTimeline(sessionPath: string): Promise<Entry[]> {
   return entries.sort((left, right) => left.t - right.t);
 }
 
+function evaluationEntry(line: string): Entry | undefined {
+  let entry;
+  try { entry = JSON.parse(line); } catch { return; }
+  const t = timeOf(entry?.timestamp);
+  if (t === undefined) return;
+  const { role, metadata: m = {} } = entry;
+  if (!m || (role !== 'assistant' && role !== 'user')) return;
+  if (m.source === 'native_user_input' && typeof m.nativeTurnId === 'string' &&
+      typeof m.nativeUserInputItemId === 'string') {
+    return { t, role, m: { source: m.source, nativeTurnId: m.nativeTurnId, nativeUserInputItemId: m.nativeUserInputItemId } };
+  }
+  if (role === 'assistant' && m.fromProviderFinalAnswer === true && typeof m.providerTurnId === 'string') {
+    return { t, role, m: { fromProviderFinalAnswer: true, providerTurnId: m.providerTurnId,
+      nativeTurnId: typeof m.nativeTurnId === 'string' ? m.nativeTurnId : undefined,
+      evaluationEndsWithQuestion: m.evaluationEndsWithQuestion === true } };
+  }
+  if (role === 'user' && m.author?.kind === 'user' && !m.source) {
+    return { t, role, m: { author: { kind: 'user' } } };
+  }
+}
+
+async function evaluationEntries(sessionPath: string, projection: EvaluationProjection): Promise<Entry[]> {
+  const { storage, employeeId, sessionId } = projection;
+  const scope = { employeeId, sessionId, version: EVALUATION_PROJECTION_VERSION };
+  const updatedAt = Date.now();
+  const stored = await storage.taskRuntime<string | null>('session.lifecycle.evaluationProjection', scope);
+  const previous = stored ? JSON.parse(stored) as Record<string, EvaluationChunk> : {};
+  const dir = path.join(sessionPath, 'timeline');
+  const files = (await fs.promises.readdir(dir).catch(error => {
+    if (error.code === 'ENOENT') return [] as string[];
+    throw error;
+  })).filter(name => name.endsWith('.jsonl')).sort();
+  const current: Array<[string, EvaluationChunk]> = [];
+  const stable: Array<[string, EvaluationChunk]> = [];
+  for (const file of files) {
+    const pathname = path.join(dir, file);
+    const stat = await fs.promises.stat(pathname, { bigint: true }).catch(error => {
+      if (error.code === 'ENOENT') return undefined;
+      throw error;
+    });
+    if (!stat) continue;
+    const signature = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/');
+    const cached = previous[file];
+    if (cached?.signature === signature) {
+      current.push([file, cached]);
+      stable.push([file, cached]);
+      continue;
+    }
+    const entries: Entry[] = [];
+    if (stat.size > 0n) {
+      const input = fs.createReadStream(pathname, { end: Number(stat.size) - 1 });
+      for await (const line of readline.createInterface({ input, crlfDelay: Infinity })) {
+        const entry = evaluationEntry(line);
+        if (entry) entries.push(entry);
+      }
+    }
+    const after = await fs.promises.stat(pathname, { bigint: true }).catch(error => {
+      if (error.code === 'ENOENT') return undefined;
+      throw error;
+    });
+    const chunk = { signature, entries };
+    current.push([file, chunk]);
+    if (after && signature === [after.dev, after.ino, after.size, after.mtimeNs, after.ctimeNs].join('/')) {
+      stable.push([file, chunk]);
+    }
+  }
+  if (stable.length !== Object.keys(previous).length || stable.some(([file, chunk]) => previous[file] !== chunk)) {
+    await storage.taskRuntime('session.lifecycle.putEvaluationProjection', {
+      ...scope, updatedAt, chunks: JSON.stringify(Object.fromEntries(current)),
+    });
+  }
+  return current.flatMap(([, chunk]) => chunk.entries).sort((left, right) => left.t - right.t);
+}
+
 export async function readEvaluationHistory(
   sessionPath: string, turns: EvaluationTurn[], liveQuestions: EvaluationQuestion[], explicitStops: number[], since: number,
+  projection?: EvaluationProjection,
 ): Promise<EvaluationCounts> {
-  const entries = await readTimeline(sessionPath);
+  const entries = projection ? await evaluationEntries(sessionPath, projection) : await readTimeline(sessionPath);
   const turnsById = new Map(turns.map(turn => [turn.turnId, turn]));
   const questionKey = (turnId: string, itemId: string) => `${turnId}\u0000${itemId}`;
   const questions = new Map(liveQuestions.filter(question => turnsById.has(question.turnId))
