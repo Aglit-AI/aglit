@@ -163,8 +163,8 @@ function start(filename) {
       if (!stagingContext || !coversStaging(hostname) || /^\/(?:__vite|@|src\/|node_modules\/|hot(?:\/|$)|status$)/.test(pathname) || pathname.includes('__vite_hmr')) return null;
       return {host: '127.0.0.1', port: config.stagingPort};
     }
-    // Both spellings of the renderer document use the Worker's authenticated shell.
-    if (isConsoleHost(hostname) && pathname === '/remote-access/' &&
+    // Renderer document aliases use the Worker's authenticated shell.
+    if (isConsoleHost(hostname) && ['/remote-access/', '/remote-access/index.html'].includes(pathname) &&
         ['GET', 'HEAD'].includes(request.method) && !request.headers.upgrade) {
       return {host: '127.0.0.1', port: config.apiPort, path: '/remote-access' + url.search};
     }
