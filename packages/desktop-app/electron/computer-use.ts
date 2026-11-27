@@ -309,6 +309,8 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
     root, profile, installation, pid: process.pid, status,
     drain: getRuntimeDrainStatus,
     preparePipelinePromotion: prepareDevicePipelineNativeRetirement,
+    forceInstalledRestart: () => app.isPackaged && process.platform === 'win32' &&
+      installation.environment === 'staging' && !applicationRestartPending,
     checkpointChats: updateChatRecovery.checkpoint,
     stopProviders: checkpoint => container.resolve(ProviderProcessManagerService).stopForDesktopUpdate(checkpoint),
     retirementFailed: () => {
