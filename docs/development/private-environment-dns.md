@@ -10,7 +10,7 @@ These are identity checks, not permission to remap another device.
 | --- | --- |
 | Nameserver | `TAILNET_IP`, UDP and TCP 53 |
 | Restricted Tailscale DNS routes | `dev.aglit.ai`, `staging.aglit.ai` |
-| `dev.aglit.ai` apex and wildcard A answer | Agle `TAILNET_IP` |
+| `dev.aglit.ai` apex and wildcard A answer | Brian `TAILNET_IP` |
 | `staging.aglit.ai` apex and wildcard A answer | Milly `TAILNET_IP` |
 | Resolver | Official CoreDNS 1.15.0 Windows amd64 |
 | Supervisor | `Aglit Private Environment DNS`, limited current user, hidden, at logon |
@@ -18,6 +18,10 @@ These are identity checks, not permission to remap another device.
 | Launcher | `run-private-dns.ps1` under that private root |
 | Durable nonsecret receipt | `provisioning.json` under that private root |
 | Repository launcher source | `scripts/dev/run-private-environment-dns.ps1` |
+
+Brian serves the Dev web, desktop renderer source, and website through its tailnet TCP 443 listener. Agle remains the canonical checkout and pushes published `dev-swarm` changes with `ai.aglit.development.follow-brian`. Agle retains TLS termination, Dev API state, and Metro. Its `brian-transport` and `brian-gateway` LaunchAgents carry traffic to the existing loopback services. The original Agle web ports forward to Brian for local API and renderer consumers. Staging continues to use Milly.
+
+For recovery, the resolver retains `dev.zone.before-brian-20261126` and Agle retains the previous web LaunchAgent under `~/.aglit-ai/development/ai.aglit.development.private-web.before-brian.plist`. When restoring DNS, bump the SOA serial above the active value and verify both names from another tailnet device.
 
 The release ZIP came from the official
 [CoreDNS release](https://github.com/coredns/coredns/releases/tag/v1.15.0) and was
