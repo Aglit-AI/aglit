@@ -41,7 +41,17 @@ function prepareWindowsStoreSourceNative(host){
  const transport=require('../../host-setup-shared/src/contracts/customer-windows-host-transport.json').node;
  const transportBytes=read(path.join(resources,'windows-host-transport/node.exe'),134217728);
  need(transportBytes.length===transport.bytes&&hash(transportBytes)===transport.sha256);
- const sources={};for(const key of ['proxy','relay']){const relative='packages/host-app/native/openvmm-vsock-'+key+'.cs',current=read(path.join(root,relative),1048576),frozen=cp.execFileSync('git',['-c','maintenance.auto=false','-c','gc.auto=0','show',entry.sourceCommit+':'+relative],{cwd:root,windowsHide:true,maxBuffer:1048576,stdio:['ignore','pipe','pipe']});need(matchesStoreNativeSource(current,frozen));sources[key]=hash(frozen);}
+ const git=args=>cp.execFileSync('git',['-c','maintenance.auto=false','-c','gc.auto=0',...args],{cwd:root,windowsHide:true,maxBuffer:1048576,stdio:['ignore','pipe','pipe']});
+ const sources={};
+ for(const key of ['proxy','relay']){
+  const leaf='native/openvmm-vsock-'+key+'.cs';
+  const relative='packages/desktop-app/'+leaf;
+  const current=read(path.join(root,relative),1048576);
+  // Installed Store builds before the move pinned the same bytes under Host.
+  const original=git(['ls-tree',entry.sourceCommit,'--',relative]).length?relative:'packages/host-app/'+leaf;
+  const frozen=git(['show',entry.sourceCommit+':'+original]);
+  need(matchesStoreNativeSource(current,frozen));sources[key]=hash(frozen);
+ }
  const bytes={};for(const [key,relative] of Object.entries(paths)){const row=descriptor.files[key];need(row&&Object.keys(row).sort().join(',')==='bytes,path,sha256'&&row.path==='windows-openvmm/'+relative&&Number.isSafeInteger(row.bytes)&&row.bytes>0&&row.bytes<=134217728&&/^[a-f0-9]{64}$/.test(row.sha256));const value=read(path.join(resources,...row.path.split('/')),134217728);need(value.length===row.bytes&&hash(value)===row.sha256);if(pins.files[key])need(row.sha256===pins.files[key].sha256);if(key==='notices')need(row.sha256===pins.notices.sha256&&row.bytes===pins.notices.bytes);bytes[row.path]=value;}
  const provenance={kind:'aglit-store-native-source-reuse-v1',package:original,sourceCommit:entry.sourceCommit,authoredSources:sources,descriptorSha256:hash(descriptorBytes),guestBaselineDescriptorSha256:hash(baselineBytes),hostTransportSha256:hash(transportBytes),producerSha256:hash(read(__filename,1048576)),freshCompilation:false};
  const base=path.join(require('../../../scripts/deploy/pipeline-storage-paths.cjs').buildRoot(),'source-native');if(!fs.existsSync(base))custody.createPrivateWindowsChild(path.dirname(base),base);custody.admitWindowsDirectory(base,true);

@@ -17,7 +17,7 @@ function buildWindowsOpenVmmAssets(options){
  const validate=new (require('ajv/dist/2020').default)({strict:true}).compile(require('../schema/windows-openvmm-assets.schema.json'));
  const {admitWindowsDirectory,createPrivateWindowsChild}=require('../../../scripts/deploy/customer-controller-windows-custody.cjs');
  const inputs=Object.entries(pins.files).map(([key,pin])=>{const bytes=read(sources[key],128*1024**2);if(hash(bytes)!==pin.sha256)throw Error('Pinned OpenVMM build bytes required: '+key);return{key,name:pin.name,bytes};});
- const helperInputs=[['proxy','packages/host-app/native/openvmm-vsock-proxy.cs'],['relay','packages/host-app/native/openvmm-vsock-relay.cs']].map(([key,name])=>{
+ const helperInputs=[['proxy','packages/desktop-app/native/openvmm-vsock-proxy.cs'],['relay','packages/desktop-app/native/openvmm-vsock-relay.cs']].map(([key,name])=>{
   const file=path.join(root,name),bytes=read(file,1024**2),frozen=execFileSync('git',['show',sourceCommit+':'+name],{cwd:root,windowsHide:true,maxBuffer:1024**2});
   if(!bytes.equals(frozen))throw Error('Frozen native OpenVMM helper source required');return{key,file,name,sha256:hash(bytes)};
  });

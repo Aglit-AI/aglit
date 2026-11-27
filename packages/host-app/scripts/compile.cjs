@@ -29,6 +29,8 @@ function sourceAllowed(relative){
  if(['scripts/deploy/windows-native-chrome-extension-settings.ps1','scripts/deploy/windows-native-pipe.cjs','scripts/deploy/windows-guest-power-settings.ps1','scripts/deploy/managed-macos-tcc.py','scripts/deploy/managed-macos-customer-vendor-policy.py','scripts/deploy/managed-macos-customer-cli-permissions.py','scripts/deploy/install-managed-chrome-file-url-policy.sh','scripts/deploy/initialize-windows-native-chrome-profile.ps1'].includes(relative))return true;
  // Pure ordered manifest digest shared with the Desktop producer; never its runtime.
  if(relative==='packages/desktop-app/scripts/utils/build-info-fingerprint.js')return true;
+ // Only the VM engines enter the Store controller, never the Desktop runtime.
+ if(['customer-mac-store-runtime.ts','customer-windows-custody.ts','customer-windows-openvmm-custody.ts'].some(name=>relative==='packages/desktop-app/electron/'+name))return true;
  if(['public-release-selection.cjs','public-update-poll-journal.cjs','github-package-contract.cjs','github-package-release.schema.json','desktop-release-environment.schema.json','customer-installer-manifest.schema.json','customer-installer-windows-manifest.schema.json'].some(name=>relative==='scripts/deploy/'+name))return true;
  if(relative.includes('node_modules/'))return !/(@openai|@anthropic|gemini|qwen|copilot|onnx|transformers|mediapipe|better-sqlite|robotjs|sharp|cloudflared)/i.test(relative)&&!/(?:^|\/)(?:react|react-dom|postcss|tailwindcss)(?:@|\/|$)/i.test(relative);
  // The existing native credential-policy module imports this authoritative contract.

@@ -14,6 +14,7 @@ const contractPath='packages/host-setup-shared/src/contracts/customer-mac-store-
 const baselineContractPath='packages/host-setup-shared/src/contracts/customer-guest-baseline-contract.ts';
 const catalogPath='packages/host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.json';
 const catalog=require('../../packages/host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.cjs');
+const engineSourcePath='packages/desktop-app/native/mac-store-vm-engine.swift';
 const entrySchemaPath='scripts/deploy/customer-controller-mac-store-entry.schema.json',entryName='customer-host-entry.json';
 const {validate}=require('./package-customer-mac.cjs');
 const sourcePaths=[
@@ -23,7 +24,7 @@ const sourcePaths=[
   'scripts/deploy/customer-installer-manifest.schema.json','scripts/deploy/customer-controller-entry.schema.json',
   'packages/host-app/electron-builder.mac-store.config.cjs',
   ...['','-inherit','-engine'].map(s=>'packages/host-app/resources/entitlements.mac-store'+s+'.plist'),
-  'packages/host-app/native/mac-store-vm-engine.swift',contractPath,
+  engineSourcePath,contractPath,
   'packages/host-setup-shared/src/contracts/customer-mac-store-engine.schema.json',baselineContractPath,catalogPath,
   'packages/host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.cjs',
   'packages/host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.d.cts',
@@ -115,7 +116,7 @@ async function build(options){
     const swiftEntries=imageCatalog.customerMacVendorImages.map(image=>'VendorImage('+['digest','manifestBytes','compressedBytes','diskBytes','diskFileBytes','layerCount','configLayerBytes','diskFormat','minHostMajor'].map(key=>key+':'+JSON.stringify(image[key])).join(',')+')');
     write(swiftCatalog,Buffer.from('let compiledVendorImages: [VendorImage] = ['+swiftEntries.join(',')+']\n'));
     execFileSync('/usr/bin/xcrun',['swiftc','-parse-as-library','-swift-version','5','-target','arm64-apple-macos14.0','-O',
-      '-framework','AppKit','-framework','Virtualization','-framework','Security',path.join(host,'native/mac-store-vm-engine.swift'),swiftCatalog,'-o',path.join(output,'store-vm-engine')],{stdio:'inherit'});
+      '-framework','AppKit','-framework','Virtualization','-framework','Security',path.join(repo,engineSourcePath),swiftCatalog,'-o',path.join(output,'store-vm-engine')],{stdio:'inherit'});
     const engine=parser.macStoreEngineCodePrefix(read(path.join(output,'store-vm-engine'),8*1024**2));
     const descriptor=parser.parseMacStoreEnginePackage({kind:'aglit-mac-store-engine-package-v1',sourceCommit,version,bundleIdentifier:'ai.aglit.mobile',teamIdentifier:'JXF6MR68Q8',codePrefixBytes:engine.bytes,codePrefixSha256:engine.sha256});
     write(path.join(output,'store-vm-engine.json'),Buffer.from(JSON.stringify(descriptor)+'\n'));

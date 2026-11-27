@@ -11,8 +11,9 @@ function materializeNativeSource(source,revision,macAppStore=false){
  for(const key of Object.keys(environment))if(key.startsWith('GIT_')&&key!=='GIT_TERMINAL_PROMPT')delete environment[key];
  const git=(args,input,timeout=30000)=>execFileSync('git',['-c','core.hooksPath=/dev/null','-C',source,...args],{encoding:'utf8',stdio:[input===undefined?'ignore':'pipe','pipe','pipe'],timeout,maxBuffer:1048576,...(input===undefined?{}:{input}),env:environment}).trim();
  if(git(['rev-parse','--show-toplevel'])!==source||git(['rev-parse','HEAD'])!==revision)fail();
+ const inputs=macAppStore?[...leaves,'packages/desktop-app/native/mac-store-vm-engine.swift']:leaves;
  const missing=[];
- for(const leaf of leaves){
+ for(const leaf of inputs){
   const tree=git(['ls-tree',revision,'--',leaf]),match=/^100644 blob ([a-f0-9]{40})\t(.+)$/.exec(tree);
   if(!match||match[2]!==leaf||git(['ls-files','--stage','--',leaf])!=='100644 '+match[1]+' 0\t'+leaf)fail();
   const file=path.join(source,leaf);
@@ -30,7 +31,7 @@ function materializeNativeSource(source,revision,macAppStore=false){
   git(['sparse-checkout','add','--stdin'],missing.map(leaf=>'/'+leaf).join('\n')+'\n');
  }
  if(git(['rev-parse','HEAD'])!==revision)fail();
- for(const leaf of leaves){const file=path.join(source,leaf),stat=fs.lstatSync(file),match=/^100644 blob ([a-f0-9]{40})\t/.exec(git(['ls-tree',revision,'--',leaf]));if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||!match||git(['hash-object','--no-filters','--',file])!==match[1])fail();}
+ for(const leaf of inputs){const file=path.join(source,leaf),stat=fs.lstatSync(file),match=/^100644 blob ([a-f0-9]{40})\t/.exec(git(['ls-tree',revision,'--',leaf]));if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||!match||git(['hash-object','--no-filters','--',file])!==match[1])fail();}
  if(macAppStore)hydrateMacStoreCatalogs(revision,git);
 }
 function hydrateMacStoreCatalogs(revision,git){
