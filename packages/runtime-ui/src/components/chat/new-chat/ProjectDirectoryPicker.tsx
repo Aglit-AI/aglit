@@ -97,9 +97,22 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
     } catch (failure) { if (alive.current) setError(failure instanceof Error ? failure.message : 'Couldn’t add this folder.'); }
     finally { if (alive.current) setSaving(false); }
   };
+  const isSystemProjectName = (name: string) =>
+    name.startsWith('_') || /^provider accounts(?: \([0-9a-f]+\))?$/i.test(name) || /\bcredentials$/i.test(name);
+  const visibleProject = (path: string, name = projectName(path)) =>
+    !isSystemProjectName(name) && !isSystemProjectName(projectName(path));
   const matches = (path: string, name = projectName(path)) => `${name} ${path}`.toLocaleLowerCase().includes(search.toLocaleLowerCase());
-  const recent = onAddProject ? [] : [...new Set([...(value ? [value] : []), ...projects])].filter(path => matches(path) && !teamProjects.some(project => project.path === path));
-  const shared = teamProjects.filter(project => (!onAddProject || project.enabled) && matches(project.path, project.name));
+  const cards = new Map<string, SharedProject>();
+  for (const project of teamProjects) {
+    if (!visibleProject(project.path, project.name) || (onAddProject && !project.enabled)) continue;
+    const current = cards.get(project.id);
+    if (!current || project.path === value ||
+      current.path !== value && (project.enabled && !current.enabled || !project.requires_mount && current.requires_mount)) {
+      cards.set(project.id, project);
+    }
+  }
+  const recent = onAddProject ? [] : [...new Set([...(value ? [value] : []), ...projects])].filter(path => visibleProject(path) && matches(path) && !teamProjects.some(project => project.path === path));
+  const shared = [...cards.values()].filter(project => matches(project.path, project.name));
   const sharedLabel = onAddProject ? 'Synced projects' : 'Team projects';
   const projectRow = (path: string, name: string, paused = false) => <button key={path} type="button" title={path}
     aria-pressed={path === value} disabled={saving || !supported} onClick={() => void choose(path)}
