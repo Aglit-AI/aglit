@@ -57,7 +57,15 @@ function setupBrief(path: string, setup: Setup, steps: Step[], whole = false) {
   ].join('\n');
 }
 
-export function DevSwarmSetup({ employeeId, deviceId, teamId, path, onStartProjectChat, onOpenView }: Props) {
+export function DevSwarmSetup(props: Props) {
+  const { employeeId, deviceId, teamId, path } = props;
+  return <div className="space-y-4 py-4 text-xs">
+    <ProjectCredentials employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} />
+    <DevSwarmChecklist {...props} />
+  </div>;
+}
+
+function DevSwarmChecklist({ employeeId, deviceId, teamId, path, onStartProjectChat, onOpenView }: Props) {
   const [setup, setSetup] = useState<Setup>();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState<{ text: string; step?: string }>();
@@ -193,7 +201,7 @@ export function DevSwarmSetup({ employeeId, deviceId, teamId, path, onStartProje
   const done = steps.filter(step => step.ok === true).length;
   const open = steps.filter(step => step.ok === false && step.agent);
 
-  return <div className="space-y-4 py-4 text-xs">
+  return <>
     <section className="space-y-3 rounded-lg border border-[var(--aglit-color-border)] p-4">
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1 space-y-1">
@@ -236,8 +244,7 @@ export function DevSwarmSetup({ employeeId, deviceId, teamId, path, onStartProje
         </div>
       </li>)}
     </ol>
-    <ProjectCredentials employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} />
-  </div>;
+  </>;
 }
 
 function StepMark({ ok, index }: { ok: boolean | null; index: number }) {
