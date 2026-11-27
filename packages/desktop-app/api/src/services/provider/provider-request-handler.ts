@@ -4625,6 +4625,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
         followUpDelivery = takeProviderFollowUps(pendingUserMessageService, actualSessionId);
         userQuery = followUpDelivery.appendTo(userQuery);
+        // Claude Code reads the entire turn from stdin and cannot drain the mailbox itself.
+        if (effectiveProviderForAgent === 'claude') invocationPromptForAttempt = buildAttemptPrompt();
 
         let launchClaimReleased = false;
         releaseInvocationLaunchClaim = (): void => {

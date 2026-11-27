@@ -59,10 +59,12 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
         if (block?.type !== 'text' || typeof block.text !== 'string' || !block.text.trim()) continue;
         if (CLI_ERROR_TEXT.test(block.text.trim())) { turn.failure ??= block.text.trim(); continue; }
         turn.replied = true;
-        context.logAssistantMessage(block.text);
+        const timestamp = new Date().toISOString();
+        const metadata = { messageType: 'message' };
+        context.logAssistantMessage(block.text, { timestamp, metadata });
         context.appendAssistantOutput(block.text);
         context.safeWrite({ type: 'message_added',
-          message: { role: 'assistant', content: block.text, timestamp: new Date() } });
+          message: { role: 'assistant', content: block.text, timestamp, messageType: metadata.messageType, metadata } });
       }
       return { handled: true, suppressDefault: true };
     }
