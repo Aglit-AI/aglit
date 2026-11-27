@@ -73,7 +73,7 @@ export async function localEmailSignIn(storage: FileStorageManager, input: unkno
  const normalizedEmail = email.trim().toLowerCase();
  const endpoint = code === undefined ? 'request-code' : 'verify-code';
  const response = await fetch(origin + '/auth/email/' + endpoint, {
-  method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+  method: 'POST', redirect: 'error', signal: AbortSignal.timeout(60_000),
   headers: { 'Content-Type': 'application/json', Origin: origin },
   body: JSON.stringify({ email: normalizedEmail, code }),
  });
