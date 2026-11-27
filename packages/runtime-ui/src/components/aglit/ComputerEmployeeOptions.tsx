@@ -105,7 +105,7 @@ export function ComputerEmployeeOptions({ source, onClose, inventory }: { source
         title={`Shut down ${computer.name}`} aria-label={`Shut down ${computer.name}`} className="rounded-lg border border-[var(--aglit-line-soft)] p-2 text-[var(--aglit-color-secondary)] hover:bg-[var(--aglit-color-raised)]"><Power size={14} /></button>}
     </div>)}</div>)}
     {settings && !deleting && <Dialog isOpen title="Employee Settings" description={settings.name}
-      onClose={() => { if (!busy) setSettings(null); }} maxWidth="sm" fullScreenOnCompact={false}
+      onClose={() => { if (!busy) setSettings(null); }} maxWidth="sm"
       compactNavigation={false} overlayClassName="employee-settings-overlay">
       <nav aria-label="Employee settings sections" className="mb-4 flex gap-2 border-b border-[var(--aglit-line-soft)]">
         {source.edit && <button type="button" aria-current={settingsTab === 'general'} className="px-3 py-2 aria-[current=true]:border-b-2" onClick={() => setSettingsTab('general')}>General</button>}

@@ -7,7 +7,6 @@
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { ExpandableText } from '@/components/shared/ExpandableText';
 import { OverlayLayerContext } from '@/components/overlayLayer';
-import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { type TypedTFunction, useTypedTranslation } from '@/i18n';
 
 import {
@@ -477,7 +476,6 @@ export const TodoListDialog = memo(function TodoListDialog({
   const { t } = useTypedTranslation();
   // Stack above the overlay that opened it (e.g. Notifications), never below.
   const zIndex = Math.max(100002, useContext(OverlayLayerContext) + 1);
-  useEscapeToClose(isOpen, onClose, zIndex);
   const conversationToolExecutions = useSessionConversationStore(
     useCallback(
       state => {

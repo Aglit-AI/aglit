@@ -1,124 +1,80 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 
-/**
- * Stack of open dialogs, ordered by z-index (highest last).
- * Each entry contains the dialog's unique id and its close callback.
- */
 interface DialogEntry {
-  id: string;
   zIndex: number;
   onClose: () => void;
+  sheetRoot?: HTMLElement | null;
 }
 
 const dialogStack: DialogEntry[] = [];
-let nextDialogId = 0;
+const listeners = new Set<() => void>();
 
-/** Shared web/native Back handling: dismiss the top overlay before navigation. */
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+// At equal z-index, CSS paints sibling portals in document order.
+function compareLayers(a: DialogEntry, b: DialogEntry): number {
+  if (a.zIndex !== b.zIndex) return a.zIndex - b.zIndex;
+  if (a.sheetRoot && b.sheetRoot && a.sheetRoot !== b.sheetRoot) {
+    const position = a.sheetRoot.compareDocumentPosition(b.sheetRoot);
+    if (!(position & Node.DOCUMENT_POSITION_DISCONNECTED)) {
+      return position & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
+    }
+  }
+  return dialogStack.indexOf(a) - dialogStack.indexOf(b);
+}
+
 export function closeTopDialog(): boolean {
   if (!dialogStack.length) return false;
-  const top = dialogStack.reduce((previous, current) =>
-    current.zIndex >= previous.zIndex ? current : previous
-  );
-  top.onClose();
+  dialogStack.reduce((top, entry) => compareLayers(top, entry) < 0 ? entry : top).onClose();
   return true;
 }
 
-function nativeBackHandler(event: Event) {
+function handleNativeBack(event: Event) {
   if (closeTopDialog()) event.preventDefault();
 }
 
-/**
- * Global escape handler - only closes the topmost dialog
- */
-function globalEscapeHandler(event: KeyboardEvent) {
-  if (event.key !== 'Escape' || dialogStack.length === 0) return;
-
-  // Find the dialog with the highest z-index
-  const topDialog = dialogStack.reduce((top, current) =>
-    current.zIndex > top.zIndex ? current : top
-  );
-
-  // Close only the topmost dialog
-  topDialog.onClose();
-
-  // Prevent the event from propagating to other handlers
-  event.stopPropagation();
+function handleEscape(event: KeyboardEvent) {
+  if (event.key === 'Escape' && closeTopDialog()) event.stopPropagation();
 }
 
-// Global listener is added once when first dialog opens
-let globalListenerActive = false;
-
-function ensureGlobalListener() {
-  if (!globalListenerActive && typeof document !== 'undefined') {
-    document.addEventListener('keydown', globalEscapeHandler, { capture: true });
-    window.addEventListener('aglit-native-back', nativeBackHandler);
-    globalListenerActive = true;
-  }
-}
-
-function removeGlobalListenerIfEmpty() {
-  if (globalListenerActive && dialogStack.length === 0 && typeof document !== 'undefined') {
-    document.removeEventListener('keydown', globalEscapeHandler, { capture: true });
-    window.removeEventListener('aglit-native-back', nativeBackHandler);
-    globalListenerActive = false;
-  }
-}
-
-/**
- * Hook to close a dialog on Escape key press.
- * When multiple dialogs are open, only the topmost (highest z-index) closes.
- *
- * @param isOpen - Whether the dialog is currently open
- * @param onClose - Callback to close the dialog
- * @param zIndex - Optional z-index for stacking order (defaults to 100002)
- */
+/** Register once per open layer. The returned depth counts mobile sheets above it. */
 export function useEscapeToClose(
   isOpen: boolean,
   onClose: () => void,
-  zIndex: number = 100002
-): void {
-  const dialogIdRef = useRef<string | null>(null);
+  zIndex = 100002,
+  sheetRoot?: React.RefObject<HTMLDivElement | null>
+): number {
+  const close = useRef(onClose);
+  close.current = onClose;
+  const active = useRef<DialogEntry | null>(null);
 
   useEffect(() => {
-    if (!isOpen) {
-      // If dialog just closed, remove from stack
-      if (dialogIdRef.current) {
-        const idx = dialogStack.findIndex(d => d.id === dialogIdRef.current);
-        if (idx !== -1) {
-          dialogStack.splice(idx, 1);
-        }
-        dialogIdRef.current = null;
-        removeGlobalListenerIfEmpty();
-      }
-      return;
+    if (!isOpen) return;
+    const entry = { zIndex, onClose: () => close.current(), sheetRoot: sheetRoot?.current };
+    active.current = entry;
+    dialogStack.push(entry);
+    if (dialogStack.length === 1) {
+      document.addEventListener('keydown', handleEscape, true);
+      window.addEventListener('aglit-native-back', handleNativeBack);
     }
-
-    // Dialog is opening - assign an ID and add to stack
-    if (!dialogIdRef.current) {
-      dialogIdRef.current = `dialog-${nextDialogId++}`;
-    }
-
-    const id = dialogIdRef.current;
-
-    // Remove any existing entry for this dialog (in case zIndex or onClose changed)
-    const existingIdx = dialogStack.findIndex(d => d.id === id);
-    if (existingIdx !== -1) {
-      dialogStack.splice(existingIdx, 1);
-    }
-
-    // Add to stack
-    dialogStack.push({ id, zIndex, onClose });
-
-    // Ensure global listener is active
-    ensureGlobalListener();
-
+    listeners.forEach(listener => listener());
     return () => {
-      // Cleanup on unmount
-      const idx = dialogStack.findIndex(d => d.id === id);
-      if (idx !== -1) {
-        dialogStack.splice(idx, 1);
+      dialogStack.splice(dialogStack.indexOf(entry), 1);
+      active.current = null;
+      if (!dialogStack.length) {
+        document.removeEventListener('keydown', handleEscape, true);
+        window.removeEventListener('aglit-native-back', handleNativeBack);
       }
-      removeGlobalListenerIfEmpty();
+      listeners.forEach(listener => listener());
     };
-  }, [isOpen, onClose, zIndex]);
+  }, [isOpen, zIndex, sheetRoot]);
+
+  return useSyncExternalStore(subscribe, () => {
+    const entry = active.current;
+    if (!entry?.sheetRoot) return 0;
+    return dialogStack.filter(other => other.sheetRoot && compareLayers(other, entry) > 0).length;
+  }, () => 0);
 }

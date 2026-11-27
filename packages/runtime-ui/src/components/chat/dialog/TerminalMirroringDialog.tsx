@@ -123,7 +123,7 @@ const TerminalPtySurface = memo(function TerminalPtySurface({
   employeeId: explicitEmployeeId,
   mobileEmbedMode = false,
 }: TerminalPtySurfaceProps) {
-  const { isMobilePage } = useDialogLayout();
+  const { isMobilePage, isMobileSheet } = useDialogLayout();
   const [session, setSession] = useState<TerminalSessionDescriptor | null>(selectedSession);
   const [launching, setLaunching] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -234,7 +234,7 @@ const TerminalPtySurface = memo(function TerminalPtySurface({
           onInput={terminalState.sendInput}
           onResize={terminalState.resize}
           variant="full"
-          autoFocusTerminal={!mobileEmbedMode && !isMobilePage}
+          autoFocusTerminal={!mobileEmbedMode && !isMobilePage && !isMobileSheet}
         />
       ) : (
         <div className="flex min-h-0 flex-1 items-center justify-center bg-[#1f1f1f] text-xs text-slate-400">

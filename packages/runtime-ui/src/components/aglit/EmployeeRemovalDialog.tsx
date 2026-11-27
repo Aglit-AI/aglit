@@ -17,7 +17,6 @@ export function EmployeeRemovalDialog({
       onClose={() => { if (!busy) onCancel(); }}
       showCloseButton={!busy}
       showHeaderIcon={false}
-      fullScreenOnCompact={false}
       compactNavigation={false}
       overlayClassName="employee-removal-overlay"
       footerClassName="px-6 py-4"
