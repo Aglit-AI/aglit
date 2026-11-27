@@ -94,7 +94,9 @@ export function createComputerUseUpdateControl(deps: {
       // Report the loaded entry, not source-app/package.json: preparation can
       // select a newer candidate while this occurrence is still executing work.
       ...(process.env.NODE_ENV === 'development' && deps.installation.sourceRoot
-        ? { sourceEntry: loadedSourceEntry() } : {}),
+        ? { sourceEntry: loadedSourceEntry(),
+            sourceRendererOrigin: URL.canParse(process.env.VITE_DEV_SERVER_URL ?? '')
+              ? new URL(process.env.VITE_DEV_SERVER_URL!).origin : null } : {}),
     };
   };
   return async (action: string) => {

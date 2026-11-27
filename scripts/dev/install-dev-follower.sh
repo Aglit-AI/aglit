@@ -2,12 +2,10 @@
 # Install the two LaunchAgents that keep a second Dev computer on current commits.
 #
 #   On the follower (for example Mike), run from its source folder:
-#     bash scripts/dev/install-dev-follower.sh watcher "/Users/aglit/.aglit-ai/dev/local/Aglit Computer Use" \
-#       VITE_DEV_SERVER_URL=https://console.dev.aglit.ai/remote-access/
-#   Extra KEY=VALUE arguments become the service environment. A follower has no renderer
-#   server of its own: its Dev window loads the web UI that the canonical computer serves.
-#   The watcher compiles the folder when files change and replaces the Dev app
-#   (watch-computer-use.cjs --reload-native), and starts the app if it is not running.
+#     bash scripts/dev/install-dev-follower.sh watcher "/Users/aglit/.aglit-ai/dev/local/Aglit Computer Use"
+#   The follower starts its own loopback renderer and native source watcher.
+#   The registered Dev profile supplies its API ports and shared public API.
+#   Set AGLIT_LOCAL_DESKTOP_VITE_PORT to customize the renderer port.
 #
 #   On the canonical checkout (Agle):
 #     bash scripts/dev/install-dev-follower.sh pusher allen@aglit.ai /Users/aglit/aglit-ai-dev/monorepo
@@ -29,7 +27,8 @@ case "$kind" in
     shift 2; extra=("$@")
     [ -f "$profile_root/installation.json" ] || { echo "No Dev installation at $profile_root" >&2; exit 2; }
     label=ai.aglit.development.follower-runtime
-    args=("$node" "$root/scripts/dev/watch-computer-use.cjs" --root "$profile_root" --reload-native)
+    extra+=("AGLIT_DEV_COMPUTER_USE_ROOT=$profile_root")
+    args=("$node" "$root/scripts/dev/dev-computer-use.cjs" --follower)
     ;;
   pusher)
     host="${2:?Use: pusher USER@HOST ABSOLUTE_FOLDER}"; dest="${3:?Use: pusher USER@HOST ABSOLUTE_FOLDER}"
