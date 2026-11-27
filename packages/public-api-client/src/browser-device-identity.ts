@@ -148,8 +148,11 @@ export async function prepareRemoteClientEnrollment(deviceId: string, account: s
 ): Promise<RemoteClientEnrollmentRequest | null> {
   if (!account) return null;
   account = account.trim().toLowerCase();
-  for (const certificate of cachedEnrollments(account)) {
-    if (certificate.clientInstanceId !== body.clientInstanceId) continue;
+  // A computer that revoked this key may accept only its own later local approval.
+  const certificates = cachedEnrollments(account)
+    .filter(certificate => certificate.clientInstanceId === body.clientInstanceId)
+    .sort((a, b) => Number(b.issuerDeviceId === deviceId) - Number(a.issuerDeviceId === deviceId));
+  for (const certificate of certificates) {
     try {
       await enrollmentFingerprint(certificate, { account, targetDeviceId: deviceId,
         signingPublicKey: body.signingPublicKey, encryptionPublicKey: body.encryptionPublicKey });
@@ -279,7 +282,8 @@ async function rememberClientEnrollment(value: unknown, expected: ExpectedDevice
       signingPublicKey: expected.clientSigningPublicKey, encryptionPublicKey: expected.clientEncryptionPublicKey,
       targetDeviceId: expected.deviceId, issuerFingerprint: fingerprint });
     const previous = cachedEnrollments(expected.authenticatedEmail).filter(item =>
-      item.teamId !== certificate.teamId || item.clientInstanceId !== certificate.clientInstanceId);
+      item.teamId !== certificate.teamId || item.clientInstanceId !== certificate.clientInstanceId ||
+      item.issuerDeviceId !== certificate.issuerDeviceId);
     const values = [certificate, ...previous].slice(0, MAX_TEAM_ENROLLMENTS);
     while (values.length > 1 && JSON.stringify(values).length > 1500000) values.pop();
     localStorage.setItem(enrollmentKey(expected.authenticatedEmail), JSON.stringify(values));
