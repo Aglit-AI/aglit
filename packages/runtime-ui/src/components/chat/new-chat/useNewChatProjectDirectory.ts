@@ -1,5 +1,5 @@
 import { subscribePhoneSync } from '../../../services/mobile-folder-sync';
-import { projectName } from './projectDirectory';
+import { isVisibleProjectDirectory, projectName } from './projectDirectory';
 import { useProjectEmployeeIdentity } from './useProjectEmployeeIdentity';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { p1_systemTools } from '../../../generated/tool-client';
@@ -11,7 +11,7 @@ export function readLastUsedProject(account: string | null | undefined) {
   if (!account) return;
   try {
     const choice = JSON.parse(localStorage.getItem(lastUsedProjectKey(account)) ?? 'null') as { deviceId?: unknown; path?: unknown } | null;
-    if (typeof choice?.deviceId === 'string' && typeof choice?.path === 'string')
+    if (typeof choice?.deviceId === 'string' && typeof choice?.path === 'string' && isVisibleProjectDirectory(choice.path))
       return { deviceId: choice.deviceId, path: choice.path };
   } catch { return; }
 }
@@ -23,20 +23,24 @@ export function rememberLastUsedProject(account: string | null | undefined, devi
 const readValue = (scope: string, suffix = ''): string | null => {
   try { return localStorage.getItem(key(scope) + suffix); } catch { return null; }
 };
+const readSelectedProject = (scope: string) => {
+  const path = readValue(scope);
+  return path && isVisibleProjectDirectory(path) ? path : null;
+};
 const readProjects = (scope: string): string[] => {
   try {
     const values: unknown = JSON.parse(readValue(scope, ':projects') ?? '[]');
-    const saved = Array.isArray(values) ? values.filter((value): value is string => typeof value === 'string' && value.length > 0 && value.length <= 4096) : [];
-    const selected = readValue(scope);
+    const saved = Array.isArray(values) ? values.filter((value): value is string => typeof value === 'string' && value.length > 0 && value.length <= 4096 && isVisibleProjectDirectory(value)) : [];
+    const selected = readSelectedProject(scope);
     return [...new Set([...(selected ? [selected] : []), ...saved])].slice(0, 20);
-  } catch { const selected = readValue(scope); return selected ? [selected] : []; }
+  } catch { const selected = readSelectedProject(scope); return selected ? [selected] : []; }
 };
 export type SharedProject = {id: string; name: string; path: string; enabled: boolean; requires_mount?: boolean; mountedPath?: string};
 type ProjectContext = {employeeId?: string | null; deviceId?: string | null; teamId?: string; reviewOnly?: boolean};
 const sharedProjects = (data: unknown): SharedProject[] | null => {
   if (!data || typeof data !== 'object' || !('team_projects' in data) || !Array.isArray(data.team_projects)) return null;
   return data.team_projects.filter((value): value is SharedProject => !!value && typeof value.id === 'string' && typeof value.name === 'string' &&
-    typeof value.path === 'string' && value.path.length > 0 && value.path.length <= 4096 && typeof value.enabled === 'boolean');
+    typeof value.path === 'string' && value.path.length > 0 && value.path.length <= 4096 && typeof value.enabled === 'boolean' && isVisibleProjectDirectory(value.path, value.name));
 };
 const pathKey = (value: string) => {
   const normalized = value.replace(/\\/g, '/').replace(/\/$/, '');
@@ -57,7 +61,7 @@ const defaultProject = (shared: SharedProject[], recent: string[]) => {
 
 const readChoice = (scope: string, reviewOnly: boolean) => ({
   scope,
-  path: reviewOnly ? readValue(scope) : null,
+  path: reviewOnly ? readSelectedProject(scope) : null,
   id: reviewOnly ? readValue(scope, ':id') ?? undefined : undefined,
   name: reviewOnly ? readValue(scope, ':name') ?? undefined : undefined,
 });

@@ -5,7 +5,7 @@ import type { SharedProject } from './useNewChatProjectDirectory';
 import { p1_systemTools } from '../../../generated/tool-client';
 import { Dialog } from '../../Dialog';
 import { MiddleEllipsis } from '../../ui/MiddleEllipsis';
-import { browseProject, directoryCompletionQuery, projectName, projectSeparator, type ProjectDirectory } from './projectDirectory';
+import { browseProject, directoryCompletionQuery, isVisibleProjectDirectory, projectName, projectSeparator, type ProjectDirectory } from './projectDirectory';
 
 const button = 'rounded-lg border border-neutral-200 px-3 py-2 text-xs text-neutral-900 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-neutral-500';
 type Props = { employeeId: string; teamId?: string; value: string | null; projects: string[]; preferenceError?: string; supported: boolean; onSelect(path: string): void; onClose(): void; onAddProject?(): void; embedded?: boolean; initiallyCreating?: boolean };
@@ -97,21 +97,17 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
     } catch (failure) { if (alive.current) setError(failure instanceof Error ? failure.message : 'Couldn’t add this folder.'); }
     finally { if (alive.current) setSaving(false); }
   };
-  const isSystemProjectName = (name: string) =>
-    name.startsWith('_') || /^provider accounts(?: \([0-9a-f]+\))?$/i.test(name) || /\bcredentials$/i.test(name);
-  const visibleProject = (path: string, name = projectName(path)) =>
-    !isSystemProjectName(name) && !isSystemProjectName(projectName(path));
   const matches = (path: string, name = projectName(path)) => `${name} ${path}`.toLocaleLowerCase().includes(search.toLocaleLowerCase());
   const cards = new Map<string, SharedProject>();
   for (const project of teamProjects) {
-    if (!visibleProject(project.path, project.name) || (onAddProject && !project.enabled)) continue;
+    if (!isVisibleProjectDirectory(project.path, project.name) || (onAddProject && !project.enabled)) continue;
     const current = cards.get(project.id);
     if (!current || project.path === value ||
       current.path !== value && (project.enabled && !current.enabled || !project.requires_mount && current.requires_mount)) {
       cards.set(project.id, project);
     }
   }
-  const recent = onAddProject ? [] : [...new Set([...(value ? [value] : []), ...projects])].filter(path => visibleProject(path) && matches(path) && !teamProjects.some(project => project.path === path));
+  const recent = onAddProject ? [] : [...new Set([...(value ? [value] : []), ...projects])].filter(path => isVisibleProjectDirectory(path) && matches(path) && !teamProjects.some(project => project.path === path));
   const shared = [...cards.values()].filter(project => matches(project.path, project.name));
   const sharedLabel = onAddProject ? 'Synced projects' : 'Team projects';
   const projectRow = (path: string, name: string, paused = false) => <button key={path} type="button" title={path}

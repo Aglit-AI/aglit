@@ -3,6 +3,12 @@ import { p1_fileTools } from '../../../generated/tool-client';
 
 export type ProjectDirectory = Extract<P1FileOutput, { action: 'browse' }>;
 export const projectName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() || path;
+
+const isSystemProjectName = (name: string) =>
+  name.startsWith('_') || /^provider accounts(?: \([0-9a-f]+\))?$/i.test(name) || /\bcredentials$/i.test(name);
+
+export const isVisibleProjectDirectory = (path: string, name = projectName(path)) =>
+  !isSystemProjectName(name) && !isSystemProjectName(projectName(path));
 export const projectSeparator = (path: string) => path.includes('\\') ? '\\' : '/';
 export function directoryCompletionQuery(input: string) {
   const value = input.trimStart();
