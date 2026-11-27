@@ -89,9 +89,10 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
   };
   const choose = async (path = input.trim()) => {
     if (!supported || saving || !path) return;
+    if (!isVisibleProjectDirectory(path)) { setError('Choose a project folder outside system folders.'); return; }
     setSaving(true); setError('');
     try {
-      const resolved = teamProjects.find(project => project.path === path && project.enabled) ?? await browseProject(employeeId, path);
+      const resolved = teamProjects.find(project => project.path === path && project.enabled && isVisibleProjectDirectory(project.path, project.name)) ?? await browseProject(employeeId, path);
       if (!alive.current) return;
       onSelect(resolved.path);
       if (!embedded) onClose();
