@@ -3,7 +3,7 @@ import { isWikiPagePath, readProjectWiki } from './project-wiki';
 import { getReviewFeedbackDraft, recordReviewPublication } from './dev-swarm-publication';
 import { inspectDevSwarmCheckout, mergeDevSwarmRange, rebuildDevRuntime, stressTestDevSwarm, syncDevSwarmCheckout } from './dev-swarm-checkout';
 import { inspectDevSwarmSetup, setDevSwarmAutomation, setDevSwarmBranches } from './dev-swarm-setup';
-import { type CredentialFolder, listCredentialFolderFiles } from '../devices/credential-folder-files';
+import { type CredentialFolder, ensureProjectCredentialFolder, listCredentialFolderFiles } from '../devices/credential-folder-files';
 import {projectPreferencePrincipal} from './project-preference-resolution';
 import type {ToolExecutionContext} from '../tool/tool-provider-types';
 import { listProjectChats } from '../chat/project-chat-index';
@@ -210,10 +210,15 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
           return { action, success: true, projects: [], merge_coordinator: coordinator };
         }
         if (action === 'list_credential_files') {
-          // The hidden `kind: credentials` folders synced on this computer (followed ones by name).
           const credentialFolders: CredentialFolder[] = [];
+          if (folder.role === 'share') {
+            const local_path = await ensureProjectCredentialFolder(storage.userDataPath, folder.account_group_id);
+            credentialFolders.push({ name: 'Project Credentials', local_path, role: folder.role, enabled: folder.enabled });
+          }
+          // Existing synced credentials remain available during migration, within the project's team.
           const seenFolders = new Set<string>();
           for (const candidate of folders) {
+            if (candidate.team_id !== folder.team_id) continue;
             const local = candidate.role === 'share' ? await realpath(candidate.local_path).catch(() => undefined) : undefined;
             const folderKey = `${candidate.account_group_id ?? candidate.id}`;
             if (seenFolders.has(folderKey)) continue;

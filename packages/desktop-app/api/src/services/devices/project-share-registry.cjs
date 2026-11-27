@@ -111,17 +111,29 @@ class ProjectShareRegistry {
     const operation=this.queue.catch(()=>{}).then(async()=>{
       await this.authorize(scope);
       if(!Array.isArray(folders) || folders.length>16 || new Set(folders.map(f=>f.id)).size!==folders.length) throw Error('At most 16 uniquely identified folders are supported');
+      const canonicalPath = async folder => {
+        try {
+          return await fs.realpath(folder.path) === path.resolve(folder.path) && (await fs.lstat(folder.path)).isDirectory();
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error;
+          // Keep a missing path only when its entire registered binding is unchanged.
+          // Removing or updating another project should not require restoring this path.
+          const existing = await json(this.locations(scope.employeeId, folder.id).config, null);
+          return existing?.profile === this.profile && isDeepStrictEqual(existing.scope, scope) &&
+            isDeepStrictEqual(existing.folder, folder);
+        }
+      };
       for(const folder of folders) {
         if(folder.team_id!==undefined&&(!projectTeamId(folder.team_id)||!folder.account_group_id))throw Error('Project team requires an account group');
         if(Object.hasOwn(folder.source??{},'workspace_id'))throw Error('Workspace is not a synchronized connection identity');
         if(folder.account_group_id!==undefined&&(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(folder.account_group_id)))throw Error('Invalid account folder identity');
         if(!id(folder.id) || typeof folder.name!=='string' || !folder.name.trim() || folder.name.length>100 || typeof folder.enabled!=='boolean' || !['share','follow'].includes(folder.role) || !Array.isArray(folder.excludes) || folder.excludes.length>64 || folder.excludes.some(v=>typeof v!=='string'||!v||v.length>200||v.includes('\\')||v.split('/').includes('..'))) throw Error('Invalid folder configuration');
         if(folder.role==='share') {
-          if(typeof folder.path!=='string'||!path.isAbsolute(folder.path)||path.resolve(folder.path)===path.parse(folder.path).root || await fs.realpath(folder.path)!==path.resolve(folder.path) || !(await fs.lstat(folder.path)).isDirectory()) throw Error('Choose an existing canonical source directory');
+          if(typeof folder.path!=='string'||!path.isAbsolute(folder.path)||path.resolve(folder.path)===path.parse(folder.path).root || !(await canonicalPath(folder))) throw Error('Choose an existing canonical source directory');
           if(path.resolve(folder.path)===os.homedir() || this.layout && path.resolve(folder.path)===this.layout.root || path.resolve(folder.path).startsWith(this.root+path.sep)) throw Error('Choose a project folder outside the sync data directory');
           if(isPrivateHomePath(path,os.homedir(),folder.path))throw Error('Private application and credential directories cannot be shared');
         } else if(folder.path!==undefined && (typeof folder.path!=='string' || !path.isAbsolute(folder.path) ||
-          await fs.realpath(folder.path)!==path.resolve(folder.path) || !(await fs.lstat(folder.path)).isDirectory() ||
+          !(await canonicalPath(folder)) ||
           !(this.layout && (this.layout.isReplicaPath(folder.path,scope.employeeId,folder.id) || await this.layout.groupAt(scope.ownerId,folder.path)===folder.account_group_id || this.layout.isProjectPath(folder.path,folder.name))) &&
           (path.dirname(path.dirname(path.dirname(path.resolve(folder.path))))!==this.root || path.basename(folder.path)!=='source'))) {
           throw Error('A replica path must be an existing canonical managed source directory');
@@ -145,7 +157,7 @@ class ProjectShareRegistry {
             if(folder.path)folder.path=source;
             location=this.locations(scope.employeeId,folder.id);
           } catch(error) {
-            if(!(error instanceof AglitDriveReplicaSourceConflict)||!existing||!isDeepStrictEqual(existing.folder,folder))throw error;
+            if((!(error instanceof AglitDriveReplicaSourceConflict)&&error.code!=='ENOENT')||!existing||!isDeepStrictEqual(existing.folder,folder))throw error;
             // Preserve the unchanged bound record and both sources. Its error
             // must not prevent an unrelated project from joining this profile.
             this.layoutErrors.set(key,error);continue;
