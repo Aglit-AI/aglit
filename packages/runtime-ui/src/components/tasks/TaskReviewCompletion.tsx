@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
@@ -46,19 +45,19 @@ export function ReviewRating({ busy = false, onRate, className = '' }: { busy?: 
  * Ready for review in a chat: Complete accepts the work, then a thumbs up or down
  * rates it. Saying what is wrong is just a message in the chat input below.
  */
-export function TaskReviewCompletion({ taskId, employeeId, deviceId, onVerified, onCompleted, onError, className = '' }: {
+export function TaskReviewCompletion({ taskId, employeeId, deviceId, verified, onVerified, onCompleted, onError, className = '' }: {
   taskId: string;
   employeeId: string;
   deviceId?: string | null;
   /** The task is completed and the rating step is showing. */
-  onVerified?: () => void;
+  verified: boolean;
+  onVerified: () => void;
   /** Rated (or the rating could not be saved); the review is over. */
   onCompleted?: () => void;
   onError?: (message: string) => void;
   className?: string;
 }) {
   const reviewMutation = useUpdateTask(deviceId ? { deviceId } : undefined);
-  const [verified, setVerified] = useState(false);
   const identity = useTaskQueryIdentity(deviceId);
   const proofQuery = useQuery({
     queryKey: ['task-review-proof', identity.key, deviceId, employeeId, taskId],
@@ -91,6 +90,6 @@ export function TaskReviewCompletion({ taskId, employeeId, deviceId, onVerified,
     {!verified && proofQuery.isError && <p role="alert" className="text-xs">Completion proof could not be loaded.</p>}
     {verified
       ? <ReviewRating busy={reviewMutation.isPending} onRate={good => update({ resolutionNote: ratingNote(good) }, () => onCompleted?.())} />
-      : <ReviewVerify busy={reviewMutation.isPending} onComplete={() => update(humanReviewCompletion, () => { setVerified(true); onVerified?.(); })} />}
+      : <ReviewVerify busy={reviewMutation.isPending} onComplete={() => update(humanReviewCompletion, onVerified)} />}
   </div>;
 }
