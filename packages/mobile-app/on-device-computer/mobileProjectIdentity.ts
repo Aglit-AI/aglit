@@ -25,14 +25,21 @@ async function enroll(scope:string, local:Identity, context:NativeDeviceAssetCon
   if (!native?.available || !native.projectIdentity) throw Error('Update the phone app to connect shared projects');
   const key:Key = await native.projectIdentity(scope,true,'');
   await current();
-  const response = await fetch(target.toString(),{method:'POST',redirect:'error',credentials:'include',
-    headers:{...context.headers,'Content-Type':'application/json'},signal:AbortSignal.timeout(15000),
-    body:JSON.stringify({deviceId:local.device,employeeId:local.employee,
-      deviceName:Platform.OS==='ios'?'Aglit on iOS':'Aglit on Android',publicKey:key.publicKey})});
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(target.toString(),{method:'POST',redirect:'error',credentials:'include',
+      headers:{...context.headers,'Content-Type':'application/json'},signal:controller.signal,
+      body:JSON.stringify({deviceId:local.device,employeeId:local.employee,
+        deviceName:Platform.OS==='ios'?'Aglit on iOS':'Aglit on Android',publicKey:key.publicKey})});
+    await current();
+    if (!response.ok) throw Error('Phone enrollment failed (HTTP '+response.status+')');
+    const saved = await response.json();
+    if (saved.success!==true || saved.deviceId!==local.device) throw Error('Phone enrollment was not confirmed');
+  } finally {
+    clearTimeout(timer);
+  }
   await current();
-  if (!response.ok) throw Error('Phone enrollment failed (HTTP '+response.status+')');
-  const saved = await response.json();
-  if (saved.success!==true || saved.deviceId!==local.device) throw Error('Phone enrollment was not confirmed');
   await SecureStore.setItemAsync(storageKey,'1',{keychainAccessible:SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY});
 }
 
