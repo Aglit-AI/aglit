@@ -142,6 +142,16 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
       };
       void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, current, viewSignal, { selected, select: selectTeam, connect: (id, name) => setEnrollingTeam({ id, name }),
         connectionWarning: id => warningsRef.current.get(id),
+        computerLabel: (deviceId, employeeName) =>
+          computerPickerLabel(devicesRef.current.find(device => device.deviceId === deviceId), employeeName),
+        currentDeviceId: () => localDeviceRef.current,
+        modelPoolWarning: async (teamId, deviceId, signal) => {
+          const pool = await createDesktopPublicApiClient().invoke('/team/account-pool', { teamId },
+            { signal: AbortSignal.any([signal, viewSignal, AbortSignal.timeout(15000)]) });
+          const hosted = pool.accounts.filter(entry => entry.deviceId === deviceId).length;
+          return hosted ? 'This computer hosts ' + hosted + (hosted === 1 ? ' account or model' : ' accounts or models') +
+            ' in Personal Team’s shared model pool. Moving it to the new team changes who can use ' + (hosted === 1 ? 'it' : 'them') + '.' : undefined;
+        },
         rosterLabels: isElectronDesktopContext() || isPrivateNativeRuntimeView() ? undefined : {
           title: 'SI Team', empty: 'No SI employees yet.',
         },
