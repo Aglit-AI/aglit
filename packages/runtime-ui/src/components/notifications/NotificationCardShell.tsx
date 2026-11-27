@@ -36,7 +36,7 @@ function NotificationTime({ at, loading }: { at?: string; loading?: boolean }) {
   const exact = at ? new Date(at).toLocaleString() : loading ? 'Loading timestamp…' : 'Timestamp unavailable';
   return <span className="relative shrink-0">
     <button type="button" title={exact} aria-label={exact} aria-expanded={expanded}
-      className={`${notificationCaptionClass} min-h-10 rounded px-1 tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500`}
+      className={`${notificationCaptionClass} min-h-7 rounded px-1 tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--aglit-color-focus)]`}
       onClick={() => { if (!longPressed.current) setExpanded(value => !value); longPressed.current = false; }} onBlur={() => setExpanded(false)}
       onKeyDown={event => { if (event.key === 'Escape') setExpanded(false); }}
       onPointerDown={() => { longPressed.current = false; timer.current = setTimeout(() => { longPressed.current = true; setExpanded(true); }, 500); }}
@@ -47,7 +47,7 @@ function NotificationTime({ at, loading }: { at?: string; loading?: boolean }) {
   </span>;
 }
 
-/** All attention types share title/time, status/identity and body placement. */
+/** All attention types place time on the same row as status and identity. */
 export function NotificationCardHeader({ title, status, at, scope, identity, error, attributes }: {
   title: ReactNode; status: string; at?: string; scope?: ChatScope & { employeeName?: string }; identity?: string; error?: string; attributes?: Record<string, string | number | undefined>;
 }) {
@@ -68,15 +68,15 @@ export function NotificationCardHeader({ title, status, at, scope, identity, err
   const secondary = identity || [employee, model].filter(Boolean).join(' · ');
   const headerSlot = useContext(NotificationHeaderContext);
   const header = <header className="space-y-1" {...attributes}>
-    <div className="flex min-w-0 items-center gap-2">
-      <div className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</div>
+    <div className="min-w-0 truncate text-sm font-semibold">{title}</div>
+    <div className={`${notificationCaptionClass} flex min-w-0 items-center gap-1.5`}>
+      <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+        <span className="min-w-0 shrink-0 truncate max-w-[65%]" title={status}>{status}</span>
+        <span aria-hidden="true">·</span>
+        <span className="min-w-0 truncate" title={secondary}>{secondary || (chat.isLoading ? 'Loading employee…' : 'Employee details unavailable')}</span>
+      </div>
       <NotificationTime at={time} loading={chat.isLoading} />
     </div>
-    <p className={`${notificationCaptionClass} flex min-w-0 items-baseline gap-1.5`}>
-      <span className="shrink-0">{status}</span>
-      <span aria-hidden="true">·</span>
-      <span className="min-w-0 truncate" title={secondary}>{secondary || (chat.isLoading ? 'Loading employee…' : 'Employee details unavailable')}</span>
-    </p>
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
   </header>;
   return headerSlot ? createPortal(header, headerSlot) : header;
