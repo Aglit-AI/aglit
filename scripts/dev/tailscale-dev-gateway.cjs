@@ -228,6 +228,10 @@ function start(filename) {
     if (isDevHost(name) && devLeaf?.checkHost(name)) return callback(null, devContext);
     return callback(null, isStagingHost(name) && stagingLeaf?.checkHost(name) ? stagingContext : undefined);
   };
+  // One cold Vite client can request hundreds of modules through the same SSH
+  // transport. Bound source sockets across the three UI servers so the API
+  // and TLS connections can continue to use the transport during startup.
+  const devSourceAgent = new http.Agent({maxSockets: 32, maxTotalSockets: 64});
   const server = http2.createSecureServer({cert, key, ...(devContext || stagingOnly ? {SNICallback: selectTlsContext} : {}), minVersion: 'TLSv1.2', allowHTTP1: true, settings: {maxConcurrentStreams: 128}}, (request, response) => {
     const forwardedHost = request.headers.host || request.headers[':authority'];
     const browserAlias = /^console\.(dev|staging)\.aglit\.ai(?::443)?$/.test(String(forwardedHost));
@@ -351,6 +355,8 @@ function start(filename) {
     const health = ['GET', 'HEAD'].includes(request.method) && requestPath === '/health';
     const rendererAsset = request.method === 'GET' && stagingRendererAsset.test(requestPath);
     const events = /(?:^|,)\s*text\/event-stream(?:\s*[;,]|$)/i.test(String(request.headers.accept || ''));
+    const devSourceRead = !stagingRequest && !events && ['GET', 'HEAD'].includes(request.method) &&
+      [config.appPort, config.desktopPort, config.webPort].includes(destination.port);
     const stagingKind = health ? 'health' : rendererAsset ? 'assets' : events ? 'events' : 'finite';
     let release;
     // Vite module/asset GETs (Console under /remote-access, website at the root).
@@ -364,7 +370,7 @@ function start(filename) {
     const providerDiscovery = destination.port === config.apiPort && request.method === 'GET' &&
       (requestPath === '/auth/providers' || requestPath === '/auth/providers/');
     const forward = (retry = 0) => {
-    const current = http.request({...destination, agent: stagingRequest || retry || browserHandoff || providerDiscovery ? false : undefined, method: request.method, path: browserRoute?.upstreamPath || destination.path || request.url,
+    const current = http.request({...destination, agent: devSourceRead ? devSourceAgent : stagingRequest || retry || browserHandoff || providerDiscovery ? false : undefined, method: request.method, path: browserRoute?.upstreamPath || destination.path || request.url,
       headers: {...forwardedHeaders, host: upstreamHost, 'x-forwarded-proto': 'https', 'x-forwarded-host': upstreamHost}}, result => {
       upstreamMs = Math.round(performance.now() - started);
       // The web supervisor's flip 503 never reached a backend; retry it like a refused connection.
