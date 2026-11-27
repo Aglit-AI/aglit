@@ -231,7 +231,7 @@ function start(filename) {
   // One cold Vite client can request hundreds of modules through the same SSH
   // transport. Bound source sockets across the three UI servers so the API
   // and TLS connections can continue to use the transport during startup.
-  const devSourceAgent = new http.Agent({maxSockets: 32, maxTotalSockets: 64});
+  const devSourceAgent = new http.Agent({keepAlive: true, maxFreeSockets: 4, maxSockets: 12, maxTotalSockets: 24});
   const server = http2.createSecureServer({cert, key, ...(devContext || stagingOnly ? {SNICallback: selectTlsContext} : {}), minVersion: 'TLSv1.2', allowHTTP1: true, settings: {maxConcurrentStreams: 128}}, (request, response) => {
     const forwardedHost = request.headers.host || request.headers[':authority'];
     const browserAlias = /^console\.(dev|staging)\.aglit\.ai(?::443)?$/.test(String(forwardedHost));
@@ -556,7 +556,9 @@ function start(filename) {
         return;
       }
       release = slot;
-      const cancelUpstream = () => upstream?.destroy();
+      const cancelUpstream = () => {
+        if (!response.writableFinished) upstream?.destroy();
+      };
       request.once('aborted', cancelUpstream);
       response.once('close', cancelUpstream);
       if (stagingRequest) response.stream?.once('close', cancelUpstream);
