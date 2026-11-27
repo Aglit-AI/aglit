@@ -327,10 +327,14 @@ export class AccountFolderSync {
   /** Ordinary filesystem copies/links are the drive's registration operation. */
   private async discoverDrive(scope:FolderSyncScope,registry:Registry) {
     const drive=this.drive!;
+    const {unfollowed}=await this.catalogState(scope.ownerId);
+    const unfollowedGroups=new Set(unfollowed);
     const entries=await Promise.all((await drive.entries(scope.ownerId)).map(async entry=>({...entry,knownGroup:await drive.groupAt(scope.ownerId,entry.path)})));
     // Apply retained-inode renames before a fresh folder reuses their old name.
     entries.sort((a,b)=>Number(Boolean(b.knownGroup))-Number(Boolean(a.knownGroup)));
     for(const entry of entries) {
+      // Discovery must honor an explicit unfollow for a retained folder.
+      if(entry.knownGroup&&unfollowedGroups.has(entry.knownGroup))continue;
       const name=projectFolderName(await drive.discoveredName(scope.ownerId,entry.knownGroup,entry));
       const records=managementRecords(await this.engine.records(),scope);
       const knownGroup=entry.knownGroup;
