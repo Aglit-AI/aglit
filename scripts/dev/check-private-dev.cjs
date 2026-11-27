@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 'use strict';
 // Read-only readiness check for the isolated private Dev stack.
+const { settings: developmentClient } = require('../../packages/mobile-app/scripts/prepare-development-client.cjs');
 async function check(){
  const probes=[
   ['renderer','http://127.0.0.1:58885/remote-access/__aglit_renderer_health',200],
   ['desktop','http://127.0.0.1:58817/health',200],
   ['worker','http://127.0.0.1:58887/health',200],
   ['privateUI','https://dev.aglit.ai/setup/local-employee',200],
-  ['metro','https://metro.dev.aglit.ai/status',200],
+  ['metro',new URL('/status',developmentClient.metroOrigin).href,200],
   ['anonymousAccessDenied','https://dev.aglit.ai/remote-access/api/workspaces?includeInternal=1',401],
  ];
  const results=await Promise.all(probes.map(async([service,url,expected])=>{
