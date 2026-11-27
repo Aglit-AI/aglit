@@ -1748,8 +1748,13 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       preferredDeviceId: string | null | undefined,
       connectionError?: string
     ): Promise<void> => {
-      await verifyAccount();
+      const accountEmail = await verifyAccount();
       if (!isCurrentAuthCheck()) return;
+      // Device authentication cannot mount the shell without a public account.
+      if (!accountEmail) {
+        showUnauthenticatedRemoteLogin();
+        return;
+      }
       const refreshedDevices = await refreshRemoteDevicesForSelector(preferredDeviceId);
       if (!isCurrentAuthCheck()) return;
       const unavailableMessage = connectionError ?? (
