@@ -91,6 +91,24 @@ function pendingSelectorBudget(sourceRoot,platform,environment,options={}) {
   try{for(let entry;(entry=inventory.readSync())!==null;){need(++observed<=65536&&Date.now()<deadline,'Bounded Desktop selector inventory required');entries.push(entry.name);}}
   finally{inventory.closeSync();}
   entries.sort();let pending=0;const candidates=[];
+  // Windows verifies private-file ACLs in a native helper. Recheck the original
+  // reads together so launching that helper per receipt cannot exhaust the lock budget.
+  const assertions = new Map();
+  const verifyAssertions = () => {
+    if (!assertions.size) return;
+    files.withPrivateAssertionBatch(
+      token => { for (const [file, held] of assertions) files.collectPrivateAssertion(token, file, held); },
+      token => { for (const [file, held] of assertions) files.unchanged(file, held, token); }
+    );
+    need(Date.now() < deadline, 'Desktop selector inventory deadline reached; preserve pending candidates');
+    assertions.clear();
+  };
+  const verifyOriginal = (file, held) => {
+    if (process.platform !== 'win32') return files.unchanged(file, held);
+    if (assertions.has(file)) verifyAssertions();
+    assertions.set(file, held);
+    if (assertions.size >= 16) verifyAssertions();
+  };
   for(const name of entries){
     need(Date.now()<deadline,'Desktop selector inventory deadline reached; preserve pending candidates');
     if(!new RegExp('^desktop-app-[a-f0-9]{40}'+suffix.replaceAll('.','\\.')+'$').test(name))continue;
@@ -103,9 +121,10 @@ function pendingSelectorBudget(sourceRoot,platform,environment,options={}) {
       const asset=path.join(built.directory,a.name);files.canonical(asset);
       try{fs.lstatSync(asset);return false;}catch(error){if(error.code!=='ENOENT')throw error;return true;}
     });
-    files.unchanged(file,held);if(marker)files.unchanged(path.join(built.directory,'uploaded-artifacts-deleted.json'),marker);
+    verifyOriginal(file,held);if(marker)verifyOriginal(path.join(built.directory,'uploaded-artifacts-deleted.json'),marker);
     if(!consumed){pending++;candidates.push({file,held,built,modified:fs.statSync(file).mtimeMs});}
   }
+  verifyAssertions();
   if(pending>=maximum&&options.retireSuperseded){
     let current;try{current=sourceHead(sourceRoot,false);}catch{}
     // Only as many as free one selection, oldest first. Production-scope candidates can be
