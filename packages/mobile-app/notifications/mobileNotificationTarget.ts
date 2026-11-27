@@ -223,11 +223,14 @@ export function readMobileNotificationAction(
     loginToken: sameChat ? linkedChat.loginToken ?? null : null,
   };
   if (isReply) {
-    if (type === 'task_clarification_required' && data.nativeQuestionRequiresChat === true) return null;
-    const questionId = type === 'task_clarification_required' ? readNonEmptyString(data, 'nativeQuestionId') : undefined;
-    const requestId = questionId ? readNonEmptyString(data, 'id') : undefined;
-    if (questionId && !requestId) return null;
-    return { kind: 'reply', target, text, ...(requestId && questionId ? { question: { requestId, questionId } } : {}) };
+    if (type === 'task_clarification_required') {
+      if (data.nativeQuestionRequiresChat === true) return null;
+      const questionId = readNonEmptyString(data, 'nativeQuestionId');
+      const requestId = readNonEmptyString(data, 'id');
+      if (questionId && requestId) return { kind: 'reply', target, text, question: { requestId, questionId } };
+      if (data.clarificationReason !== 'stalled') return null;
+    }
+    return { kind: 'reply', target, text };
   }
   return { kind: 'open', target, followUp: sameChat ? linkedChat.followUp ?? null : null };
 }

@@ -1958,15 +1958,17 @@ export class PushNotificationService {
       deviceId: notificationDeviceId,
       toolExecutionId: options?.toolExecutionId,
     });
+    const nativeQuestionId = options?.nativeQuestionId;
+    const nativeQuestionRequestId = options?.toolExecutionId;
+    const canReply = stalled || Boolean(nativeQuestionId && nativeQuestionRequestId);
     const sensitivePayload = {
       type: 'task_clarification_required',
       title,
       body,
       employeeId,
       sessionId,
-      ...(options?.nativeQuestionId === null ? { nativeQuestionRequiresChat: true } :
-        options?.nativeQuestionId && options.toolExecutionId
-          ? { nativeQuestionId: options.nativeQuestionId, id: options.toolExecutionId } : {}),
+      ...(stalled ? { clarificationReason: 'stalled' } : nativeQuestionId && nativeQuestionRequestId
+        ? { nativeQuestionId, id: nativeQuestionRequestId } : { nativeQuestionRequiresChat: true }),
       ...notificationActionCredentialPayload(actionCredential),
       taskId: options?.taskId,
       taskName: options?.taskName,
@@ -1984,7 +1986,7 @@ export class PushNotificationService {
         title,
         body,
         actionable: true,
-        category: options?.nativeQuestionId === null ? undefined : 'session_reply',
+        category: canReply ? 'session_reply' : undefined,
         autoDismiss: false,
         data: {
           employeeId,

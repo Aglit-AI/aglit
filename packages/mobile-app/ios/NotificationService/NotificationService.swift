@@ -166,8 +166,11 @@ class NotificationService: UNNotificationServiceExtension {
                     && nonEmptyString(decryptedData["sessionId"]) != nil ? "tool_approval_resource" : "tool_approval"
             // A question gets one Reply, as its Notifications card does.
             case "task_clarification_required":
+                let hasQuestionTarget = nonEmptyString(decryptedData["nativeQuestionId"]) != nil &&
+                    nonEmptyString(decryptedData["id"]) != nil
+                let isStalled = decryptedData["clarificationReason"] as? String == "stalled"
                 if decryptedData["nativeQuestionRequiresChat"] as? Bool != true &&
-                    nonEmptyString(decryptedData["sessionId"]) != nil {
+                    nonEmptyString(decryptedData["sessionId"]) != nil && (hasQuestionTarget || isStalled) {
                     bestAttemptContent.categoryIdentifier = "session_reply"
                 }
             case "task_created", "task_updated",
