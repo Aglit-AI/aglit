@@ -17,7 +17,7 @@ export function readLastUsedProject(account: string | null | undefined) {
   } catch { return; }
 }
 export function rememberLastUsedProject(account: string | null | undefined, deviceId: string, path: string) {
-  if (!account) return;
+  if (!account || !isVisibleProjectDirectory(path)) return;
   try { localStorage.setItem(lastUsedProjectKey(account), JSON.stringify({ deviceId, path })); }
   catch { return; }
 }
@@ -261,6 +261,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     if (request.scope === scope && request.version === revision.current) register(request.next, request.version);
   }, [scope, employeeId, register]);
   const select = useCallback((next: string) => {
+    if (!isVisibleProjectDirectory(next)) return;
     const version = ++revision.current;
     const rememberSelection = async () => {
       if (!account) return;
