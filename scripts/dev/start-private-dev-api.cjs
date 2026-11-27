@@ -284,7 +284,11 @@ async function start() {
   };
   const spawnBackend = () => new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [cli, 'serve', '-c', orangeConfig, '--ip', '127.0.0.1', '--port', '0'],
-      {cwd: project, env: {...engineEnv, RIVET_NODE_VERSION: String(++nodeVersion)},
+      {cwd: project, env: {...engineEnv,
+        // Node 22's hook-based context propagation gets expensive with many live actors.
+        ...(process.allowedNodeEnvironmentFlags.has('--experimental-async-context-frame')
+          ? {NODE_OPTIONS: '--experimental-async-context-frame'} : {}),
+        RIVET_NODE_VERSION: String(++nodeVersion)},
         stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform === 'darwin'});
     const backend = {child, port: undefined, startedAt: performance.now(), sockets: new Set(), exited: false, stderrTail: '',
       health: createPrivateDevApiHealthPolicy(), memory: createPrivateDevApiMemoryBudget(), ready: false,
