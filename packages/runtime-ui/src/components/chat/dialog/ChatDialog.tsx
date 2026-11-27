@@ -1363,6 +1363,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
       return null;
     });
+    if (
+      (authoritativeApproval?.type === 'manual' && authoritativeApproval.status === 'pending') ||
+      conversationFromStore.sessionContext?.awaitingUserMessage === true
+    ) {
+      return;
+    }
     clearPausedAction(authoritativeSessionId);
     setCurrentSession(previous => {
       if (!previous || previous.id !== authoritativeSessionId) {
@@ -6369,9 +6375,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [readAttachmentAsBase64]
   );
 
-  const pendingNativeInput = getPendingNativeInput(effectivePendingApproval, sessionForTimeline.id, employeeId) ??
-    getPendingNativeInput(conversationFromStore?.pausedAction, sessionForTimeline.id, employeeId) ??
-    getPendingNativeInput(sessionForTimeline.pausedAction, sessionForTimeline.id, employeeId);
+  // The opening transcript can still contain the old question after a live
+  // snapshot or a fresh history read has cleared it.
+  const livePausedAction = storeSessionKey === sessionForTimeline.id &&
+    storeActiveSession?.employeeId === employeeId &&
+    (!effectiveRemoteDeviceId || storeActiveSession?.deviceId === effectiveRemoteDeviceId)
+    ? storeActiveSession?.pausedAction
+    : undefined;
+  const pausedActionForInput = livePausedAction !== undefined
+    ? livePausedAction
+    : conversationHydratedAt > 0 && conversationFromStore?.id === sessionForTimeline.id
+      ? conversationFromStore.pausedAction
+      : sessionForTimeline.pausedAction;
+  const pendingNativeInput = getPendingNativeInput(pausedActionForInput, sessionForTimeline.id, employeeId);
   const canReplyToNativeInput = supportsNativeChatReply(pendingNativeInput?.userInputRequest);
   const nativeReplyInFlightRef = useRef<string | null>(null);
   const [nativeReplyDraft, setNativeReplyDraft] = useState<{
@@ -6949,6 +6965,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
         sessionProp={sessionForTimeline}
         pendingToolApproval={effectivePendingApproval}
+        pendingNativeInput={pendingNativeInput ?? null}
         approvingToolId={approvingToolId}
         onReviewPendingApproval={handleAvatarViewApprovalDetails}
         pendingApprovalCard={pendingApprovalCard}

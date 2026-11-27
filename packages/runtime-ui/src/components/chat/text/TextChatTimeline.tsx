@@ -1775,6 +1775,7 @@ interface TextChatTimelineProps {
   streamingText?: string;
   isStreamingTextSyntheticFiller?: boolean;
   pendingToolApproval: SessionPausedAction | null;
+  pendingNativeInput?: SessionPausedAction | null;
   approvingToolId: string | null;
   onReviewPendingApproval: () => void;
   /** The pending approval decided in place; replaces the Review banner when given. */
@@ -2373,6 +2374,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   streamingText,
   isStreamingTextSyntheticFiller,
   pendingToolApproval,
+  pendingNativeInput: liveNativeInput,
   approvingToolId,
   onReviewPendingApproval,
   pendingApprovalCard,
@@ -2797,8 +2799,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       hasInProgressToolExecution ||
       shouldShowPendingApprovalBanner ||
       Boolean(effectiveStreamingText.trim().length));
-  const pendingNativeInput = getPendingNativeInput(pendingToolApproval, sessionId, employeeId) ??
-    getPendingNativeInput(session.pausedAction, sessionId, employeeId);
+  const pendingNativeInput = liveNativeInput !== undefined
+    ? getPendingNativeInput(liveNativeInput, sessionId, employeeId)
+    : getPendingNativeInput(pendingToolApproval, sessionId, employeeId) ??
+      getPendingNativeInput(session.pausedAction, sessionId, employeeId);
   const pendingNativeRequest = pendingNativeInput?.userInputRequest;
   const displayItems = useMemo(() => {
     const baseTimeline = getMemoizedCollapsedTimelineItems(

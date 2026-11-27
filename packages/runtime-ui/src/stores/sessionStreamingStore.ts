@@ -159,7 +159,8 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
     prewarm: session.prewarm ?? false,
     showInRecentConversations: false,
     awaitingUserMessage:
-      !isStopped && (session.awaitingUserMessage === true || pausedAction?.type === 'manual'),
+      !isStopped && (session.awaitingUserMessage === true ||
+        (pausedAction?.type === 'manual' && pausedAction.status === 'pending')),
     pausedAction,
     recentPreviewFramePath: session.recentPreviewFramePath ?? null,
     previewFramePath: session.previewFramePath ?? null,
