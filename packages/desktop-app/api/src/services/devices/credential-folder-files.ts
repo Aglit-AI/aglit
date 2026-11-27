@@ -6,6 +6,29 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 export type CredentialFolder = { name: string; local_path: string; role: string; enabled: boolean };
+/** Keep project credentials in the native account profile, outside the source tree and chooser. */
+export async function ensureProjectCredentialFolder(profile: string, projectId: string): Promise<string> {
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(projectId)) {
+    throw Error('Registered project required for its credentials folder');
+  }
+  const originalProfile = await fs.realpath(profile);
+  const root = path.join(originalProfile, 'project-credentials');
+  const directory = path.join(root, projectId.toLowerCase());
+  for (const candidate of [root, directory]) {
+    try {
+      await fs.mkdir(candidate, { mode: 0o700 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+    const entry = await fs.lstat(candidate);
+    if (!entry.isDirectory() || entry.isSymbolicLink() || await fs.realpath(candidate) !== candidate ||
+        (process.getuid && (entry.uid !== process.getuid() || (entry.mode & 0o077) !== 0))) {
+      throw Error('Original private project credentials folder required');
+    }
+  }
+  return directory;
+}
+
 type File = { path: string; modified: string };
 
 const limit = 500;

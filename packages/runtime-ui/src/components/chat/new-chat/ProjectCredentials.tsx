@@ -49,7 +49,7 @@ export function ProjectCredentials({ employeeId, deviceId, teamId, path }: Props
       <div className="min-w-0 flex-1 space-y-1">
         {heading}
         <p className="text-sm text-[var(--aglit-color-secondary)]">
-          Credential files synced to this computer. Deploy commands read them in place. Only names and times are shown here.
+          Aglit creates a private system credentials folder on the project’s original computer. Setup shows file names and modification times.
         </p>
       </div>
       <button type="button" className={small} disabled={loading} onClick={() => setRefresh(value => value + 1)}>
@@ -58,7 +58,7 @@ export function ProjectCredentials({ employeeId, deviceId, teamId, path }: Props
     </div>
     {error && <p role="alert" className="text-[var(--aglit-color-danger)]">{error}</p>}
     {!folders.length && <p className="rounded-lg border border-[var(--aglit-color-border)] p-3">
-      No credentials folder is synced to this computer. A synced folder whose .aglit-config says <span className="font-mono">{'{"project":{"kind":"credentials"}}'}</span> shows up here.
+      Select the project’s original computer to see its system credentials folder.
     </p>}
     {folders.map(folder => <section key={folder.name + folder.role} aria-label={folder.name} className="rounded-lg border border-[var(--aglit-color-border)]">
       <div className="flex flex-wrap items-baseline gap-x-2 border-b border-[var(--aglit-color-border)] px-3 py-2">

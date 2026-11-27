@@ -1,4 +1,5 @@
 import { watch, type FSWatcher } from 'node:fs';
+import { ensureProjectCredentialFolder } from './credential-folder-files';
 import { projectFolderName, type AglitProjectDrive } from './aglit-project-drive.cjs';
 import { realpath } from 'node:fs/promises';
 import { basename } from 'node:path';
@@ -250,6 +251,9 @@ export class AccountFolderSync {
       const folders=records.map(record=>config(record.folder));
       const index=folders.findIndex(value=>value.id===folder.id);
       if(index<0)folders.push(folder);else folders[index]=folder;
+      if (input.initialize && folder.role === 'share') {
+        await ensureProjectCredentialFolder(this.storage.userDataPath, folder.account_group_id!);
+      }
       await this.configureNow(scope,folders,teamId,{folderId:folder.id,registration:!existing&&!retained});
       return folder;
     });
