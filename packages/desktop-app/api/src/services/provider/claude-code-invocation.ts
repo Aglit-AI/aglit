@@ -82,10 +82,8 @@ export function claudeCodeEnvironment(extra?: NodeJS.ProcessEnv): NodeJS.Process
   for (const key of Object.keys(env)) {
     if (/^ANTHROPIC_/.test(key) || key === 'CLAUDECODE' || /^CLAUDE_CODE_/.test(key)) delete env[key];
   }
-  // The user's own Claude home is the CLI's default. Name a home only when it is not that default.
-  const home = PathManager.getProviderHomes().claude;
-  if (home.source === 'user') delete env.CLAUDE_CONFIG_DIR;
-  else env.CLAUDE_CONFIG_DIR = home.configDir;
+  // Explicitly select the resolved home so Desktop and the CLI use the same sign-in.
+  env.CLAUDE_CONFIG_DIR = PathManager.getProviderHomes().claude.configDir;
   return env;
 }
 
