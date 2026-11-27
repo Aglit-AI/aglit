@@ -59,6 +59,7 @@ export function createComputerUseUpdateControl(deps: {
   checkpointChats?: () => void;
   stopProviders?: (checkpoint: () => void) => Promise<void>;
   preparePipelinePromotion: (updateKey?: string) => Promise<{ resume: () => Promise<void> } | null>;
+  forceInstalledRestart?: () => boolean;
   quit: () => void;
   retirementFailed?: () => void;
 }) {
@@ -116,12 +117,20 @@ export function createComputerUseUpdateControl(deps: {
         let pipelinePromotion: { resume: () => Promise<void> } | null;
         try {
           let updateKey: string | undefined;
+          let forceInstalledRestart = false;
           try {
             const pending = JSON.parse(fs.readFileSync(path.join(deps.root, 'pending-update.json'), 'utf8'));
-            if (pending?.kind === 'aglit-cli-pending-update-v1' && /^[a-f0-9]{64}$/.test(pending.runtime?.sha256))
+            if (pending?.kind === 'aglit-cli-pending-update-v1' && /^[a-f0-9]{64}$/.test(pending.runtime?.sha256)) {
               updateKey = pending.runtime.sha256;
+              forceInstalledRestart = deps.forceInstalledRestart?.() === true &&
+                pending.previousArchive === deps.installation.sha256 &&
+                pending.runtimeVersion === pending.runtime.version;
+            }
           } catch { /* Application relaunches need no staged runtime identity. */ }
-          pipelinePromotion = await deps.preparePipelinePromotion(updateKey);
+          // Windows Staging installs the staged Desktop even if Pipeline must
+          // recover its interrupted custody on startup. Chat checkpointing and
+          // provider retirement below still gate the restart.
+          pipelinePromotion = forceInstalledRestart ? null : await deps.preparePipelinePromotion(updateKey);
         } catch (error) {
           pipelinePreparationPending = false;
           // The controller names how long new steps have been held; keep that in the

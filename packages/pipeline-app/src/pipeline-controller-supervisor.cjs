@@ -270,11 +270,32 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  // manifest and activation, so a restart reopens it. The running worker still
  // launches steps from its own folder, so while that folder is intact it keeps
  // running; if it changed or disappeared, the normal handoff below takes over.
- // Windows file custody holds the exact folder, so it keeps the normal handoff.
  const controllerCode=manifest=>JSON.stringify([manifest.abi,manifest.entry,manifest.files]);
+ // The native Windows lease binds the worker's original folder and build
+ // receipt. Verify a different candidate under its own lease and keep the
+ // original selection and lease while the same worker is serving.
+ async function reuseUnchangedWindowsController(candidate,candidateManifest){
+  if(!active.custody||!holdGenerationFiles)return false;
+  const original=active;
+  let candidateCustody;
+  try{
+   original.custody.assertCurrent();
+   const selected=await readSelection();
+   if(selected.phase!=='ready'||selected.occurrence?.pid!==original.child.pid||
+    selected.candidate?.root!==original.verified.root||
+    JSON.stringify(selected.candidate.manifest)!==JSON.stringify(original.verified.manifest))return false;
+   candidateCustody=await holdGenerationFiles({root:candidate.root,manifest:candidateManifest});
+   if(!candidateCustody)return false;
+   verifyManifest(candidate.root,candidateManifest,{nativeCustody:candidateCustody});
+   original.custody.assertCurrent();
+   return !original.hasExited();
+  }catch{return false;}
+  finally{await candidateCustody?.close();}
+ }
  async function rebindUnchanged(candidate,candidateManifest){
-  if(process.platform==='win32'||!active||active.hasExited()||phase!=='active'||heldDrain||
+  if(!active||active.hasExited()||phase!=='active'||heldDrain||
    controllerCode(active.verified.manifest)!==controllerCode(candidateManifest))return false;
+  if(process.platform==='win32')return reuseUnchangedWindowsController(candidate,candidateManifest);
   try{verifyManifest(active.runningRoot||active.verified.root,active.verified.manifest);}catch{return false;}
   if(path.resolve(candidate.root)===active.verified.root)return true;
   const selected=await readSelection();
