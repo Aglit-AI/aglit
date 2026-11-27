@@ -9,9 +9,9 @@ function ProofLoadError({ onFailure }: { onFailure: () => void }) {
   return <span role="status">Proof unavailable</span>;
 }
 
-/** The same wrapping thumbnails appear in notification, chat and task reviews. */
+/** The same single row of thumbnails appear in notification, chat and task reviews. */
 export function CompletionProofGallery({ proofs, deviceId, employeeId }: { proofs: SessionTodoProof[]; deviceId?: string | null; employeeId?: string | null }) {
-  return <div data-swipe-ignore aria-label="Completion proofs" className="my-3 flex min-w-0 flex-wrap items-start gap-2">
+  return <div data-swipe-ignore aria-label="Completion proofs" className="my-1 flex min-w-0 max-w-full gap-1.5 overflow-x-auto overflow-y-hidden overscroll-x-contain [scrollbar-width:thin] [scrollbar-color:transparent_transparent] hover:[scrollbar-color:var(--aglit-color-secondary)_transparent] focus-within:[scrollbar-color:var(--aglit-color-secondary)_transparent]">
     {proofs.map(proof => <InlineCompletionProof key={proof.id || proof.assetUri} proof={proof} deviceId={deviceId} employeeId={employeeId} />)}
   </div>;
 }
@@ -35,18 +35,17 @@ export function CompletionProofThumbnail({ proof, src: uri, failed, onRetry }: {
   const asset = proof.assetUri ?? '';
   const title = proof.description || 'Completion proof';
   const video = proof.mimeType?.startsWith('video/') || /\.(?:mp4|webm|mov)(?:[?#]|$)/i.test(asset);
-  const unavailable = <div role="status" className="space-y-2 break-words p-2 text-xs">
-    <p>Proof unavailable. Its computer may be offline.</p>
-    <button type="button" className="min-h-11 rounded border px-2" onClick={() => { setMediaFailed(false); onRetry(); }}>Retry</button>
-    <p className="whitespace-pre-wrap">{proof.description || 'Read the text completion summary on this card.'}</p>
-  </div>;
-  return <div data-swipe-ignore className="min-w-0 overflow-hidden rounded-lg border border-current/20" style={{ width: failed || mediaFailed ? '100%' : 'calc((100% - 24px) / 4)', minWidth: 44 }}>
-    {failed || mediaFailed ? unavailable : !uri ? <p role="status" className="min-h-11 p-2 text-xs">Loading proof…</p> : <>
+  const unavailable = failed || mediaFailed;
+  return <div data-swipe-ignore className="h-11 w-16 shrink-0 overflow-hidden rounded border border-[var(--aglit-line-soft)]">
+    {unavailable ? <button type="button" className="h-full w-full text-xs"
+      aria-label={`Retry unavailable proof: ${title}`} title={`Proof unavailable. Retry: ${title}`}
+      onClick={() => { setMediaFailed(false); onRetry(); }}>Retry</button>
+      : !uri ? <span role="status" className="grid h-full place-items-center text-xs">Loading…</span> : <>
       <button type="button" aria-label={`Enlarge proof: ${title}`} title={title}
-        className="block min-h-11 w-full cursor-zoom-in rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+        className="block h-full w-full cursor-zoom-in rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
         onClick={() => setExpanded(true)}>
-        {video ? <SecureVideo src={uri} onError={failMedia} muted playsInline preload="metadata" className="pointer-events-none block h-auto max-h-40 w-full object-contain" /> :
-          <SecureImage src={uri} alt={title} className="block h-auto max-h-40 w-full object-contain" errorFallback={<ProofLoadError onFailure={failMedia} />} />}
+        {video ? <SecureVideo src={uri} onError={failMedia} muted playsInline preload="metadata" className="pointer-events-none block h-full w-full object-contain" /> :
+          <SecureImage src={uri} alt={title} className="block h-full w-full object-contain" errorFallback={<ProofLoadError onFailure={failMedia} />} />}
       </button>
       {expanded && <MediaAssetDialog isOpen onClose={() => setExpanded(false)} src={uri}
         kind={video ? 'video' : 'image'} title={title} closeOnImageClick />}
