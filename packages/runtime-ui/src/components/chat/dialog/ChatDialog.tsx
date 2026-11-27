@@ -7330,9 +7330,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {audioPlayback ? (
           <SessionAudioPlayer playback={audioPlayback} onDismiss={dismissAudioPlayback} />
         ) : null}
-        {!nativeHistoryReadOnly && linkedTaskId && (ratingTaskId === linkedTaskId ||
+        {!nativeHistoryReadOnly && !stopAvailable && !isChatActive && !localSendPending && !shouldShowHydrationAsInputLoading && linkedTaskId && (ratingTaskId === linkedTaskId ||
           (persistedTaskMetadata?.status === 'ready_for_review' && hasReviewableTodos(queuedMessages))) && (
-          <TaskReviewCompletion key={linkedTaskId} className="mb-2" taskId={linkedTaskId} employeeId={employeeId} deviceId={effectiveRemoteDeviceId}
+          <TaskReviewCompletion key={linkedTaskId} verified={ratingTaskId === linkedTaskId} className="mb-2" taskId={linkedTaskId} employeeId={employeeId} deviceId={effectiveRemoteDeviceId}
             onVerified={() => setRatingTaskId(linkedTaskId)}
             onCompleted={() => { setRatingTaskId(null); void refreshReviewStatus(); }}
             onError={message => { setRatingTaskId(null); showError(message); }} />

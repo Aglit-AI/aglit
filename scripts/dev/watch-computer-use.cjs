@@ -24,6 +24,13 @@ function listenerPids(port=receipt.ports[0],metadata){
 const {values}=parseArgs({options:{root:{type:'string'},'reload-native':{type:'boolean',default:false},'inspect-profile':{type:'boolean',default:false},once:{type:'boolean',default:false}}});
 if(values.once&&!values['reload-native'])throw Error('--once requires an explicit --reload-native');
 if(!values.root||!path.isAbsolute(values.root)||fs.realpathSync(values.root)!==values.root)throw Error('Canonical existing source root required');
+// Upgrade installed followers whose LaunchAgent still names the shared web console.
+if (!values.once && !values['inspect-profile'] &&
+    /^https:\/\/console\.dev\.aglit\.ai(?:\/|$)/i.test(process.env.VITE_DEV_SERVER_URL || '')) {
+ process.env.AGLIT_DEV_COMPUTER_USE_ROOT = values.root;
+ void require('./dev-computer-use.cjs').run({ follower: true });
+ return;
+}
 const nativeSelection=require('./computer-use-native-selection.cjs');
 const root=values.root,receipt=nativeSelection.withNativeSelection(root,()=>nativeSelection.readSelection(root).receipt);
 // Inspection may run a reviewed copy outside the projection, but only the
@@ -173,6 +180,8 @@ function inputHashes(inputs,base=source){
 }
 function currentSourceMatches(state){
  if(!servingInputs)return false;
+ if (process.env.AGLIT_DEV_REQUIRE_LOCAL_RENDERER === '1' &&
+     state?.sourceRendererOrigin !== new URL(process.env.VITE_DEV_SERVER_URL).origin) return false;
  try{const entry=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
   if(state?.sourceEntry!==entry)return false;
   const saved=JSON.parse(fs.readFileSync(path.resolve(path.dirname(entry),'../../source-input-hashes.json'),'utf8'));

@@ -57,7 +57,7 @@ function startBackendWatcher(root, rendererPort) {
   console.log('[dev] Synced-source watching enabled; executing work is preserved before guarded reload.');
 }
 
-async function main() {
+async function main({ follower = false } = {}) {
   const root = process.env.AGLIT_DEV_COMPUTER_USE_ROOT;
   if (!root || !path.isAbsolute(root)) throw Error('Configure AGLIT_DEV_COMPUTER_USE_ROOT with the existing isolated source profile');
   process.env.NODE_ENV = 'development';
@@ -74,7 +74,7 @@ async function main() {
   }
   Object.assign(process.env, require('../../packages/desktop-app/shared/computer-use-development.cjs').resolveComputerUseDevelopmentNativeEnvironment());
   const config = path.join(receipt.profile,'ipc/sdk-ipc.json');
-  const rendererPort = Number(process.env.AGLIT_LOCAL_DESKTOP_VITE_PORT || process.env.VITE_DESKTOP_APP_PORT || 5174);
+  const rendererPort = Number(process.env.AGLIT_LOCAL_DESKTOP_VITE_PORT || process.env.VITE_DESKTOP_APP_PORT || (follower ? 58884 : 5174));
   if (!Number.isSafeInteger(rendererPort) || rendererPort<1024 || rendererPort>65535 || receipt.ports.includes(rendererPort))
     throw Error('Choose a distinct valid development renderer port');
   const api = `http://127.0.0.1:${receipt.ports[0]}`;
@@ -96,7 +96,7 @@ async function main() {
         response.headers.get('x-aglit-dev-remote-origin')!==remote)
       throw Error('Renderer port belongs to an unverified or differently configured session; existing services were preserved');
   }
-  if (status?.running && rendererListening) {
+  if (!follower && status?.running && rendererListening) {
     await control(config,'window',{mode:'headed'});
     console.log(`[dev] Reusing existing source app (${status.pid}), ${renderer}. Login: ${status.email || 'not signed in'}.`);
     await reportSetup(config);
@@ -105,10 +105,6 @@ async function main() {
   }
   if (!status?.running && (await Promise.all(receipt.ports.map(connected))).some(Boolean))
     throw Error('A source runtime port is occupied; existing services were preserved');
-  const sourceApp = path.join(root,'source-app');
-  const entry = JSON.parse(fs.readFileSync(path.join(sourceApp,'package.json'),'utf8')).main;
-  if (!path.isAbsolute(entry || '') || !fs.existsSync(entry))
-    throw Error('The selected source generation is unavailable; prepare it with scripts/dev/run-computer-use.cjs --prepare-only');
   const env={...process.env, AGLIT_SOURCE_HOST_UI:'0', AGLIT_DEV_WITH_PUBLIC_API:'0', AGLIT_DEV_WITH_WEB:'0',
     AGLIT_PUBLIC_API_URL:publicOrigin, AGLIT_PUBLIC_API_BASE_URL:publicOrigin, AGLIT_LOCAL_PUBLIC_API_ORIGIN:publicOrigin,
     SERVER_PORT:String(receipt.ports[0]), REMOTE_ACCESS_SERVER_PORT:String(receipt.ports[1]),
@@ -133,7 +129,17 @@ async function main() {
     if(r.status!==200 || r.headers.get('x-aglit-dev-api-origin')!==api || r.headers.get('x-aglit-dev-remote-origin')!==remote)
       throw Error('The owned source renderer did not become ready');
   }
+  if (follower) {
+    // The watcher prepares the first generation and owns later native replacements.
+    process.env.AGLIT_DEV_REQUIRE_LOCAL_RENDERER = '1';
+    startBackendWatcher(root, rendererPort);
+    return;
+  }
   if (!status?.running) {
+    const sourceApp = path.join(root, 'source-app');
+    const entry = JSON.parse(fs.readFileSync(path.join(sourceApp, 'package.json'), 'utf8')).main;
+    if (!path.isAbsolute(entry || '') || !fs.existsSync(entry))
+      throw Error('The selected source generation is unavailable; prepare it with scripts/dev/run-computer-use.cjs --prepare-only');
     const args=[path.join(__dirname,'run-computer-use.cjs'),'--root',root,'--entry',entry,'--executable',receipt.executable,
       '--port',String(receipt.ports[0])];
     if(process.env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE)args.push('--helper',process.env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE);
@@ -162,4 +168,8 @@ async function reportSetup(config) {
 }
 for(const signal of ['SIGINT','SIGTERM','SIGHUP'])process.once(signal,()=>void stop(signal));
 process.on('message',message=>{if(message&&Object.keys(message).join(',')==='kind'&&message.kind==='aglit-development-stop-v1')void stop();});
-main().catch(error=>{console.error('[dev] '+error.message);process.exitCode=1;void stop();});
+function run(options) {
+  return main(options).catch(error=>{console.error('[dev] '+error.message);process.exitCode=1;void stop();});
+}
+module.exports = { run };
+if (require.main === module) void run({ follower: process.argv.includes('--follower') });

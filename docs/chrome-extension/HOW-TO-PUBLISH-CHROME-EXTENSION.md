@@ -19,7 +19,7 @@ Follow the [encrypted deploy bundle procedure](../development/deploy-secrets.md)
 to import the existing service-account JSON on the publisher and bind the bundle
 on each authorized release runner. On Miki, run
 `node scripts/deploy/chrome-webstore-release.cjs --status` to verify Store access.
-The shared loader also discovers `~/aglit-ai/Staging Deploy Credentials/aglit-chrome-webstore-service-account.json`. The existing private runner file remains supported when the named secret is absent.
+The shared loader also discovers `~/aglit-ai-staging/Staging Deploy Credentials/aglit-chrome-webstore-service-account.json`. The existing private runner file remains supported when the named secret is absent.
 
 ## One-time runner credential setup
 

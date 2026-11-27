@@ -6,8 +6,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
-const {spawn} = require('node:child_process');
+const {execFile, spawn} = require('node:child_process');
+const {promisify} = require('node:util');
 const {parse} = require('smol-toml');
+const runFile = promisify(execFile);
 
 /** The meaningful lines of a Worker's stderr: drop blank lines, banners and issue-report links. */
 function backendFailureSummary(text) {
@@ -66,14 +68,17 @@ async function start() {
     compatibility_flags: original.compatibility_flags,
     // Follow authored shared types instead of the dist tree rewritten by native
     // preparation. Keep subpath aliases explicit because esbuild aliases prefixes.
-    alias: Object.fromEntries([
-      ['@aglit-ai/types', 'index.ts'],
-      ['@aglit-ai/types/generated', 'generated'],
-      ['@aglit-ai/types/schema', '../schema'],
-      ...['tool-types', 'employee-task-delegation', 'device-registration',
-        'device-metadata-refresh', 'task-email-template', 'pipeline-native-execution',
-        'device-control'].map(name => ['@aglit-ai/types/' + name, name + '.ts']),
-    ].map(([specifier, relative]) => [specifier, path.join(root, 'packages/types/src', relative)])),
+    alias: {
+      ...Object.fromEntries([
+        ['@aglit-ai/types', 'index.ts'],
+        ['@aglit-ai/types/generated', 'generated'],
+        ['@aglit-ai/types/schema', '../schema'],
+        ...['tool-types', 'employee-task-delegation', 'device-registration',
+          'device-metadata-refresh', 'task-email-template', 'pipeline-native-execution',
+          'device-control'].map(name => ['@aglit-ai/types/' + name, name + '.ts']),
+      ].map(([specifier, relative]) => [specifier, path.join(root, 'packages/types/src', relative)])),
+      '@aglit-ai/shared-ui/management': path.join(root, 'packages/shared-ui/src/management/index.ts'),
+    },
     assets: {...original.assets, directory: path.join(packageRoot, 'remote-access-dev-dist')},
     kv_namespaces: original.kv_namespaces.map(({binding}) => ({binding, id: crypto.createHash('md5').update('aglit-private-development:' + binding).digest('hex'), remote: false})),
     r2_buckets: (original.r2_buckets || []).map(({binding}) => ({binding, bucket_name: 'aglit-private-dev-' + binding.toLowerCase().replaceAll('_', '-'), remote: false})),
@@ -284,7 +289,11 @@ async function start() {
   };
   const spawnBackend = () => new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [cli, 'serve', '-c', orangeConfig, '--ip', '127.0.0.1', '--port', '0'],
-      {cwd: project, env: {...engineEnv, RIVET_NODE_VERSION: String(++nodeVersion)},
+      {cwd: project, env: {...engineEnv,
+        // Node 22's hook-based context propagation gets expensive with many live actors.
+        ...(process.allowedNodeEnvironmentFlags.has('--experimental-async-context-frame')
+          ? {NODE_OPTIONS: '--experimental-async-context-frame'} : {}),
+        RIVET_NODE_VERSION: String(++nodeVersion)},
         stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform === 'darwin'});
     const backend = {child, port: undefined, startedAt: performance.now(), sockets: new Set(), exited: false, stderrTail: '',
       health: createPrivateDevApiHealthPolicy(), memory: createPrivateDevApiMemoryBudget(), ready: false,
@@ -342,21 +351,28 @@ async function start() {
   // Regenerate them from the current schema first, so a stale generated file left
   // by an earlier edit never makes every replacement exit before listening. The
   // generator writes only when its output changes.
-  const syncGeneratedTypes = () => {
-    const result = require('node:child_process').spawnSync(process.execPath,
-      [path.join(root, 'scripts/sync/sync-public-api-types.js')], {cwd: path.join(root, 'packages/types'),
-        encoding: 'utf8', timeout: 60_000});
-    if (result.status !== 0) logHealth('error', 'generated_types_sync_failed',
-      {errorMessage: String(result.stderr || result.error?.message || '').slice(-200)}, current);
+  const syncGeneratedTypes = async () => {
+    const typesDirectory = path.join(root, 'packages/types');
+    try {
+      await runFile(process.execPath, [path.join(root, 'scripts/sync/sync-public-api-types.js')],
+        {cwd: typesDirectory, encoding: 'utf8', timeout: 60_000});
+    } catch (error) {
+      logHealth('error', 'generated_types_sync_failed',
+        {errorMessage: String(error.stderr || error.message || '').slice(-200)}, current);
+    }
     // The Worker bundle imports the package's dist output, so rebuild it when stale.
-    const generated = path.join(root, 'packages/types/src/generated/public-api-types.ts');
-    const built = path.join(root, 'packages/types/dist/generated/public-api-types.js');
-    const mtime = file => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } };
-    if (mtime(built) >= mtime(generated)) return;
-    const compile = require('node:child_process').spawnSync(path.join(root, 'node_modules/.bin/tsc'),
-      ['-p', 'tsconfig.json'], {cwd: path.join(root, 'packages/types'), encoding: 'utf8', timeout: 120_000});
-    if (compile.status !== 0) logHealth('error', 'generated_types_build_failed',
-      {errorMessage: String(compile.stdout || compile.error?.message || '').slice(-200)}, current);
+    const mtime = file => fs.promises.stat(path.join(typesDirectory, file)).then(stat => stat.mtimeMs, () => 0);
+    const [generated, built] = await Promise.all([
+      mtime('src/generated/public-api-types.ts'), mtime('dist/generated/public-api-types.js'),
+    ]);
+    if (built >= generated) return;
+    try {
+      await runFile(path.join(root, 'node_modules/.bin/tsc'), ['-p', 'tsconfig.json'],
+        {cwd: typesDirectory, encoding: 'utf8', timeout: 120_000});
+    } catch (error) {
+      logHealth('error', 'generated_types_build_failed',
+        {errorMessage: String(error.stdout || error.message || '').slice(-200)}, current);
+    }
   };
   // Set while no backend serves and the last replacement failed; shown in the 503.
   let lastFailure;
@@ -404,7 +420,7 @@ async function start() {
       logHealth('log', 'replacement_started', {reason}, previous);
       let next;
       try {
-        syncGeneratedTypes();
+        await syncGeneratedTypes();
         next = await spawnBackend();
         await waitHealthy(next);
       } catch (error) {

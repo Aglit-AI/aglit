@@ -8,7 +8,8 @@ const SERVICE = 'ai.aglit.deployer-secrets.v1';
 const valid = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(value);
 // Names come from the calling deploy command. Resolve only its exact credential.
 function driveCredential(project, name, action) {
-  const root = path.join(os.homedir(), 'aglit-ai', 'Staging Deploy Credentials');
+  const {drivePaths} = require('../../packages/desktop-app/api/src/services/devices/folder-sync-storage.cjs');
+  const root = path.join(drivePaths(os.homedir(), 'staging').root, 'Staging Deploy Credentials');
   const directory = project === DEFAULT_PROJECT ? root : path.join(root, project);
   const matches = ['.json', '.txt', '.bin'].map(ext => path.join(directory, name + ext)).filter(file => {
     try {

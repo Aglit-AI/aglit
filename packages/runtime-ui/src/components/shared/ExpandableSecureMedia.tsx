@@ -81,9 +81,7 @@ export const MediaAssetDialog = memo(function MediaAssetDialog({
       isOpen={isOpen}
       onClose={onClose}
       title={title}
-      headerContent={onFocus ? (
-        <div className="flex min-w-0 flex-none items-center justify-end gap-3 border-b border-neutral-200 bg-white px-4 py-3 text-neutral-950 sm:pr-14">
-          <span className="hidden min-w-0 flex-1 truncate text-sm font-semibold sm:block">{title}</span>
+      headerExtra={onFocus ? (
           <button type="button" disabled={focusing}
             className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-neutral-200 px-3 py-2 text-sm disabled:opacity-50"
             onClick={async () => {
@@ -96,16 +94,14 @@ export const MediaAssetDialog = memo(function MediaAssetDialog({
             {focusing ? <Loader2 size={15} className="animate-spin" /> : <Focus size={15} />}
             Focus
           </button>
-        </div>
       ) : undefined}
       showHeaderIcon={false}
       maxWidth="7xl"
-      className="h-[96vh] !max-w-[96vw]"
+      className="data-[dialog-layout=modal]:h-[96vh] data-[dialog-layout=modal]:!max-w-[96vw]"
       contentClassName={kind === 'image'
         ? 'min-h-0 min-w-0 overflow-auto bg-black p-2 sm:p-3'
         : 'flex min-h-0 items-center justify-center bg-black p-2 sm:p-3'}
       contentScrollable={kind === 'image'}
-      fullScreenOnCompact
       zIndex={100030}
     >
       {focusError ? <p role="alert" className="absolute bottom-4 z-10 rounded-lg bg-black/80 px-3 py-2 text-sm text-white">{focusError}</p> : null}

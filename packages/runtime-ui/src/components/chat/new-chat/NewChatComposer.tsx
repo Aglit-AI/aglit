@@ -635,7 +635,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       onDrop={handleComposerDrop}
     >
       {attachedInputs.length > 0 ? (
-        <div className="flex gap-2 overflow-x-auto px-2 pb-3">
+        <div className="col-span-full flex gap-2 overflow-x-auto px-2 pb-3">
           {attachedInputs.map((input, index) => (
             <NewChatAttachmentChip
               key={`${input.name}-${index}`}

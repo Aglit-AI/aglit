@@ -6,6 +6,7 @@
  */
 
 import type * as ChildProcess from 'child_process';
+import { promisify } from 'node:util';
 
 if (process.platform === 'win32' && process.env.AGLIT_WINDOWS_HIDE_SHELL === undefined) {
   process.env.AGLIT_WINDOWS_HIDE_SHELL = '1';
@@ -47,12 +48,19 @@ if (SHOULD_FORCE_HIDE) {
     };
 
     const wrapExec = (original: typeof childProcess.exec): typeof childProcess.exec => {
-      return ((command: any, options?: any, callback?: any) => {
+      const execute = promisify(original);
+      const wrapped = ((command: any, options?: any, callback?: any) => {
         if (typeof options === 'function') {
           return original(command, forceWindowsHide(), options);
         }
         return original(command, forceWindowsHide(options), callback);
       }) as typeof childProcess.exec;
+      // Node's custom Promise carries the child process and resolves both output streams.
+      Object.defineProperty(wrapped, promisify.custom, {
+        value: (command: string, options?: ChildProcess.ExecOptions) =>
+          execute(command, forceWindowsHide(options)),
+      });
+      return wrapped;
     };
 
     const wrapExecSync = (original: typeof childProcess.execSync): typeof childProcess.execSync => {
@@ -62,7 +70,8 @@ if (SHOULD_FORCE_HIDE) {
     };
 
     const wrapExecFile = (original: typeof childProcess.execFile): typeof childProcess.execFile => {
-      return ((file: any, args?: any, options?: any, callback?: any) => {
+      const execute = promisify(original);
+      const wrapped = ((file: any, args?: any, options?: any, callback?: any) => {
         if (typeof args === 'function') {
           return original(file, [], forceWindowsHide(), args);
         }
@@ -74,6 +83,13 @@ if (SHOULD_FORCE_HIDE) {
         }
         return original(file, [], forceWindowsHide(args), options);
       }) as typeof childProcess.execFile;
+      Object.defineProperty(wrapped, promisify.custom, {
+        value: (file: string, args?: string[] | ChildProcess.ExecFileOptions, options?: ChildProcess.ExecFileOptions) =>
+          Array.isArray(args)
+            ? execute(file, args, forceWindowsHide(options))
+            : execute(file, forceWindowsHide(args ?? options)),
+      });
+      return wrapped;
     };
 
     const wrapExecFileSync = (

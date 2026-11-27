@@ -21,11 +21,13 @@ type DialogVariant = 'default' | 'chromeless' | 'floating-window';
 type DialogLayoutContextValue = {
   isCompact: boolean;
   isMobilePage: boolean;
+  isMobileSheet: boolean;
 };
 
 const DialogLayoutContext = createContext<DialogLayoutContextValue>({
   isCompact: false,
   isMobilePage: false,
+  isMobileSheet: false,
 });
 
 export function useDialogLayout(): DialogLayoutContextValue {
@@ -56,7 +58,7 @@ interface DialogProps {
   showCloseButton?: boolean;
   className?: string;
   headerContent?: React.ReactNode | null;
-  mobileHeaderExtra?: React.ReactNode;
+  headerExtra?: React.ReactNode;
   variant?: DialogVariant;
   overlayClassName?: string;
   contentClassName?: string;
@@ -70,8 +72,6 @@ interface DialogProps {
   footerClassName?: string;
   /** Whether the content area should scroll vertically. */
   contentScrollable?: boolean;
-  /** Expand to the full viewport in compact/mobile layouts. */
-  fullScreenOnCompact?: boolean;
   /** Keep the background interactive for tool approval previews. */
   allowBackgroundInteraction?: boolean;
   /**
@@ -98,7 +98,7 @@ export const Dialog = memo(function Dialog({
   showCloseButton = true,
   className,
   headerContent,
-  mobileHeaderExtra,
+  headerExtra,
   variant = 'default',
   overlayClassName,
   contentClassName,
@@ -108,9 +108,8 @@ export const Dialog = memo(function Dialog({
   footer,
   footerClassName,
   contentScrollable = true,
-  fullScreenOnCompact = false,
   allowBackgroundInteraction = false,
-  sheetOnCompact = variant === 'default',
+  sheetOnCompact = true,
   fullScreen = false,
   compactNavigation = true,
 }: DialogProps) {
@@ -197,11 +196,9 @@ export const Dialog = memo(function Dialog({
   const isCompact = viewportSize.width < 980 || viewportSize.height < 760;
   // Use the app phone-layout breakpoint for the shared mobile drawer.
   const isNarrow = isMobileLayoutViewport({ innerWidth: viewportSize.width, innerHeight: viewportSize.height });
-  const mobileSheet = sheetOnCompact && !fullScreen && !fullScreenOnCompact && isNarrow;
+  const mobileSheet = sheetOnCompact && !fullScreen && isNarrow;
   const mobilePage = !mobileSheet && isNarrow && compactNavigation;
-  // Full page at the phone-layout width, like everything else; wider windows
-  // keep the glass modal.
-  const compactFullscreen = fullScreen || mobilePage || (!mobileSheet && isNarrow && fullScreenOnCompact);
+  const compactFullscreen = fullScreen || mobilePage;
   // Phone sheet motion: it slides up on open, follows the finger while dragged, and
   // slides down from wherever it is on close. Reduced motion skips the movement.
   const reduceMotion = typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
@@ -213,11 +210,14 @@ export const Dialog = memo(function Dialog({
   }, [mobileSheet, isOpen]);
   // Ask the parent first. Only an accepted close (isOpen=false) animates out.
   // Busy/guarded parents can leave the dialog visible without a stranded backdrop.
-  useEscapeToClose(isOpen, onClose, resolvedZIndex);
+  const sheetRoot = useRef<HTMLDivElement>(null);
+  const sheetDepth = useEscapeToClose(isOpen && present, onClose, resolvedZIndex,
+    mobileSheet && !allowBackgroundInteraction ? sheetRoot : undefined);
+  const visibleDepth = Math.min(sheetDepth, 2);
   const sheetHeight = Math.min(viewportSize.height * 0.92, Math.max(320, viewportSize.height - 12));
   const sheetHidden = !reduceMotion && (!sheetShown || closing);
   const sheetMotion: React.CSSProperties = !mobileSheet ? {} : {
-    transform: sheetDrag ? `translateY(${sheetDrag.dy}px)` : sheetHidden ? 'translateY(100%)' : 'translateY(0)',
+    transform: sheetDrag ? `translateY(${sheetDrag.dy}px)` : sheetHidden ? 'translateY(100%)' : `translateY(-${visibleDepth * 6}px) scaleX(${1 - visibleDepth * 0.035})`,
     transition: sheetDrag || reduceMotion ? 'none'
       : closing ? 'transform 180ms cubic-bezier(0.4, 0, 1, 1)'
         : 'transform 360ms cubic-bezier(0.32, 0.72, 0, 1)',
@@ -227,8 +227,8 @@ export const Dialog = memo(function Dialog({
     ? { backgroundColor: `rgb(0 0 0 / ${(0.45 * Math.max(0, 1 - sheetDrag.dy / sheetHeight)).toFixed(3)})` }
     : {};
   const dialogLayoutContextValue = useMemo<DialogLayoutContextValue>(
-    () => ({ isCompact, isMobilePage: mobilePage }),
-    [isCompact, mobilePage]
+    () => ({ isCompact, isMobilePage: mobilePage, isMobileSheet: mobileSheet }),
+    [isCompact, mobilePage, mobileSheet]
   );
 
   const maxWidthClass = {
@@ -299,19 +299,19 @@ export const Dialog = memo(function Dialog({
           ) : null}
         </div>
       </div>
-      {closeButton}
+      <div className="flex shrink-0 items-center gap-2">{headerExtra}{closeButton}</div>
     </div>
   ) : null;
 
   const containerBaseClasses =
-    variant === 'default'
+    mobileSheet || variant === 'default'
       ? ''
       : variant === 'floating-window'
         ? 'aglit-dialog bg-white text-neutral-950 border-2 border-neutral-200 rounded-xl shadow-[0_25px_80px_rgba(15,23,42,0.24)]'
         : 'aglit-dialog-chromeless bg-transparent border-none shadow-none rounded-none';
 
   const overlayBaseClasses =
-    variant === 'default'
+    mobileSheet || variant === 'default'
       ? RESPONSIVE_OVERLAY_BACKDROP_CLASS
       : variant === 'floating-window'
         ? 'bg-black/40 backdrop-blur-none'
@@ -324,7 +324,9 @@ export const Dialog = memo(function Dialog({
   const dialogContent = (
     <DialogLayoutContext.Provider value={dialogLayoutContextValue}>
       <div
+        ref={sheetRoot}
         data-dialog-root="true"
+        inert={sheetDepth > 0 || undefined}
         data-motion-state={closing ? 'closed' : 'open'}
         className={`fixed inset-0 ${mobilePage ? 'aglit-dialog-mobile-page aglit-motion-page bg-white' : `aglit-motion-fade ${overlayBaseClasses}`} ${overlayClassName ?? ''}`}
         style={{
@@ -367,7 +369,7 @@ export const Dialog = memo(function Dialog({
         >
           <ResponsiveOverlaySurface
             mobileSheet={mobileSheet}
-            unstyled={variant !== 'default'}
+            unstyled={!mobileSheet && variant !== 'default'}
             className={`relative w-full flex flex-col overflow-hidden ${mobilePage || mobileSheet ? '' : compactFullscreen ? 'aglit-motion-page' : 'aglit-motion-dialog'} ${containerBaseClasses} ${mobilePage ? '!rounded-none !border-0 !shadow-none !ring-0 bg-white' : ''} ${
               compactFullscreen
                 ? 'h-full max-w-none rounded-none'
@@ -394,7 +396,7 @@ export const Dialog = memo(function Dialog({
               compactFullscreen ? 'compact-fullscreen' : mobileSheet ? 'mobile-sheet' : 'modal'
             }
             role="dialog"
-            data-appearance-surface={variant === 'chromeless' ? undefined : 'dialog'}
+            data-appearance-surface={!mobileSheet && variant === 'chromeless' ? undefined : 'dialog'}
             aria-modal={!allowBackgroundInteraction}
             onClick={e => e.stopPropagation()}
             onClickCapture={event => {
@@ -448,7 +450,7 @@ export const Dialog = memo(function Dialog({
                 <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-neutral-950">
                   {title || 'Back'}
                 </h2>
-                {mobileHeaderExtra}
+                {headerExtra}
               </div>
             ) : null}
             {/* Header */}

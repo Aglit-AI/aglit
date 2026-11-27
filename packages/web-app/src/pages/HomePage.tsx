@@ -1965,7 +1965,7 @@ function MarketingHomePage() {
         </section>
       )}
 
-      <main className={isSignInPage ? 'hidden' : 'home-main relative z-10 flex flex-1 flex-col items-center px-4 pb-24 pt-24 sm:px-6 sm:pt-28'}>
+      {!isSignInPage && <main className="home-main relative z-10 flex flex-1 flex-col items-center px-4 pb-24 pt-24 sm:px-6 sm:pt-28">
         <section className="home-landing-hero" aria-labelledby="home-hero-title">
           <div className="home-hero-layout">
             <div className="home-landing-brand">
@@ -2200,7 +2200,7 @@ function MarketingHomePage() {
           </section>
         )}
 
-      </main>
+      </main>}
 
       {isLoginDialogOpen && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm">

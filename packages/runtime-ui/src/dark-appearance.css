@@ -14,7 +14,7 @@ html.dark [data-testid='chat-context-controls'] button[aria-haspopup] {
   box-shadow: none;
 }
 
-html.dark :is(.aglit-remote-header-icon-button, .aglit-new-chat-account-button):hover:not(:disabled),
+html.dark :is(.aglit-remote-header-icon-button, .aglit-new-chat-account-button):hover:not(:disabled, .aglit-header-new-chat-icon),
 html.dark .aglit-remote-header-icon-button.is-active,
 html.dark [data-testid='chat-context-controls'] button[aria-haspopup]:hover:not(:disabled) {
   background-color: var(--aglit-surface-raised);

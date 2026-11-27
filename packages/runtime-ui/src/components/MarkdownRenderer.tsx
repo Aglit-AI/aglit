@@ -173,7 +173,6 @@ export const SessionAssetFileLink = ({
         maxWidth="5xl"
         className="h-[min(88vh,56rem)]"
         contentClassName="p-3"
-        fullScreenOnCompact
       >
         <FilePreviewSurface
           filePath={fileName}

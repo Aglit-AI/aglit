@@ -67,7 +67,7 @@ export function LocalFileLink({ href, scope, children, className }: {
       event.stopPropagation();
       void activate();
     }}>{children}</a>
-    <Dialog isOpen={open} onClose={() => setOpen(false)} title={file?.path.split(/[\\/]/).at(-1) ?? 'File'} maxWidth="5xl" fullScreenOnCompact contentClassName="p-3">
+    <Dialog isOpen={open} onClose={() => setOpen(false)} title={file?.path.split(/[\\/]/).at(-1) ?? 'File'} maxWidth="5xl" contentClassName="p-3">
       <p className="mb-2 break-all text-xs text-muted-foreground">{file?.path}{file && file.line > 1 ? ` · line ${file.line}` : ''}</p>
       {error ? <p role="alert">{error}</p> : content === null ? <p role="status">Loading file…</p> : <FileTextContent content={content} filePath={file?.path} heightClassName="h-[65vh]" />}
     </Dialog>
