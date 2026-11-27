@@ -12,6 +12,7 @@ import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
 import { useRemoteBootstrapStore } from '../../stores/remoteBootstrapStore';
 import { useWebChatDockStore } from '../../stores/webChatDockStore';
 import { ProjectPickerButton } from '../chat/new-chat/NewChatProjectCard';
+import { isVisibleProjectDirectory } from '../chat/new-chat/projectDirectory';
 import { readLastUsedProject, rememberLastUsedProject } from '../chat/new-chat/useNewChatProjectDirectory';
 
 type Computer = { deviceId: string; employeeId: string; name: string };
@@ -44,7 +45,7 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
       const catalog = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_ACCOUNT_FOLDER_CATALOG, {
         input: {}, cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
       });
-      return catalog.groups.filter(group => group.enabled && !group.deleted && !group.name.startsWith('_'));
+      return catalog.groups.filter(group => group.enabled && !group.deleted && isVisibleProjectDirectory(group.name));
     },
   });
   const groups = registry.data ?? [];
@@ -67,8 +68,9 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
       const listed = data.team_projects as Array<Record<string, unknown>>;
       return listed.flatMap(project => {
         const path = typeof project.mountedPath === 'string' ? project.mountedPath : project.requires_mount ? undefined : project.path;
-        // Underscore folders (provider accounts, credentials) are app internals, not projects to ship.
-        return project.enabled === true && typeof project.id === 'string' && typeof project.name === 'string' && !project.name.startsWith('_') && typeof path === 'string' && path
+        return project.enabled === true && typeof project.id === 'string' && typeof project.name === 'string' &&
+          typeof path === 'string' && path && isVisibleProjectDirectory(path, project.name) &&
+          (typeof project.path !== 'string' || isVisibleProjectDirectory(project.path))
           ? [{ ...computer, id: project.id, key: `${computer.deviceId}:${path}`, projectName: project.name, path }] : [];
       });
     },
