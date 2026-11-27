@@ -194,11 +194,21 @@ async function waitForChat(configPath, request, employeeId, sessionId, timeout) 
       throw Error('Chat event stream unavailable (HTTP '+response.status+').');
     }
     const decoder = new TextDecoder();
-    let buffer = '';
+    const maxFrame = 2 * 1024 * 1024;
+    let buffer = '', skipping = false;
     for await (const chunk of response.body) {
       buffer += decoder.decode(chunk,{stream:true});
       let boundary;
       while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
+        if (skipping || boundary.index > maxFrame) {
+          // Status waits only need a wakeup. Skip giant replay or media frames,
+          // then read the authenticated execution status in case it changed.
+          buffer = buffer.slice(boundary.index + boundary[0].length);
+          skipping = false;
+          const terminal = await readStatus();
+          if (terminal) return terminal;
+          continue;
+        }
         const data = buffer.slice(0,boundary.index).split(/\r?\n/)
           .filter(line => line.startsWith('data:')).map(line => line.slice(5).replace(/^ /,'')).join('\n');
         buffer = buffer.slice(boundary.index + boundary[0].length);
@@ -208,7 +218,10 @@ async function waitForChat(configPath, request, employeeId, sessionId, timeout) 
         const terminal = await readStatus();
         if (terminal) return terminal;
       }
-      if (buffer.length > 2 * 1024 * 1024) throw Error('Chat event exceeds the CLI stream limit.');
+      if (skipping || buffer.length > maxFrame) {
+        skipping = true;
+        buffer = buffer.slice(-3); // Preserve a CRLF boundary split across chunks.
+      }
     }
     const terminal = await readStatus();
     if (terminal) return terminal;
@@ -403,6 +416,7 @@ async function managementCommand(configPath, control, command, argument, values,
       const count = Number(values.last ?? 1);
       const cursors = new Set();
       const query = {action:'get',employee_id:employee,session_id:argument,include_tool_executions:false,message_limit:50};
+      let compact = false;
       // Bound history traversal even when many pages contain no visible assistant reply.
       const signal = AbortSignal.timeout(30000), maxPages = 20;
       const read = args => callInstalledTool(input => request({...input,signal}),employee,
@@ -413,8 +427,19 @@ async function managementCommand(configPath, control, command, argument, values,
           truncated = true; truncationReason = signal.aborted ? 'deadline' : 'page_limit'; break;
         }
         let page;
-        try { page = (await read(query)).conversation; }
+        try {
+          const result = compact ? await require('./control.cjs').control(configPath,'chat-history',{
+            sessionId:argument,employeeId:employee,messageLimit:query.message_limit,
+            messageCursor:query.message_cursor,messageOffset:query.message_offset,signal,
+          }) : await read(query);
+          page = result.conversation;
+        }
         catch (error) {
+          if (!compact && error.message === 'Native response too large') { compact = true; continue; }
+          if (error.message === 'Native response too large' && query.message_limit > 1) {
+            query.message_limit = Math.ceil(query.message_limit / 2);
+            continue;
+          }
           if (!signal.aborted) throw error;
           truncated = true; truncationReason = 'deadline'; break;
         }

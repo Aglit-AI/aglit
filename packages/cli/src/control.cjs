@@ -13,7 +13,8 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
     throw Error('Invalid native read timeout budget');
   const chatInventory = action === 'chat-inventory-events';
   const chatEvents = action === 'chat-events';
-  if (chatEvents && ![fields.sessionId,fields.employeeId].every(value =>
+  const chatHistory = action === 'chat-history';
+  if ((chatEvents || chatHistory) && ![fields.sessionId,fields.employeeId].every(value =>
     typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(value)))
     throw Error('Provide exact chat and employee IDs.');
   if (sdkRequest && !(sdkRequest.method === 'GET' && sdkRequest.path === '/agents' ||
@@ -33,7 +34,7 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
   }
   // The HTTP SDK route binds the authenticated native operator to the installed
   // employee. Generic socket tool dispatch has no operator receipt.
-  if (chatEvents || chatInventory || (action === 'sdk-request' && sdkRequest?.path.endsWith('/tools/execute') &&
+  if (chatEvents || chatInventory || chatHistory || (action === 'sdk-request' && sdkRequest?.path.endsWith('/tools/execute') &&
       sdkRequest.body?.params?.arguments?.__userInitiated === true)) {
     const endpoint = new URL(config.httpBaseUrl);
     if (!['http:', 'https:'].includes(endpoint.protocol) ||
@@ -50,11 +51,22 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
       return fetch(url,{headers:{accept:'text/event-stream','x-aglit-sdk-authorization':config.token},
         redirect:'error',signal:fields.signal});
     }
+    let url;
+    if (chatHistory) {
+      // The compact, employee-scoped history surface omits recorded stream frames.
+      url = new URL('/chats/'+encodeURIComponent(fields.sessionId), endpoint);
+      url.searchParams.set('employeeId',fields.employeeId);
+      url.searchParams.set('compactHistory','true');
+      url.searchParams.set('includeToolExecutions','false');
+      url.searchParams.set('messageLimit',String(fields.messageLimit));
+      if (fields.messageCursor) url.searchParams.set('messageCursor',fields.messageCursor);
+      else if (fields.messageOffset !== undefined) url.searchParams.set('messageOffset',String(fields.messageOffset));
+    } else url = new URL(sdkRequest.path, endpoint);
     const transport = endpoint.protocol === 'https:' ? require('node:https') : require('node:http');
     return new Promise((resolve, reject) => {
-      const req = transport.request(new URL(sdkRequest.path, endpoint), {
-        method: 'POST',
-        signal: sdkRequest.signal,
+      const req = transport.request(url, {
+        method: chatHistory ? 'GET' : 'POST',
+        signal: chatHistory ? fields.signal : sdkRequest.signal,
         headers: {'content-type': 'application/json', 'x-aglit-sdk-authorization': config.token},
       }, res => {
         const chunks = [];
@@ -79,7 +91,7 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
         });
       });
       req.on('error', reject);
-      req.end(JSON.stringify(sdkRequest.body));
+      req.end(chatHistory ? undefined : JSON.stringify(sdkRequest.body));
     });
   }
   return new Promise((resolve, reject) => {
