@@ -81,7 +81,17 @@ config.transformer = {
   asyncRequireModulePath: './metro-async-require-physical-ios.js',
 };
 
+// Workspace dependency links can point at the device installation. Resolve the
+// runtime API's declared implementations from the same source Metro watches.
+const runtimeApiEntries = Object.entries(require(path.join(runtimeApiPackageRoot, 'package.json')).exports)
+  .filter(([, entry]) => typeof entry.default === 'string')
+  .map(([subpath, entry]) => [
+    `@aglit-ai/runtime-api/${subpath.slice(2)}`,
+    path.resolve(runtimeApiPackageRoot, entry.default),
+  ]);
+
 const explicitWorkspaceModuleMap = new Map([
+  ...runtimeApiEntries,
   ['node:zlib', path.resolve(__dirname, 'on-device-computer/unsupportedCompression.ts')],
   ['just-bash/browser', path.join(path.dirname(require.resolve('just-bash')), 'browser.js')],
   ...['client/index.js', 'server/index.js', 'inMemory.js', 'types.js'].map(entry => [
