@@ -58,6 +58,8 @@ import { ChatCard, getChatCardBubbleClass } from './ChatCard';
 import { MessageOriginLink } from './MessageOriginLink';
 import { TimelineToolTransition } from './TimelineToolTransition';
 import { isWaitPreviewExecution } from './WaitPreviewBadge';
+import { HoverScrollTitle } from '../shared/HoverScrollTitle';
+import { timelineModelLabel } from '../timelineModelLabel';
 import { resolveAssistantCardTimestamp } from './assistantCardTimestamp';
 import { getChatCardKind, isAgentOutputCard } from './chatCardModel';
 import { isBackgroundChatFailure } from '@aglit-ai/runtime-api/provider/conversation-history';
@@ -866,6 +868,10 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
   const displayTimestamp = isAssistantMessage
     ? resolveAssistantCardTimestamp(item.timestamp, tools, cardKind === 'thought')
     : item.timestamp;
+  const modelLabel = timelineModelLabel(message.metadata) ||
+    (isAssistantMessage ? timelineModelLabel(tools[tools.length - 1]?.metadata) : '');
+  const timestampLabel = formatTimestamp(displayTimestamp);
+  const timestampDetails = modelLabel ? `${timestampLabel} · ${modelLabel}` : timestampLabel;
   const isLatestAssistant = Boolean(
     isAssistantMessage && isSameAssistantMessage(message, latestAssistantMessage)
   );
@@ -1233,6 +1239,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
       <ChatCard
         kind={cardKind}
         className={`group/message-card ${resolvedBubbleClass}`}
+        tabIndex={0}
         data-message-author={author?.id}
         data-agent-follow-up={isAgentFollowUp || undefined}
         data-input-request-card={isRequestClarificationReply || undefined}
@@ -1261,14 +1268,14 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                             : 'text-slate-300 font-semibold'
                       }
                       title={senderEmail && senderEmail !== labelText
-                        ? `${senderEmail} · ${formatTimestamp(displayTimestamp)}`
-                        : formatTimestamp(displayTimestamp)}
+                        ? `${senderEmail} · ${timestampLabel}`
+                        : timestampLabel}
                     >
                       {labelText}
                     </span>
                     {/* Hidden by the sender-row rule; hovering the card reveals it. */}
-                    <span data-message-timestamp="" className="text-[11px] text-neutral-400 [@media(hover:hover)]:group-hover/message-card:!inline">
-                      {formatTimestamp(displayTimestamp)}
+                    <span data-message-timestamp="" className="min-w-0 flex-1 text-[11px] text-neutral-400 [@media(hover:hover)]:group-hover/message-card:!block group-focus-visible/message-card:!block [@media(hover:none)]:group-focus-within/message-card:!block">
+                      <HoverScrollTitle holdToScroll>{timestampDetails}</HoverScrollTitle>
                     </span>
                   </div>
                   {isAgentFollowUp ? <MessageOriginLink message={message} /> : null}

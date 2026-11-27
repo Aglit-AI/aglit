@@ -13,6 +13,7 @@ import {
   hasFormattedView,
 } from './FormattedToolRequestAndResponse';
 import { TimelinePreviewViewport } from './tool-previews/TimelinePreviewViewport';
+import { HoverScrollTitle } from './shared/HoverScrollTitle';
 import {
   TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX,
   TimelineToolPreviewProvider,
@@ -22,6 +23,7 @@ export type ToolSegment = {
   key: string;
   timestamp: Date;
   kind: 'tool';
+  model: string;
   text: string;
   tool: ToolExecutionRecord;
   toolDisplayName: string;
@@ -185,9 +187,9 @@ export const AssistantReasoningToolRow = React.memo(
                 {row.text || row.toolDisplayName}
               </button>
             ) : null}
-            <span className="shrink-0 whitespace-nowrap text-right text-[8px] leading-tight text-neutral-400">
-              {cleanedTimestampLabel}
-            </span>
+            <HoverScrollTitle holdToScroll className="max-w-full text-[8px] leading-tight text-[var(--aglit-color-secondary)]">
+              {row.model ? `${cleanedTimestampLabel} · ${row.model}` : cleanedTimestampLabel}
+            </HoverScrollTitle>
           </div>
           {previewNode ? <div className="mt-2">{previewNode}</div> : null}
         </div>
