@@ -41,6 +41,10 @@ durable facts go in [docs/agent-guidance/memories.md](docs/agent-guidance/memori
   the project Review tab is built from it. `node scripts/dev/commit-guide.cjs --template -- <paths>` prints one.
 - **Credentials stay where they are.** Lookup instructions are in standing policies
   ("Managed-device credential lookup"); secrets live in Apple Passwords / Keychain. Never record secret values.
+- **Each project gets one Aglit-managed system credentials folder.** Create it automatically with the
+  project, bind it to that project's identity and access, and hide it from normal project and folder
+  views. Surface it under **Projects → Setup → Credentials** for the selected project. Keep credential
+  contents outside source and Git, and use the approved private or encrypted credential store.
 - Ask the user only for a real decision, approval or human-only action; otherwise do the
   authorized, reversible work yourself.
 
