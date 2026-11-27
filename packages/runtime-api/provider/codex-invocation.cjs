@@ -106,6 +106,8 @@ class CodexInvocationRuntime {
                     messageId, providerItemId: response.id,
                     providerThreadId: event.message.params.threadId,
                     providerTurnId: event.message.params.turnId,
+                    ...(event.turnModel?.model ? { model: event.turnModel.model } : {}),
+                    ...(event.turnModel?.effort ? { reasoningEffort: event.turnModel.effort } : {}),
                     messageType: reasoning ? 'thought' : 'message',
                     ...(response.phase === 'final_answer' ? {
                         fromProviderFinalAnswer: true,

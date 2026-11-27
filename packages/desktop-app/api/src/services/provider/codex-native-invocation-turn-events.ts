@@ -69,6 +69,7 @@ export type NativeTurnEventMethodsContext = {
   threadId: CodexNativeConversation['threadId'];
   toolsAbort: CodexNativeConversation['toolsAbort'];
   turnId: CodexNativeConversation['turnId'];
+  turnSettings: CodexNativeConversation['turnSettings'];
   turnSubmittedAt: CodexNativeConversation['turnSubmittedAt'];
   usage: CodexNativeConversation['usage'];
   voice: CodexNativeConversation['voice'];
@@ -661,6 +662,7 @@ export const nativeTurnEventMethods = {
           this.voiceTurn = true; this.idle = false;
         }
         this.turnId = params.turn.id;
+        this.turnSettings = { id: params.turn.id, model: this.options.input.turnModel };
         this.lifecycleTurnId = this.turnId;
         this.persistLifecycle('begin', params.turn.id);
         this.emit({ type: 'turn.started' });

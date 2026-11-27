@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Keep another Dev computer's source folder at a committed ref of this checkout.
+// Replicate this checkout's source to another Dev computer's build folder.
 //
 // The canonical checkout (Agle) is the only Git checkout. A second Dev computer
 // (Mike) holds a plain folder that its own Dev watcher compiles. Nothing used to
@@ -9,18 +9,22 @@
 // between the follower's recorded commit and the ref, removals included, then a
 // dependency install when pnpm-lock.yaml changed. The follower's watcher sees
 // ordinary file changes and reloads its Dev app the same way Agle's does.
-// Uncommitted edits never travel: followers run commits.
+// --working-tree takes an immutable tree snapshot without making a commit or
+// changing the shared Git index. Explicit ref mode remains available for replay.
 //
 //   node scripts/dev/push-dev-source.cjs --host allen@aglit.ai \
 //     --dest /Users/aglit/aglit-ai-dev/monorepo [--ref refs/remotes/origin/dev-swarm]
-//     [--watch SECONDS] [--full] [--dry-run]
+//     [--working-tree] [--watch SECONDS] [--full] [--dry-run]
 const { execFileSync, spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { parseArgs } = require('node:util');
 const { values } = parseArgs({ options: {
   host: { type: 'string' }, dest: { type: 'string' }, ref: { type: 'string', default: 'refs/remotes/origin/dev-swarm' },
   watch: { type: 'string' }, full: { type: 'boolean' }, 'dry-run': { type: 'boolean' },
+  'working-tree': { type: 'boolean' },
 } });
 if (!values.host || !/^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$/.test(values.host)) throw Error('Use --host USER@HOST');
 if (!values.dest || !path.isAbsolute(values.dest) || /['\n]/.test(values.dest)) throw Error('Use --dest ABSOLUTE_FOLDER');
@@ -38,20 +42,46 @@ function remote(script, options = {}) {
 }
 // Build output and machine-local state on the follower are never touched.
 const local = /(^|\/)(node_modules|dist|dist-electron|dist-dev-electron|\.cache|generated|__pycache__|\.git)(\/|$)/;
+// Untracked source additions travel too. Restrict them to ordinary project
+// source paths and file types so private local files and editor backups stay put.
+const newSource = /^(?:packages|scripts|docs)\/[^\0]+\.(?:[cm]?[jt]sx?|css|scss|html|md|json|ya?ml|toml|sh|ps1|py|go|swift|m|mm|h|kt|java|rs|png|jpe?g|svg|webp|woff2?)$/i;
+const privatePart = /(^|\/)(\.[^/]+|[^/]*(?:credentials?|secrets?)[^/]*)(\/|$)/i;
+const paths = bytes => bytes.toString().split('\0').filter(Boolean);
+function workingTreeSnapshot(commit) {
+  const tracked = paths(git(['diff', '--name-only', '-z', commit, '--']));
+  const untracked = paths(git(['ls-files', '--others', '--exclude-standard', '-z', '--', 'packages', 'scripts', 'docs']))
+    .filter(file => newSource.test(file) && !privatePart.test(file) &&
+      fs.lstatSync(path.join(root, file), {throwIfNoEntry: false})?.isFile());
+  const changes = [...new Set([...tracked, ...untracked])].filter(file => !local.test(file));
+  if (!changes.length) return git(['rev-parse', commit + '^{tree}']).toString().trim();
+
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-dev-replica-'));
+  const index = {env: {...process.env, GIT_INDEX_FILE: path.join(scratch, 'index')}};
+  try {
+    git(['read-tree', commit], index);
+    git(['--literal-pathspecs', 'add', '--all', '--pathspec-from-file=-', '--pathspec-file-nul'],
+      {...index, input: changes.join('\0') + '\0'});
+    return git(['write-tree'], index).toString().trim();
+  } finally {
+    fs.rmSync(scratch, {recursive: true, force: true});
+  }
+}
 function sync() {
-  const target = git(['rev-parse', '--verify', values.ref + '^{commit}']).toString().trim();
+  const commit = git(['rev-parse', '--verify', (values['working-tree'] ? 'HEAD' : values.ref) + '^{commit}']).toString().trim();
+  const target = values['working-tree'] ? workingTreeSnapshot(commit) : commit;
   const dest = quote(values.dest);
   const state = (() => {
     const result = remote('cat ' + dest + '/' + stateName + ' 2>/dev/null || true');
     try { return JSON.parse(result.stdout); } catch { return null; }
   })();
-  if (!values.full && state?.commit === target) return { target, changed: 0, unchanged: true };
-  let known = false;
-  if (!values.full && typeof state?.commit === 'string' && /^[a-f0-9]{40}$/.test(state.commit))
-    known = spawnSync('git', ['cat-file', '-e', state.commit + '^{commit}'], { cwd: root }).status === 0;
+  const previous = state?.tree ?? state?.commit;
+  if (!values.full && previous === target && state?.commit === commit)
+    return { target, changed: 0, unchanged: true };
+  const known = !values.full && typeof previous === 'string' && /^[a-f0-9]{40}$/.test(previous) &&
+    spawnSync('git', ['cat-file', '-e', previous + '^{tree}'], {cwd: root}).status === 0;
   let send = null, remove = [];
   if (known) {
-    const rows = git(['diff', '--name-status', '--no-renames', '-z', state.commit, target]).toString().split('\0');
+    const rows = git(['diff', '--name-status', '--no-renames', '-z', previous, target]).toString().split('\0');
     send = [];
     for (let index = 0; index + 1 < rows.length; index += 2) (rows[index] === 'D' ? remove : send).push(rows[index + 1]);
     if (send.length > 1500) send = null;
@@ -72,7 +102,7 @@ function sync() {
     }
   }
   const total = send ? send.length : 'all';
-  log('Follower at ' + (state?.commit?.slice(0, 10) ?? 'unknown') + '; target ' + target.slice(0, 10) + '; sending ' + total + ' file(s), setting aside ' + remove.length);
+  log('Follower at ' + (previous?.slice(0, 10) ?? 'unknown') + '; target ' + target.slice(0, 10) + '; sending ' + total + ' file(s), setting aside ' + remove.length);
   if (values['dry-run']) { for (const file of remove.slice(0, 40)) log('  aside ' + file); return { target, changed: send?.length ?? -1, dryRun: true }; }
   const previousLock = state?.lock ?? remote('shasum -a 256 ' + dest + '/pnpm-lock.yaml 2>/dev/null | cut -d" " -f1 || true').stdout.trim();
   if (!send || send.length) {
@@ -98,8 +128,9 @@ function sync() {
     log('Dependency install ' + (installed ? 'finished' : 'FAILED') + ': ' + (install.stdout || install.stderr || '').trim().split('\n').slice(-3).join(' | ').slice(0, 400));
   }
   // A failed install keeps the old lock recorded, so the next pass tries again.
-  const next = { kind: 'aglit-dev-follow-v1', commit: target, lock: installed === false ? previousLock : lock, ref: values.ref, at: new Date().toISOString(),
-    from: require('node:os').hostname(), subject: git(['log', '-1', '--format=%s', target]).toString().trim().slice(0, 200) };
+  const next = { kind: 'aglit-dev-follow-v1', commit, ...(values['working-tree'] ? {tree: target} : {}),
+    lock: installed === false ? previousLock : lock, ref: values['working-tree'] ? 'working-tree' : values.ref, at: new Date().toISOString(),
+    from: os.hostname(), subject: git(['log', '-1', '--format=%s', commit]).toString().trim().slice(0, 200) };
   remote('cat > ' + dest + '/' + stateName + '.tmp <<\'AGLIT_DEV_FOLLOW\'\n' + JSON.stringify(next) + '\nAGLIT_DEV_FOLLOW\nmv ' + dest + '/' + stateName + '.tmp ' + dest + '/' + stateName);
   log('Follower now at ' + target.slice(0, 10) + (installed === false ? ' (dependency install failed; will retry)' : ''));
   return { target, changed: send?.length ?? -1, removed: remove.length, installed };
@@ -115,6 +146,6 @@ if (values.watch === undefined) {
     catch (error) { failures += 1; if (failures === 1 || failures % 20 === 0) log('Sync failed (' + failures + '): ' + error.message.slice(0, 500)); }
     setTimeout(pass, seconds * 1000);
   };
-  log('Following ' + values.ref + ' to ' + values.host + ':' + values.dest + ' every ' + seconds + ' s');
+  log('Following ' + (values['working-tree'] ? 'the working tree' : values.ref) + ' to ' + values.host + ':' + values.dest + ' every ' + seconds + ' s');
   pass();
 }

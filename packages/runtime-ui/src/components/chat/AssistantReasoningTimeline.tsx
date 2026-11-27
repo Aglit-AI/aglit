@@ -15,6 +15,8 @@ import { resolveToolPresentationModel } from '../../stores/toolPresentationStore
 import MarkdownRenderer from '../MarkdownRenderer';
 import { AssistantReasoningToolRow, type ToolSegment } from './AssistantReasoningToolRow';
 import { stripPastedTags } from './PastedContentInput';
+import { HoverScrollTitle } from './shared/HoverScrollTitle';
+import { timelineModelLabel } from './timelineModelLabel';
 import { doesExecutionMatchPendingApproval } from './shared/toolPresentationModel';
 import {
   compareToolsByTimelineAsc,
@@ -114,6 +116,7 @@ type MessageSegment = {
   key: string;
   timestamp: Date;
   kind: 'message';
+  model: string;
   text: string;
   isFinal: boolean;
 };
@@ -552,12 +555,14 @@ export const AssistantReasoningTimeline = memo(
             : new Date(message.timestamp ?? Date.now());
         const baseKey = `${message.id ?? `reason-${idx}`}-${timestamp.getTime()}`;
         const messageText = getMessageText(message);
+        const model = timelineModelLabel(message.metadata);
         if (messageText) {
           if (flattened.length < finiteMaxRows) {
             flattened.push({
               key: `${baseKey}-message`,
               timestamp,
               kind: 'message',
+              model,
               text: messageText,
               isFinal: (message as any)?.messageType === 'message',
             });
@@ -687,6 +692,7 @@ export const AssistantReasoningTimeline = memo(
             key: reasonKey,
             timestamp,
             kind: 'tool',
+            model: timelineModelLabel(tool.metadata) || (explicitTools.includes(tool) ? model : ''),
             text: rowText,
             tool,
             toolDisplayName,
@@ -825,25 +831,9 @@ export const AssistantReasoningTimeline = memo(
                           enableBreaks
                         />
                       </div>
-                      <span className="shrink-0 text-right text-[8px] text-neutral-400 leading-tight">
-                        {(() => {
-                          // Split into date and time parts, keep time+AM/PM together
-                          const clean = timestampLabel.replace(/,/g, '');
-                          const parts = clean.split(' ');
-                          const timeIdx = parts.findIndex(p => p.includes(':'));
-                          if (timeIdx > 0) {
-                            const dateParts = parts.slice(0, timeIdx).join(' ');
-                            const timeParts = parts.slice(timeIdx).join(' ');
-                            return (
-                              <>
-                                <span className="block">{dateParts}</span>
-                                <span className="block">{timeParts}</span>
-                              </>
-                            );
-                          }
-                          return clean;
-                        })()}
-                      </span>
+                      <HoverScrollTitle holdToScroll className="max-w-[45%] shrink-0 text-[8px] leading-tight text-[var(--aglit-color-secondary)]">
+                        {row.model ? `${timestampLabel} · ${row.model}` : timestampLabel}
+                      </HoverScrollTitle>
                     </div>
                   </div>
                 </div>

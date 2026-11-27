@@ -45,6 +45,7 @@ export class CodexNativeConversation {
   private threadId: string | null = null;
   private rolloutPath: string | null = null;
   private turnId: string | null = null;
+  private turnSettings?: { id: string; model: CodexNativeInput['turnModel'] };
   private turnSubmittedAt: number | undefined;
   private sending = false;
   private submitted = new Map<string, string>();
@@ -294,7 +295,12 @@ export class CodexNativeConversation {
   canRetain(): boolean { return !this.closing && this.isResidentIdle(); }
 
   private emit(event: Record<string, any>): void {
-    if (!this.voiceTurn) { this.options.emit(event); return; }
+    if (!this.voiceTurn) {
+      const turnModel = event.type === 'native.response' && this.turnSettings &&
+        event.message?.params?.turnId === this.turnSettings.id ? this.turnSettings.model : undefined;
+      this.options.emit(turnModel ? { ...event, turnModel } : event);
+      return;
+    }
     // The original native log remains authoritative. Publish its live projection
     // through the existing scoped stream, without restarting the request engine.
     const events: Record<string, unknown>[] = [];

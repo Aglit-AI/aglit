@@ -140,9 +140,9 @@ const NotificationRow = memo(function NotificationRow({ row, identityKey, accoun
             ? `${image}?deviceId=${encodeURIComponent(target.deviceId)}`
             : !redacted && typeof image === 'string' && image.startsWith('https://') ? image : undefined;
           const content = <>
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <div className="space-y-0.5">
               <h3 className="min-w-0 break-words text-xs font-medium text-[var(--aglit-color-secondary)]">{title || 'Notification'}</h3>
-              <time className="shrink-0 text-xs text-[var(--aglit-color-secondary)]" title={new Date(row.createdAt).toLocaleString()} dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</time>
+              <time className="block text-xs text-[var(--aglit-color-secondary)]" title={new Date(row.createdAt).toLocaleString()} dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</time>
             </div>
             {presentation.isError && <button type="button" className={`${button} mt-2`} disabled={presentation.isFetching}
               onClick={() => void presentation.refetch()}>Try loading details again</button>}

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install the two LaunchAgents that keep a second Dev computer on current commits.
+# Install the two LaunchAgents that keep a second Dev computer on current source.
 #
 #   On the follower (for example Mike), run from its source folder:
 #     bash scripts/dev/install-dev-follower.sh watcher "/Users/aglit/.aglit-ai/dev/local/Aglit Computer Use"
@@ -9,7 +9,7 @@
 #
 #   On the canonical checkout (Agle):
 #     bash scripts/dev/install-dev-follower.sh pusher allen@aglit.ai /Users/aglit/aglit-ai-dev/monorepo
-#   The pusher sends each new origin/dev-swarm commit to that folder (push-dev-source.cjs).
+#   The pusher replicates the current working tree to that folder (push-dev-source.cjs).
 #
 # Both are KeepAlive services for the Dev environment only. Remove one with
 #   launchctl bootout gui/$(id -u)/<label> && rm ~/Library/LaunchAgents/<label>.plist
@@ -33,7 +33,7 @@ case "$kind" in
   pusher)
     host="${2:?Use: pusher USER@HOST ABSOLUTE_FOLDER}"; dest="${3:?Use: pusher USER@HOST ABSOLUTE_FOLDER}"
     label="ai.aglit.development.follow-$(printf %s "$host" | sed -E 's/^[^@]*@//; s/\..*$//' | tr -cd 'a-z0-9-')"
-    args=("$node" "$root/scripts/dev/push-dev-source.cjs" --host "$host" --dest "$dest" --watch 30)
+    args=("$node" "$root/scripts/dev/push-dev-source.cjs" --host "$host" --dest "$dest" --working-tree --watch 10)
     ;;
   *) echo "Use: $0 watcher DEV_ROOT | pusher USER@HOST FOLDER" >&2; exit 2;;
 esac
