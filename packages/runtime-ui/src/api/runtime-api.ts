@@ -4894,15 +4894,7 @@ export class RuntimeAPI {
     action: 'approve' | 'reject',
     reason?: string
   ): Promise<RuntimeApi.ApprovalOversightDecisionResult> {
-    const binding = readSessionRequestBinding(row.sessionId, {
-      deviceId: row.deviceId,
-      employeeId: row.employeeId,
-    });
-    const selected = useRemoteScopeStore.getState();
-    const exactBinding =
-      binding?.deviceId === row.deviceId && (!binding.employeeId || binding.employeeId === row.employeeId);
-    const exactSelected = selected.deviceId === row.deviceId;
-    if (this.context !== 'remote' || (!exactBinding && !exactSelected)) {
+    if (this.context !== 'remote') {
       return {
         id: row.id,
         status: 'denied',
@@ -4915,6 +4907,7 @@ export class RuntimeAPI {
     const url = new URL(path, 'https://aglit.invalid');
     url.searchParams.set('employeeId', row.employeeId);
     url.searchParams.set('deviceId', row.deviceId);
+    // The explicit device takes the same scoped transport as the inventory read.
     return makeRequest(
       this.context,
       'POST',
