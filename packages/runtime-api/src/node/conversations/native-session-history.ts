@@ -1289,7 +1289,7 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
   const nativeInputReceipts = ownsDelivery && options.includeMessages ? readRecentSessionTimelineEntries(scope.sessionPath, {
     roles: ['user', 'assistant'],
     predicate: entry => {
-      const details = entry.metadata;
+      const details = entry.metadata as Record<string, unknown> | undefined;
       // Collect settings during the existing journal scan. Older native pages
       // can join the same receipts even if the renderer loads no delivery messages.
       if (entry.role === 'assistant' && details?.providerThreadId === binding.threadId &&
