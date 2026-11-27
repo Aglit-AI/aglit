@@ -1,3 +1,4 @@
+import { parseCompositeEmployeeId } from '../lib/mobileAppHelpers';
 import type { ActiveChatTarget } from '../types/mobileApp';
 import { ACCOUNT_SESSION_SYNC_PATH } from '@aglit-ai/types';
 
@@ -6,43 +7,19 @@ const normalizeNonEmptyString = (value: string | null | undefined): string | nul
   return trimmed.length > 0 ? trimmed : null;
 };
 
-const decodeUrlPathSegments = (url: string): string[] => {
-  try {
-    const parsed = new URL(url);
-    return parsed.pathname
-      .split('/')
-      .filter(Boolean)
-      .map(segment => {
-        try {
-          return decodeURIComponent(segment);
-        } catch {
-          return segment;
-        }
-      });
-  } catch {
-    return [];
-  }
-};
-
 const urlReferencesSessionId = (url: string | null | undefined, sessionId: string): boolean => {
-  const normalizedUrl = normalizeNonEmptyString(url);
-  if (!normalizedUrl) {
-    return true;
+  if (!url) return false;
+  try {
+    const { pathname, searchParams } = new URL(url);
+    return searchParams.get('sessionId') === sessionId ||
+      searchParams.get('session') === sessionId ||
+      pathname.split('/').includes(encodeURIComponent(sessionId));
+  } catch {
+    return false;
   }
-
-  const pathSegments = decodeUrlPathSegments(normalizedUrl);
-  if (pathSegments.includes(sessionId)) {
-    return true;
-  }
-
-  return (
-    normalizedUrl.includes(encodeURIComponent(sessionId)) ||
-    normalizedUrl.includes(`/chats/${sessionId}`) ||
-    normalizedUrl.includes(sessionId)
-  );
 };
 
-const isSessionHandoffDocument = (url: string | null | undefined): boolean => {
+export const isSessionHandoffDocument = (url: string | null | undefined): boolean => {
   if (!url) return false;
   try {
     const parsed = new URL(url);
@@ -89,7 +66,9 @@ export const reconcileNotificationChatTargetForUrl = (
   }
 
   if (!urlReferencesSessionId(url, normalizedSessionId)) {
-    return null;
+    // Document loads can report the prior route. The authenticated route
+    // bridge owns navigation away from a chat.
+    return target;
   }
 
   const hasPendingLaunchMessage = Boolean(normalizeNonEmptyString(target.pendingLaunchMessage));
@@ -105,46 +84,37 @@ export const reconcileNotificationChatTargetForUrl = (
   };
 };
 
+type NotificationChatDestination = {
+  deviceId: string | null | undefined;
+  sessionId: string | null | undefined;
+  employeeId?: string | null | undefined;
+};
+
+export function matchesNotificationChatDestination(
+  target: ActiveChatTarget,
+  destination: NotificationChatDestination
+): boolean {
+  const sessionId = normalizeNonEmptyString(destination.sessionId);
+  return Boolean(sessionId &&
+    normalizeNonEmptyString(target.sessionId) === sessionId &&
+    normalizeNonEmptyString(target.deviceId) === normalizeNonEmptyString(destination.deviceId) &&
+    parseCompositeEmployeeId(target.employeeId).employeeId === normalizeNonEmptyString(destination.employeeId));
+}
+
 export const reconcileNotificationChatTargetForSession = (
   target: ActiveChatTarget | null,
-  params: {
-    deviceId: string | null | undefined;
-    sessionId: string | null | undefined;
-    employeeId?: string | null | undefined;
-  }
+  destination: NotificationChatDestination
 ): ActiveChatTarget | null => {
-  if (!target) {
-    return null;
-  }
+  // A ready event confirms a requested chat. It cannot redirect a native tap
+  // or turn a task/Pipeline notification into the chat previously on screen.
+  if (!target || !matchesNotificationChatDestination(target, destination)) return target;
 
-  const normalizedSessionId = normalizeNonEmptyString(params.sessionId);
-  if (!normalizedSessionId) {
+  if (!target.openLoadingImmediately && !target.pendingLaunchMessage && !target.loginToken) {
     return target;
   }
-
-  if (
-    normalizeNonEmptyString(target.deviceId) !== normalizeNonEmptyString(params.deviceId)
-  ) {
-    return target;
-  }
-
-  const normalizedEmployeeId = normalizeNonEmptyString(params.employeeId);
-  const normalizedTargetEmployeeId = normalizeNonEmptyString(target.employeeId);
-  const hasPendingLaunchMessage = Boolean(normalizeNonEmptyString(target.pendingLaunchMessage));
-  const hasLoginToken = Boolean(normalizeNonEmptyString(target.loginToken));
-  if (
-    normalizeNonEmptyString(target.sessionId) === normalizedSessionId &&
-    (!normalizedEmployeeId || normalizedTargetEmployeeId === normalizedEmployeeId) &&
-    !hasPendingLaunchMessage &&
-    !hasLoginToken
-  ) {
-    return target;
-  }
-
   return {
     ...target,
-    sessionId: normalizedSessionId,
-    ...(normalizedEmployeeId ? { employeeId: normalizedEmployeeId } : {}),
+    openLoadingImmediately: false,
     pendingLaunchMessage: undefined,
     loginToken: null,
   };

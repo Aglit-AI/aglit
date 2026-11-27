@@ -168,6 +168,8 @@ import { injectSafeMobileJavaScript } from './utils/mobileInjectedJavaScript';
 import { readMobilePairedDevices, verifyMobileDeviceIdentity } from './utils/mobileDeviceIdentity';
 import { resolveMobileLaunchTarget, serializeMobileReopenTarget } from './utils/mobileReopenTarget';
 import {
+  isSessionHandoffDocument,
+  matchesNotificationChatDestination,
   matchesNotificationChatScope,
   reconcileNotificationChatTargetForUrl,
 } from './utils/mobileNotificationChatTarget';
@@ -177,6 +179,7 @@ import {
   resolveMobileEmployeeRouteEmployeeId,
 } from './utils/mobileRemoteRouteChange';
 import { injectMobileWebViewBridgeRepair } from './utils/mobileWebViewBridgeRepair';
+import { isTrustedMobileWebUrl } from './utils/mobileWebViewSecurity';
 import { resolveMobileWebViewReloadTarget } from './utils/mobileWebViewRuntimeRecovery';
 import { createMobileVoiceRuntimeUrl } from './voice/mobileVoiceRuntimeUrl';
 import { NativeComputerHostPage } from './on-device-computer/NativeComputerHostPage';
@@ -1580,7 +1583,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       isRecovery: Boolean(
         cachedSource &&
         cachedSource.reloadKey !== webViewReloadKey &&
-        cachedSource.launchRevision === externalLaunchRevision
+        cachedSource.launchRevision === externalLaunchRevision &&
+        !launchTarget?.openLoadingImmediately
       ),
       currentTarget: scopedChatTargetRef.current,
       launchTarget,
@@ -1605,10 +1609,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     if (rendererLaunchUrl) {
       rendererLaunchUrl.searchParams.set('deviceId', mobileWebChatDeviceId);
       const launchParams = new URL(scopedUri).searchParams;
-      for (const key of ['settings', 'pipelineId', 'pipelineRunId', 'pipelineAttemptId']) {
+      for (const key of ['employeeId', 'sessionId', 'mode', 'audit', 'settings', 'pipelineId', 'pipelineRunId', 'pipelineAttemptId']) {
         const value = launchParams.get(key);
         if (value) rendererLaunchUrl.searchParams.set(key, value);
       }
+      if (routeTarget?.sessionId) rendererLaunchUrl.searchParams.set('view', 'chat');
     }
     const uri = rendererLaunchUrl?.toString() ?? scopedUri;
     // Android uses the verified native account bridge; an inline session form can remain at about:blank.
@@ -1767,7 +1772,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
 
   useEffect(() => {
     const cached = webViewSourceCacheRef.current;
-    if ((!isMobileWebViewRenderReady && !isMobileWebDocumentLoaded) || !cached || cached.launchRevision === externalLaunchRevision || !mobileWebChatDeviceId) return;
+    if (!isMobileWebDocumentLoaded || !cached || cached.launchRevision === externalLaunchRevision || !mobileWebChatDeviceId) return;
     const target = notificationChatTarget ?? launchScopedChatTarget;
     if (!target || target.deviceId?.trim() !== mobileWebChatDeviceId) return;
     const url = buildMobileRemoteChatUrl(target.employeeId ?? effectiveMobileWebRouteEmployeeId, {
@@ -1791,7 +1796,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         window.dispatchEvent(new Event('aglitMobileBridgeRuntimeUpdated'));
       })(); true;
     `)) cached.launchRevision = externalLaunchRevision;
-  }, [externalLaunchRevision, isMobileWebViewRenderReady, isMobileWebDocumentLoaded, mobileWebChatDeviceId, notificationChatTarget, launchScopedChatTarget, effectiveMobileWebRouteEmployeeId, mobileWebBridgeScript]);
+  }, [externalLaunchRevision, isMobileWebDocumentLoaded, mobileWebChatDeviceId, notificationChatTarget, launchScopedChatTarget, effectiveMobileWebRouteEmployeeId, mobileWebBridgeScript]);
 
   const acceptWebSessionSnapshot = useCallback(
     async (value: unknown): Promise<boolean> => {
@@ -2708,17 +2713,21 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         } | undefined;
         const source = envelope?.authentication?.sourceDeviceId;
         const account = nativeSessionScopeRef.current.accountId;
+        const isDefaultTap = response.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER ||
+          response.actionIdentifier === 'view_notification';
+        const rosterReady = notificationCatalogRef.current.accountId === account;
         const sourceSession = typeof source === 'string' && account
           ? readVerifiedNotificationSource(source, account) : null;
         if (!account || notificationEnrollmentPausedRef.current ||
+            (isDefaultTap && !rosterReady) ||
             (typeof source === 'string' && (!sourceSession?.verifiedIdentityPublicKey ||
               sourceSession.verifiedAccountId !== account))) {
           if (Date.now() < pending.expiresAt) {
             waitingForScope = true;
             // A background launch has no foreground roster refresh. Fetch
             // the authenticated inventory once after session restoration.
-            if (typeof source === 'string' && account && remoteAuthBootstrapReady && !isRestoringSession &&
-                !isPublicLoginRequired && notificationCatalogRef.current.accountId !== account && !pending.requestedInventory) {
+            if ((isDefaultTap || typeof source === 'string') && account && remoteAuthBootstrapReady && !isRestoringSession &&
+                !isPublicLoginRequired && !rosterReady && !pending.requestedInventory) {
               pending.requestedInventory = true;
               void loadRemoteDevices();
             }
@@ -2812,6 +2821,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     registeredRecipient,
     notificationSourceRevision,
     showMobileSignInChallenge,
+    rosterAccount,
     remoteDevicesAccountId,
     notificationDeviceIdsKey,
     remoteAuthBootstrapReady,
@@ -2839,7 +2849,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     (route: MobileEmployeeRouteTarget) => {
       const pendingLaunch = notificationChatTarget ?? launchScopedChatTarget;
       const cached = webViewSourceCacheRef.current;
-      // The previous document must not overwrite a pending native launch.
+      // A previous route on the same computer can still arrive while the
+      // WebView is opening a specific notification chat.
+      if (notificationChatTarget?.openLoadingImmediately && notificationChatTarget.sessionId &&
+          !matchesNotificationChatDestination(notificationChatTarget, route)) return;
       if (pendingLaunch && pendingLaunch.deviceId !== route.deviceId && cached &&
           cached.launchRevision !== externalLaunchRevision) return;
       const currentSelection = useMobileRemoteSelectionStore.getState();
@@ -2869,9 +2882,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       setScopedChatTarget(nextScopedChatTarget);
       persistScopedMobileChatTarget(nextScopedChatTarget, userEmail);
       setNotificationChatTarget(previous => {
-        if (previous && previous.deviceId.trim() === route.deviceId) {
-          return previous;
-        }
+        if (previous?.openLoadingImmediately && previous.sessionId) return previous;
+        if (previous?.deviceId.trim() === route.deviceId &&
+            (!previous.sessionId || previous.sessionId === preservedSessionId)) return previous;
         return null;
       });
       if (!employeeScopeChanged) {
@@ -3527,12 +3540,13 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           setWebViewDebugLabel(`Loading ${url}`);
         }}
         onLoadEnd={event => {
-          setIsMobileWebDocumentLoaded(true);
           const nativeEvent = event?.nativeEvent;
           // HTML completion does not prove that the hashed module graph
           // hydrated. The bridge promotes readiness only after the shared web
           // runtime publishes its mounted-app debug state.
           const loadedUrl = nativeEvent?.url ?? mobileWebChatSource?.uri ?? null;
+          setIsMobileWebDocumentLoaded(isTrustedMobileWebUrl(loadedUrl, TRUSTED_MOBILE_WEB_ORIGIN) &&
+            !isSessionHandoffDocument(loadedUrl) && !isMobileWebLoginUrl(loadedUrl));
           if (isMobileWebLoginUrl(loadedUrl) && !hasSession) {
             console.warn(
               '[mobile-web-shell] WebView finished on web login; returning to native sign-in'
