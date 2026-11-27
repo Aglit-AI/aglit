@@ -14,8 +14,9 @@ type Props = { employeeId: string; teamId?: string; value: string | null; projec
 export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, preferenceError, supported, onSelect, onClose, onAddProject, embedded = false, initiallyCreating = false }: Props) {
   const [teamProjects, setTeamProjects] = useState<SharedProject[]>([]);
   const [teamError, setTeamError] = useState('');
+  const [loadingTeamProjects, setLoadingTeamProjects] = useState(true);
   useEffect(() => {
-    const controller = new AbortController(); setTeamProjects([]); setTeamError('');
+    const controller = new AbortController(); setTeamProjects([]); setTeamError(''); setLoadingTeamProjects(true);
     const load = () => p1_systemTools.system({action:'get_team_projects',employee_id:employeeId,...(teamId?{team_id:teamId}:{})},
       'Load team projects from Console', {employeeId,userInitiated:true,source:'user',userHidden:true,persistExecution:false})
       .then(result => {
@@ -23,9 +24,10 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
         const data = result.data;
         if (!result.success || !data || !('team_projects' in data) || !Array.isArray(data.team_projects)) throw Error('Team folders unavailable');
         setTeamProjects(data.team_projects);
-        if (data.sync_unavailable) setTeamError('Sync is temporarily unavailable. Saved team folders are still listed.');
+        setTeamError(data.sync_unavailable ? 'Sync is temporarily unavailable. Saved team folders are still listed.' : '');
       })
-      .catch(() => { if (!controller.signal.aborted) setTeamError('Couldn’t load team folders. Retry by reopening the picker.'); });
+      .catch(() => { if (!controller.signal.aborted) setTeamError('Couldn’t load team folders. Retry by reopening the picker.'); })
+      .finally(() => { if (!controller.signal.aborted) setLoadingTeamProjects(false); });
     let loading = false, requested = false;
     const refresh = async () => {
       requested = true;
@@ -109,8 +111,11 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
       cards.set(project.id, project);
     }
   }
-  const recent = onAddProject ? [] : [...new Set([...(value ? [value] : []), ...projects])].filter(path => isVisibleProjectDirectory(path) && matches(path) && !teamProjects.some(project => project.path === path));
+  // Saved paths rank catalog entries but cannot reintroduce removed projects or private mounts.
+  const recentOrder = new Map(projects.map((path, index) => [path, index]));
   const shared = [...cards.values()].filter(project => matches(project.path, project.name));
+  if (!onAddProject) shared.sort((a, b) =>
+    (recentOrder.get(a.path) ?? projects.length) - (recentOrder.get(b.path) ?? projects.length));
   const sharedLabel = onAddProject ? 'Synced projects' : 'Team projects';
   const projectRow = (path: string, name: string, paused = false) => <button key={path} type="button" title={path}
     aria-pressed={path === value} disabled={saving || !supported} onClick={() => void choose(path)}
@@ -121,9 +126,9 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
   </button>;
   const content = <div className="space-y-4 text-neutral-900">
       {!creating && <label className="flex items-center gap-2 rounded-lg border border-neutral-300 px-3 focus-within:ring-2 focus-within:ring-neutral-400"><Search size={16} className="shrink-0 text-neutral-500" /><input aria-label="Search projects" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search projects…" className="min-h-11 min-w-0 flex-1 bg-transparent text-base outline-none" /></label>}
-      {!creating && !!recent.length && <section aria-label="Recent projects" className="space-y-2"><p className="text-xs font-semibold">Recent projects</p><div>{recent.map(path => projectRow(path, projectName(path)))}</div></section>}
       {!creating && !!shared.length && <section className="space-y-2" aria-label={sharedLabel}><p className="text-xs font-semibold">{sharedLabel}</p><div>{shared.map(folder => projectRow(folder.path, folder.name, !folder.enabled))}</div></section>}
-      {!creating && !recent.length && !shared.length && <p className="text-sm text-neutral-600">{search ? 'No matching projects.' : onAddProject ? 'No synced projects yet.' : 'Add a project to start chats there.'}</p>}
+      {!creating && loadingTeamProjects && <p role="status" className="text-sm text-neutral-600">Loading projects…</p>}
+      {!creating && !loadingTeamProjects && !shared.length && !teamError && <p className="text-sm text-neutral-600">{search ? 'No matching projects.' : onAddProject ? 'No synced projects yet.' : 'Add a project to start chats there.'}</p>}
       {preferenceError && <p role="status" className="text-xs text-neutral-600">{preferenceError}</p>}
       {teamError && <p role="status" className="text-xs text-neutral-600">{teamError}</p>}
       {!creating && !supported && <p role="status" className="text-xs text-neutral-600">Connect to a computer that supports folder browsing to switch projects.</p>}
@@ -164,5 +169,5 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
       </form>}
     </div>;
   return embedded ? content : <Dialog isOpen onClose={() => { if (!saving) onClose(); }} title={creating ? 'Add project' : 'Choose a project'} maxWidth="lg"
-    description={creating ? 'Choose a folder for the project.' : onAddProject ? 'Choose a synced project or add one from a computer.' : 'Choose a recent or shared project. New chats start in your most recently used project.'}>{content}</Dialog>;
+    description={creating ? 'Choose a folder for the project.' : onAddProject ? 'Choose a synced project or add one from a computer.' : 'Choose a synced project or add a folder from this computer.'}>{content}</Dialog>;
 }
