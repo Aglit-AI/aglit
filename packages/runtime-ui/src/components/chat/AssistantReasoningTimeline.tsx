@@ -15,6 +15,7 @@ import { resolveToolPresentationModel } from '../../stores/toolPresentationStore
 import MarkdownRenderer from '../MarkdownRenderer';
 import { AssistantReasoningToolRow, type ToolSegment } from './AssistantReasoningToolRow';
 import { stripPastedTags } from './PastedContentInput';
+import { timelineModelLabel } from './timelineModelLabel';
 import { doesExecutionMatchPendingApproval } from './shared/toolPresentationModel';
 import {
   compareToolsByTimelineAsc,
@@ -114,6 +115,7 @@ type MessageSegment = {
   key: string;
   timestamp: Date;
   kind: 'message';
+  model: string;
   text: string;
   isFinal: boolean;
 };
@@ -552,12 +554,14 @@ export const AssistantReasoningTimeline = memo(
             : new Date(message.timestamp ?? Date.now());
         const baseKey = `${message.id ?? `reason-${idx}`}-${timestamp.getTime()}`;
         const messageText = getMessageText(message);
+        const model = timelineModelLabel(message.metadata);
         if (messageText) {
           if (flattened.length < finiteMaxRows) {
             flattened.push({
               key: `${baseKey}-message`,
               timestamp,
               kind: 'message',
+              model,
               text: messageText,
               isFinal: (message as any)?.messageType === 'message',
             });
@@ -687,6 +691,7 @@ export const AssistantReasoningTimeline = memo(
             key: reasonKey,
             timestamp,
             kind: 'tool',
+            model: timelineModelLabel(tool.metadata) || (explicitTools.includes(tool) ? model : ''),
             text: rowText,
             tool,
             toolDisplayName,
@@ -844,6 +849,7 @@ export const AssistantReasoningTimeline = memo(
                           return clean;
                         })()}
                       </span>
+                      {row.model && <span className="max-w-[40%] break-words text-[8px] leading-tight text-[var(--aglit-color-secondary)]">{row.model}</span>}
                     </div>
                   </div>
                 </div>

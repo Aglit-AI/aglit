@@ -2240,6 +2240,10 @@ const fingerprintTimelineContent = (
       message.metadata?.sourceDetail,
       message.metadata?.completionProofFollowUp,
       message.metadata?.timelineSequence,
+      message.metadata?.model,
+      message.metadata?.chatModel,
+      message.metadata?.reasoningEffort,
+      message.metadata?.reasoning_effort,
     ])
   );
   return [

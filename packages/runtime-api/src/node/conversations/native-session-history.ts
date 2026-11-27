@@ -19,6 +19,7 @@ import { withColdCodexHistoryHome, registerColdCodexHistoryCloser, isCodexHistor
 import { createCodexHistoryIndexReader, createCodexHistoryListProjection } from '../../../provider/codex-history-index.cjs';
 import { readNativeTaskCreationMessage } from './native-task-lifecycle';
 import { countSessionTimelineToolExecutions, readRecentSessionTimelineEntries } from './session-timeline-log';
+import { readCodexTurnSettings } from './codex-turn-settings';
 import { readTodoSummaryContext } from './chat-history-service';
 
 
@@ -1284,9 +1285,26 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
   if (!ownsDelivery) conversation = { id: conversation.id, employeeId: conversation.employeeId,
     agentName: conversation.agentName, title: conversation.title, messages: [], toolExecutions: [],
     sessionContext: { deviceId: scope.originalDeviceId } };
+  const assistantSettings = new Map<string, { model?: string; reasoningEffort?: string }>();
   const nativeInputReceipts = ownsDelivery && options.includeMessages ? readRecentSessionTimelineEntries(scope.sessionPath, {
     roles: ['user', 'assistant'],
-    predicate: entry => entry.metadata?.source === 'native_user_input' && entry.metadata.nativeThreadId === binding.threadId,
+    predicate: entry => {
+      const details = entry.metadata;
+      // Collect settings during the existing journal scan. Older native pages
+      // can join the same receipts even if the renderer loads no delivery messages.
+      if (entry.role === 'assistant' && details?.providerThreadId === binding.threadId &&
+          typeof details.providerTurnId === 'string' && typeof details.providerItemId === 'string') {
+        const model = typeof details.model === 'string' ? details.model : undefined;
+        const reasoningEffort = typeof details.reasoningEffort === 'string' ? details.reasoningEffort : undefined;
+        const key = JSON.stringify([details.providerTurnId, details.providerItemId]);
+        if ((model || reasoningEffort) && !assistantSettings.has(key)) {
+          assistantSettings.set(key, {
+            ...(model ? { model } : {}), ...(reasoningEffort ? { reasoningEffort } : {}),
+          });
+        }
+      }
+      return details?.source === 'native_user_input' && details.nativeThreadId === binding.threadId;
+    },
   }).map(entry => ({ ...entry, id: entry.metadata?.messageId })) : [];
   const pageLimit = Math.min(50, options.messageLimit);
   // Title-only reads (star buttons, starred and dock lists, approval links) share
@@ -1360,7 +1378,21 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
         }
       }
     }
-    const messages = all.slice(Math.max(0, end - options.messageLimit), end).map(message => {
+    const visibleMessages = all.slice(Math.max(0, end - options.messageLimit), end);
+    const rollout: unknown = read.binding?.rolloutPath ?? binding.rolloutPath;
+    const nativeTurnSettings = typeof rollout === 'string' &&
+      visibleMessages.some(message => message.metadata?.nativeThreadId === binding.threadId &&
+        typeof message.metadata.nativeTurnId === 'string') &&
+      await hasOriginalDeviceRollout(scope.originalCodexHome, rollout)
+      ? await readCodexTurnSettings(rollout, binding.threadId).catch(() => undefined)
+      : undefined;
+    const messages = visibleMessages.map(message => {
+      if (message.metadata?.nativeThreadId === binding.threadId) {
+        const { nativeTurnId, nativeItemId } = message.metadata;
+        const settings = nativeTurnSettings?.get(nativeTurnId) ??
+          assistantSettings.get(JSON.stringify([nativeTurnId, nativeItemId]));
+        if (settings) message = { ...message, metadata: { ...message.metadata, ...settings } };
+      }
       const saved = message.role === 'user' && message.clientMessageId
         ? savedReceipts.get(message.clientMessageId) : undefined;
       return saved ? { ...message,

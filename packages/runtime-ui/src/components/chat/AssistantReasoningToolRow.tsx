@@ -22,6 +22,7 @@ export type ToolSegment = {
   key: string;
   timestamp: Date;
   kind: 'tool';
+  model: string;
   text: string;
   tool: ToolExecutionRecord;
   toolDisplayName: string;
@@ -188,6 +189,7 @@ export const AssistantReasoningToolRow = React.memo(
             <span className="shrink-0 whitespace-nowrap text-right text-[8px] leading-tight text-neutral-400">
               {cleanedTimestampLabel}
             </span>
+            {row.model && <span className="min-w-0 break-words text-[8px] leading-tight text-[var(--aglit-color-secondary)]">{row.model}</span>}
           </div>
           {previewNode ? <div className="mt-2">{previewNode}</div> : null}
         </div>

@@ -58,6 +58,7 @@ import { ChatCard, getChatCardBubbleClass } from './ChatCard';
 import { MessageOriginLink } from './MessageOriginLink';
 import { TimelineToolTransition } from './TimelineToolTransition';
 import { isWaitPreviewExecution } from './WaitPreviewBadge';
+import { timelineModelLabel } from '../timelineModelLabel';
 import { resolveAssistantCardTimestamp } from './assistantCardTimestamp';
 import { getChatCardKind, isAgentOutputCard } from './chatCardModel';
 import { isBackgroundChatFailure } from '@aglit-ai/runtime-api/provider/conversation-history';
@@ -866,6 +867,8 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
   const displayTimestamp = isAssistantMessage
     ? resolveAssistantCardTimestamp(item.timestamp, tools, cardKind === 'thought')
     : item.timestamp;
+  const modelLabel = timelineModelLabel(message.metadata) ||
+    (isAssistantMessage ? timelineModelLabel(tools[tools.length - 1]?.metadata) : '');
   const isLatestAssistant = Boolean(
     isAssistantMessage && isSameAssistantMessage(message, latestAssistantMessage)
   );
@@ -1233,6 +1236,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
       <ChatCard
         kind={cardKind}
         className={`group/message-card ${resolvedBubbleClass}`}
+        tabIndex={0}
         data-message-author={author?.id}
         data-agent-follow-up={isAgentFollowUp || undefined}
         data-input-request-card={isRequestClarificationReply || undefined}
@@ -1267,8 +1271,9 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                       {labelText}
                     </span>
                     {/* Hidden by the sender-row rule; hovering the card reveals it. */}
-                    <span data-message-timestamp="" className="text-[11px] text-neutral-400 [@media(hover:hover)]:group-hover/message-card:!inline">
+                    <span data-message-timestamp="" className="text-[11px] text-neutral-400 [@media(hover:hover)]:group-hover/message-card:!inline group-focus-visible/message-card:!inline [@media(hover:none)]:group-focus-within/message-card:!inline">
                       {formatTimestamp(displayTimestamp)}
+                      {modelLabel ? ` · ${modelLabel}` : ''}
                     </span>
                   </div>
                   {isAgentFollowUp ? <MessageOriginLink message={message} /> : null}
