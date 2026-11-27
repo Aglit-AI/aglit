@@ -683,7 +683,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   ) : null;
   return (
     <div
-      className={`flex-shrink-0 ${isInlineLayout ? 'space-y-2 pb-2' : 'space-y-4'}`}
+      className={`flex-shrink-0 ${isInlineLayout ? 'space-y-2' : 'space-y-4'}`}
       onDragOver={handleComposerDragOver}
       onDrop={handleComposerDrop}
     >
@@ -877,10 +877,10 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             )}
           </div>
         </div>
-        {/* Reserved line: a failed send is explained below the input without moving it. */}
+        {(notSent || startupStatusText) && (
         <div
           className="h-4 truncate px-2 text-xs leading-4 text-red-600 dark:text-red-300"
-          style={{ marginTop: 2, marginBottom: -4 }}
+          style={{ marginTop: 2 }}
           data-send-state={notSent ? 'failed' : 'idle'}
         >
           {notSent ? (
@@ -889,6 +889,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             <span role="status" data-startup-status className="text-neutral-500 dark:text-neutral-400" title={startupStatusText}>{startupStatusText}</span>
           ) : null}
         </div>
+        )}
       </div>
       {/* Todo List Dialog */}
       {todo && (queueDialogOpen || queueDialogMounted) && (

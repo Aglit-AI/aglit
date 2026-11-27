@@ -232,14 +232,22 @@ export async function channelFetch(input: RequestInfo | URL, init?: RequestInit)
   if (signal?.aborted) throw abortError(signal);
   // Let the platform serialize every body type (JSON, FormData, Blob...) and its content type.
   const request = new Request(input instanceof Request ? input : resolveUrl(input), { ...init, signal: undefined });
-  const body = request.method === 'GET' || request.method === 'HEAD'
-    ? undefined : new Uint8Array(await request.arrayBuffer());
   const url = new URL(request.url);
   const channel = acquireChannel(url.origin, currentCsrfCookie());
   try {
     await channel.ready;
-    if (signal?.aborted) throw abortError(signal);
     if (channel.socket.readyState !== WebSocket.OPEN) throw transportError();
+  } catch {
+    release(channel);
+    if (signal?.aborted) throw abortError(signal);
+    // The socket never dispatched this request. Use the same authenticated HTTP route.
+    return fetch(request, { signal });
+  }
+  let body: Uint8Array | undefined;
+  try {
+    if (request.method !== 'GET' && request.method !== 'HEAD')
+      body = new Uint8Array(await request.arrayBuffer());
+    if (signal?.aborted) throw abortError(signal);
   } catch (error) {
     release(channel);
     throw error;
