@@ -41,9 +41,13 @@ function createLifecycle(options = {}) {
     }
   }
   ownedDirectory(state);
-  function destination(output) {
+  function destination(output, allowMissingParents = false) {
     if (!path.isAbsolute(output) || path.resolve(output) !== output || !output.startsWith(pipeline + path.sep) ||
-        output.startsWith(state + path.sep) || fs.realpathSync(path.dirname(output)) !== path.dirname(output)) {
+        output.startsWith(state + path.sep)) throw Error('Canonical generated output below Pipeline required');
+    let parent = path.dirname(output);
+    // Device cleanup can retire an entire generation before its catalog record.
+    while (allowMissingParents && !fs.lstatSync(parent, {throwIfNoEntry: false})) parent = path.dirname(parent);
+    if (!fs.lstatSync(parent).isDirectory() || fs.realpathSync(parent) !== parent) {
       throw Error('Canonical generated output below Pipeline required');
     }
   }
@@ -67,7 +71,7 @@ function createLifecycle(options = {}) {
       if (r.kind !== 'aglit-mobile-preparation-v1' || r.pool !== kind || recordFile(dir, r.output) !== file) {
         throw Error('Unknown preparation record ' + file);
       }
-      destination(r.output);
+      destination(r.output, true);
       return {file, r};
     });
   }
