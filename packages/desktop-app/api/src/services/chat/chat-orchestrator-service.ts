@@ -3200,7 +3200,7 @@ export function setSessionPendingApproval(
         entry.status = 'active';
         entry.awaitingUserMessage = true;
         entry.pausedByUser = false;
-      } else if (!hasPendingApproval && wasWaitingForUser) {
+      } else if (wasWaitingForUser) {
         entry.awaitingUserMessage = false;
       }
       if (!hasPendingApproval && entry.syntheticPendingApproval) {

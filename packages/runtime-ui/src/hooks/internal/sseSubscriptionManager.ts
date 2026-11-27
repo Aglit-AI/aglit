@@ -1528,6 +1528,9 @@ class SSESubscriptionManager {
         this.markToolExecutionEnd(sessionId, executionId);
         if (resolvesPausedApproval) {
           session.hasPendingApproval = false;
+          if (session.pausedAction?.type === 'manual') {
+            session.awaitingUserMessage = false;
+          }
           session.pausedAction = null;
         }
         // Tool results only settle tool/approval state. Explicit session events end a turn;
@@ -1559,6 +1562,10 @@ class SSESubscriptionManager {
       session.turnEnded = false;
       session.prewarm = false;
       session.awaitingUserMessage = false;
+      if (session.pausedAction?.type === 'manual') {
+        session.pausedAction = null;
+        session.hasPendingApproval = false;
+      }
       session.lastActivity = Date.now();
       if (this.isElectron && session.employeeId) {
         void sessionEventsManager.subscribeToBackgroundSession(sessionId, session.employeeId);
