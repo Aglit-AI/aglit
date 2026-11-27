@@ -2888,7 +2888,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         !Object.keys(parsed).every(key => [
           'authenticated', 'viewerAuthorized', 'requiresKeyEnrollment', 'authMode',
           'requiresTwoFactor', 'requiresApiKey', 'requiresEmail',
-          'challenge', 'pairing', 'reason', 'message', 'error', 'enrollmentRevoked',
+          'challenge', 'pairing', 'reason', 'message', 'error', 'enrollmentRevoked', 'refusedKeyFingerprint',
         ].includes(key))) return reject();
     const challenge = parsed.challenge;
     const pairing = parsed.pairing;
@@ -2898,6 +2898,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         parsed[key] === undefined || typeof parsed[key] === 'boolean') &&
       (parsed.authMode === undefined || parsed.authMode === 'email') &&
       (parsed.enrollmentRevoked === undefined || parsed.enrollmentRevoked === true) &&
+      (parsed.refusedKeyFingerprint === undefined ||
+        response.status === 401 && parsed.reason === 'enrollment_pairing_required' &&
+        typeof parsed.refusedKeyFingerprint === 'string' && /^[0-9a-f]{16}$/.test(parsed.refusedKeyFingerprint)) &&
       ['reason', 'message', 'error'].every(key =>
         parsed[key] === undefined || typeof parsed[key] === 'string') &&
       (challenge === undefined || isRecord(challenge) &&
