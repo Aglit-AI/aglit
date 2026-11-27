@@ -1,6 +1,8 @@
 import { ChevronDown, Plus, Search } from 'lucide-react';
 import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 import { buildEmployeeChatPath, PROVIDER_REASONING_EFFORTS, normalizeProviderReasoningEffort, providerDisplayLabel, type Provider, type ProviderModelSettings, type RuntimeApi } from '@aglit-ai/types';
+import { resolveModelExecutionSelection } from '@aglit-ai/runtime-api/provider/account-model';
+import { DEFAULT_CHAT_PROVIDER, isProviderDefaultModelSelection } from '@aglit-ai/types';
 import { modelProxyAction } from '../../setup/model-proxy-action';
 import { AnchoredMenu } from '../../AnchoredMenu';
 import { isMobileNativeRuntimeView, mobileNativeRuntimeDeviceId, mobileNativeRuntimeEmployeeId } from '../../../api/private-native-runtime';
@@ -149,6 +151,22 @@ function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatMo
   };
 }
 
+function composerModel(
+  { value, defaults }: Pick<ChatModelPickerProps, 'value' | 'defaults'>,
+  data?: RuntimeApi.GetAgentModelCatalogOutput,
+) {
+  const provider = value?.chatProvider || data?.settings?.provider || defaults?.chatProvider || DEFAULT_CHAT_PROVIDER;
+  const configured = (value?.chatModel || data?.settings?.model || defaults?.chatModel || '').trim();
+  if (configured && !isProviderDefaultModelSelection(configured) && !['auto', 'smart-auto', 'system'].includes(configured))
+    return { provider, model: configured };
+  // An automatic selection belongs to the active provider on the employee's account.
+  const selected = data?.catalog;
+  const listed = selected?.models?.some(entry => entry.provider === provider) ? selected.models :
+    data?.accounts?.filter(account => account.available).flatMap(account => account.models) ?? [];
+  if (!listed.some(entry => entry.provider === provider)) return { provider, model: undefined };
+  return resolveModelExecutionSelection({ provider, catalog: { models: listed, defaultModel: selected?.defaultModel ?? null } });
+}
+
 export function ChatModelFields(props: ChatModelPickerProps) {
   const catalog = useChatModelCatalog(props);
   return <ChatModelFieldsContent {...props} catalog={catalog} />;
@@ -190,9 +208,8 @@ function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, 
     : [];
   const options = [...accountOptions, ...directOptions].filter(option => option.provider && !['mock', 'aglit'].includes(option.provider));
   const key = modelKey(value?.chatProvider, value?.chatModel, value?.chatEndpointId);
-  const provider = value?.chatProvider ?? data?.settings?.provider ?? defaults?.chatProvider;
-  const defaultModel = data?.settings?.model ?? defaults?.chatModel;
-  const currentModelKey = modelKey(provider, value?.chatModel ?? defaultModel);
+  const { provider, model: defaultModel } = composerModel({ value, defaults }, data);
+  const currentModelKey = modelKey(provider, defaultModel);
   useEffect(() => {
     modelList.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
   }, [currentModelKey, data]);
@@ -339,8 +356,8 @@ export function ChatModelPicker(props: ChatModelPickerProps) {
     : !props.deviceId || props.deviceId === routeDeviceId || (!routeDeviceId
       && props.deviceId === `agent:${props.employeeId}` && customerHostConfiguredEmployeeId() === props.employeeId);
   const catalog = useChatModelCatalog(props, open);
-  const modelLabel = props.value?.chatModel || catalog.data?.settings?.model || props.defaults?.chatModel;
-  const provider = props.value?.chatProvider ?? catalog.data?.settings?.provider ?? props.defaults?.chatProvider;
+  const { provider, model } = composerModel(props, catalog.data);
+  const modelLabel = model || (catalog.loading ? 'Loading…' : 'Choose model');
   const effort = provider === 'codex' ? effectiveEffort(props.value, props.defaults) : undefined;
   const effortText = effort ? effortLabel(effort) : undefined;
   const trigger = useRef<HTMLButtonElement>(null);
@@ -358,7 +375,7 @@ export function ChatModelPicker(props: ChatModelPickerProps) {
   const close = () => { setOpen(false); trigger.current?.focus({ preventScroll: true }); };
   return <div className="relative min-w-0">
     <button ref={trigger} type="button" aria-expanded={open} aria-label="Chat model and reasoning effort"
-      title={modelLabel ? (effortText ? `${modelLabel} · ${effortText}` : modelLabel) : 'Choose model'}
+      title={effortText ? `${modelLabel} · ${effortText}` : modelLabel}
       className={`flex h-10 items-center gap-1 whitespace-nowrap rounded-md px-1 text-xs font-medium text-current hover:bg-neutral-500/10 focus-visible:outline focus-visible:outline-2 aria-expanded:bg-neutral-500/10 max-w-36`}
       onClick={() => {
         // Accounts signed in on that computer since the last read (e.g. after the
@@ -366,8 +383,8 @@ export function ChatModelPicker(props: ChatModelPickerProps) {
         if (!open && catalog.data) catalog.refresh();
         setOpen(!open);
       }}>
-      {modelLabel ? <span className="min-w-0 truncate">{modelLabel}</span> : null}
-      {modelLabel && effortText ? <span className="shrink-0 opacity-65">{effortText}</span> : null}
+      <span className="min-w-0 truncate">{modelLabel}</span>
+      {effortText ? <span className="shrink-0 opacity-65">{effortText}</span> : null}
       <ChevronDown size={14} className="shrink-0" aria-hidden="true" />
     </button>
     <AnchoredMenu isOpen={open} onClose={close} anchorRef={trigger} side="top" align="start"
