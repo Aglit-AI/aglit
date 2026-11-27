@@ -31,7 +31,7 @@ platform signing services.
 For the default deploy project, commands first use explicit operator overrides
 where supported, then the normal bound bundle, the private deploy store, and the runner’s Staging Drive binding, in that order. When the named
 credential is absent, the shared loader checks the local Aglit Drive folder
-`~/aglit-ai/Staging Deploy Credentials/`. A custom `AGLIT_DEPLOY_SECRETS_DIR`
+`~/aglit-ai-staging/Staging Deploy Credentials/`. A custom `AGLIT_DEPLOY_SECRETS_DIR`
 keeps lookups within that configured store and its bindings.
 
 | Credential | Filename in Staging Deploy Credentials |
