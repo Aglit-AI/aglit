@@ -161,6 +161,11 @@ function start(filename) {
       if (!stagingContext || !coversStaging(hostname) || /^\/(?:__vite|@|src\/|node_modules\/|hot(?:\/|$)|status$)/.test(pathname) || pathname.includes('__vite_hmr')) return null;
       return {host: '127.0.0.1', port: config.stagingPort};
     }
+    // Both spellings of the renderer document use the Worker's authenticated shell.
+    if (isConsoleHost(hostname) && pathname === '/remote-access/' &&
+        ['GET', 'HEAD'].includes(request.method) && !request.headers.upgrade) {
+      return {host: '127.0.0.1', port: config.apiPort, path: '/remote-access' + url.search};
+    }
     if (isConsoleHost(hostname) && (pathname.startsWith('/remote-access/assets/') ||
         pathname === '/remote-access/__aglit_renderer_changes')) return {host: '127.0.0.1', port: config.rendererPort};
     if (isConsoleHost(hostname) && pathname.startsWith('/remote-access/') &&
