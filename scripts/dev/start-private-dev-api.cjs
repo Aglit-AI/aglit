@@ -237,7 +237,10 @@ async function start() {
   // change starts and health-checks a replacement before new traffic flips; the
   // old backend then stops and its streams reconnect once through this port.
   // Auth, device keys and E2E checks are untouched: requests pass through as TCP.
-  const PUBLIC_PORT = 58887;
+  const publicPort = Number(process.env.AGLIT_PRIVATE_DEV_API_PORT ?? 58887);
+  if (!Number.isInteger(publicPort) || publicPort < 1024 || publicPort > 65535) {
+    throw Error('Private Dev API requires an unprivileged loopback port');
+  }
   const net = require('node:net');
   const {createInterface} = require('node:readline');
   const {setTimeout: delay} = require('node:timers/promises');
@@ -477,7 +480,7 @@ async function start() {
   try {
     await new Promise((resolve, reject) => {
       front.once('error', reject);
-      front.listen(PUBLIC_PORT, '127.0.0.1', resolve);
+      front.listen(publicPort, '127.0.0.1', resolve);
     });
     await require('./open-orange-d1.cjs').prepareDevDatabase({cli, project, config: runtimeConfig, environment: engineEnv});
   } catch (error) {
