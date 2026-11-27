@@ -36,7 +36,7 @@ result: `~/.aglit-ai/development/dev-health.json`; scheduled output:
 | Watcher script itself (`scripts/dev/watch-computer-use.cjs`) | needs `launchctl kickstart -k gui/$(id -u)/ai.aglit.development.runtime` | `…/ai.aglit.development.follower-runtime` |
 
 Agle follows the working tree (uncommitted edits included; when the tree does not compile the
-watcher serves the last commit instead). Mike follows commits only.
+watcher serves the last commit instead). Mike compiles a local replica of the same working tree.
 A Dev app restart keeps the account sign-in; chats that were mid-turn are interrupted and
 resume when the new app starts.
 
@@ -47,8 +47,10 @@ resume when the new app starts.
   the watcher quits it after 90 s (15 s when Dev's pipeline controller cannot answer) and starts
   the candidate. Before 2026-11-26 it waited forever, and Dev ran day-old code.
 - **Mike.** `scripts/dev/push-dev-source.cjs` (LaunchAgent `ai.aglit.development.follow-mike` on
-  Agle) sends each new `origin/dev-swarm` commit to `~/aglit-ai-dev/monorepo` on Mike: changed
-  files only, removals, and `pnpm install` when the lockfile changed. Mike's LaunchAgent
+  Agle) copies an immutable snapshot of the working tree to `~/aglit-ai-dev/monorepo` on Mike.
+  It syncs changed files, new source files and removals without a Git commit. The local
+  dependencies and build caches stay on Mike. A lockfile change still runs `pnpm install`.
+  Mike's LaunchAgent
   `ai.aglit.development.follower-runtime` runs the same watcher there. Install or reinstall both
   with `scripts/dev/install-dev-follower.sh`.
 - **Other Macs (Brian, Milly, Miki)** have no Dev runtime. `scripts/dev/aglit-dev-remote.sh`,

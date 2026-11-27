@@ -13,6 +13,7 @@ import {
   hasFormattedView,
 } from './FormattedToolRequestAndResponse';
 import { TimelinePreviewViewport } from './tool-previews/TimelinePreviewViewport';
+import { HoverScrollTitle } from './shared/HoverScrollTitle';
 import {
   TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX,
   TimelineToolPreviewProvider,

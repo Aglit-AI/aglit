@@ -1339,6 +1339,22 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
       if (pageKey) await rememberNativePage(pageKey, scope.originalCodexHome, startedAt, read);
     }
     const all = read.conversation.messages as any[];
+    const rollout: unknown = read.binding?.rolloutPath ?? binding.rolloutPath;
+    const originalTurnId = (message: SessionConversation['messages'][number]) => {
+      const metadata = message.metadata;
+      if (metadata?.nativeThreadId === binding.threadId && typeof metadata.nativeTurnId === 'string') {
+        return metadata.nativeTurnId;
+      }
+      if (metadata?.providerThreadId === binding.threadId && typeof metadata.providerTurnId === 'string') {
+        return metadata.providerTurnId;
+      }
+      return undefined;
+    };
+    const settingsFor = async (messages: SessionConversation['messages']) =>
+      typeof rollout === 'string' && messages.some(originalTurnId) &&
+      await hasOriginalDeviceRollout(scope.originalCodexHome, rollout)
+        ? await readCodexTurnSettings(rollout, binding.threadId).catch(() => undefined)
+        : undefined;
     // Native input RPCs can have a call ID distinct from the indexed function
     // item ID. The original delivery journal owns those display-only messages.
     // Keep them on their exact native turn's page, even when its RPC is absent
@@ -1360,7 +1376,13 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
     // while the native index reports an empty thread. Keep that saved page for
     // the delivery owner only; a fork must never inherit another chat's messages.
     if (ownsDelivery && !options.messageCursor && !read.hasMore && all.length === 0 && conversation.messages?.length) {
-      return { ...conversation, sessionContext: { ...conversation.sessionContext,
+      const settings = await settingsFor(conversation.messages);
+      const messages = (conversation.messages as SessionConversation['messages']).map(message => {
+        const turnId = originalTurnId(message);
+        const recorded = turnId ? settings?.get(turnId) : undefined;
+        return recorded ? { ...message, metadata: { ...message.metadata, ...recorded } } : message;
+      });
+      return { ...conversation, messages, sessionContext: { ...conversation.sessionContext,
         nativeHistory: true, nativeHistoryReadOnly: false, nativeThreadId: binding.threadId } };
     }
     const offset = options.messageOffset ?? 0;

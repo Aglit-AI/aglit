@@ -1265,8 +1265,8 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                             : 'text-slate-300 font-semibold'
                       }
                       title={senderEmail && senderEmail !== labelText
-                        ? `${senderEmail} · ${formatTimestamp(displayTimestamp)}`
-                        : formatTimestamp(displayTimestamp)}
+                        ? `${senderEmail} · ${timestampLabel}`
+                        : timestampLabel}
                     >
                       {labelText}
                     </span>
