@@ -68,7 +68,7 @@ import { useUserNotificationAttention } from './hooks/useUserNotificationAttenti
 import { useWebChatAttentionNotifications } from './hooks/useWebChatAttentionNotifications';
 import { useWebPushNotifications } from './hooks/useWebPushNotifications';
 import { NewChatPage } from './pages/NewChatPage';
-import { DeferredTasksPage } from './components/tasks/DeferredTasksPage';
+import { DeferredTasksPage, preloadTasksPage } from './components/tasks/DeferredTasksPage';
 import { useAgentStore } from './stores/agentStore';
 import { View, resolveActiveView, usePageStore } from './stores/pageStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
@@ -278,6 +278,9 @@ function PrivateEnvironmentLoginDialog({ onSuccess }: { onSuccess: () => void })
 function RemoteScopedApp() {
   const { t } = useTypedTranslation();
   const remote = useRemoteAppBootstrap();
+  useEffect(() => {
+    if (matchRemoteRoute(window.location.pathname).page === 'tasks') preloadTasksPage();
+  }, []);
   // Open chats belong to the authenticated account, independently of the
   // selected employee's connection, challenge or bootstrap status.
   const dockAccountScopeKey = buildWebChatDockAccountScopeKey(remote.accountScopeEmail);
