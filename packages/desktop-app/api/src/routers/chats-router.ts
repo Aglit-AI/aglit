@@ -2238,7 +2238,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const streamId = `display-${resolvedDisplayId}`;
       const label = `Desktop #${resolvedDisplayId}`;
       const captureTarget = { type: 'display' as const, displayId: resolvedDisplayId };
-      const displayBounds = await withDesktopStartTimeout(
+      const displayBoundsPromise = withDesktopStartTimeout(
         resolveDesktopDisplayBounds(desktopService, resolvedDisplayId),
         1500,
         undefined,
@@ -2250,6 +2250,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       );
 
       if (streamTransport !== 'webrtc') {
+        await displayBoundsPromise;
         await desktopService.ensureDesktopStreamStarted({
           employeeId: resolvedEmployeeId,
           sessionId,
@@ -2293,6 +2294,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         });
       }
 
+      const displayBounds = await displayBoundsPromise;
       const seededFirstFrame =
         interactiveResult.pending === true
           ? null

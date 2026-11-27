@@ -1967,6 +1967,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const desktopAutostartFailureCountsRef = React.useRef<Map<string, number>>(new Map());
   const desktopStreamStartPromiseRef =
     React.useRef<Promise<DesktopStreamStartResult | null> | null>(null);
+  const desktopAutostartWaitingRef = React.useRef(false);
   const desktopAutostartOwnerIdRef = React.useRef(createDesktopAutostartOwnerId());
   React.useEffect(
     () => () => {
@@ -3445,6 +3446,10 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     if (desktopStreamAutostartSessionRef.current === autostartKey) {
       return;
     }
+    if (desktopStreamStartPromiseRef.current) {
+      desktopAutostartWaitingRef.current = true;
+      return;
+    }
     if (!acquireDesktopAutostartLease(autostartLeaseKey, autostartLeaseOwnerId)) {
       debugNewChatStreams('desktop-autostart-lease-skipped', {
         autostartKey,
@@ -3468,7 +3473,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       const failureCount = (desktopAutostartFailureCountsRef.current.get(autostartKey) ?? 0) + 1;
       desktopAutostartFailureCountsRef.current.set(autostartKey, failureCount);
       const retryDelayMs = getDesktopAutostartFailureRetryDelay(failureCount);
-      releaseDesktopAutostartLease(autostartLeaseKey, autostartLeaseOwnerId);
       if (document.visibilityState === 'hidden') {
         desktopStreamAutostartSessionRef.current = null;
         return;
@@ -3486,10 +3490,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       }
     };
 
-    if (desktopStreamStartPromiseRef.current) {
-      return;
-    }
-
     let rerunAfterSettle = false;
     const startPromise = (async (): Promise<DesktopStreamStartResult | null> => {
       setDesktopStreamStartState(current => (current === 'error' ? current : 'starting'));
@@ -3504,7 +3504,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
           if (!sessionId) {
             desktopStreamAutostartSessionRef.current = null;
           }
-          releaseDesktopAutostartLease(autostartLeaseKey, autostartLeaseOwnerId);
           return null;
         }
         const targetEmployeeId = isRemoteScopedRoute
@@ -3555,7 +3554,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
               desktopStreamAutostartSessionRef.current = null;
               setDesktopStreamStartState('idle');
               setDesktopStreamStartMessage(null);
-              releaseDesktopAutostartLease(autostartLeaseKey, autostartLeaseOwnerId);
               return null;
             }
           }
@@ -3668,7 +3666,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
         if (failureKind === 'scope-changed') {
           // The device or account changed while the request was in flight. Drop this
           // attempt: no error, no backoff. The re-run below starts the current selection.
-          releaseDesktopAutostartLease(autostartLeaseKey, autostartLeaseOwnerId);
           if (desktopStreamAutostartSessionRef.current === autostartKey) {
             desktopStreamAutostartSessionRef.current = null;
           }
@@ -3681,12 +3678,14 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     })();
     desktopStreamStartPromiseRef.current = startPromise;
     void startPromise.finally(() => {
+      releaseDesktopAutostartLease(autostartLeaseKey, autostartLeaseOwnerId);
       if (desktopStreamStartPromiseRef.current === startPromise) {
         desktopStreamStartPromiseRef.current = null;
       }
       // Re-run this effect once the attempt has settled. The same target stays guarded
       // until its retry timer fires; a selection that changed meanwhile starts at once.
-      if (rerunAfterSettle) {
+      if (rerunAfterSettle || desktopAutostartWaitingRef.current) {
+        desktopAutostartWaitingRef.current = false;
         setDesktopAutostartLeaseRetryVersion(version => version + 1);
       }
     });
@@ -3939,9 +3938,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
         }
         return result;
       } catch (error) {
-        if (autostartLeaseKey) {
-          releaseDesktopAutostartLease(autostartLeaseKey, autostartLeaseOwnerId);
-        }
         const failureKind = noteDesktopStreamStartFailure(error, {
           deviceId: effectiveRemoteDeviceId ?? null,
           sessionId: streamOnlySessionId,
@@ -3961,8 +3957,15 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
         }
         return null;
       } finally {
+        if (autostartLeaseKey) {
+          releaseDesktopAutostartLease(autostartLeaseKey, autostartLeaseOwnerId);
+        }
         if (desktopStreamStartPromiseRef.current === startPromise) {
           desktopStreamStartPromiseRef.current = null;
+        }
+        if (desktopAutostartWaitingRef.current) {
+          desktopAutostartWaitingRef.current = false;
+          setDesktopAutostartLeaseRetryVersion(version => version + 1);
         }
       }
     },

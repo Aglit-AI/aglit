@@ -780,7 +780,7 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
 
   try {
     const desktopService = container.resolve(DesktopService);
-    const displayBounds = await withTimeout(
+    const displayBoundsPromise = withTimeout(
       resolveDesktopDisplayBounds(desktopService, displayId),
       1500,
       undefined,
@@ -792,6 +792,7 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
     );
     let ensureDesktopStreamMs = 0;
     if (streamTransport !== 'webrtc') {
+      await displayBoundsPromise;
       const ensureStartedAt = Date.now();
       await desktopService.ensureDesktopStreamStarted({
         employeeId: requestedEmployeeId,
@@ -854,6 +855,7 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
       });
     }
 
+    const displayBounds = await displayBoundsPromise;
     const seedStartedAt = Date.now();
     const seededFirstFrame =
       interactiveResult.pending === true
