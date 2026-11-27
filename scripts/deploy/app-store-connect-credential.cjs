@@ -6,10 +6,15 @@ const path = require('node:path');
 const secrets = require('../dev/deployer-secrets.cjs');
 const files = require('../dev/deployer-file-secrets.cjs');
 
+const mobileAppCredentials = new Map([
+  ['6829503698', 'development'],
+  ['6831792164', 'staging'],
+]);
+
 function storedAppStoreCredential(appId, { native = false } = {}) {
+  const preset = mobileAppCredentials.get(appId) ?? 'production';
   let saved;
   try {
-    const preset = appId === '6831792164' ? 'staging' : 'production';
     saved = secrets.readSecretJson('aglit-app-store-connect-api-key-' + preset);
   } catch (error) {
     if (error.code === 'DEPLOYER_SECRET_NOT_FOUND') return null;
@@ -17,6 +22,7 @@ function storedAppStoreCredential(appId, { native = false } = {}) {
   }
   if (saved?.version !== 1 || !/^[A-Z0-9]{10}$/.test(saved.keyId) ||
       !/^[a-f\d]{8}(-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(saved.issuerId) ||
+      (preset === 'development' && saved.appId !== appId) ||
       (appId && saved.appId && saved.appId !== appId) ||
       typeof saved.privateKeyPem !== 'string' ||
       crypto.createPrivateKey(saved.privateKeyPem).asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
