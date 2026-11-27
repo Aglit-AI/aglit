@@ -4599,6 +4599,30 @@ h6 {
   border-color: rgba(0, 0, 0, 0.18);
 }
 
+.aglit-docs .aglit-editorial-footer {
+  border-color: var(--aglit-divider);
+  background-color: var(--aglit-surface);
+  color: var(--aglit-ink);
+}
+
+.aglit-docs .aglit-editorial-footer p,
+.aglit-docs .aglit-editorial-footer a {
+  color: var(--aglit-muted-ink);
+}
+
+.aglit-docs .aglit-editorial-footer a:hover {
+  color: var(--aglit-ink);
+}
+
+.aglit-docs .aglit-editorial-footer a[aria-label] {
+  border-color: var(--aglit-divider);
+  background-color: var(--aglit-surface);
+}
+
+.aglit-docs .aglit-editorial-footer a[aria-label]:hover {
+  background-color: var(--aglit-surface-raised);
+}
+
 .home-workforce-layout {
   display: grid;
   min-height: 680px;

@@ -52,6 +52,7 @@ function readProfile(file) {
   const providers = json(env.AUTH_PROVIDERS, 'AUTH_PROVIDERS', []);
   const options = json(env.AGLIT_SERVER_OPTIONS, 'AGLIT_SERVER_OPTIONS', {});
   const deployment = json(env.AGLIT_DEPLOYMENT, 'AGLIT_DEPLOYMENT', {});
+  const sharedStorage = json(env.AGLIT_SHARED_STORAGE, 'AGLIT_SHARED_STORAGE', null);
   if (!Array.isArray(providers) || providers.length > 16) throw Error('AUTH_PROVIDERS must be an array with at most 16 entries.');
   for (const [key, value] of [['AGLIT_SERVER_OPTIONS', options], ['AGLIT_DEPLOYMENT', deployment]]) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error(key + ' must be a JSON object.');
@@ -63,6 +64,12 @@ function readProfile(file) {
   if (env.AGLIT_OPEN_ORANGE_CONFIG_FILE !== undefined &&
       (env.AGLIT_TARGET !== 'open-orange' || !path.isAbsolute(env.AGLIT_OPEN_ORANGE_CONFIG_FILE)))
     throw Error('AGLIT_OPEN_ORANGE_CONFIG_FILE requires an absolute private file path and the open-orange target.');
+  if (env.AGLIT_SHARED_STORAGE !== undefined) {
+    if (!sharedStorage || typeof sharedStorage !== 'object' || Array.isArray(sharedStorage))
+      throw Error('AGLIT_SHARED_STORAGE must be a JSON object.');
+    if (env.AGLIT_OPEN_ORANGE_CONFIG_FILE !== undefined || env.AGLIT_MANAGED_RELEASE || env.AGLIT_TARGET === 'managed-release')
+      throw Error('AGLIT_SHARED_STORAGE is for self-hosted profiles with no other shared storage configuration.');
+  }
   if (env.AGLIT_MANAGED_TSIDP !== undefined && !/^[a-z][a-z0-9-]{0,47}$/.test(env.AGLIT_MANAGED_TSIDP)) throw Error('AGLIT_MANAGED_TSIDP must name the managed OIDC provider.');
   if (env.AGLIT_MANAGED_TSIDP && env.AGLIT_TARGET !== 'local') throw Error('Managed tsidp runs only with the local server target.');
   if (env.AGLIT_INGRESS && !ingressModes.includes(env.AGLIT_INGRESS)) throw Error('Unknown AGLIT_INGRESS.');
@@ -102,7 +109,9 @@ function readProfile(file) {
     ...options, publicOrigin: env.AGLIT_APP_ORIGIN, port: Number(env.AGLIT_PORT || '59090'),
     allowedLoginDomains: json(env.AGLIT_ALLOWED_LOGIN_DOMAINS, 'AGLIT_ALLOWED_LOGIN_DOMAINS', []),
     allowLoopbackHttp: env.AGLIT_INGRESS === 'loopback', authProviders,
-    runtimeVersion: env.AGLIT_SERVER_VERSION, openOrangeConfigFile: env.AGLIT_OPEN_ORANGE_CONFIG_FILE, ...(env.AGLIT_MANAGED_TSIDP ? { managedTsidp: env.AGLIT_MANAGED_TSIDP } : {}), deployment: { ...deployment, provider: env.AGLIT_TARGET || 'local' },
+    runtimeVersion: env.AGLIT_SERVER_VERSION, openOrangeConfigFile: env.AGLIT_OPEN_ORANGE_CONFIG_FILE,
+    ...(sharedStorage ? { sharedStorage } : {}),
+    ...(env.AGLIT_MANAGED_TSIDP ? { managedTsidp: env.AGLIT_MANAGED_TSIDP } : {}), deployment: { ...deployment, provider: env.AGLIT_TARGET || 'local' },
   };
   if (config.deployment.provider !== 'managed-release' && env.AGLIT_MANAGED_RELEASE !== 'public-api') {
     if (!config.publicOrigin) missing.push('public origin');
@@ -135,25 +144,29 @@ async function initialize(file) {
     const question = async (label, fallback = '') =>
       (await terminal.question(label + (fallback ? ' [' + fallback + ']' : '') + ': ')).trim() || fallback;
     try {
-      const previousTarget = target;
-      target = await question('Run server (local, open-orange)', target === 'open-orange' ? target : 'local');
-      if (!['local', 'open-orange'].includes(target)) throw Error('Choose local or open-orange.');
-      if (target !== 'local') delete env.AGLIT_MANAGED_TSIDP;
-      if (target === 'open-orange') {
-        const storage = await question('Storage (local, shared)', env.AGLIT_OPEN_ORANGE_CONFIG_FILE ? 'shared' : 'local');
-        if (!['local', 'shared'].includes(storage)) throw Error('Choose local or shared storage.');
-        if (storage === 'shared') {
-          const engineFile = await question('Private shared-engine configuration file', env.AGLIT_OPEN_ORANGE_CONFIG_FILE || '');
-          if (!path.isAbsolute(engineFile)) throw Error('Use an absolute private shared-engine configuration path.');
-          env.AGLIT_OPEN_ORANGE_CONFIG_FILE = engineFile;
-          process.stdout.write('Provision the HTTPS Rivet Engine and common installation identity before starting clients. Setup does not create an engine or copy keys.\n');
-        } else delete env.AGLIT_OPEN_ORANGE_CONFIG_FILE;
-      } else delete env.AGLIT_OPEN_ORANGE_CONFIG_FILE;
+      if (!['local', 'open-orange'].includes(target)) throw Error('Unsupported self-hosted server profile.');
+      const previousStorage = env.AGLIT_SHARED_STORAGE || env.AGLIT_OPEN_ORANGE_CONFIG_FILE ? 'shared' : 'local';
+      const storage = await question('Storage (local, shared)', previousStorage);
+      if (!['local', 'shared'].includes(storage)) throw Error('Choose local or shared storage.');
+      if (storage === 'local') {
+        delete env.AGLIT_SHARED_STORAGE;
+        delete env.AGLIT_OPEN_ORANGE_CONFIG_FILE;
+      } else if (!env.AGLIT_OPEN_ORANGE_CONFIG_FILE) {
+        const saved = json(env.AGLIT_SHARED_STORAGE, 'AGLIT_SHARED_STORAGE', {});
+        const endpoint = await question('Shared storage HTTPS endpoint', saved?.endpoint);
+        const namespace = await question('Shared storage namespace', saved?.namespace);
+        const tokenFile = await question('Absolute path to the private storage token file', saved?.tokenFile);
+        if (!endpoint || !namespace || !path.isAbsolute(tokenFile)) throw Error('Enter an endpoint, namespace, and absolute token file path.');
+        env.AGLIT_SHARED_STORAGE = JSON.stringify({ ...saved, endpoint, namespace, tokenFile });
+      }
+      if (storage === 'shared') process.stdout.write('Provision the private storage endpoint and common installation identity before starting API hosts.\n');
+      const supportsManagedTsidp = target === 'local' && storage === 'local';
+      if (!supportsManagedTsidp) delete env.AGLIT_MANAGED_TSIDP;
       const detectedOrigin = tailscaleOrigin();
-      const keepIngress = env.AGLIT_INGRESS && target === previousTarget;
+      const keepIngress = env.AGLIT_INGRESS && storage === previousStorage;
       const choices = ['tailscale', 'existing-https', 'loopback'];
       ingress = keepIngress && choices.includes(env.AGLIT_INGRESS) ? env.AGLIT_INGRESS
-        : suggestedIngress(target);
+        : storage === 'shared' ? 'existing-https' : suggestedIngress(target);
       ingress = await question('Ingress (' + choices.join(', ') + ')', ingress);
       if (!choices.includes(ingress)) throw Error('Choose a supported ingress.');
       origin = keepIngress && env.AGLIT_INGRESS === ingress ? env.AGLIT_APP_ORIGIN || ''
@@ -191,7 +204,7 @@ async function initialize(file) {
         const preset = await question('OIDC preset (tsidp, google, custom)', env.AGLIT_MANAGED_TSIDP === id ? 'tsidp' : old.issuer === 'https://accounts.google.com' ? 'google' : old.issuer ? 'custom' : 'tsidp');
         if (!['google', 'tsidp', 'custom'].includes(preset)) throw Error('Choose google, tsidp, or custom.');
         if (preset === 'google') process.stdout.write('Google requires your registered Web OAuth client and secret. Register the callback printed below.\n');
-        const identityMode = preset === 'tsidp' && target === 'local'
+        const identityMode = preset === 'tsidp' && supportsManagedTsidp
           ? await question('Tailscale identity (managed, existing)', 'managed') : 'existing';
         if (!['managed', 'existing'].includes(identityMode)) throw Error('Choose managed or existing Tailscale identity.');
         if (preset === 'tsidp') process.stdout.write('tsidp is experimental. Managed setup creates a dedicated private identity; existing setup uses your registered OIDC client. Tailnet policy is never changed automatically.\n');

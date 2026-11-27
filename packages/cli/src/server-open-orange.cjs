@@ -2,7 +2,7 @@
 
 // Self-contained so Staging preflight can run the same checks on each target.
 // Credentials are returned for the server child only; never print this result.
-function readSharedEngine(state, required = false, configurationFile) {
+function readSharedEngine(state, required = false, configurationFile, storage) {
   const fs = require('node:fs'), path = require('node:path'), { createHash } = require('node:crypto');
   function privateFile(file) {
     if (!path.isAbsolute(file) || fs.realpathSync(file) !== file) throw Error('Original private OpenOrange file required');
@@ -22,17 +22,22 @@ function readSharedEngine(state, required = false, configurationFile) {
   const file = configurationFile || path.join(state, 'open-orange.json');
   // Shared storage must not inherit an ambient switch that disables Node's
   // certificate verification, including during CLI validation and OIDC probes.
-  if ((required || configurationFile || fs.existsSync(file)) && process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0')
+  if ((required || configurationFile || storage !== undefined || fs.existsSync(file)) && process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0')
     throw Error('Shared OpenOrange refuses disabled TLS certificate verification');
-  if (!fs.existsSync(file)) {
-    if (required || configurationFile) throw Error('Private shared OpenOrange configuration required');
-    return null;
+  let config = storage;
+  const configKeys = ['endpoint', 'namespace', 'pool', 'tokenFile'];
+  if (storage === undefined) {
+    if (!fs.existsSync(file)) {
+      if (required || configurationFile) throw Error('Private shared OpenOrange configuration required');
+      return null;
+    }
+    try { config = JSON.parse(privateFile(file)); } catch { throw Error('Cannot read private OpenOrange configuration'); }
+    if (config?.version !== 1) throw Error('Invalid shared OpenOrange configuration');
+    configKeys.push('version');
   }
-  let config;
-  try { config = JSON.parse(privateFile(file)); } catch { throw Error('Cannot read private OpenOrange configuration'); }
   const name = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(value);
-  if (!config || typeof config !== 'object' || Array.isArray(config) || config.version !== 1 ||
-      Object.keys(config).some(key => !['version', 'endpoint', 'namespace', 'pool', 'tokenFile'].includes(key)) ||
+  if (!config || typeof config !== 'object' || Array.isArray(config) ||
+      Object.keys(config).some(key => !configKeys.includes(key)) ||
       typeof config.endpoint !== 'string' || !name(config.namespace) ||
       config.pool !== undefined && !name(config.pool) || typeof config.tokenFile !== 'string')
     throw Error('Invalid shared OpenOrange configuration');

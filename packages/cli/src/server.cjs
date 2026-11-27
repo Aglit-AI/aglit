@@ -71,14 +71,17 @@ async function runLocal(action, file, config, values, authEnv) {
   if (process.platform === 'win32') throw Error('The self-hosted server requires Unix; deploy can run from Windows.');
   if (Number(process.versions.node.split('.')[0]) < 24 && !values['runtime-bin'])
     throw Error('Install Node 24 or newer, or pass an installed aglit-server with --runtime-bin.');
-  const { deployment, runtimeVersion, managedTsidp, openOrangeConfigFile, ...serverConfig } = config;
+  const { deployment, runtimeVersion, managedTsidp, openOrangeConfigFile, sharedStorage, ...serverConfig } = config;
   const directory = path.dirname(file);
   const secretFile = path.resolve(values['secrets-file'] || path.join(directory, 'auth.env'));
   const state = path.resolve(values['state-dir'] || path.join(directory, 'state'));
-  const sharedEngine = openOrangeConfigFile
-    ? require('./server-open-orange.cjs').readSharedEngine(state, true, openOrangeConfigFile) : null;
+  if (sharedStorage !== undefined && openOrangeConfigFile !== undefined)
+    throw Error('Choose one shared storage configuration.');
+  if (openOrangeConfigFile && deployment?.provider !== 'open-orange')
+    throw Error('Legacy shared storage requires the open-orange target.');
+  const sharedEngine = openOrangeConfigFile || sharedStorage !== undefined
+    ? require('./server-open-orange.cjs').readSharedEngine(state, true, openOrangeConfigFile, sharedStorage) : null;
   if (sharedEngine) {
-    if (deployment?.provider !== 'open-orange') throw Error('Shared storage requires the open-orange target.');
     // Never create a different installation identity on another client by accident.
     require('./server-profile-file.cjs').privateText(path.join(state, 'installation-keys.json'));
     if (runtimeVersion && !values['runtime-bin'])
