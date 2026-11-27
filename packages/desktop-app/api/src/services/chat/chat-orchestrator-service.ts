@@ -4790,6 +4790,7 @@ export class ChatOrchestratorService {
           prompt: request.prompt,
           appendSystemPrompt: request.developerInstructions,
           model: request.model,
+          mcpServer: request.disableTools || request.isSubInvocation ? undefined : await this.prepareClaudeCodeMcp(request),
         });
         appendProviderStartupStage(sessionPath, 'start_invocation_finished', { hasPid: typeof handle.pid === 'number' });
         endTotalTiming();
@@ -6282,6 +6283,33 @@ configEnv.OPENAI_MODEL = requestedModel;
     // Resolve for this invocation and pin symlinks to the owner's immutable generation.
     // An existing cached path can still point at a different runtime after handoff.
     return fs.realpathSync(PathManager.getMCPStandalonePath());
+  }
+
+  private async prepareClaudeCodeMcp({ employeeId, sessionId, sessionPath }: ProviderInvocationRequest) {
+    const port = process.env.AGLIT_SUPERVISED_GENERATION === '1'
+      ? process.env.AGLIT_RUNTIME_SUPERVISOR_PORT?.trim()
+      : getInternalServerPort();
+    if (!port) throw new Error('Claude Code tool execution requires the stable runtime port');
+
+    const userDataPath = PathManager.getUserDataPath();
+    const nodePath = process.env.NODE_PATH?.trim();
+    return {
+      command: fs.realpathSync(PathManager.getNodeExecutablePath()),
+      args: [await this.ensureMCPStandalonePath(), '--employee-id', employeeId, '--session-id', sessionId,
+        '--session-path', sessionPath, '--use-desktop-approvals', '--use-chat-tool-registry'],
+      env: {
+        ...(nodePath ? { NODE_PATH: nodePath } : {}),
+        AGLIT_CLI_EMBEDDED: '1',
+        AGLIT_SESSION_ID: sessionId,
+        AGLIT_USER_DATA_PATH: userDataPath,
+        AGLIT_SDK_IPC_CONFIG_PATH: path.join(userDataPath, 'ipc', 'sdk-ipc.json'),
+        AGLIT_SDK_HTTP_BASE_URL: `http://localhost:${port}`,
+        AGLIT_SDK_TRANSPORT: 'http',
+        AGLIT_SDK_BYPASS_XPC: '1',
+        AGLIT_SDK_ALLOW_SOCKET_FALLBACK: '0',
+        AGLIT_SUPPRESS_STDIO_LOGS: '1',
+      },
+    };
   }
 }
 

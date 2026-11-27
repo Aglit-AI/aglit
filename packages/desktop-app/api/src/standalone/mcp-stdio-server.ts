@@ -602,6 +602,7 @@ let agentVersion: string | undefined;
 let sessionPath: string | undefined;
 let sessionIdArg: string | undefined;
 let useDesktopApprovals = false;
+let useChatToolRegistry = false;
 let deployCanary = false;
 
 for (let i = 0; i < args.length; i++) {
@@ -617,6 +618,8 @@ for (let i = 0; i < args.length; i++) {
     deployCanary = true;
   } else if (args[i] === '--use-desktop-approvals') {
     useDesktopApprovals = true;
+  } else if (args[i] === '--use-chat-tool-registry') {
+    useChatToolRegistry = true;
   } else if (args[i] === '--compressed-tools' && i + 1 < args.length) {
     // Ignore the obsolete switch in older persisted session configs; tools stay canonical.
     i += 1;
@@ -625,12 +628,16 @@ for (let i = 0; i < args.length; i++) {
 
 if (deployCanary && employeeId === 'root-agent')
   throw new Error('Deployment verification requires a configured non-root employee');
+if (useChatToolRegistry && (!useDesktopApprovals || !sessionIdArg || !sessionPath || deployCanary)) {
+  throw new Error('The chat tool registry requires an originating chat and desktop approvals');
+}
 
 process.stderr.write(
   `🔵 [MCP Stdio] Parsed args - Agent: ${employeeId}, Version: ${agentVersion || 'latest'}, Session: ${sessionIdArg || 'N/A'}, UseDesktopApprovals: ${useDesktopApprovals}\n`
 );
 
 const resolveApiBase = (): URL => {
+  if (useChatToolRegistry) return new URL(`http://localhost:${SERVER_PORT}/`);
   const candidates = [
     process.env.AGLIT_REMOTE_API_BASE_URL,
     process.env.AGLIT_API_URL,
@@ -879,8 +886,9 @@ const getToolApprovalModeForMcp = async (): Promise<ToolApprovalMode> => {
 // Existing threads retain their original dynamic catalogue. Attach the current
 // configured tools through MCP, preserving registry authorization and approvals.
 const nativeHistoryMcp = process.env.AGLIT_CODEX_NATIVE_LIFECYCLE === '1';
+const useConfiguredTools = nativeHistoryMcp || useChatToolRegistry;
 const resolveSessionMcpToolIds = (configured: string[]): string[] =>
-  nativeHistoryMcp && !deployCanary
+  useConfiguredTools && !deployCanary
     ? [...new Set([...configured, ...ALWAYS_ENABLED_TOOL_IDS])]
         .filter(id => getToolSchema(id as any) && !getToolSchema(id as any)?.isRetired)
     : resolveMcpCatalogToolIds(configured, ALWAYS_ENABLED_TOOL_IDS, deployCanary);
@@ -1308,7 +1316,7 @@ function setupMCPHandlers(server: Server) {
         const toolId = resolvedName;
         if(nativeHistoryMcp && process.env.AGLIT_CODEX_NATIVE_MEMORY_TOOLS==='1' && toolId==='p1_memory')
           throw new Error('Use the native memories tools in this conversation');
-        if (!isAglitMcpTool(toolId) && !(nativeHistoryMcp && toolAliasByOriginal.has(toolId)))
+        if (!isAglitMcpTool(toolId) && !(useConfiguredTools && toolAliasByOriginal.has(toolId)))
           throw new Error('This capability is not available through Aglit MCP.');
         const args = { ...(request.params.arguments || {}) };
         if (deployCanary) assertDeployCanaryCall(toolId, args);

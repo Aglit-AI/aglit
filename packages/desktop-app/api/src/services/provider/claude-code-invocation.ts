@@ -126,6 +126,8 @@ export interface ClaudeCodeInvocationOptions {
   appendSystemPrompt?: string;
   model?: string | null;
   env?: NodeJS.ProcessEnv;
+  /** Invocation-scoped connection to Desktop's approval-aware tool registry. */
+  mcpServer?: { command: string; args: string[]; env: Record<string, string> };
 }
 
 export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOptions): Promise<ProviderInvocationHandle> {
@@ -134,9 +136,14 @@ export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOpt
   const resumeId = readClaudeSessionId(options.sessionPath);
   const sessionId = resumeId ?? randomUUID();
   const args = [...cli.prefixArgs, '--print', '--output-format', 'stream-json', '--verbose',
-    // Text-only until Aglit's tools and approvals are bridged: no built-in tools, no MCP servers.
-    '--tools', '', '--strict-mcp-config',
+    // Tool execution stays inside Aglit's registry, including its approval policy.
+    '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--no-chrome', '--permission-mode', 'dontAsk',
     ...(resumeId ? ['--resume', resumeId] : ['--session-id', sessionId])];
+  if (options.mcpServer) {
+    const mcpConfig = path.join(options.sessionPath, 'claude-code-mcp.json');
+    fs.writeFileSync(mcpConfig, JSON.stringify({ mcpServers: { aglit: options.mcpServer } }), { mode: 0o600 });
+    args.push('--mcp-config', mcpConfig, '--allowedTools', 'mcp__aglit__*');
+  }
   if (options.model && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(options.model)) args.push('--model', options.model);
   if (options.appendSystemPrompt?.trim()) {
     // A file keeps long instructions out of the argument list.
@@ -144,8 +151,10 @@ export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOpt
     fs.writeFileSync(promptFile, options.appendSystemPrompt, { mode: 0o600 });
     args.push('--append-system-prompt-file', promptFile);
   }
+  const env = claudeCodeEnvironment(options.env);
+  if (options.mcpServer) env.MCP_TOOL_TIMEOUT = '2147483647';
   const child = spawn(cli.command, args, {
-    cwd: options.workingDirectory, env: claudeCodeEnvironment(options.env),
+    cwd: options.workingDirectory, env,
     stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
   });
   // The turn's text goes over stdin, never the argument list.
