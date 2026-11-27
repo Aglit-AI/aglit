@@ -111,6 +111,7 @@ export interface ChatInputPanelProps {
   todo?: TodoProps;
   quotaNotice?: QuotaNoticeProps;
   provider?: ProviderSelectorProps;
+  modelName?: string | null;
 }
 export const ChatInputPanel = memo(function ChatInputPanel({
   sessionId,
@@ -140,6 +141,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   todo,
   quotaNotice,
   provider,
+  modelName,
 }: ChatInputPanelProps) {
   const defaultAttachmentStorageKey = useAttachmentStorageKey(sessionId);
   const attachmentStorageKey = suppliedAttachmentStorageKey ?? defaultAttachmentStorageKey;
@@ -751,6 +753,11 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                       : 'OpenAI',
               })}
             </p>
+          </div>
+        )}
+        {modelName && (
+          <div className="truncate px-1 text-xs text-[var(--aglit-color-secondary)]" title={modelName}>
+            {modelName}
           </div>
         )}
         {/* Messenger-style input bar */}

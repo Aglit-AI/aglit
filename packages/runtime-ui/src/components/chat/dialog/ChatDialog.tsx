@@ -7342,6 +7342,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           attachmentStorageKey={attachmentKey}
           showUnsafeWarning={false}
           followUpMessage={message}
+          modelName={chatModelSettings?.chatModel || chatModelDefaults?.chatModel || agent?.providerSettings?.chatModel}
           awaitingSuggestedReply={canReplyToNativeInput}
           suggestedFollowUpsContainer={suggestionContainer}
           suggestedFollowUps={nativeHistoryReadOnly ? undefined : canReplyToNativeInput
