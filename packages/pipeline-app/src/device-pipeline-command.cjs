@@ -121,7 +121,9 @@ async function supervise(file) {
         } catch { /* The collector is best effort; the wait and re-admission still apply. */ }
       }
       const exitCode=Number.isInteger(error.packageCommandExitCode)?error.packageCommandExitCode:undefined;
-      finish(status,{...(status==='waiting'?{executionStarted:false}:{}),...(exitCode===undefined?{}:{exitCode}),
+      // Record a signal separately from the numeric status. A signaled child has no exit code.
+      const exitSignal=typeof error.packageCommandSignal==='string'?error.packageCommandSignal:null;
+      finish(status,{...(status==='waiting'?{executionStarted:false}:{}),...(exitCode===undefined?{exitSignal}:{exitCode}),
         ...(error.capacityReason?{capacityReason:error.capacityReason}:{}),
         error:status==='waiting'?'Native disk admission is waiting':status==='interrupted'
           ?'Native command closure is unconfirmed; inspect before retry'

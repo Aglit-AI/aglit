@@ -960,7 +960,9 @@ function createDevicePipelineService(options = {}) {
         else if(receipt?.status==='waiting'){command.status='pending';dropAttempt(run,command);command.waitReason=receipt.error;command.capacityRetryAt=Date.now()+30000;
           command.capacityWait={observations:(command.capacityWait?.observations||0)+1,lastObservedAt:receipt.completedAt,reason:receipt.capacityReason,attemptId:attempt.id};}
         else if (receipt && terminal.has(receipt.status)) {retainResult(run,attempt,receipt);attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?receipt.status:'interrupted';attempt.completedAt=receipt.completedAt;
-          if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode;if(receipt.error)attempt.error=receipt.error;
+          if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode;
+          else if(Object.hasOwn(receipt,'exitSignal'))attempt.exitSignal=receipt.exitSignal;
+          if(receipt.error)attempt.error=receipt.error;
         } else if (!alive(receipt?.supervisorPid || attempt.supervisorPid)) {
           // Uncertain commands are visible and require a deliberate new run.
           command.status=attempt.status='interrupted';attempt.completedAt??=now();attempt.error='Command supervisor missing without an exit receipt; command was not replayed';

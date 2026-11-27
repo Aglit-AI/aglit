@@ -55,7 +55,7 @@ function nativeProducer(stateRoot,pipelineId,runId,attemptId,closed=false){
   plan.sourceCommit===run.sourceCommit&&plan.configRevision===run.configRevision&&plan.script===node?.command&&plan.shellCommand===node?.shellCommand&&
   plan.receiptPath===path.join(at,'receipt.json')&&plan.stateDirectory===stateRoot&&
   uuid.test(exit.token)&&plan.token===exit.token&&attempt.token===exit.token&&attempt.supervisorPid===exit.supervisorPid&&exit.supervisorIdentity?.pid===exit.supervisorPid);
- return attestProducer({pipelineId,runId,attemptId,deviceId:attempt.notificationScope?.deviceId},attempt,launch,receipt,closed);
+ return attestProducer({pipelineId,runId,attemptId,deviceId:attempt.notificationScope?.deviceId},attempt,launch,receipt,closed,{localStagingCommand:command.key==='staging'});
 }
 
 function remoteRequest(row){
@@ -85,7 +85,7 @@ function externalProducer(stateRoot,attemptId,runId,closed=false,expectedDirecto
  return attestProducer({pipelineId:row.pipelineId,runId,attemptId,deviceId:row.targetDeviceId},row,launch,receipt,closed);
 }
 
-function attestProducer(identity,attempt,launch,receipt,closed){
+function attestProducer(identity,attempt,launch,receipt,closed,{localStagingCommand=false}={}){
  const plan=launch.value,exit=receipt.value;
  if(plan.script==='exec')need(plan.shellCommand===stagingCli,'Exact staging CLI command required');
  const producer=producerShape({...identity,sourceSha:plan.sourceCommit,configRevision:plan.configRevision,
@@ -93,10 +93,22 @@ function attestProducer(identity,attempt,launch,receipt,closed){
  if(closed){
   const succeeded=closed==='succeeded',status=succeeded?'succeeded':'failed';
   need(attempt.closureConfirmed===true&&exit.closureConfirmed===true&&attempt.status===status&&exit.status===status&&
-   Number.isInteger(exit.exitCode)&&(exit.exitCode===0)===succeeded&&attempt.exitCode===exit.exitCode&&
    typeof exit.completedAt==='string'&&Number.isFinite(Date.parse(exit.completedAt))&&attempt.completedAt===exit.completedAt,
    'Original '+status+' native producer exit is not confirmed');
-  return {kind:'staging-native-exit-v1',producer,receiptSha256:receipt.sha256,exitCode:exit.exitCode,completedAt:exit.completedAt};
+  const evidence={producer,receiptSha256:receipt.sha256,completedAt:exit.completedAt};
+  if(Number.isInteger(exit.exitCode)&&(exit.exitCode===0)===succeeded&&attempt.exitCode===exit.exitCode){
+   return {kind:'staging-native-exit-v1',producer,receiptSha256:receipt.sha256,exitCode:exit.exitCode,completedAt:exit.completedAt};
+  }
+  // A disk-reserve stop can terminate the owned group by signal. Older
+  // supervisors recorded the confirmed closure and reason but omitted the signal.
+  const legacy=!Object.hasOwn(exit,'exitSignal')&&!Object.hasOwn(attempt,'exitSignal');
+  need(closed===true&&localStagingCommand&&producer.script===stagingCli&&
+   exit.executionStarted===true&&exit.capacityReason==='guest-reserve'&&
+   !Object.hasOwn(exit,'exitCode')&&!Object.hasOwn(attempt,'exitCode')&&
+   (legacy||exit.exitSignal==='SIGTERM'&&attempt.exitSignal===exit.exitSignal),
+   'Original '+status+' native producer exit is not confirmed');
+  return {kind:'staging-native-reserve-stop-v1',...evidence,capacityReason:'guest-reserve',
+   exitSignal:legacy?null:exit.exitSignal};
  }
  need(attempt.status==='running'&&exit.status==='running'&&exit.executionStarted===true,'Original running native producer required');
  return producer;
@@ -452,8 +464,12 @@ function createCustody({hardwareUuid,processIdentity}={}){
   const archive=path.join(state,'closed-transfers'),closed=path.join(archive,owner);if(fs.existsSync(archive))directory(archive);
   if(fs.existsSync(closed)){load(state,owner,hash,closed);const prior=read(path.join(closed,'recovery.json')).value;need(same(prior.proof,proof));return publicResult(prior);}
   const saved=load(state,owner,hash),root=path.join(state,'transfer.lock');
-  need(proof?.kind==='staging-native-exit-v1'&&same(proof.producer,saved.value.producer)&&hex.test(proof.receiptSha256)&&
-   Number.isInteger(proof.exitCode)&&proof.exitCode!==0&&Number.isFinite(Date.parse(proof.completedAt)),'Matching original failed native exit attestation required');
+  const numericFailure=proof?.kind==='staging-native-exit-v1'&&Number.isInteger(proof.exitCode)&&proof.exitCode!==0;
+  const reserveStop=proof?.kind==='staging-native-reserve-stop-v1'&&proof.capacityReason==='guest-reserve'&&
+   (proof.exitSignal===null||proof.exitSignal==='SIGTERM')&&!Object.hasOwn(proof,'exitCode')&&saved.value.producer.script===stagingCli;
+  need((numericFailure||reserveStop)&&same(proof.producer,saved.value.producer)&&hex.test(proof.receiptSha256)&&
+   Number.isFinite(Date.parse(proof.completedAt)),'Matching original failed native exit attestation required');
+  if(reserveStop)requireReplacement(saved.value.producer,replacement);
   // A producer that lost its SSH session after the upload was permitted exits
   // before it can record its abort. Its attested failed exit lets recovery place
   // the same exclusive fence; a concurrent installer claim wins with EEXIST.
