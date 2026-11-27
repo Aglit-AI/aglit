@@ -30,21 +30,21 @@ export default function DocsPage() {
     document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: 'instant' });
   }, [hash]);
   return (
-    <div className="min-h-screen bg-white text-neutral-950">
+    <div className="aglit-docs min-h-screen bg-[var(--aglit-canvas)] text-[var(--aglit-ink)]">
       <div className="mx-auto max-w-6xl px-4 pb-16 pt-10 sm:px-8">
-        <Link to="/" className="text-sm font-semibold text-neutral-700 underline-offset-4 hover:underline">
+        <Link to="/" className="text-sm font-semibold text-[var(--aglit-muted-ink)] underline-offset-4 hover:underline">
           Back to Aglit
         </Link>
         <div className="mt-8 grid gap-9 lg:grid-cols-[12rem_minmax(0,48rem)] lg:gap-12">
           <nav
             aria-label="On this page"
-            className="flex flex-wrap content-start gap-x-4 gap-y-2 self-start border-b border-neutral-200 pb-4 lg:sticky lg:top-10 lg:flex-col lg:gap-3 lg:border-b-0 lg:border-l lg:pb-0 lg:pl-4"
+            className="flex flex-wrap content-start gap-x-4 gap-y-2 self-start border-b border-[var(--aglit-divider)] pb-4 lg:sticky lg:top-10 lg:flex-col lg:gap-3 lg:border-b-0 lg:border-l lg:pb-0 lg:pl-4"
           >
             {sections.map(heading => (
               <a
                 key={heading}
                 href={'#' + sectionId(heading)}
-                className="text-sm font-medium text-neutral-700 underline-offset-4 hover:underline"
+                className="text-sm font-medium text-[var(--aglit-muted-ink)] underline-offset-4 hover:underline"
               >
                 {heading}
               </a>
@@ -61,7 +61,7 @@ export default function DocsPage() {
                 h2: ({ children }) => (
                   <h2
                     id={sectionId(headingText(children))}
-                    className="mb-4 mt-12 scroll-mt-8 border-t border-neutral-200 pt-6 text-2xl font-semibold tracking-tight"
+                    className="mb-4 mt-12 scroll-mt-8 border-t border-[var(--aglit-divider)] pt-6 text-2xl font-semibold tracking-tight"
                   >
                     {children}
                   </h2>
@@ -72,20 +72,28 @@ export default function DocsPage() {
                 h4: ({ children }) => (
                   <h4 id={sectionId(headingText(children))} className="mb-2 mt-5 scroll-mt-8 font-semibold">{children}</h4>
                 ),
-                p: ({ children }) => <p className="mb-4 leading-relaxed text-neutral-700">{children}</p>,
+                p: ({ children }) => <p className="mb-4 leading-relaxed text-[var(--aglit-muted-ink)]">{children}</p>,
                 ul: ({ children }) => (
-                  <ul className="mb-5 list-disc space-y-2 pl-5 leading-relaxed text-neutral-700">{children}</ul>
+                  <ul className="mb-5 list-disc space-y-2 pl-5 leading-relaxed text-[var(--aglit-muted-ink)]">{children}</ul>
+                ),
+                ol: ({ children }) => (
+                  <ol className="mb-5 list-decimal space-y-2 pl-5 leading-relaxed text-[var(--aglit-muted-ink)]">{children}</ol>
+                ),
+                blockquote: ({ children }) => (
+                  <blockquote className="mb-5 border-l-2 border-[var(--aglit-divider)] pl-4">
+                    {children}
+                  </blockquote>
                 ),
                 pre: ({ children }) => (
-                  <pre className="mb-5 overflow-x-auto rounded-lg border border-neutral-200 bg-neutral-50 p-4 text-sm leading-relaxed">{children}</pre>
+                  <pre className="mb-5 overflow-x-auto rounded-lg border border-[var(--aglit-divider)] bg-[var(--aglit-sunken)] p-4 text-sm leading-relaxed text-[var(--aglit-color-on-code)] [&_code]:p-0 [&_code]:text-inherit">{children}</pre>
                 ),
                 code: ({ className, children }) => (
-                  <code className={className ?? 'rounded bg-neutral-100 px-1 py-0.5 text-[0.88em] text-neutral-950'}>{children}</code>
+                  <code className={className ?? 'rounded bg-[var(--aglit-sunken)] px-1 py-0.5 text-[0.88em] text-[var(--aglit-color-on-code)]'}>{children}</code>
                 ),
                 a: ({ href, children }) => (
                   <a
                     href={href?.replace(/^https:\/\/aglit\.ai(?=\/)/, WEBSITE_ORIGIN)}
-                    className="font-medium text-neutral-950 underline underline-offset-4"
+                    className="font-medium text-[var(--aglit-color-link)] underline underline-offset-4"
                   >
                     {children}
                   </a>

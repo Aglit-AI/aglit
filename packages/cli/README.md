@@ -49,6 +49,128 @@ Give your agent this prompt:
 Help me set up Aglit on this computer. Read https://aglit.ai/docs/index.md. Run aglit if it is already installed. Otherwise, use the installer for my operating system. Let me handle account sign-in, provider selection, and permission prompts. Leave the Anywhere Access setting as it is unless I ask to change it. When setup is complete, run aglit status --json and summarize what is configured.
 ```
 
+## Mobile app control
+
+Use the Aglit app for [iPhone and iPad](https://apps.apple.com/app/id6754395814)
+or [Android](https://play.google.com/store/apps/details?id=ai.aglit.mobile)
+to view and control an enrolled computer.
+
+1. Set up Aglit on the computer you want to control. Sign in, enable
+   **Anywhere Access**, and approve the device verification prompts.
+2. Sign in on your phone with the same Aglit account. Select the team and
+   computer you have access to, then open a chat on that computer.
+3. Tap **Open desktop** to see the live stream. Open the viewer full screen
+   and tap **Take control** if prompted. Use touch gestures and the viewer
+   keyboard to interact with the computer. Keep it online while you work.
+
+### Control a connected phone or simulator
+
+On the computer that hosts the phone, open **Agent Settings → Equipment →
+Phones and simulators**. Connect the phone over USB, approve the host and
+phone's trust or debugging prompts, and select **Add device**. You can also
+add a compatible simulator or emulator that is already configured on the host.
+Select the registered device in the chat viewer's device menu to view it and,
+when its setup supports input, tap, swipe, or type. The viewer also offers
+device controls such as Home and Screenshot.
+
+## Shared project folders
+
+Register the project on the Mac that holds the original files. Run the
+command with the team that should have access.
+
+```sh
+aglit repos register ./website --team TEAM_ID
+```
+
+Choose the project from the project picker. Other Macs and Windows computers
+open the original folder over encrypted SMB. On iOS and Android, use **Files**
+in the Aglit app. Keep the source Mac online. Edits and deletions affect
+the original files, including the Git working tree shared by all clients.
+
+### Project configuration
+
+Place `.aglitignore` and `.aglit-config` at the project root, next to the
+files you want to share. Use `.aglitignore` for exclusions on every client.
+It uses Git ignore syntax. Rules in `.gitignore` only apply to Git.
+Exclude local secrets before sharing.
+
+```gitignore
+/.env
+/.env.*
+!/.env.example
+/node_modules/
+```
+
+Use the JSON file `.aglit-config` for client-specific exclusions. The
+`sync.platforms` keys are `darwin`, `win32`, `linux`, `ios`, and `android`.
+Use forward slashes in paths. Aglit applies these patterns after
+`.aglitignore`.
+
+```json
+{
+  "sync": {
+    "platforms": {
+      "darwin": { "exclude": ["/build/windows/"] },
+      "win32": { "exclude": ["/build/macos/"] },
+      "ios": { "exclude": ["/build/"] },
+      "android": { "exclude": ["/build/"] }
+    }
+  }
+}
+```
+
+Keep Git's index and lock files accessible if clients need to commit. To
+keep a registered folder out of project pickers, set
+`"project": { "kind": "credentials" }` in `.aglit-config`. This controls
+picker visibility. Use the project's access rules to restrict shared files.
+
+## Project wikis
+
+Put Markdown pages under `.aglit/wiki/` at the project root. Select the
+project and open its **Wiki** tab. The tab reads from the selected
+employee's checkout.
+
+```text
+website/
+  .aglit/
+    wiki/
+      overview.md
+      guides/
+        release.md
+```
+
+Start each page with YAML front matter containing `type`, `title`,
+`description`, and `tags`, then write the page body in Markdown.
+
+```markdown
+---
+type: guide
+title: Website releases
+description: How to check and approve a website release.
+tags: [website, release]
+---
+
+Start with the [project overview](../overview.md).
+```
+
+Use relative `.md` paths to link pages. The Wiki tab supports tables,
+code blocks, Mermaid diagrams, and callouts such as `> [!NOTE]`.
+
+## Creating pipelines
+
+1. On the computer that will run the pipeline, sign in to Aglit and make
+   sure it can fetch your repository and run the commands in your stages.
+2. Save the [minimal pipeline example](#pipelines) as
+   `.aglit/pipelines.yaml` at the repository root, or at the package root
+   in a monorepo. Commit it and push it to the branch Aglit should watch.
+3. In your checkout, run `aglit pipelines init --branch main`, replacing
+   `main` with your branch. Aglit fetches the committed definition from
+   the Git remote. Run `aglit pipelines list` or open **Pipelines** in
+   Console settings to inspect the run and its stage results.
+4. In the example, **Verify Node** runs first. When **Approval check** is
+   waiting, approve that run from Pipelines or use the
+   [CLI promotion example](#pipelines).
+
 ## Command reference
 
 Run the examples individually. Replace uppercase IDs and paths with your own
@@ -233,26 +355,11 @@ aglit repos remove ./website
 ```
 
 **Aglit Drive** uses `~/aglit-ai/` in Production, `~/aglit-ai-dev/` in Dev, and
-`~/aglit-ai-staging/` in Staging. Register an existing folder on its host
-with `aglit repos register DIRECTORY`, or use `aglit repos init` to create
-one. Both commands use the current directory if you omit the path. Use
-`--team TEAM_ID` to choose the team, and sign in on participating devices.
-
-Other devices open the original project over encrypted SMB. There are no
-replicas to synchronize: edits and deletions affect the host's files, and
-Git uses the same working tree, index, refs, and lock files on every device.
-Keep the host online while clients use the project. Removing a registration
-does not delete the host's files.
-
-**SMB access rules** go at the project root. Git ignore rules do not hide
-files from SMB clients. Use `.aglitignore` with Git ignore syntax to hide
-local secrets such as `/.env` before sharing. Existing per-OS exclusions in
-`.aglit-config` under `sync.platforms` also restrict what the SMB client can
-access. Do not exclude Git's index or lock files if clients need to commit.
-
-To keep a registered folder out of project pickers (for example a deploy
-credentials bundle), add `"project": { "kind": "credentials" }` to its
-`.aglit-config`. The folder stays registered.
+`~/aglit-ai-staging/` in Staging. `aglit repos init` can create a directory,
+and `aglit repos register` registers an existing one. Both use the current
+directory if you omit the path. Removing a registration preserves the
+source files. See [Shared project folders](#shared-project-folders) for
+access and configuration.
 
 ### Pipelines
 
@@ -559,42 +666,12 @@ pass their original `--source-session UUID` for audit context.
 
 ## Self hosting
 
-### One deployment configuration (preview)
-
-A deployment describes the API host pool, its public address and its storage
-owner. It does not initialize a company or change this computer's account server.
-Keep the topology in one file, for example `aglit.deploy.json`:
-
-```json
-{
-  "version": 1,
-  "origin": "https://aglit.example.com",
-  "hosts": ["api-a.example.com", "api-b.example.com"],
-  "storage": "api-a.example.com"
-}
-```
-
-The host list is the desired API capacity. The storage host is explicit so
-reordering the list cannot silently move the database. The deployment layer is
-responsible for deriving OpenOrange client settings, proxy membership and the
-blue-green rollout policy internally; engine tokens, client identifiers and
-security switches are not topology fields.
-Tailscale DNS names identify local-network hosts. HTTPS origins can describe
-existing cloud hosts using the same topology format.
-
-```sh
-aglit server validate --config ./aglit.deploy.json
-aglit server deploy --config ./aglit.deploy.json
-```
-
-**These commands currently validate and preview the topology only.** Their output
-reports `applySupported: false`; `deploy --apply` refuses to change any hosts.
-Automatic trusted-host provisioning, credential management, cloud adapters and
-live blue-green execution are unfinished. OpenOrange portability does not by
-itself provision infrastructure on every cloud. No `server init company` step is
-needed to describe or preview a deployment.
-
 ### Existing single-server setup
+
+Aglit-hosted accounts use the default account server. For self-hosting,
+choose **local** storage, the wizard default, to run the API and its storage
+on one computer. Choose **shared** storage to connect multiple API hosts
+to an existing storage service.
 
 ```sh
 aglit server init local
@@ -606,12 +683,12 @@ Use `aglit server init ENV` to create or edit an environment. The CLI keeps its
 settings in a private `~/.config/aglit/server/ENV/.env` file. Fill in the OAuth
 secrets it prompts for in that file. The CLI prints the callback URLs to use when
 registering OAuth applications. For one local environment you can run
-`aglit server start` directly. The server requires Unix and Node 24. It uses an
-installed `aglit-server` or the exact version in `AGLIT_SERVER_VERSION`.
+`aglit server start` directly. On a Unix host with Node 24, install
+`aglit-server` and its runtime dependencies. Aglit generates the runtime
+configuration from the server profile.
 
-The wizard offers the standalone server and OpenOrange. It configures one OIDC
-provider per run with experimental tsidp, Google or custom OIDC presets. Existing additional
-providers remain unchanged. Google fills its issuer automatically but requires
+The wizard configures one OIDC provider per run with experimental tsidp,
+Google or custom OIDC presets. Google fills its issuer automatically but requires
 your own registered Web OAuth client and secret.
 
 For local Tailscale login, the default **managed** option downloads a pinned,
@@ -633,23 +710,23 @@ scoped to the dedicated tsidp node. Do not assert it for arbitrary tailnet membe
 or email-like GitHub/passkey identities. First-time setup therefore includes a
 small admin policy step; it is not an unattended zero-touch login service.
 
-For `local`, setup selects Tailscale first and fills its HTTPS hostname when the
+With local storage, setup typically selects Tailscale first and fills its HTTPS hostname when the
 local client is connected. Existing HTTPS/VPN proxies and development-only
 loopback are also available. Login selects the experimental `tsidp` preset first
 for a new provider; Google and custom OIDC remain available. Existing ingress choices are retained when editing the same target.
-OpenOrange suggests existing HTTPS. Tailscale ingress and OIDC login are separate.
+Tailscale ingress and OIDC login are separate.
 The setup wizard preserves existing Serve routes and tailnet access policy.
 
 ```dotenv
-AGLIT_TARGET=local
 AGLIT_INGRESS=tailscale
-AGLIT_APP_ORIGIN=https://<your-tailscale-https-hostname>
+AGLIT_APP_ORIGIN=https://aglit-api.tail-example.ts.net
 AGLIT_PORT=59090
+AGLIT_SERVER_OPTIONS='{"deviceTransport":"tailscale","tailscaleDomain":"tail-example.ts.net"}'
 AUTH_PROVIDERS='[{"id":"work","type":"oidc","displayName":"Work","issuer":"https://login.example.com","clientId":"aglit","clientSecret":""}]'
 ```
 
-The profile defaults to the built-in Anywhere Access relay. Desktop connects
-outbound over WSS using its enrolled device key.
+Replace the example API hostname and tailnet DNS domain with your own.
+The API host connects directly to the enrolled devices' HTTPS listeners.
 
 The origin is the exact URL clients use, including the scheme. The server
 listens on loopback. For Tailscale, use the HTTPS hostname shown by Tailscale
@@ -660,121 +737,74 @@ existing reverse proxy or load balancer at the listener. The proxy must support
 WebSocket upgrades and streaming responses. Use `loopback` for HTTP development
 on the same computer.
 
-### Run Aglit with OpenOrange
+### One deployment configuration (preview)
 
-Install OpenOrange on the server host and ensure the `orange` executable is on
-its PATH. Use OpenOrange 1.0.3 for the locally exercised setup.
-
-```sh
-aglit server init company
-aglit server validate company
-aglit server start company
-```
-
-Select `open-orange` in the setup wizard. The wizard asks for direct device routing:
-choose `tailscale` and enter your registered device tailnet DNS domain, or choose
-`public` and enter your private HTTPS device-origin template containing `{deviceId}`.
-It saves the server options in the private `.env` profile. For example:
-
-```dotenv
-AGLIT_TARGET=open-orange
-AGLIT_SERVER_OPTIONS='{"deviceTransport":"tailscale","tailscaleDomain":"tail12345.ts.net"}'
-```
-
-In that example, the runner needs access to the desktops' registered HTTPS
-listeners on the tailnet. For a company VPN with managed device DNS, select the
-`public` transport and set `deviceApiOrigin` to your private HTTPS device hostname
-template. The built-in outbound relay requires the standalone server.
-For native Apple push, the OpenOrange runner starts a local HTTP/2 adapter.
-
-For local evaluation, choose local storage in the wizard and leave `RIVET_ENDPOINT`
-unset. OpenOrange starts a local Rivet Engine in the Aglit state directory.
-This mode does not need the shared-engine JSON file or its token file.
-
-#### Shared storage across multiple computers
-
-Shared-engine setup currently requires operator provisioning. The CLI does not
-yet create the engine, provision credentials automatically, join additional API
-hosts, or perform a live data migration. The steps below describe that current
-operator flow, not an automatic multi-computer installation.
-
-Security is required. Shared-engine connections must use authenticated HTTPS
-with valid certificates; there is no insecure mode. The CLI refuses an inherited
-`NODE_TLS_REJECT_UNAUTHORIZED=0`, requires owner-only configuration and credential
-files, and keeps engine credentials out of installer commands. Automatic secure
-credential provisioning remains unfinished; do not treat the manual token-file
-step below as the intended finished setup experience.
-
-For multiple API devices sharing one storage device, choose shared storage in
-`aglit server init company`. Each Unix API host needs OpenOrange and the installed,
-pinned `aglit-server` runtime. Provision a private Rivet Engine on the storage host
-first; the wizard connects to an existing engine and does not install or manage it.
-The engine can run on your own computer. `tokenFile` is the credential for that
-self-hosted engine, not a requirement to use Rivet Cloud or obtain a cloud account.
-Clients on other computers still need an authenticated connection to the engine.
-Set `AGLIT_OPEN_ORANGE_CONFIG_FILE` in each private profile to an absolute JSON
-configuration path. The wizard also prompts for this path:
-
-```dotenv
-AGLIT_TARGET=open-orange
-AGLIT_OPEN_ORANGE_CONFIG_FILE=/absolute/private/open-orange.json
-```
+A deployment describes the API host pool, its public address and its storage
+owner. It does not initialize a company or change this computer's account server.
+Keep the topology in one file, for example `aglit.deploy.json`:
 
 ```json
 {
   "version": 1,
-  "endpoint": "https://storage.example.com",
-  "namespace": "company",
-  "tokenFile": "/absolute/private/rivet-token"
+  "origin": "https://aglit.example.com",
+  "hosts": ["api-a.tail-example.ts.net", "api-b.tail-example.ts.net"],
+  "storage": "api-a.tail-example.ts.net"
 }
 ```
 
-The optional `pool` selects an existing engine pool. Keep both files owned by the
-server account, mode `0600`, outside source checkouts and without symlinks or hard links. `tokenFile` contains
-only the engine token; keep it out of shell arguments, source, logs and shared
-configuration examples. The CLI validates the files and passes engine credentials
-only to the installed server process. If the profile pins `AGLIT_SERVER_VERSION`,
-install that version separately and pass `--runtime-bin /absolute/path/aglit-server`;
-the CLI does not give engine credentials to an npm installer.
-
-Every API host must use the same endpoint, namespace, pool, installation keys,
-OIDC settings and server version. Provision the common installation identity at
-`<state-dir>/installation-keys.json` through your existing protected secret
-management before starting additional clients. The CLI refuses to invent a new
-identity when a shared-engine profile is selected. Do not share complete state
-directories between running processes. Use one public API origin and an existing
-HTTPS ingress/load balancer, with the same registered OAuth callbacks.
+The host list is the desired API capacity. The storage host is explicit so
+reordering the list cannot silently move the database. Keep engine credentials in private operator configuration.
+Tailscale DNS names identify local-network hosts. HTTPS origins can describe
+existing cloud hosts using the same topology format.
 
 ```sh
-aglit server validate company --probe-auth --runtime-bin /absolute/path/aglit-server
-aglit server start company --runtime-bin /absolute/path/aglit-server
+aglit server validate --config ./aglit.deploy.json
+aglit server deploy --config ./aglit.deploy.json
 ```
 
-Shared storage requires authenticated HTTPS with valid certificates. It can use
-Tailscale, a company VPN, or another correctly secured network; Tailscale is not
-required by the engine connection. Keep the engine private with firewall/access
-policy and restrict its token to the intended deployment. Aglit does not configure
-those policies. API ingress, device transport and OIDC login are separate choices.
+**These commands currently validate and preview the topology only.** Their output
+reports `applySupported: false`; `deploy --apply` refuses to change any hosts.
+Automatic trusted-host provisioning, credential management, cloud adapters and
+live blue-green execution are unfinished. You can preview a topology before
+initializing a server profile.
 
-HTTPS encrypts the API-to-engine link. This is not whole-database end-to-end
-encryption: existing device-encrypted envelopes retain their application
-protection, while the API/storage hosts can read server-side account, session and
-routing metadata. Treat all API/storage hosts as trusted infrastructure. Configure
-disk and backup encryption on the storage host, restrict administrator access,
-protect installation keys and rotate compromised engine credentials. One storage
-device remains a single point of failure. Verify authenticated cross-client
-reads/writes and authorization before directing users to a multi-device setup.
+### Shared storage across multiple computers
 
-Use a fresh state directory for OpenOrange. Migration from a standalone
-installation or an existing local OpenOrange engine is a separate operation.
-Shared profiles reject legacy path-dependent Worker identities rather than
-silently selecting a different store. See the
-[OpenOrange deployment guide](https://openorange.dev/docs/deploy/#self-host)
-for provisioning a private Rivet Engine. An isolated two-computer OpenOrange
-qualification verified shared reads/writes, authorization rejection and persistence
-through one client restart using authenticated SSH loopback forwards. This does not
-qualify the final HTTPS ingress, complete Aglit application journeys or a live data
-migration. Cloud deployment and live desktop streaming require validation.
+This example uses the same layout as Aglit Staging. One HTTPS origin
+serves users, API hosts reach enrolled devices over Tailscale, and both API
+hosts use a single storage service. Replace the example domains and paths with
+your own. In the [topology above](#one-deployment-configuration-preview),
+`api-a` hosts storage and also runs an API instance.
+
+On each API host, save the following as
+`~/.config/aglit/server/company/.env` and fill in the OIDC client settings.
+On each API host, use a local reverse proxy to expose the loopback listener
+to your HTTPS ingress. Register
+`https://aglit.example.com/auth/providers/work/callback` with your identity provider.
+
+```dotenv
+AGLIT_INGRESS=existing-https
+AGLIT_APP_ORIGIN=https://aglit.example.com
+AGLIT_PORT=59090
+AGLIT_SERVER_OPTIONS='{"deviceTransport":"tailscale","tailscaleDomain":"tail-example.ts.net"}'
+AGLIT_SHARED_STORAGE='{"endpoint":"https://api-a.tail-example.ts.net:8443","namespace":"company","tokenFile":"/etc/aglit/company/storage-token"}'
+AUTH_PROVIDERS='[{"id":"work","type":"oidc","displayName":"Work","issuer":"https://login.example.com","clientId":"REPLACE_WITH_CLIENT_ID","clientSecretEnv":"AUTH_OIDC_WORK_CLIENT_SECRET"}]'
+AUTH_OIDC_WORK_CLIENT_SECRET=
+```
+
+Provision the private storage service on the storage host and use its
+authenticated HTTPS listener as the endpoint. Set `tokenFile` to the absolute path of a
+file containing only the storage credential. Use mode `0600` for the profile
+and token file and keep them outside source checkouts. Provision the same installation identity
+(`state/installation-keys.json` beside the profile's `.env`) on both API hosts,
+with a private state directory on each host. Use the same server version,
+OIDC configuration, and storage namespace on each. Storage provisioning and
+credential distribution are manual.
+
+```sh
+aglit server validate company --probe-auth --runtime-bin /absolute/path/to/aglit-server
+aglit server start company --runtime-bin /absolute/path/to/aglit-server
+```
 
 ### Check or connect to your server
 
