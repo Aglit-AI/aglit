@@ -4,7 +4,7 @@ import { currentModelOwner } from '../provider/user-model-connections';
 import { requestPrivateDevice } from '../provider/remote-model-connection-client';
 import { readEnrolledAccountDevices } from '../remote/personal-device-enrollment';
 import { privateAccountDeviceChannel } from '../remote/private-account-device-channel';
-import { prepareNativeRuntimeOperation } from './native-runtime-operation';
+import { prepareNativeRuntimeOperation, type PreparedNativeRuntimeOperation } from './native-runtime-operation';
 
 // Routing metadata only. Every operation retains the signed/encrypted peer's
 // live authorization boundary. Coalesce the account catalog across input and
@@ -25,14 +25,16 @@ async function nativeRoster(storage: FileStorageManager) {
 /** Native transport adapter to the same remote operation used by Console.
  * Native credentials remain in the original process; the peer independently
  * checks account/device, encrypted request, chat ownership and approvals. */
-export async function requestNativeWorkspace(storage: FileStorageManager, input: unknown, signal?: AbortSignal): Promise<Response> {
+export async function requestNativeWorkspace(storage: FileStorageManager, input: unknown,
+  requestOriginal: (operation: PreparedNativeRuntimeOperation) => Promise<Response>, signal?: AbortSignal): Promise<Response> {
   if (!input || typeof input !== 'object' || Array.isArray(input) ||
       Object.keys(input).sort().join(',') !== 'operation,target_device_id') throw Error('Closed native workspace request required');
   const { target_device_id: target, operation } = input as Record<string, unknown>;
   const originalDevice = getLocalSessionDeviceId();
-  if (typeof target !== 'string' || !target || target.length > 128 || target === originalDevice)
-    throw Error('Explicit remote computer required');
-  prepareNativeRuntimeOperation(operation, target);
+  if (typeof target !== 'string' || !target || target.length > 128)
+    throw Error('Explicit computer required');
+  const request = prepareNativeRuntimeOperation(operation, target);
+  if (target === originalDevice) return requestOriginal(request);
   const originalOwner = await currentModelOwner(storage);
   const devices = await nativeRoster(storage);
   const peer = devices.find(device => device.deviceId === target);
