@@ -1,5 +1,6 @@
 'use strict';
 const {resolveCommandContext}=require('./device-pipeline-execution-context.cjs');
+const {pipelineDefinitionIdentity}=require('./device-pipeline-repository.cjs');
 const {sourceCustodyChanged,isClosedSourcePreflight}=require('./device-pipeline-source-preflight.cjs');
 // A target-owned authorization admits one frozen source attempt. This module
 // never registers an autonomous repository or interprets a remote shell string.
@@ -315,6 +316,7 @@ function createExternalNodeService(deps,options){
   async function prepare(row){
     const input=row.request,verified=row.verified;let grant;try{grant=authorization(row.authorizationId);verify(grant,verified);}catch(error){row.status='failed';row.closureConfirmed=true;row.reason='Native authorization unavailable before admission';row.completedAt=instant();saveRow(row);index.active=index.active.filter(id=>id!==row.id);save();return publicReceipt(row);}
     if(deps.isDraining())return publicReceipt(row);
+    const definitionIdentity=pipelineDefinitionIdentity(grant.repositoryUrl,grant.configPath);
     let handle,originReadKind;
     try{
       const retainedTarget=()=>index.active.some(id=>{
@@ -322,7 +324,7 @@ function createExternalNodeService(deps,options){
         const active=readRow(id),activeGrant=authorization(active.authorizationId,true);
         // Desktop and CLI commands in one definition share its mutable checkout.
         // Retain that source even when consecutive steps use different packages.
-        const sharedSource=activeGrant.configPath===grant.configPath;
+        const sharedSource=pipelineDefinitionIdentity(activeGrant.repositoryUrl,activeGrant.configPath)===definitionIdentity;
         // A newly queued request has not started source preparation. Preserve
         // FIFO order without letting it invalidate the owner already preparing.
         const queued=active.status==='waiting'||active.status==='preparing'&&!active.preparationStartedAt;
@@ -348,7 +350,7 @@ function createExternalNodeService(deps,options){
       const definitions=await deps.discover(repository,input.sourceCommit);
       // Split definitions share a YAML path and revision. Their qualified node
       // keys select the immutable platform plan on the destination runner.
-      const matchingDefinitions=definitions.filter(item=>item.configPath===grant.configPath&&
+      const matchingDefinitions=definitions.filter(item=>pipelineDefinitionIdentity(grant.repositoryUrl,item.configPath)===definitionIdentity&&
         item.configRevision===input.configRevision&&item.nodes.some(node=>node.key===input.nodeKey));
       if(matchingDefinitions.length!==1)throw Error('Frozen native configuration differs from the selected repository commit');
       const [definition]=matchingDefinitions;
@@ -384,7 +386,7 @@ function createExternalNodeService(deps,options){
       }
       if(handle.parentCustodyReference!==undefined){if(typeof handle.parentCustodyReference!=='string'||handle.parentCustodyReference.length>256)throw Error('Invalid retained parent custody reference');row.parentCustodyReference=handle.parentCustodyReference;saveRow(row);}
       held.set(row.id,handle);
-      const cache=deps.cacheRoot({id:'external-'+sha(deps.repositoryIdentity(grant.repositoryUrl)+'\0'+grant.configPath).slice(0,32),config:definition.config,packagePath:definition.packagePath});
+      const cache=deps.cacheRoot({id:'external-'+sha(deps.repositoryIdentity(grant.repositoryUrl)+'\0'+definitionIdentity).slice(0,32),config:definition.config,packagePath:path.posix.dirname(path.posix.dirname(definitionIdentity))});
       const cacheDirectory=node.branch?path.join(cache,'branches',node.branch):cache;
       const buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(cacheDirectory);
       row.packageName=definition.packageName;

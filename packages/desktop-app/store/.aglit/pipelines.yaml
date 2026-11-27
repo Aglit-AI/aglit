@@ -1,10 +1,11 @@
 version: 1
-name: Host
+name: Desktop Store
 stages:
   - parallel:
       mac-store:
         - id: build
           name: Build Mac App Store package
+          workingDirectory: packages/host-app
           command: pnpm run build:mac-app-store
           # Apple's code-signing timestamp service fails intermittently.
           retry: automatic
@@ -12,11 +13,13 @@ stages:
         - id: upload
           manualApproval: true
           name: Upload Mac App Store build
+          workingDirectory: packages/host-app
           command: pnpm run deploy:mac-app-store
           employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
         - id: production
           manualApproval: true
           name: Production (Mac App Store)
+          workingDirectory: packages/host-app
           command: pnpm run deploy
           metadata:
             - label: App Store Connect upload
@@ -323,6 +326,7 @@ stages:
           workflows:
             - id: update-demo-mac
               name: Update Miki demo device to latest
+              workingDirectory: packages/host-app
               task:
                 timeoutMinutes: 60
                 employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
@@ -342,6 +346,7 @@ stages:
       windows:
         - id: build
           name: Build Microsoft Store package
+          workingDirectory: packages/host-app
           command: pnpm run build
           metadata:
             - label: Partner Center (automatic submission and release)
@@ -349,6 +354,7 @@ stages:
           employeeId: d942cdcb-a4d8-4ecd-bfa7-c55106a6bc18
         - id: upload
           name: Upload validated Windows Store candidate
+          workingDirectory: packages/host-app
           command: pnpm run prepare:windows-store-submission
           enabledByDefault: true
           # Paused 2026-11-19: workflows are off; only the final store/production step needs Promote.
@@ -404,6 +410,7 @@ stages:
         # Use a new stage ID so the retired review gate does not pause certification.
         - id: certify
           name: Submit Windows candidate for certification
+          workingDirectory: packages/host-app
           command: pnpm run prepare:windows-store-submission
           # Paused 2026-11-19: workflows are off; only the final store/production step needs Promote.
           # workflows:
@@ -449,6 +456,7 @@ stages:
         - id: publish
           manualApproval: true
           name: Publish approved Windows candidate
+          workingDirectory: packages/host-app
           command: pnpm run prepare:windows-store-submission
           # Paused 2026-11-19: workflows are off; only the final store/production step needs Promote.
           # workflows:
@@ -797,6 +805,7 @@ stages:
           workflows:
             - id: update-demo-windows
               name: Update Joe demo device to latest
+              workingDirectory: packages/host-app
               task:
                 timeoutMinutes: 60
                 employeeId: 0d049cf5-b508-4f33-ac42-b6c4b6154a72
