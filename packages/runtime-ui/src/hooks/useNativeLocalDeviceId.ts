@@ -8,7 +8,7 @@ let localDeviceId: string | null = null;
 let pending: Promise<string | null> | undefined;
 
 /** Read the original native device, never the currently selected remote computer. */
-function readNativeLocalDeviceId(): Promise<string | null> {
+export function readNativeLocalDeviceId(): Promise<string | null> {
   if (localDeviceId) return Promise.resolve(localDeviceId);
   if (!isCustomerHostGuestView() &&
       (!isElectronDesktopContext() || getRemoteRuntime().enabled)) return Promise.resolve(null);

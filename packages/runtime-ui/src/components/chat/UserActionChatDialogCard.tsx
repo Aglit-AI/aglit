@@ -1,5 +1,14 @@
 import type { ReactNode } from 'react';
-import { ShieldCheck } from 'lucide-react';
+import { MessageCircle, ShieldCheck } from 'lucide-react';
+
+export function ChatInputNeededNotice() {
+  return (
+    <div role="status" className="inline-flex max-w-full items-center gap-2 rounded-xl border border-black bg-black px-3 py-2 text-xs font-semibold text-white">
+      <MessageCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+      Your input is needed
+    </div>
+  );
+}
 
 export type UserActionChatDialogCardProps = {
   title: string;

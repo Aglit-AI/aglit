@@ -103,6 +103,7 @@ export type TeamMember = {
   status: 'pending' | 'accepted' | 'revoked';
   /** When access was last removed; devices revoke keys enrolled before it. */
   revokedAt?: string;
+  invitedAt?: string;
   invitedBy?: string;
   inviterName?: string;
   acceptedAt?: string;
@@ -263,6 +264,7 @@ export function applyTeamOperation(
     teamName: team.teamName,
     managerName: team.managerName,
     managerEmail: team.managerEmail,
+    invitedAt: member?.invitedAt ?? (member?.deliveryStartedAt ? new Date(member.deliveryStartedAt).toISOString() : member?.acceptedAt),
     revision: policy.accessRevision ?? 0,
     canDecline: member?.role === 'member' && member.status === 'pending',
     status:
@@ -486,6 +488,7 @@ export function applyTeamOperation(
         role: 'member',
         status: 'pending',
         invitationId: crypto.randomUUID(),
+        invitedAt: new Date(now).toISOString(),
         invitedBy: email,
         inviterName: op.name || email,
         delivery: 'not_sent',
@@ -495,6 +498,7 @@ export function applyTeamOperation(
       delete target.legacyAccess;
       Object.assign(target, {
         status: 'pending',
+        invitedAt: new Date(now).toISOString(),
         invitedBy: email,
         inviterName: op.name || email,
         delivery: 'not_sent',

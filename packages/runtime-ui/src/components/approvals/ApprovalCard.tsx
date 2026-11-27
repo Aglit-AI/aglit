@@ -1,3 +1,4 @@
+import { NotificationActions } from '../notifications/NotificationActions';
 import { type ReactNode, useEffect, useState } from 'react';
 import type { SessionPausedAction } from '@aglit-ai/types';
 import { MousePointerClick } from 'lucide-react';
@@ -88,6 +89,7 @@ export function ApprovalCard({
       </figcaption>}
     </figure>}
     {!canDecide && denialReason && <p className={`text-xs ${muted}`}>{denialReason}</p>}
+    <NotificationActions>
     <div>
       {decided
         ? <div className="flex min-h-9 items-center justify-end gap-2">
@@ -100,6 +102,7 @@ export function ApprovalCard({
         title={failure || undefined}
         className="mt-1 min-h-4 truncate text-right text-xs leading-4 text-[var(--aglit-color-danger)]">{failure}</p>
     </div>
+    </NotificationActions>
   </div>;
 
   return <>{frame(card)}</>;

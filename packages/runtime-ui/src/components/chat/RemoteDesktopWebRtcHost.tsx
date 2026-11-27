@@ -23,6 +23,11 @@ import {
   createWebRtcPeerConnectionConfiguration,
   demoteWebRtcTailnetCandidate,
   demoteWebRtcTailnetSdp,
+  filterWebRtcDesktopIceCandidate,
+  filterWebRtcDesktopIceSdp,
+  readWebRtcDesktopIceAttemptFromOffer,
+  type WebRtcDesktopIceAttempt,
+  watchWebRtcTailnetPath,
   formatWebRtcDebugPayload,
   getWebRtcSelectedCandidatePairs,
   isWebRtcHostCursorShape,
@@ -69,6 +74,7 @@ type RemoteDesktopWebRtcRequest = {
   chatSessionId?: string;
   employeeId?: string;
   iceServers?: RTCIceServer[];
+  tailnetOnly?: boolean;
   createdAt?: number;
   updatedAt?: number;
   discoveryUpdatedAt?: number;
@@ -96,6 +102,7 @@ type LocalWebRtcPendingSessionsResult = {
     discoveryUpdatedAt?: number;
     hasAnswer?: boolean;
     iceServers?: RTCIceServer[];
+    tailnetOnly?: boolean;
     target?: {
       registeredDeviceId?: string;
       primaryLaptopDeviceId?: string;
@@ -197,6 +204,7 @@ type PendingScrollInputBatch = {
 
 type ActiveWebRtcHostConnection = {
   webAuthnCleanup: (() => void) | null;
+  tailnetGuardCleanup?: () => void;
   request: RemoteDesktopWebRtcRequest;
   peer: RTCPeerConnection;
   mediaStream: MediaStream;
@@ -1677,6 +1685,7 @@ export function RemoteDesktopWebRtcHostProvider({
     if (room?.empty) collaborationRoomsRef.current.delete(roomKey);
     connection.webAuthnCleanup?.();
     connection.webAuthnCleanup = null;
+    connection.tailnetGuardCleanup?.();
     if (connection.pollTimer != null) {
       window.clearTimeout(connection.pollTimer);
       connection.pollTimer = null;
@@ -3219,7 +3228,8 @@ export function RemoteDesktopWebRtcHostProvider({
           return true;
         }
 
-        const iceServers = normalizeWebRtcIceServers(request.iceServers);
+        const tailnetOnly = request.tailnetOnly === true;
+        const iceServers = tailnetOnly ? [] : normalizeWebRtcIceServers(request.iceServers);
         logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Creating host peer connection', {
           sessionId: currentSessionId,
           streamId: request.streamId,
@@ -3396,6 +3406,18 @@ export function RemoteDesktopWebRtcHostProvider({
           }
           cleanupHostConnection(request.webrtcSessionId);
         };
+        const tailnetTracks = new Set<MediaStreamTrack>();
+        const tailnetGuard = tailnetOnly ? watchWebRtcTailnetPath(peer, verified => {
+          for (const track of tailnetTracks) track.enabled = verified;
+          if (verified && isCurrentHost()) reportPeerState('connected');
+        }) : null;
+        if (tailnetGuard) {
+          connection.tailnetGuardCleanup = () => {
+            tailnetGuard.dispose();
+            for (const track of tailnetTracks) track.stop();
+            tailnetTracks.clear();
+          };
+        }
         const replaceCurrentVideoWithIpcFrameFallback = async (
           reason: string,
           resolutionHint?: DesktopCaptureResolutionHint
@@ -3419,6 +3441,7 @@ export function RemoteDesktopWebRtcHostProvider({
             closeFallback = () => {
               if (fallbackClosed) return;
               fallbackClosed = true;
+              for (const track of fallbackCapture.mediaStream.getVideoTracks()) tailnetTracks.delete(track);
               try { fallbackCapture.cleanup(); } catch { /* Still close owned tracks. */ }
               stopMediaStreamTracks(fallbackCapture.mediaStream);
             };
@@ -3434,18 +3457,31 @@ export function RemoteDesktopWebRtcHostProvider({
             if (videoSenders.length === 0) {
               return { ok: false, error: 'No video sender was available for fallback replacement' };
             }
+            if (tailnetGuard) {
+              fallbackVideoTrack.enabled = tailnetGuard.refresh();
+              tailnetTracks.add(fallbackVideoTrack);
+            }
             // Wait for every replacement, including a partial failure, before
             // disposing the candidate that an in-flight sender could still use.
             const replacements = await Promise.allSettled(
               videoSenders.map(sender => sender.replaceTrack(fallbackVideoTrack))
             );
+            if (tailnetGuard) {
+              for (const track of tailnetTracks) {
+                if (track.kind !== 'video' || peer.getSenders().some(sender => sender.track === track)) continue;
+                tailnetTracks.delete(track);
+                track.stop();
+              }
+            }
             const failed = replacements.find(result => result.status === 'rejected');
             if (failed?.status === 'rejected') throw failed.reason;
             if (!isCurrentHost() || connection.mediaStream !== previousStream) {
               return { ok: false, error: 'Host capture changed during fallback replacement' };
             }
             const audioUsesPreviousCapture = peer.getSenders().some(sender =>
-              sender.track?.kind === 'audio' && previousStream.getAudioTracks().includes(sender.track)
+              sender.track?.kind === 'audio' && (tailnetGuard
+                ? previousStream.getAudioTracks().length > 0
+                : previousStream.getAudioTracks().includes(sender.track))
             );
             displayStream = fallbackCapture.mediaStream;
             mediaCleanup = closeFallback;
@@ -3568,7 +3604,8 @@ export function RemoteDesktopWebRtcHostProvider({
             return;
           }
           while (pendingViewerIceCandidates.length > 0) {
-            const candidate = pendingViewerIceCandidates.shift();
+            const pendingCandidate = pendingViewerIceCandidates.shift();
+            const candidate = pendingCandidate ? applyIceCandidatePolicy(pendingCandidate, 'viewer') : null;
             if (!candidate) {
               continue;
             }
@@ -3667,7 +3704,8 @@ export function RemoteDesktopWebRtcHostProvider({
             });
           }
           if (peer.connectionState === 'connected') {
-            reportPeerState('connected');
+            if (!tailnetGuard) reportPeerState('connected');
+            else if (!tailnetGuard.refresh()) return;
             clearDisconnectedGrace();
             return;
           }
@@ -3719,7 +3757,7 @@ export function RemoteDesktopWebRtcHostProvider({
                 streamId: request.streamId,
               },
               invoke: invokeWebAuthn,
-              isCurrent: isCurrentHost,
+              isCurrent: () => isCurrentHost() && (!tailnetGuard || tailnetGuard.refresh()),
               onClosed: () => {
                 if (connection.webAuthnCleanup === cleanupWebAuthn) {
                   connection.webAuthnCleanup = null;
@@ -3790,7 +3828,7 @@ export function RemoteDesktopWebRtcHostProvider({
             // disconnected/failed handlers decide lifecycle so input bursts cannot tear down video.
           };
           channel.onmessage = nextEvent => {
-            if (!isCurrentHost()) {
+            if (!isCurrentHost() || (tailnetGuard && !tailnetGuard.refresh())) {
               return;
             }
             let parsed: unknown;
@@ -4101,11 +4139,23 @@ export function RemoteDesktopWebRtcHostProvider({
           })),
         });
         for (const track of hostTracks) {
-          peer.addTrack(track, displayStream);
+          const senderTrack = tailnetGuard ? track.clone() : track;
+          if (tailnetGuard) {
+            senderTrack.enabled = false;
+            tailnetTracks.add(senderTrack);
+          }
+          peer.addTrack(senderTrack, displayStream);
         }
         void applyDesktopVideoSenderQualityProfile(peer);
 
         const preferDirectDesktop = (request.streamType ?? 'desktop') === 'desktop';
+        let iceAttempt: WebRtcDesktopIceAttempt | null = tailnetOnly ? 'tailnet' : null;
+        const applyIceCandidatePolicy = (candidate: RTCIceCandidateInit, side: 'viewer' | 'host') => {
+          if (iceAttempt) return filterWebRtcDesktopIceCandidate(candidate.candidate ?? '', iceAttempt, side) ? candidate : null;
+          return preferDirectDesktop ? demoteWebRtcTailnetCandidate(candidate) : candidate;
+        };
+        const applyIceSdpPolicy = (sdp: string, side: 'viewer' | 'host') => iceAttempt
+          ? filterWebRtcDesktopIceSdp(sdp, iceAttempt, side) : preferDirectDesktop ? demoteWebRtcTailnetSdp(sdp) : sdp;
         if (preferDirectDesktop) {
           let backedOff = false;
           let stableSamples = 0;
@@ -4168,7 +4218,8 @@ export function RemoteDesktopWebRtcHostProvider({
             return;
           }
           const rawCandidate = event.candidate.toJSON();
-          const candidate = preferDirectDesktop ? demoteWebRtcTailnetCandidate(rawCandidate) : rawCandidate;
+          const candidate = applyIceCandidatePolicy(rawCandidate, 'host');
+          if (!candidate) return;
           hostCandidateCount += 1;
           logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Emitting host ICE candidate', {
             streamId: request.streamId,
@@ -4323,10 +4374,14 @@ export function RemoteDesktopWebRtcHostProvider({
                 const offerReceivedAt = answerStartedAt;
                 const answerSdp = await withHostOperationTimeout(
                   (async () => {
-                    const offerSdp = String(event.payload.sdp);
+                    const offer = readWebRtcDesktopIceAttemptFromOffer(String(event.payload.sdp));
+                    if (!tailnetOnly && preferDirectDesktop) {
+                      iceAttempt = offer.attempt;
+                      if (iceAttempt === 'tailnet') peer.setConfiguration({ ...peer.getConfiguration(), iceServers: [] });
+                    }
                     await peer.setRemoteDescription({
                       type: 'offer',
-                      sdp: preferDirectDesktop ? demoteWebRtcTailnetSdp(offerSdp) : offerSdp,
+                      sdp: applyIceSdpPolicy(offer.sdp, 'viewer'),
                     });
                     await flushPendingViewerIceCandidates();
                     for (const transceiver of peer.getTransceivers()) {
@@ -4357,7 +4412,7 @@ export function RemoteDesktopWebRtcHostProvider({
                       webrtcSessionId: request.webrtcSessionId,
                     });
                     const localAnswerSdp = peer.localDescription?.sdp ?? answer.sdp ?? '';
-                    return preferDirectDesktop ? demoteWebRtcTailnetSdp(localAnswerSdp) : localAnswerSdp;
+                    return applyIceSdpPolicy(localAnswerSdp, 'host');
                   })(),
                   WEBRTC_HOST_ANSWER_TIMEOUT_MS,
                   'Timed out creating WebRTC host answer'
@@ -4396,12 +4451,14 @@ export function RemoteDesktopWebRtcHostProvider({
                   webrtcSessionId: request.webrtcSessionId,
                   streamId: request.streamId,
                   offerToRemoteDescriptionMs: answerStartedAt - offerReceivedAt,
+                  iceAttempt,
                   answerCreateAndSubmitMs: Date.now() - answerStartedAt,
                   startupMs: Date.now() - hostStartRequestedAt,
                 });
               } else if (event?.type === 'ice' && event?.payload?.candidate) {
                 const rawCandidate = event.payload.candidate as RTCIceCandidateInit;
-                const candidate = preferDirectDesktop ? demoteWebRtcTailnetCandidate(rawCandidate) : rawCandidate;
+                const candidate = applyIceCandidatePolicy(rawCandidate, 'viewer');
+                if (!candidate) continue;
                 viewerCandidateCount += 1;
                 logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Applying viewer ICE candidate', {
                   sessionId: currentSessionId,
@@ -4675,6 +4732,7 @@ export function RemoteDesktopWebRtcHostProvider({
             chatSessionId,
             employeeId: typeof sessionRecord?.employeeId === 'string' ? sessionRecord.employeeId : undefined,
             iceServers: normalizeWebRtcIceServers(sessionRecord?.iceServers),
+            tailnetOnly: sessionRecord.tailnetOnly === true,
             createdAt,
             updatedAt,
             discoveryUpdatedAt,

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { localDeviceId } from '../api/local-device-transport';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 
 import { runtimeAPI } from '../api/runtime-api';
@@ -199,10 +200,17 @@ async function readDeviceInventory(
  * While `live`, each computer pushes its to-do inventory and active chats on one
  * stream: a request someone else answers leaves the list at once, and only a
  * pending-request change re-reads approval items. */
+function subscribeToPhoneDevice(listener: () => void) {
+  window.addEventListener('aglit-local-device-changed', listener);
+  return () => window.removeEventListener('aglit-local-device-changed', listener);
+}
+
 export function useNotificationActionCount(devices: readonly NotificationDevice[] | string, { live = false }: { live?: boolean } = {}) {
   const account = useWebChatDockStore(state => state.accountScopeKey);
   const inventory: readonly NotificationDevice[] = typeof devices === 'string' ? [{ deviceId: devices }] : devices;
+  const phoneDeviceId = useSyncExternalStore(subscribeToPhoneDevice, localDeviceId, () => null);
   const deviceOwners = new Map<string, string | null>();
+  if (phoneDeviceId) deviceOwners.set(phoneDeviceId, null);
   for (const { deviceId, employeeId } of inventory) {
     // Every accessible computer is read on its own e2e connection; one failing never hides the others.
     if (deviceId) deviceOwners.set(deviceId, employeeId || deviceOwners.get(deviceId) || null);

@@ -7,7 +7,7 @@ import { useRemoteBootstrapStore } from '@/stores/remoteBootstrapStore';
 import { detectMobileEmbed } from '@/utils/mobileEmbed';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useRecentConversationsPreload } from '@/hooks/useRecentConversationsPreload';
-import { runRouteTransition } from '@/utils/appNavigation';
+import { getRememberedProjectsHost, runRouteTransition } from '@/utils/appNavigation';
 
 import React, { useCallback, useRef, useState } from 'react';
 
@@ -122,7 +122,8 @@ export function EmployeePageHeader({
     const path = `${target.pathname}${target.search}${target.hash}`;
     if (path === `${window.location.pathname}${window.location.search}${window.location.hash}`) return;
     const scope = window.history.state?.aglitRemoteRouteScope;
-    const deviceId = recentChatDeviceId ?? scope?.deviceId ?? null;
+    const projectHost = target.pathname === '/projects' ? getRememberedProjectsHost() : undefined;
+    const deviceId = projectHost ?? recentChatDeviceId ?? scope?.deviceId ?? null;
     window.history.pushState({
       aglitRemoteRouteScope: {
         deviceId,
@@ -360,7 +361,7 @@ export function EmployeePageHeader({
         {!isConsoleWeb && !compactHeader ? <UpgradeToProButton /> : null}
         {chatSearch}
         {reviewSummary && !compactHeader ? (
-          <div className="hidden min-w-0 items-center justify-center gap-2 lg:flex lg:flex-1">
+          <div className="flex min-w-0 items-center justify-center gap-2 lg:flex-1">
             {reviewSummary}
           </div>
         ) : null}

@@ -34,6 +34,8 @@ import { RemoteDesktopHostService } from '../services/core/desktop/remote-deskto
 import { emitRemoteDesktopWebRtcRequest } from '../services/core/desktop/remote-desktop-webrtc-request-bus';
 import { StreamStateRepository } from '../runtime/desktop-streams';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
+import type { RemoteAccessService } from '../services/remote/remote-access-service';
+import { SystemSettingsService } from '../services/system-settings-service';
 import { isAuthorizedRemoteDesktopInputTarget } from './remote-desktop-webrtc-input-target';
 import { getMacWebRtcAppInputCapabilities } from '../services/core/desktop/macos-webrtc-input-worker';
 
@@ -58,6 +60,18 @@ const publicSessionTarget = (target: RemoteDesktopWebRtcSessionTarget | undefine
 };
 
 const getRemoteDesktopWebRtcService = () => container.resolve(RemoteDesktopWebRtcService);
+const issueViewerTurn = (session: ReturnType<RemoteDesktopWebRtcService['createSession']>) => {
+  if (session.tailnetOnly || !session.remoteClientSessionId || !container.isRegistered('RemoteAccessService')) return null;
+  return container.resolve<RemoteAccessService>('RemoteAccessService').issueRemoteDesktopTurnIceServer(session.sessionId);
+};
+const readHostTailnetOnly = async (): Promise<boolean> => {
+  const { remoteDesktopTailnetOnly } = await container.resolve(SystemSettingsService).getSettings();
+  if (remoteDesktopTailnetOnly === undefined) return false;
+  if (typeof remoteDesktopTailnetOnly !== 'boolean') {
+    throw new Error('Invalid host desktop transport policy');
+  }
+  return remoteDesktopTailnetOnly;
+};
 const getRemoteDesktopHostService = () => container.resolve(RemoteDesktopHostService);
 const getDesktopService = () => container.resolve(DesktopService);
 const getStreamStateRepository = () => container.resolve(StreamStateRepository);
@@ -792,7 +806,8 @@ export function addRemoteDesktopWebRtcRoutes(
         ) {
           return;
         }
-        const iceServers = await resolveRequestIceServers(req);
+        const tailnetOnly = await readHostTailnetOnly();
+        const iceServers = tailnetOnly ? [] : await resolveRequestIceServers(req);
         const webrtc = getRemoteDesktopWebRtcService();
         const fanout = getCloudflareStreamFanout(requestedTarget);
         const hostTarget = fanout
@@ -803,7 +818,8 @@ export function addRemoteDesktopWebRtcRoutes(
           hostContext.chatSessionId,
           hostContext.streamId,
           hostTarget,
-          iceServers
+          iceServers,
+          tailnetOnly
         );
         const sessionIceServers = session.iceServers ?? getRemoteDesktopWebRtcIceServers();
         const hostReadyPromise = waitForWebRtcHostReady(session.sessionId);
@@ -817,6 +833,7 @@ export function addRemoteDesktopWebRtcRoutes(
             chatSessionId: hostContext.chatSessionId,
             employeeId: hostContext.employeeId,
             iceServers: sessionIceServers,
+            tailnetOnly: session.tailnetOnly,
             ...(requestedTarget?.registeredDeviceId ? {
               registeredDeviceId: requestedTarget.registeredDeviceId,
               attachmentOwnerKey: requestedTarget.attachmentOwnerKey,
@@ -845,6 +862,7 @@ export function addRemoteDesktopWebRtcRoutes(
           webrtcSessionId: session.sessionId,
           chatSessionId: hostContext.chatSessionId,
           iceServers: sessionIceServers,
+          tailnetOnly: session.tailnetOnly,
           ...(requestedTarget?.registeredDeviceId ? {
               registeredDeviceId: requestedTarget.registeredDeviceId,
               attachmentOwnerKey: requestedTarget.attachmentOwnerKey,
@@ -888,6 +906,8 @@ export function addRemoteDesktopWebRtcRoutes(
           elapsedMs: Date.now() - startedAt,
           hostReady,
         });
+        const viewerTurn = await issueViewerTurn(session);
+        if (viewerTurn) res.setHeader('Cache-Control', 'no-store');
         return res.json({
           success: true,
           sessionId: session.sessionId,
@@ -895,7 +915,8 @@ export function addRemoteDesktopWebRtcRoutes(
           employeeId: session.employeeId,
           streamId: session.streamId,
           target: publicSessionTarget(session.target),
-          iceServers: sessionIceServers,
+          iceServers: viewerTurn ? [...sessionIceServers, viewerTurn] : sessionIceServers,
+          tailnetOnly: session.tailnetOnly,
           createdAt: session.createdAt,
           hostReady,
           host: hostStatus,
@@ -961,7 +982,8 @@ export function addRemoteDesktopWebRtcRoutes(
         if (!streamId) {
           return res.status(400).json({ success: false, error: 'streamId is required' });
         }
-        const iceServers = await resolveRequestIceServers(req);
+        const tailnetOnly = await readHostTailnetOnly();
+        const iceServers = tailnetOnly ? [] : await resolveRequestIceServers(req);
         console.log(`📡 [${logPrefix}] WebRTC session create:start`, {
           chatSessionId,
           employeeId: requestEmployeeId,
@@ -988,7 +1010,8 @@ export function addRemoteDesktopWebRtcRoutes(
           chatSessionId,
           streamId,
           hostTarget,
-          iceServers
+          iceServers,
+          tailnetOnly
         );
         const sessionIceServers = session.iceServers ?? getRemoteDesktopWebRtcIceServers();
         const hostReadyPromise = waitForWebRtcHostReady(session.sessionId);
@@ -1001,6 +1024,7 @@ export function addRemoteDesktopWebRtcRoutes(
             chatSessionId,
             employeeId: requestEmployeeId,
             iceServers: sessionIceServers,
+            tailnetOnly: session.tailnetOnly,
             ...(requestedTarget?.registeredDeviceId ? {
               registeredDeviceId: requestedTarget.registeredDeviceId,
               attachmentOwnerKey: requestedTarget.attachmentOwnerKey,
@@ -1028,6 +1052,7 @@ export function addRemoteDesktopWebRtcRoutes(
           webrtcSessionId: session.sessionId,
           chatSessionId,
           iceServers: sessionIceServers,
+          tailnetOnly: session.tailnetOnly,
           ...(requestedTarget?.registeredDeviceId ? {
               registeredDeviceId: requestedTarget.registeredDeviceId,
               attachmentOwnerKey: requestedTarget.attachmentOwnerKey,
@@ -1072,13 +1097,16 @@ export function addRemoteDesktopWebRtcRoutes(
           elapsedMs: Date.now() - startedAt,
           hostReady,
         });
+        const viewerTurn = await issueViewerTurn(session);
+        if (viewerTurn) res.setHeader('Cache-Control', 'no-store');
         return res.json({
           success: true,
           sessionId: session.sessionId,
           chatSessionId: session.chatSessionId,
           streamId: session.streamId,
           target: publicSessionTarget(session.target),
-          iceServers: sessionIceServers,
+          iceServers: viewerTurn ? [...sessionIceServers, viewerTurn] : sessionIceServers,
+          tailnetOnly: session.tailnetOnly,
           createdAt: session.createdAt,
           hostReady,
           ...(appInputCapabilities ? { appInputCapabilities } : {}),

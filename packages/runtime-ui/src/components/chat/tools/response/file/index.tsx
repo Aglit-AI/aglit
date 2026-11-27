@@ -405,7 +405,7 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
       : searchTitle;
   return (
     <div
-      className="flex min-w-0 flex-col gap-1.5 py-1 text-black"
+      className="flex min-w-0 flex-col gap-1.5 py-1 tool-preview-text"
       data-testid="file-search-response-card"
     >
       <ToolPreviewHeader
@@ -414,7 +414,7 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
         tone={hasError ? 'error' : 'default'}
       />
       {subject || displaySearchPath ? (
-        <div className="break-words text-[10px] leading-[14px] text-black/55">
+        <div className="break-words text-[10px] leading-[14px] tool-preview-secondary">
           {subject ? describeSearchQuery(redactSessionPathsInText(subject) ?? subject, isContentSearch) : ''}
           {subject && displaySearchPath ? ' in ' : ''}
           {displaySearchPath ? <span title={displaySearchPath}>“{truncatePathPrefix(displaySearchPath)}”</span> : null}
@@ -422,12 +422,12 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
       ) : null}
       {previewLines.length > 0 ? (
         <ul
-          className="min-w-0 space-y-0.5 border-t border-black/10 pt-1 font-mono text-[9px] leading-tight text-black/75"
+          className="min-w-0 space-y-0.5 border-t tool-preview-border pt-1 font-mono text-[9px] leading-tight"
           data-testid="file-search-result-list"
         >
           {previewLines.map((line, index) => (
             <li key={`${line}-${index}`} className="flex min-w-0 items-center gap-1">
-              <File size={10} className="shrink-0 text-black/45" />
+              <File size={10} className="shrink-0 tool-preview-secondary" />
               <span
                 className="min-w-0 truncate text-left"
                 style={{ direction: 'rtl' }}
@@ -438,7 +438,7 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
             </li>
           ))}
           {typeof matchCount === 'number' && matchCount > previewLines.length ? (
-            <li className="pl-3.5 text-black/45">+{matchCount - previewLines.length} more</li>
+            <li className="pl-3.5 tool-preview-secondary">+{matchCount - previewLines.length} more</li>
           ) : null}
         </ul>
       ) : null}

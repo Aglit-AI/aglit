@@ -1,6 +1,22 @@
 import { withNextHistoryDepth } from './appHistoryDepth';
 import { buildEmployeeChatPath } from '@aglit-ai/types';
 import { isLocalDesktopRoute, matchRemoteRoute } from '../config/remote-route-paths';
+import { getRemoteUserEmail } from '../config/api-auth-storage';
+
+const projectsHostKey = () => {
+  const account = getRemoteUserEmail();
+  return account ? `aglit.projects-host:${account.toLowerCase()}` : undefined;
+};
+
+export function rememberProjectsHost(deviceId: string): void {
+  const key = projectsHostKey();
+  try { if (key) window.sessionStorage.setItem(key, deviceId); } catch { return; }
+}
+
+export function getRememberedProjectsHost(): string | undefined {
+  const key = projectsHostKey();
+  try { return key ? window.sessionStorage.getItem(key) ?? undefined : undefined; } catch { return undefined; }
+}
 
 export function buildAppChatUrl(employeeId: string, sessionId: string): string {
   const route = matchRemoteRoute(window.location.pathname, window.location.search);

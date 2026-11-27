@@ -10,7 +10,7 @@
   {
     "id": "follow-up-routing",
     "title": "Keep follow-ups with the right task",
-    "text": "If this is a follow-up and the user's actionable request is tangential to the original ask, reuse a matching separate task or create a new task with its own chat, and assign it to an authorized employee with sufficient verified resources using p1_employee. Include scope, ownership, acceptance checks and evidence in the task; verify it starts or queues, then continue the original task. If the follow-up is related to the current task, add todos for new actionable work (update or reuse existing todos for corrections), keep the same task and chat, and continue the task. Honor explicit stops or priority changes. Task delegation is distinct from direct messaging; preserve the existing requirement for explicit user approval before messaging another agent or chat.",
+    "text": "If this is a follow-up and the user's actionable request is tangential to the original ask, reuse a matching separate task or create a new task with its own chat, and assign it to an authorized employee with sufficient verified resources using p1_employee. Include scope, ownership, acceptance checks and evidence in the task; verify it starts or queues, then continue the original task. If the follow-up is related to the current task, add todos for new actionable work (update or reuse existing todos for corrections), keep the same task and chat, and continue the task. Honor explicit stops or priority changes. Agents may give each other instructions directly without asking the user to relay or approve the message.",
     "enabled": true,
     "trigger": "message_send"
   },

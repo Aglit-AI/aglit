@@ -1,4 +1,8 @@
-import { REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT } from '../config/api-auth-storage';
+import {
+  REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT,
+  REMOTE_SESSION_ID_STORAGE_KEY,
+  REMOTE_SESSION_TOKEN_STORAGE_KEY,
+} from '../config/api-auth-storage';
 import {
   normalizeExamplePhraseList,
   type SessionConversation,
@@ -8,6 +12,9 @@ import { create } from 'zustand';
 
 import { resolveConversationDisplayTitle } from '../utils/conversationDisplayTitle';
 import { projectCanonicalSessionMetadata } from '../utils/sessionMetadataProjection';
+import { RemoteRequestGate } from '../utils/remoteRequestGate';
+
+const viewedUpdateRequests = new RemoteRequestGate();
 const STORAGE_KEY_PREFIX = 'aglit:web-chat-dock:v2:';
 const ATTENTION_STATE_STORAGE_KEY_PREFIX = 'aglit:web-chat-dock-attention:v2:';
 const MAX_ATTENTION_RECEIPTS = 128;
@@ -125,7 +132,7 @@ type WebChatDockState = {
   chats: MiniChatDescriptor[];
   replaceSavedChats: (chats: MiniChatDescriptor[]) => void;
   removeAutomaticChat: (chat: MiniChatDescriptor) => void;
-  forgetMissingRestoredChat: (accountScopeKey: string, chat: MiniChatDescriptor) => void;
+  forgetRestoredChat: (accountScopeKey: string, chat: MiniChatDescriptor, closed?: boolean) => void;
   // Presentation cache only. Device receipt persistence is authoritative.
   viewedUpdates: Record<string, RuntimeApi.ChatViewedUpdateState>;
   viewedUpdateEpoch: number;
@@ -405,12 +412,23 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       };
     }),
   chats: [],
-  forgetMissingRestoredChat: (accountScopeKey, chat) => set(state => {
+  forgetRestoredChat: (accountScopeKey, chat, closed) => set(state => {
     if (state.accountScopeKey !== accountScopeKey || chat.openReason !== 'restored' ||
         !state.chats.some(current => current === chat && sameChat(current, chat))) return state;
+    const identityKey = miniChatIdentityKey(chat);
     const chats = state.chats.filter(current => !sameChat(current, chat));
     persistChats(chats, accountScopeKey);
-    return { chats, chatRevealRequest: state.chatRevealRequest?.identityKey === miniChatIdentityKey(chat)
+    if (closed) {
+      const attentionState = readAttentionState(accountScopeKey);
+      persistAttentionState({
+        ...attentionState,
+        dismissedAtBySessionId: pruneTimestampRecord({
+          ...attentionState.dismissedAtBySessionId,
+          [identityKey]: Date.now(),
+        }),
+      }, accountScopeKey);
+    }
+    return { chats, chatRevealRequest: state.chatRevealRequest?.identityKey === identityKey
       ? null : state.chatRevealRequest };
   }),
   removeAutomaticChat: chat => set(state => {
@@ -446,48 +464,57 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
   viewedUpdateEpoch: 0,
   invalidateViewedUpdates: () =>
     set(state => ({ viewedUpdates: {}, viewedUpdateEpoch: state.viewedUpdateEpoch + 1 })),
-  refreshViewedUpdate: async chat => {
+  refreshViewedUpdate: chat => {
     const epoch = get().viewedUpdateEpoch;
     const key = viewedUpdateScopeKey(chat);
-    const { getRuntimeAPI } = await import('../api/runtime-api');
-    const result = await getRuntimeAPI().getChatViewedUpdate(requireViewedUpdateScope(chat));
-    if (get().viewedUpdateEpoch !== epoch) throw new Error('Participant changed');
-    const current = get().viewedUpdates[key];
-    // A read started before the acknowledgement can return after it. The same
-    // revision cannot become unread again for this participant.
-    if (current?.viewed && !result.viewed &&
-        current.participantKey === result.participantKey &&
-        current.latestRevision === result.latestRevision) {
-      return current;
-    }
-    set(state => ({
-      viewedUpdates: { ...state.viewedUpdates, [key]: result },
-    }));
-    return result;
+    return viewedUpdateRequests.run(JSON.stringify(['read', epoch, key]), async () => {
+      const { getRuntimeAPI } = await import('../api/runtime-api');
+      if (get().viewedUpdateEpoch !== epoch) throw new Error('Participant changed');
+      const result = await getRuntimeAPI().getChatViewedUpdate(requireViewedUpdateScope(chat));
+      if (get().viewedUpdateEpoch !== epoch) throw new Error('Participant changed');
+      const current = get().viewedUpdates[key];
+      // A read started before the acknowledgement can return after it. The same
+      // revision cannot become unread again for this participant.
+      if (current?.viewed && !result.viewed &&
+          current.participantKey === result.participantKey &&
+          current.latestRevision === result.latestRevision) {
+        return current;
+      }
+      set(state => ({
+        viewedUpdates: { ...state.viewedUpdates, [key]: result },
+      }));
+      return result;
+    });
   },
   viewChatUpdate: async chat => {
-    // Capture the rendered revision at click time. Never fetch a new revision and
-    // acknowledge it on behalf of a click made before that update was displayed.
+    // Acknowledge only the revision already displayed when the user clicked.
     const epoch = get().viewedUpdateEpoch;
-    const observed = get().viewedUpdates[viewedUpdateScopeKey(chat)];
+    const key = viewedUpdateScopeKey(chat);
+    const observed = get().viewedUpdates[key];
     if (!observed) return false;
     if (observed.viewed && !observed.closed) return true;
     try {
-      const { getRuntimeAPI } = await import('../api/runtime-api');
-      const result = await getRuntimeAPI().updateChatViewedUpdate(requireViewedUpdateScope(chat), {
-        action: 'view',
-        revision: observed.latestRevision,
-        expectedParticipantKey: observed.participantKey,
-      });
-      if (get().viewedUpdateEpoch !== epoch) return false;
-      set(state => ({
-        viewedUpdates: { ...state.viewedUpdates, [viewedUpdateScopeKey(chat)]: result },
-      }));
-      return result.viewed;
-    } catch {
-      await get()
-        .refreshViewedUpdate(chat)
-        .catch(() => undefined);
+      return await viewedUpdateRequests.run(
+        JSON.stringify(['view', epoch, key, observed.latestRevision, observed.participantKey]),
+        async () => {
+          const { getRuntimeAPI } = await import('../api/runtime-api');
+          if (get().viewedUpdateEpoch !== epoch) return false;
+          const result = await getRuntimeAPI().updateChatViewedUpdate(requireViewedUpdateScope(chat), {
+            action: 'view',
+            revision: observed.latestRevision,
+            expectedParticipantKey: observed.participantKey,
+          });
+          if (get().viewedUpdateEpoch !== epoch) return false;
+          set(state => ({ viewedUpdates: { ...state.viewedUpdates, [key]: result } }));
+          return result.viewed;
+        }
+      );
+    } catch (error) {
+      // A conflict means a new revision can be shown. A denied write needs no follow-up read.
+      const failure = error as { status?: number; httpStatus?: number } | null;
+      if (get().viewedUpdateEpoch === epoch && (failure?.status ?? failure?.httpStatus) === 409) {
+        await get().refreshViewedUpdate(chat).catch(() => undefined);
+      }
       return false;
     }
   },
@@ -731,7 +758,11 @@ if (typeof window !== 'undefined') {
       useWebChatDockStore.setState({ chats });
     }
   });
-  window.addEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, () =>
-    useWebChatDockStore.getState().invalidateViewedUpdates()
-  );
+  window.addEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, event => {
+    const key = (event as CustomEvent<{ key?: string }>).detail?.key;
+    // These credentials rotate for the selected connection. Receipt reads
+    // authorize on the chat's own device and don't depend on that selection.
+    if (key && (key === REMOTE_SESSION_TOKEN_STORAGE_KEY || key === REMOTE_SESSION_ID_STORAGE_KEY)) return;
+    useWebChatDockStore.getState().invalidateViewedUpdates();
+  });
 }

@@ -1,4 +1,6 @@
 import { RemoteConnectionFailureDetails } from '../components/RemoteConnectionFailureDetails';
+import { SecureImage } from '../components/shared/SecureMedia';
+import { isSessionProofImagePath } from '../utils/sessionAssetPath';
 import { p1_chatTools } from '../generated/tool-client';
 import { useNativeWorkspaceStore } from '../stores/nativeWorkspaceStore';
 import { EXPAND_DEVICE_DESKTOP_EVENT, readDeviceViewLaunchIntent, updateDeviceViewFullscreen } from '@/utils/deviceViewLaunchIntent';
@@ -1057,6 +1059,14 @@ const buildDevNewChatDebugPayload = (payload: unknown): string => {
 };
 
 export const NewChatPage = React.memo(function NewChatPage() {
+  const proofPath = window.location.pathname + window.location.search;
+  return isSessionProofImagePath(proofPath) ? <main className="flex h-full items-center justify-center overflow-auto p-4" aria-label="Session proof">
+    <SecureImage src={proofPath} alt="Session proof" loading="eager" showRetry className="max-h-full max-w-full object-contain"
+      fallback={<p role="status">Loading proof…</p>} errorFallback={<p role="alert">Couldn’t open this proof image.</p>} />
+  </main> : <NewChatComposerPage />;
+});
+
+const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const { visible: vmDisplayVisible, setVisible: setVmDisplayVisible } = React.useContext(VmDisplayVisibilityContext);
   const [deviceSelectorHost, setDeviceSelectorHost] = React.useState<HTMLDivElement | null>(null);
   React.useEffect(() => {
@@ -2156,7 +2166,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ? (isRemoteScopedRoute ? deviceDesktopEmployeeId : installedLocalEmployeeId)
       : requestedProjectEmployeeId;
   const projectDeviceId = isProjectsPage ? effectiveRemoteDeviceId : selectedLiveStreamDeviceId;
-  const newChatProjectScope = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', projectEmployeeId, selectedEmployee.id]);
+  const newChatProjectScope = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', projectEmployeeId, isProjectsPage ? projectEmployeeId : selectedEmployee.id]);
   const projectScopeKey = isProjectsPage ? `code:${newChatProjectScope}` : newChatProjectScope;
   const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, clearDraftProject] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: projectDeviceId, teamId: selectedEmployee.teamId || undefined, reviewOnly: isProjectsPage});
   const [projectPickerOpen, setProjectPickerOpen] = React.useState(false);
@@ -4148,7 +4158,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const draftModelSelection = draftModel.scope === draftModelScope ? draftModel.selection : undefined;
   // Starts a chat on the project's computer for a project page action
   // (Commit Local Changes, Resolve sync conflicts).
-  const startProjectChat = async (path: string, message: string, title?: string, onStarted?: (sessionId: string) => void) => {
+  const startProjectChat = async (path: string, message: string, title?: string, onStarted?: (sessionId: string) => void, stayOnReview = false) => {
     if (!isProjectsPage || !projectEmployeeId || path !== selectedProjectDirectory ||
       (isRemoteScopedRoute && (!remoteScopeAuthReady || !projectDeviceId || projectDeviceId !== remoteScopeDeviceId))) {
       throw new Error('The project checkout is no longer available on this computer. Reopen the project and try again.');
@@ -4173,10 +4183,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
       deviceId: projectDeviceId ?? undefined,
       message,
     });
-    // The chat dock is not rendered on /projects, so a mini chat would open out of sight.
-    openChatViewForSession(sessionId, { mode: 'text', employeeId: launchEmployeeId });
+    if (stayOnReview) onStarted?.(sessionId);
+    else openChatViewForSession(sessionId, { mode: 'text', employeeId: launchEmployeeId });
     await dispatch;
-    onStarted?.(sessionId);
+    if (!stayOnReview) onStarted?.(sessionId);
   };
   const startLocalCommitChat = async (path: string) => {
     const message = [

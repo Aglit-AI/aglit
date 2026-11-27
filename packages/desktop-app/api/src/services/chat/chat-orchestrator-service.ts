@@ -132,6 +132,7 @@ import {
 import { canQueuePendingTodoFollowUp, queuePendingTodoFollowUp, readPendingTodoFollowUpState } from './pending-todo-follow-up';
 import type { PendingTodo } from './pending-todo-follow-up';
 import { recoverFailedTurn } from './failed-turn-recovery';
+import { readClarificationWaitState, writeClarificationWaitState } from './clarification-wait-state';
 import { ProviderDispatchResourceGuard } from './provider-dispatch-resource-guard';
 type AutomaticProviderOwnership = {
   sessionIds?: readonly string[];
@@ -3989,6 +3990,9 @@ export function markSessionAsClarificationRequested(sessionId: string): void {
     }
   }
   clarificationSessions.add(sessionId);
+  writeClarificationWaitState(
+    resolveSessionPath(container.resolve(FileStorageManager), { sessionId }), true
+  );
   activeToolCounts.delete(sessionId);
 }
 
@@ -3996,13 +4000,20 @@ export function markSessionAsClarificationRequested(sessionId: string): void {
  * Check if a session requested clarification.
  */
 export function wasSessionClarificationRequested(sessionId: string): boolean {
-  return clarificationSessions.has(sessionId);
+  if (!sessionId) return false;
+  return clarificationSessions.has(sessionId) || readClarificationWaitState(
+    resolveSessionPath(container.resolve(FileStorageManager), { sessionId })
+  );
 }
 
 /**
  * Clear clarification tracking for a session.
  */
 export function clearClarificationFlag(sessionId: string): void {
+  if (!sessionId) return;
+  writeClarificationWaitState(
+    resolveSessionPath(container.resolve(FileStorageManager), { sessionId }), false
+  );
   clarificationSessions.delete(sessionId);
 }
 

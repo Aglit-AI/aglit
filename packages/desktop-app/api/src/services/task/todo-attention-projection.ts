@@ -18,6 +18,7 @@ import type { TaskService } from './task-service';
 
 type TodoCandidate = {
   sessionId: string; employeeId: string; taskId?: string; taskName?: string; ticketId?: string;
+  raisedAt?: string; finishedAt?: string;
 };
 /** A to-do as a Notifications card shows it (text trimmed; proof kept as references only). */
 export type AttentionTodo = Pick<SessionTodoItem,
@@ -52,6 +53,11 @@ const REPLY_READ_WAIT_MS = 1_500;
 const REPLY_MAX_CHARS = 4_000;
 const CARD_TODO_LIMIT = 30;
 const OPEN_TODO_LIMIT = 8;
+const validTimestamp = (value: unknown) => {
+  if (typeof value !== 'string' && typeof value !== 'number' && !(value instanceof Date)) return undefined;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+};
 // Clients reject frames over 2 MiB; details stop well before that.
 const DETAIL_BUDGET_CHARS = 900_000;
 const replyKey = (employeeId: string, sessionId: string, review = false) =>
@@ -273,34 +279,55 @@ export class TodoAttentionProjection {
   private async compute(): Promise<TodoAttention> {
     const { approvals, tasks: taskService, todos } = this.deps;
     await approvals.ensureStorageLoaded();
+    const tasks = await taskService.listTasks({ includeLatestRuns: false });
+    const sessionGeneration = this.generation;
     const sessions = getActiveProviderInvocations();
     const candidates = new Map<string, TodoCandidate>();
-    const excludedSessions = new Set(sessions.filter(session =>
-      session.pausedByUser || session.prewarm || (session.status !== 'stopped' && session.status !== 'ended'))
-      .map(session => session.sessionId));
+    const reviewBlockers = (snapshots: typeof sessions) => {
+      const blockedSessions = new Set<string>();
+      const runningTasks = new Set<string>();
+      for (const session of snapshots) {
+        const running = !session.prewarm && session.status !== 'stopped' && session.status !== 'ended';
+        if (session.sessionId && (running || session.pausedByUser || session.prewarm)) blockedSessions.add(session.sessionId);
+        if (running && session.taskId) runningTasks.add(session.taskId);
+      }
+      return { blockedSessions, runningTasks };
+    };
+    const blockers = reviewBlockers(sessions);
+    const excludedSessions = new Set(blockers.blockedSessions);
+    const reviewBlocked = (task: (typeof tasks)[number], state: typeof blockers) =>
+      state.runningTasks.has(task.id) || [task.chatSessionId, task.latestRunChatSessionId].some(sessionId =>
+        typeof sessionId === 'string' && state.blockedSessions.has(sessionId));
     const pendingManualInput = new Set(sessions.filter(session =>
       session.pausedAction?.type === 'manual' && session.pausedAction.status === 'pending')
       .map(session => session.sessionId));
     for (const session of sessions) {
       if (!session.sessionId || !session.employeeId || excludedSessions.has(session.sessionId)) continue;
+      const raisedAt = validTimestamp(session.lastActivity);
+      const previous = candidates.get(session.sessionId);
+      if (previous?.raisedAt && (!raisedAt || previous.raisedAt >= raisedAt)) continue;
       candidates.set(session.sessionId, {
         sessionId: session.sessionId, employeeId: session.employeeId, taskId: session.taskId,
-        taskName: session.title,
+        taskName: session.title, raisedAt,
       });
     }
-    const tasks = await taskService.listTasks({ includeLatestRuns: false });
     const reviewChats: TodoCandidate[] = [];
+    const reviewTasks = new Map<string, (typeof tasks)[number]>();
     // Durable p1_system waits: listed as "waiting on X" (paused tasks are never stuck).
     const waitingChats: TodoAttention['waitingChats'] = [];
     for (const task of tasks) {
       const employeeId = getTaskDefinitionEmployeeId(task);
       const primarySessionId = task.chatSessionId || task.latestRunChatSessionId;
+      const latestRunFinishedAt = validTimestamp(task.latestRunFinishedAt);
       for (const sessionId of [task.chatSessionId, task.latestRunChatSessionId]) {
         if (typeof sessionId !== 'string' || !sessionId || !employeeId) continue;
         if (task.status === 'ready_for_review') {
           excludedSessions.add(sessionId);
-          if (sessionId === primarySessionId && !reviewChats.some(row => row.taskId === task.id)) {
-            reviewChats.push({ sessionId, employeeId, taskId: task.id, taskName: task.name, ticketId: task.ticketId });
+          if (sessionId === primarySessionId && !reviewTasks.has(task.id) && !reviewBlocked(task, blockers)) {
+            reviewTasks.set(task.id, task);
+            reviewChats.push({ sessionId, employeeId, taskId: task.id, taskName: task.name, ticketId: task.ticketId,
+              raisedAt: validTimestamp(task.updatedAt) ?? validTimestamp(task.createdAt),
+              finishedAt: sessionId === task.latestRunChatSessionId ? latestRunFinishedAt : undefined });
           }
           continue;
         }
@@ -320,6 +347,8 @@ export class TodoAttentionProjection {
         }
         candidates.set(sessionId, {
           sessionId, employeeId, taskId: task.id, taskName: task.name, ticketId: task.ticketId,
+          raisedAt: (sessionId === task.latestRunChatSessionId ? latestRunFinishedAt : undefined) ??
+            candidates.get(sessionId)?.raisedAt ?? validTimestamp(task.updatedAt) ?? validTimestamp(task.createdAt),
         });
       }
     }
@@ -361,7 +390,12 @@ export class TodoAttentionProjection {
           ...entry.reply,
           ...(entry.checklist.length <= CARD_TODO_LIMIT ? { todos: entry.checklist.map(cardTodo) } : {}),
         });
-        reviewable.push({ ...entry.candidate, ...detail });
+        const finishedAt = entry.checklist.reduce<string | undefined>((latest, item) => {
+          const at = item.status === 'completed' ? item.completedAt : undefined;
+          return at && Number.isFinite(Date.parse(at)) && (!latest || Date.parse(at) > Date.parse(latest)) ? at : latest;
+        }, undefined);
+        reviewable.push({ ...entry.candidate,
+          finishedAt: entry.candidate.finishedAt ?? finishedAt ?? entry.reply.lastReplyAt, ...detail });
       }
     }
     const openTodoChats: TodoAttention['openTodoChats'] = [];
@@ -381,7 +415,12 @@ export class TodoAttentionProjection {
         openTodoChats.push({ ...candidate, openTodoCount, ...detail });
       }));
     }
-    return { openTodoChats, reviewChats: reviewable, waitingChats };
+    const latestBlockers = reviewable.length && sessionGeneration !== this.generation
+      ? reviewBlockers(getActiveProviderInvocations()) : blockers;
+    return { openTodoChats, reviewChats: reviewable.filter(row => {
+      const task = row.taskId ? reviewTasks.get(row.taskId) : undefined;
+      return task && !reviewBlocked(task, latestBlockers);
+    }), waitingChats };
   }
 }
 

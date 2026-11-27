@@ -1,6 +1,8 @@
 import { useState } from 'react';
+import { SuggestedReplyChip } from '../components/chat/shared/SuggestedReplyChip';
 
 import {
+  ChatInputNeededNotice,
   UserActionChatDialogArea,
   UserActionChatDialogCard,
 } from '../components/chat/UserActionChatDialogCard';
@@ -8,6 +10,17 @@ import {
 export default function UserActionCardsPreview() {
   const [approvalPending, setApprovalPending] = useState(true);
   const [reviewed, setReviewed] = useState('');
+  if (new URLSearchParams(window.location.search).get('case') === 'input') {
+    return <main className="mx-auto max-w-md space-y-3 p-4 text-sm">
+      <p>How would you like the results?</p>
+      {reviewed ? <p>{reviewed}</p> : <>
+        <ChatInputNeededNotice />
+        <div className="flex gap-2">{['Summary', 'Full report'].map(label => (
+          <SuggestedReplyChip key={label} label={label} onClick={() => setReviewed(label)} />
+        ))}</div>
+      </>}
+    </main>;
+  }
   return (
     <main className="min-h-screen bg-neutral-100 p-6 text-neutral-950">
       <div className="mx-auto max-w-sm space-y-4">

@@ -55,13 +55,11 @@ import {
 } from '../FormattedToolRequestAndResponse';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { TimelinePreviewViewport } from '../tool-previews/TimelinePreviewViewport';
-import { TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX, updatePreviewOverflowMask } from '../tool-previews/TimelineToolPreviewContext';
 
 const TODO_BATCH_SIZE = 12;
 const EMPTY_TOOL_EXECUTIONS: ToolExecutionRecord[] = [];
 const glassSurfaceClassName =
   'relative overflow-hidden rounded-[18px] border tool-preview-border tool-preview-surface shadow-[0_10px_30px_-24px_rgba(15,23,42,0.32)]';
-const glassInsetClassName = 'rounded-[14px] border tool-preview-border tool-preview-raised shadow-sm';
 const glassBadgeClassName =
   'inline-flex items-center rounded-full border tool-preview-border tool-preview-raised px-2 py-1 text-[10px] font-medium tool-preview-secondary';
 const glassIconButtonClassName =
@@ -254,21 +252,7 @@ const TodoItemCard = memo(function TodoItemCard({
     () => resolveProofFrameSrc(item.proof, proofExecution, proofStream),
     [item.proof, proofExecution, proofStream]
   );
-  const proofViewportRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const viewport = proofViewportRef.current;
-    if (!viewport) return;
-    const updateMask = () => updatePreviewOverflowMask(viewport);
-    updateMask();
-    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateMask);
-    resize?.observe(viewport);
-    viewport.addEventListener('load', updateMask, true);
-    return () => {
-      resize?.disconnect();
-      viewport.removeEventListener('load', updateMask, true);
-    };
-  }, [item.status, proofFrameSrc]);
-  const canExpandProofStream = Boolean(proofStream && item.proof && onViewProof);
+  const canExpandProofStream = Boolean(!proofFrameSrc && proofStream && item.proof && onViewProof);
   const streamId = proofStream?.streamId ?? null;
   const proofActionRaw =
     proofExecution &&
@@ -391,21 +375,12 @@ const TodoItemCard = memo(function TodoItemCard({
                   {proofAction ? `${proofLabel} • ${proofAction}` : proofLabel}
                 </div>
                 {proofFrameSrc ? (
-                  <div
-                    ref={proofViewportRef}
-                    className={`${glassInsetClassName} overflow-hidden`}
-                    style={{ maxHeight: TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX }}
-                  >
-                    <ExpandableSecureImage
-                      src={proofFrameSrc}
-                      alt={isManualUserCompletionProof ? item.proof.description || proofLabel : `${proofLabel} screenshot proof`}
-                      dialogTitle={item.content}
-                      containerClassName="w-full"
-                      className="block h-auto w-full object-contain"
-                      loading="lazy"
-                      {...(manualCompletionFallback ? { fallback: manualCompletionFallback, errorFallback: manualCompletionFallback } : {})}
-                    />
-                  </div>
+                  <ExpandableSecureImage
+                    src={proofFrameSrc}
+                    alt={isManualUserCompletionProof ? item.proof.description || proofLabel : `${proofLabel} screenshot proof`}
+                    dialogTitle={item.content}
+                    thumbnailMode="card"
+                  />
                 ) : hasFormattedProof && proofExecution ? (
                   <TimelinePreviewViewport
                     execution={proofExecution}

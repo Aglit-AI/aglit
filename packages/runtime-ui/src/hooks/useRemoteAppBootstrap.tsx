@@ -2221,6 +2221,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           if (recheckIfBindingWasReplaced()) return;
           const lastAuthenticationPayload =
             freshAuthenticationPayload as RemoteSurfaceAuthPayload | null;
+          if (isRemoteDeviceEnrollmentRequired(lastAuthenticationPayload) &&
+              lastAuthenticationPayload?.requiresTwoFactor !== true && payload?.requiresTwoFactor !== true &&
+              lastAuthenticationPayload?.requiresEmail !== true && payload?.requiresEmail !== true) {
+            await renderShellForUnavailableSelectedDevice(
+              lastAuthenticationPayload, payloadDeviceId || effectiveDeviceId || null
+            );
+            return;
+          }
           if (lastAuthenticationPayload?.reason === REMOTE_ENROLLMENT_UNAVAILABLE) {
             await renderShellForUnavailableSelectedDevice(
               payload, payloadDeviceId || effectiveDeviceId, REMOTE_ENROLLMENT_RETRY_MESSAGE

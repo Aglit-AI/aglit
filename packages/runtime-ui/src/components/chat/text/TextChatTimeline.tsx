@@ -45,7 +45,7 @@ import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
 import { Dialog } from '../../Dialog';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
-import { UserActionChatDialogArea } from '../UserActionChatDialogCard';
+import { ChatInputNeededNotice, UserActionChatDialogArea } from '../UserActionChatDialogCard';
 import { NativeUserInputCard } from '../NativeUserInputCard';
 import { canReplyToNativeInput, getPendingNativeInput, submitNativeInputAnswer } from '../nativeUserInputReply';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
@@ -1781,6 +1781,7 @@ interface TextChatTimelineProps {
   pendingApprovalCard?: React.ReactNode;
   /** Task fallback for the same area that displays pending tool approvals. */
   taskActionCard?: ReactNode;
+  taskReviewCard?: ReactNode;
   showHiddenMessages?: boolean;
   conversationOnly?: boolean;
   userMessageSentCounter?: number;
@@ -2372,6 +2373,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   onReviewPendingApproval,
   pendingApprovalCard,
   taskActionCard,
+  taskReviewCard,
   showHiddenMessages,
   conversationOnly = false,
   userMessageSentCounter,
@@ -4136,6 +4138,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       // Let the initial bottom/reading-position restoration finish before
       // interpreting a transient top-of-list intersection as a request.
       if (!initialViewportReadyRef.current && root.scrollHeight > root.clientHeight) return;
+      if (!revealsLoadedRows && (!initialViewportReadyRef.current || isAtBottomRef.current)) return;
       requestOlderHistoryRef.current();
     }, { root, rootMargin: `${revealsLoadedRows ? TIMELINE_ROW_REVEAL_TRIGGER_PX : TIMELINE_OLDER_HISTORY_TRIGGER_PX}px 0px 0px` });
     // A page can leave the boundary visible (for example above task receipts).
@@ -4200,6 +4203,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       let previousScrollTop = node.scrollTop;
       const updateScrollState = () => {
         const currentScrollTop = node.scrollTop;
+        const scrollTowardOlder =
+          initialViewportReadyRef.current &&
+          currentScrollTop < previousScrollTop &&
+          currentScrollTop <= TIMELINE_OLDER_HISTORY_TRIGGER_PX &&
+          smoothScrollFrameRef.current === null &&
+          !olderHistoryRestoreRef.current?.pending;
         updateJumpToLatestVisibility(node);
         // Minimized panes may have zero-height layout by the time they unmount.
         // Retain the last visible position as well as the cleanup snapshot.
@@ -4226,6 +4235,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           setIsAtBottom(nextFollowing);
           if (!nextFollowing) cancelSmoothTimelineScroll();
         }
+        if (scrollTowardOlder) requestOlderHistoryRef.current();
       };
 
       updateIsAtBottomRef.current = updateScrollState;
@@ -4425,6 +4435,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             answerInPlace
             onAnswer={answers => submitNativeInputAnswer(pendingNativeInput, answers, deviceId ?? null)} />
         </div>
+      ) : pendingNativeRequest ? (
+        <div className={`mt-2 ${timelineMessagePaddingClass}`}><ChatInputNeededNotice /></div>
       ) : null}
     {pendingApprovalCard && isNativeApprovalPausedAction(pendingApproval) ? (
       <div className={`mt-2 w-full max-w-md ${timelineMessagePaddingClass}`} data-testid="tool-approval-card">
@@ -4453,10 +4465,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
   const showFollowUpHelper = followUpHelperText &&
     !(pendingNativeRequest && displayItems.some(item => isNativeInputQuestionMessage(item, pendingNativeRequest)));
+  const taskReviewSlot = taskReviewCard && (
+    <div className={`mt-2 w-full min-w-0 ${timelineMessagePaddingClass}`}>{taskReviewCard}</div>
+  );
   const followUpSuggestionsSlot = followUpSuggestionsRef ? (
     <>
       {showFollowUpHelper ? <p className={`mt-2 text-xs text-slate-400 ${timelineMessagePaddingClass}`}>{followUpHelperText}</p> : null}
-      <div ref={followUpSuggestionsRef} className={`mt-2 w-full min-w-0 bg-white empty:hidden dark:bg-transparent ${timelineMessagePaddingClass}`} />
+      <div ref={followUpSuggestionsRef} className={`mt-2 w-full min-w-0 empty:hidden ${timelineMessagePaddingClass}`} />
     </>
   ) : null;
 
@@ -4607,6 +4622,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           ) : null}
           {userActionCardElement}
         </div>
+        {taskReviewSlot}
         {followUpSuggestionsSlot}
       </div>
     );
@@ -4723,6 +4739,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             </div>
           ) : null}
           {userActionCardElement}
+          {taskReviewSlot}
           {followUpSuggestionsSlot}
         </div>
       </div>

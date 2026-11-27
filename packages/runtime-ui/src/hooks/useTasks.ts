@@ -413,6 +413,24 @@ export function useTasks(options?: {
     options?.kind,
   ]);
 
+  // The board requests a paginated, task-only feed across several devices.
+  // Seed its exact selected-device page after live bootstrap verifies the viewer
+  // and employee. Other devices still acquire their own authorized connection.
+  const verifiedBoardScope = useRemoteScopeStore(state => verifiedTaskBoardScope(state, identity.principal));
+  const boardDeviceId = verifiedBoardScope?.deviceId;
+  const boardEmployeeId = verifiedBoardScope?.resolvedEmployeeId;
+  const boardPrincipal = remoteWorkspaceAuthReady && options?.paginate && options.kind === 'task' &&
+    (options.dateField ?? 'activity') === 'activity' &&
+    !category && !parentTaskId && !originSessionId && !search && !options.rangeStart && !options.rangeEnd
+      ? identity.principal : null;
+  const boardSnapshotKey = boardDeviceId && boardEmployeeId && boardPrincipal
+    ? getRemoteTasksStorageKey(boardDeviceId, boardEmployeeId, boardPrincipal, 'board') : null;
+  const [invalidatedBoardSnapshot, setInvalidatedBoardSnapshot] = useState<string | null>(null);
+  const boardSnapshot = useMemo(() => boardSnapshotKey && boardSnapshotKey !== invalidatedBoardSnapshot &&
+    boardDeviceId && boardEmployeeId && boardPrincipal
+    ? loadPersistedRemoteTasks(boardDeviceId, boardEmployeeId, boardPrincipal, 'board')
+    : null, [boardDeviceId, boardEmployeeId, boardPrincipal, boardSnapshotKey, invalidatedBoardSnapshot]);
+
   const availableScopes: TaskEmployeeScope[] =
     employeeScopes.length > 0
       ? employeeScopes
@@ -519,6 +537,15 @@ export function useTasks(options?: {
         }
         const loadScopeTasks = async (scope: TaskEmployeeScope): Promise<Task[]> => {
           const queryKey = scopeQueryKey(scope);
+          const persistBoardPage = (tasks: Task[]) => {
+            const verified = verifiedTaskBoardScope(useRemoteScopeStore.getState(), boardPrincipal);
+            if (signal.aborted || !boardPrincipal || !scope.employeeId || !verified ||
+                verified.deviceId !== scope.deviceId || verified.resolvedEmployeeId !== scope.employeeId) return;
+            persistRemoteTasks(scope.deviceId, tasks.slice(0, CONSOLE_LIST_PAGE_SIZE), scope.employeeId, boardPrincipal, 'board');
+            if (!tasks.length) {
+              setInvalidatedBoardSnapshot(getRemoteTasksStorageKey(scope.deviceId, scope.employeeId, boardPrincipal, 'board'));
+            }
+          };
           const previousTasks = queryClient.getQueryData<Task[]>(queryKey) ?? [];
           // Revalidate only the range the user has loaded. Keep the current rows
           // visible until that range is authoritative, including removals.
@@ -532,6 +559,7 @@ export function useTasks(options?: {
           do {
             const result = await readScopePage(scope, filters, cursor, signal);
             if (!result.success || !result.data) {
+              if (result.httpStatus === 401 || result.httpStatus === 403) persistBoardPage([]);
               const toolCompletedAt =
                 typeof performance !== 'undefined' ? performance.now() : Date.now();
               if (shouldLogTaskTiming) {
@@ -606,6 +634,8 @@ export function useTasks(options?: {
             });
           }
 
+          persistBoardPage(tasks);
+
           // Persist for remote so tasks UI shows last known list immediately on next load/refresh.
           const devId = scope.deviceId || getRemoteDeviceId() || null;
           if (
@@ -642,6 +672,9 @@ export function useTasks(options?: {
       // Provide persisted data (if any) so remote workspace UIs render previous tasks list
       // right away on mount/refresh instead of starting empty/loading. Query will still
       // fetch fresh in background per staleTime/lifecycle.
+      ...(boardSnapshot && scope.deviceId === boardDeviceId && scope.employeeId === boardEmployeeId
+        ? { placeholderData: boardSnapshot.tasks }
+        : {}),
       ...(remoteTasksPersisted
         ? {
             initialData: remoteTasksPersisted.tasks,
@@ -765,12 +798,14 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true) {
       skipTouchId,
       deviceId,
       employeeId,
+      sessionId,
     }: {
       taskId: string;
       updates: UpdateTaskRequest;
       skipTouchId?: boolean;
       deviceId?: string;
       employeeId?: string;
+      sessionId?: string;
     }): Promise<Task> => {
       requireMutationScope();
       if (!skipTouchId && shouldRequireTouchId()) {
@@ -803,6 +838,7 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true) {
         } as P1TaskInput,
         ...requireMutationScope(),
         x_aglit_ai_tool_reason: 'Update task from Console',
+        ...(sessionId ? { sessionId } : {}),
         ...(deviceId ? { deviceId } : {}),
         ...(employeeId ? { employeeId } : {}),
       });
@@ -992,25 +1028,34 @@ export function useTaskRuns(taskId: string | null) {
 // while the query still runs to fetch fresh data per its lifecycle (staleTime etc).
 // Survives full page reloads; 24h expiry. Only for remote workspace contexts.
 
+function verifiedTaskBoardScope(state: ReturnType<typeof useRemoteScopeStore.getState>, principal: string | null) {
+  const context = state.activeContext;
+  return principal && state.authReady && context && context.authenticatedEmail === principal &&
+    context.deviceId === state.deviceId ? context : null;
+}
+
 const REMOTE_TASKS_STORAGE_KEY_PREFIX = 'aglit-remote-tasks-v4-';
 
 function getRemoteTasksStorageKey(
   deviceId: string | null,
   employeeId: string,
-  principal: string
+  principal: string,
+  feed?: 'board'
 ): string {
   const d = deviceId ? deviceId.trim() : '';
-  return `${REMOTE_TASKS_STORAGE_KEY_PREFIX}${JSON.stringify([principal, d, employeeId])}`;
+  const scope = feed ? [principal, d, employeeId, feed] : [principal, d, employeeId];
+  return `${REMOTE_TASKS_STORAGE_KEY_PREFIX}${JSON.stringify(scope)}`;
 }
 
 function persistRemoteTasks(
   deviceId: string | null,
   tasks: Task[],
   employeeId: string,
-  principal: string
+  principal: string,
+  feed?: 'board'
 ) {
   if (!deviceId) return;
-  const key = getRemoteTasksStorageKey(deviceId, employeeId, principal);
+  const key = getRemoteTasksStorageKey(deviceId, employeeId, principal, feed);
   try {
     if (tasks.length === 0) {
       localStorage.removeItem(key);
@@ -1031,10 +1076,11 @@ function persistRemoteTasks(
 function loadPersistedRemoteTasks(
   deviceId: string | null,
   employeeId: string,
-  principal: string
+  principal: string,
+  feed?: 'board'
 ): { tasks: Task[]; savedAt: number } | null {
   if (!deviceId) return null;
-  const key = getRemoteTasksStorageKey(deviceId, employeeId, principal);
+  const key = getRemoteTasksStorageKey(deviceId, employeeId, principal, feed);
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return null;

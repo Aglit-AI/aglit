@@ -4,8 +4,6 @@ import type {
   P1EmployeeListOutput,
   TaskEmployeeDirectoryEntry,
 } from '@aglit-ai/types/generated/tool-schemas';
-import { useRemoteScopeStore } from '../stores/remoteScopeStore';
-import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
 import { executeTool } from './useToolsAPI';
 import { useTaskQueryIdentity } from './useTaskQueryIdentity';
 import { isTransientTaskLoadError, taskLoadError, taskLoadRecovery } from './taskQueryHelpers';
@@ -62,9 +60,6 @@ async function loadDirectory(scope: TaskCollectionScope) {
 /** Directory reads resolve ownership; only the resolved manager lists tasks. */
 export function useTaskEmployeeDirectory(scope: TaskCollectionScope, enabled: boolean) {
   const identity = useTaskQueryIdentity(scope.deviceId);
-  const remoteAuthReady = useRemoteScopeStore(state => state.authReady);
-  const runtime = getRemoteRuntime();
-  const authReady = isMobileNativeRuntimeView() || !hasRemoteWorkspaceContext(runtime) || remoteAuthReady || runtime.authReady;
   const ready = enabled && identity.ready && Boolean(scope.deviceId && scope.employeeId);
   const directoryKey = (target: TaskCollectionScope) => [
     'task-employees',
@@ -111,7 +106,7 @@ export function useTaskEmployeeDirectory(scope: TaskCollectionScope, enabled: bo
     employees,
     sourceEmployee: source.data?.self,
     ready: !enabled || Boolean(ready && directory && !error),
-    mutationsReady: !enabled || Boolean(ready && authReady && directory && !source.error && !(manager && managerDirectory.error)),
+    mutationsReady: !enabled || Boolean(ready && directory && !source.error && !(manager && managerDirectory.error)),
     tasksReady: !enabled || ready,
     sourceScope: scope,
     error,

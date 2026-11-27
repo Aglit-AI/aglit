@@ -10,7 +10,7 @@ import shutil, stat, subprocess, sys, tempfile, time
 GIB = 1024 ** 3
 # Bump when the policy changes; device-storage-reclaim.cjs reinstalls an older
 # installed copy from Pipeline source so devices never keep a stale collector.
-VERSION = 8
+VERSION = 9
 LABEL = 'ai.aglit.disposable-build-budget'
 STATE = pathlib.Path.home() / 'Library/Application Support/Aglit Storage Budget'
 PROTECTED = {'.git', '.ssh', '.codex', '.claude', 'profiles', 'user-data', 'keychains', 'signing', 'credentials.json', 'auth.json', 'pnpm', 'native-pnpm-store', 'metadata', 'node_modules', 'store'}
@@ -111,7 +111,7 @@ def upload_phase(run):
         return json.loads(journal.read_text()).get('phase')
     except (OSError, ValueError, AttributeError):
         return None
-MAX_BYTES = 40 * GIB
+POOL_VOLUME_DIVISOR = 25
 MAX_ENTRIES = 200000
 QUIET_SECONDS = 2 * 3600
 MAX_REMOVALS = 12
@@ -339,8 +339,9 @@ def collect(apply, pressure=False):
         except BlockingIOError:
             return {'state': 'already-running'}
         before = disk()
+        pool_limit = before['totalBytes'] // POOL_VOLUME_DIVISOR
         report = {'version': VERSION, 'pressure': pressure, 'checkedAt': time.time(), 'apply': apply, 'before': before,
-                  'poolLimitBytes': MAX_BYTES, 'results': [], 'retained': []}
+                  'poolLimitBytes': pool_limit, 'results': [], 'retained': []}
         paths, retained = candidates(time.monotonic() + 60)
         report['retained'] = retained[:100]
         known = sum(v['bytes'] for v in paths if not v.get('terminal'))
@@ -353,7 +354,7 @@ def collect(apply, pressure=False):
         # caches only while the volume is below its reserve or over the pool cap.
         for row in sorted(paths, key=lambda v: (not v.get('terminal'), v['mtime'])):
             current = disk()
-            if not row.get('terminal') and current['freeBytes'] >= current['reserveBytes'] and known <= MAX_BYTES:
+            if not row.get('terminal') and current['freeBytes'] >= current['reserveBytes'] and known <= pool_limit:
                 continue
             if len(report['results']) >= limit:
                 break
@@ -411,7 +412,7 @@ def collect(apply, pressure=False):
         report['after'] = disk()
         report['netFreeBytes'] = report['after']['freeBytes'] - before['freeBytes']
         report['eligibleBytesAfter'] = known
-        report['pressureUnresolved'] = report['after']['freeBytes'] < report['after']['reserveBytes'] or known > MAX_BYTES
+        report['pressureUnresolved'] = report['after']['freeBytes'] < report['after']['reserveBytes'] or known > pool_limit
         floor = ALARM_FLOOR_BYTES
         with contextlib.suppress(OSError, ValueError):
             floor = int(float((STATE / 'alarm-floor-gb').read_text().strip()) * 1000 ** 3)

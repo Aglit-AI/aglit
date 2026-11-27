@@ -2984,6 +2984,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           ? { status: 'completed', resolution: 'cancelled', resolutionNote: 'Cancelled from the Tasks board.' }
           : source === 'ready_for_review' && destination === 'completed'
             ? humanReviewCompletion : { status: destination },
+        sessionId: getSummaryChatSessionId(summary),
         ...(deviceId ? { deviceId } : {}),
         ...(employeeId ? { employeeId } : {}),
       });

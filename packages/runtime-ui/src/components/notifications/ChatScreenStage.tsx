@@ -8,14 +8,14 @@ import { getLatestTerminalText, getLatestVisualPath, isTerminalStream } from '..
 import { fetchTextWithSignedHeaders, resolveSessionAssetSrc, SecureImage } from '../shared/SecureMedia';
 import { appendSessionAssetDeviceScope } from '../shared/secureMediaRouting';
 import { SwipeDecision } from '../SwipeDecision';
-import { LiquidGlass } from '../glass/LiquidGlass';
+import { NotificationCardShell } from './NotificationCardShell';
 import { buildChatScreenPath } from '../OversightOpenScreen';
 import { navigateWithinApp } from '../../utils/appNavigation';
 
 export type ChatScope = { deviceId: string; employeeId: string; sessionId: string };
 
 /** Smoked glass for the pills over the screen. */
-export const glassPillClass = 'border border-white/25 bg-black/45 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-xl backdrop-saturate-150';
+export const glassPillClass = 'border border-[var(--aglit-color-border)] bg-[rgb(var(--aglit-color-surface-rgb)/0.85)] text-[var(--aglit-color-text)] backdrop-blur-xl backdrop-saturate-150';
 
 type Screen =
   | { kind: 'terminal'; text: string; label: string }
@@ -89,7 +89,7 @@ export const notificationComposerClass = 'aglit-remote-chat-light-theme aglit-no
 
 /** The employee's full message on a card, rendered like the chat; long ones scroll inside the card. */
 export const notificationMessageClass =
-  'max-h-[40dvh] overflow-y-auto overscroll-contain break-words text-sm leading-6 text-[var(--aglit-color-text)]';
+  'break-words text-sm leading-6 text-[var(--aglit-color-text)]';
 
 /** The chat input's attached files, ready to send; `clear` removes them once sent. */
 export async function readComposerAttachments(key: string) {
@@ -187,7 +187,7 @@ function ScreenFailed({ onFail }: { onFail: () => void }) {
 }
 
 function CardSurface({ children }: { children: ReactNode }) {
-  return <LiquidGlass className="aglit-card-enter max-h-[min(70vh,34rem)] space-y-3 overflow-y-auto overscroll-contain rounded-[1.4rem] p-4">
+  return <NotificationCardShell>
     {children}
-  </LiquidGlass>;
+  </NotificationCardShell>;
 }

@@ -10,6 +10,7 @@ import type { PendingApprovalEntry } from '../../runtime/desktop-approvals';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { taskSessionLifecycle } from '../task/task-session-lifecycle';
+import { getLatestSessionResourceUri } from '../tool/session-resource-links';
 
 /** Present the original native question; only its live RPC owns the answer waiter. */
 export async function requestCodexUserInput(options: {
@@ -22,8 +23,12 @@ export async function requestCodexUserInput(options: {
   await approvals.ensureStorageLoaded();
   const storage = container.resolve<FileStorageManager>('StorageManager');
   const sessionPath = resolveSessionPath(storage, { employeeId: options.employeeId, sessionId: options.sessionId });
+  const questionText = options.request.questions.map(question => question.question).join('\n');
+  const resourceUri = questionText.includes('/session-resources/')
+    ? undefined : getLatestSessionResourceUri(options.employeeId, options.sessionId);
+  const resource = resourceUri ? { uri: resourceUri, label: 'Open and take over' } : undefined;
   const recordHistory = (answers?: CodexUserInputResponse['answers'], author?: import('@aglit-ai/types/generated/runtime-api-types').MessageAuthor) => {
-    const nativeHistory = codexUserInputHistory(options.request, answers);
+    const nativeHistory = codexUserInputHistory(options.request, answers, resource);
     const history = {
       ...nativeHistory,
       metadata: { ...nativeHistory.metadata, ...(answers && author ? { author } : {}) },
@@ -50,7 +55,8 @@ export async function requestCodexUserInput(options: {
     },
     arguments: options.request, userInputRequest: options.request,
     requestedAt: new Date().toISOString(), status: 'pending', pausedType: 'manual',
-    message: options.request.questions.map(question => question.question).join('\n'),
+    message: questionText,
+    ...(resource ? { approvalResource: resource } : {}),
     executionOwnerPid: process.pid,
   };
   const directory = path.join(sessionPath, 'tool-use');

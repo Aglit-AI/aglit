@@ -1759,6 +1759,7 @@ export function createSystemRouter(
         settings: {
           providerSettings: systemSettings.providerSettings ?? {},
           enableAnywhereAccess: systemSettings.enableAnywhereAccess ?? false,
+          remoteDesktopTailnetOnly: systemSettings.remoteDesktopTailnetOnly ?? false,
           remoteAccessDeviceId: systemSettings.remoteAccessDeviceId,
           requireTwoFactor: twoFactorRequired,
           toolApprovalMode,
@@ -1862,6 +1863,32 @@ export function createSystemRouter(
   );
 
   registerComputerUseAccessControl(updateAnywhereAccessHandler);
+
+  const updateRemoteDesktopTailnetOnly = async (req: Request, res: Response) => {
+    if (typeof req.body?.tailnetOnly !== 'boolean' || Object.keys(req.body).length !== 1) {
+      return res.status(400).json({ success: false, error: 'Expected a Tailnet only setting' });
+    }
+    const { requireAnywhereAccessOwner, AnywhereAccessSettingError } = await import('../services/remote/anywhere-access-setting');
+    try {
+      const storage = deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
+      await requireAnywhereAccessOwner({
+        account: resolveAnywhereAccessSession,
+        computerUse: process.argv.includes('--computer-use'),
+        deviceId: () => container.resolve<RemoteAccessService>('RemoteAccessService').getRegisteredDeviceId(),
+        owner: () => storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner'),
+      });
+      const settings = await container.resolve(SystemSettingsService).updateSettings({
+        remoteDesktopTailnetOnly: req.body.tailnetOnly,
+      });
+      return res.json({ success: true, tailnetOnly: settings.remoteDesktopTailnetOnly });
+    } catch (error) {
+      if (error instanceof AnywhereAccessSettingError) {
+        return res.status(error.status).json({ success: false, error: error.message });
+      }
+      console.error('[SystemSettings] Failed to update desktop transport policy:', error);
+      return res.status(500).json({ success: false, error: 'Failed to save Tailnet only setting' });
+    }
+  };
 
   const getAnywhereAccessEligibilityHandler = async (_req: Request, res: Response) => {
     try {
@@ -2363,6 +2390,12 @@ export function createSystemRouter(
     path: '/settings/anywhere-access/eligibility',
     method: 'GET',
     handler: getAnywhereAccessEligibilityHandler,
+  });
+
+  baseRouter.registerRoute({
+    path: '/settings/remote-desktop/tailnet-only',
+    method: 'PUT',
+    handler: updateRemoteDesktopTailnetOnly,
   });
 
   baseRouter.registerRoute({

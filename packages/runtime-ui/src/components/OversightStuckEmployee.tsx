@@ -1,55 +1,28 @@
+import { NotificationActions } from './notifications/NotificationActions';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useNotificationTodo } from './notifications/ChatTodoButton';
-import { useQuery } from '@tanstack/react-query';
-import { Hand } from 'lucide-react';
 import { RuntimeAPI } from '../api/runtime-api';
 import { executeTool } from '../hooks/useToolsAPI';
+import { useUpdateTask } from '../hooks/useTasks';
+import { humanReviewCompletion } from './tasks/taskStatus';
 import { playHaptic } from '../utils/haptics';
-import { secondaryApprovalActionClass } from './approvalActionStyles';
 import { TaskReassignForm } from './tasks/TaskReassignForm';
 import { ActionResultLine, actionFailure, failedOutcome, receiverFailure, type ActionOutcome } from './notifications/ActionResultLine';
 import type { OpenTodoChat } from './approvalOversightModel';
 import { ChatScreenStage, clearCardDraft, notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments, type StageChrome, useCardDraft } from './notifications/ChatScreenStage';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { MarkdownRenderer } from './MarkdownRenderer';
+import { normalizeTodos } from './chat/dialog/useChatTodo';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import type { SendMessageAttachmentInput } from '../api/runtime-api';
 
 
 /** Progress and failure wording for the result line: "Cancelling EFTO-1…", "Cancel failed: …". */
-const ACTION_WORDS = { send: ['Sending to', 'Send failed'], cancel: ['Cancelling', 'Cancel failed'], reassign: ['Reassigning', 'Reassign failed'] } as const;
+const ACTION_WORDS = { send: ['Sending to', 'Send failed'], cancel: ['Cancelling', 'Cancel failed'], reassign: ['Reassigning', 'Reassign failed'], complete: ['Completing', 'Completion failed'] } as const;
+const taskActionClass = 'min-w-0 whitespace-normal rounded-full border border-[var(--aglit-color-border)] px-2 py-2 text-[11px] font-medium text-[var(--aglit-color-text)] transition hover:enabled:bg-current/10 disabled:cursor-not-allowed disabled:opacity-50';
 
 /** A cancel may cross to the computer a task moved to, so it gets a generous wait. */
 const CANCEL_ANSWER_MS = 90_000;
-
-async function readLatestEmployeeReply({ deviceId, employeeId, sessionId }: OpenTodoChat, signal: AbortSignal) {
-  const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
-  const messageLimit = 40;
-  let messageOffset = 0;
-  let messageCursor: string | undefined;
-  while (true) {
-    const result = await client.getChat(sessionId, employeeId, {
-      compactHistory: true, includeToolExecutions: false, messageLimit, messageOffset, messageCursor,
-    }, deviceId, { signal, silentReconnect: true, revalidateAuthorization: true });
-    const conversation = result.conversation;
-    if (result.success === false || conversation?.id !== sessionId || conversation.employeeId !== employeeId ||
-      (conversation.sessionContext?.deviceId && conversation.sessionContext.deviceId !== deviceId)) {
-      throw new Error('Could not load the employee reply.');
-    }
-    for (let index = conversation.messages.length - 1; index >= 0; index -= 1) {
-      const message = conversation.messages[index];
-      if (message.role !== 'assistant' || message.hidden ||
-        (message.messageType !== 'message' && (message.messageType || message.finalized !== true))) continue;
-      const reply = message.content.trim();
-      if (reply) return reply;
-    }
-    const context = conversation.sessionContext;
-    const nextOffset = context?.nextMessageOffset ?? messageOffset + conversation.messages.length;
-    if (!context?.hasOlderMessages || nextOffset <= messageOffset) return null;
-    messageOffset = nextOffset;
-    messageCursor = context.nextMessageCursor ?? undefined;
-  }
-}
 
 /**
  * An employee that ended its turn with to-dos open. A typed line tells it what to
@@ -66,7 +39,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   const todo = useNotificationTodo(row);
   const draftKey = `stuck:${row.sessionId}`;
   const [draft, setDraft] = useCardDraft(draftKey);
-  const [busy, setBusy] = useState<'send' | 'cancel' | 'reassign' | null>(null);
+  const [busy, setBusy] = useState<keyof typeof ACTION_WORDS | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [transferPending, setTransferPending] = useState(false);
   const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
@@ -96,19 +69,17 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
     leaveTimer.current = window.setTimeout(() => { leaveTimer.current = undefined; leave.current.moveOn(); }, 1_400);
   };
   const { deviceId, employeeId, sessionId, taskId } = row;
+  const updateTask = useUpdateTask(deviceId ? { deviceId } : undefined);
   const scope = { deviceId, employeeId, sessionId };
   const ticket = row.ticketId?.trim().toUpperCase() || undefined;
   const label = ticket ?? 'the task';
   const attachmentKey = useAttachmentStorageKey(`notification-${sessionId}`, deviceId);
-  // The computer sends the latest reply with its inventory; read it only when it did not.
-  const latestReply = useQuery({
-    queryKey: ['stuck-employee-reply', deviceId, employeeId, sessionId],
-    enabled: row.lastReply === undefined,
-    queryFn: ({ signal }) => readLatestEmployeeReply(row, signal),
-    gcTime: 0,
-    retry: false,
-  });
-  const replyText = latestReply.data ?? (row.lastReply ? row.lastReply : null);
+  const checklist = todo?.queuedMessages?.filter(item => !item.type || item.type === 'todo');
+  const completed = checklist?.filter(item => item.status === 'completed') ?? [];
+  const unfinished = row.openTodos ? normalizeTodos(row.openTodos) :
+    checklist?.filter(item => item.status === 'pending' || item.status === 'in_progress') ?? [];
+  const statusText = !row.lastReplyTruncated && /^Done:\s.+\bLeft:\s.+\bNeeded from you:\s.+/is.test(row.lastReply ?? '')
+    ? row.lastReply : undefined;
 
   const runAction = async (action: NonNullable<typeof busy>, work: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -195,25 +166,34 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   const locked = Boolean(busy || transferPending || confirmed);
   const card = <>
     {chrome.header}
-    <p className="text-xs font-medium text-[var(--aglit-color-secondary)]">
-      Stopped with {row.openTodoCount} unfinished {row.openTodoCount === 1 ? 'to-do' : 'to-dos'}
-    </p>
-    {replyText && !latestReply.isError && <div data-swipe-ignore className={notificationMessageClass}>
-      <MarkdownRenderer content={replyText} />
-    </div>}
+    <div data-swipe-ignore className={notificationMessageClass}>
+      {statusText ? <MarkdownRenderer content={statusText} /> : <>
+        {checklist && <p><strong>Done:</strong> {completed.length === 0 ? 'No to-dos marked complete.' :
+          completed.slice(0, 2).map(item => item.completionSummary || item.content).join('; ')}</p>}
+        <p><strong>Left:</strong> {row.openTodoCount} unfinished {row.openTodoCount === 1 ? 'to-do' : 'to-dos'}.
+          {unfinished.length > 0 && ` ${unfinished.slice(0, 2).map(item => item.content).join('; ')}`}</p>
+      </>}
+    </div>
+    <NotificationActions>
     <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={sessionId}
       attachmentStorageKey={attachmentKey} followUpMessage={draft} onMessageChange={setDraft}
       onSendClick={() => void send()}
       followUpDisabled={locked} isLoadingOverride={busy === 'send'} placeholder="Tell it what to do…" /></div>
     {taskId ? <div className="space-y-2">
-      {taskId && <div className="grid grid-cols-2 gap-2">
-        <button type="button" disabled={locked} onClick={() => void cancelTask()} className={`min-w-0 ${secondaryApprovalActionClass}`}>
-          {busy === 'cancel' ? 'Cancelling…' : 'Cancel task'}
+      {taskId && <div className="grid grid-cols-3 gap-2">
+        <button type="button" disabled={locked} onClick={() => void cancelTask()} className={taskActionClass}>
+          {busy === 'cancel' ? 'Cancelling…' : 'Cancel Task'}
         </button>
         <button type="button" aria-expanded={expanded} aria-controls={reassignPanel} disabled={Boolean(busy) || confirmed}
-          onClick={() => setExpanded(value => !value)} className={`min-w-0 ${secondaryApprovalActionClass}`}>
-          <Hand size={13} className="mr-1 inline -translate-y-px" aria-hidden="true" />Reassign
+          onClick={() => setExpanded(value => !value)} className={taskActionClass}>
+          Reassign
         </button>
+        <button type="button" disabled={locked} className={taskActionClass}
+          onClick={() => void runAction('complete', async () => {
+            await updateTask.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
+            clearCardDraft(draftKey);
+            confirmThenLeave({ action: 'complete', result: 'ok', message: `Marked ${label} complete.` });
+          })}>{busy === 'complete' ? 'Completing…' : 'Complete Task'}</button>
       </div>}
       {taskId && expanded && <div id={reassignPanel}>
         <TaskReassignForm scope={scope} taskId={taskId} disabled={Boolean(busy && busy !== 'reassign') || confirmed}
@@ -223,6 +203,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
       </div>}
       <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />
     </div> : <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />}
+    </NotificationActions>
   </>;
 
   return <ChatScreenStage scope={scope} top={chrome.top} onOpenScreen={chrome.onOpenScreen}

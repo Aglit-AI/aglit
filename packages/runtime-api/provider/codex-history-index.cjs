@@ -93,6 +93,16 @@ async function indexRevision(home) {
 function createCodexHistoryListProjection() {
   const entries = new Map();
   const pending = new Map();
+  const maxPageBytes = 32 * 1024;
+  const maxCachedBytes = 16 * 1024 * 1024;
+  const maxCachedPages = 2048;
+  let cachedBytes = 0;
+  const remove = key => {
+    const entry = entries.get(key);
+    if (!entry) return;
+    cachedBytes -= entry.bytes;
+    entries.delete(key);
+  };
   return async (scope, home, method, input, load, signal) => {
     if (method !== 'thread/list' || input.archived !== false ||
         input.sortKey !== 'updated_at' || input.sortDirection !== 'desc' ||
@@ -109,7 +119,7 @@ function createCodexHistoryListProjection() {
       return previous.page;
     }
 
-    if (previous && previous.revision !== revision) entries.delete(key);
+    if (previous && previous.revision !== revision) remove(key);
     const pendingKey = JSON.stringify([key, revision, input.limit]);
     const existing = pending.get(pendingKey);
     if (existing) {
@@ -127,16 +137,18 @@ function createCodexHistoryListProjection() {
     }
     const rebuild = (async () => {
       const page = await load();
-      if (!page?.nextCursor && page?.data?.length &&
-          Buffer.byteLength(JSON.stringify(page)) <= 32 * 1024 &&
-          revision === await indexRevision(home)) {
+      const bytes = !page?.nextCursor && page?.data?.length ? Buffer.byteLength(JSON.stringify(page)) : 0;
+      if (bytes && bytes <= maxPageBytes && revision === await indexRevision(home)) {
         const snapshot = Object.freeze({
           data: Object.freeze(page.data.map(row => Object.freeze(row))),
           nextCursor: null,
         });
-        entries.delete(key);
-        entries.set(key, { revision, page: snapshot });
-        if (entries.size > 512) entries.delete(entries.keys().next().value);
+        remove(key);
+        entries.set(key, { revision, page: snapshot, bytes });
+        cachedBytes += bytes;
+        while (entries.size > maxCachedPages || cachedBytes > maxCachedBytes) {
+          remove(entries.keys().next().value);
+        }
       }
       return page;
     })();

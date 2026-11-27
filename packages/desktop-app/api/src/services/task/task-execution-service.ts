@@ -4611,8 +4611,8 @@ export class TaskExecutionService {
     runReconciled: boolean;
   }> {
     const callerSessionId = options.callerSessionId?.trim();
-    const wasCancelled = task.status === 'completed' && task.resolution === 'cancelled';
-    if (callerSessionId && task.status === 'completed' && (!wasCancelled || options.fromProvider)) {
+    const wasCancelled = task.status === 'cancelled' || (task.status === 'completed' && task.resolution === 'cancelled');
+    if (callerSessionId && isTaskTerminalForAutomaticScheduling(task) && (!wasCancelled || options.fromProvider)) {
       const taskKeys = this.getTaskIdentityKeys(task);
       const callerTaskKeys = await this.readActiveTaskSessionIdentityKeys(callerSessionId);
       if ([...callerTaskKeys].some(key => taskKeys.has(key))) {

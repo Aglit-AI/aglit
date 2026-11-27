@@ -31,6 +31,8 @@ export type ModelUsageRow = {
 };
 
 const USD_PER_MILLION_TOKENS: ReadonlyMap<string, readonly [number, number, number]> = new Map([
+  ['gpt-6.2-sol', [2, 0.10, 10]],
+  ['gpt-6.1-sol', [2, 0.10, 10]],
   ['gpt-5.4', [2.50, 0.25, 15]],
   ['gpt-5.4-mini', [0.75, 0.075, 4.50]],
   ['gpt-5.4-nano', [0.20, 0.02, 1.25]],

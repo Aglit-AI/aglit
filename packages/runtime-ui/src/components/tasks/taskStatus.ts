@@ -181,7 +181,7 @@ export const getTaskExecutionLabel = (summary: P1ChatConversationSummary): strin
   const context = getSummaryContext(summary);
   const task = getTaskRecord(summary);
   const taskStatus = normalizeText(task?.status ?? context?.status);
-  if (normalizeText(task?.resolution ?? context?.resolution) === 'cancelled') return 'Cancelled';
+  if (isCancelledTaskSummary(summary)) return 'Cancelled';
   if (taskStatus === 'completed') return 'Completed';
   if (taskStatus === 'ready_for_review') return 'Ready for review';
   if (isAwaitingUserInput(summary)) return 'Needs input';
@@ -386,7 +386,14 @@ export const isOnDemandTaskSummary = (summary: P1ChatConversationSummary): boole
   return hasOnDemandCategory(context.categories) || hasOnDemandCategory(taskRecord?.categories);
 };
 
+const isCancelledTaskSummary = (summary: P1ChatConversationSummary): boolean => {
+  const task = getTaskRecord(summary);
+  return normalizeText(task?.status ?? getSummaryContext(summary)?.status) === 'cancelled' ||
+    normalizeText(task?.resolution ?? getSummaryContext(summary)?.resolution) === 'cancelled';
+};
+
 export const isNotStartedTaskSummary = (summary: P1ChatConversationSummary): boolean => {
+  if (isCancelledTaskSummary(summary)) return false;
   if (isTaskDefinitionSummary(summary)) {
     return !hasUnfinishedTaskRun(summary) && !isCompletedTaskSummary(summary);
   }
@@ -406,6 +413,7 @@ export const isNotStartedTaskSummary = (summary: P1ChatConversationSummary): boo
 };
 
 export const isCompletedTaskSummary = (summary: P1ChatConversationSummary): boolean => {
+  if (isCancelledTaskSummary(summary)) return false;
   const context = getSummaryContext(summary);
   const status = getSummaryStatus(summary);
   const contextStatus = getTaskRecordStatus(summary);
@@ -529,7 +537,7 @@ const isBlockedByIncompleteDependency = (
       }
       return issueKeyBySummaryId.get(candidate.id) === dependencyId;
     });
-    if (!dependency || !isCompletedTaskSummary(dependency)) {
+    if (!dependency || !(isCompletedTaskSummary(dependency) || isCancelledTaskSummary(dependency))) {
       return true;
     }
   }
@@ -547,7 +555,7 @@ export const getTaskStatusBucket = (
   const isTaskDefinition = isTaskDefinitionSummary(summary);
   const task = getTaskRecord(summary);
   const taskStatus = normalizeText(task?.status);
-  if (normalizeText(task?.resolution ?? getSummaryContext(summary)?.resolution) === 'cancelled') {
+  if (isCancelledTaskSummary(summary)) {
     return 'cancelled';
   }
   if (taskStatus === 'ready_for_review') return 'ready_for_review';

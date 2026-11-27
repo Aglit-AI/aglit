@@ -1,6 +1,8 @@
+import { NotificationCardHeader, NotificationCardShell, NotificationHeaderContext, notificationAgeLabel } from './notifications/NotificationCardShell';
+import { Loader2 } from 'lucide-react';
+import { NotificationActions, NotificationActionsContext } from './notifications/NotificationActions';
 import { buildEmployeeChatPath, isNativeApprovalPausedAction, type LiveStream, type SessionPausedAction } from '@aglit-ai/types';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { Bell, ChevronLeft, ChevronRight, Inbox, Rocket, Settings } from 'lucide-react';
 import { DialogTabs } from './DialogTabs';
 import type { useTeamInvitations } from '../hooks/useTeamInvitations';
@@ -19,7 +21,7 @@ import { OversightClarification } from './OversightClarification';
 import { OversightReply } from './OversightReply';
 import { OversightReviewChat } from './OversightReviewChat';
 import { OversightStuckEmployee } from './OversightStuckEmployee';
-import { ChatScreenStage, glassPillClass, readChatActivity, type StageChrome } from './notifications/ChatScreenStage';
+import { ChatScreenStage, glassPillClass, type StageChrome } from './notifications/ChatScreenStage';
 import { playHaptic } from '../utils/haptics';
 import { secondaryApprovalActionClass } from './approvalActionStyles';
 import {
@@ -110,47 +112,15 @@ function NotificationPager({ index, total, disabled, onNavigate }: {
 
 /** The card's first line: the original chat and its to-dos. */
 /** How long ago, short: "Just now", "12m ago", "3h ago", "2d ago". */
-export function ageLabel(at: string | number | undefined, now = Date.now()) {
-  const time = typeof at === 'number' ? at : at ? Date.parse(at) : NaN;
-  if (!Number.isFinite(time)) return null;
-  const minutes = Math.floor(Math.max(0, now - time) / 60_000);
-  return minutes < 1 ? 'Just now' : minutes < 60 ? `${minutes}m ago`
-    : minutes < 1_440 ? `${Math.floor(minutes / 60)}h ago` : `${Math.floor(minutes / 1_440)}d ago`;
-}
+export const ageLabel = notificationAgeLabel;
 
-/**
- * The card's age; refreshes each minute while shown. The full date and time is on hover.
- * A computer that does not send the time yet: the chat's last activity stands in.
- */
-function NotificationAge({ at, scope }: { at?: string; scope?: { deviceId: string; employeeId: string; sessionId: string } }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 60_000); return () => window.clearInterval(timer); }, []);
-  const activity = useQuery({
-    queryKey: ['notification-chat-age', scope?.deviceId, scope?.employeeId, scope?.sessionId],
-    queryFn: ({ signal }) => readChatActivity(scope!, signal),
-    enabled: !at && Boolean(scope), staleTime: 60_000, retry: false,
-  });
-  const time = at ?? (activity.data || undefined);
-  const label = ageLabel(time, now);
-  if (!label || !time) return null;
-  return <time dateTime={time} title={new Date(time).toLocaleString()} className="block whitespace-nowrap tabular-nums">{label}</time>;
-}
-
-function StageHeader({ chat, error, at, scope, row }: {
-  chat: ReactNode; error?: string;
-  row?: Parameters<typeof notificationDataAttributes>[0];
-  /** When this needed the person: the request time, or the Employee's last message. */
-  at?: string;
-  /** The chat, to read its last activity when the computer sent no time. */
+function StageHeader({ chat, error, at, scope, row, status }: {
+  chat: ReactNode; error?: string; at?: string;
   scope?: { deviceId: string; employeeId: string; sessionId: string };
+  row?: Parameters<typeof notificationDataAttributes>[0]; status: string;
 }) {
-  return <div className="space-y-1">
-    <div className="text-xs text-[var(--aglit-color-secondary)]" {...(row ? notificationDataAttributes(row) : {})}>
-      {chat}
-      <NotificationAge at={at} scope={scope} />
-    </div>
-    {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
-  </div>;
+  return <NotificationCardHeader title={chat} status={status} at={at} scope={scope} error={error}
+    attributes={row ? notificationDataAttributes(row) : undefined} />;
 }
 
 /**
@@ -180,10 +150,10 @@ function useTeammateNotice(keys: readonly string[], currentKey: string | undefin
 }
 
 type AttentionEntry =
-  | { kind: 'invitation'; key: string; row: ReturnType<typeof useTeamInvitations>['invitations'][number] }
   | { kind: 'request'; key: string; row: OversightItem }
   | { kind: 'stuck'; key: string; row: OpenTodoChat }
-  | { kind: 'review'; key: string; row: ReviewChat };
+  | { kind: 'review'; key: string; row: ReviewChat }
+  | { kind: 'invitation'; key: string; row: ReturnType<typeof useTeamInvitations>['invitations'][number] };
 
 const stuckKey = (row: OpenTodoChat) => JSON.stringify(['stuck', row.deviceId, row.employeeId, row.sessionId]);
 const reviewKey = (row: ReviewChat) => JSON.stringify(['review', row.deviceId, row.employeeId, row.sessionId, row.taskId]);
@@ -290,12 +260,17 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
     <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>
     <button type="button" className={queueAction} onClick={() => setRetry(count => count + 1)}>Retry request</button>
   </div></>);
-  if (!read) return stage(<>{chrome.header}<p role="status" className="text-sm text-neutral-600">Loading request…</p></>);
+  if (!read) return stage(<>{chrome.header}<p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Loading request…</p>
+    <NotificationActions><div aria-busy="true" className="flex flex-wrap items-center justify-end gap-2">
+      <Loader2 size={16} className="mr-auto animate-spin" aria-label="Loading actions" />
+      {(row.kind === 'approval' ? ['Details', 'Reject', 'Approve'] : ['Answer']).map(label =>
+        <button key={label} type="button" disabled className={button}>{label}</button>)}
+    </div></NotificationActions></>);
   const pending = read.approval;
 
   if (row.kind === 'clarification') return stage(<>{chrome.header}{pending.userInputRequest
     ? <OversightClarification row={row} action={pending} onBusyChange={onReplyBusyChange} onAnswered={onResolved} onSend={onSend} />
-    : <p className="whitespace-pre-wrap break-words text-[15px] font-medium">{row.question}</p>}</>);
+    : <p className="whitespace-pre-wrap break-words text-sm font-semibold leading-snug">{row.question}</p>}</>);
 
   const question = resolvePendingApprovalRequest(pending) || pending.message || 'Approve this action?';
   const preview = resolveApprovalPreview(pending, { sessionIdForStreams: sessionId, liveStreams: read.streams, resolveFrame: scopeAsset });
@@ -332,15 +307,16 @@ export function useNotificationAttention(
   // can decide, stopped employees, finished work to review, then requests another
   // person must decide; anything arriving later joins the end.
   const handled = useRef(new Set<string>());
+  const invitations = teamInvitations?.invitations ?? [];
   const arrived: AttentionEntry[] = [
-    ...(teamInvitations?.invitations ?? []).map(row => ({ kind: 'invitation' as const, key: JSON.stringify(['invitation', row.teamId]), row })),
+    ...invitations.map(row => ({ kind: 'invitation' as const, key: `invitation:${row.teamId}`, row })),
     ...requests.filter(row => !undecidable(row)).map(request),
     ...todoChats.filter(row => !hiddenStuck.has(stuckKey(row))).map(row => ({ kind: 'stuck' as const, key: stuckKey(row), row })),
     ...reviewChats.filter(row => !hiddenReviews.has(reviewKey(row))).map(row => ({ kind: 'review' as const, key: reviewKey(row), row })),
     ...requests.filter(undecidable).map(request),
   ];
   const { queue: attention, shown: onScreen } = useSteadyQueue(arrived, handled, isOpen);
-  return { attention, onScreen, handled, setResolved, setHiddenReviews, setHiddenStuck, actionCount: attention.length };
+  return { attention, onScreen, handled, setResolved, setHiddenReviews, setHiddenStuck, invitations, actionCount: attention.length };
 }
 
 export function ApprovalOversightDialog({ items, todoChats, reviewChats, ...props }: ApprovalOversightDialogProps) {
@@ -351,7 +327,7 @@ export function ApprovalOversightDialog({ items, todoChats, reviewChats, ...prop
 export function NotificationAttentionDialog({
   isOpen, onClose, loading = false, teamInvitations, notice, onDecision, onResolved, onTodoChatChanged, attentionState,
 }: Omit<ApprovalOversightDialogProps, 'items' | 'todoChats' | 'reviewChats'> & { attentionState: ReturnType<typeof useNotificationAttention> }) {
-  const { attention, onScreen, handled, setResolved, setHiddenReviews, setHiddenStuck, actionCount } = attentionState;
+  const { attention, onScreen, handled, setResolved, setHiddenReviews, setHiddenStuck, invitations, actionCount } = attentionState;
   const [tab, setTab] = useState<'attention' | 'deploys' | 'updates' | 'settings'>('attention');
   const [settingsOpened, setSettingsOpened] = useState(false);
   // Decisions run behind the next card, so no card waits on a send.
@@ -366,10 +342,7 @@ export function NotificationAttentionDialog({
     inFlight.current = true;
     setInvitationBusy(teamId);
     setInvitationError('');
-    try {
-      await teamInvitations.decide(teamId, action);
-      handled.current.add(JSON.stringify(['invitation', teamId]));
-    }
+    try { await teamInvitations.decide(teamId, action); }
     catch { setInvitationError('Unable to resolve this invitation. Reopen Notifications and try again.'); }
     finally { inFlight.current = false; setInvitationBusy(null); }
   };
@@ -452,23 +425,27 @@ export function NotificationAttentionDialog({
     inFlight.current = value;
     setSendingReply(value);
   };
+  const [actionFooter, setActionFooter] = useState<HTMLDivElement | null>(null);
+  const [cardHeader, setCardHeader] = useState<HTMLDivElement | null>(null);
   const close = () => { if (!inFlight.current) onClose(); };
   return (
+    <NotificationHeaderContext.Provider value={tab === 'attention' ? cardHeader : null}>
+    <NotificationActionsContext.Provider value={tab === 'attention' ? actionFooter : null}>
     <Dialog isOpen={isOpen} onClose={close} title="Notifications"
       showHeaderIcon={false} maxWidth="xl" zIndex={100140} sheetOnCompact
       // Anchored to the top: the dialog hugs each card, and a taller or shorter card
       // only moves the bottom edge, so the tabs and pager stay put while paging.
-      className="sm:mt-[8vh] sm:self-start"
-      contentScrollable={false} contentClassName="flex flex-col px-4 pb-4 sm:px-6"
+      className="sm:mt-[8vh] sm:self-start !h-[min(82dvh,48rem)]"
+      contentScrollable={false} contentClassName="flex flex-col px-4 !pb-2 sm:px-6"
       // Paging sits centred at the bottom, out of the crowded tab row.
       // A passing notice ("Not sent…") takes the pager's place for a moment, below the card,
       // so the card and its title never move when it comes and goes.
-      footer={tab !== 'attention' || !selected ? undefined
+      footer={tab === 'attention' ? <><div ref={setActionFooter} className="empty:hidden px-4 pb-2 sm:px-6" />{!selected ? undefined
         : attentionNotice.notice ? <p role="status" className="flex min-h-7 max-w-full items-center truncate px-2 text-xs font-medium text-[var(--aglit-color-secondary)]">{attentionNotice.notice}</p>
         : attention.length > 1 ? <NotificationPager index={selectedIndex} total={attention.length}
-          disabled={Boolean(busy || sendingReply || invitationBusy)} onNavigate={navigateRequest} /> : undefined}
-      footerClassName="flex justify-center !border-t-0 !bg-transparent pb-3 pt-1">
-      <DialogTabs compact scrollPanel label="Notifications" value={tab} onChange={value => {
+          disabled={Boolean(busy || sendingReply || invitationBusy)} onNavigate={navigateRequest} /> : undefined}</> : undefined}
+      footerClassName="flex flex-col items-stretch !border-t-0 !bg-transparent !pb-[calc(0.75rem+var(--aglit-native-safe-area-bottom,env(safe-area-inset-bottom)))] pt-1 [&>span]:self-center [&>p]:self-center">
+      <DialogTabs compact scrollPanel panelHeader={tab === 'attention' && <div ref={setCardHeader} className="shrink-0 px-4 empty:hidden" />} label="Notifications" value={tab} onChange={value => {
         setTab(value as typeof tab);
         if (value === 'settings') setSettingsOpened(true);
       }} items={[
@@ -486,20 +463,24 @@ export function NotificationAttentionDialog({
       <div hidden={tab !== 'updates'}>
         {tab === 'updates' && <NotificationUpdates />}
       </div>
-      <div hidden={tab !== 'attention'} className={`${tab === 'attention' ? 'flex' : 'hidden'} min-h-full flex-col gap-3 pt-1`}>
+      <div hidden={tab !== 'attention'} className={`${tab === 'attention' ? 'flex' : 'hidden'} min-h-0 flex-col gap-3 pt-1`}>
         {(invitationError || teamInvitations?.error) && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{invitationError || teamInvitations?.error}</p>}
         {selected ? (() => {
           if (selected.kind === 'invitation') {
             const invitation = selected.row;
-            return <section key={selected.key} className="space-y-3 rounded-xl border border-[var(--aglit-color-border)] p-4">
-              <h3 className="text-sm font-semibold">Invitation to {invitation.teamName}</h3>
-              <p className="text-sm text-[var(--aglit-color-secondary)]">{invitation.managerName} invited you to join this team.</p>
-              <div className="flex flex-wrap gap-2">
+            return <NotificationCardShell key={selected.key}>
+              <NotificationCardHeader
+                title={<span className="block truncate">{invitation.conversation?.ticketId ? `${invitation.conversation.ticketId} · ` : ''}{invitation.teamName}</span>}
+                status="Invited you" identity={invitation.managerName} scope={invitation.conversation}
+                at={invitation.invitedAt} />
+              <p className="text-sm leading-6">{invitation.managerName} invited you to join this team.</p>
+              <NotificationActions><div className="flex flex-wrap gap-2">
                 <button type="button" className={button} disabled={Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideInvitation(invitation.teamId, 'accept')}>Accept invitation</button>
                 <button type="button" className={button} disabled={Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideInvitation(invitation.teamId, 'reject')}>Reject invitation</button>
               </div>
               {invitationBusy === invitation.teamId && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">Saving decision…</p>}
-            </section>;
+              </NotificationActions>
+            </NotificationCardShell>;
           }
           const chat = <NotificationChatLink compact {...selected.row} onOpen={close} href={selected.kind === 'request' ? selected.row.chatPath
             : buildEmployeeChatPath(selected.row.employeeId, selected.row)} />;
@@ -521,7 +502,7 @@ export function NotificationAttentionDialog({
             };
             return <OversightReviewChat key={currentKey} row={current.row}
               onUnavailable={() => hide(false)} onCompleted={() => hide(true)} onSend={sendReview}
-              chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={current.row} at={current.row.lastReplyAt} scope={current.row} /> }} />;
+              chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={current.row} at={current.row.raisedAt ?? current.row.lastReplyAt} status="Ready for review" scope={current.row} /> }} />;
           }
           if (selected.kind === 'stuck') {
             const stuck = selected;
@@ -536,14 +517,14 @@ export function NotificationAttentionDialog({
               });
             };
             return <OversightStuckEmployee key={currentKey} row={stuck.row} onSend={sendStuck}
-              chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={stuck.row} at={stuck.row.lastReplyAt} scope={stuck.row} /> }}
+              chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={stuck.row} at={stuck.row.raisedAt ?? stuck.row.lastReplyAt} status={`Stopped · ${stuck.row.openTodoCount} to-dos left`} scope={stuck.row} /> }}
               onResolved={() => { handled.current.add(stuck.key); onTodoChatChanged?.(); }} />;
           }
           return <OversightRequest key={currentKey} row={selected.row} onClose={close} busy={busy}
-            chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={selected.row} error={error} at={selected.row.requestedAt} /> }}
+            chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={selected.row} error={error} at={selected.row.requestedAt} scope={selected.row} status={selected.row.kind === 'approval' ? selected.row.canApprove ? 'Needs approval' : 'Needs another person’s approval' : selected.row.kind === 'clarification' ? 'Asked a question' : 'Needs a reply'} /> }}
             onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected.row)}
             onSend={task => sendInBackground(selected.row, task)} />;
-        })() : !notice && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-[var(--aglit-color-secondary)]">
+        })() : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-[var(--aglit-color-secondary)]">
           {attentionNotice.notice || (loading ? 'Loading…' : 'Nothing needs you right now.')}
         </p>}
         {/* A loading or partial-check notice only matters when the queue looks empty. */}
@@ -551,5 +532,7 @@ export function NotificationAttentionDialog({
       </div>
       </DialogTabs>
     </Dialog>
+    </NotificationActionsContext.Provider>
+    </NotificationHeaderContext.Provider>
   );
 }

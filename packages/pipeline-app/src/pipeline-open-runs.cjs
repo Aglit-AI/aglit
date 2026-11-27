@@ -90,6 +90,30 @@ function isParkedRun(value, run, {isRunPromoted, isRepairActive}) {
   const pending = run.commands.filter(command => command.status === 'pending');
   return pending.length > 0 && pending.every(command => held.has(command.id));
 }
+function busySteps(value, run, {isRunPromoted, isRepairActive}) {
+  const held = gatedSteps(value, run, isRunPromoted);
+  return run.commands.filter(command => run.cancelRequestedAt
+    ? command.status === 'running' || command.attempts.some(attempt => attempt.closureConfirmed !== true) || isRepairActive(command.repair)
+    : activeStep(command, isRepairActive) || command.status === 'pending' && !held.has(command.id));
+}
+
+const releaseRehearsal = 'examples/pipeline-release-rehearsal';
+function isRehearsalBranch(run, branch) {
+  return run.isolatedReleaseRehearsal === true && run.packagePath === releaseRehearsal && branch === 'mac' &&
+    !run.imported && !run.historicalOnly && !run.deployment;
+}
+
+function laneBlocksStep(value, older, newer, node, policies) {
+  const branches = busyBranches(value, older, policies);
+  if (!branches || !node.branch) return true;
+  if (!branches.has(node.branch)) return false;
+  if (!isRehearsalBranch(older, node.branch) || !isRehearsalBranch(newer, node.branch) ||
+      node.command !== 'build' || node.needs.length || node.manualApproval || node.workflow) return true;
+  const oldBuild = older.nodes.find(item => item.key === node.key && item.branch === node.branch &&
+    item.command === 'build' && !item.needs.length && !item.workflow && !item.manualApproval);
+  return !oldBuild || busySteps(value, older, policies).some(command => command.id === oldBuild.key);
+}
+
 /** Platform branches (root parallel lanes) a run still works in: a step that is
  * running, retrying, unclosed or under repair, or pending outside a closed gate.
  * A lane whose steps are all finished or parked at a gate is closed. A
@@ -100,11 +124,8 @@ function isParkedRun(value, run, {isRunPromoted, isRepairActive}) {
  * historical or a deployment. */
 function busyBranches(value, run, {isRunPromoted, isRepairActive}) {
   if (run.imported || run.historicalOnly || run.deployment) return null;
-  const nodes = new Map(run.nodes.map(node => [node.key, node])), held = gatedSteps(value, run, isRunPromoted), busy = new Set();
-  const closing = command => command.status === 'running' || command.attempts.some(attempt => attempt.closureConfirmed !== true) || isRepairActive(command.repair);
-  for (const command of run.commands) {
-    if (run.cancelRequestedAt ? !closing(command) :
-      !activeStep(command, isRepairActive) && !(command.status === 'pending' && !held.has(command.id))) continue;
+  const nodes = new Map(run.nodes.map(node => [node.key, node])), busy = new Set();
+  for (const command of busySteps(value, run, {isRunPromoted, isRepairActive})) {
     const branch = nodes.get(command.id)?.branch;
     if (!branch) return null;
     busy.add(branch);
@@ -112,4 +133,5 @@ function busyBranches(value, run, {isRunPromoted, isRepairActive}) {
   return busy;
 }
 module.exports = {CANDIDATES_PER_STAGE, DEPLOYMENTS_PER_CANDIDATE, CANDIDATE_AUDIT_LIMIT,
-  openRunIds, syncActiveRun, isOpenRun, openRun, closeRun, isParkedRun, busyBranches, isPreGateBuild, isDeferredPreGateBuild};
+  openRunIds, syncActiveRun, isOpenRun, openRun, closeRun, isParkedRun, busyBranches, laneBlocksStep, isRehearsalBranch,
+  isPreGateBuild, isDeferredPreGateBuild};

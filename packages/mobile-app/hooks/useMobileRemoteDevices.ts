@@ -147,6 +147,7 @@ const normalizeRemoteDesktopDevice = (
   return {
     deviceId,
     deviceName: normalizeDeviceName(device?.deviceName, deviceId),
+    employeeId: device && 'employeeId' in device ? normalizeString(device.employeeId) : undefined,
     ...(device?.employeeTeam &&
     typeof device.employeeTeam.id === 'string' &&
     typeof device.employeeTeam.name === 'string' &&

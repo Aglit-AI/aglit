@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RuntimeAPI } from '../api/runtime-api';
+import { p1_systemTools } from '../generated/tool-client';
 import { ApprovalOversightDialog } from '../components/ApprovalOversightDialog';
 import type { OpenTodoChat, OversightItem, ReviewChat } from '../components/approvalOversightModel';
 
@@ -9,6 +10,16 @@ import type { OpenTodoChat, OversightItem, ReviewChat } from '../components/appr
  */
 const device = 'preview-device';
 const employee = 'preview-agent';
+const previewSystem = p1_systemTools.system;
+p1_systemTools.system = ((args, reason, scope) => {
+  if (args.action === 'model_proxy_read' && args.model_action === 'catalog' && scope?.deviceId === 'preview-colleague-device') {
+    return Promise.resolve({ success: true, data: { catalog_result: {
+      success: true, settings: { provider: 'codex', useModelProxy: false },
+      catalog: { models: [{ provider: 'codex', id: 'gpt-5', name: 'GPT-5' }] },
+    } } }) as ReturnType<typeof previewSystem>;
+  }
+  return previewSystem(args, reason, scope);
+}) as typeof previewSystem;
 const terminal = (lines: string[]) => ({ kind: 'terminal', label: 'Terminal', text: lines.join('\n') });
 const browserSvg = `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="780" height="1400">
 <rect width="780" height="1400" fill="#f4f4f5"/><rect x="24" y="110" width="732" height="44" rx="10" fill="#fff"/>
@@ -27,6 +38,9 @@ const screens: Record<string, unknown> = {
 };
 
 const queryClient = new QueryClient();
+queryClient.setQueryData(['stuck-employee-destinations', device, employee], {
+  employees: [['preview-colleague', { name: 'Jules', deviceId: 'preview-colleague-device' }]], unavailable: [],
+});
 for (const [sessionId, screen] of Object.entries(screens)) {
   queryClient.setQueryData(['notification-chat-screen', device, employee, sessionId], screen);
 }
@@ -48,7 +62,7 @@ const transcripts: Record<string, Array<['user' | 'assistant', string]>> = {
     ['assistant', '**Done.** Listed the 10 largest folders and cleared 6 GB of caches.']],
 };
 const chat = (sessionId: string, extra: Record<string, unknown>) => ({
-  id: sessionId, employeeId: employee, messages: said(sessionId, transcripts[sessionId] ?? []), lastActivity: requestedAt,
+  id: sessionId, employeeId: employee, agentName: 'Maya', messages: said(sessionId, transcripts[sessionId] ?? []), lastActivity: requestedAt,
   sessionContext: { deviceId: device }, ...extra,
 });
 const conversations: Record<string, unknown> = {
@@ -89,7 +103,9 @@ const items: OversightItem[] = [
 ];
 const todoChats: OpenTodoChat[] = [{
   ...context('preview-stuck', 'EFTO-361', 'Polish UI motion'), openTodoCount: 1,
-  lastReply: 'The motion tokens are in and the dialog uses them. I’ll verify the commit scope now.',
+  lastReply: new URLSearchParams(location.search).has('long')
+    ? `Done: Updated the notification motion.\n\nLeft: Verify the following screens.\n\n${Array.from({ length: 36 }, (_, index) => `- Check notification ${index + 1} with the dialog open.`).join('\n')}\n\nNeeded from you: Choose how to finish this task.`
+    : 'The motion tokens are in and the dialog uses them. I’ll verify the commit scope now.',
   openTodos: [{ id: 't3', content: 'Publish the motion changes', status: 'in_progress', type: 'todo' }],
 }];
 const proof = (id: string, content: string, image?: string) => ({

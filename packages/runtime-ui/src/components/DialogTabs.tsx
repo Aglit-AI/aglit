@@ -7,12 +7,13 @@ import { HorizontalScrollbar } from './shared/HorizontalScrollbar';
  * selected tab. Sized for 4–5 tabs; extra tabs scroll sideways by swipe or
  * trackpad, and mouse users get a hover-revealed, draggable scrollbar.
  */
-export function DialogTabs({ label, value, onChange, items, children, scrollPanel = false }: {
+export function DialogTabs({ label, value, onChange, items, children, panelHeader, scrollPanel = false }: {
   label: string;
   value: string;
   onChange(value: string): void;
   items: { id: string; label: ReactNode; icon?: ReactNode }[];
   children: ReactNode;
+  panelHeader?: ReactNode;
   compact?: boolean;
   scrollPanel?: boolean;
 }) {
@@ -45,6 +46,7 @@ export function DialogTabs({ label, value, onChange, items, children, scrollPane
     </nav>
     <HorizontalScrollbar target={tablistRef} label={`Scroll ${label}`} />
     </div>
+    {panelHeader}
     <section id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${value}`}
       className={`min-w-0${scrollPanel ? ' min-h-0 flex-1 overflow-y-auto overscroll-y-contain' : ''}`}>{children}</section>
   </div>;

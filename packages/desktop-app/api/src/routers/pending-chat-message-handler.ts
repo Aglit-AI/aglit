@@ -6,6 +6,18 @@ import type { CallToolResult } from '@aglit-ai/types';
 import type { ChatMessageAcceptanceReceipt } from '@aglit-ai/types/generated/runtime-api-types';
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
+import { createVerifiedChatSenderReceipt } from '../services/chat/verified-chat-sender';
+import { containsReservedAttribution } from '@aglit-ai/runtime-api/provider/prompt';
+import type { SignedChatSenderEvent } from '@aglit-ai/crypto/chat-sender-proof';
+
+export type VerifyChatSender = (input: {
+  request: Request;
+  proof: unknown;
+  employeeId: string;
+  sessionId: string;
+  clientMessageId: string;
+  message: string;
+}) => Promise<{ email: string; userName?: string; deviceName: string } | null>;
 
 /** The composer uses the canonical chat controller, without granting its AI tool. */
 export function createPendingChatMessageHandler(deps: {
@@ -20,12 +32,26 @@ export function createPendingChatMessageHandler(deps: {
     context: ToolExecutionContext
   ) => Promise<CallToolResult>;
   resumePausedSession: (sessionId: string) => { resumed: boolean };
+  verifyChatSender?: VerifyChatSender;
+  signLocalSender?: (input: Omit<Parameters<VerifyChatSender>[0], 'proof'>) => Promise<SignedChatSenderEvent | null>;
+  admitVerifiedFollowUp?: (input: {
+    employeeId: string;
+    sessionId: string;
+    messageId: string;
+    message: string;
+    senderReceipt: object;
+    assertCurrent?: () => Promise<void>;
+  }) => Promise<'accepted' | 'duplicate' | 'conflict' | 'unavailable'>;
 }) {
   return async (req: Request, res: Response) => {
     if (!deps.decrypt(req, res)) return;
     const body = req.body;
     if (!body || typeof body !== 'object' || Array.isArray(body) ||
-        Object.keys(body).some(key => !['message','employeeId','clientMessageId','completionMode'].includes(key)) ||
+        Object.keys(body).some(key => !['message','employeeId','clientMessageId','completionMode'].includes(key) &&
+          !(key === 'senderProof' && deps.verifyChatSender) &&
+          !(key === 'senderProofMode' && deps.signLocalSender && deps.verifyChatSender)) ||
+        Object.prototype.hasOwnProperty.call(body, 'senderProofMode') &&
+          body.senderProofMode !== 'local' && body.senderProofMode !== 'prefer-local' ||
         body.employeeId !== undefined && (typeof body.employeeId !== 'string' || !body.employeeId.trim()) ||
         body.clientMessageId !== undefined && (typeof body.clientMessageId !== 'string' ||
           !body.clientMessageId.trim() || body.clientMessageId.length > 256 || /[\r\n]/.test(body.clientMessageId)) ||
@@ -64,8 +90,56 @@ export function createPendingChatMessageHandler(deps: {
       const localScope = customerGuestConsoleReceipt(req);
       await localScope?.assertCurrent();
       const requestId = body.clientMessageId ?? randomUUID();
+      const hasSenderProof = Object.prototype.hasOwnProperty.call(body, 'senderProof');
+      const requireLocalProof = body.senderProofMode === 'local';
+      const requestLocalProof = requireLocalProof || body.senderProofMode === 'prefer-local';
+      if (requestLocalProof && (hasSenderProof || !isAuthenticatedLocalSdkRequest(req) ||
+          requireLocalProof && !localScope)) {
+        return res.status(403).json({ error: 'Local SDK chat admission required for a local sender proof' });
+      }
+      const signLocally = requestLocalProof && Boolean(localScope);
+      const wantsProof = hasSenderProof || signLocally;
+      if (wantsProof && (body.completionMode === 'finalized' || !deps.admitVerifiedFollowUp)) {
+        return res.status(409).json({ error: 'Verified chat admission is unavailable for this send' });
+      }
+      if (wantsProof && (typeof body.clientMessageId !== 'string' ||
+          body.clientMessageId.trim() !== body.clientMessageId || /[\u0000-\u001f\u007f]/.test(body.clientMessageId))) {
+        return res.status(400).json({ error: 'Canonical clientMessageId required for signed messages' });
+      }
+      const target = { request: req, employeeId, sessionId, clientMessageId: requestId, message };
+      const proof = signLocally ? await deps.signLocalSender?.(target) : body.senderProof;
+      const signedRequest = hasSenderProof || requireLocalProof || proof != null;
+      if (signedRequest && containsReservedAttribution(message)) {
+        return res.status(400).json({ error: 'Reserved attribution is not valid message content' });
+      }
+      const verifiedSender = deps.verifyChatSender && signedRequest
+        ? await deps.verifyChatSender({ ...target, proof })
+        : null;
+      const verifiedSenderReceipt = verifiedSender && createVerifiedChatSenderReceipt({
+        ...verifiedSender, employeeId, sessionId, clientMessageId: requestId, message,
+      });
+      if (signedRequest && !verifiedSenderReceipt) {
+        return res.status(403).json({ error: 'Chat sender proof could not be verified' });
+      }
       const completionMode = body.completionMode ?? 'queued';
       const action = body.completionMode === undefined ? 'queue_message' : 'send_message';
+      if (verifiedSenderReceipt) {
+        if (completionMode !== 'queued' || !deps.admitVerifiedFollowUp) {
+          return res.status(409).json({ error: 'Verified chat admission is unavailable for this send' });
+        }
+        const admission = await deps.admitVerifiedFollowUp({
+          employeeId, sessionId, messageId: requestId, message, senderReceipt: verifiedSenderReceipt,
+          assertCurrent: localScope ? async () => { await localScope.assertCurrent(); } : undefined,
+        });
+        if (admission === 'conflict' || admission === 'unavailable') {
+          return res.status(409).json({ error: admission === 'conflict'
+            ? 'Client message ID already binds different verified input'
+            : 'Verified chat admission is unavailable for this send' });
+        }
+        await localScope?.assertCurrent();
+        const receipt: ChatMessageAcceptanceReceipt = { requestId, employeeId, sessionId, action, completionMode };
+        return res.json({ success: true, sessionId, queued: true, resumed: false, receipt });
+      }
       const result = await deps.executeTool(
         'p1_chat',
         {
@@ -85,7 +159,9 @@ export function createPendingChatMessageHandler(deps: {
           sessionId,
           metadata: {
             userInitiated: true,
-            ...(localScope && isAuthenticatedLocalSdkRequest(req) ? { localSdkOperator: true } : {}),
+            ...(localScope && isAuthenticatedLocalSdkRequest(req)
+              ? { localSdkOperator: true }
+              : {}),
             ...(userEmail ? { remoteAuth: { userEmail } } : {}),
           },
         }

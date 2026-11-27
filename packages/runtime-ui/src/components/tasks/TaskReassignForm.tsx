@@ -1,4 +1,6 @@
 import { useRef, useState } from 'react';
+import type { ProviderModelSettings } from '@aglit-ai/types';
+import { ChatModelPicker } from '../chat/shared/ChatModelPicker';
 import { useQuery } from '@tanstack/react-query';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { primaryApprovalActionClass } from '../approvalActionStyles';
@@ -39,8 +41,9 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
 }) {
   const { deviceId, employeeId } = scope;
   const [destination, setDestination] = useState('');
-  const [model, setModel] = useState('');
-  const [effort, setEffort] = useState<'' | 'low' | 'medium' | 'high' | 'xhigh'>('');
+  const [selection, setSelection] = useState<ProviderModelSettings>({});
+  const model = selection.chatModel ?? '';
+  const effort = selection.reasoningEffort;
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(false);
   const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
@@ -132,11 +135,12 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
   };
 
   const locked = disabled || busy;
+  const target = directory.data?.employees.find(([id]) => id === destination)?.[1];
   return <form className={className ?? 'space-y-2 rounded-xl border border-neutral-200 bg-white/70 p-2 dark:border-white/10 dark:bg-white/5'}
     onSubmit={event => { event.preventDefault(); void reassign(); }}>
     <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300">Employee
       <select className={selectClass} value={destination} disabled={locked || pending || directory.isPending}
-        onChange={event => setDestination(event.target.value)} required>
+        onChange={event => { setDestination(event.target.value); setSelection({}); }} required>
         <option value="">{directory.isPending ? 'Loading employees…' : 'Choose an employee'}</option>
         {directory.data?.employees.map(([id, employee]) => <option key={id} value={id}>{employee.name}</option>)}
         {directory.data?.unavailable.map(([id, computer]) =>
@@ -145,18 +149,8 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
     </label>
     {directory.isError && <p role="alert" className="text-xs text-red-700 dark:text-red-400">Could not load employees.</p>}
     {directory.data?.employees.length === 0 && <p className="text-xs text-neutral-600 dark:text-neutral-400">No other enrolled employees are available.</p>}
-    <div className="grid grid-cols-2 gap-2">
-      <label className="min-w-0 text-xs font-medium text-neutral-700 dark:text-neutral-300">Model
-        <input className={selectClass} value={model} maxLength={120} placeholder="Default model"
-          disabled={locked || pending} onChange={event => setModel(event.target.value)} />
-      </label>
-      <label className="min-w-0 text-xs font-medium text-neutral-700 dark:text-neutral-300">Effort
-        <select className={selectClass} value={effort} disabled={locked || pending} onChange={event => setEffort(event.target.value as typeof effort)}>
-          <option value="">Default effort</option><option value="low">Low</option><option value="medium">Medium</option>
-          <option value="high">High</option><option value="xhigh">Extra high</option>
-        </select>
-      </label>
-    </div>
+    {target && <ChatModelPicker key={destination} forReassignment employeeId={destination} deviceId={target.deviceId}
+      disabled={locked || pending} value={selection} onChange={async next => setSelection(next)} />}
     <button type="submit" disabled={locked || !destination} className={primaryApprovalActionClass}>
       {busy ? (pending ? 'Checking transfer…' : 'Reassigning…') : pending ? 'Check status' : `Reassign ${noun}`}
     </button>

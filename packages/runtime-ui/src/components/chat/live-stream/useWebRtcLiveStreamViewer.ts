@@ -49,8 +49,14 @@ import {
   createWebRtcPeerConnectionConfiguration,
   getWebRtcErrorMessage,
   classifyWebRtcCandidatePair,
-  demoteWebRtcTailnetCandidate,
-  demoteWebRtcTailnetSdp,
+  filterWebRtcDesktopIceCandidate,
+  filterWebRtcDesktopIceSdp,
+  addWebRtcDesktopIceAttemptToOffer,
+  getWebRtcDesktopIceAttempts,
+  getWebRtcTurnServersForTransport,
+  WEBRTC_DESKTOP_ICE_ORDER,
+  type WebRtcDesktopIceAttempt,
+  watchWebRtcTailnetPath,
   formatWebRtcDebugPayload,
   getWebRtcSelectedCandidatePairs,
   isHardWebRtcPollingFailure,
@@ -63,6 +69,7 @@ import {
   isUsablePeerConnection,
   shouldImmediatelyReconnectTerminalWebRtcPeer,
   normalizeWebRtcIceServers,
+  normalizeWebRtcViewerTurnServers,
   summarizeWebRtcIceCandidate,
   summarizeWebRtcIceServers,
   summarizeWebRtcSelectedCandidatePairs,
@@ -430,7 +437,13 @@ const preferScreenRenderableVideoCodecs = (transceiver: RTCRtpTransceiver, nativ
   }
 };
 
-const createViewerPeerConnectionConfiguration = (iceServers: RTCIceServer[]): RTCConfiguration => {
+const createViewerPeerConnectionConfiguration = (
+  iceServers: RTCIceServer[],
+  attempt: WebRtcDesktopIceAttempt | null
+): RTCConfiguration => {
+  if (attempt === 'turn-udp' || attempt === 'turn-tcp') {
+    return { iceServers, iceTransportPolicy: 'relay' };
+  }
   return createWebRtcPeerConnectionConfiguration(iceServers);
 };
 
@@ -748,6 +761,8 @@ export const useWebRtcLiveStreamViewer = ({
   const cloudflareRealtimeViewerRef = useRef<CloudflareRealtimeViewer | null>(null);
   const cloudflareRealtimeViewerHandoffKeyRef = useRef<string | null>(null);
   const webAuthnPeerCleanupRef = useRef<(() => void) | null>(null);
+  const tailnetPathCleanupRef = useRef<(() => void) | null>(null);
+  const nextDesktopIceAttemptRef = useRef<{ key: string; attempt: WebRtcDesktopIceAttempt } | null>(null);
   const isTerminalWebRtcHostError = useCallback(
     (payload: { message?: string; code?: string } | null): boolean => {
       const code = typeof payload?.code === 'string' ? payload.code.toLowerCase() : '';
@@ -889,6 +904,8 @@ export const useWebRtcLiveStreamViewer = ({
     }) => {
       const nextSessionId = webRtcSessionIdRef.current;
       const webAuthnCleanup = webAuthnPeerCleanupRef.current;
+      tailnetPathCleanupRef.current?.();
+      tailnetPathCleanupRef.current = null;
       webAuthnPeerCleanupRef.current = null;
       webAuthnCleanup?.();
       const cloudflareRealtimeViewer = cloudflareRealtimeViewerRef.current;
@@ -1614,12 +1631,28 @@ export const useWebRtcLiveStreamViewer = ({
         ...(deviceId ? { deviceId } : {}),
         employeeId: resolvedWebRtcEmployeeId,
       };
-      const iceServers = normalizeWebRtcIceServers((createBody as any)?.iceServers);
+      const tailnetOnly = (createBody as { tailnetOnly?: boolean } | null)?.tailnetOnly === true;
+      const signaledIceServers = (createBody as { iceServers?: unknown }).iceServers;
+      const iceServers = tailnetOnly ? [] : normalizeWebRtcIceServers(signaledIceServers);
+      const turnServers = !tailnetOnly && normalizedStreamType === 'desktop'
+        ? normalizeWebRtcViewerTurnServers(signaledIceServers) : [];
+      const allowedIceAttempts = tailnetOnly ? ['tailnet'] as const : normalizedStreamType === 'desktop'
+        ? getWebRtcDesktopIceAttempts(turnServers) : [];
+      const iceAttemptKey = JSON.stringify([webRtcStateKey, sessionId, streamId, deviceId, registeredDeviceId, targetEmployeeId]);
+      const pendingAttempt = nextDesktopIceAttemptRef.current;
+      nextDesktopIceAttemptRef.current = null;
+      const requestedAttempt = pendingAttempt?.key === iceAttemptKey ? pendingAttempt.attempt : 'direct-udp';
+      const attemptIndex = WEBRTC_DESKTOP_ICE_ORDER.indexOf(requestedAttempt);
+      const iceAttempt = allowedIceAttempts.find(attempt => WEBRTC_DESKTOP_ICE_ORDER.indexOf(attempt) >= attemptIndex) ?? null;
+      const peerIceServers = iceAttempt === 'tailnet' ? [] : iceAttempt === 'turn-udp' || iceAttempt === 'turn-tcp'
+        ? getWebRtcTurnServersForTransport(turnServers, iceAttempt === 'turn-udp' ? 'udp' : 'tcp') : iceServers;
+      const requireTailnetPair = iceAttempt === 'tailnet';
       logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Created WebRTC viewer session', {
         sessionId: resolvedWebRtcChatSessionId,
         streamId,
         webrtcSessionId,
-        iceServers: summarizeWebRtcIceServers(iceServers),
+        iceAttempt,
+        iceServers: summarizeWebRtcIceServers(peerIceServers),
       });
       recordViewerDebugStep('after-session-create', { webrtcSessionId });
       // Only the admitted native response may turn a registered surface into
@@ -1658,6 +1691,7 @@ export const useWebRtcLiveStreamViewer = ({
             chatSessionId: resolvedWebRtcChatSessionId,
             employeeId: resolvedWebRtcEmployeeId,
             iceServers,
+            tailnetOnly,
             streamType,
             ...(appId ? { appId } : {}),
             ...(appName ? { appName } : {}),
@@ -1692,9 +1726,9 @@ export const useWebRtcLiveStreamViewer = ({
         webrtcSessionId,
         iceServers: summarizeWebRtcIceServers(iceServers),
       });
-      const peer = new RTCPeerConnection(createViewerPeerConnectionConfiguration(iceServers));
+      const peer = new RTCPeerConnection(createViewerPeerConnectionConfiguration(peerIceServers, iceAttempt));
       webRtcPeerRef.current = peer;
-      if (webAuthnEnabled && streamType === 'desktop') {
+      if (!requireTailnetPair && webAuthnEnabled && streamType === 'desktop') {
         webAuthnPeerCleanupRef.current = attachWebAuthnPeer?.(peer) ?? null;
       }
       const reliableInputChannel = peer.createDataChannel(WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL, {
@@ -1704,15 +1738,46 @@ export const useWebRtcLiveStreamViewer = ({
         ordered: false,
         maxRetransmits: 0,
       });
-      webRtcInputReliableChannelRef.current = reliableInputChannel;
-      webRtcInputVolatileChannelRef.current = volatileInputChannel;
+      webRtcInputReliableChannelRef.current = requireTailnetPair ? null : reliableInputChannel;
+      webRtcInputVolatileChannelRef.current = requireTailnetPair ? null : volatileInputChannel;
       setWebRtcInputReady(false);
+      let tailnetPathVerified = false;
+      const tailnetGuard = requireTailnetPair ? watchWebRtcTailnetPath(peer, verified => {
+        if (!isCurrentWebRtcInstance(instanceToken, peer)) return;
+        tailnetPathVerified = verified;
+        for (const receiver of peer.getReceivers()) receiver.track.enabled = verified;
+        for (const sender of peer.getSenders()) {
+          if (sender.track) sender.track.enabled = verified;
+        }
+        webRtcInputReliableChannelRef.current = verified ? reliableInputChannel : null;
+        webRtcInputVolatileChannelRef.current = verified ? volatileInputChannel : null;
+        setWebRtcInputReady(verified && reliableInputChannel.readyState === 'open' && volatileInputChannel.readyState === 'open');
+        if (verified) {
+          if (webAuthnEnabled && streamType === 'desktop') {
+            webAuthnPeerCleanupRef.current = attachWebAuthnPeer?.(peer) ?? null;
+          }
+          markMediaConnectionReady();
+        } else {
+          webAuthnPeerCleanupRef.current?.();
+          webAuthnPeerCleanupRef.current = null;
+          webRtcConnectedRef.current = false;
+          setWebRtcConnected(false);
+        }
+      }) : null;
+      if (tailnetGuard) {
+        tailnetPathCleanupRef.current = () => {
+          tailnetGuard.dispose();
+          reliableInputChannel.close();
+          volatileInputChannel.close();
+        };
+      }
       peer.ondatachannel = event => {
         const channel = event.channel;
         if (channel.label !== WEBRTC_HOST_CURSOR_CHANNEL_LABEL) {
           return;
         }
         channel.onmessage = messageEvent => {
+          if (tailnetGuard && !tailnetGuard.refresh()) return;
           let parsed: unknown;
           try {
             parsed = JSON.parse(String(messageEvent.data ?? 'null'));
@@ -1787,7 +1852,7 @@ export const useWebRtcLiveStreamViewer = ({
         if (!isCurrentWebRtcInstance(instanceToken, peer)) {
           return;
         }
-        if (!hasEstablishedRemoteVideo()) {
+        if ((tailnetGuard && !tailnetPathVerified) || !hasEstablishedRemoteVideo()) {
           return;
         }
         if (webRtcConnectTimeoutRef.current != null) {
@@ -1806,7 +1871,7 @@ export const useWebRtcLiveStreamViewer = ({
         if (!isCurrentWebRtcInstance(instanceToken, peer)) {
           return;
         }
-        if (!hasEstablishedRemoteVideo()) {
+        if ((tailnetGuard && !tailnetPathVerified) || !hasEstablishedRemoteVideo()) {
           return;
         }
         if (webRtcConnectTimeoutRef.current != null) {
@@ -1819,6 +1884,18 @@ export const useWebRtcLiveStreamViewer = ({
         setWebRtcConnected(true);
         setWebRtcBootstrapping(false);
         setWebRtcUnavailableMessage(null);
+      };
+
+      const advanceDesktopIceAttempt = (reason: string): boolean => {
+        if (!iceAttempt || !peer.currentRemoteDescription || webRtcConnectedRef.current ||
+            !isCurrentWebRtcInstance(instanceToken, peer)) return false;
+        const nextAttempt = allowedIceAttempts[allowedIceAttempts.findIndex(attempt => attempt === iceAttempt) + 1];
+        if (!nextAttempt) return false;
+        recordViewerDebugStep('ice-fallback', { reason, from: iceAttempt, to: nextAttempt });
+        nextDesktopIceAttemptRef.current = { key: iceAttemptKey, attempt: nextAttempt };
+        stopWebRtcViewer({ reason, terminateRemoteSession: true, preserveRemoteStream: true });
+        requestRateLimitedWebRtcReconnect(reason, { bootstrapping: true, clearUnavailable: true, ignoreCooldown: true });
+        return true;
       };
 
       const stopFailedPeer = (
@@ -2096,6 +2173,7 @@ export const useWebRtcLiveStreamViewer = ({
             throw new Error('Microphone capture returned no audio track.');
           }
           for (const track of microphoneStream.getAudioTracks()) {
+            if (tailnetGuard) track.enabled = tailnetPathVerified;
             peer.addTrack(track, microphoneStream);
           }
           viewerMicrophoneStreamRef.current = microphoneStream;
@@ -2184,6 +2262,12 @@ export const useWebRtcLiveStreamViewer = ({
         ) {
           return false;
         }
+        if (
+          (peer.connectionState === 'failed' || peer.iceConnectionState === 'failed') &&
+          advanceDesktopIceAttempt('desktop-peer-attempt-failed')
+        ) {
+          return true;
+        }
         recordViewerDebugStep('terminal-peer-reconnect', {
           webrtcSessionId,
           connectionState: peer.connectionState,
@@ -2221,6 +2305,7 @@ export const useWebRtcLiveStreamViewer = ({
           }
         }
         if (peer.iceConnectionState === 'failed' || peer.iceConnectionState === 'closed') {
+          if (peer.iceConnectionState === 'failed' && advanceDesktopIceAttempt('ice-attempt-failed')) return;
           webRtcConnectedRef.current = false;
           setWebRtcConnected(false);
           stopFailedPeer(`ice connection ${peer.iceConnectionState}`);
@@ -2272,6 +2357,7 @@ export const useWebRtcLiveStreamViewer = ({
         if (!isCurrentWebRtcInstance(instanceToken, peer)) {
           return;
         }
+        if (peer.connectionState === 'failed' && advanceDesktopIceAttempt('peer-attempt-failed')) return;
         if (peer.connectionState === 'connected') {
           if (webRtcDisconnectedRestartTimerRef.current != null) {
             window.clearTimeout(webRtcDisconnectedRestartTimerRef.current);
@@ -2359,6 +2445,10 @@ export const useWebRtcLiveStreamViewer = ({
           aggregatedRemoteStream.addTrack(event.track);
         }
         const stream = aggregatedRemoteStream;
+        if (tailnetGuard) {
+          for (const track of stream.getTracks()) track.enabled = tailnetPathVerified;
+          tailnetGuard.refresh();
+        }
         if (!stream || (stream.getTracks?.().length ?? 0) === 0) {
           console.warn(
             '[WebRTCLiveStreamWindow] Ignoring track event without remote media stream',
@@ -2410,7 +2500,10 @@ export const useWebRtcLiveStreamViewer = ({
         }
       };
 
-      const preferDirectDesktop = normalizedStreamType === 'desktop';
+      const applyIceCandidatePolicy = (candidate: RTCIceCandidateInit, side: 'viewer' | 'host') =>
+        !iceAttempt || filterWebRtcDesktopIceCandidate(candidate.candidate ?? '', iceAttempt, side) ? candidate : null;
+      const applyIceSdpPolicy = (sdp: string, side: 'viewer' | 'host') =>
+        iceAttempt ? filterWebRtcDesktopIceSdp(sdp, iceAttempt, side) : sdp;
       peer.onicecandidate = event => {
         if (!isCurrentWebRtcInstance(instanceToken, peer)) {
           return;
@@ -2438,7 +2531,8 @@ export const useWebRtcLiveStreamViewer = ({
           candidate: summarizeWebRtcIceCandidate(event.candidate),
         });
         const rawCandidate = event.candidate.toJSON();
-        const candidate = preferDirectDesktop ? demoteWebRtcTailnetCandidate(rawCandidate) : rawCandidate;
+        const candidate = applyIceCandidatePolicy(rawCandidate, 'viewer');
+        if (!candidate) return;
         if (!offerSubmitted) {
           pendingViewerIceCandidates.push(candidate);
           return;
@@ -2511,7 +2605,8 @@ export const useWebRtcLiveStreamViewer = ({
         normalizedStreamType,
         Boolean(registeredDeviceId && registeredDeviceId !== deviceId)
       );
-      const offerSdp = preferDirectDesktop ? demoteWebRtcTailnetSdp(localOfferSdp) : localOfferSdp;
+      const filteredOfferSdp = applyIceSdpPolicy(localOfferSdp, 'viewer');
+      const offerSdp = iceAttempt ? addWebRtcDesktopIceAttemptToOffer(filteredOfferSdp, iceAttempt) : filteredOfferSdp;
       if (!offerSdp) {
         throw new Error('Failed to create WebRTC offer SDP');
       }
@@ -2578,10 +2673,11 @@ export const useWebRtcLiveStreamViewer = ({
         if (instanceToken !== webRtcInstanceTokenRef.current) {
           return;
         }
-        if (hasEstablishedRemoteVideo()) {
+        if (peer.connectionState === 'connected' && (!tailnetGuard || tailnetGuard.refresh()) && hasEstablishedRemoteVideo()) {
           markInteractiveConnectionReady();
           return;
         }
+        if (advanceDesktopIceAttempt('ice-attempt-timeout')) return;
         if (!webRtcConnectedRef.current) {
           webRtcStartingRef.current = false;
           setWebRtcBootstrapping(false);
@@ -2721,7 +2817,7 @@ export const useWebRtcLiveStreamViewer = ({
               );
               await peer.setRemoteDescription({
                 type: 'answer',
-                sdp: sanitizeRemoteAnswerSdp(preferDirectDesktop ? demoteWebRtcTailnetSdp(rawSdp) : rawSdp),
+                sdp: sanitizeRemoteAnswerSdp(applyIceSdpPolicy(rawSdp, 'host')),
               });
               recordViewerDebugStep('answer-applied', {
                 webrtcSessionId,
@@ -2749,7 +2845,8 @@ export const useWebRtcLiveStreamViewer = ({
               isCurrentWebRtcInstance(instanceToken, peer)
             ) {
               const rawCandidate = (signalEvent as any).payload.candidate as RTCIceCandidateInit;
-              const candidate = preferDirectDesktop ? demoteWebRtcTailnetCandidate(rawCandidate) : rawCandidate;
+              const candidate = applyIceCandidatePolicy(rawCandidate, 'host');
+              if (!candidate) continue;
               remoteCandidateCount += 1;
               logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Applying remote ICE candidate', {
                 sessionId,

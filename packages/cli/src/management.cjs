@@ -525,13 +525,15 @@ async function managementCommand(configPath, control, command, argument, values,
       if (providers.size !== 1) throw Error('Model is unavailable or ambiguous on the available connections. See aglit models list.');
       [provider] = providers;
     }
-    let chatId = values.chat || messageId;
-    const initializeChat = configureChat && !values.chat;
+    const workingDirectory = !values.chat && process.env.AGLIT_CLI_CHAT_LOCAL_ONLY !== '1' ? process.cwd() : undefined;
+    const initializeChat = !values.chat && (configureChat || workingDirectory !== undefined);
     const applySettings = values.chat ? configureChat : reasoningEffort !== undefined;
+    let chatId = values.chat || messageId;
     if (initializeChat) {
       process.stderr.write('Initializing chat for request '+messageId+'\n');
       const initialized = await request({method:'POST',path:'/chats/init',
-        body:{employeeId:employee,focus:false,clientRequestId:messageId,...(provider ? {provider} : {}),...(model ? {model} : {})}});
+        body:{employeeId:employee,focus:false,clientRequestId:messageId,...(provider ? {provider} : {}),...(model ? {model} : {}),
+          ...(workingDirectory ? {workingDirectory} : {})}});
       chatId = id(initialized.sessionId,'initialized chat');
     }
     process.stderr.write('Chat request '+messageId+' for chat '+chatId+'\n');

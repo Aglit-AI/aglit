@@ -179,6 +179,7 @@ export function PendingToolApprovalsDialog({
         {navigation}
         <p className="mt-3 text-sm font-medium">{task?.ticketLabel || selected.ticketId || selected.taskId} {task?.title || selected.title}</p>
         {action.userInputRequest ? <NativeUserInputCard key={approvalItemKey(selected)} request={action.userInputRequest}
+          takeover={{ resource: action.approvalResource, scope: { employeeId: selected.employeeId, sessionId: selected.sessionId, deviceId: selected.deviceId ?? undefined } }}
           onAnswer={async answers => {
             if (action.employeeId !== selected.employeeId || action.sessionId !== selected.sessionId) {
               throw new Error('The question no longer belongs to this chat.');

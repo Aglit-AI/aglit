@@ -118,7 +118,7 @@ export function createLocalDeviceEndpoint(options: {
     if (!target) return;
     const serialized = literal({ ...value, token: options.token, document: target });
     if (bytes(serialized) > MAX_MESSAGE) throw new Error('Native response exceeds the bridge limit');
-    options.send(`window.__aglitLocalDeviceReceive&&window.__aglitLocalDeviceReceive(${serialized});true;`);
+    options.send(`if(window===window.top&&location.origin===${literal(options.origin)})window.__aglitLocalDeviceReceive?.(${serialized});true;`);
   }
   function pump() {
     if (inFlight || !queue.length || !document) return;

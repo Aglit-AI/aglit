@@ -2,7 +2,9 @@ import type { P1ChatConversationSummary } from '@aglit-ai/types';
 import {
   requesterEmailFromSession,
   normalizeParticipantEmails,
+  ticketLabelFromSession,
 } from '../utils/sessionParticipants';
+import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
 
 export type RecentChatScope = {
   deviceId?: string | null;
@@ -48,14 +50,19 @@ export function matchesRecentChatParticipants(
 
 export function matchesRecentChatSearch(
   summary: P1ChatConversationSummary,
-  query: string
+  query: string,
+  ticketLabel?: string | null
 ): boolean {
   const needle = query.trim().toLocaleLowerCase();
   return (
     Boolean(needle) &&
-    [summary.title, summary.preview].some(value =>
-      string(value).toLocaleLowerCase().includes(needle)
-    )
+    [
+      summary.title,
+      summary.preview,
+      ticketLabel,
+      ticketLabelFromSession(summary.sessionContext),
+      resolveSessionTaskId(summary),
+    ].some(value => string(value).toLocaleLowerCase().includes(needle))
   );
 }
 

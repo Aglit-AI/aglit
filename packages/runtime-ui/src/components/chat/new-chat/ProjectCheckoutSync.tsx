@@ -3,9 +3,10 @@ import { createProjectReadCache, projectReadScope, useProjectReadScope } from '.
 // (preview first), hand conflicts to an agent that leases only those files,
 // flag stale files, and show what the Dev runtime is serving.
 // Policy: docs/agent-guidance/shared-checkout-concurrency.md
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { p1_systemTools } from '../../../generated/tool-client';
+import { ReviewChatProgress, type StartReviewChat } from './ReviewChatProgress';
 
 type Conflict = { path: string; reason: string; kind: 'merge' | 'local' | 'lease' };
 type Status = {
@@ -47,7 +48,7 @@ type Props = {
   deviceId?: string;
   teamId?: string;
   path: string;
-  onStartProjectChat?(path: string, message: string): Promise<void>;
+  onStartProjectChat?: StartReviewChat;
   /** Setup tab: Dev runtime, stress test and the rest of the dev swarm setup. */
   onOpenSetup?(): void;
   /** Shown inside the Merge features steps: no card of its own. */
@@ -66,6 +67,7 @@ function resolvePrompt(status: Status, conflicts: Conflict[], ref: string) {
     `3. Preview, then apply: node scripts/dev/advance-shared-checkout.cjs --merge ${ref} --lease <id> --resolve <path>=<file> [--resolve-local <path>=<file>] --dry-run, then the same command without --dry-run. It only updates a file if nobody changed it since the preview.`,
     `4. Push ${status.integration_branch} non-forced. If the push is refused, merge origin/${status.integration_branch} the same way and push again. Never force-push, rebase or reset.`,
     '5. Release the lease (node scripts/dev/path-lease.cjs release <id>) even if a step failed, and report the merge commit and each file you resolved.',
+    'Start your final message with Resolution resolved: only if the checkout is no longer conflicting, otherwise Resolution still conflicting:. Use plain text, not a heading, then explain what happened.',
     '',
     'Conflicting paths:',
     ...conflicts.map(conflict => `- ${JSON.stringify(conflict.path)} (${conflict.kind}: ${conflict.reason})`),
@@ -98,6 +100,11 @@ function ScopedProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStart
   const [notice, setNotice] = useState('');
   const [result, setResult] = useState<SyncResult>();
   const [refresh, setRefresh] = useState(0);
+  const [resolutionChat, setResolutionChat] = useState<string>();
+  const refreshAfterResolution = useCallback(() => {
+    setResult(undefined);
+    setRefresh(value => value + 1);
+  }, []);
   const inFlight = useRef(false);
 
   useEffect(() => {
@@ -171,7 +178,7 @@ function ScopedProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStart
   const conflictRef = result?.merging ?? `origin/${status?.base_branch ?? 'master'}`;
   const resolve = () => run('resolve', async () => {
     if (!status || !onStartProjectChat) return;
-    await onStartProjectChat(path, resolvePrompt(status, conflicts, conflictRef));
+    await onStartProjectChat(path, resolvePrompt(status, conflicts, conflictRef), 'Resolve sync conflicts', setResolutionChat, true);
   });
   if (!status) return error ? <p role="alert" className="text-xs text-[var(--aglit-color-secondary)]">Checkout status unavailable: {error}</p>
     : <div aria-hidden="true" className="h-[74px] animate-pulse rounded-lg bg-[var(--aglit-color-raised)]" />;
@@ -212,11 +219,12 @@ function ScopedProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStart
     {conflicts.length > 0 && <div className="space-y-2 rounded-md bg-[var(--aglit-color-raised)] p-2">
       <p className="font-semibold">{conflicts.length} file(s) need a resolution before {conflictRef} can merge</p>
       <ul className="space-y-0.5 font-mono">{conflicts.slice(0, 20).map(conflict => <li key={conflict.path} className="break-all">{conflict.path} <span className="font-sans text-[var(--aglit-color-secondary)]">({conflict.reason})</span></li>)}</ul>
-      {onStartProjectChat && status.resolve_tooling
+      {!resolutionChat && (onStartProjectChat && status.resolve_tooling
         ? <button type="button" className={small} disabled={!!busy} onClick={() => void resolve()}>{busy === 'resolve' ? 'Starting chat…' : 'Resolve with agent'}</button>
-        : <p className="text-[var(--aglit-color-secondary)]">Resolve these in a chat on the project computer.</p>}
+        : <p className="text-[var(--aglit-color-secondary)]">Resolve these in a chat on the project computer.</p>)}
       <p className="text-[var(--aglit-color-secondary)]">The agent leases only these files; everyone else keeps committing.</p>
     </div>}
+    {resolutionChat && <ReviewChatProgress key={resolutionChat} employeeId={employeeId} deviceId={deviceId} sessionId={resolutionChat} kind="resolution" onResult={refreshAfterResolution} />}
     {status.leases.length > 0 && <div>
       <p className="font-semibold">Sync in progress</p>
       {status.leases.map(lease => <p key={lease.id} className="break-all text-[var(--aglit-color-secondary)]">{lease.owner}: {lease.paths.slice(0, 5).join(', ')}{lease.paths.length > 5 ? ` +${lease.paths.length - 5}` : ''} (until {new Date(lease.expires_at).toLocaleTimeString()})</p>)}

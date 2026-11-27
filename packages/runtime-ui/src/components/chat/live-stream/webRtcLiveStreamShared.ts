@@ -126,6 +126,20 @@ export const normalizeWebRtcIceServers = (value: unknown): RTCIceServer[] => {
   return DEFAULT_WEBRTC_ICE_SERVERS.map(server => ({ ...server }));
 };
 
+export const normalizeWebRtcViewerTurnServers = (value: unknown): RTCIceServer[] => {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap(server => {
+    if (typeof server?.username !== 'string' || !server.username ||
+        typeof server?.credential !== 'string' || !server.credential) return [];
+    const rawUrls: unknown[] = Array.isArray(server.urls) ? server.urls : [server.urls];
+    const urls = rawUrls
+      .filter((url): url is string => typeof url === 'string')
+      .map(url => url.trim())
+      .filter(url => /^turns?:/i.test(url));
+    return urls.length ? [{ urls, username: server.username, credential: server.credential }] : [];
+  });
+};
+
 export const summarizeWebRtcIceServers = (iceServers: RTCIceServer[]) =>
   iceServers.map(server => ({ urls: server.urls }));
 
@@ -136,17 +150,29 @@ export const createWebRtcPeerConnectionConfiguration = (
 type RouteCandidate = { candidateType?: string; address?: string; ip?: string };
 
 const getRouteCandidateAddress = (candidate: RouteCandidate): string =>
-  (candidate.address ?? candidate.ip ?? '').toLowerCase().replace(/^::ffff:/, '');
+  (candidate.address ?? candidate.ip ?? '').toLowerCase().replace(/^::ffff:(?=\d+\.)/, '');
 
-export const isWebRtcTailnetAddress = (address: string): boolean =>
-  /^fd7a:115c:a1e0:/i.test(address) || /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(address);
+export const isWebRtcTailnetAddress = (address: string): boolean => {
+  if (!address.includes(':')) {
+    const octets = address.split('.');
+    return octets.length === 4 && octets.every(octet => /^(?:0|[1-9]\d{0,2})$/.test(octet) && Number(octet) <= 255) &&
+      octets[0] === '100' && Number(octets[1]) >= 64 && Number(octets[1]) <= 127;
+  }
+  if (!/^[0-9a-f:.]+$/i.test(address)) return false;
+  try {
+    const canonical = new URL(`http://[${address}]/`).hostname.slice(1, -1);
+    return /^fd7a:115c:a1e0:/.test(canonical) || /^::ffff:64[4-7][0-9a-f]:[0-9a-f]{1,4}$/.test(canonical);
+  } catch {
+    return false;
+  }
+};
 
 const demoteWebRtcTailnetCandidateLine = (line: string): string =>
   line.replace(
     /^((?:a=)?candidate:\S+[ \t]+)(\d+)([ \t]+\S+[ \t]+)(\d+)([ \t]+)(\S+)/i,
     (prefix, foundation: string, component: string, protocol: string, priority: string,
       separator: string, address: string) => {
-      if (!isWebRtcTailnetAddress(address.replace(/^::ffff:/i, ''))) return prefix;
+      if (!isWebRtcTailnetAddress(address)) return prefix;
       const fallbackPriority = Math.max(1, 256 - Number(component));
       return `${foundation}${component}${protocol}${Math.min(Number(priority), fallbackPriority)}${separator}${address}`;
     }
@@ -160,6 +186,132 @@ export const demoteWebRtcTailnetCandidate = (candidate: RTCIceCandidateInit): RT
 
 export const demoteWebRtcTailnetSdp = (sdp: string): string =>
   sdp.replace(/^a=candidate:[^\r\n]+/gim, line => demoteWebRtcTailnetCandidateLine(line));
+
+const isWebRtcTailnetHostCandidateLine = (line: string): boolean => {
+  const fields = line.trim().split(/[ \t]+/);
+  return /^(?:a=)?candidate:/i.test(fields[0] ?? '') &&
+    fields[6]?.toLowerCase() === 'typ' && fields[7]?.toLowerCase() === 'host' &&
+    isWebRtcTailnetAddress(fields[4] ?? '');
+};
+
+export const filterWebRtcTailnetCandidate = (candidate: RTCIceCandidateInit): RTCIceCandidateInit | null =>
+  !candidate.candidate || isWebRtcTailnetHostCandidateLine(candidate.candidate) ? candidate : null;
+
+export const filterWebRtcTailnetSdp = (sdp: string): string =>
+  sdp.replace(/^a=candidate:[^\r\n]*(?:\r?\n|$)/gim, line =>
+    isWebRtcTailnetHostCandidateLine(line) ? line : '');
+
+export type WebRtcDesktopIceAttempt = 'direct-udp' | 'turn-udp' | 'turn-tcp' | 'tailnet';
+
+export const WEBRTC_DESKTOP_ICE_ORDER: readonly WebRtcDesktopIceAttempt[] = [
+  'direct-udp', 'turn-udp', 'turn-tcp', 'tailnet',
+];
+
+export const getWebRtcDesktopIceAttempts = (turnServers: RTCIceServer[]): WebRtcDesktopIceAttempt[] => {
+  const attempts: WebRtcDesktopIceAttempt[] = ['direct-udp'];
+  for (const transport of ['udp', 'tcp'] as const) {
+    if (getWebRtcTurnServersForTransport(turnServers, transport).length) attempts.push(`turn-${transport}`);
+  }
+  return [...attempts, 'tailnet'];
+};
+
+export const getWebRtcTurnServersForTransport = (
+  servers: RTCIceServer[],
+  transport: 'udp' | 'tcp'
+): RTCIceServer[] => servers.flatMap(server => {
+  const urls = (Array.isArray(server.urls) ? server.urls : [server.urls]).filter(url => {
+    const requested = /[?&]transport=(udp|tcp)(?:&|$)/i.exec(url)?.[1]?.toLowerCase();
+    return (requested ?? (/^turns:/i.test(url) ? 'tcp' : 'udp')) === transport;
+  });
+  return urls.length ? [{ ...server, urls }] : [];
+});
+
+export const filterWebRtcDesktopIceCandidate = (
+  line: string,
+  attempt: WebRtcDesktopIceAttempt,
+  side: 'viewer' | 'host'
+): boolean => {
+  if (!line) return true;
+  if (attempt === 'tailnet') return isWebRtcTailnetHostCandidateLine(line);
+  const fields = line.trim().split(/[ \t]+/);
+  if (fields[2]?.toLowerCase() !== 'udp' || fields[6]?.toLowerCase() !== 'typ' ||
+      isWebRtcTailnetAddress(fields[4] ?? '')) return false;
+  const type = fields[7]?.toLowerCase();
+  return attempt !== 'direct-udp' && side === 'viewer'
+    ? type === 'relay'
+    : type === 'host' || type === 'srflx' || type === 'prflx';
+};
+
+export const filterWebRtcDesktopIceSdp = (
+  sdp: string,
+  attempt: WebRtcDesktopIceAttempt,
+  side: 'viewer' | 'host'
+): string => sdp.replace(/^a=candidate:[^\r\n]*(?:\r?\n|$)/gim, line =>
+  filterWebRtcDesktopIceCandidate(line, attempt, side) ? line : '');
+
+export const addWebRtcDesktopIceAttemptToOffer = (sdp: string, attempt: WebRtcDesktopIceAttempt): string =>
+  sdp.replace(/^m=/m, `a=x-aglit-ice-attempt:${attempt}${sdp.includes('\r\n') ? '\r\n' : '\n'}m=`);
+
+export const readWebRtcDesktopIceAttemptFromOffer = (sdp: string) => {
+  let attempt: WebRtcDesktopIceAttempt | null = null;
+  let count = 0;
+  const offer = sdp.replace(/^a=x-aglit-ice-attempt:([^\r\n]*)(?:\r?\n|$)/gm, (_line, value: string) => {
+    count += 1;
+    attempt = WEBRTC_DESKTOP_ICE_ORDER.find(candidate => candidate === value) ?? null;
+    return '';
+  });
+  return { sdp: offer, attempt: count === 1 ? attempt : null };
+};
+
+export const isWebRtcTailnetCandidatePair = (
+  local: RouteCandidate | null,
+  remote: RouteCandidate | null
+): boolean => !!local && !!remote && [local, remote].every(candidate =>
+  (candidate.candidateType === 'host' || candidate.candidateType === 'prflx') &&
+  isWebRtcTailnetAddress(getRouteCandidateAddress(candidate)));
+
+export const watchWebRtcTailnetPath = (
+  peer: RTCPeerConnection,
+  onVerificationChanged: (verified: boolean) => void
+) => {
+  const listeners = new AbortController();
+  const watched = new Set<RTCIceTransport>();
+  let verified = false;
+  const asRouteCandidate = (candidate: RTCIceCandidate | undefined): RouteCandidate | null =>
+    candidate ? { address: candidate.address ?? undefined, candidateType: candidate.type ?? undefined } : null;
+  const refresh = (): boolean => {
+    if (listeners.signal.aborted) return false;
+    const transports = new Set<RTCIceTransport>();
+    const sctpTransport = peer.sctp?.transport.iceTransport;
+    if (sctpTransport) transports.add(sctpTransport);
+    for (const transceiver of peer.getTransceivers()) {
+      const sender = transceiver.sender.transport?.iceTransport;
+      const receiver = transceiver.receiver.transport?.iceTransport;
+      if (sender) transports.add(sender);
+      if (receiver) transports.add(receiver);
+    }
+    for (const transport of transports) {
+      if (watched.has(transport)) continue;
+      watched.add(transport);
+      transport.addEventListener('selectedcandidatepairchange', refresh, { signal: listeners.signal });
+      transport.addEventListener('statechange', refresh, { signal: listeners.signal });
+    }
+    const next = peer.connectionState === 'connected' && transports.size > 0 &&
+      [...transports].every(transport => {
+        if (transport.state !== 'connected' && transport.state !== 'completed') return false;
+        const pair = transport.getSelectedCandidatePair?.();
+        return isWebRtcTailnetCandidatePair(asRouteCandidate(pair?.local), asRouteCandidate(pair?.remote));
+      });
+    if (verified !== next) {
+      verified = next;
+      onVerificationChanged(verified);
+    }
+    return next;
+  };
+  peer.addEventListener('signalingstatechange', refresh, { signal: listeners.signal });
+  peer.addEventListener('connectionstatechange', refresh, { signal: listeners.signal });
+  return { refresh, dispose: () => listeners.abort() };
+};
 
 export const classifyWebRtcCandidatePair = (
   local: RouteCandidate | null,
@@ -258,6 +410,7 @@ export const summarizeWebRtcSelectedCandidatePairs = async (peer: RTCPeerConnect
       nominated: report.nominated ?? null,
       localCandidateType: (localCandidate as any)?.candidateType ?? null,
       localProtocol: (localCandidate as any)?.protocol ?? null,
+      localRelayProtocol: localCandidate?.relayProtocol ?? null,
       localNetworkType: (localCandidate as any)?.networkType ?? null,
       remoteCandidateType: (remoteCandidate as any)?.candidateType ?? null,
       remoteProtocol: (remoteCandidate as any)?.protocol ?? null,

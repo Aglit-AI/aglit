@@ -902,6 +902,15 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
         requesterEmail,
         knownUser,
       });
+  // Hovering a person's name shows the account email behind it.
+  const senderEmail = useMemo(() => {
+    const author = message.metadata?.author as Record<string, unknown> | undefined;
+    if (isAssistantMessage || author?.kind !== 'user') return null;
+    const isEmail = (value: unknown): value is string =>
+      typeof value === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+    const email = [author.email, author.id].find(isEmail);
+    return email ? email.trim() : null;
+  }, [isAssistantMessage, message.metadata]);
 
   const messageMetadata =
     message?.metadata && typeof message.metadata === 'object'
@@ -1223,7 +1232,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
     <div className={containerClass}>
       <ChatCard
         kind={cardKind}
-        className={resolvedBubbleClass}
+        className={`group/message-card ${resolvedBubbleClass}`}
         data-message-author={author?.id}
         data-agent-follow-up={isAgentFollowUp || undefined}
         data-input-request-card={isRequestClarificationReply || undefined}
@@ -1251,11 +1260,14 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                             ? 'chat-message-user-text font-semibold'
                             : 'text-slate-300 font-semibold'
                       }
-                      title={formatTimestamp(displayTimestamp)}
+                      title={senderEmail && senderEmail !== labelText
+                        ? `${senderEmail} · ${formatTimestamp(displayTimestamp)}`
+                        : formatTimestamp(displayTimestamp)}
                     >
                       {labelText}
                     </span>
-                    <span data-message-timestamp="" className="text-[11px] text-neutral-400">
+                    {/* Hidden by the sender-row rule; hovering the card reveals it. */}
+                    <span data-message-timestamp="" className="text-[11px] text-neutral-400 [@media(hover:hover)]:group-hover/message-card:!inline">
                       {formatTimestamp(displayTimestamp)}
                     </span>
                   </div>
@@ -1313,7 +1325,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
             <div
               data-prevent-assistant-dialog
               data-completed-todo-proof-card
-              className={`${isTodoCompletedOnlyCard ? '' : 'mt-3 '}rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-700`}
+              className={`${isTodoCompletedOnlyCard ? '' : 'mt-3 '}rounded-lg border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-raised)] px-3 py-2 text-xs text-[var(--aglit-color-text)]`}
             >
               <ul className="space-y-1">
                 {completedTodoProofItems.map(storedItem => {
@@ -1337,11 +1349,11 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                         image={item.proofImagePath ? { src: item.proofImagePath, alt: 'To-do proof', previewOnly: true } : undefined}
                       >
                       {useSourcePreview ? (
-                        <div className="mt-2 min-w-0 overflow-hidden rounded-md border border-neutral-200">
+                        <div className="mt-2 min-w-0 overflow-hidden rounded-md border border-[var(--aglit-line-soft)]">
                           <FormattedToolRequestAndResponse execution={proofExecution} showResponse={true} hideStreamPreview={true} />
                         </div>
                       ) : item.proofAssetPath || item.proofImagePath ? (
-                        <div className="mt-2 overflow-hidden rounded-md border border-neutral-200 bg-white/70">
+                        <div className="mt-2 overflow-hidden rounded-md border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)]">
                           {item.proofMimeType?.startsWith('video/') ||
                           /\.(?:mp4|m4v|mov|webm|ogv)(?:[?#]|$)/i.test(
                             item.proofAssetPath || ''
@@ -1388,7 +1400,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                           ) : (
                             <a
                               href={item.proofAssetPath}
-                              className="flex items-center gap-2 p-2 text-[11px] text-neutral-700 hover:bg-neutral-50"
+                              className="flex items-center gap-2 p-2 text-[11px] text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)]"
                             >
                               <FileText size={12} className="shrink-0" />
                               <span className="truncate">
@@ -1398,7 +1410,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                           )}
                         </div>
                       ) : proofExecution && hasFormattedView(proofExecution) ? (
-                        <div className="mt-2 min-w-0 overflow-hidden rounded-md border border-neutral-200">
+                        <div className="mt-2 min-w-0 overflow-hidden rounded-md border border-[var(--aglit-line-soft)]">
                           <FormattedToolRequestAndResponse execution={proofExecution} showResponse={true} hideStreamPreview={true} />
                         </div>
                       ) : null}

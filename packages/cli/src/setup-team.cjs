@@ -28,7 +28,13 @@ async function chooseSetupTeam(control, ui, state, interactive) {
     ui.info('Sign in again to provision your default team before registering a computer.');
     return;
   }
-  const options = ordered.map(team => ({ id: team.teamId, label: team.teamName }));
+  const options = ordered.map(team => ({
+    id: team.teamId,
+    label: team.teamName,
+    ...(team.teamId !== current?.teamId && team.members?.filter(member => member.status === 'accepted').length > 1
+      ? { hint: 'Everyone on this team will have access to this computer.' }
+      : {}),
+  }));
   const teamId = await ui.registrationTeam(options, current?.teamId || options[0].id);
   return { teamId, personal: teamId === defaultTeam?.teamId, sourceTeamId: current?.teamId, accountEmail: state.email, deviceId: state.deviceId };
 }

@@ -6,7 +6,7 @@ import {
   buildRuntimeApiPath,
 } from '@aglit-ai/types';
 import { create } from 'zustand';
-import { loadRemoteDeviceInventory } from './remoteDeviceInventory';
+import { loadRemoteDeviceInventory, peekRemoteDeviceInventory } from './remoteDeviceInventory';
 
 import {
   getNativeRemoteDeviceId,
@@ -24,7 +24,7 @@ import {
   setPublicChatSessionOwnerToken,
 } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
-import { getRemoteUserEmail } from '../config/api-auth-storage';
+import { getPublicChatAuthGeneration, getRemoteUserEmail } from '../config/api-auth-storage';
 import {
   INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
   INITIAL_SESSION_HISTORY_PAGE_SIZE,
@@ -440,17 +440,30 @@ const isGlobalRecentChats = () => {
   return isRemoteChatMode() && Boolean(bootstrap.remoteAccountLabel);
 };
 
+const eligibleRecentChatTargets = (
+  inventory: NonNullable<ReturnType<typeof peekRemoteDeviceInventory>>,
+  deviceId?: string
+) => inventory.devices.flatMap<RecentChatTarget>(device =>
+  device.enabled !== false && device.deviceId && (!deviceId || device.deviceId === deviceId)
+    ? [{ deviceId: device.deviceId }]
+    : []
+);
+
+const recentTargetKey = (targets: RecentChatTarget[]) => JSON.stringify(targets.map(target => target.deviceId).sort());
+
+const peekRecentTargetKey = (deviceId?: string) => {
+  const inventory = peekRemoteDeviceInventory();
+  return inventory ? recentTargetKey(eligibleRecentChatTargets(inventory, deviceId)) : undefined;
+};
+
 // Query the full account inventory; the header intentionally narrows its selector to the
 // current employee. Every history request still crosses scoped authorization independently.
-const recentChatTargets = async () => {
+const recentChatTargets = async (deviceId?: string) => {
   const inventory = await loadRemoteDeviceInventory();
   if (!inventory?.success || !Array.isArray(inventory.devices)) {
     throw new Error('Accessible devices could not be loaded');
   }
-  return inventory.devices.flatMap<{ deviceId: string }>(device => {
-    if (device.enabled === false || !device.deviceId) return [];
-    return [{ deviceId: device.deviceId }];
-  });
+  return eligibleRecentChatTargets(inventory, deviceId);
 };
 
 const loadRecentConversationSummaries = async (
@@ -469,6 +482,7 @@ const loadRecentConversationSummaries = async (
   nextBoundary?: RecentHistoryBoundary;
   unavailableTargets?: RecentChatTarget[];
   partialHistory?: boolean;
+  targetKey?: string;
 }> => {
   if (shouldSuppressRemoteHistory()) {
     return {
@@ -495,9 +509,8 @@ const loadRecentConversationSummaries = async (
     typeof employeeId === 'string' && employeeId.trim().length > 0 ? employeeId.trim() : null;
   const remoteAuthUserEmail = normalizeRemoteAuthUserEmailFilter(options?.remoteAuthUserEmail);
   if (isGlobalRecentChats()) {
-    const targets = (await recentChatTargets()).filter(
-      target => !options?.employeeScope || target.deviceId === options.employeeScope.deviceId
-    );
+    const targets = await recentChatTargets(options?.employeeScope?.deviceId);
+    const targetKey = recentTargetKey(targets);
     if (!targets.length)
       return {
         summaries: [],
@@ -505,6 +518,7 @@ const loadRecentConversationSummaries = async (
         hasMore: false,
         nextOffset: 0,
         lastScanTime: new Date(),
+        targetKey,
       };
     const stragglers = new AbortController();
     let stragglerTimer: ReturnType<typeof setTimeout> | undefined;
@@ -689,6 +703,7 @@ const loadRecentConversationSummaries = async (
     const last = consumedPage.at(-1);
     return {
       summaries: consumedPage.filter(summary => !isInternalHiddenConversationId(summary.id)),
+      targetKey,
       unavailableTargets,
       partialHistory: results.some(result => result.status === 'rejected') || pages.some(page => page.partial),
       nextOffset: normalizedOffset + consumedPage.length,
@@ -831,6 +846,13 @@ const buildRecentConversationScopeKey = (
   });
 };
 
+const buildRecentConversationCacheContext = () => JSON.stringify([
+  useRemoteBootstrapStore.getState().remoteAccountLabel,
+  useRemoteScopeStore.getState().cacheEpoch,
+  getPublicChatAuthGeneration(),
+  isGlobalRecentChats() ? null : useRemoteBootstrapStore.getState().remoteHeaderDevices.map(device => device.deviceId).sort(),
+]);
+
 export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => ({
   summaries: [],
   defaultSummaries: [],
@@ -930,11 +952,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     ]);
     // Navigation changes the query, not the authorization boundary. Retain each
     // scope until sign-out/account or authorized inventory changes, with bounded LRU storage.
-    const cacheContext = JSON.stringify([
-      useRemoteBootstrapStore.getState().remoteAccountLabel,
-      useRemoteScopeStore.getState().cacheEpoch,
-      useRemoteBootstrapStore.getState().remoteHeaderDevices.map(device => device.deviceId).sort(),
-    ]);
+    const cacheContext = buildRecentConversationCacheContext();
     const cacheKey = JSON.stringify([scopeKey, filterKey]);
     if (recentConversationCacheContext !== cacheContext) {
       recentConversationPages.clear();
@@ -943,25 +961,42 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       recentConversationsLastRequestKey = null;
       recentConversationsLastRequestAt = 0;
       recentConversationsLoadPromise = null;
+      if (isGlobalRecentChats()) {
+        recentConversationsActiveScopeKey = null;
+        recentConversationsActiveFilterKey = null;
+      }
     }
     const now = Date.now();
     const cached = normalizedOffset === 0 ? recentConversationPages.get(cacheKey) : undefined;
+    const isGlobal = isGlobalRecentChats();
+    const scopedDeviceId = options?.employeeScope?.deviceId;
+    const currentTargetKey = isGlobal ? peekRecentTargetKey(scopedDeviceId) : undefined;
+    if (isGlobal && cached?.page && currentTargetKey !== undefined && cached.page.targetKey !== currentTargetKey) {
+      if (recentConversationsActiveScopeKey === scopeKey) {
+        recentConversationsActiveScopeKey = null;
+        recentConversationsActiveFilterKey = null;
+      }
+      cached.page = undefined;
+      cached.invalidated = true;
+    }
+    const displayPage = !isGlobal || currentTargetKey !== undefined ? cached?.page : undefined;
+    if (isGlobal && cached && !displayPage) cached.invalidated = true;
     if (cached) {
       recentConversationPages.delete(cacheKey);
       recentConversationPages.set(cacheKey, cached);
       recentConversationsLastRequestKey = requestKey;
       recentConversationsLastRequestAt = cached.requestedAt;
       recentConversationsLoadPromise = cached.promise ?? null;
-      if (cached.page) {
+      if (displayPage) {
         // Refresh the loaded range instead of truncating appended pages.
-        limit = Math.max(limit, cached.page.nextOffset);
+        limit = Math.max(limit, displayPage.nextOffset);
         requestKey = buildRecentConversationRequestKey(limit, employeeId, normalizedOffset, options);
         recentConversationsLastRequestKey = requestKey;
         set({
-          ...cached.page,
-          defaultSummaries: cached.page.defaultSummaries ?? [],
+          ...displayPage,
+          defaultSummaries: displayPage.defaultSummaries ?? [],
           loading: false,
-          recentHistoryError: cached.page.partialHistory ? "Some employees' chats could not be loaded." : null,
+          recentHistoryError: displayPage.partialHistory ? "Some employees' chats could not be loaded." : null,
         });
         recentConversationsActiveScopeKey = scopeKey;
         recentConversationsActiveFilterKey = filterKey;
@@ -977,7 +1012,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       }
       if (cached.promise) {
         set({
-          loading: !cached.page,
+          loading: !displayPage,
           recentHistoryError: null,
           ...(recentConversationsActiveScopeKey !== scopeKey
             ? { summaries: [], defaultSummaries: [], totalCount: 0, nextOffset: 0 }
@@ -1016,12 +1051,26 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     const requestGeneration = ++recentConversationsRequestGeneration;
     const isScopeCurrent = () =>
       cacheEpoch === recentConversationCacheEpoch &&
+      (!isGlobal || buildRecentConversationCacheContext() === cacheContext) &&
       buildRecentConversationScopeKey(employeeId, options) === scopeKey &&
       (normalizedOffset > 0 || recentConversationPages.get(cacheKey) === cacheEntry);
     const isCurrentRequest = () =>
       recentConversationsLastRequestKey === requestKey &&
       (normalizedOffset === 0 || requestGeneration === recentConversationsRequestGeneration) &&
       isScopeCurrent();
+    const acceptsPage = (page: RecentConversationPage) => {
+      if (!isScopeCurrent()) return false;
+      const latestTargetKey = isGlobal ? peekRecentTargetKey(scopedDeviceId) : undefined;
+      if (latestTargetKey === undefined || latestTargetKey === page.targetKey) return true;
+      cacheEntry.page = undefined;
+      cacheEntry.invalidated = true;
+      if (isCurrentRequest()) {
+        recentConversationsActiveScopeKey = null;
+        recentConversationsActiveFilterKey = null;
+        set({ summaries: [], defaultSummaries: [], totalCount: 0, nextOffset: 0, hasMore: false, loading: false });
+      }
+      return false;
+    };
 
     recentConversationsLoadPromise = (async () => {
       set({
@@ -1044,13 +1093,13 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         );
         // The same query can overlap across SSE refreshes. Query identity alone
         // cannot distinguish an older response from the latest request.
-        if (!isScopeCurrent()) {
+        if (!acceptsPage(data)) {
           return { success: false, skipped: true };
         }
         // Only an accepted network response can update lifecycle state. Persisted recents
         // remain a display cache; opening a dialog must not replay them as live status.
         const { useSessionStreamingStore } = await import('./sessionStreamingStore');
-        if (!isScopeCurrent()) return { success: false, skipped: true };
+        if (!acceptsPage(data)) return { success: false, skipped: true };
         useSessionStreamingStore.getState().reconcileHistorySummaries(data.summaries);
         if (normalizedOffset === 0) {
           cacheEntry.page = data;
@@ -1157,6 +1206,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
             nextOffset: snapshot.nextOffset,
             nextBoundary: continuation,
             lastScanTime: snapshot.lastScanTime,
+            targetKey: data.targetKey,
           };
         }
 
@@ -1183,6 +1233,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         return { success: true };
       } catch (error) {
         const scopeWasCurrent = isScopeCurrent();
+        if (isGlobal) cacheEntry.page = undefined;
         if (recentConversationPages.get(cacheKey) === cacheEntry && !cacheEntry.page) {
           recentConversationPages.delete(cacheKey);
         }

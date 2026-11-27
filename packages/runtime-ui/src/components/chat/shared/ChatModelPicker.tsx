@@ -77,6 +77,7 @@ export interface ChatModelPickerProps {
   deviceId?: string | null;
   value?: ProviderModelSettings | null;
   defaults?: ProviderModelSettings | null;
+  forReassignment?: boolean;
   disabled?: boolean;
   connectForCatalog?: () => Promise<void>;
   onChange: (value: ProviderModelSettings) => Promise<void>;
@@ -152,11 +153,11 @@ function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatMo
 }
 
 function composerModel(
-  { value, defaults }: Pick<ChatModelPickerProps, 'value' | 'defaults'>,
+  { value, defaults, forReassignment }: Pick<ChatModelPickerProps, 'value' | 'defaults' | 'forReassignment'>,
   data?: RuntimeApi.GetAgentModelCatalogOutput,
 ) {
-  const provider = value?.chatProvider || data?.settings?.provider || defaults?.chatProvider || DEFAULT_CHAT_PROVIDER;
-  const configured = (value?.chatModel || data?.settings?.model || defaults?.chatModel || '').trim();
+  const provider = forReassignment ? 'codex' : value?.chatProvider || data?.settings?.provider || defaults?.chatProvider || DEFAULT_CHAT_PROVIDER;
+  const configured = (value?.chatModel || (!forReassignment && (data?.settings?.model || defaults?.chatModel)) || '').trim();
   if (configured && !isProviderDefaultModelSelection(configured) && !['auto', 'smart-auto', 'system'].includes(configured))
     return { provider, model: configured };
   // An automatic selection belongs to the active provider on the employee's account.
@@ -172,7 +173,7 @@ export function ChatModelFields(props: ChatModelPickerProps) {
   return <ChatModelFieldsContent {...props} catalog={catalog} />;
 }
 
-function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, onAddModels, onSelectionComplete }: ChatModelPickerProps & { catalog: ReturnType<typeof useChatModelCatalog>; onAddModels?: () => void; onSelectionComplete?: () => void }) {
+function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, onChange, catalog, onAddModels, onSelectionComplete }: ChatModelPickerProps & { catalog: ReturnType<typeof useChatModelCatalog>; onAddModels?: () => void; onSelectionComplete?: () => void }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [query, setQuery] = useState('');
@@ -206,9 +207,9 @@ function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, 
         available: true,
       }))
     : [];
-  const options = [...accountOptions, ...directOptions].filter(option => option.provider && !['mock', 'aglit'].includes(option.provider));
+  const options = [...accountOptions, ...directOptions].filter(option => forReassignment ? option.provider === 'codex' : option.provider && !['mock', 'aglit'].includes(option.provider));
   const key = modelKey(value?.chatProvider, value?.chatModel, value?.chatEndpointId);
-  const { provider, model: defaultModel } = composerModel({ value, defaults }, data);
+  const { provider, model: defaultModel } = composerModel({ value, defaults, forReassignment }, data);
   const currentModelKey = modelKey(provider, defaultModel);
   useEffect(() => {
     modelList.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
@@ -270,6 +271,8 @@ function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, 
             className="w-full min-w-0 bg-transparent text-xs text-current outline-none placeholder:text-[var(--aglit-color-secondary)] focus-visible:ring-1 focus-visible:ring-ring" />
         </label> : null}
         <div ref={modelList} className="max-h-[min(14rem,25dvh)] overflow-y-auto overscroll-contain">
+          {forReassignment && <button type="button" className={rowClass} disabled={disabled || saving} aria-pressed={!value?.chatModel}
+            onClick={() => void save({ reasoningEffort: value?.reasoningEffort })}>Use employee settings</button>}
           {key && !accounts && !search ? <div className={`${rowClass} ${secondaryText}`}>
             <span className="min-w-0 flex-1 truncate">{value?.chatModel}</span>
           </div> : null}
@@ -291,7 +294,7 @@ function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, 
       </div>
       {accounts?.length || provider === 'codex' ? <details className="px-3 py-2 text-xs">
         <summary className="cursor-pointer text-[var(--aglit-color-secondary)]">Advanced</summary>
-        {accounts && accounts.length > 0 ? <label className="mt-2 flex items-center gap-2">
+        {!forReassignment && accounts && accounts.length > 0 ? <label className="mt-2 flex items-center gap-2">
           <span className={secondaryText}>Account</span>
           <select className="min-w-0 flex-1 rounded-md border border-[var(--aglit-line-soft)] bg-transparent px-2 py-1 text-sm text-current" value={preferredAccount?.key ?? ''}
             disabled={disabled || saving} onChange={event => selectModel(event.target.value)}>
@@ -374,7 +377,7 @@ export function ChatModelPicker(props: ChatModelPickerProps) {
   }, [awaitingAccount, newAccount, catalog.data]);
   const close = () => { setOpen(false); trigger.current?.focus({ preventScroll: true }); };
   return <div className="relative min-w-0">
-    <button ref={trigger} type="button" aria-expanded={open} aria-label="Chat model and reasoning effort"
+    <button ref={trigger} type="button" disabled={props.disabled} aria-expanded={open} aria-label={props.forReassignment ? 'Reassignment model and reasoning effort' : 'Chat model and reasoning effort'}
       title={effortText ? `${modelLabel} · ${effortText}` : modelLabel}
       className={`flex h-10 items-center gap-1 whitespace-nowrap rounded-md px-1 text-xs font-medium text-current hover:bg-neutral-500/10 focus-visible:outline focus-visible:outline-2 aria-expanded:bg-neutral-500/10 max-w-36`}
       onClick={() => {

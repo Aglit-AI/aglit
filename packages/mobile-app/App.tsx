@@ -1436,23 +1436,18 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         }) };
       },
       async editRemote({ id }: { id: string }) {
-        const { employeeId } = await inspectEmployee(id);
+        const device = roster().find(candidate => candidate.deviceId === id);
+        if (!device) throw new Error('Employee unavailable');
+        const employeeId = device.employeeId || (await inspectEmployee(id)).employeeId;
         openRemoteEmployee(id, employeeId);
         pendingRemoteSettings.current = { account: remoteEmployeeAccount, deviceId: id, employeeId };
         setRemoteSettingsRevision(value => value + 1);
       },
       async selectRemote({ id }: { id: string }) {
-        if (!roster().some(device => device.deviceId === id)) throw new Error('Employee unavailable');
+        const device = roster().find(candidate => candidate.deviceId === id);
+        if (!device) throw new Error('Employee unavailable');
         pendingRemoteSettings.current = null;
-        // The authenticated device route resolves its installed employee. Navigation
-        // must also remain available when ensureSession needs that route to verify.
-        let employeeId = '';
-        if (remoteSessionByDeviceRef.current[id]?.sessionToken) {
-          try { employeeId = (await inspectEmployee(id)).employeeId; }
-          catch { /* The destination still presents its normal verification flow. */ }
-        }
-        if (!roster().some(device => device.deviceId === id)) throw new Error('Employee unavailable');
-        openRemoteEmployee(id, employeeId);
+        openRemoteEmployee(id, device.employeeId || '');
       },
       async removeRemote({ id }: { id: string }) {
         if (!roster().some(device => device.deviceId === id)) throw new Error('Employee unavailable');

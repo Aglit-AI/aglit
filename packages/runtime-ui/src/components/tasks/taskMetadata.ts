@@ -131,7 +131,7 @@ const ACTIVE_RUN_STATUSES = new Set(['queued', 'pending', 'running', 'in_progres
 export const isTaskRunActive = (summary: P1ChatConversationSummary): boolean => {
   const context = getSummaryContext(summary);
   const task = asRecord(context?.task);
-  if (task?.status === 'paused' || task?.status === 'completed') return false;
+  if (task?.status === 'paused' || task?.status === 'completed' || task?.status === 'cancelled') return false;
   const execution = getTaskExecution(summary);
   if (execution) {
     return execution.isActive && (execution.state === 'starting' || execution.state === 'running');

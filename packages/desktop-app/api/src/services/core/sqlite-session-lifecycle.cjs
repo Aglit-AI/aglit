@@ -9,6 +9,16 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       started_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
       PRIMARY KEY(employee_id, session_id)
     );
+    CREATE TABLE IF NOT EXISTS chat_incidents (
+      id TEXT NOT NULL, owner_id TEXT NOT NULL, project_id TEXT,
+      employee_id TEXT NOT NULL, session_id TEXT NOT NULL, task_id TEXT,
+      model TEXT NOT NULL, effort TEXT NOT NULL,
+      severity TEXT NOT NULL CHECK(severity IN ('high', 'low')),
+      summary TEXT NOT NULL, recorded_at INTEGER NOT NULL,
+      PRIMARY KEY(owner_id, employee_id, session_id, id)
+    );
+    CREATE INDEX IF NOT EXISTS chat_incidents_project ON chat_incidents(owner_id, project_id, recorded_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS chat_incidents_evaluation ON chat_incidents(owner_id, recorded_at);
     CREATE TABLE IF NOT EXISTS chat_session_input_waits (
       employee_id TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL,
       request_id TEXT NOT NULL,
@@ -42,6 +52,15 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       PRIMARY KEY(employee_id, session_id, execution_id)
     );
   `);
+  const insertIncident = database.prepare(`INSERT INTO chat_incidents
+    (id, owner_id, project_id, employee_id, session_id, task_id, model, effort, severity, summary, recorded_at)
+    VALUES (@id, @ownerId, @projectId, @employeeId, @sessionId, @taskId, @model, @effort, @severity, @summary, @recordedAt)
+    ON CONFLICT(owner_id, employee_id, session_id, id) DO NOTHING`);
+  const incidentList = database.prepare(`SELECT id, employee_id AS employeeId, session_id AS sessionId,
+    task_id AS taskId, model, severity, summary, recorded_at AS recordedAt FROM chat_incidents
+    WHERE owner_id = @ownerId AND project_id = @projectId ORDER BY recorded_at DESC, id DESC LIMIT 200`);
+  const incidentCounts = database.prepare(`SELECT employee_id AS employeeId, model, effort, severity, COUNT(*) AS count
+    FROM chat_incidents WHERE owner_id = @ownerId AND recorded_at >= @since GROUP BY employee_id, model, effort, severity`);
   const get = database.prepare('SELECT * FROM chat_session_lifecycle WHERE employee_id = ? AND session_id = ?');
   const modelUsageColumns = `model, SUM(input_tokens) AS inputTokens, SUM(output_tokens) AS outputTokens,
     SUM(cached_input_tokens) AS cachedInputTokens`;
@@ -254,6 +273,9 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       return modelUsageByRun.all(input.runId);
     }
     if (action === 'session.lifecycle.benchmarkRows') return readBenchmarkRows(input);
+    if (action === 'session.lifecycle.recordIncident') { insertIncident.run(input); return input.id; }
+    if (action === 'session.lifecycle.listIncidents') return incidentList.all(input);
+    if (action === 'session.lifecycle.incidentCounts') return incidentCounts.all(input);
     if (action === 'session.lifecycle.benchmarkBackfill') return benchmarkBackfill(input);
     if (action === 'session.lifecycle.benchmarkTasks') {
       // Status and review rating of the tasks benchmark chats link to; never other task text.

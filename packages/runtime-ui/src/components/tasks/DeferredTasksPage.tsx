@@ -11,6 +11,10 @@ const loadTasksPage = () => retryTransientModuleLoad(() =>
   import('../../pages/TasksPage').then(module => ({ default: module.TasksPage }))
 );
 
+export function preloadTasksPage() {
+  void loadTasksPage().catch(() => undefined);
+}
+
 class TasksLoadBoundary extends Component<{
   children: ReactNode;
   onRetry(): void;

@@ -258,7 +258,9 @@ export async function mergeDevSwarmRange(projectPath: string, through: string, {
     }
     const summary = { base: names.baseBranch, integration: names.integrationBranch, through: result.through,
       commit: result.commit, commits: result.commits, fast_forward: result.fast_forward, conflicts: result.conflicts as string[] };
-    if (result.conflicts.length || !result.commits) return { ...summary, pushed: false };
+    if (result.conflicts.length) return { ...summary, pushed: false };
+    const [baseTree, mergedTree] = (await git(projectPath, 'rev-parse', `${result.base_tip}^{tree}`, `${result.commit}^{tree}`)).split('\n');
+    if (baseTree === mergedTree) return { ...summary, commit: result.base_tip, commits: 0, fast_forward: false, pushed: false, reason: 'nothing_to_merge' as const };
     const build_check = await checkMergeBuild(projectPath, result.base_tip, result.commit);
     // check_dev_swarm_range: the same merge and checks, never pushed.
     if (build_check.state !== 'passed' || !push) return { ...summary, pushed: false, build_check };

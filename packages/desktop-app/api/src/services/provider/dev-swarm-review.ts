@@ -11,7 +11,8 @@ const shaPattern = /^[a-f0-9]{40}$/;
 const pageSize = 100;
 
 type Pull = { number: number; head: { sha: string }; base: { sha: string }; changed_files?: number };
-type Commit = { sha: string; commit: { message: string; committer: { date: string } } };
+type Commit = { sha: string; parents?: { sha: string }[]; commit: { message: string; committer: { date: string } } };
+const isMergeCommit = (commit: Commit) => (commit.parents?.length ?? 0) > 1;
 type File = { filename: string; additions: number; deletions: number; patch?: string };
 type RangeComparison = { merge_base_commit: { sha: string }; files: File[] };
 type SwarmComparison = RangeComparison & { commits: Commit[]; total_commits: number };
@@ -263,6 +264,7 @@ async function readGuide(projectPath: string, root: string, base: string, head: 
   const chapters = new Map<string, GuideChapter>();
   const chaptersByCommit = new Map<string, { chapter: GuideChapter; summaries: Map<string, string> }[]>();
   for (const commit of commits) {
+    if (isMergeCommit(commit)) continue;
     const body = commit.commit.message.replace(/\r\n/g, '\n').split('\n').slice(1).join('\n');
     const guide = /^Guide: ([^\n]{1,93})\n?([\s\S]*)/m.exec(body);
     if (!guide) continue;
@@ -296,8 +298,9 @@ async function readGuide(projectPath: string, root: string, base: string, head: 
   })
     .then(result => result.stdout, () => undefined);
   const remaining = new Set(files.map(file => file.filename));
+  const mergeCommits = new Set(commits.filter(isMergeCommit).map(commit => commit.sha));
   const assign = (path: string, owner: string) => {
-    if (!remaining.delete(path)) return;
+    if (mergeCommits.has(owner) || !remaining.delete(path)) return;
     const entries = chaptersByCommit.get(owner) ?? [];
     const explicit = entries.filter(entry => entry.summaries.has(path));
     const entry = explicit.length === 1 ? explicit[0] : entries.length === 1 ? entries[0] : undefined;
@@ -510,6 +513,7 @@ function formatReview(commits: Commit[], files: File[], evidence?: Map<string, E
       sha: commit.sha,
       title: commit.commit.message.split('\n')[0].slice(0, 300),
       date: commit.commit.committer.date,
+      is_merge: isMergeCommit(commit),
       proofs: [],
       ...evidence?.get(commit.sha),
     })),

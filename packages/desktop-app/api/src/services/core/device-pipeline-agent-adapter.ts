@@ -320,8 +320,11 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       const labels:Record<string,string>={started:'task created',repaired:'verified',blocked:'needs attention','source-change':'needs a new source run','retry-failed':'retry failed'};
       const messages:Record<string,string>={started:'Automatic repair was admitted on its original computer. Open the task for progress.',repaired:'The local fix is verified; a fresh command may retry once after closure.',blocked:'Open the original repair task or Pipelines page for the blocker.','source-change':'Open the repair task for the reviewed source change; the frozen run was preserved.','retry-failed':'The repaired command failed again. No further automatic retry was started.'};
       const query=new URLSearchParams({deviceId:owner.deviceId,...(reference?.taskId?{taskId:reference.taskId}:{})});
-      const data={employeeId:owner.employeeId,deviceId:owner.deviceId,...(reference?.taskId?{taskId:reference.taskId}:{}),...(reference?.sessionId?{sessionId:reference.sessionId}:{}),preferenceCategory:'taskUpdates' as const,deepLink:`${APP_SCHEME}://dashboard?${query}`};
-      const title='Pipeline repair '+(labels[input.event]||labels.blocked),body=messages[input.event]||messages.blocked;
+      const preferenceCategory: 'taskUpdates' | 'pipelineHealth' = input.event === 'started' || input.event === 'repaired' ? 'taskUpdates' : 'pipelineHealth';
+      const data={employeeId:owner.employeeId,deviceId:owner.deviceId,...(reference?.taskId?{taskId:reference.taskId}:{}),...(reference?.sessionId?{sessionId:reference.sessionId}:{}),preferenceCategory,deepLink:`${APP_SCHEME}://dashboard?${query}`};
+      const summary = input.summary?.replace(/\s+/g, ' ').trim().slice(0, 300);
+      const title='Pipeline repair '+(labels[input.event]||labels.blocked);
+      const body=[summary,messages[input.event]||messages.blocked].filter(Boolean).join(' ');
       const result=await push.sendToUser(null,{type:'task_updated',title,body,actionable:false,data},{type:'task_updated',title,body,...data},{recipientEmails:[owner.ownerEmail]});
       return {delivered:result.some(item=>item.success)};
     },

@@ -780,11 +780,11 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       append(preview, line);
       return line;
     }
-    function icon(line: HTMLElement, label: string, kind: string, title = label) {
+    function icon(label: string, kind: string, title = label) {
       const node = withIcon(element('span', undefined, 'preview-node'), kind);
       node.title = title;
       append(node, element('small', label));
-      append(line, node);
+      return node;
     }
     function layout(entries: NonNullable<View['definition']['layout']>, prefix: string, line: HTMLElement) {
       for (const entry of entries) {
@@ -801,16 +801,23 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         const step = view.definition.steps.find(item => item.id === key);
         if (step) {
           const title = [key, ...(entry.workflows ?? []).map(child => child.name ?? child.id)].join(' · ');
-          icon(line, entry.name ?? entry.id, stageKind(step, false), title);
+          append(line, icon(entry.name ?? entry.id, stageKind(step, false), title));
         }
       }
     }
     const line = row();
-    icon(line, 'Source', 'source');
     if (view.definition.layout) layout(view.definition.layout, '', line);
     else for (const stage of stageCommands(view.definition.steps, view.definition.stages)) {
       const title = [stage.command.id, ...stage.workflows.map(child => stepName(child))].join(' · ');
-      icon(line, stage.name, stageKind(stage.command, false), title);
+      append(line, icon(stage.name, stageKind(stage.command, false), title));
+    }
+    for (const previewRow of Array.from(preview.children)) {
+      const firstStage = previewRow.querySelector('.preview-node');
+      if (firstStage) previewRow.insertBefore(icon('Source', 'source'), firstStage);
+      else previewRow.remove();
+    }
+    if (!preview.firstElementChild) {
+      append(row(), icon('Source', 'source'));
     }
     return preview;
   }

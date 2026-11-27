@@ -6499,11 +6499,7 @@ const registerAppLevelIpcHandlers = () => {
     }
   );
 
-  disposeDesktopWebAuthn?.();
-  disposeDesktopWebAuthn = registerDesktopWebAuthnIpc({
-    ipcMain,
-    userDataPath: PathManager.getUserDataPath(),
-    isTrustedHost: event => {
+  const isTrustedWebRtcHost = (event: IpcMainInvokeEvent): boolean => {
       // Managed generations use their main window exclusively as the isolated
       // host. A normal product window must never acquire this credential lease.
       const hosts = [
@@ -6516,7 +6512,18 @@ const registerAppLevelIpcHandlers = () => {
         event.senderFrame === event.sender.mainFrame &&
         event.senderFrame?.url === documentUrl
       ));
-    },
+  };
+  const permitHostRelayCandidate = async (event: IpcMainInvokeEvent, sessionId: string, candidate: string) => {
+    if (!isTrustedWebRtcHost(event) || !container.isRegistered('RemoteAccessService')) return;
+    await container.resolve<RemoteAccessService>('RemoteAccessService')
+      .permitRemoteDesktopTurnHostCandidate(sessionId, candidate);
+  };
+
+  disposeDesktopWebAuthn?.();
+  disposeDesktopWebAuthn = registerDesktopWebAuthnIpc({
+    ipcMain,
+    userDataPath: PathManager.getUserDataPath(),
+    isTrustedHost: isTrustedWebRtcHost,
     getSession: sessionId => container.resolve(RemoteDesktopWebRtcService).getSession(sessionId),
   });
 
@@ -6607,7 +6614,7 @@ const registerAppLevelIpcHandlers = () => {
   ipcMain.removeHandler('remote-desktop:webrtc-set-host-answer');
   ipcMain.handle(
     'remote-desktop:webrtc-set-host-answer',
-    async (_event: IpcMainInvokeEvent, payload?: { sessionId?: string; sdp?: string }) => {
+    async (event: IpcMainInvokeEvent, payload?: { sessionId?: string; sdp?: string }) => {
       const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
       const sdp = typeof payload?.sdp === 'string' ? payload.sdp : '';
       if (!sessionId || !sdp) {
@@ -6615,6 +6622,9 @@ const registerAppLevelIpcHandlers = () => {
       }
       try {
         const webrtc = container.resolve(RemoteDesktopWebRtcService);
+        for (const candidate of sdp.split(/\r?\n/).filter(line => line.startsWith('a=candidate:')).slice(0, 32)) {
+          await permitHostRelayCandidate(event, sessionId, candidate);
+        }
         const result = webrtc.setAnswer(sessionId, 'host', sdp);
         if (!result) {
           console.warn('[RemoteDesktopWebRtc][IPC] set-host-answer miss', {
@@ -6643,13 +6653,15 @@ const registerAppLevelIpcHandlers = () => {
   ipcMain.removeHandler('remote-desktop:webrtc-add-host-ice-candidate');
   ipcMain.handle(
     'remote-desktop:webrtc-add-host-ice-candidate',
-    async (_event: IpcMainInvokeEvent, payload?: { sessionId?: string; candidate?: unknown }) => {
+    async (event: IpcMainInvokeEvent, payload?: { sessionId?: string; candidate?: unknown }) => {
       const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
       if (!sessionId || !payload?.candidate) {
         return { success: false, error: 'sessionId and candidate are required' };
       }
       try {
         const webrtc = container.resolve(RemoteDesktopWebRtcService);
+        const candidate = (payload.candidate as { candidate?: unknown }).candidate;
+        if (typeof candidate === 'string') await permitHostRelayCandidate(event, sessionId, candidate);
         const result = webrtc.addIceCandidate(sessionId, 'host', payload.candidate);
         if (!result) {
           console.warn('[RemoteDesktopWebRtc][IPC] add-host-ice-candidate miss', {

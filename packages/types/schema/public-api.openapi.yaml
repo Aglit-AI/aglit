@@ -6751,6 +6751,7 @@ components:
         managerName: { type: string }
         managerEmail: { type: string, format: email }
         revision: { type: integer, minimum: 0 }
+        invitedAt: { type: string, format: date-time }
         canDecline: { type: boolean }
         status: { type: string, enum: [pending, eligible, accepted] }
         conversation:

@@ -68,7 +68,7 @@ import { useUserNotificationAttention } from './hooks/useUserNotificationAttenti
 import { useWebChatAttentionNotifications } from './hooks/useWebChatAttentionNotifications';
 import { useWebPushNotifications } from './hooks/useWebPushNotifications';
 import { NewChatPage } from './pages/NewChatPage';
-import { DeferredTasksPage } from './components/tasks/DeferredTasksPage';
+import { DeferredTasksPage, preloadTasksPage } from './components/tasks/DeferredTasksPage';
 import { useAgentStore } from './stores/agentStore';
 import { View, resolveActiveView, usePageStore } from './stores/pageStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
@@ -210,7 +210,7 @@ export default function App(props: AppProps = {}) {
         }, '', url.pathname + url.search + url.hash);
         window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
       } else if (requested === 'teams') {
-        useSettingsStore.getState().openSettings('account', 'account-teams');
+        useSettingsStore.getState().openSettings('teams');
       } else if (requested === 'devices') {
         useSettingsStore.getState().openSettings('devices');
       }
@@ -278,6 +278,9 @@ function PrivateEnvironmentLoginDialog({ onSuccess }: { onSuccess: () => void })
 function RemoteScopedApp() {
   const { t } = useTypedTranslation();
   const remote = useRemoteAppBootstrap();
+  useEffect(() => {
+    if (matchRemoteRoute(window.location.pathname).page === 'tasks') preloadTasksPage();
+  }, []);
   // Open chats belong to the authenticated account, independently of the
   // selected employee's connection, challenge or bootstrap status.
   const dockAccountScopeKey = buildWebChatDockAccountScopeKey(remote.accountScopeEmail);
@@ -1923,7 +1926,7 @@ function AppShell({
       </RemoteSecurityCodeDialog>
 
       {shouldRedirectBrowserHostedLogin ? (
-        <div className="fixed inset-0 z-[2000] bg-white" aria-hidden="true" />
+        <div className="fixed inset-0 z-[2000] bg-[var(--aglit-color-canvas)]" aria-hidden="true" />
       ) : null}
     </div>
   );

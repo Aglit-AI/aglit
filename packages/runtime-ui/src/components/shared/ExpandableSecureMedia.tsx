@@ -83,7 +83,7 @@ export const MediaAssetDialog = memo(function MediaAssetDialog({
       title={title}
       headerExtra={onFocus ? (
           <button type="button" disabled={focusing}
-            className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-neutral-200 px-3 py-2 text-sm disabled:opacity-50"
+            className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-[var(--aglit-line-soft)] px-3 py-2 text-sm disabled:opacity-50"
             onClick={async () => {
               setFocusing(true);
               setFocusError(null);
@@ -99,8 +99,8 @@ export const MediaAssetDialog = memo(function MediaAssetDialog({
       maxWidth="7xl"
       className="data-[dialog-layout=modal]:h-[96vh] data-[dialog-layout=modal]:!max-w-[96vw]"
       contentClassName={kind === 'image'
-        ? 'min-h-0 min-w-0 overflow-auto bg-black p-2 sm:p-3'
-        : 'flex min-h-0 items-center justify-center bg-black p-2 sm:p-3'}
+        ? 'min-h-0 min-w-0 overflow-auto bg-[var(--aglit-color-surface)] p-2 sm:p-3'
+        : 'flex min-h-0 items-center justify-center bg-[var(--aglit-color-surface)] p-2 sm:p-3'}
       contentScrollable={kind === 'image'}
       zIndex={100030}
     >
@@ -157,11 +157,14 @@ export const ExpandableMediaDialogHost = memo(function ExpandableMediaDialogHost
   );
 });
 
+export const compactImageCardClassName = 'h-[3.375rem] w-20 shrink-0 border border-[var(--aglit-line-soft)]';
+export const compactImageCropClassName = 'block h-full w-full object-cover object-top';
+
 export interface ExpandableSecureImageProps extends SecureImageProps {
   dialogTitle?: string;
   containerClassName?: string;
   /** Terminal output remains readable; its bounded thumbnail clips excess rows. */
-  thumbnailMode?: 'contain' | 'terminal';
+  thumbnailMode?: 'contain' | 'terminal' | 'card';
   /** Return true when a live target owner handled the thumbnail click. */
   onOpen?: () => boolean;
   /** Optional focus action in the enlarged preview dialog. */
@@ -178,10 +181,13 @@ export const ExpandableSecureImage = memo(function ExpandableSecureImage({
   onOpen,
   onActivate,
   loading = 'lazy',
-  fallback = <span className="block min-h-[160px] w-full bg-slate-950" aria-hidden="true" />,
+  fallback = <span className={thumbnailMode === 'card' ? 'block h-full w-full bg-slate-950' : 'block min-h-[160px] w-full bg-slate-950'} aria-hidden="true" />,
   ...props
 }: ExpandableSecureImageProps) {
   const title = dialogTitle || alt || 'Image';
+  const compact = thumbnailMode === 'card';
+  const thumbnailClassName = compact ? compactImageCardClassName : thumbnailMode === 'terminal' ? 'max-h-[120px]' : '';
+  const imageClassName = compact ? compactImageCropClassName : thumbnailMode === 'terminal' ? 'block h-auto w-full max-w-full' : className;
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [nearViewport, setNearViewport] = useState(() => typeof IntersectionObserver === 'undefined');
   const shouldLoad = loading === 'eager' || nearViewport;
@@ -206,24 +212,25 @@ export const ExpandableSecureImage = memo(function ExpandableSecureImage({
       type="button"
       data-prevent-assistant-dialog
       data-expandable-image
-      className={`group relative block max-w-full cursor-zoom-in overflow-hidden rounded-lg text-left ${thumbnailMode === 'terminal' ? 'max-h-[120px]' : ''} ${containerClassName ?? ''}`}
+      className={`group relative block max-w-full cursor-zoom-in overflow-hidden rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--aglit-color-focus)] ${thumbnailClassName} ${containerClassName ?? ''}`}
       onClick={event => {
         event.preventDefault();
         event.stopPropagation();
         if (!onOpen?.()) openExpandableMediaDialog({ src, kind: 'image', title, onFocus: onActivate });
       }}
       aria-label={`Expand preview: ${title}`}
+      aria-haspopup="dialog"
     >
       {shouldLoad ? (
         <SecureImage
           src={src}
           alt={alt}
-          className={thumbnailMode === 'terminal' ? 'block h-auto w-full max-w-full' : className}
+          className={imageClassName}
           loading={loading}
           fallback={fallback}
           errorFallback={
-            <span role="alert" className="flex min-h-24 w-full items-center justify-center bg-slate-950 p-3 text-center text-xs text-slate-300">
-              Image could not load. Open preview to retry.
+            <span role="alert" className={`flex w-full items-center justify-center bg-slate-950 text-center text-xs text-slate-300 ${compact ? 'h-full px-1' : 'min-h-24 p-3'}`}>
+              {compact ? 'Open to retry' : 'Image could not load. Open preview to retry.'}
             </span>
           }
           {...props}

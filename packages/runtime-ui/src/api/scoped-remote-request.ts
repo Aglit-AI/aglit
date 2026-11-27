@@ -4,6 +4,7 @@ import { rememberWarmChatRead, warmChatReadInvalidation, clearWarmChatReads, rev
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { getRemotePublicApiAuthHeaders, getRemoteUserEmail } from '../config/api-auth-storage';
 import { getRemoteDeviceId } from '../config/api';
+import { localDeviceId } from './local-device-transport';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { bindScopedRemoteDevicePath, createScopedRemoteTransport, waitForScopedRequest } from './scoped-remote-transport';
 
@@ -21,11 +22,12 @@ function selectedConnection(deviceId: string): (() => void) | null {
   // Selected-device requests belong to the main connection even while it is
   // authenticating. Its runtime API enforces encryption and raises the existing
   // pairing UI; a second transport would create an unrelated native challenge.
-  if (!account || !getRemoteRuntime().enabled || getRemoteDeviceId() !== deviceId) return null;
+  const currentDevice = localDeviceId() === deviceId ? localDeviceId : getRemoteDeviceId;
+  if (!account || !getRemoteRuntime().enabled || currentDevice() !== deviceId) return null;
   const epoch = useRemoteScopeStore.getState().cacheEpoch;
   return () => {
     if (getRemoteUserEmail()?.trim().toLowerCase() !== account ||
-        !getRemoteRuntime().enabled || getRemoteDeviceId() !== deviceId ||
+        !getRemoteRuntime().enabled || currentDevice() !== deviceId ||
         useRemoteScopeStore.getState().cacheEpoch !== epoch) {
       throw new Error('Verified remote device scope changed');
     }

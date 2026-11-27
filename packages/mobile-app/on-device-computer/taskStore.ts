@@ -88,9 +88,11 @@ export class NativeTaskStore {
   }
   subscribe(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   reviewChats() {
+    const activeSessionIds = new Set(this.options.sessions.activeSummaries().map(session => session.sessionId));
+    const runningTaskIds = new Set(this.snapshot.runs.filter(run => run.status === 'running').map(run => run.taskId));
     return this.snapshot.tasks.flatMap(task => {
       const sessionId = task.latestRunChatSessionId ?? task.chatSessionId;
-      return sessionId && task.status === 'ready_for_review'
+      return sessionId && task.status === 'ready_for_review' && !activeSessionIds.has(sessionId) && !runningTaskIds.has(task.id)
         ? [{ sessionId, employeeId: this.options.sessions.employeeId, ticketId: task.ticketId, taskName: task.name, taskId: task.id }] : [];
     });
   }

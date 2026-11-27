@@ -2,6 +2,12 @@ import type { CallToolResult } from '@aglit-ai/types';
 
 type PublishedResource = { employeeId?: string; sessionId?: string; status?: string };
 
+const latestResourceLinks = new Map<string, string>();
+
+export function getLatestSessionResourceUri(employeeId: string, sessionId: string): string | undefined {
+  return latestResourceLinks.get(JSON.stringify([employeeId, sessionId]));
+}
+
 /** Runs after publication; metadata alone must never invent a usable resource. */
 export function attachSessionResourceLink(
   result: CallToolResult,
@@ -35,6 +41,13 @@ export function attachSessionResourceLink(
     item =>
       item?.type === 'text' && typeof item.text === 'string' && item.text.includes(`](${uri})`)
   );
+  const sessionKey = JSON.stringify([context.employeeId, context.sessionId]);
+  latestResourceLinks.delete(sessionKey);
+  latestResourceLinks.set(sessionKey, uri);
+  if (latestResourceLinks.size > 512) {
+    const oldest = latestResourceLinks.keys().next().value;
+    if (oldest !== undefined) latestResourceLinks.delete(oldest);
+  }
   return {
     ...result,
     _meta: { ...result._meta, sessionResourceUri: uri, sessionResourceMarkdown: markdown },

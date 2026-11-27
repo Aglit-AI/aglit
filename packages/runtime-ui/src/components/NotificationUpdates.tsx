@@ -11,9 +11,10 @@ import { VirtualList } from './shared/VirtualList';
 import { ExpandableText } from './shared/ExpandableText';
 import { useTaskQueryIdentity } from '../hooks/useTaskQueryIdentity';
 import { NotificationChatLink } from './NotificationChatLink';
+import { isSessionProofImagePath } from '../utils/sessionAssetPath';
 
 const client = createDesktopPublicApiClient();
-const button = 'min-h-10 rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
+const button = 'min-h-10 rounded-lg border border-[var(--aglit-color-border)] px-3 py-2 text-xs font-medium hover:enabled:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--aglit-color-focus)] disabled:opacity-50';
 
 const privatePushBody = 'Open Aglit to view this notification.';
 const notificationTitle: Record<PushNotificationAuditRecord['type'], string> = {
@@ -93,7 +94,7 @@ export function NotificationUpdates() {
     <div className="space-y-4">
       <label className="flex items-center gap-2 text-xs font-medium">
         Show
-        <select className="min-h-10 rounded-lg border border-neutral-300 bg-white px-3 text-sm"
+        <select className="min-h-10 rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] px-3 text-sm"
           aria-label="Filter notifications" value={filter}
           onChange={event => setFilter(event.target.value as 'participants' | 'all')}>
           <option value="participants">Participating chats</option>
@@ -101,13 +102,13 @@ export function NotificationUpdates() {
         </select>
       </label>
       {isError && !isFetchNextPageError && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm"><p>Updates are temporarily unavailable.</p><button type="button" className={button} disabled={loading} onClick={() => void history.refetch()}>Try again</button></div>}
-      {loading && visible.length === 0 && <p role="status" className="text-sm text-neutral-500">Loading updates…</p>}
-      {!loading && !isError && !hasNextPage && visible.length === 0 && <p className="py-8 text-center text-sm text-neutral-500">No updates yet.</p>}
+      {loading && visible.length === 0 && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Loading updates…</p>}
+      {!loading && !isError && !hasNextPage && visible.length === 0 && <p className="py-8 text-center text-sm text-[var(--aglit-color-secondary)]">No updates yet.</p>}
       <VirtualList items={visible} itemKey={row => row.id} estimatedHeight={130}>
         {row => <NotificationRow row={row} identityKey={identity.key} account={account} />}
       </VirtualList>
       {hasNextPage && <div ref={sentinel} className="h-px" aria-hidden="true" />}
-      {history.isFetchingNextPage && visible.length > 0 && <p role="status" className="text-sm text-neutral-500">Loading older updates…</p>}
+      {history.isFetchingNextPage && visible.length > 0 && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Loading older updates…</p>}
       {isFetchNextPageError && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm"><p>Older updates could not be loaded.</p><button type="button" className={button} disabled={loading} onClick={() => void fetchNextPage({ cancelRefetch: false })}>Try again</button></div>}
     </div>
   );
@@ -140,17 +141,18 @@ const NotificationRow = memo(function NotificationRow({ row, identityKey, accoun
             : !redacted && typeof image === 'string' && image.startsWith('https://') ? image : undefined;
           const content = <>
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-              <h3 className="min-w-0 break-words text-xs font-medium text-neutral-500">{title || 'Notification'}</h3>
-              <time className="shrink-0 text-xs text-neutral-400" title={new Date(row.createdAt).toLocaleString()} dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</time>
+              <h3 className="min-w-0 break-words text-xs font-medium text-[var(--aglit-color-secondary)]">{title || 'Notification'}</h3>
+              <time className="shrink-0 text-xs text-[var(--aglit-color-secondary)]" title={new Date(row.createdAt).toLocaleString()} dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</time>
             </div>
             {presentation.isError && <button type="button" className={`${button} mt-2`} disabled={presentation.isFetching}
               onClick={() => void presentation.refetch()}>Try loading details again</button>}
-            {(body || imageSrc) && <ExpandableText text={body} title={title || 'Notification'} image={imageSrc ? { src: imageSrc, alt: 'Notification proof' } : undefined} className="mt-1 text-sm leading-5 text-neutral-600">
+            {(body || imageSrc) && <ExpandableText text={body} title={title || 'Notification'} image={imageSrc ? { src: imageSrc, alt: 'Notification proof' } : undefined} className="mt-1 text-sm leading-5 text-[var(--aglit-color-text)]">
 
             </ExpandableText>}
-
+            {imageSrc && isSessionProofImagePath(imageSrc) && <a href={imageSrc} target="_blank" rel="noreferrer"
+              className="inline-block py-2 text-sm underline">Open proof image</a>}
           </>;
-          return <div className="border-b border-neutral-200">
+          return <div className="border-b border-[var(--aglit-line-soft)]">
             {href ? (
               <div className="py-3">
                 <div className="mb-1"><NotificationChatLink deviceId={target!.deviceId} employeeId={target!.employeeId}

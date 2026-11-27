@@ -2,6 +2,7 @@ import {selectedAccountServerOrigin} from '../user/account-server-state';
 import { readInstalledEmployeeIdentity } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { startClientKeyRevocationRetries } from './device-trust-revocation';
 import { RemoteSessionService } from './remote-session-service';
+import { startRemoteDesktopTurnProcess } from './remote-desktop-turn-process';
 import { remoteDeviceRegistrationSignature } from '@aglit-ai/types/device-registration';
 import { GENERATED_PUBLIC_API_ROUTE_SPECS } from '@aglit-ai/public-api-client/generated-routes';
 import { resolveDevelopmentSquadRoutingDeviceId } from './development-squad-routing-identity';
@@ -1159,6 +1160,7 @@ export class RemoteAccessService extends EventEmitter {
    * Should be called during app shutdown to prevent orphaned processes.
    */
   public async shutdown(): Promise<void> {
+    this.stopRemoteDesktopTurn();
     await this.clientRevocationRetries?.stop();
     this.clientRevocationRetries = undefined;
     this.log('🛑 [RemoteAccess] Shutting down all remote access resources...');
@@ -7021,6 +7023,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async monitorUserRemoteAccessTunnel(): Promise<void> {
+    if (this.userRemoteAccessUserId) void this.ensureRemoteDesktopTurn(this.userRemoteAccessUserId);
     if (this.privateRoutePolicy && this.privateRoutePolicy.provider !== 'relay') {
       if (this.userRemoteAccessMonitorRunning || !this.userRemoteAccessUserId ||
           Date.now() - this.privateRouteVerifiedAt < 60_000) return;
@@ -7531,8 +7534,86 @@ export class RemoteAccessService extends EventEmitter {
     return ['staging.aglit.ai', 'dev.aglit.ai', 'console.aglit.app'].includes(this.remoteInfraConfig.appHostname);
   }
 
+  private remoteDesktopTurn?: ReturnType<typeof startRemoteDesktopTurnProcess>;
+  private remoteDesktopTurnGeneration = 0;
+  private remoteDesktopTurnRetryAt = 0;
+  private readonly remoteDesktopTurnSessions = new Map<string, number>();
+
+  public async issueRemoteDesktopTurnIceServer(sessionId: string) {
+    const relay = this.remoteDesktopTurn;
+    if (!relay?.isRunning()) return null;
+    const now = Date.now();
+    for (const [id, expiresAt] of this.remoteDesktopTurnSessions) {
+      if (expiresAt <= now) this.remoteDesktopTurnSessions.delete(id);
+    }
+    if (this.remoteDesktopTurnSessions.has(sessionId) || this.remoteDesktopTurnSessions.size >= 128) return null;
+    const expiresAt = now + 9 * 60_000;
+    this.remoteDesktopTurnSessions.set(sessionId, expiresAt);
+    const endpoint = await relay.ready;
+    const credentials = endpoint && this.remoteDesktopTurn === relay && relay.isRunning() &&
+      this.remoteDesktopTurnSessions.get(sessionId) === expiresAt
+      ? await relay.issue(sessionId, expiresAt)
+      : null;
+    if (!credentials || this.remoteDesktopTurn !== relay || this.remoteDesktopTurnSessions.get(sessionId) !== expiresAt) {
+      if (this.remoteDesktopTurnSessions.get(sessionId) === expiresAt) this.remoteDesktopTurnSessions.delete(sessionId);
+      return null;
+    }
+    return { urls: [`turn:${endpoint}?transport=udp`, `turn:${endpoint}?transport=tcp`], ...credentials };
+  }
+
+  public async permitRemoteDesktopTurnHostCandidate(sessionId: string, candidate: string): Promise<void> {
+    const expiresAt = this.remoteDesktopTurnSessions.get(sessionId);
+    if (!expiresAt || expiresAt <= Date.now()) return;
+    const fields = candidate.trim().split(/\s+/, 9);
+    const [foundation, component, transport, , address, rawPort, typeMarker, candidateType] = fields;
+    if (!foundation?.replace(/^a=/, '').startsWith('candidate:') || component !== '1' ||
+      transport?.toLowerCase() !== 'udp' || typeMarker !== 'typ' || candidateType !== 'host' ||
+      !address || !rawPort || !/^\d{1,5}$/.test(rawPort)) return;
+    const port = Number(rawPort);
+    if (port < 1 || port > 65_535) return;
+    const endpoint = address.includes(':') ? `[${address}]:${port}` : `${address}:${port}`;
+    await this.remoteDesktopTurn?.permitPeer(sessionId, endpoint);
+  }
+
+  public async revokeRemoteDesktopTurnSession(sessionId: string): Promise<void> {
+    if (this.remoteDesktopTurnSessions.delete(sessionId)) await this.remoteDesktopTurn?.revoke(sessionId);
+  }
+
+  private stopRemoteDesktopTurn(): void {
+    this.remoteDesktopTurnGeneration += 1;
+    this.remoteDesktopTurnRetryAt = 0;
+    this.remoteDesktopTurn?.stop();
+    this.remoteDesktopTurn = undefined;
+    this.remoteDesktopTurnSessions.clear();
+  }
+
+  private async ensureRemoteDesktopTurn(userId: string): Promise<void> {
+    if (!process.resourcesPath || (process.platform !== 'darwin' && process.platform !== 'win32')) return;
+    const generation = this.remoteDesktopTurnGeneration;
+    const enabled = await this.getUserRemoteAccessSetting(userId);
+    if (generation !== this.remoteDesktopTurnGeneration) return;
+    if (!enabled) {
+      this.stopRemoteDesktopTurn();
+      return;
+    }
+    if (this.remoteDesktopTurn?.isRunning() || Date.now() < this.remoteDesktopTurnRetryAt) return;
+    this.remoteDesktopTurnRetryAt = Date.now() + 60_000;
+    try {
+      const name = process.platform === 'win32' ? 'remote-desktop-turn.exe' : 'remote-desktop-turn';
+      const relay = startRemoteDesktopTurnProcess(path.join(process.resourcesPath, 'bin', name));
+      this.remoteDesktopTurn = relay;
+      const endpoint = await relay.ready;
+      if (this.remoteDesktopTurn === relay && !endpoint) {
+        this.log('Remote desktop TURN could not bind an eligible local endpoint; keeping the other ICE routes available');
+      }
+    } catch {
+      this.log('Remote desktop TURN did not start; keeping the other ICE routes available');
+    }
+  }
+
   private async enableUserRemoteAccess(userId: string): Promise<string> {
     if (!this.ensureWorkerModeEnabled('user remote access enable')) throw Error('Worker mode disabled');
+    void this.ensureRemoteDesktopTurn(userId);
     if (selectedAccountServerOrigin() || this.canDiscoverPrivateEnvironmentTransport()) {
       const policy = await this.discoverPrivateRoutePolicy().catch(error => {
         console.error('[RemoteAccess] Private route startup failed', {phase: 'transport-policy'});
@@ -7633,6 +7714,7 @@ export class RemoteAccessService extends EventEmitter {
   /** Runtime reconciliation must never revoke the owner's enrolled identity.
    * Only an explicit disable/uninstall removes the public registration. */
   private async stopUserRemoteAccessRuntime(): Promise<void> {
+    this.stopRemoteDesktopTurn();
     this.privateDevelopmentReachable = false;
     this.privateRoutePolicy = null;
     this.localTailscaleOrigin = null;
@@ -7649,6 +7731,7 @@ export class RemoteAccessService extends EventEmitter {
 
   /** Disable user-level remote access, including its public registration. */
   private async disableUserRemoteAccess(userId: string): Promise<void> {
+    this.stopRemoteDesktopTurn();
     this.stopCompanyRelay();
     this.privateRoutePolicy = null;
     this.localTailscaleOrigin = null;

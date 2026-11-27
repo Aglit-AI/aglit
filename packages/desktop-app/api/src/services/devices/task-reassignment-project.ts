@@ -203,3 +203,18 @@ export async function resolveReassignmentProject(storage: FileStorageManager, em
     throw error;
   }
 }
+
+export async function describeSyncedProjectGitHost(storage: FileStorageManager, employeeId: string, binding: unknown) {
+  const project = parseReassignmentProject(binding);
+  if (!project) return;
+  const sync = folderSync(storage);
+  const scope = await sync.scope(employeeId, getLocalSessionDeviceId());
+  const records = identityRecords(await sync.engine.records(), scope);
+  if (!records.some(({ folder }) => folder.enabled && folder.role === 'follow' &&
+    folder.account_group_id === project.groupId && folder.team_id === project.teamId)) return;
+  const registry = await sync.account.snapshot();
+  const group = registry.groups.find(candidate => candidate.id === project.groupId &&
+    candidate.team_id === project.teamId && candidate.enabled && !candidate.deleted);
+  if (!group || group.source.device_id === scope.deviceId) return;
+  return `This is a synced folder, not a Git checkout. Run Git on the project's host (registered device ID: ${JSON.stringify(group.source.device_id)}) via authorized SSH. Match this ID in the current environment's SSH device inventory; do not clone the project, copy .git, or ask which checkout to use. If you cannot reach the registered host, report the exact access blocker.`;
+}

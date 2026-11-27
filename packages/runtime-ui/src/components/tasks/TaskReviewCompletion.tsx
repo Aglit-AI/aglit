@@ -9,7 +9,7 @@ import { Check, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useUpdateTask } from '../../hooks/useTasks';
 import { humanReviewCompletion } from './taskStatus';
 
-const pill = 'inline-flex shrink-0 items-center justify-center rounded-full border border-[var(--aglit-color-border)] text-[var(--aglit-color-secondary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
+const pill = 'inline-flex shrink-0 items-center justify-center rounded-full border border-[var(--aglit-color-border)] text-[var(--aglit-color-secondary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--aglit-color-focus)] disabled:opacity-50';
 
 /** The completion note that records the reviewer's rating after they accepted the work. */
 export const ratingNote = (good: boolean) =>
@@ -29,7 +29,7 @@ export function ReviewVerify({ busy = false, onComplete, className = '' }: { bus
 /** Step 2, after completing: how good a job it did. */
 export function ReviewRating({ busy = false, onRate, className = '' }: { busy?: boolean; onRate(good: boolean): void; className?: string }) {
   return <div className={`flex items-center gap-2 ${className}`}>
-    <span className="min-w-0 flex-1 text-sm text-[var(--aglit-color-text)]">Completed. How good a job did it do?</span>
+    <span className="min-w-0 flex-1 text-[0.625rem] text-[var(--aglit-color-text)] sm:text-[0.6875rem]">Completed. How good a job did it do?</span>
     <button type="button" disabled={busy} onClick={() => onRate(true)} aria-label="Good job" title="Good job"
       className={`${pill} size-9 hover:enabled:border-emerald-500/60 hover:enabled:bg-emerald-500/10 hover:enabled:text-emerald-600`}>
       <ThumbsUp size={15} aria-hidden="true" />

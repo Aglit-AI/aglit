@@ -156,6 +156,7 @@ import { openWindowedChats } from './tools/open-windowed-chats';
 import { TodoTool } from './tools/todo-tool';
 import { requireBiometricToolApproval } from './tools/biometric-approval';
 import { UpdateSystemTool } from './tools/update-system-tool';
+import { recordChatIncident } from '../../../chat/chat-incidents';
 import { ViewLiveStreamsTool } from './tools/view-live-streams-tool';
 import { WaitTool } from './tools/wait-tool';
 // Debug tools
@@ -493,6 +494,15 @@ export class SystemToolsProvider {
       case 'p1_system': {
         const action = args.action as string | undefined;
         switch (action) {
+          case 'record_incident': {
+            try {
+              const incident_id = await recordChatIncident(container.resolve<FileStorageManager>('StorageManager'), args, context);
+              const result = { action, success: true, incident_id };
+              return { content: [{ type: 'text', text: JSON.stringify(result) }], _meta: { result } };
+            } catch (error) {
+              return this.createErrorResult(error instanceof Error ? error.message : 'Could not record incident', { action });
+            }
+          }
           case 'host_vm_control': {
             try {
               const result = await requestCustomerHostVmControl({
@@ -527,6 +537,7 @@ export class SystemToolsProvider {
           case 'set_dev_swarm_automation':
           case 'list_credential_files':
           case 'list_project_chats':
+          case 'list_project_incidents':
           case 'start_merge_coordinator':
           case 'rebind_project':
           case 'get_team_projects':

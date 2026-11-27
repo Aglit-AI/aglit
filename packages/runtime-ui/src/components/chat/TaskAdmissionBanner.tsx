@@ -1,12 +1,10 @@
-import { Dialog } from '../Dialog';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUp, Loader2, Play } from 'lucide-react';
+import { ArrowUp, Clock3, Loader2, Play, X } from 'lucide-react';
 
 import { executeTool } from '../../hooks/useToolsAPI';
-import { useChatCardOnScreen } from '../../hooks/useChatCardOnScreen';
 import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
 import { useTaskScheduleClock } from '../../hooks/useTaskScheduleClock';
 import { useLiveTaskChanges } from '../../hooks/internal/useLiveTaskChanges';
@@ -14,11 +12,8 @@ import { followOpenTaskReassignment } from '../../utils/taskReassignmentNavigati
 import { getActiveTaskTriggers } from '../tasks/taskTriggerActivity';
 import { UserActionChatDialogCard } from './UserActionChatDialogCard';
 import {
-  chatExecutionHidesTaskAdmission,
-  isTerminalTaskAdmissionStatus,
   resolveTaskAdmissionBannerState,
   resolveTaskAdmissionRunActivity,
-  taskAdmissionNeedsRunDetail,
 } from './taskAdmissionBannerState';
 
 type Props = {
@@ -78,26 +73,15 @@ export function TaskAdmissionBanner({
     ? taskAdmissionKey(taskId, deviceId, sessionId, identity.key, employeeId)
     : ['task-admission', 'disabled'];
   // Rendered from the same cached query below, so this follows every read.
-  const cachedTask = record(record(queryClient.getQueryData(queryKey)).task);
-  const reassigning = ['pending', 'staged'].includes(record(cachedTask.reassignment).status);
-  // Every dock card mounts this banner, and each read is a tool call on the device that
-  // queues with approvals. Read only when the answer can change what the person sees:
-  // - not while the chat is executing: the banner is hidden whatever the task says;
-  // - not for a card scrolled out of the dock or a hidden tab; a card that comes back
-  //   on screen reads again once its last answer is a minute old;
-  // - a closed task is read once, then again only when this chat's status changes.
-  const onScreen = useChatCardOnScreen(sessionId);
-  const canRead =
-    Boolean(taskId) && identity.ready && onScreen && !chatExecutionHidesTaskAdmission(executionStatus);
-  const taskClosed = isTerminalTaskAdmissionStatus(cachedTask.status) && !reassigning;
-  // The read below runs outside render; give it the chat state of the latest render.
-  const chatState = useRef({ executionStatus, userStopped, awaitingClarification });
-  chatState.current = { executionStatus, userStopped, awaitingClarification };
-  // With about twenty restored cards and a busy task stream, a 10s floor measured about
-  // 2,000 p1_task reads every ten minutes on Agle, most taking over 2s. Refresh from the
-  // task stream at most once a minute.
+  const reassigning = ['pending', 'staged'].includes(
+    record(record(queryClient.getQueryData(queryKey)).task?.reassignment).status
+  );
+  // Three or four p1_task reads per refresh in every dock card. With about twenty
+  // restored cards and a busy task stream, a 10s floor measured about 2,000 p1_task
+  // reads every ten minutes on Agle, most taking over 2s, and approvals queued behind
+  // them. Refresh from the task stream at most once a minute.
   useLiveTaskChanges(
-    canRead && !taskClosed,
+    Boolean(taskId) && identity.ready,
     identity.key,
     // A pending reassignment re-reads on the next task notice instead of every 2.5s.
     [{ deviceId: deviceId || '', queryKey, minIntervalMs: reassigning ? 0 : 60_000 }],
@@ -105,7 +89,7 @@ export function TaskAdmissionBanner({
   );
   const query = useQuery({
     queryKey,
-    enabled: canRead,
+    enabled: Boolean(taskId) && identity.ready,
     staleTime: 60_000,
     retry: 1,
     queryFn: async () => {
@@ -116,69 +100,34 @@ export function TaskAdmissionBanner({
         ...(deviceId ? { deviceId } : {}),
         persistExecution: false,
       };
-      const taskResult = await executeTool({
-        toolName: 'p1_task',
-        args: { action: 'get', taskId },
-        ...scope,
-        x_aglit_ai_tool_reason: 'Read queued task status from Console',
-      });
-      if (!taskResult.success) throw new Error(taskResult.error || 'Unable to read task admission');
-      const task = record(record(taskResult.data).task);
-      const moved = ['committed', 'completed'].includes(record(task.reassignment).status);
-      // The task record alone often proves the banner is hidden (moved, closed or paused
-      // task, stopped chat, a chat status that hides it). Then its runs and the
-      // employee's capacity cannot change anything, so they are not read.
-      const needsRunDetail =
-        !moved &&
-        taskAdmissionNeedsRunDetail({
-          ...chatState.current,
-          taskStatus: typeof task.status === 'string' ? task.status : null,
-          nextRunAt: typeof task.nextRunAt === 'string' ? task.nextRunAt : null,
-        });
-      if (!needsRunDetail) {
-        return {
-          task,
-          runDetailRead: false,
-          durableState: {} as Record<string, any>,
-          latestRunId: null,
-          latestRunStatus: null,
-          hasRun: task.source === 'chat-session' || Boolean(task.lastRunAt),
-          hasPreviousRun: false,
-          providerOwnerPresent: false,
-          hasStartedRun: false,
-          retryingAfterFailure: false,
-          activeTasks: [] as ActiveTask[],
-          activeProviderCount: 0,
-          maxConcurrentProviders: 0,
-        };
-      }
-      const [runsResult, capacityResult] = await Promise.all([
+      const [taskResult, runsResult, capacityResult] = await Promise.all([
+        executeTool({
+          toolName: 'p1_task',
+          args: { action: 'get', taskId },
+          ...scope,
+          x_aglit_ai_tool_reason: 'Read queued task status from Console',
+        }),
         executeTool({
           toolName: 'p1_task',
           args: { action: 'list_runs', taskId },
           ...scope,
           x_aglit_ai_tool_reason: 'Read queued task runs from Console',
         }),
-        // Capacity is the same answer for every chat of one employee on one computer,
-        // so the cards share one read instead of each asking for it.
-        queryClient.fetchQuery({
-          queryKey: ['task-admission-capacity', identity.key, employeeId, deviceId || 'local'],
-          staleTime: 30_000,
-          retry: false,
-          queryFn: async () => {
-            const result = await executeTool({
-              toolName: 'p1_task',
-              args: { action: 'get_active_count' },
-              ...scope,
-              x_aglit_ai_tool_reason: 'Read employee capacity blockers from Console',
-            });
-            // A failed read is not kept for the other cards.
-            if (!result.success) throw new Error(result.error || 'Unable to read task admission');
-            return result;
-          },
+        executeTool({
+          toolName: 'p1_task',
+          args: { action: 'get_active_count' },
+          ...scope,
+          x_aglit_ai_tool_reason: 'Read employee capacity blockers from Console',
         }),
       ]);
-      if (!runsResult.success) throw new Error(runsResult.error || 'Unable to read task admission');
+      if (!taskResult.success) throw new Error(taskResult.error || 'Unable to read task admission');
+      const task = record(record(taskResult.data).task);
+      const moved = ['committed', 'completed'].includes(record(task.reassignment).status);
+      if (!moved) {
+        for (const result of [runsResult, capacityResult]) {
+          if (!result.success) throw new Error(result.error || 'Unable to read task admission');
+        }
+      }
       const runs = Array.isArray(record(runsResult.data).runs)
         ? (record(runsResult.data).runs as Array<Record<string, any>>)
         : [];
@@ -190,7 +139,7 @@ export function TaskAdmissionBanner({
         sortedRuns[0];
       let durableState: Record<string, any> = {};
       let activity: Record<string, unknown> = {};
-      if (latestRun?.id) {
+      if (!moved && latestRun?.id) {
         const detail = await executeTool({
           toolName: 'p1_task',
           args: { action: 'get_run', taskId, runId: String(latestRun.id) },
@@ -204,7 +153,6 @@ export function TaskAdmissionBanner({
       const capacity = record(capacityResult.data);
       return {
         task,
-        runDetailRead: true,
         durableState,
         latestRunId: latestRun?.id ? String(latestRun.id) : null,
         latestRunStatus: latestRun?.status ? String(latestRun.status) : null,
@@ -226,34 +174,6 @@ export function TaskAdmissionBanner({
   const task = query.data?.task ?? {};
   const nextRunAt = typeof task.nextRunAt === 'string' ? task.nextRunAt : null;
   const now = useTaskScheduleClock(nextRunAt);
-  // Task notices are not followed while the chat executes or the task is closed, so read
-  // again when the chat's status changes, and when a read that skipped the runs needs
-  // them now (for example the person's stop no longer applies).
-  const missingRunDetail =
-    query.data?.runDetailRead === false &&
-    !['committed', 'completed'].includes(record(task.reassignment).status) &&
-    taskAdmissionNeedsRunDetail({
-      executionStatus,
-      userStopped,
-      awaitingClarification,
-      taskStatus: typeof task.status === 'string' ? task.status : null,
-      nextRunAt,
-      now,
-    });
-  const lastExecutionStatus = useRef(executionStatus);
-  const statusChangedSinceRead = useRef(false);
-  useEffect(() => {
-    if (lastExecutionStatus.current !== executionStatus) {
-      lastExecutionStatus.current = executionStatus;
-      // Remembered until the card may read again (it can change while off screen).
-      statusChangedSinceRead.current = true;
-    }
-    if (!canRead || !(missingRunDetail || statusChangedSinceRead.current)) return;
-    statusChangedSinceRead.current = false;
-    void queryClient.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false });
-    // queryKey is rebuilt every render; its parts are covered by canRead and the data.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canRead, missingRunDetail, executionStatus, queryClient]);
   const reassignment = record(task.reassignment);
   const { status: reassignmentStatus } = reassignment;
   const reassignedAway = reassignmentStatus === 'committed' || reassignmentStatus === 'completed';
@@ -409,8 +329,6 @@ export function TaskAdmissionBanner({
     reassignedAway ||
     !bannerState.visible ||
     query.isLoading ||
-    (!query.data && !query.isError) ||
-    missingRunDetail ||
     (bannerState.kind === 'scheduled' && hasScheduledTriggerCard)
   ) return null;
   const canPrioritize =
@@ -421,8 +339,40 @@ export function TaskAdmissionBanner({
   const detailDialog =
     reviewOpen && typeof document !== 'undefined'
       ? ReactDOM.createPortal(
-<Dialog isOpen onClose={() => setReviewOpen(false)} title={bannerState.title} description={bannerState.description} showHeaderIcon={false} maxWidth="lg" zIndex={100015}>
-
+          <div className="fixed inset-0 z-[100015] flex items-end justify-center p-4 sm:items-center">
+            <button
+              type="button"
+              aria-label="Close task admission details"
+              className="aglit-motion-fade absolute inset-0 bg-black/35"
+              onClick={() => setReviewOpen(false)}
+            />
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="task-admission-title"
+              data-appearance-surface="dialog"
+              data-dialog-layout="modal"
+              className="aglit-motion-dialog relative z-10 w-full max-w-lg rounded-2xl border border-neutral-200 bg-white p-4 text-neutral-950 shadow-2xl"
+            >
+              <div className="flex items-start gap-3">
+                <Clock3 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                <div className="min-w-0 flex-1">
+                  <h2 id="task-admission-title" className="text-sm font-semibold">
+                    {bannerState.title}
+                  </h2>
+                  {bannerState.description ? (
+                    <p className="mt-1 text-xs text-neutral-600">{bannerState.description}</p>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close"
+                  className="rounded-lg p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-950"
+                  onClick={() => setReviewOpen(false)}
+                >
+                  <X className="h-4 w-4" aria-hidden />
+                </button>
+              </div>
               {blockedForCapacity && query.data?.maxConcurrentProviders ? (
                 <p className="mt-3 text-xs text-neutral-600">
                   {query.data.activeProviderCount} of {query.data.maxConcurrentProviders} task slots
@@ -490,7 +440,8 @@ export function TaskAdmissionBanner({
                   </button>
                 </div>
               ) : null}
-</Dialog>,
+            </section>
+          </div>,
           document.body
         )
       : null;

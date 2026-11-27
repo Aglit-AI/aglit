@@ -1,8 +1,5 @@
 import { useEffect } from 'react';
 import { useDocumentVisibility } from './useDocumentVisibility';
-import { RemoteRequestGate } from '../utils/remoteRequestGate';
-import { getRemotePublicApiAuthHeaders } from '../config/api';
-import { REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT } from '../config/api-auth-storage';
 
 import {
   type MiniChatDescriptor,
@@ -10,20 +7,17 @@ import {
   viewedUpdateScopeKey,
 } from '../stores/webChatDockStore';
 
-const attentionRequests = new RemoteRequestGate();
-
 /** Read-only hydration. Only viewChatUpdate, called from an explicit UI action, writes a receipt. */
 export function useChatViewedUpdate(chat: MiniChatDescriptor | null, enabled = true) {
   const visible = useDocumentVisibility();
   const key = chat ? viewedUpdateScopeKey(chat) : '';
   const state = useWebChatDockStore(store => store.viewedUpdates[key]);
+  const epoch = useWebChatDockStore(store => store.viewedUpdateEpoch);
   const refresh = useWebChatDockStore(store => store.refreshViewedUpdate);
   useEffect(() => {
     if (!enabled || !visible || !chat?.deviceId) return;
     const read = () => {
-      void attentionRequests
-        .run(JSON.stringify([key, getRemotePublicApiAuthHeaders()]), () => refresh(chat))
-        .catch(() => undefined);
+      void refresh(chat).catch(() => undefined);
     };
     read();
     const handleAttention = (event: Event) => {
@@ -37,12 +31,10 @@ export function useChatViewedUpdate(chat: MiniChatDescriptor | null, enabled = t
     };
     window.addEventListener('aglit:task-notification', handleAttention);
     window.addEventListener('focus', read);
-    window.addEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, read);
     return () => {
       window.removeEventListener('aglit:task-notification', handleAttention);
       window.removeEventListener('focus', read);
-      window.removeEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, read);
     };
-  }, [enabled, key, refresh, visible]);
+  }, [enabled, epoch, key, refresh, visible]);
   return state;
 }
