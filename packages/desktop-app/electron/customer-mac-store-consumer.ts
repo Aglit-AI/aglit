@@ -8,13 +8,13 @@ import {randomUUID,createHash} from 'node:crypto';
 import {execFile,type ChildProcess} from 'node:child_process';
 import {promisify} from 'node:util';
 import type {FileStorageManager} from '../../host-setup-shared/src/contracts/customer-host-record-storage';
-import {computerSetupDefaultDiskGB,type ComputerSetupResources} from '../../host-setup-shared/src/contracts/customer-computer-resources';
+import {computerSetupDefaultDiskGB,parseComputerSetupResources,type ComputerSetupResources} from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import {customerVmResourceLimits,parseCustomerVmResources} from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import recordSchema from '../../host-setup-shared/src/contracts/customer-mac-store-guest.schema.json';
 import bootstrapSchema from '../../../scripts/vm/mac/customer-vendor-consumer.schema.json';
 import {parseFactoryJson,validateCustomerMacFactorySourceValue} from '../../host-app/electron/customer-mac-factory-contract';
 import {parseCustomerLocalOsPrincipal,sameLocalOsIdentity,sameLocalOsSession,type CustomerLocalOsPrincipal} from '../../host-app/electron/customer-local-os-owner';
-import {isAdmittedCustomerMacStoreRuntime,assertCustomerMacStoreImageCapacity,CustomerMacStoreVm,completedCustomerMacStoreImage,importCustomerMacStoreImage,recoverCustomerMacStoreImage,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
+import {isAdmittedMacVmRuntime,assertCustomerMacStoreImageCapacity,CustomerMacStoreVm,completedCustomerMacStoreImage,importCustomerMacStoreImage,recoverCustomerMacStoreImage,inspectStoppedDesktopMacVm,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
 import {acquireCustomerMacStoreImage,verifyCustomerMacStoreImageCache,releaseCustomerMacStoreImageVerification,retireCustomerMacStoreImageSource} from '../../host-app/electron/customer-mac-store-image';
 import {customerMacVendorImage,customerMacVendorLegacyImage,customerMacVendorImageForDigest,parseCustomerVendorProvenance,type CustomerMacVendorProvenance} from '../../host-app/electron/customer-mac-vendor-contract';
 import type {LocalMacGuestOptions} from '../../host-app/electron/local-mac-guest';
@@ -48,13 +48,14 @@ export function parseMacStoreGuestRecord(value:unknown):Readonly<MacStoreGuestRe
 }
 export interface MacStoreConsumerDependencies {
   storage:Pick<FileStorageManager,'get'|'put'>;admission:Readonly<AdmittedMacStoreRuntime>;signal:AbortSignal;
+  catalogId?:string;
   owner():Promise<Readonly<CustomerLocalOsPrincipal>>;assertRuntime():void;
   progress(value:{vmId:string;phase:string;downloadedBytes?:number}):void;
 }
 /** Owns only a new public image in its native sandbox container. Guest account
  * enrollment is a separate one-shot step; it never stands in for app/native QA. */
 export class CustomerMacStoreConsumer {
-  private readonly root=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms');
+  private readonly root:string;
   private diskOperation=false;
   get diskOperationPending(){return this.diskOperation}
   private readonly children=new Set<ChildProcess>();
@@ -62,7 +63,11 @@ export class CustomerMacStoreConsumer {
   private vm?:CustomerMacStoreVm;private vmRecord?:Readonly<MacStoreGuestRecord>;
   private addressStartup?:{vm:CustomerMacStoreVm;deadline:number;ready:boolean};
   private originalJson:string|null=null;private pending?:Promise<unknown>;
-  constructor(private readonly deps:MacStoreConsumerDependencies){if(!isAdmittedCustomerMacStoreRuntime(deps.admission))throw denied()}
+  constructor(private readonly deps:MacStoreConsumerDependencies){
+    if(!isAdmittedMacVmRuntime(deps.admission)||(deps.admission.mode==='desktop')!==Boolean(deps.catalogId)||
+      deps.catalogId&&!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(deps.catalogId))throw denied();
+    this.root=deps.admission.vmRoot;
+  }
   private signal(){return AbortSignal.any([this.deps.signal,this.cancellation.signal])}
   private directory(record:Readonly<MacStoreGuestRecord>){return path.join(this.root,record.nativeVmId)}
   private async scope(record?:Readonly<MacStoreGuestRecord>,session?:Readonly<CustomerLocalOsPrincipal>,readOnly=false){
@@ -82,9 +87,25 @@ export class CustomerMacStoreConsumer {
   private owned=(child:ChildProcess)=>{this.children.add(child);child.once('close',()=>this.children.delete(child))};
   private async readCurrent(bind=false,cleanup=false):Promise<Readonly<MacStoreGuestRecord>|undefined>{
     const owner=await this.scope(undefined,undefined,!bind||cleanup),value=await this.deps.storage.get<unknown>(namespace,'current');if(bind)this.originalJson=value==null?null:JSON.stringify(value);
-    if(value==null)return;const record=parseMacStoreGuestRecord(value);if(!sameLocalOsIdentity(record.owner,owner))throw denied();return record;
+    if(value==null)return;const record=parseMacStoreGuestRecord(value);if(!sameLocalOsIdentity(record.owner,owner)||this.deps.catalogId&&record.nativeVmId!==this.deps.catalogId)throw denied();return record;
   }
   async current():Promise<Readonly<MacStoreGuestRecord>|undefined>{return this.readCurrent()}
+  async inspectDesktop() {
+    const id=this.deps.catalogId;
+    if(!id)throw denied();
+    const record=await this.current();
+    if(!record){
+      try{await fs.promises.lstat(path.join(this.root,id));return 'unresolved' as const;}
+      catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return 'unallocated' as const;throw error;}
+    }
+    if(record.state!=='enrolled'||!record.configurationSha256||this.busy||this.pending||this.diskOperation)return 'unresolved' as const;
+    if(this.vm){await this.assertLive(record);return 'running' as const;}
+    this.configuration(record);
+    if(digest(this.held(path.join(this.directory(record),'identity'),16384))!==record.identitySha256||
+      digest(this.held(path.join(this.directory(record),'known_hosts'),16384))!==record.knownHostsSha256)throw denied();
+    await inspectStoppedDesktopMacVm(this.deps.admission,{vmId:id,configurationSha256:record.configurationSha256});
+    return 'stopped' as const;
+  }
   private async save(record:MacStoreGuestRecord,cleanup=false){
     const validated=parseMacStoreGuestRecord(record);await this.scope(validated,undefined,cleanup);
     const previous=await this.deps.storage.get<unknown>(namespace,'current');if((previous==null?null:JSON.stringify(previous))!==this.originalJson)throw denied();
@@ -124,7 +145,9 @@ export class CustomerMacStoreConsumer {
     }
   }
   async create(resources?:ComputerSetupResources):Promise<{vmId:string;restoreId:string}>{
-    if(this.busy||this.closed)throw denied();if(resources)throw Error('App Store mini computer resource changes require native restart support');
+    if(this.busy||this.closed)throw denied();
+    if(resources&&!this.deps.catalogId)throw Error('App Store mini computer resource changes require native restart support');
+    const selected=resources?parseComputerSetupResources(resources):undefined;
     if(this.cancellation.signal.aborted){if(this.children.size)throw denied();this.cancellation=new AbortController()}
     this.busy=true;
     const operation=(async()=>{
@@ -136,7 +159,7 @@ export class CustomerMacStoreConsumer {
       // Reconnect to that retained child; never allocate beside it or replay enrollment.
       if(this.vm&&(!record||!record.configurationSha256||this.vmRecord?.nativeVmId!==record.nativeVmId))throw denied();
       if(!record){
-        await this.privateDirectory(this.root,true);const id=randomUUID();await fs.promises.mkdir(path.join(this.root,id),{mode:0o700});
+        await this.privateDirectory(this.root,true);const id=this.deps.catalogId??randomUUID();await fs.promises.mkdir(path.join(this.root,id),{mode:0o700});
         record={kind:'customer-mac-store-guest-v2',owner,nativeVmId:id,vmId:'aglit-'+id,imageDigest:customerMacVendorImage.digest,state:'downloading',configurationSha256:null,bootstrapStarted:false,bootstrapReceipt:null,identitySha256:null,knownHostsSha256:null,manuallyStopped:false};await this.save(record);
       }
       const next:MacStoreGuestRecord={...record,owner};await this.privateDirectory(this.directory(next));
@@ -158,12 +181,14 @@ export class CustomerMacStoreConsumer {
               next.state='downloading';await this.save(next);
               await acquireCustomerMacStoreImage({directory:this.directory(next),imageDigest:next.imageDigest,verification,signal:this.signal(),assertLive:live,
                 progress:(downloadedBytes,phase)=>this.deps.progress({vmId:next.vmId,phase:`${phase==='verify'?'Checking macOS':'Downloading macOS'}… (${Math.min(100,Math.max(0,Math.floor(downloadedBytes/customerMacVendorImageForDigest(next.imageDigest).compressedBytes*100)))}%)`,downloadedBytes}),
-                importImage:async()=>{next.state='importing';await this.save(next);this.deps.progress({vmId:next.vmId,phase:'Preparing macOS…'});const identity=await importCustomerMacStoreImage(this.deps.admission,next.nativeVmId,{imageDigest:next.imageDigest,signal:this.signal(),assertLive:live,onOwnedChild:this.owned});next.configurationSha256=identity.configurationSha256;await this.save(next)}});
+                importImage:async()=>{next.state='importing';await this.save(next);this.deps.progress({vmId:next.vmId,phase:'Preparing macOS…'});const identity=await importCustomerMacStoreImage(this.deps.admission,next.nativeVmId,{imageDigest:next.imageDigest,signal:this.signal(),assertLive:live,onOwnedChild:this.owned},selected);next.configurationSha256=identity.configurationSha256;await this.save(next)}});
             }finally{await releaseCustomerMacStoreImageVerification(verification)}
           }
         }
         await this.retireImageSource(next,owner);
         const configuration=this.configuration(next);
+        if(selected&&(configuration.cpuCount!==selected.cpuCount||configuration.memoryBytes!==selected.memoryMiB*1048576))
+          throw Error('Preserved VM resources do not match this computer');
         const bootstrap=path.join(this.directory(next),'bootstrap');await this.privateDirectory(bootstrap,true);
         const zip=path.join(bootstrap,'customer-vendor-bootstrap.zip');
         if(!fs.existsSync(zip)){
@@ -171,7 +196,7 @@ export class CustomerMacStoreConsumer {
           await fs.promises.writeFile(zip,fs.readFileSync(this.deps.admission.bootstrapArchive),{flag:'wx',mode:0o600});
         }
         if(digest(this.held(zip,1048832))!==(next.bootstrapStarted?configuration.bootstrapArchiveSha256:this.deps.admission.bootstrapArchiveSha256))throw denied();
-        next.state='bootstrapping';await this.save(next);this.deps.progress({vmId:next.vmId,phase:'Starting your mini computer…'});await this.start(next);await this.enroll(next,owner);await this.growNewDisk(next);
+        next.state='bootstrapping';await this.save(next);this.deps.progress({vmId:next.vmId,phase:'Starting your mini computer…'});await this.start(next);await this.enroll(next,owner);if(!selected)await this.growNewDisk(next);
         return{vmId:next.vmId,restoreId:next.nativeVmId};
       }catch(error){next.state='interrupted';await this.save(next,this.cancellation.signal.aborted);throw error}
     })();this.pending=operation;
@@ -218,20 +243,28 @@ export class CustomerMacStoreConsumer {
    * keeps the original size and leaves setup to continue; a queued request is
    * applied on the next start.
    */
-  private async growNewDisk(record:Readonly<MacStoreGuestRecord>){
+  private async growNewDisk(record:Readonly<MacStoreGuestRecord>,diskGB=computerSetupDefaultDiskGB){
     try{
       const state=await this.diskState();
-      if(!state.canResize||state.pendingDiskGB||state.diskGB>=computerSetupDefaultDiskGB)return;
+      if(!state.canResize||state.pendingDiskGB||state.diskGB>=diskGB)return;
       // The image is sparse, but never promise more than the host can hold with 20 GB to spare.
-      if((await this.physicalCapacity()).freeBytes<(computerSetupDefaultDiskGB-state.diskGB+20)*1000**3)return;
+      if((await this.physicalCapacity()).freeBytes<(diskGB-state.diskGB+20)*1000**3)return;
       this.deps.progress({vmId:record.vmId,phase:'Making room for your apps…'});
-      await this.queueDiskGrowth(computerSetupDefaultDiskGB,randomUUID());
+      await this.queueDiskGrowth(diskGB,randomUUID());
       const guest=await this.diskGuest(record);
       await this.coldCloseOriginal(record,issued=>shutdownOriginalGuestForResize(guest,issued));
       await this.start(record);
     }catch{
       if(!this.vm&&!this.closed&&!this.cancellation.signal.aborted)try{await this.start(record)}catch{ /* Activation starts the preserved mini computer. */ }
     }
+  }
+  async ensureDesktopDisk(diskGB:number) {
+    if(!this.deps.catalogId)throw denied();
+    const record=await this.current();
+    if(!record||record.state!=='enrolled')throw denied();
+    await this.growNewDisk(record,diskGB);
+    const disk=await this.diskState();
+    if(disk.pendingDiskGB||disk.diskGB<diskGB)throw Error('Requested macOS VM disk size could not be verified');
   }
   private async finishDiskGrowth(record:Readonly<MacStoreGuestRecord>){
     const owner=this.diskOwner(record),operationId=pendingMacDiskFilesystem(owner);if(!operationId)return;

@@ -78,6 +78,13 @@ function buildInside(packageName,platform,policy,reservation){
     // Prepare the full frozen graph before the SDK prebuild can replace it.
     run(['-e',"require('./scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies('packages/desktop-app')"],env,'dependencies');
     env.AGLIT_MAC_DESKTOP_DEPENDENCIES_ROOT=root;
+    const vmGuestManifest=process.env.AGLIT_DESKTOP_MAC_VM_GUEST_MANIFEST;
+    if(vmGuestManifest){
+     const output=path.join(workspace,'desktop-mac-vm-runtime');
+     run(['scripts/deploy/build-mac-store-runtime.cjs','--desktop','--output',output,'--node-headers',workspace,
+       '--version',version,'--guest-manifest',vmGuestManifest],env,'desktop-native-vm');
+     env.AGLIT_DESKTOP_MAC_VM_RUNTIME_BUILD=path.join(output,'runtime-build.json');
+    }
    }
    if(['mac','win'].includes(platform)){
     env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY=path.join(workspace,'oauth-proxy');

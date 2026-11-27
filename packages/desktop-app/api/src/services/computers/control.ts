@@ -3,10 +3,10 @@ import { statfsSync } from 'node:fs';
 import { availableParallelism, freemem } from 'node:os';
 import { isAbsolute } from 'node:path';
 import { computerSetupDefaultDiskGB, parseComputerSetupResources } from '../../../../../host-setup-shared/src/contracts/customer-computer-resources';
-import { computerIdPattern, computerNamePattern, employeeIdPattern } from './model';
+import { computerIdPattern, computerNamePattern, employeeIdPattern, type VmComputer } from './model';
 import { admitVmStart, occupiesVmCapacity } from './running-policy';
 import { ComputerStore, supportsThisMachine } from './store';
-import { vmModules } from './vm';
+import { desktopVmModule, unavailableVm, type VmModule, type VmResult } from './vm';
 
 export const computerControlFields = {
   'computers-list': [],
@@ -17,6 +17,8 @@ export const computerControlFields = {
 } satisfies Record<string, string[]>;
 
 declare const __AGLIT_DESKTOP_VM_ONLY__: boolean;
+
+const pendingCatalogMutations = new Map<string, Promise<void>>();
 
 function parseResources(raw: string) {
   if (typeof raw !== 'string' || raw.length > 512) throw Error('Provide VM CPU and memory resources as JSON.');
@@ -46,9 +48,38 @@ export function validateComputerControlFields(input: Record<string, string>): vo
 export async function executeComputerCatalogControl(input: Record<string, string>): Promise<unknown> {
   const profile = process.env.AGLIT_USER_DATA_PATH;
   if (!profile || !isAbsolute(profile)) throw Error('The Desktop runtime profile is not initialized.');
-  const platform = process.platform;
   const store = new ComputerStore(profile);
   if (input.action === 'computers-list') return store.list();
+  const previous = pendingCatalogMutations.get(profile) ?? Promise.resolve();
+  const mutation = previous.then(() => mutateComputerCatalog(input, profile, store));
+  const settled = mutation.then(() => {}, () => {});
+  pendingCatalogMutations.set(profile, settled);
+  try {
+    return await mutation;
+  } finally {
+    if (pendingCatalogMutations.get(profile) === settled) pendingCatalogMutations.delete(profile);
+  }
+}
+
+async function reconcileVm(store: ComputerStore, vm: VmModule, computer: VmComputer): Promise<VmResult> {
+  const observed = await vm.inspect(computer);
+  if (!observed.ok) return observed;
+  if (observed.value === 'running' || observed.value === 'stopped') {
+    store.recordVmState(computer.id, observed.value);
+    return { ok: true, value: undefined };
+  }
+  if (observed.value === 'setup-stopped' && computer.state.status === 'setting-up') {
+    return { ok: true, value: undefined };
+  }
+  if (observed.value === 'unallocated' && ['not-set-up', 'setting-up'].includes(computer.state.status)) {
+    store.recordVmState(computer.id, 'not-set-up');
+    return { ok: true, value: undefined };
+  }
+  return { ok: false, code: 'invalid-state', reason: `Native state for “${computer.name}” could not be reconciled. Its catalog state was preserved.` };
+}
+
+async function mutateComputerCatalog(input: Record<string, string>, profile: string, store: ComputerStore): Promise<unknown> {
+  const platform = process.platform;
   if (input.action === 'computers-add') {
     const identity = { id: randomUUID(), name: input.name, employeeId: input.employee_id, state: { status: 'not-set-up' } as const };
     if (input.kind === 'vm') {
@@ -61,32 +92,61 @@ export async function executeComputerCatalogControl(input: Record<string, string
     }
     throw Error('This machine is not available on this build.');
   }
-  const { computers } = store.list();
-  const computer = computers.find(entry => entry.id === input.id);
+  let { computers } = store.list();
+  let computer = computers.find(entry => entry.id === input.id);
   if (!computer) throw Error('Computer not found.');
-  if (input.action === 'computers-remove' && computer.state.status === 'not-set-up') return store.remove(computer.id);
-  if (computer.kind === 'this-machine') return { ok: false, code: 'not-available', reason: 'This machine setup and lifecycle operations are not available on this build.' };
-  const vm = vmModules[computer.platform];
+  const removeUnconfigured = input.action === 'computers-remove' && computer.state.status === 'not-set-up';
+  if (computer.kind === 'this-machine') return removeUnconfigured ? store.remove(computer.id) : { ok: false, code: 'not-available', reason: 'This machine setup and lifecycle operations are not available on this build.' };
+  const vm = desktopVmModule(profile,computer.platform);
+  if (!vm || computer.platform !== platform) return removeUnconfigured ? store.remove(computer.id) : unavailableVm(computer.platform);
+  const reconciled = await reconcileVm(store, vm, computer);
+  if (!reconciled.ok && (input.action !== 'computers-stop' || !occupiesVmCapacity(computer))) return reconciled;
   if (input.action === 'computers-start') {
-    if (occupiesVmCapacity(computer)) return { ok: false, code: 'invalid-state', reason: `“${computer.name}” is already running or changing state.` };
+    for (const entry of computers) {
+      if (entry.kind !== 'vm' || entry.platform !== platform || entry.id === input.id) continue;
+      const peer = await reconcileVm(store, vm, entry);
+      if (!peer.ok && !occupiesVmCapacity(entry)) return peer;
+    }
+  }
+  ({ computers } = store.list());
+  computer = computers.find((entry): entry is VmComputer => entry.kind === 'vm' && entry.id === input.id);
+  if (!computer) throw Error('VM computer not found.');
+  if (input.action === 'computers-start') {
+    // A preserved setup may retry only after the engine verifies its original VM is stopped.
+    const resumeSetup = computer.state.status === 'setting-up';
+    if (!resumeSetup && occupiesVmCapacity(computer)) return { ok: false, code: 'invalid-state', reason: `“${computer.name}” is already running or changing state.` };
+    const needsSetup = resumeSetup || computer.state.status === 'not-set-up';
+    if (!needsSetup && computer.state.status !== 'stopped') return { ok: false, code: 'invalid-state', reason: `Recover “${computer.name}” before starting it.` };
     let available;
     if (computer.platform === 'win32') {
       try {
-        const disk = statfsSync(profile);
+        const disk = computer.state.status === 'stopped' ? undefined : statfsSync(profile);
         const reservedCpu = computers.filter(entry => entry.platform === 'win32' && occupiesVmCapacity(entry))
           .reduce((total, entry) => total + (entry.kind === 'vm' ? entry.resources.cpuCount : 0), 0);
-        available = { cpuCount: Math.max(0, availableParallelism() - reservedCpu), memoryMiB: Math.floor(freemem() / 2 ** 20), diskGB: Math.floor(disk.bavail * disk.bsize / 1e9) };
+        available = { cpuCount: Math.max(0, availableParallelism() - reservedCpu), memoryMiB: Math.floor(freemem() / 2 ** 20), ...(disk ? { diskGB: Math.floor(disk.bavail * disk.bsize / 1e9) } : {}) };
       } catch {
         return { ok: false, code: 'insufficient-resources', reason: 'Windows host capacity could not be measured.' };
       }
     }
     const admission = admitVmStart(computer, computers, available);
     if (!admission.ok) return admission;
-    return vm.start(computer);
+    store.recordVmState(computer.id, needsSetup ? 'setting-up' : 'starting');
+    const result = await (needsSetup ? vm.provision(computer) : vm.start(computer));
+    if (!result.ok) return result;
+    store.recordVmState(computer.id, 'running');
+    return result;
   }
-  if (input.action === 'computers-stop') return vm.stop(computer);
+  if (input.action === 'computers-stop') {
+    if (!occupiesVmCapacity(computer)) return { ok: false, code: 'invalid-state', reason: `“${computer.name}” is not running or changing state.` };
+    const interruptedSetup = computer.state.status === 'setting-up';
+    if (!interruptedSetup) store.recordVmState(computer.id, 'stopping');
+    const result = await vm.stop(computer);
+    if (result.ok && !interruptedSetup) store.recordVmState(computer.id, 'stopped');
+    return result;
+  }
   if (input.action === 'computers-remove') {
     if (occupiesVmCapacity(computer)) return { ok: false, code: 'invalid-state', reason: `Stop “${computer.name}” before removing it.` };
+    if (computer.state.status === 'not-set-up') return store.remove(computer.id);
     const result = await vm.delete(computer);
     return result.ok ? store.remove(input.id) : result;
   }

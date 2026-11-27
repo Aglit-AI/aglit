@@ -3,6 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
 import { customerControllerRecordNamespaces, hasLegacyControllerProfile, assertControllerLegacyAdmission } from './customer-controller-storage-preparation';
+import { isAdmittedMacVmRuntime, type AdmittedMacStoreRuntime } from '../../desktop-app/electron/customer-mac-store-runtime';
 
 export type CustomerControllerStorage = Pick<FileStorageManager, 'get' | 'put'>;
 const namespaces = new Set(customerControllerRecordNamespaces);
@@ -11,7 +12,7 @@ const stamp = (st: fs.Stats) => [st.dev, st.ino, st.size, st.mtimeMs, st.ctimeMs
 
 /** Setup records only; credentials remain in the separate OS-sealed account vault.
  * The controller holds Electron's native single-instance lock before construction. */
-export function createCustomerControllerStorage(profile: string, assertRuntime: () => void): CustomerControllerStorage {
+export function createCustomerControllerStorage(profile: string, assertRuntime: () => void, desktopVm?:Readonly<AdmittedMacStoreRuntime>): CustomerControllerStorage {
   const root = path.join(profile, 'controller-setup-v1');
   assertRuntime();
   if (!fs.existsSync(root) && hasLegacyControllerProfile(profile))
@@ -30,7 +31,8 @@ export function createCustomerControllerStorage(profile: string, assertRuntime: 
   const file = (namespace: string, key: string) => {
     live();
     if (!namespaces.has(namespace) || namespace === 'customer-mac-store-guest-v1' &&
-        !(process.platform === 'darwin' && (process as NodeJS.Process & {readonly mas?:boolean}).mas === true) ||
+        !(process.platform === 'darwin' && ((process as NodeJS.Process & {readonly mas?:boolean}).mas === true ||
+          isAdmittedMacVmRuntime(desktopVm) && desktopVm.mode==='desktop')) ||
         typeof key !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(key) ||
         ['__proto__', 'constructor', 'prototype'].includes(key)) throw new Error('Setup record unavailable');
     return path.join(root, namespace + '.json');

@@ -610,6 +610,47 @@ if (process.platform === 'darwin' && process.arch === 'arm64' && process.env.AGL
   };
 }
 
+if (process.env.AGLIT_DESKTOP_MAC_VM_RUNTIME_BUILD) {
+  if (process.platform !== 'darwin' || process.arch !== 'arm64' || config.appId !== 'ai.aglit.desktop' ||
+      process.env.AGLIT_GITHUB_RELEASE_PACKAGE !== 'desktop-app') throw Error('Native ARM64 Desktop VM package required');
+  const source = require('node:child_process').execFileSync('/usr/bin/git',
+    ['-C', path.resolve(__dirname, '../..'), 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  const runtime = require('../../scripts/deploy/build-mac-store-runtime.cjs').admitDesktop(process.env.AGLIT_DESKTOP_MAC_VM_RUNTIME_BUILD, source);
+  const macVmSigning = require('./scripts/utils/desktop-mac-vm-signing.cjs');
+  process.once('exit', runtime.close);
+  if (runtime.manifest.version !== process.env.AGLIT_PACKAGE_RELEASE_VERSION) throw Error('Original Desktop package version required');
+  const cli = require('../../scripts/deploy/prepare-mini-computer-cli.cjs').prepareHostCliBootstrap(path.resolve(__dirname, '../..'));
+  const fs = require('node:fs');
+  const cliDescriptor = fs.readFileSync(cli.manifest);
+  const verifyCli = directory => {
+    if (!cli.verifiedResource(path.basename(cli.archive), fs.readFileSync(path.join(directory, path.basename(cli.archive)))) ||
+        !fs.readFileSync(path.join(directory, path.basename(cli.manifest))).equals(cliDescriptor))
+      throw Error('Original Desktop VM CLI bootstrap required');
+  };
+  config.mac.extraResources.push(...runtime.resources, ...cli.resources);
+  const hook = value => typeof value === 'function' ? value : require(path.resolve(__dirname, value));
+  const before = hook(config.beforePack), after = hook(config.afterPack), signed = hook(config.afterSign);
+  const bundle = context => path.join(context.appOutDir, context.packager.appInfo.productFilename + '.app');
+  const resources = context => path.join(bundle(context), 'Contents/Resources');
+  config.beforePack = async context => {
+    if (context.electronPlatformName !== 'darwin' || context.arch !== 3) throw Error('Native ARM64 Desktop VM package required');
+    runtime.verify();
+    await before(context);
+    runtime.verify();
+  };
+  config.afterPack = async context => {
+    await after(context);
+    runtime.verifyCopied(resources(context));
+    verifyCli(resources(context));
+  };
+  config.afterSign = async context => {
+    await signed(context);
+    runtime.verifyCopied(resources(context));
+    verifyCli(resources(context));
+    macVmSigning.verify(bundle(context));
+  };
+}
+
 // Azure Artifact Signing for signed Windows builds: electron-builder's own
 // pass plus an afterSign pass over every PE file. It runs inside the pinned
 // resource verifiers below, which then admit only Authenticode-only changes.

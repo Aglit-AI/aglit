@@ -8,7 +8,7 @@ import recordSchema from '../../host-setup-shared/src/contracts/customer-mac-sto
 import {validateCustomerMacFactorySourceValue} from '../../host-app/electron/customer-mac-factory-contract';
 import {CustomerMacStoreConsumer,type MacStoreGuestRecord} from './customer-mac-store-consumer';
 import {customerMacVendorImage} from '../../host-app/electron/customer-mac-vendor-contract';
-import {isAdmittedCustomerMacStoreRuntime,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
+import {isAdmittedMacVmRuntime,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
 import {sameLocalOsIdentity,sameLocalOsSession,type CustomerLocalOsPrincipal} from '../../host-app/electron/customer-local-os-owner';
 import {approvedBaseline,parseCatalog} from '../../host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.cjs';
 import baselineCatalog from '../../host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.json';
@@ -39,12 +39,13 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   private issuing?:Promise<Readonly<NativeCustomerGuestEnrollment>>;
   private developmentGuest?:OriginalDesktopSourceGuest;private selectingDevelopment?:Promise<OriginalDesktopSourceGuest>;
   private artifactStamp?:string;private artifactReference?:string;
-  constructor(private readonly deps:CustomerMacGuestCustodyDependencies&{configurationReady():Promise<boolean>;configurationComplete(enrollment:Readonly<NativeCustomerGuestEnrollment>):Promise<boolean>;sourceDevelopment?:{start(enrollment:Readonly<NativeCustomerGuestEnrollment>,ssh:readonly string[],destination:string,signal:AbortSignal):Promise<void>}},private readonly admission:Readonly<AdmittedMacStoreRuntime>){
-    if(!isAdmittedCustomerMacStoreRuntime(admission))throw denied();
+  constructor(private readonly deps:CustomerMacGuestCustodyDependencies&{catalogId?:string;configurationReady():Promise<boolean>;configurationComplete(enrollment:Readonly<NativeCustomerGuestEnrollment>):Promise<boolean>;sourceDevelopment?:{start(enrollment:Readonly<NativeCustomerGuestEnrollment>,ssh:readonly string[],destination:string,signal:AbortSignal):Promise<void>}},private readonly admission:Readonly<AdmittedMacStoreRuntime>){
+    if(!isAdmittedMacVmRuntime(admission))throw denied();
     this.consumer=new CustomerMacStoreConsumer({storage:deps.storage,admission,signal:this.cancellation.signal,
-      owner:deps.localPrincipal,assertRuntime:()=>this.live(),progress:value=>{this.progress=value;deps.onProgress?.(value)}});
+      catalogId:deps.catalogId,owner:deps.localPrincipal,assertRuntime:()=>this.live(),progress:value=>{this.progress=value;deps.onProgress?.(value)}});
   }
-  private live(){this.deps.assertRuntime();if(this.closed||this.cancellation.signal.aborted||!isAdmittedCustomerMacStoreRuntime(this.admission))throw denied()}
+  private live(){this.deps.assertRuntime();if(this.closed||this.cancellation.signal.aborted||!isAdmittedMacVmRuntime(this.admission))throw denied()}
+  inspectDesktop(){this.live();return this.consumer.inspectDesktop();}
   private sourceDevelopment(){return this.deps.sourceDevelopment&&getMacDevelopmentSourceCapability()?this.deps.sourceDevelopment:undefined}
   private async record(){this.live();const record=await this.consumer.current();if(!record||record.state!=='enrolled')throw denied();return record}
   private async archiveRoot(slot?:'repair'){
@@ -71,7 +72,7 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
     if(previous==null&&!source){
       // New Store setup receives only the small native Host bootstrap capsule.
       // Existing baseline records below retain their original app/profile.
-      await this.consumer.assertLive(record);const resource=await customerCliBootstrapResource();
+      await this.consumer.assertLive(record);const resource=await customerCliBootstrapResource(this.admission.mode==='desktop'?this.admission:undefined);
       const file=path.join(root,'customer-cli-bootstrap.zip');
       try{await fs.promises.copyFile(resource.file,file,fs.constants.COPYFILE_EXCL);await fs.promises.chmod(file,0o600)}
       catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error}
@@ -303,6 +304,8 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
       if(!await this.deps.configurationComplete(enrollment))await installCustomerGuestApp(enrollment.options.vmId,enrollment.artifact,enrollment.publisherTeamId,ssh,destination,()=>this.assertLive(enrollment),signal,enrollment.options.guestApiPort);
       else await resumeCustomerGuestApp(enrollment.options.vmId,enrollment.artifact,enrollment.publisherTeamId,ssh,destination,()=>this.assertLive(enrollment),signal,enrollment.options.guestApiPort);
     }
+    // Direct Desktop VMs finish their account and provider setup in the guest.
+    if(this.admission.mode==='desktop')return;
     if(!this.deps.startLocalBootstrap)throw Error('Native model bootstrap is unavailable');
     if(source)console.info(JSON.stringify({kind:'aglit-host-development-setup-phase-v1',phase:'guest-configuration'}));
     const transport=await this.deps.startLocalBootstrap(enrollment,ssh,destination,signal);
@@ -332,6 +335,7 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   async readResources(){this.live();return this.consumer.readResources()}
   get diskOperationPending(){return this.consumer.diskOperationPending}
   async diskState(){this.live();return this.consumer.diskState()}
+  async ensureDesktopDisk(diskGB:number){this.live();await this.consumer.ensureDesktopDisk(diskGB)}
   async physicalCapacity(){this.live();const enrollment=await this.current();if(enrollment.state!=='enrolled'||!enrollment.vmId)throw denied();
     const original=await this.resolve(enrollment.vmId);await this.assertLive(original);const value=await this.consumer.physicalCapacity();await this.assertLive(original);return value}
   async queueDiskGrowth(diskGB:number,operationId:string){this.live();return this.consumer.queueDiskGrowth(diskGB,operationId)}

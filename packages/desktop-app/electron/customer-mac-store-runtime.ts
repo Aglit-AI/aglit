@@ -11,15 +11,17 @@ import guestArchive from '../../host-setup-shared/src/contracts/customer-mac-sto
 import {runCustomerTartBootstrap,runCustomerMacStoreVendorBootstrap,runCustomerMacStoreIdentity,runCustomerMacStoreAddress,runCustomerMacStoreAdminProbe,runCustomerMacStoreBootstrapReceipt,type CustomerTartBootstrapOptions} from '../../host-app/electron/customer-tart-bootstrap-client';
 import {createHash} from 'node:crypto';
 import {promisify} from 'node:util';
+import {parseComputerSetupResources,type ComputerSetupResources} from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import {macStoreEngineCodePrefix,parseMacStoreEnginePackage,parseMacStoreEngineEvent,parseMacStoreImageImport,parseMacStoreImageRecovery} from '../../host-setup-shared/src/contracts/customer-mac-store-engine';
 
 export const isCustomerMacStoreRuntime = () => process.platform === 'darwin' && (process as NodeJS.Process & {readonly mas?:boolean}).mas === true;
 const execute = promisify(execFile);
 const admittedPackages = new WeakSet<object>();
 const importingIds=new Set<string>(),activeVmIds=new Set<string>(),recoveringIds=new Set<string>();
-export const isAdmittedCustomerMacStoreRuntime=(value:unknown):value is Readonly<AdmittedMacStoreRuntime>=>isCustomerMacStoreRuntime()&&!!value&&typeof value==='object'&&admittedPackages.has(value);
-export interface AdmittedMacStoreRuntime {readonly helper:string;readonly bootstrapArchive:string;readonly bootstrapArchiveSha256:string;readonly bootstrapSha256:string;readonly bootstrapArchiveBytes:number;readonly bootstrapBytes:number}
-const denied = () => Error('Signed App Store VM runtime is unavailable');
+export const isAdmittedMacVmRuntime=(value:unknown):value is Readonly<AdmittedMacStoreRuntime>=>process.platform==='darwin'&&!!value&&typeof value==='object'&&admittedPackages.has(value);
+export const isAdmittedCustomerMacStoreRuntime=(value:unknown):value is Readonly<AdmittedMacStoreRuntime>=>isAdmittedMacVmRuntime(value)&&value.mode==='store'&&isCustomerMacStoreRuntime();
+export interface AdmittedMacStoreRuntime {readonly mode:'store'|'desktop';readonly vmRoot:string;readonly helper:string;readonly bootstrapArchive:string;readonly bootstrapArchiveSha256:string;readonly bootstrapSha256:string;readonly bootstrapArchiveBytes:number;readonly bootstrapBytes:number}
+const denied = () => Error('Signed macOS VM runtime is unavailable');
 function held(file:string,maximum:number):Buffer {
   const s=fs.lstatSync(file),stamp=(v:fs.Stats)=>[v.dev,v.ino,v.uid,v.gid,v.mode,v.nlink,v.size,v.mtimeMs,v.ctimeMs].join(':');
   if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||![0,process.getuid?.()].includes(s.uid)||(s.mode&0o022)||s.size<1||s.size>maximum||fs.realpathSync(file)!==file)throw denied();
@@ -30,9 +32,29 @@ function held(file:string,maximum:number):Buffer {
 /** Main-process package admission only. A descriptor, process flag, or claimed
  * team never supplies authority without the installed native Apple code check. */
 export async function admitCustomerMacStoreRuntime(resources:string,sourceCommit:string,version:string):Promise<Readonly<AdmittedMacStoreRuntime>> {
-  if(!isCustomerMacStoreRuntime()||!path.isAbsolute(resources)||path.resolve(resources)!==resources||fs.realpathSync(resources)!==resources)throw denied();
+  if(!isCustomerMacStoreRuntime())throw denied();
+  return admitMacVmRuntime(resources,sourceCommit,version,'store');
+}
+
+export async function admitDesktopMacVmRuntime(version:string):Promise<Readonly<AdmittedMacStoreRuntime>> {
+  if(process.platform!=='darwin'||process.arch!=='arm64'||isCustomerMacStoreRuntime())throw denied();
+  // Use the native package identity when a separately signed JS update is active.
+  const file=path.join(process.resourcesPath,'app.asar.unpacked','dist-electron','desktop-app','build-info.json');
+  const bytes=held(file,8*1024**2);
+  const {gitCommit}=JSON.parse(bytes.toString('utf8')) as {gitCommit?:string};
+  if(!gitCommit||!/^[a-f0-9]{40}$/.test(gitCommit))throw denied();
+  const runtime=await admitMacVmRuntime(process.resourcesPath,gitCommit,version,'desktop');
+  if(!held(file,8*1024**2).equals(bytes))throw denied();
+  return runtime;
+}
+
+async function admitMacVmRuntime(resources:string,sourceCommit:string,version:string,mode:AdmittedMacStoreRuntime['mode']):Promise<Readonly<AdmittedMacStoreRuntime>> {
+  if(!path.isAbsolute(resources)||path.resolve(resources)!==resources||fs.realpathSync(resources)!==resources)throw denied();
   const bundle=path.resolve(resources,'../..'),helper=path.join(resources,'store-vm-engine');
-  const descriptor=parseMacStoreEnginePackage(parseFactoryJson(held(path.join(resources,'store-vm-engine.json'),8192).toString('utf8')));
+  const descriptorPath=path.join(resources,'store-vm-engine.json'),descriptorBytes=held(descriptorPath,8192);
+  const raw=parseFactoryJson(descriptorBytes.toString('utf8')) as Record<string,unknown>;
+  if(mode==='desktop'&&(raw?.kind!=='aglit-desktop-mac-engine-package-v1'||raw.bundleIdentifier!=='ai.aglit.desktop'||raw.teamIdentifier!=='JXF6MR68Q8'))throw denied();
+  const descriptor=parseMacStoreEnginePackage(mode==='store'?raw:{...raw,kind:'aglit-mac-store-engine-package-v1',bundleIdentifier:'ai.aglit.mobile'});
   if(descriptor.sourceCommit!==sourceCommit||descriptor.version!==version)throw denied();
   const archivePath=path.join(resources,'customer-vendor-bootstrap.zip');
   const archiveBytes=held(archivePath,1048832),archiveMetadata=held(path.join(resources,'customer-vendor-bootstrap-archive.json'),65536);
@@ -45,27 +67,46 @@ export async function admitCustomerMacStoreRuntime(resources:string,sourceCommit
   const bytes=held(helper,8*1024**2),prefix=macStoreEngineCodePrefix(bytes);
   if(prefix.bytes!==descriptor.codePrefixBytes||prefix.sha256!==descriptor.codePrefixSha256)throw denied();
   const options={encoding:'utf8' as const,timeout:30000,maxBuffer:8192,env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}};
+  const vmRoot=mode==='store'?path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms'):
+    path.join(os.userInfo().homedir,'Library/Application Support/Aglit Desktop Virtual Machines');
   try {
     await execute('/usr/bin/codesign',['--verify','--deep','--strict',bundle],options);
-    await execute('/usr/bin/codesign',['--verify','--strict','-R','=anchor apple generic and identifier "ai.aglit.mobile.vm-engine" and entitlement["com.apple.security.app-sandbox"] exists and entitlement["com.apple.security.inherit"] exists and entitlement["com.apple.security.virtualization"] exists',helper],options);
+    const signedHelper=mode==='store'? '=anchor apple generic and identifier "ai.aglit.mobile.vm-engine" and entitlement["com.apple.security.app-sandbox"] exists and entitlement["com.apple.security.inherit"] exists and entitlement["com.apple.security.virtualization"] exists':
+      '=anchor apple generic and identifier "ai.aglit.desktop.vm-engine" and certificate leaf[subject.OU] = "JXF6MR68Q8" and entitlement["com.apple.security.virtualization"] exists';
+    await execute('/usr/bin/codesign',['--verify','--strict','-R',signedHelper,helper],options);
     const result=await execute(helper,['--context'],options);
     if(result.stderr.length||result.stdout.length>8192)throw denied();
     const value=parseMacStoreEngineEvent(parseFactoryJson(result.stdout.trim()));
     if(value.phase!=='context-ready')throw denied();
-    if(!held(helper,8*1024**2).equals(bytes)||!held(archivePath,1048832).equals(archiveBytes)||!held(path.join(resources,'customer-vendor-bootstrap-archive.json'),65536).equals(archiveMetadata))throw denied();
+    if(!held(helper,8*1024**2).equals(bytes)||!held(descriptorPath,8192).equals(descriptorBytes)||!held(archivePath,1048832).equals(archiveBytes)||!held(path.join(resources,'customer-vendor-bootstrap-archive.json'),65536).equals(archiveMetadata))throw denied();
   } catch { throw denied(); }
-  const admitted=Object.freeze({helper,bootstrapArchive:archivePath,bootstrapArchiveSha256:proof.archiveSha256,bootstrapSha256:native.sha256,bootstrapArchiveBytes:proof.archiveBytes,bootstrapBytes:native.bytes});admittedPackages.add(admitted);return admitted;
+  const admitted=Object.freeze({mode,vmRoot,helper,bootstrapArchive:archivePath,bootstrapArchiveSha256:proof.archiveSha256,bootstrapSha256:native.sha256,bootstrapArchiveBytes:proof.archiveBytes,bootstrapBytes:native.bytes});admittedPackages.add(admitted);return admitted;
 }
 
 export interface MacStoreVmIdentity {
   readonly vmId:string; readonly configurationSha256:string;
 }
+export async function inspectStoppedDesktopMacVm(admission:Readonly<AdmittedMacStoreRuntime>,identity:MacStoreVmIdentity):Promise<void> {
+  if(!isAdmittedMacVmRuntime(admission)||admission.mode!=='desktop')throw denied();
+  const request={kind:'aglit-desktop-mac-vm-inspect-v1',vmId:identity.vmId,vmDirectory:path.join(admission.vmRoot,identity.vmId),configurationSha256:identity.configurationSha256};
+  const child=spawn(admission.helper,['--inspect'],{env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin'},stdio:['pipe','pipe','pipe'],signal:AbortSignal.timeout(5000)});
+  const result=await new Promise<string>((resolve,reject)=>{
+    let output='', invalid=false;
+    child.stdout.on('data',chunk=>{if(output.length+chunk.length>4096){invalid=true;child.kill()}else output+=chunk.toString('utf8');});
+    child.stderr.on('data',()=>{invalid=true;});
+    child.once('error',reject);child.stdin.once('error',reject);
+    child.once('close',code=>code===0&&!invalid?resolve(output):reject(denied()));
+    child.stdin.end(JSON.stringify(request)+'\n');
+  });
+  const event=parseMacStoreEngineEvent(parseFactoryJson(result.trim()));
+  if(event.pid!==child.pid||event.phase!=='stopped')throw denied();
+}
 const canonicalImportJson=(value:unknown):string=>JSON.stringify(value,(_,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.entries(item).sort(([a],[b])=>a.localeCompare(b))):item);
 /** Foundation important-usage capacity on the actual owned container volume,
  * before the fixed 26GB image download. No caller-selected query directory. */
 export async function assertCustomerMacStoreImageCapacity(admission:Readonly<AdmittedMacStoreRuntime>,vmId:string,options:Readonly<{imageDigest:string;mode:'image'|'resume';preparedCompressedBytes?:number;signal:AbortSignal;onOwnedChild:(child:import('node:child_process').ChildProcess)=>void}>):Promise<void> {
-  if(!isAdmittedCustomerMacStoreRuntime(admission)||!options||!['imageDigest,mode,onOwnedChild,signal','imageDigest,mode,onOwnedChild,preparedCompressedBytes,signal'].includes(Object.keys(options).sort().join(','))||!['image','resume'].includes(options.mode)||options.mode==='resume'&&options.preparedCompressedBytes!==undefined||options.preparedCompressedBytes!==undefined&&(!Number.isSafeInteger(options.preparedCompressedBytes)||options.preparedCompressedBytes<0||options.preparedCompressedBytes>customerMacVendorImageForDigest(options.imageDigest).compressedBytes)||options.signal.aborted)throw denied();
-  const directory=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms',vmId);
+  if(!isAdmittedMacVmRuntime(admission)||!options||!['imageDigest,mode,onOwnedChild,signal','imageDigest,mode,onOwnedChild,preparedCompressedBytes,signal'].includes(Object.keys(options).sort().join(','))||!['image','resume'].includes(options.mode)||options.mode==='resume'&&options.preparedCompressedBytes!==undefined||options.preparedCompressedBytes!==undefined&&(!Number.isSafeInteger(options.preparedCompressedBytes)||options.preparedCompressedBytes<0||options.preparedCompressedBytes>customerMacVendorImageForDigest(options.imageDigest).compressedBytes)||options.signal.aborted)throw denied();
+  const directory=path.join(admission.vmRoot,vmId);
   const request={kind:'aglit-mac-store-image-capacity-request-v1',vmId,vmDirectory:directory,imageDigest:options.imageDigest};validateCustomerMacFactorySourceValue(request,engineSchema.$defs.imageCapacityRequest);
   // An existing VM needs no image download or installation reserve. Its native
   // resume operation reports any actual storage failure without blocking a
@@ -95,10 +136,13 @@ export async function assertCustomerMacStoreImageCapacity(admission:Readonly<Adm
 /** Import only already verified fixed image layers. The original child remains
  * joined through cancellation; a failed namespace is retained with a closed
  * attempt witness so setup can allocate a new namespace without replaying it. */
-export async function importCustomerMacStoreImage(admission:Readonly<AdmittedMacStoreRuntime>,vmId:string,options:Readonly<{imageDigest:string;signal:AbortSignal;assertLive:()=>Promise<void>;onOwnedChild:(child:import('node:child_process').ChildProcess)=>void}>):Promise<Readonly<MacStoreVmIdentity>> {
-  if(!isCustomerMacStoreRuntime()||!admittedPackages.has(admission)||!options||Object.keys(options).sort().join(',')!=='assertLive,imageDigest,onOwnedChild,signal')throw denied();
-  const directory=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms',vmId);
-  const request=parseMacStoreImageImport({kind:'aglit-mac-store-image-import-v1',vmId,vmDirectory:directory,imageDigest:options.imageDigest,bootstrapArchiveSha256:admission.bootstrapArchiveSha256});
+export async function importCustomerMacStoreImage(admission:Readonly<AdmittedMacStoreRuntime>,vmId:string,options:Readonly<{imageDigest:string;signal:AbortSignal;assertLive:()=>Promise<void>;onOwnedChild:(child:import('node:child_process').ChildProcess)=>void}>,resources?:ComputerSetupResources):Promise<Readonly<MacStoreVmIdentity>> {
+  if(!isAdmittedMacVmRuntime(admission)||!options||Object.keys(options).sort().join(',')!=='assertLive,imageDigest,onOwnedChild,signal')throw denied();
+  if((admission.mode==='desktop')!==Boolean(resources))throw denied();
+  const directory=path.join(admission.vmRoot,vmId);
+  const base=parseMacStoreImageImport({kind:'aglit-mac-store-image-import-v1',vmId,vmDirectory:directory,imageDigest:options.imageDigest,bootstrapArchiveSha256:admission.bootstrapArchiveSha256});
+  const chosen=resources?parseComputerSetupResources(resources):undefined;
+  const request=chosen?{...base,cpuCount:String(chosen.cpuCount),memoryBytes:String(chosen.memoryMiB*1048576)}:base;
   await options.assertLive();if(options.signal.aborted||importingIds.has(vmId)||activeVmIds.has(vmId)||recoveringIds.has(vmId))throw denied();
   const info=fs.lstatSync(directory);
   if(!info.isDirectory()||info.isSymbolicLink()||info.uid!==process.getuid?.()||(info.mode&0o077)||fs.realpathSync(directory)!==directory)throw denied();
@@ -157,8 +201,8 @@ export async function importCustomerMacStoreImage(admission:Readonly<AdmittedMac
 }
 
 export function completedCustomerMacStoreImage(admission:Readonly<AdmittedMacStoreRuntime>,vmId:string,imageDigest:string):Readonly<MacStoreVmIdentity>|undefined {
-  if(!isAdmittedCustomerMacStoreRuntime(admission))throw denied();
-  const directory=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms',vmId);
+  if(!isAdmittedMacVmRuntime(admission))throw denied();
+  const directory=path.join(admission.vmRoot,vmId);
   parseMacStoreImageImport({kind:'aglit-mac-store-image-import-v1',vmId,vmDirectory:directory,imageDigest,bootstrapArchiveSha256:admission.bootstrapArchiveSha256});
   const witness=parseFactoryJson(held(path.join(directory,'image-import-closed.json'),8192).toString('utf8')) as Record<string,unknown>;
   validateCustomerMacFactorySourceValue(witness,engineSchema.$defs.imageImportClosed);
@@ -174,8 +218,8 @@ export function completedCustomerMacStoreImage(admission:Readonly<AdmittedMacSto
 /** Recovery is limited to an actually closed, never-configured import. Native
  * locks and original identity/stamps qualify only its known partial outputs. */
 export async function recoverCustomerMacStoreImage(admission:Readonly<AdmittedMacStoreRuntime>,vmId:string,options:Readonly<{imageDigest:string;signal:AbortSignal;assertIdle:()=>Promise<void>;onOwnedChild:(child:import('node:child_process').ChildProcess)=>void}>):Promise<void> {
-  if(!isCustomerMacStoreRuntime()||!admittedPackages.has(admission)||!options||Object.keys(options).sort().join(',')!=='assertIdle,imageDigest,onOwnedChild,signal'||importingIds.has(vmId)||activeVmIds.has(vmId)||recoveringIds.has(vmId))throw denied();
-  const directory=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms',vmId),result=path.join(directory,'image-import-closed.json'),attempt=path.join(directory,'image-import-attempt.json');
+  if(!isAdmittedMacVmRuntime(admission)||!options||Object.keys(options).sort().join(',')!=='assertIdle,imageDigest,onOwnedChild,signal'||importingIds.has(vmId)||activeVmIds.has(vmId)||recoveringIds.has(vmId))throw denied();
+  const directory=path.join(admission.vmRoot,vmId),result=path.join(directory,'image-import-closed.json'),attempt=path.join(directory,'image-import-attempt.json');
   const original=held(result,8192),intent=held(attempt,8192),witness=parseFactoryJson(original.toString('utf8')) as Record<string,unknown>;
   validateCustomerMacFactorySourceValue(witness,engineSchema.$defs.imageImportClosed);
   if(witness.passed!==false||witness.childClosed!==true||witness.configurationPresent!==false||witness.spawnError!==false||witness.vmId!==vmId||fs.existsSync(path.join(directory,'configuration.json')))throw denied();
@@ -220,12 +264,12 @@ export class CustomerMacStoreVm {
   private readonly admission:Readonly<AdmittedMacStoreRuntime>;
   private readonly directory:string;
   constructor(admission:Readonly<AdmittedMacStoreRuntime>, identity:Readonly<MacStoreVmIdentity>) {
-    if(!isCustomerMacStoreRuntime()||!admittedPackages.has(admission)||!identity||
+    if(!isAdmittedMacVmRuntime(admission)||!identity||
       Object.keys(identity).sort().join(',')!=='configurationSha256,vmId'||
       !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(identity.vmId)||
       !/^[a-f0-9]{64}$/.test(identity.configurationSha256))throw denied();
     this.identity=Object.freeze({...identity});this.admission=admission;
-    const directory=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms',identity.vmId);this.directory=directory;
+    const directory=path.join(admission.vmRoot,identity.vmId);this.directory=directory;
     const request={kind:'aglit-mac-store-engine-launch-v1',nonce:this.nonce,vmId:identity.vmId,
       vmDirectory:directory,configurationSha256:identity.configurationSha256};
     if(importingIds.has(identity.vmId)||activeVmIds.has(identity.vmId)||recoveringIds.has(identity.vmId))throw denied();

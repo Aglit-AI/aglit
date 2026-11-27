@@ -6,14 +6,15 @@ import {getMacDevelopmentSourceCapability} from './customer-mac-development-capa
 import {getWindowsDevelopmentSourceCapability} from './customer-windows-development-capability';
 import {archiveName,descriptorName,parseCustomerCliBootstrap,type CustomerCliBootstrap} from '../../host-setup-shared/src/contracts/customer-cli-bootstrap.cjs';
 import {isCustomerHostRuntime} from './customer-host-runtime';
+import {isAdmittedMacVmRuntime,type AdmittedMacStoreRuntime} from '../../desktop-app/electron/customer-mac-store-runtime';
 
 export type CustomerCliBootstrapArtifact = Readonly<{file:string;sha256:string;cliBootstrap:CustomerCliBootstrap}>;
 const stamp=(s:fs.Stats)=>[s.dev,s.ino,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
 /** Only resources of the original admitted Host, never renderer-selected paths. */
-export async function customerCliBootstrapResource():Promise<CustomerCliBootstrapArtifact> {
+export async function customerCliBootstrapResource(desktopVm?:Readonly<AdmittedMacStoreRuntime>):Promise<CustomerCliBootstrapArtifact> {
   const capability=process.platform==='darwin'?getMacDevelopmentSourceCapability():getWindowsDevelopmentSourceCapability();
   if(capability)return sourceCliBootstrap(capability);
-  if (!isCustomerHostRuntime()) throw Error('Original native Host required');
+  if (!isCustomerHostRuntime() && !(isAdmittedMacVmRuntime(desktopVm) && desktopVm.mode==='desktop')) throw Error('Original native VM package required');
   const manifest = path.join(process.resourcesPath,descriptorName), file = path.join(process.resourcesPath,archiveName);
   const metadata = fs.lstatSync(manifest);
   if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.nlink !== 1 || metadata.size < 1 || metadata.size > 4096)

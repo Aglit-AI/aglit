@@ -71,18 +71,36 @@ func requirement(_ identifier: String) throws -> SecRequirement {
     var result: SecRequirement?; try require(SecRequirementCreateWithString(text as CFString,[],&result) == errSecSuccess,.context)
     guard let result else { throw EngineFailure.context }; return result
 }
+#if AGLIT_DIRECT_DESKTOP_VM
+private let vmHelperIdentifier = "ai.aglit.desktop.vm-engine"
+private let vmParentIdentifier = "ai.aglit.desktop"
+private let vmHelperEntitlements = ["com.apple.security.virtualization"]
+#else
+private let vmHelperIdentifier = "ai.aglit.mobile.vm-engine"
+private let vmParentIdentifier = "ai.aglit.mobile"
+private let vmHelperEntitlements = ["com.apple.security.app-sandbox","com.apple.security.inherit","com.apple.security.virtualization"]
+#endif
+func directDesktopRequirement(_ identifier: String) throws -> SecRequirement {
+    let text = "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"JXF6MR68Q8\" and (certificate leaf[field.1.2.840.113635.100.6.1.13] exists or certificate leaf[field.1.2.840.113635.100.6.1.2] exists)"
+    var result: SecRequirement?; try require(SecRequirementCreateWithString(text as CFString,[],&result) == errSecSuccess,.context)
+    guard let result else { throw EngineFailure.context }; return result
+}
 func helperContext() throws {
     var code: SecCode?, rule: SecRequirement?, staticCode: SecStaticCode?, information: CFDictionary?
-    let text = "anchor apple generic and identifier \"ai.aglit.mobile.vm-engine\" and (certificate leaf[field.1.2.840.113635.100.6.1.9] exists or certificate leaf[field.1.2.840.113635.100.6.1.25.1] exists or certificate leaf[subject.OU] = \"JXF6MR68Q8\")"
     try require(SecCodeCopySelf([],&code) == errSecSuccess,.context)
     guard let code else { throw EngineFailure.context }
+#if AGLIT_DIRECT_DESKTOP_VM
+    rule = try directDesktopRequirement(vmHelperIdentifier)
+#else
+    let text = "anchor apple generic and identifier \"\(vmHelperIdentifier)\" and (certificate leaf[field.1.2.840.113635.100.6.1.9] exists or certificate leaf[field.1.2.840.113635.100.6.1.25.1] exists or certificate leaf[subject.OU] = \"JXF6MR68Q8\")"
     try require(SecRequirementCreateWithString(text as CFString,[],&rule) == errSecSuccess,.context)
+#endif
     guard let rule else { throw EngineFailure.context }
     try require(SecCodeCheckValidity(code,[],rule) == errSecSuccess && SecCodeCopyStaticCode(code,[],&staticCode) == errSecSuccess,.context)
     guard let staticCode else { throw EngineFailure.context }
     try require(SecCodeCopySigningInformation(staticCode,SecCSFlags(rawValue:kSecCSSigningInformation),&information) == errSecSuccess,.context)
     guard let values = information as? [String:Any], let entitlements = values[kSecCodeInfoEntitlementsDict as String] as? [String:Any] else { throw EngineFailure.context }
-    for key in ["com.apple.security.app-sandbox","com.apple.security.inherit","com.apple.security.virtualization"] {
+    for key in vmHelperEntitlements {
         try require(signedBoolean(entitlements[key]),.context)
     }
 }
@@ -95,7 +113,10 @@ func parentContext() throws {
     let pid = getppid(); try require(pid > 1,.context)
     var code: SecCode?; try require(SecCodeCopyGuestWithAttributes(nil,[kSecGuestAttributePid:pid] as CFDictionary,[],&code) == errSecSuccess,.context)
     guard let code else { throw EngineFailure.context }
-    try require(SecCodeCheckValidity(code,[],try requirement("ai.aglit.mobile")) == errSecSuccess && getppid() == pid,.context)
+#if AGLIT_DIRECT_DESKTOP_VM
+    try require(SecCodeCheckValidity(code,[],try directDesktopRequirement(vmParentIdentifier)) == errSecSuccess && getppid() == pid,.context)
+#else
+    try require(SecCodeCheckValidity(code,[],try requirement(vmParentIdentifier)) == errSecSuccess && getppid() == pid,.context)
     var staticCode: SecStaticCode?, information: CFDictionary?
     try require(SecCodeCopyStaticCode(code,[],&staticCode) == errSecSuccess,.context)
     guard let staticCode else { throw EngineFailure.context }
@@ -104,11 +125,15 @@ func parentContext() throws {
           let entitlements = values[kSecCodeInfoEntitlementsDict as String] as? [String:Any],
           signedBoolean(entitlements["com.apple.security.app-sandbox"]) else { throw EngineFailure.context }
     try require(getppid() == pid,.context)
+#endif
 }
 // Only the genuine Apple Development parent may publish JS generations in the
 // already configured read-only bootstrap share. Distribution custody is unchanged.
 func developmentParentContext() throws -> Bool {
     try parentContext()
+#if AGLIT_DIRECT_DESKTOP_VM
+    return false
+#else
     let pid = getppid(); var code: SecCode?, rule: SecRequirement?
     try require(SecCodeCopyGuestWithAttributes(nil,[kSecGuestAttributePid:pid] as CFDictionary,[],&code) == errSecSuccess,.context)
     guard let code else { throw EngineFailure.context }
@@ -118,6 +143,7 @@ func developmentParentContext() throws -> Bool {
     let allowed = SecCodeCheckValidity(code,[],rule) == errSecSuccess
     try require(getppid() == pid,.context)
     return allowed
+#endif
 }
 // An inherited sandbox does not redirect Foundation's home directory: it can
 // still return the physical account home. Derive the already-authorized parent
@@ -126,10 +152,17 @@ func customerVmRoot() throws -> String {
     guard let account = getpwuid(getuid()), let directory = account.pointee.pw_dir else { throw EngineFailure.custody }
     let home = String(cString:directory)
     try require(home.hasPrefix("/") && URL(fileURLWithPath:home).resolvingSymlinksInPath().path == home,.custody)
+#if AGLIT_DIRECT_DESKTOP_VM
+    let owned = URL(fileURLWithPath:home).appendingPathComponent("Library/Application Support/Aglit Desktop Virtual Machines").path
+    var info = stat()
+    try require(lstat(owned,&info) == 0 && info.st_mode & S_IFMT == S_IFDIR && info.st_uid == getuid() && info.st_mode & 0o077 == 0 && URL(fileURLWithPath:owned).resolvingSymlinksInPath().path == owned,.custody)
+    return owned
+#else
     let container = URL(fileURLWithPath:home).appendingPathComponent("Library/Containers/ai.aglit.mobile/Data").path
     var info = stat()
     try require(lstat(container,&info) == 0 && info.st_mode & S_IFMT == S_IFDIR && info.st_uid == getuid() && info.st_mode & 0o022 == 0 && URL(fileURLWithPath:container).resolvingSymlinksInPath().path == container,.custody)
     return URL(fileURLWithPath:container).appendingPathComponent("Library/Application Support/Aglit Customer Host/store-native-vms").path
+#endif
 }
 struct Held {
     let path: String, fd: Int32, original: stat; let mask: mode_t
@@ -382,6 +415,14 @@ func importVendorImage(_ request: [String:String]) throws {
     let root = try customerVmRoot()
     try require(directory == root + "/" + vmId && matches(vmId,"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"),.custody)
     var info = stat(); try require(URL(fileURLWithPath:directory).resolvingSymlinksInPath().path == directory && lstat(directory,&info) == 0 && info.st_mode & S_IFMT == S_IFDIR && info.st_uid == getuid() && info.st_mode & 0o077 == 0,.custody)
+#if AGLIT_DIRECT_DESKTOP_VM
+    guard let cpuCount = Int(request["cpuCount"] ?? ""), let memoryBytes = UInt64(request["memoryBytes"] ?? ""),
+          (VZVirtualMachineConfiguration.minimumAllowedCPUCount...VZVirtualMachineConfiguration.maximumAllowedCPUCount).contains(cpuCount),
+          (VZVirtualMachineConfiguration.minimumAllowedMemorySize...VZVirtualMachineConfiguration.maximumAllowedMemorySize).contains(memoryBytes),
+          cpuCount >= 2 && cpuCount <= 64 && memoryBytes >= 4_294_967_296 && memoryBytes <= 137_438_953_472 else { throw EngineFailure.configuration }
+#else
+    let cpuCount = 2, memoryBytes: UInt64 = 4_294_967_296
+#endif
     let source = directory + "/source"
     var sourceInfo = stat(); try require(URL(fileURLWithPath:source).resolvingSymlinksInPath().path == source && lstat(source,&sourceInfo) == 0 && sourceInfo.st_mode & S_IFMT == S_IFDIR && sourceInfo.st_uid == getuid() && sourceInfo.st_mode & 0o077 == 0,.custody)
     let originalParent = getppid()
@@ -445,10 +486,31 @@ func importVendorImage(_ request: [String:String]) throws {
     guard let hardware else { throw EngineFailure.configuration }
     var random = [UInt8](repeating:0,count:5); try require(SecRandomCopyBytes(kSecRandomDefault,random.count,&random) == errSecSuccess,.configuration)
     let mac = ([UInt8(2)] + random).map { String(format:"%02x",$0) }.joined(separator:":")
-    let configuration: [String:Any] = ["kind":"aglit-mac-store-vm-configuration-v2","imageDigest":image.digest,"vmId":vmId,"hardwareModel":hardware,"machineIdentifier":VZMacMachineIdentifier().dataRepresentation.base64EncodedString(),"macAddress":mac,"cpuCount":2,"memoryBytes":4_294_967_296,"displayWidth":1024,"displayHeight":768,"bootstrapArchiveSha256":request["bootstrapArchiveSha256"]!]
+    let configuration: [String:Any] = ["kind":"aglit-mac-store-vm-configuration-v2","imageDigest":image.digest,"vmId":vmId,"hardwareModel":hardware,"machineIdentifier":VZMacMachineIdentifier().dataRepresentation.base64EncodedString(),"macAddress":mac,"cpuCount":cpuCount,"memoryBytes":memoryBytes,"displayWidth":1024,"displayHeight":768,"bootstrapArchiveSha256":request["bootstrapArchiveSha256"]!]
     try writeNew("configuration.json",JSONSerialization.data(withJSONObject:configuration,options:[.sortedKeys,.withoutEscapingSlashes]))
     emit("image-ready")
 }
+
+#if AGLIT_DIRECT_DESKTOP_VM
+func inspectDesktopVM(_ request: [String:String]) throws {
+    try parentContext()
+    guard let vmId = request["vmId"], let directory = request["vmDirectory"], let expected = request["configurationSha256"] else { throw EngineFailure.input }
+    let root = try customerVmRoot()
+    try require(directory == root + "/" + vmId && matches(vmId,"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"),.custody)
+    var info = stat()
+    try require(lstat(directory,&info) == 0 && info.st_mode & S_IFMT == S_IFDIR && info.st_uid == getuid() && info.st_mode & 0o077 == 0 && URL(fileURLWithPath:directory).resolvingSymlinksInPath().path == directory,.custody)
+    let config = try Held(directory + "/configuration.json",maximum:16_384)
+    defer { close(config.fd) }
+    try require(flock(config.fd,LOCK_EX | LOCK_NB) == 0,.custody)
+    let data = try config.bytes(maximum:16_384)
+    try require(digest(data) == expected,.configuration)
+    let disk = try Held(directory + "/disk.img",maximum:Int64.max)
+    defer { close(disk.fd) }
+    try require(flock(disk.fd,LOCK_EX | LOCK_NB) == 0 && disk.original.st_size > 0,.custody)
+    try config.stable(); try disk.stable()
+    emit("stopped")
+}
+#endif
 
 final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
     var vm: VZVirtualMachine?; var held: [Held] = []; var directory = ""; var nonce = ""; var suspending = false
@@ -677,10 +739,21 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
                 try recoverFailedImport(request); return
             }
             if CommandLine.arguments[1] == "--import-image" {
-                let request = try frame(input(),keys:["kind","vmId","vmDirectory","imageDigest","bootstrapArchiveSha256"])
+                var keys: Set<String> = ["kind","vmId","vmDirectory","imageDigest","bootstrapArchiveSha256"]
+#if AGLIT_DIRECT_DESKTOP_VM
+                keys.formUnion(["cpuCount","memoryBytes"])
+#endif
+                let request = try frame(input(),keys:keys)
                 try require(request["kind"] == "aglit-mac-store-image-import-v1" && matches(request["bootstrapArchiveSha256"]!,"^[a-f0-9]{64}$"))
                 try importVendorImage(request); return
             }
+#if AGLIT_DIRECT_DESKTOP_VM
+            if CommandLine.arguments[1] == "--inspect" {
+                let request = try frame(input(),keys:["kind","vmId","vmDirectory","configurationSha256"])
+                try require(request["kind"] == "aglit-desktop-mac-vm-inspect-v1")
+                try inspectDesktopVM(request); return
+            }
+#endif
             let connecting = CommandLine.arguments[1] == "--connect"
             try require(connecting || CommandLine.arguments[1] == "--run")
             var keys: Set<String> = ["kind","nonce","vmId","vmDirectory","configurationSha256"]; if connecting { keys.insert("enginePid") }

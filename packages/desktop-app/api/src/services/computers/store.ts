@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseComputerSetupResources } from '../../../../../host-setup-shared/src/contracts/customer-computer-resources';
-import { computerIdPattern, computerNamePattern, employeeIdPattern, type Computer, type ComputerCatalog } from './model';
+import { computerIdPattern, computerNamePattern, employeeIdPattern, type Computer, type ComputerCatalog, type ComputerState } from './model';
 
 declare const __AGLIT_DESKTOP_VM_ONLY__: boolean;
 
@@ -78,6 +78,15 @@ export class ComputerStore {
     const computer = catalog.computers.find(entry => entry.id === id);
     if (!computer || (computer.kind === 'this-machine' && !supportsThisMachine())) throw Error('Computer not found.');
     return this.write({ revision: catalog.revision + 1, computers: catalog.computers.filter(entry => entry.id !== id) });
+  }
+
+  recordVmState(id: string, status: Exclude<ComputerState['status'], 'failed'>): ComputerCatalog {
+    const catalog = this.read();
+    const computer = catalog.computers.find(entry => entry.id === id);
+    if (!computer || computer.kind !== 'vm') throw Error('VM computer not found.');
+    if (computer.state.status === status) return this.list();
+    const updated = { ...computer, state: { status } };
+    return this.write({ revision: catalog.revision + 1, computers: catalog.computers.map(entry => entry.id === id ? updated : entry) });
   }
 
   private write(catalog: ComputerCatalog): ComputerCatalog {

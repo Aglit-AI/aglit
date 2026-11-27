@@ -37,7 +37,15 @@ const sourcePaths=[
 const imageCatalogPaths=['json','cjs','d.cts'].map(ext=>'packages/host-setup-shared/src/contracts/customer-mac-vendor-image-catalog.'+ext);
 sourcePaths.push(...imageCatalogPaths);
 const nativeNames=['store-vm-engine'];
-const dataNames=['store-vm-engine.json',guest.archiveName,guest.descriptorName,entryName];
+const engineDescriptor='store-vm-engine.json';
+const resourceNames=[engineDescriptor,guest.archiveName,guest.descriptorName];
+const desktopBuildKind='aglit-desktop-mac-runtime-build-v1';
+const desktopEngineKind='aglit-desktop-mac-engine-package-v1';
+function parseEngine(value,parser,desktop){
+  if(!desktop)return parser.parseMacStoreEnginePackage(value);
+  if(value?.kind!==desktopEngineKind||value.bundleIdentifier!=='ai.aglit.desktop')failure();
+  return parser.parseMacStoreEnginePackage({...value,kind:'aglit-mac-store-engine-package-v1',bundleIdentifier:'ai.aglit.mobile'});
+}
 function entryBytes(sourceCommit,version){
   const schema=JSON.parse(read(path.join(repo,entrySchemaPath),16384)),entry=Object.fromEntries(Object.entries(schema.properties).filter(([,rule])=>Object.hasOwn(rule,'const')).map(([key,rule])=>[key,rule.const]));
   return Buffer.from(JSON.stringify(validate(schema,{...entry,sourceCommit,version}))+'\n');
@@ -98,13 +106,14 @@ function prefix(bytes,parser){
 }
 function privateDirectory(directory){const s=fs.lstatSync(directory);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||(s.mode&0o022)||fs.realpathSync(directory)!==directory)failure();}
 function write(file,bytes,mode=0o600){const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,mode);try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
-async function build(options){
+async function build(options,desktop=false){
   if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).sort().join(',')!=='guestManifestPath,nodeHeaders,output,version'||
     process.platform!=='darwin'||process.arch!=='arm64'||typeof options.version!=='string'||!/^\d+\.\d+\.\d+$/.test(options.version)||options.version.split('.').some(n=>Number(n)>65535))failure();
   const {output,nodeHeaders,version,guestManifestPath}=options;
   for(const file of [output,nodeHeaders,guestManifestPath])if(typeof file!=='string'||!path.isAbsolute(file)||path.resolve(file)!==file||/[\x00-\x1f\x7f]/.test(file))failure();
   if(fs.existsSync(output))failure();privateDirectory(path.dirname(output));
-  const sourceCommit=git(['rev-parse','HEAD']);clean(sourceCommit);const sourceInputs=pins(sourceCommit),parser=contract(),entry=entryBytes(sourceCommit,version);assertCatalogHistory(sourceCommit,parser.parseCustomerGuestBaseline);assertImageCatalogHistory(sourceCommit);
+  const sourceCommit=git(['rev-parse','HEAD']);clean(sourceCommit);const sourceInputs=pins(sourceCommit),parser=contract();
+  const dataNames=desktop?resourceNames:[...resourceNames,entryName];assertCatalogHistory(sourceCommit,parser.parseCustomerGuestBaseline);assertImageCatalogHistory(sourceCommit);
   // Admit the original signed guest source before creating outputs or compiling.
   // Sparse/missing or changed source must fail before spending native build work.
   const guestSource=admitCustomerMacVendorBootstrap(guestManifestPath);
@@ -116,33 +125,35 @@ async function build(options){
     const swiftEntries=imageCatalog.customerMacVendorImages.map(image=>'VendorImage('+['digest','manifestBytes','compressedBytes','diskBytes','diskFileBytes','layerCount','configLayerBytes','diskFormat','minHostMajor'].map(key=>key+':'+JSON.stringify(image[key])).join(',')+')');
     write(swiftCatalog,Buffer.from('let compiledVendorImages: [VendorImage] = ['+swiftEntries.join(',')+']\n'));
     execFileSync('/usr/bin/xcrun',['swiftc','-parse-as-library','-swift-version','5','-target','arm64-apple-macos14.0','-O',
-      '-framework','AppKit','-framework','Virtualization','-framework','Security',path.join(repo,engineSourcePath),swiftCatalog,'-o',path.join(output,'store-vm-engine')],{stdio:'inherit'});
+      ...(desktop?['-D','AGLIT_DIRECT_DESKTOP_VM']:[]),'-framework','AppKit','-framework','Virtualization','-framework','Security',path.join(repo,engineSourcePath),swiftCatalog,'-o',path.join(output,'store-vm-engine')],{stdio:'inherit'});
     const engine=parser.macStoreEngineCodePrefix(read(path.join(output,'store-vm-engine'),8*1024**2));
     const descriptor=parser.parseMacStoreEnginePackage({kind:'aglit-mac-store-engine-package-v1',sourceCommit,version,bundleIdentifier:'ai.aglit.mobile',teamIdentifier:'JXF6MR68Q8',codePrefixBytes:engine.bytes,codePrefixSha256:engine.sha256});
-    write(path.join(output,'store-vm-engine.json'),Buffer.from(JSON.stringify(descriptor)+'\n'));
-    write(path.join(output,entryName),entry);
+    const packagedDescriptor=desktop?{...descriptor,kind:desktopEngineKind,bundleIdentifier:'ai.aglit.desktop'}:descriptor;
+    write(path.join(output,engineDescriptor),Buffer.from(JSON.stringify(packagedDescriptor)+'\n'));
+    if(!desktop)write(path.join(output,entryName),entryBytes(sourceCommit,version));
     prepared=guest.prepare({manifestPath:guestManifestPath,output:path.join(output,'guest')});
     for(const resource of prepared.resources)write(path.join(output,resource.to),read(resource.from,2*1024**2));
     const nativeFiles=nativeNames.map(name=>({path:name,...prefix(read(path.join(output,name),8*1024**2),parser)}));
     const dataFiles=dataNames.map(name=>{const bytes=read(path.join(output,name),2*1024**2);return {path:name,bytes:bytes.length,sha256:hash(bytes)};});
     prepared.assertSource();clean(sourceCommit);if(JSON.stringify(sourceInputs)!==JSON.stringify(pins(sourceCommit)))failure();
-    const manifest={kind:'aglit-mac-store-runtime-build-v1',sourceCommit,version,guestManifestPath,sourceInputs,nativeFiles,dataFiles};
+    const manifest={kind:desktop?desktopBuildKind:'aglit-mac-store-runtime-build-v1',sourceCommit,version,guestManifestPath,sourceInputs,nativeFiles,dataFiles};
     const manifestPath=path.join(output,'runtime-build.json');write(manifestPath,Buffer.from(JSON.stringify(manifest)+'\n'));
-    return {manifestPath,entryManifestPath:path.join(output,entryName),sourceCommit,version};
+    return {manifestPath,...(desktop?{}:{entryManifestPath:path.join(output,entryName)}),sourceCommit,version};
   }finally{prepared?.close();}
 }
-function admit(manifestPath,sourceCommit){
+function admit(manifestPath,sourceCommit,desktop=false){
+  const dataNames=desktop?resourceNames:[...resourceNames,entryName];
   if(typeof manifestPath!=='string'||!path.isAbsolute(manifestPath)||path.resolve(manifestPath)!==manifestPath)failure();
   const bytes=read(manifestPath,65536),value=JSON.parse(bytes),root=path.dirname(manifestPath);privateDirectory(root);
-  if(!value||Object.keys(value).sort().join(',')!=='dataFiles,guestManifestPath,kind,nativeFiles,sourceCommit,sourceInputs,version'||value.kind!=='aglit-mac-store-runtime-build-v1'||value.sourceCommit!==sourceCommit||
-    !Array.isArray(value.nativeFiles)||value.nativeFiles.length!==nativeNames.length||!Array.isArray(value.dataFiles)||value.dataFiles.length!==4||JSON.stringify(value.sourceInputs)!==JSON.stringify(pins(sourceCommit)))failure();
+  if(!value||Object.keys(value).sort().join(',')!=='dataFiles,guestManifestPath,kind,nativeFiles,sourceCommit,sourceInputs,version'||value.kind!==(desktop?desktopBuildKind:'aglit-mac-store-runtime-build-v1')||value.sourceCommit!==sourceCommit||
+    !Array.isArray(value.nativeFiles)||value.nativeFiles.length!==nativeNames.length||!Array.isArray(value.dataFiles)||value.dataFiles.length!==dataNames.length||JSON.stringify(value.sourceInputs)!==JSON.stringify(pins(sourceCommit)))failure();
   const parser=contract();assertCatalogHistory(sourceCommit,parser.parseCustomerGuestBaseline);assertImageCatalogHistory(sourceCommit);
   const source=admitCustomerMacVendorBootstrap(value.guestManifestPath);
   const verifyCopied=directory=>{
     for(const [index,name] of nativeNames.entries())if(value.nativeFiles[index]?.path!==name||JSON.stringify(value.nativeFiles[index])!==JSON.stringify({path:name,...prefix(read(path.join(directory,name),8*1024**2),parser)}))failure();
     for(const [index,name] of dataNames.entries()){const held=read(path.join(directory,name),2*1024**2);if(!value.dataFiles[index]||Object.keys(value.dataFiles[index]).sort().join(',')!=='bytes,path,sha256'||value.dataFiles[index].path!==name||value.dataFiles[index].bytes!==held.length||value.dataFiles[index].sha256!==hash(held))failure();}
-    if(!read(path.join(directory,entryName),16384).equals(entryBytes(sourceCommit,value.version)))failure();
-    const descriptor=parser.parseMacStoreEnginePackage(JSON.parse(read(path.join(directory,'store-vm-engine.json'),8192)));
+    if(!desktop&&!read(path.join(directory,entryName),16384).equals(entryBytes(sourceCommit,value.version)))failure();
+    const descriptor=parseEngine(JSON.parse(read(path.join(directory,engineDescriptor),8192)),parser,desktop);
     const native=prefix(read(path.join(directory,'store-vm-engine'),8*1024**2),parser);
     if(descriptor.sourceCommit!==sourceCommit||descriptor.version!==value.version||descriptor.codePrefixBytes!==native.bytes||descriptor.codePrefixSha256!==native.sha256)failure();
     const guestDescriptor=JSON.parse(read(path.join(directory,guest.descriptorName),65536));
@@ -152,11 +163,12 @@ function admit(manifestPath,sourceCommit){
   };
   const verify=()=>{clean(sourceCommit);if(!read(manifestPath,65536).equals(bytes)||JSON.stringify(value.sourceInputs)!==JSON.stringify(pins(sourceCommit)))failure();verifyCopied(root);};
   try{verify();}catch(error){source.close();throw error;}
-  return {manifest:value,entryManifestPath:path.join(root,entryName),resources:[...nativeNames,...dataNames.filter(name=>name!==entryName)].map(name=>({from:path.join(root,name),to:name})),verify,verifyCopied,close:()=>source.close()};
+  return {manifest:value,...(desktop?{}:{entryManifestPath:path.join(root,entryName)}),resources:[...nativeNames,...resourceNames].map(name=>({from:path.join(root,name),to:name})),verify,verifyCopied,close:()=>source.close()};
 }
 if(require.main===module){
-  const args=process.argv.slice(2),names=['--output','--node-headers','--version','--guest-manifest'];
-  if(args.length!==8||names.some((name,index)=>args[index*2]!==name))throw Error('Usage: build-mac-store-runtime.cjs --output <new-absolute-directory> --node-headers <existing-include-directory> --version <version> --guest-manifest <signed-manifest>');
-  build({output:args[1],nodeHeaders:args[3],version:args[5],guestManifestPath:args[7]}).then(result=>console.log(JSON.stringify(result))).catch(()=>{console.error('Mac Store runtime build is unconfirmed; preserve owned outputs.');process.exitCode=1;});
+  const args=process.argv.slice(2),desktop=args[0]==='--desktop',names=['--output','--node-headers','--version','--guest-manifest'];
+  if(desktop)args.shift();
+  if(args.length!==8||names.some((name,index)=>args[index*2]!==name))throw Error('Usage: build-mac-store-runtime.cjs [--desktop] --output <new-absolute-directory> --node-headers <existing-include-directory> --version <version> --guest-manifest <signed-manifest>');
+  build({output:args[1],nodeHeaders:args[3],version:args[5],guestManifestPath:args[7]},desktop).then(result=>console.log(JSON.stringify(result))).catch(()=>{console.error('Mac Store runtime build is unconfirmed; preserve owned outputs.');process.exitCode=1;});
 }
-module.exports={build,admit,assertCatalogHistory,assertImageCatalogHistory};
+module.exports={build,admit,admitDesktop:(file,source)=>admit(file,source,true),assertCatalogHistory,assertImageCatalogHistory};
