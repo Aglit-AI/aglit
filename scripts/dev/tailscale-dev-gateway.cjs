@@ -394,15 +394,18 @@ function start(filename) {
     // Vite module/asset GETs (Console under /remote-access, website at the root).
     const moduleRequest = /^(?:\/remote-access)?\/(?:@|src\/|node_modules\/|assets\/)/.test(requestPath);
     // The Dev Worker can close idle sockets before the gateway reuses them.
-    // Start handoff requests on fresh sockets instead of replaying a POST
-    // whose ticket may already have been issued or redeemed.
+    // Handoffs and signaling writes need a fresh connection because an
+    // unanswered POST may already have issued a ticket or advanced a peer.
     const browserHandoff = ['/api/users/me/web-handoff', '/auth/web-handoff/redeem',
       '/auth/session/sync', '/api/users/me/session-transfer', '/remote-access/api/auth',
       '/remote-access/api/auth/session'].includes(requestPath);
     const providerDiscovery = destination.port === config.apiPort && request.method === 'GET' &&
       (requestPath === '/auth/providers' || requestPath === '/auth/providers/');
+    const signalingWrite = destination.port === config.apiPort && request.method === 'POST' &&
+      requestPath.includes('/remote-desktop/webrtc/') && /\/(?:connect|sessions|offer|answer|ice)\/?$/.test(requestPath);
     const forward = (retry = 0) => {
-    const current = http.request({...destination, agent: devSourceRead ? devSourceAgent : stagingRequest || retry || browserHandoff || providerDiscovery ? false : undefined, method: request.method, path: browserRoute?.upstreamPath || destination.path || request.url,
+    const freshConnection = stagingRequest || retry || browserHandoff || providerDiscovery || signalingWrite;
+    const current = http.request({...destination, agent: devSourceRead ? devSourceAgent : freshConnection ? false : undefined, method: request.method, path: browserRoute?.upstreamPath || destination.path || request.url,
       headers: {...forwardedHeaders, host: upstreamHost, 'x-forwarded-proto': 'https', 'x-forwarded-host': upstreamHost}}, result => {
       upstreamMs = Math.round(performance.now() - started);
       // The web supervisor's flip 503 never reached a backend; retry it like a refused connection.
