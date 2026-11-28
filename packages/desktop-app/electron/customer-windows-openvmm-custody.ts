@@ -17,6 +17,8 @@ import type {CustomerWindowsGuestUser} from '../../host-app/electron/customer-wi
 import {customerWindowsGuestProgram} from '../../host-app/electron/customer-windows-guest-program';
 import {openVmmGuestUiProgram} from '../../host-app/electron/customer-windows-openvmm-ui-program';
 import {openCustomerWindowsOpenVmmAssets} from '../../host-app/electron/customer-windows-openvmm-assets';
+import {isPrivateCustomerProfile} from '../../host-app/electron/customer-host-package';
+import {isAdmittedDesktopWindowsVm,type AdmittedDesktopWindowsVm} from './desktop-windows-vm-runtime';
 import {bootCustomerWindowsOpenVmmBlankDisk} from '../../host-app/electron/customer-windows-openvmm-first-boot';
 import {customerVmResourceLimits,parseCustomerVmResources,type CustomerVmResourceState,type CustomerVmResources} from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import {parseComputerSetupResources,type ComputerSetupResources} from '../../host-setup-shared/src/contracts/customer-computer-resources';
@@ -62,27 +64,33 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
  private assetHandle?:ReturnType<typeof openCustomerWindowsOpenVmmAssets>;
  private get ssh(){if(!this.assetHandle)throw Error('Admitted OpenVMM resources required');return this.assetHandle.paths.ssh;}
  private get settingsKind(){return this.development?'aglit-openvmm-development-v1' as const:'aglit-windows-openvmm-v1' as const;}
- constructor(private readonly deps:CustomerWindowsGuestDependencies,private readonly development?:{assertDevelopment():void;assetsRoot:string}){this.root=path.join(deps.profile,'customer-windows-openvmm-v1');}
- private async native(requireEngine=true){this.deps.assertRuntime();if(process.platform!=='win32'||process.arch!=='x64')throw Error('Native Windows x64 required');this.development?.assertDevelopment();const f=await readCustomerWindowsNativeFacts();if(!f.client||f.build<22000)throw Error('Windows 11 client required');if(requireEngine&&(f.whpState!==1||!f.whpUsable||!f.hypervisorPresent))throw Error('Existing usable WHP required');if(this.binding&&(this.binding.sid!==f.sid||this.binding.hostBinding!==f.hostBinding))throw Error('Original Windows user and physical host required');this.binding??={sid:f.sid,hostBinding:f.hostBinding};await ensureCustomerWindowsPrivateDirectory(this.root);if(requireEngine)await this.assetsVerified();return f;}
+ constructor(private readonly deps:CustomerWindowsGuestDependencies,private readonly development?:{assertDevelopment():void;assetsRoot:string},
+  private readonly desktop?:{package:AdmittedDesktopWindowsVm;catalogId:string}){
+  if(desktop&&(development||!uuid.test(desktop.catalogId)||!isAdmittedDesktopWindowsVm(desktop.package)))throw Error('Original Desktop catalog VM required');
+  this.root=path.join(deps.profile,'customer-windows-openvmm-v1');
+ }
+ private async native(requireEngine=true,readOnly=false){this.deps.assertRuntime();if(process.platform!=='win32'||process.arch!=='x64')throw Error('Native Windows x64 required');this.development?.assertDevelopment();const f=await readCustomerWindowsNativeFacts();if(!f.client||f.build<22000)throw Error('Windows 11 client required');if(requireEngine&&(f.whpState!==1||!f.whpUsable||!f.hypervisorPresent))throw Error('Existing usable WHP required');if(this.binding&&(this.binding.sid!==f.sid||this.binding.hostBinding!==f.hostBinding))throw Error('Original Windows user and physical host required');this.binding??={sid:f.sid,hostBinding:f.hostBinding};if(readOnly){if(!isPrivateCustomerProfile(this.root))throw Error('Original private OpenVMM custody required');}else await ensureCustomerWindowsPrivateDirectory(this.root);if(requireEngine)await this.assetsVerified();return f;}
  // Metadata never grants execution; every native effect rechecks the live host and private root.
- private async record():Promise<CustomerWindowsGuestRecord|null>{this.deps.assertRuntime();const f=this.binding??await this.native(false),file=path.join(this.root,'current.json');let s:fs.Stats;try{s=fs.lstatSync(file);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return null;throw error;}if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size>4096)throw Error('Private original development VM required');const r=JSON.parse(fs.readFileSync(file,'utf8'));if(Object.keys(r).sort().join(',')!=='hostBinding,imageSha256,installationId,kind,phase,sid,vmId'||r.kind!=='customer-windows-guest-v1'||r.sid!==f.sid||r.hostBinding!==f.hostBinding||!uuid.test(r.vmId)||!uuid.test(r.installationId)||r.phase!=='setup'||!/^[a-f0-9]{64}$/.test(r.imageSha256))throw Error('Original OpenVMM user and host required');return r;}
+ private async record():Promise<CustomerWindowsGuestRecord|null>{this.deps.assertRuntime();const f=this.desktop?await this.native(false,true):this.binding??await this.native(false),file=path.join(this.root,'current.json');let s:fs.Stats;try{s=fs.lstatSync(file);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return null;throw error;}if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size>4096)throw Error('Private original development VM required');const r=JSON.parse(readOriginalMetadataBytes(file).toString('utf8'));if(Object.keys(r).sort().join(',')!=='hostBinding,imageSha256,installationId,kind,phase,sid,vmId'||r.kind!=='customer-windows-guest-v1'||r.sid!==f.sid||r.hostBinding!==f.hostBinding||!uuid.test(r.vmId)||this.desktop&&r.vmId!==this.desktop.catalogId||!uuid.test(r.installationId)||r.phase!=='setup'||!/^[a-f0-9]{64}$/.test(r.imageSha256))throw Error('Original OpenVMM user and host required');return r;}
  private settings():Settings {const file=path.join(this.root,'settings.json'),s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size>4096)throw Error('Private OpenVMM settings required');const v=JSON.parse(fs.readFileSync(file,'utf8'));if(Object.keys(v).sort().join(',')!=='installed,kind,prepared,resources,revision,sshPort,user,vncPort'||v.kind!==this.settingsKind||!['aglit','admin'].includes(v.user)||![v.sshPort,v.vncPort].every(n=>Number.isSafeInteger(n)&&n>1024&&n<65536)||typeof v.prepared!=='boolean'||typeof v.installed!=='boolean'||(!Number.isSafeInteger(v.revision)||v.revision<1))throw Error('Closed OpenVMM settings required');parseCustomerVmResources(v.resources,this.limits());if(v.resources.display!==null)throw Error('OpenVMM display changes unavailable');return v;}
  private writeSettings(v:Settings){const next=path.join(this.root,'settings-'+randomUUID()+'.tmp');fs.writeFileSync(next,JSON.stringify(v),{flag:'wx',mode:0o600});fs.renameSync(next,path.join(this.root,'settings.json'));}
  private limits(){return{...customerVmResourceLimits(os.cpus().length,os.totalmem()),cpuMin:2,memoryMinMiB:4096};}
  private async assetsVerified(){
-  this.assetHandle??=openCustomerWindowsOpenVmmAssets(this.development?.assetsRoot);
+  this.assetHandle??=openCustomerWindowsOpenVmmAssets(this.development?.assetsRoot,this.desktop?.package);
   this.assetHandle.assertCurrent();return this.assetHandle.paths;
  }
  async create(resources?:ComputerSetupResources,signal?:AbortSignal){
   signal?.throwIfAborted();
   const chosen=parseComputerSetupResources(resources??{cpuCount:2,memoryMiB:6144,diskGB:128});
   parseCustomerVmResources({cpuCount:chosen.cpuCount,memoryMiB:chosen.memoryMiB,display:null},this.limits());
-  if(await this.record())throw Error('Existing VM preserved');
-  const f=await this.native(),media=await this.deps.selectWindowsImage();if(!media)return null;
+  if(!this.desktop&&await this.record())throw Error('Existing VM preserved');
+  const f=await this.native();
+  if(this.desktop)await this.assertNeverCreated();
+  const media=await this.deps.selectWindowsImage();if(!media)return null;
   if(await digest(media.path,signal)!==media.sha256)throw Error('Verified original Windows ISO required');
   this.deps.assertRuntime();signal?.throwIfAborted();
   const assets=await this.assetsVerified();
-  const record:CustomerWindowsGuestRecord={kind:'customer-windows-guest-v1',sid:f.sid,hostBinding:f.hostBinding,installationId:randomUUID(),vmId:randomUUID(),phase:'setup',imageSha256:media.sha256};
+  const record:CustomerWindowsGuestRecord={kind:'customer-windows-guest-v1',sid:f.sid,hostBinding:f.hostBinding,installationId:randomUUID(),vmId:this.desktop?.catalogId??randomUUID(),phase:'setup',imageSha256:media.sha256};
   await this.deps.assertConsent('create-mini-computer',record.vmId);
   this.deps.assertRuntime();signal?.throwIfAborted();
   const machine=path.join(this.root,'machines',record.installationId);
@@ -99,7 +107,7 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
  }
  async ownerRecord(){const r=await this.record();if(!r)throw Error('Original OpenVMM guest required');return Object.freeze(r);}
  async ownerMetadata(){return this.ownerRecord();}
- async ownedPaths(){const r=await this.ownerRecord(),machine=path.join(this.root,'machines',r.installationId);for(const folder of [path.join(this.root,'machines'),machine]){const s=fs.lstatSync(folder);if(!s.isDirectory()||s.isSymbolicLink())throw Error('Original private OpenVMM machine required');await ensureCustomerWindowsPrivateDirectory(folder);}for(const name of ['system.vhdx','state.vmgs']){const file=path.join(machine,name),s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size<4096||fs.realpathSync(file).toLowerCase()!==file.toLowerCase())throw Error('Original OpenVMM disk and TPM state required');}return{root:this.root,machine,image:JSON.parse(fs.readFileSync(path.join(this.root,'media.json'),'utf8')).path};}
+ async ownedPaths(){const r=await this.ownerRecord(),machine=path.join(this.root,'machines',r.installationId);for(const folder of [path.join(this.root,'machines'),machine]){const s=fs.lstatSync(folder);if(!s.isDirectory()||s.isSymbolicLink())throw Error('Original private OpenVMM machine required');if(this.desktop){if(!isPrivateCustomerProfile(folder))throw Error('Original private OpenVMM machine required');}else await ensureCustomerWindowsPrivateDirectory(folder);}for(const name of ['system.vhdx','state.vmgs']){const file=path.join(machine,name),s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size<4096||fs.realpathSync(file).toLowerCase()!==file.toLowerCase())throw Error('Original OpenVMM disk and TPM state required');}return{root:this.root,machine,image:JSON.parse(fs.readFileSync(path.join(this.root,'media.json'),'utf8')).path};}
  async savedState(){const r=await this.record();return r?{state:r.phase,vmId:r.vmId}:{state:'new' as const};}
  async assertNeverCreated(){
   await this.native(false);
@@ -107,7 +115,13 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
  }
  async canResumeCreation(){return Boolean(await this.record());}
  async inspect():Promise<{state:'new'|'creating'|'setup';vmId?:string;runtime?:'running'|'stopped'}>{
-  const r=await this.record();if(!r)return{state:'new'};
+  this.deps.assertRuntime();
+  if(this.desktop){
+   try{fs.lstatSync(this.root);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return{state:'new'};throw error;}
+  }
+  const r=await this.record();
+  if(!r)return{state:this.desktop&&fs.readdirSync(this.root).length?'creating':'new'};
+  if(this.desktop){this.settings();await this.ownedPaths();}
   if(live.get(this.root)?.exitCode===null)return{state:'setup',vmId:r.vmId,runtime:'running'};
   const unknown={state:'setup' as const,vmId:r.vmId},file=path.join(this.root,'machines',r.installationId,'running.json');
   if(fs.existsSync(file)){

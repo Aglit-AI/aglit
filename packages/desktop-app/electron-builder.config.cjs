@@ -679,6 +679,35 @@ if (['darwin','win32'].includes(process.platform) && process.env.AGLIT_GITHUB_RE
   config.afterSign = async context => { oauth.verifyCopied(resources(context), true); await signed(context); oauth.verifyCopied(resources(context), true); };
 }
 
+if (process.env.AGLIT_DESKTOP_WINDOWS_VM_BUILD) {
+  if (!windowsArtifactSigning || process.platform !== 'win32' || process.arch !== 'x64' ||
+      process.env.AGLIT_GITHUB_RELEASE_PACKAGE !== 'desktop-app' || config.asar !== true ||
+      config.disableAsarIntegrity) throw Error('Signed Windows Desktop VM package required');
+  const repo = path.resolve(__dirname, '../..');
+  const source = require('node:child_process').execFileSync('git', ['-C',repo,'rev-parse','HEAD'],
+    {encoding:'utf8',windowsHide:true}).trim();
+  const vm = require('../../scripts/deploy/build-desktop-windows-vm.cjs').admit(process.env.AGLIT_DESKTOP_WINDOWS_VM_BUILD,source);
+  config.files.push(vm.manifest);
+  config.extraResources.push(...vm.resources);
+  config.electronFuses = {...config.electronFuses,enableEmbeddedAsarIntegrityValidation:true,onlyLoadAppFromAsar:true};
+  const before=config.beforePack, after=config.afterPack, signed=config.afterSign;
+  const resources=context=>path.join(context.appOutDir,'resources');
+  config.beforePack=async context=>{vm.verifyInputs();await before(context);};
+  config.afterPack=async context=>{await after(context);vm.verifyCopied(resources(context),false);};
+  config.afterSign=async context=>{
+    await signed(context);
+    const builderRoot=path.dirname(require.resolve('electron-builder'));
+    const signingRoot=path.dirname(require.resolve('app-builder-lib',{paths:[builderRoot]}));
+    const {getCurrentFuseWire,FuseV1Options}=require(require.resolve('@electron/fuses',{paths:[signingRoot]}));
+    const enabled=Buffer.from('1')[0];
+    const executable=path.join(context.appOutDir,context.packager.appInfo.productFilename+'.exe');
+    const fuses=await getCurrentFuseWire(executable);
+    if(fuses[FuseV1Options.EnableEmbeddedAsarIntegrityValidation]!==enabled ||
+        fuses[FuseV1Options.OnlyLoadAppFromAsar]!==enabled) throw Error('Original Desktop ASAR integrity fuses required');
+    vm.verifyCopied(resources(context),true);
+  };
+}
+
 require('./scripts/utils/codex-computer-use-bundle.cjs').configure(config, __dirname);
 require('./scripts/utils/open-computer-use-bundle.cjs').configure(config, __dirname);
 

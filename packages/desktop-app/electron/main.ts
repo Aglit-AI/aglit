@@ -8425,20 +8425,32 @@ async function initializeServices() {
       }) ? await import('./customer-host-session') : undefined;
       const customerRuntime = customerHostModule?.isCustomerHostRuntime();
       const profile = process.env.AGLIT_USER_DATA_PATH;
-      const isDirectMacVmOwner = () => process.platform === 'darwin' && process.arch === 'arm64' &&
-        app.isPackaged && !customerHostModule && !isCustomerVmOnlyHost() &&
+      const isDirectVmOwner = () => app.isPackaged && !customerHostModule && !isCustomerVmOnlyHost() &&
         process.env.AGLIT_LOCAL_GUEST !== '1' && process.env.AGLIT_MANAGED_RUNTIME !== '1' &&
         !parseBoolEnv(process.env.AGLIT_MANAGED_DEVICE, false) && !process.env.AGLIT_MANAGED_DEVICE_ID?.trim() &&
         !process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() && profile === storageManager.userDataPath &&
         profile === process.env.AGLIT_USER_DATA_PATH;
-      if (profile && isDirectMacVmOwner()) {
+      if (profile && isDirectVmOwner() && process.platform === 'darwin' && process.arch === 'arm64') {
         const { createDesktopMacVmModule } = await import('./desktop-mac-vm-module');
         const { registerDesktopVmModule } = await import('../api/src/services/computers/vm');
         registerDesktopVmModule(profile, 'darwin', createDesktopMacVmModule({
           profile, version: app.getVersion(), assertRuntime() {
-            if (!isDirectMacVmOwner()) throw new Error('Original Desktop VM owner required');
+            if (!isDirectVmOwner()) throw new Error('Original Desktop VM owner required');
           },
         }));
+      }
+      if (profile && isDirectVmOwner() && process.platform === 'win32' && process.arch === 'x64' &&
+          !(process as NodeJS.Process & { windowsStore?: boolean }).windowsStore) {
+        const { hasDesktopWindowsVmManifest } = await import('./desktop-windows-vm-runtime');
+        if (hasDesktopWindowsVmManifest()) {
+          const { createDesktopWindowsVmModule } = await import('./desktop-windows-vm-module');
+          const { registerDesktopVmModule } = await import('../api/src/services/computers/vm');
+          registerDesktopVmModule(profile, 'win32', createDesktopWindowsVmModule({
+            profile, getWindow: () => mainWindow ?? null, assertRuntime() {
+              if (!isDirectVmOwner()) throw new Error('Original Desktop VM owner required');
+            },
+          }));
+        }
       }
       const customerAccounts = customerRuntime && customerHostModule
         ? (await import('./customer-local-accounts')).mountCustomerLocalAccounts(storageManager, () => {

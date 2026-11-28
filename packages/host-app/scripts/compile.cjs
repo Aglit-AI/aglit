@@ -15,6 +15,7 @@ function own(name){const file=require.resolve(name+'/package.json',{paths:[contr
  const lines=section?.split('\n'),at=lines?.indexOf('      '+name+':'),version=at>=0?lines.slice(at+1,at+5).find(x=>x.startsWith('        version: '))?.slice(17).split('(')[0]:undefined;
  if(!version||p.version!==version)throw Error('Exact controller importer dependency required');return require(path.dirname(real));}
 function sourceAllowed(relative){
+ if(relative==='packages/desktop-app/scripts/utils/pe-authenticode.cjs')return true;
  // Fixed authenticated guest transport shared with the CLI bootstrap.
  if(relative==='packages/cli/src/control.cjs')return true;
  // Pure provider contracts and their release metadata; native transport stays with the Host.
@@ -30,7 +31,7 @@ function sourceAllowed(relative){
  // Pure ordered manifest digest shared with the Desktop producer; never its runtime.
  if(relative==='packages/desktop-app/scripts/utils/build-info-fingerprint.js')return true;
  // Only the VM engines enter the Store controller, never the Desktop runtime.
- if(['customer-vm-controller-main.ts','customer-mac-store-consumer.ts','customer-mac-store-custody.ts','customer-windows-setup.ts','customer-windows-guest-runtime.ts','customer-mac-store-runtime.ts','customer-windows-custody.ts','customer-windows-openvmm-custody.ts'].some(name=>relative==='packages/desktop-app/electron/'+name))return true;
+ if(['customer-vm-controller-main.ts','customer-mac-store-consumer.ts','customer-mac-store-custody.ts','customer-windows-setup.ts','customer-windows-guest-runtime.ts','customer-mac-store-runtime.ts','customer-windows-custody.ts','customer-windows-openvmm-custody.ts','desktop-windows-vm-runtime.ts'].some(name=>relative==='packages/desktop-app/electron/'+name))return true;
  if(['public-release-selection.cjs','public-update-poll-journal.cjs','github-package-contract.cjs','github-package-release.schema.json','desktop-release-environment.schema.json','customer-installer-manifest.schema.json','customer-installer-windows-manifest.schema.json'].some(name=>relative==='scripts/deploy/'+name))return true;
  if(relative.includes('node_modules/'))return !/(@openai|@anthropic|gemini|qwen|copilot|onnx|transformers|mediapipe|better-sqlite|robotjs|sharp|cloudflared)/i.test(relative)&&!/(?:^|\/)(?:react|react-dom|postcss|tailwindcss)(?:@|\/|$)/i.test(relative);
  // The existing native credential-policy module imports this authoritative contract.

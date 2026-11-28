@@ -90,6 +90,17 @@ function buildInside(packageName,platform,policy,reservation){
     env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY=path.join(workspace,'oauth-proxy');
     run(['scripts/dev/stage-oauth-proxy.mjs',env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY],env);
    }
+   if(platform==='win'&&process.env.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT){
+    need(!unsigned&&require('../../packages/desktop-app/scripts/utils/windows-artifact-signing.cjs').settings(env),
+      'Windows Desktop VM builds require the existing Windows Artifact Signing configuration');
+    run(['-e',"require('./scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies('packages/host-app')"],env,'host-native-dependencies');
+    const nativeOutput=path.join(workspace,'desktop-openvmm');
+    const pin=env.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT_SHA256;
+    need(/^[a-f0-9]{64}$/.test(pin||''),'Windows Desktop VM native input must be pinned in the Desktop runner descriptor');
+    run(['scripts/deploy/build-desktop-windows-vm.cjs',source,nativeOutput,env.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT,pin],
+      env,'desktop-native-vm');
+    env.AGLIT_DESKTOP_WINDOWS_VM_BUILD=nativeOutput;
+   }
    if(platform==='win'&&(process.env.AGLIT_BUNDLE_RUNTIME_TOOLS||'').trim()!=='0')require('../../packages/desktop-app/scripts/utils/windows-claude-package.cjs').prepareWindowsClaude({projectRoot:root,packageNodeModules:path.join(root,'packages/desktop-app/node_modules')});
    // The normal deploy command requires production configuration. Public builds
    // use only these checked-in public values, never the operator's env files.

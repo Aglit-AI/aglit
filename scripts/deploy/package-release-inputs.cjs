@@ -21,6 +21,7 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/asar-closed-inventory.py',
  'scripts/deploy/bootstrap-host-mac-pnpm.cjs',
  'scripts/deploy/build-github-package.cjs',
+ 'scripts/deploy/build-desktop-windows-vm.cjs',
  'scripts/deploy/build-stage.cjs',
  'scripts/deploy/clone-package-publication-asset.py',
  'scripts/deploy/cloudflare-deploy-auth.cjs',
@@ -352,7 +353,20 @@ function releaseInputs(packageName,platform,readManifest){
   for(const relative of ['packages/public-api/src/worker','packages/public-api/src/auth/deployment.ts','packages/public-api/src/core/services/user-information-service.ts','packages/public-api/src/core/services/public-user-profile.ts','packages/public-api/src/core/services/account-trial-policy.ts','packages/public-api/src/services/passkey-service.ts','packages/public-api/src/services/session-authority.ts','packages/host-app/electron','packages/host-app/scripts/compile.cjs','packages/public-api/infra/scripts/verify-remote-ui.cjs','packages/host-app/src/managed-viewer-route-policy.ts','packages/host-app/schema/customer-windows-guest-credential-policy.schema.json','packages/host-app/schema/host-generation.schema.json','packages/model-proxy-service/src','packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs','packages/host-setup-shared/src/contracts/oauth-proxy-release.d.cts'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS,'scripts/build','scripts/dev','scripts/install','scripts/sync','scripts/tools','scripts/vm/mac/customer-vendor-consumer.schema.json','packages/chrome-extension',
    'packages/host-app/src/managed-viewer-route-policy.ts',
+   'packages/cli/bin',
+   'packages/cli/src',
+   'packages/cli/package.json',
+   'packages/cli/README.md',
+   'packages/host-app/package.json',
    'packages/host-app/windows-store-identity.json',
+   'packages/host-app/native/windows-profile-acl.cpp',
+   'packages/host-app/scripts/build-windows-openvmm-assets.cjs',
+   'packages/host-app/scripts/windows-openvmm-pins.cjs',
+   'packages/host-app/scripts/build-windows-profile-acl.cjs',
+   'packages/host-app/scripts/run-windows-native-compiler.cjs',
+   'packages/host-app/scripts/run-windows-native-compiler.ps1',
+   'packages/host-app/schema/windows-native-compiler.schema.json',
+   'packages/host-app/schema/windows-openvmm-assets.schema.json',
    'packages/host-app/schema/customer-windows-guest-credential-policy.schema.json',
    'packages/host-app/schema/host-generation.schema.json',
   ]:['scripts','packages/chrome-extension','packages/host-app/windows-store-identity.json'])paths.add(relative);
@@ -373,7 +387,7 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/desktop-app/scripts/store-package-commands.cjs');
   paths.add('packages/desktop-app/scripts/prepare-windows-store-submission.cjs');
   // The VM implementation is shared with the existing thin Store controller.
-  for(const name of ['customer-vm-controller-main.ts','customer-mac-store-consumer.ts','customer-mac-store-custody.ts','customer-windows-setup.ts','customer-windows-guest-runtime.ts','customer-mac-store-runtime.ts','customer-windows-custody.ts','customer-windows-openvmm-custody.ts'])paths.add('packages/desktop-app/electron/'+name);
+  for(const name of ['customer-vm-controller-main.ts','customer-mac-store-consumer.ts','customer-mac-store-custody.ts','customer-windows-setup.ts','customer-windows-guest-runtime.ts','customer-mac-store-runtime.ts','customer-windows-custody.ts','customer-windows-openvmm-custody.ts','desktop-windows-vm-runtime.ts'])paths.add('packages/desktop-app/electron/'+name);
   if(platform==='mac')paths.add('packages/desktop-app/native/mac-store-vm-engine.swift');
   if(platform==='win'){
    // Host bundles the same fixed clone source even when the Windows branch never executes it.

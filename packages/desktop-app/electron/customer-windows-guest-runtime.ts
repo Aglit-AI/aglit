@@ -1,3 +1,4 @@
+import type { AdmittedDesktopWindowsVm } from './desktop-windows-vm-runtime';
 import {startWindowsCustomerDevelopmentForward,closeWindowsCustomerDevelopmentForwards} from '../../host-app/electron/customer-windows-development-forward';
 import {getWindowsDevelopmentSourceCapability} from '../../host-app/electron/customer-windows-development-capability';
 import type {WindowsSourceDependencies,WindowsOriginalDevelopmentGuest} from '../../host-app/electron/customer-windows-development-contract';
@@ -216,7 +217,7 @@ $response=$request.GetResponse();try{
 export type CustomerWindowsDevelopmentApplication=(()=>Readonly<{baseline:CustomerWindowsDevelopmentGuestBaseline;archivePath:string}>)&{baselineForSource?:(sourceCommit:string)=>CustomerWindowsDevelopmentGuestBaseline|undefined;codexPackagePath?:()=>string|undefined;archiveRetirementCandidates?:()=>ReadonlyArray<{sourceCommit:string;sha256:string;bytes:number}>;canaryDiagnostic?:()=>string};
 export class CustomerWindowsGuestRuntime {
  private readonly storage: ReturnType<typeof windowsRecordStorage>;
- constructor(private readonly deps:{custody:CustomerWindowsCustody;storage:CustomerWindowsStorage;assertRuntime():void;developmentApplication?:CustomerWindowsDevelopmentApplication;developmentSource?:WindowsSourceDependencies}){this.storage=windowsRecordStorage(deps.storage);}
+ constructor(private readonly deps:{custody:CustomerWindowsCustody;storage:CustomerWindowsStorage;assertRuntime():void;developmentApplication?:CustomerWindowsDevelopmentApplication;developmentSource?:WindowsSourceDependencies;desktopVm?:AdmittedDesktopWindowsVm}){this.storage=windowsRecordStorage(deps.storage);}
  private async location(){this.deps.assertRuntime();if(!this.storage.isAvailable())throw new Error('Windows protected guest storage unavailable');return this.deps.custody.ownedPaths();}
  private async load():Promise<SecretRecord|null>{
   const paths=await this.location();const file=path.win32.join(paths.root,'guest-provisioning.dpapi');
@@ -802,7 +803,7 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
  async installCliApplication(signal:AbortSignal):Promise<CustomerWindowsApplicationBootstrap>{
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw Error('Original enrolled Windows VM required');
   await this.assertEnrolledVm(v.vmId);await this.ensureHostTransport(v);
-  const artifact=await customerCliBootstrapResource(),data={owner:v.enrollment,descriptor:artifact.cliBootstrap};
+  const artifact=await customerCliBootstrapResource(this.deps.desktopVm),data={owner:v.enrollment,descriptor:artifact.cliBootstrap};
   const plan=JSON.parse(await this.runRecord(v,customerWindowsCliBootstrapPlan,data,signal,30000));
   if(!plan||Object.keys(plan).sort().join(',')!=='path,present'||typeof plan.present!=='boolean'||typeof plan.path!=='string'||
     !path.win32.isAbsolute(plan.path)||!plan.path.endsWith('\\host-transport-v1\\cli-bootstrap\\'+artifact.sha256+'.zip'))throw Error('Fixed original CLI bootstrap destination required');

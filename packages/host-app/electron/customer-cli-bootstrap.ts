@@ -8,18 +8,23 @@ import {archiveName,descriptorName,parseCustomerCliBootstrap,type CustomerCliBoo
 import {isCustomerHostRuntime} from './customer-host-runtime';
 import {isAdmittedMacVmRuntime,type AdmittedMacStoreRuntime} from '../../desktop-app/electron/customer-mac-store-runtime';
 
+import {isAdmittedDesktopWindowsVm,type AdmittedDesktopWindowsVm} from '../../desktop-app/electron/desktop-windows-vm-runtime';
+
 export type CustomerCliBootstrapArtifact = Readonly<{file:string;sha256:string;cliBootstrap:CustomerCliBootstrap}>;
 const stamp=(s:fs.Stats)=>[s.dev,s.ino,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
 /** Only resources of the original admitted Host, never renderer-selected paths. */
-export async function customerCliBootstrapResource(desktopVm?:Readonly<AdmittedMacStoreRuntime>):Promise<CustomerCliBootstrapArtifact> {
+export async function customerCliBootstrapResource(desktopVm?:Readonly<AdmittedMacStoreRuntime>|AdmittedDesktopWindowsVm):Promise<CustomerCliBootstrapArtifact> {
   const capability=process.platform==='darwin'?getMacDevelopmentSourceCapability():getWindowsDevelopmentSourceCapability();
   if(capability)return sourceCliBootstrap(capability);
-  if (!isCustomerHostRuntime() && !(isAdmittedMacVmRuntime(desktopVm) && desktopVm.mode==='desktop')) throw Error('Original native VM package required');
+  const windowsDesktop = isAdmittedDesktopWindowsVm(desktopVm) ? desktopVm : undefined;
+  if (!windowsDesktop && !isCustomerHostRuntime() && !(isAdmittedMacVmRuntime(desktopVm) && desktopVm.mode==='desktop')) throw Error('Original native VM package required');
   const manifest = path.join(process.resourcesPath,descriptorName), file = path.join(process.resourcesPath,archiveName);
   const metadata = fs.lstatSync(manifest);
   if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.nlink !== 1 || metadata.size < 1 || metadata.size > 4096)
     throw Error('Packaged CLI bootstrap descriptor required');
-  const before = stamp(metadata), descriptor = parseCustomerCliBootstrap(JSON.parse(fs.readFileSync(manifest,'utf8')));
+  const before = stamp(metadata), manifestBytes = fs.readFileSync(manifest);
+  windowsDesktop?.assertFile(descriptorName,manifestBytes);
+  const descriptor = parseCustomerCliBootstrap(JSON.parse(manifestBytes.toString('utf8')));
   if (stamp(fs.lstatSync(manifest)) !== before) throw Error('CLI bootstrap descriptor changed');
   const stat = fs.lstatSync(file), original = stamp(stat);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size !== descriptor.archiveBytes)

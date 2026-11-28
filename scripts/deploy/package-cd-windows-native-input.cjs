@@ -12,7 +12,7 @@ signerNames.push(...Object.values(artifactSigningNames));
 function environment(base,admission){
  if(admission.policy==='unsigned-build-only'&&signerNames.some(k=>Boolean(base[k])))fail();
  if(['AGLIT_CUSTOMER_WINDOWS_ALLOW_UNSIGNED_MANAGED','AGLIT_MANAGED_PLAIN_FILES','AGLIT_DESKTOP_DIST_SOURCE','SKIP_CODE_SIGNING'].some(k=>Boolean(base[k])))fail();
- const env={...base};for(const k of Object.keys(env))if(k.startsWith('AGLIT_CUSTOMER_')||['AGLIT_GITHUB_WINDOWS_SIGNING_POLICY','APPLE_NOTARY_PROFILE','CSC_NAME','NODE_OPTIONS','NODE_PATH',...Object.values(artifactSigningNames)].includes(k))delete env[k];
+ const env={...base};for(const k of Object.keys(env))if(k.startsWith('AGLIT_CUSTOMER_')||['AGLIT_GITHUB_WINDOWS_SIGNING_POLICY','AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT','AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT_SHA256','APPLE_NOTARY_PROFILE','CSC_NAME','NODE_OPTIONS','NODE_PATH',...Object.values(artifactSigningNames)].includes(k))delete env[k];
  return {...env,...admission.environment,AGLIT_GITHUB_WINDOWS_SIGNING_POLICY:admission.policy,AGLIT_LOW_RESOURCE_NICE:'19'};
 }
 // A completed staging build keeps its original input seal when separately reviewed
@@ -68,6 +68,8 @@ async function admit({sourceRoot,source,packageName,selector=process.env.AGLIT_P
  }
  files.unchanged(selector,original);sourceUnchanged?.();
  const env=Object.fromEntries(inputs.map(([key,pin])=>[key,pin.path]));
+ if(value.inputs.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT)
+  env.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT_SHA256=value.inputs.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT.sha256;
  // Only the runner's native input selects Artifact Signing; its secret is read at signing time.
  if(value.artifactSigning)for(const [key,name] of Object.entries(artifactSigningNames))if(value.artifactSigning[key]!==undefined)env[name]=value.artifactSigning[key];
  if(value.publisher)Object.assign(env,{WIN_CERT_SHA1:value.publisher.certificateThumbprint,AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT:value.publisher.subject,AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT:value.publisher.certificateThumbprint});
