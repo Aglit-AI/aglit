@@ -25,7 +25,7 @@ export function createAccountServerController(adapter:{
  let pending=false,error:string|null=null,active=0;const billing=new Map<string,boolean>();
  async function discover(value:string){
   const origin=accountServerOrigin(value,adapter.allowLoopback);
-  const data=await withAccountRequestTimeout(signal=>discoverAccountLoginProviders(origin,signal));
+  const data=await discoverAccountLoginProviders(origin);
   if(data.version!==1||data.deploymentMode!=='self-hosted'||!Array.isArray(data.providers)||data.providers.length>16)throw Error('This endpoint is not an Aglit self-hosted server.');
   const providers:AccountServerProvider[]=data.providers.filter((p:any)=>p.protocol==='oidc'||p.protocol==='native'&&['google','apple'].includes(p.id)).map((p:any)=>{
    if(typeof p.id!=='string'||!/^[a-z][a-z0-9-]{0,47}$/.test(p.id)||typeof p.displayName!=='string'||!p.displayName.trim()||p.displayName.length>80)throw Error('Invalid sign-in provider metadata.');

@@ -9,14 +9,13 @@ export function useLoginProviders(origin: string, enabled = true) {
     if (!enabled) return;
     let live = true;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10000);
     setResult(null);
     void discoverAccountLoginProviders(origin, controller.signal).then(data => {
       if (live) setResult({origin, data});
     }).catch(() => {
       if (live) setResult({origin, error: 'Sign-in options could not be loaded. Try again.'});
-    }).finally(() => clearTimeout(timer));
-    return () => {live = false; clearTimeout(timer); controller.abort();};
+    });
+    return () => {live = false; controller.abort();};
   }, [origin, enabled, retry]);
   const current = result?.origin === origin ? result : null;
   return {providers: current?.data?.providers ?? [], discovery: current?.data,
