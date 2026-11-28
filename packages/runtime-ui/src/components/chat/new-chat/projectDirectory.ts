@@ -11,6 +11,18 @@ const isSystemProjectName = (value: string) => {
 
 export const isVisibleProjectDirectory = (path: string, name = projectName(path)) =>
   !isSystemProjectName(name) && !path.split(/[\\/]/).some(isSystemProjectName);
+
+export function isVisibleRegisteredProject(project: { id: string; name: string; path: string; requires_mount?: boolean }) {
+  if (isVisibleProjectDirectory(project.path, project.name)) return true;
+  if (project.requires_mount !== true || isSystemProjectName(project.name)) return false;
+  // A registered follower can point at a private placeholder until its project is opened by ID.
+  const parts = project.path.split(/[\\/]/).filter(Boolean);
+  const [app, drive, state, employee, binding, source] = parts.slice(-6);
+  return app === '.aglit-ai' && /^drive(?:-dev|-staging)?$/.test(drive) && state === 'state' &&
+    /^[a-z0-9][a-z0-9_.-]*$/i.test(employee) && binding.startsWith(`${project.id}.`) && source === 'source' &&
+    !parts.slice(0, -6).some(isSystemProjectName);
+}
+
 export const projectSeparator = (path: string) => path.includes('\\') ? '\\' : '/';
 export function directoryCompletionQuery(input: string) {
   const value = input.trimStart();

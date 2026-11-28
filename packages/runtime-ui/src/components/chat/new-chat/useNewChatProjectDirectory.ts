@@ -1,5 +1,5 @@
 import { subscribePhoneSync } from '../../../services/mobile-folder-sync';
-import { isVisibleProjectDirectory, projectName } from './projectDirectory';
+import { isVisibleProjectDirectory, isVisibleRegisteredProject, projectName } from './projectDirectory';
 import { useProjectEmployeeIdentity } from './useProjectEmployeeIdentity';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { p1_systemTools } from '../../../generated/tool-client';
@@ -41,7 +41,7 @@ type ProjectContext = {employeeId?: string | null; deviceId?: string | null; tea
 const sharedProjects = (data: unknown): SharedProject[] | null => {
   if (!data || typeof data !== 'object' || !('team_projects' in data) || !Array.isArray(data.team_projects)) return null;
   return data.team_projects.filter((value): value is SharedProject => !!value && typeof value.id === 'string' && typeof value.name === 'string' &&
-    typeof value.path === 'string' && value.path.length > 0 && value.path.length <= 4096 && typeof value.enabled === 'boolean' && isVisibleProjectDirectory(value.path, value.name));
+    typeof value.path === 'string' && value.path.length > 0 && value.path.length <= 4096 && typeof value.enabled === 'boolean' && isVisibleRegisteredProject(value));
 };
 const pathKey = (value: string) => {
   const normalized = value.replace(/\\/g, '/').replace(/\/$/, '');
@@ -149,8 +149,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         ]);
         if (!current || request !== latestLoad || version !== revision.current || activeIdentity.current !== identity) return;
         const data = result.data;
-        const listed = sharedProjects(data);
-        const shared = reviewOnly ? listed?.map(project => ({...project, requires_mount: false})) : listed;
+        const shared = sharedProjects(data);
         if (!result.success || !data || typeof data !== 'object' || !shared) return;
         const authoritative = !('sync_unavailable' in data && data.sync_unavailable);
         const saved = rememberedChoice.current.scope === scope ? rememberedChoice.current : readChoice(scope, reviewOnly);
@@ -164,13 +163,13 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
           const savedPath = saved.path;
           const remembered = available.find(project => saved.id ? project.id === saved.id : !!savedPath &&
             (pathKey(project.path) === pathKey(savedPath) || project.mountedPath === savedPath));
-          if ((remembered?.requires_mount && (!remembered.enabled || !remembered.mountedPath || remembered.mountedPath !== savedPath)) || (saved.id && !remembered)) {
+          if ((!reviewOnly && remembered?.requires_mount && (!remembered.enabled || !remembered.mountedPath || remembered.mountedPath !== savedPath)) || (saved.id && !remembered)) {
             setSelection({scope, path:null, projects:available.map(project => project.path)});
             setFailure({scope, error:'The synced project is unavailable. Check that its source computer is online, then select it again before editing.'});
             return;
           }
-          if (remembered?.requires_mount) return;
-          const fallback = defaultProject(available.filter(project => !project.requires_mount || project.mountedPath), readProjects(scope));
+          if (!reviewOnly && remembered?.requires_mount) return;
+          const fallback = defaultProject(available.filter(project => reviewOnly || !project.requires_mount || project.mountedPath), readProjects(scope));
           const selected = saved.path ?? fallback?.mountedPath ?? fallback?.path ?? null;
           persist(selected, recentProjects(selected, available, readProjects(scope), false));
           setFailure({scope, error:''});
@@ -185,7 +184,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
           (pathKey(project.path) === pathKey(lastUsed.path) || project.mountedPath === lastUsed.path)) : undefined;
         const selected = (remembered ?? preferred)?.path ?? (!reviewOnly && !rememberedId ? local : null) ?? defaultProject(shared, readProjects(scope))?.path ?? null;
         const project = shared.find(item => item.enabled && item.path === selected);
-        if (project?.requires_mount) {
+        if (!reviewOnly && project?.requires_mount) {
           const restoreKey = JSON.stringify([identity, project.id]);
           if (refusedRestores.current.has(restoreKey)) {
             setSelection({scope, path:null, projects:shared.map(item => item.path)});
@@ -261,7 +260,8 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     if (request.scope === scope && request.version === revision.current) register(request.next, request.version);
   }, [scope, employeeId, register]);
   const select = useCallback((next: string) => {
-    if (!isVisibleProjectDirectory(next)) return;
+    const project = catalog.current.scope === scope ? catalog.current.projects.find(item => item.path === next || item.mountedPath === next) : undefined;
+    if (!isVisibleProjectDirectory(next) && (!project?.enabled || !isVisibleRegisteredProject(project))) return;
     const version = ++revision.current;
     const rememberSelection = async () => {
       if (!account) return;
@@ -270,8 +270,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         rememberLastUsedProject(account, preferenceDevice, next);
     };
     pending.current = null;
-    const project = catalog.current.scope === scope && catalog.current.projects.find(item => item.path === next || item.mountedPath === next);
-    if (project && project.requires_mount) {
+    if (!reviewOnly && project?.requires_mount) {
       setSelection({scope, path:null, label:project.name, projects:readProjects(scope)});
       setFailure({scope, error:''});
       refusedRestores.current.delete(JSON.stringify([identity, project.id]));
@@ -285,7 +284,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     persist(next, [next, ...readProjects(scope).filter(path => pathKey(path) !== pathKey(next))].slice(0, 20));
     setFailure({scope, error: ''});
     if (catalog.current.scope !== scope || !catalog.current.projects.some(project => pathKey(project.path) === pathKey(next))) register(next, version);
-  }, [scope, persist, register, identity, openShared, account, deviceId]);
+  }, [scope, persist, register, identity, openShared, account, deviceId, reviewOnly]);
   const clearDraftProject = useCallback(() => {
     if (reviewOnly || activeIdentity.current !== identity) return;
     revision.current++;

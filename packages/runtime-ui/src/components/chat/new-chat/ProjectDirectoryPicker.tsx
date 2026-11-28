@@ -5,7 +5,7 @@ import type { SharedProject } from './useNewChatProjectDirectory';
 import { p1_systemTools } from '../../../generated/tool-client';
 import { Dialog } from '../../Dialog';
 import { MiddleEllipsis } from '../../ui/MiddleEllipsis';
-import { browseProject, directoryCompletionQuery, isVisibleProjectDirectory, projectName, projectSeparator, type ProjectDirectory } from './projectDirectory';
+import { browseProject, directoryCompletionQuery, isVisibleProjectDirectory, isVisibleRegisteredProject, projectName, projectSeparator, type ProjectDirectory } from './projectDirectory';
 
 const primaryButtonStyle = { backgroundColor: 'var(--aglit-ink)', color: 'var(--aglit-surface)' };
 const button = 'rounded-lg border border-neutral-200 px-3 py-2 text-xs disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-neutral-500';
@@ -91,10 +91,11 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
   };
   const choose = async (path = input.trim()) => {
     if (!supported || saving || !path) return;
-    if (!isVisibleProjectDirectory(path)) { setError('Choose a project folder outside system folders.'); return; }
+    const registered = teamProjects.find(project => project.path === path && project.enabled && isVisibleRegisteredProject(project));
+    if (!registered && !isVisibleProjectDirectory(path)) { setError('Choose a project folder outside system folders.'); return; }
     setSaving(true); setError('');
     try {
-      const resolved = teamProjects.find(project => project.path === path && project.enabled && isVisibleProjectDirectory(project.path, project.name)) ?? await browseProject(employeeId, path);
+      const resolved = registered ?? await browseProject(employeeId, path);
       if (!alive.current) return;
       onSelect(resolved.path);
       if (!embedded) onClose();
@@ -104,7 +105,7 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
   const matches = (path: string, name = projectName(path)) => `${name} ${path}`.toLocaleLowerCase().includes(search.toLocaleLowerCase());
   const cards = new Map<string, SharedProject>();
   for (const project of teamProjects) {
-    if (!isVisibleProjectDirectory(project.path, project.name) || (onAddProject && !project.enabled)) continue;
+    if (!isVisibleRegisteredProject(project) || (onAddProject && !project.enabled)) continue;
     const current = cards.get(project.id);
     if (!current || project.path === value ||
       current.path !== value && (project.enabled && !current.enabled || !project.requires_mount && current.requires_mount)) {
