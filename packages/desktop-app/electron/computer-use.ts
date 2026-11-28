@@ -541,7 +541,9 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
           throw Error('Grant Screen Recording to the active screen capture service in System Settings');
         const { WindowRecordingService } = await import('../api/src/services/core/window/window-recording-service');
         const frame = await container.resolve(WindowRecordingService)
-          .captureDisplayScreenshotBuffer(1, { format: 'jpeg', quality: 85, width: 1280, height: 720 });
+          .captureDisplayScreenshotBuffer(1, {
+            format: 'jpeg', quality: 85, width: 1280, height: 720, nativeOwnerOnly: true,
+          });
         if (!frame.length || frame.length > 1024 * 1024) throw Error('Invalid desktop capture size');
         return { jpeg: frame.toString('base64') };
       }
