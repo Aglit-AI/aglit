@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import { publishDeviceChange } from '../core/device-change-bus';
 import { AglitProjectDrive } from './aglit-project-drive.cjs';
 import { ensureAglitDrive } from './aglit-drive-discovery.cjs';
@@ -78,8 +79,15 @@ export class FolderSyncService {
     const hiddenPaths = await nativeHiddenProjectPaths(sources);
     const projectViews = await Promise.all(folders.map(async folder => {
       const name = folder.local_path.split(/[\\/]/).filter(Boolean).at(-1) ?? '';
-      const hidden = isHiddenProjectName(folder.name) || isHiddenProjectName(name) ||
-        folder.role === 'share' && (hiddenPaths.has(folder.local_path) || await hasHiddenProjectMarker(folder.local_path));
+      let hidden = isHiddenProjectName(folder.name) || isHiddenProjectName(name);
+      if (folder.role === 'share' && !hidden) {
+        // Keep a removed source in sync settings so its owner can rebind it.
+        const unavailable = await stat(folder.local_path).then(
+          info => !info.isDirectory(),
+          error => error.code === 'ENOENT' || error.code === 'ENOTDIR',
+        );
+        hidden = unavailable || hiddenPaths.has(folder.local_path) || await hasHiddenProjectMarker(folder.local_path);
+      }
       return hidden ? { ...folder, picker_hidden: true } : folder;
     }));
     return {employee_id:scope.employeeId, folders:projectViews,
