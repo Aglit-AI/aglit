@@ -3127,7 +3127,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     rootPublicDevicesAuthMissingRef.current = false;
     invalidateRemoteUserDeviceListCache();
   }, []);
-  const { onRetry: handleRetry, retryLabel } = useRemoteAuthRecoveryAction({
+  const { onRetry: retryAuth, retryLabel: authRetryLabel } = useRemoteAuthRecoveryAction({
     hasOAuthCallbackFailed,
     openNormalSignIn,
     runAuthCheck,
@@ -3135,6 +3135,20 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     setIsInitializing,
     setIsRemoteScopeSwitching,
   });
+  const canVerifySelectedDevice = Boolean(
+    canPromptForRemoteLogin && !isMobileEmbed && accountScopeEmail &&
+    effectiveRemoteHeaderSelectedDeviceId && isRemoteDeviceEnrollmentRequired(bootstrapError)
+  );
+  const handleRetry = useCallback(() => {
+    if (!canVerifySelectedDevice) {
+      retryAuth();
+      return;
+    }
+    setShowTwoFactorPage(true);
+    setError(null);
+    setTransientBootstrapError(null);
+  }, [canVerifySelectedDevice, retryAuth]);
+  const retryLabel = canVerifySelectedDevice ? 'Verify browser' : authRetryLabel;
 
   useEffect(() => {
     setRemoteBootstrapState({
