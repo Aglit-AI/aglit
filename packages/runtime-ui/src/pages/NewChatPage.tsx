@@ -3543,7 +3543,11 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
         );
         setPreservedStreamSessionId(sessionId);
         requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, optimisticStreamId));
-        if (isRemoteScopedLocation()) {
+        // The verified web route has already passed device bootstrap. Start the
+        // authorized capture request without another preflight; embedded clients
+        // can enter this path with only native bridge credentials.
+        if (isRemoteScopedLocation() &&
+            (!isRemoteScopedRoute || !remoteRuntimeAuthReady || detectMobileEmbed())) {
           try {
             await runtimeAPI.checkAuth(sessionId);
           } catch (authError) {
@@ -3709,6 +3713,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     remoteScopedChatAgentReady,
     remoteScopedAgentReady,
     remoteScopedDesktopStreamAuthReady,
+    remoteRuntimeAuthReady,
     nativeAgent,
     useLocalDesktopTransport,
     effectiveRemoteDeviceId,
