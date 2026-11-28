@@ -18,9 +18,9 @@ export function CustomerProviderModelSelection({ providers, provider, onProvider
     <option value="">Choose a model</option>
     {models.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
   </CustomerSetupModelSelect>;
-  return <div className={compact ? 'space-y-3' : 'space-y-7'}>
+  return <div className={compact ? 'mx-auto w-full max-w-sm space-y-3' : 'space-y-7'}>
     <div role="radiogroup" aria-label="AI provider" className={layout === 'grid'
-      ? `grid min-w-0 grid-cols-2 ${compact ? 'gap-2 [&>button]:gap-2 [&>button]:py-2' : 'gap-x-8 gap-y-5 pb-2 pt-3'}`
+      ? `grid min-w-0 grid-cols-2 ${compact ? 'gap-2' : 'gap-x-8 gap-y-5 pb-2 pt-3'}`
       : 'flex min-w-0 flex-nowrap gap-3 overflow-x-auto pb-2 pt-3 [&>button]:w-28 [&>button]:shrink-0'}
       onKeyDown={event => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -35,7 +35,7 @@ export function CustomerProviderModelSelection({ providers, provider, onProvider
       {choices.map(option => <CustomerSetupProviderButton key={option.id} id={option.id} label={option.label}
         connected={Boolean(option.connected)} selected={provider === option.id} unsupported={false}
         accountSetupRequired={Boolean(option.accountSetupRequired)} disabled={disabled}
-        appearance={appearance} icon={icon?.(option.id)} onSelect={() => onProviderChange(option.id)} />)}
+        appearance={appearance} compact={compact} icon={icon?.(option.id)} onSelect={() => onProviderChange(option.id)} />)}
     </div>
     {children}
     {showModels && (optionalModel && models.some(item => item.id === model)
