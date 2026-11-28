@@ -38,6 +38,7 @@ import type { RemoteAccessService } from '../services/remote/remote-access-servi
 import { SystemSettingsService } from '../services/system-settings-service';
 import { isAuthorizedRemoteDesktopInputTarget } from './remote-desktop-webrtc-input-target';
 import { getMacWebRtcAppInputCapabilities } from '../services/core/desktop/macos-webrtc-input-worker';
+import { streamRemoteDesktopSignaling } from './remote-desktop-webrtc-signaling-sse';
 
 export interface RemoteDesktopWebRtcSubrouterOptions {
   securityMiddleware: RequestHandler | RequestHandler[];
@@ -1520,6 +1521,17 @@ export function addRemoteDesktopWebRtcRoutes(
 
       const webrtc = getRemoteDesktopWebRtcService();
       const cursor = Number.isFinite(since) ? since : 0;
+      if (req.headers.accept?.toLowerCase().includes('text/event-stream')) {
+        const session = webrtc.getSession(webrtcSessionId);
+        if (!session || session.chatSessionId !== chatSessionId) {
+          return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+        }
+        if (session.employeeId !== requestEmployeeId) {
+          return res.status(403).json({ success: false, error: 'WebRTC session agent mismatch' });
+        }
+
+        return streamRemoteDesktopSignaling(req, res, webrtc, session, role, cursor);
+      }
       const deadline = Date.now() + waitMs;
       let result = webrtc.getEventsSince(webrtcSessionId, cursor, role);
       // Long-poll on session changes; a closed request stops waiting immediately.

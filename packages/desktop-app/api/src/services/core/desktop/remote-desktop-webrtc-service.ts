@@ -1371,30 +1371,28 @@ export class RemoteDesktopWebRtcService {
   getEventsSince(
     sessionId: string,
     since: number,
-    forRole: WebRtcRole
+    forRole: WebRtcRole,
+    recordHeartbeat = true
   ): { events: RemoteDesktopWebRtcSignalEvent[]; session: RemoteDesktopWebRtcSession } | null {
     this.syncSessions();
     const session = this.sessions.get(sessionId) ?? null;
     if (!session) return null;
 
-    // Polling from either side is an activity heartbeat, but persisting every
-    // poll creates disk churn exactly while WebRTC is trying to attach.
-    const now = Date.now();
-    const previousViewerLastSeenAt = session.viewerLastSeenAt ?? 0;
-    if (forRole === 'viewer') {
-      session.viewerLastSeenAt = now;
-    } else {
-      session.hostLastSeenAt = now;
-    }
-    const shouldPersistViewerHeartbeat =
-      forRole === 'viewer' &&
-      now - previousViewerLastSeenAt >= VIEWER_HEARTBEAT_PERSIST_INTERVAL_MS;
-    if (
-      shouldPersistViewerHeartbeat ||
-      now - session.updatedAt >= SIGNALING_HEARTBEAT_PERSIST_INTERVAL_MS
-    ) {
-      session.updatedAt = now;
-      this.persistSessionsToDisk();
+    if (recordHeartbeat) {
+      const now = Date.now();
+      const previousViewerLastSeenAt = session.viewerLastSeenAt ?? 0;
+      if (forRole === 'viewer') {
+        session.viewerLastSeenAt = now;
+      } else {
+        session.hostLastSeenAt = now;
+      }
+      if (
+        (forRole === 'viewer' && now - previousViewerLastSeenAt >= VIEWER_HEARTBEAT_PERSIST_INTERVAL_MS) ||
+        now - session.updatedAt >= SIGNALING_HEARTBEAT_PERSIST_INTERVAL_MS
+      ) {
+        session.updatedAt = now;
+        this.persistSessionsToDisk();
+      }
     }
 
     const oppositeRole: WebRtcRole = forRole === 'host' ? 'viewer' : 'host';
