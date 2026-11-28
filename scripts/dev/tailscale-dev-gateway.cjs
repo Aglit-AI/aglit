@@ -79,8 +79,9 @@ function routesToDevWebsite(request, url) {
   if (!['GET', 'HEAD'].includes(request.method)) return false;
   // The on-device browser authorizes its fullscreen Console on this exact origin.
   // Sending this document to the website redirects it away from its native session.
+  // A single-device employee's canonical viewer URL omits the default deviceId.
   if (pathname === '/chats' && searchParams.get('desktopFullscreen') === '1' &&
-      searchParams.get('employeeId') && searchParams.get('deviceId')) return false;
+      searchParams.get('employeeId')) return false;
   if (pathname === '/oauth-callback-bridge.js' || pathname === '/__aglit_dev_flip') return true;
   if (pathname === '/oauth/callback') {
     const destination = request.headers['sec-fetch-dest'];
