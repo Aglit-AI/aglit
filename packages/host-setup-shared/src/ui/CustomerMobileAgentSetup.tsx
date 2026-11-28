@@ -23,6 +23,7 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel, existi
   const providerModels = useRef<Partial<Record<MobileOAuthProvider, string | null>>>({});
   const [systemPrompt, setSystemPrompt] = useState('');
   const [pending, setPending] = useState<string | null>('Checking your AI account…');
+  const [saved, setSaved] = useState(false);
   const [error, setError] = useState<CustomerSetupFailureDetails | null>(null);
   const [reload, setReload] = useState(0);
   const generation = useRef(0), busy = useRef(false), completed = useRef(false);
@@ -45,7 +46,7 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel, existi
   };
   useEffect(() => {
     const current = ++generation.current; busy.current = true; completed.current = false;
-    setPending('Checking your AI account…'); setError(null);
+    setPending('Checking your AI account…'); setError(null); setSaved(false);
     void (async () => {
       if (adapter.version !== 1 || adapter.kind !== 'mobile') throw new Error('Private mobile setup is unavailable');
       const value = await adapter.getState();
@@ -62,7 +63,7 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel, existi
     finally { if (generation.current === current) { busy.current = false; setPending(null); } }
   }
   const currentGeneration = generation.current;
-  const busyNow = Boolean(pending);
+  const busyNow = Boolean(pending) || saved;
   function back() {
     if (step === 'name' && !busyNow) { setStep('provider'); return; }
     cancel();
@@ -76,7 +77,7 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel, existi
   return <main className="flex h-full min-h-0 flex-col overflow-y-auto overscroll-contain bg-[var(--aglit-color-canvas)] px-6 text-[var(--aglit-color-text)]" style={{ height: 'var(--aglit-native-webview-height, 100dvh)', WebkitOverflowScrolling: 'touch', paddingTop: 'max(0.5rem, var(--aglit-native-safe-area-top, 0px))', paddingBottom: 'max(1.5rem, var(--aglit-native-safe-area-bottom, 0px))' }}>
     <nav className="mx-auto flex w-full max-w-xl shrink-0 items-center justify-between">
       {step === 'name' ? <button type="button" className="inline-flex min-h-11 items-center gap-2 text-sm text-[var(--aglit-color-secondary)] hover:text-[var(--aglit-color-text)]" disabled={busyNow} onClick={back}><span aria-hidden="true" className="text-2xl">‹</span> Back</button> : <span />}
-      <button type="button" className="min-h-11 px-2 text-sm text-[var(--aglit-color-secondary)] hover:text-[var(--aglit-color-text)]" disabled={pending === 'Going back…' || pending === 'Saving your mini computer…'} onClick={cancel}>Cancel</button>
+      <button type="button" className="min-h-11 px-2 text-sm text-[var(--aglit-color-secondary)] hover:text-[var(--aglit-color-text)]" disabled={saved || pending === 'Going back…' || pending === 'Saving your mini computer…'} onClick={cancel}>Cancel</button>
     </nav>
     <div className={`mx-auto my-auto w-full shrink-0 ${step === 'provider' ? 'max-w-xl' : 'max-w-[420px]'} space-y-8 py-6 text-center`}>
       <header className="space-y-4 text-center">
@@ -130,13 +131,15 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel, existi
           <button type="button" className={customerSetupPrimaryButton} disabled={busyNow || !name.trim() || !connected || !modelAvailable} onClick={() => void run('Saving your mini computer…', async () => {
             const input = parseMobileAgentSetupConfiguration({ employeeName: name.trim(), provider: selectedProvider, model, systemPrompt });
             await adapter.saveConfiguration(input);
-            const value = await adapter.getState({ provider: selectedProvider }); if (generation.current === currentGeneration) apply(value);
+            if (generation.current !== currentGeneration) return;
+            setSaved(true);
+            if (!completed.current) { completed.current = true; callbacks.current.onComplete?.(); }
           })}>Continue</button>
         </fieldset>
       </section>}
       {error && <div role="alert" className="text-sm text-[var(--aglit-color-danger)]"><p>{error.message}</p></div>}
       {!state && !busyNow && <button type="button" className={customerSetupPrimaryButton} onClick={() => setReload(value => value + 1)}>Try again</button>}
-      {pending && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">{pending}</p>}
+      {(pending || saved) && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">{saved ? 'Opening your mini computer…' : pending}</p>}
     </div>
   </main>;
   function availableModel(value: MobileAgentSetupState, selected: string | null) {
