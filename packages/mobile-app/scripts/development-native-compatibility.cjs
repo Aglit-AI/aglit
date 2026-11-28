@@ -47,7 +47,9 @@ function servedFingerprint(proof,root){
  const fingerprint=inputs=>sha(JSON.stringify({version:1,platform:'ios',inputs:Object.fromEntries(Object.keys(inputs).sort().map(name=>[name,inputs[name]]))}));
  if(!receipt.compiledInputs||!receipt.observedInputs||!Array.isArray(receipt.reviewedChanges)||receipt.reviewedChanges.length>8)throw Error('Complete reviewed native layer required');
  const names=Object.keys(proof.inputs).sort();
- if(names.length!==82||JSON.stringify(names)!==JSON.stringify(Object.keys(receipt.compiledInputs).sort())||JSON.stringify(names)!==JSON.stringify(Object.keys(receipt.observedInputs).sort()))throw Error('Exact native closure required');
+ // The source proof defines the complete closure. The receipt must cover
+ // every input on both sides even when a signed cohort adds native files.
+ if(JSON.stringify(names)!==JSON.stringify(Object.keys(receipt.compiledInputs).sort())||JSON.stringify(names)!==JSON.stringify(Object.keys(receipt.observedInputs).sort()))throw Error('Exact native closure required');
  if(names.some(name=>! /^[a-f0-9]{64}$/.test(receipt.compiledInputs[name])||proof.inputs[name]!==receipt.observedInputs[name]))throw Error('Unreviewed native source change');
  const changed=names.filter(name=>receipt.compiledInputs[name]!==receipt.observedInputs[name]);
  if(JSON.stringify(changed)!==JSON.stringify([...receipt.reviewedChanges].sort())||fingerprint(receipt.compiledInputs)!==receipt.compiledFingerprint||fingerprint(receipt.observedInputs)!==proof.fingerprint)throw Error('Native layer provenance mismatch');
