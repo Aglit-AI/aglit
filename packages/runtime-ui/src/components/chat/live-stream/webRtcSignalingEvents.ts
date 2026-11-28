@@ -1,5 +1,7 @@
 import { buildRuntimeApiPath, RuntimeApiEndpoint } from '@aglit-ai/types';
-import { getRuntimeAPI } from '../../../api/runtime-api';
+import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
+import { fetchNativeRuntimeStream, getRuntimeAPI } from '../../../api/runtime-api';
+import { useNativeWorkspaceStore } from '../../../stores/nativeWorkspaceStore';
 
 type SignalEvent = { type: string; timestamp: number; payload?: unknown };
 type SignalingBatch = { events: SignalEvent[] };
@@ -22,12 +24,22 @@ export async function* subscribeWebRtcSignaling({
   }, api.getContext() === 'remote' ? 'remote' : undefined);
   const query = new URLSearchParams({ employeeId, role, since: String(since) });
   if (deviceId) query.set('deviceId', deviceId);
-  const response = await api.fetchRaw('GET', `${pathname}?${query}`, undefined, {
-    sessionId,
-    headers: { Accept: 'text/event-stream' },
-    cache: 'no-store',
-    signal,
-  });
+  // Local playback needs the same native authorization as session creation.
+  // Peers and remote browsers keep their existing authenticated transport.
+  const localNativeViewer = role === 'viewer' && api.getContext() === 'desktop' &&
+    !isCustomerHostGuestView() && !useNativeWorkspaceStore.getState().selected &&
+    (window.electronAPI as { runtimeStreams?: { webRtcViewerEvents?: boolean } } | undefined)
+      ?.runtimeStreams?.webRtcViewerEvents === true;
+  const response = localNativeViewer
+    ? await fetchNativeRuntimeStream({
+        routeKind: 'webrtc_viewer_events', sessionId, webRtcSessionId, employeeId, since,
+      }, signal)
+    : await api.fetchRaw('GET', `${pathname}?${query}`, undefined, {
+        sessionId,
+        headers: { Accept: 'text/event-stream' },
+        cache: 'no-store',
+        signal,
+      });
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
     throw Object.assign(new Error('WebRTC signaling stream unavailable'), { status: response.status });

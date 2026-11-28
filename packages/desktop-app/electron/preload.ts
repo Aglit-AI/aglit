@@ -469,7 +469,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   runtimeStreams: {
-    start: (args: { streamId: string; terminalId?: string; employeeId?: string; sessionId?: string; deviceId?: string; routeKind?: 'terminal' | 'setup' | 'system_setup' | 'task_changes' | 'native_workspace'; nativeRequest?: unknown }) =>
+    webRtcViewerEvents: true,
+    start: (args: { streamId: string; terminalId?: string; employeeId?: string; sessionId?: string; deviceId?: string; routeKind?: 'terminal' | 'setup' | 'system_setup' | 'task_changes' | 'native_workspace' | 'webrtc_viewer_events'; nativeRequest?: unknown; webrtcSessionId?: string; since?: number }) =>
       ipcRenderer.invoke('runtime-stream:start', args),
     onData: (streamId: string, callback: (payload: unknown) => void) => {
       const channel = `runtime-stream:data:${streamId}`;

@@ -10037,10 +10037,21 @@ async function initializeServices() {
               assertTerminalStreamRenderer(event);
               if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Invalid terminal stream request');
               const input = args as Record<string, unknown>;
-              if (Object.keys(input).some(key => !['streamId', 'terminalId', 'employeeId', 'sessionId', 'deviceId', 'routeKind', 'nativeRequest'].includes(key))) throw new Error('Unknown terminal stream input');
+              if (Object.keys(input).some(key => !['streamId', 'terminalId', 'employeeId', 'sessionId', 'deviceId', 'routeKind', 'nativeRequest', 'webrtcSessionId', 'since'].includes(key))) throw new Error('Unknown runtime stream input');
               if (typeof input.streamId !== 'string' || !/^[a-f0-9-]{36}$/i.test(input.streamId)) throw new Error('Invalid stream receipt');
               const routeKind = input.routeKind ?? 'terminal';
-              if (!['terminal', 'setup', 'system_setup', 'task_changes', 'native_workspace'].includes(routeKind as string)) throw new Error('Invalid terminal stream route kind');
+              if (!['terminal', 'setup', 'system_setup', 'task_changes', 'native_workspace', 'webrtc_viewer_events'].includes(routeKind as string)) throw new Error('Invalid runtime stream route kind');
+              const webRtcViewerEvents = routeKind === 'webrtc_viewer_events';
+              if (webRtcViewerEvents) {
+                if (Object.keys(input).some(key => !['streamId', 'routeKind', 'employeeId', 'sessionId', 'webrtcSessionId', 'since'].includes(key)) ||
+                    typeof input.sessionId !== 'string' || !/^[a-zA-Z0-9_-]{1,256}$/.test(input.sessionId) ||
+                    typeof input.webrtcSessionId !== 'string' || !/^rdw-[a-z0-9-]{1,80}$/.test(input.webrtcSessionId) ||
+                    typeof input.since !== 'number' || !Number.isSafeInteger(input.since) || input.since < 0) {
+                  throw new Error('Invalid WebRTC viewer event scope');
+                }
+              } else if (input.webrtcSessionId !== undefined || input.since !== undefined) {
+                throw new Error('Unexpected WebRTC viewer event scope');
+              }
               if (routeKind === 'native_workspace') {
                 if (Object.keys(input).some(key => !['streamId', 'routeKind', 'nativeRequest'].includes(key)) ||
                     !input.nativeRequest || typeof input.nativeRequest !== 'object' || Array.isArray(input.nativeRequest)) throw new Error('Closed native stream request required');
@@ -10052,7 +10063,8 @@ async function initializeServices() {
               if (routeKind === 'task_changes' && ['terminalId', 'employeeId', 'sessionId', 'deviceId'].some(key => input[key] !== undefined)) throw new Error('Task changes require the original local runtime scope');
               for (const key of ['terminalId', 'employeeId', 'sessionId']) {
                 if (routeKind === 'task_changes' || routeKind === 'native_workspace') continue;
-                if (routeKind !== 'terminal' && key !== 'terminalId' && input[key] === undefined) continue;
+                if (webRtcViewerEvents && key === 'terminalId') continue;
+                if (!webRtcViewerEvents && routeKind !== 'terminal' && key !== 'terminalId' && input[key] === undefined) continue;
                 if (typeof input[key] !== 'string' || !(input[key] as string).trim() || (input[key] as string).length > 256 || /[\x00-\x1f]/.test(input[key] as string)) throw new Error('Invalid terminal stream scope');
               }
               if (input.deviceId !== undefined && (typeof input.deviceId !== 'string' || !/^[a-f0-9]{16}$/i.test(input.deviceId))) throw new Error('Invalid terminal device selector');
@@ -10085,12 +10097,19 @@ async function initializeServices() {
               };
               const port = Number(process.env.SERVER_PORT || 49117);
               if (!Number.isInteger(port) || port < 1 || port > 65535) { cleanup(); throw new Error('Invalid local runtime port'); }
-              const routePath = routeKind === 'native_workspace' ? '/system/native-workspace/stream' : routeKind === 'task_changes' ? '/chats/active' : routeKind === 'terminal' ? `/terminal/sessions/${encodeURIComponent(input.terminalId as string)}/stream`
+              const routePath = webRtcViewerEvents
+                ? `/chats/${encodeURIComponent(input.sessionId as string)}/remote-desktop/webrtc/sessions/${encodeURIComponent(input.webrtcSessionId as string)}/events`
+                : routeKind === 'native_workspace' ? '/system/native-workspace/stream' : routeKind === 'task_changes' ? '/chats/active' : routeKind === 'terminal' ? `/terminal/sessions/${encodeURIComponent(input.terminalId as string)}/stream`
                 : `${routeKind === 'system_setup' ? '/system' : ''}/setup/terminal/${encodeURIComponent(input.terminalId as string)}/stream`;
               const url = new URL(routePath, `http://127.0.0.1:${port}`);
               if (routeKind === 'task_changes') url.searchParams.set('tasksOnly', 'true');
               if (input.employeeId) url.searchParams.set('employeeId', input.employeeId as string);
-              if (input.sessionId) url.searchParams.set('sessionId', input.sessionId as string);
+              if (webRtcViewerEvents) {
+                url.searchParams.set('role', 'viewer');
+                url.searchParams.set('since', String(input.since));
+              } else if (input.sessionId) {
+                url.searchParams.set('sessionId', input.sessionId as string);
+              }
               if (input.deviceId) url.searchParams.set('deviceId', input.deviceId as string);
               const connectTimeout = setTimeout(cancel, 15000);
               try {
