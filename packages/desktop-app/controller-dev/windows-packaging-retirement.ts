@@ -4,7 +4,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {app} from 'electron';
 import {hostDevelopmentRoot} from './profile';
-import {isPrivateCustomerProfile} from '../../desktop-app/electron/customer-host-package';
+import {isPrivateCustomerProfile} from '../electron/customer-host-package';
 import {parseCustomerWindowsDevelopmentGuestBaseline} from '../../host-setup-shared/src/contracts/customer-windows-guest-baseline-contract';
 
 /** Main-only retirement of this task's reproducible unselected packaging copy.
@@ -17,7 +17,7 @@ export function retireWindowsDevelopmentPackaging(input:{sourceCommit:string;art
  try{
  assertOwner();
  if(app.isPackaged||process.env.NODE_ENV!=='development'||process.platform!=='win32'||typeof input.apply!=='boolean'||!/^[a-f0-9]{40}$/.test(input.sourceCommit)||!/^guest-(native-(custody|verifier)|hyperv-(broker-package|package)|chat-fix)-[0-9]{13}$/.test(input.artifact))throw Error('Original development package retirement required');
- const hostRoot=path.resolve(__dirname,'..'),repo=path.resolve(hostRoot,'../..');
+ const repo=path.resolve(__dirname,'../../..'),hostRoot=path.join(repo,'packages/host-app');
  const root=path.join(hostDevelopmentRoot(),'development-application-v1');
  if(!isPrivateCustomerProfile(root))throw Error('Private development archive root required');
  const read=(file:string,max:number)=>{const st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>max||fs.realpathSync(file)!==file)throw Error('Original bounded development descriptor required');return JSON.parse(fs.readFileSync(file,'utf8'));};

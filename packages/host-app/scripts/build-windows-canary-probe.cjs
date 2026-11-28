@@ -9,7 +9,7 @@ module.exports=async(esbuild,root,alias)=>{
  const marker=/NativeProcessObservation=([A-Za-z]+Exception):([0-9]+)/.exec(diagnostic||'');
  (globalThis as any)[Symbol.for('aglit.native-process-diagnostic-failure')]={code:typeof error.code==='number'?error.code:typeof error.code==='string'&&/^[A-Z0-9_]{1,60}$/.test(error.code)?error.code:null,killed:Boolean(error.killed),nativeClass:marker?.[1],line:marker?Number(marker[2]):undefined};`);
  const processModule="import fs from 'node:fs';import {execFile} from 'node:child_process';\n"+processSource+'\nconst parseProcessList=readProcessList;\n'+section('const listProcessTreePids = async (','const terminateGenerationAppRoot = async (')+section('const isPidAlive = (','type ProviderProcessOccurrence =')+'\nexport {readProcessList,listProcessTreePids,isPidAlive};';
- const result=await esbuild.build({entryPoints:[path.join(root,'dev/windows-canary-probe.ts')],bundle:true,write:false,platform:'node',format:'cjs',target:'node22',external:['better-sqlite3','electron'],alias,
+ const result=await esbuild.build({entryPoints:[path.join(root,'../desktop-app/controller-dev/windows-canary-probe.ts')],bundle:true,write:false,platform:'node',format:'cjs',target:'node22',external:['better-sqlite3','electron'],alias,
   plugins:[{name:'read-only-canary-phases',setup(build){
    build.onResolve({filter:/^aglit-windows-process-diagnostic$/},()=>({path:'native-process-observation',namespace:'diagnostic'}));
    build.onLoad({filter:/.*/,namespace:'diagnostic'},()=>({contents:processModule,loader:'ts'}));

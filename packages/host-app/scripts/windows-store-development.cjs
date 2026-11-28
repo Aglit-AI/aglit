@@ -128,9 +128,9 @@ async function launchWindowsStoreDevelopment(electron,host,args,{shouldStop=()=>
  const launchDirectory=path.join(launches,crypto.randomUUID());directory(launchDirectory);
  const file=path.join(launchDirectory,'launch.json');
  custody.writePrivateWindowsFile(file,Buffer.from(JSON.stringify({kind:'aglit-windows-store-source-launch-v1',familyName:registration.familyName,args})));
- for(const name of ['windows-store-entry.cjs','windows-store-context.ps1'])fs.copyFileSync(path.join(host,'dev',name),path.join(host,'.dev',name));
+ for(const name of ['windows-store-entry.cjs','windows-store-context.ps1'])fs.copyFileSync(path.join(host,'../desktop-app/controller-dev',name),path.join(host,'.dev',name));
  const quote=value=>!/[\s"]/.test(value)?value:'"'+value.replace(/(\\*)"/g,'$1$1\\"').replace(/(\\+)$/,'$1$1')+'"';
- const activation=JSON.parse(powershell(fs.readFileSync(path.join(host,'dev/windows-store-activate.ps1'),'utf8'),{aumid:registration.familyName+'!Aglit',arguments:[path.join(host,'.dev/windows-store-entry.cjs'),'--source-launch='+file,...args.filter(value=>value==='--background'||value==='--show-host')].map(quote).join(' ')}));
+ const activation=JSON.parse(powershell(fs.readFileSync(path.join(host,'../desktop-app/controller-dev/windows-store-activate.ps1'),'utf8'),{aumid:registration.familyName+'!Aglit',arguments:[path.join(host,'.dev/windows-store-entry.cjs'),'--source-launch='+file,...args.filter(value=>value==='--background'||value==='--show-host')].map(quote).join(' ')}));
  if(!Number.isSafeInteger(activation.pid)||activation.pid<=0||!fs.existsSync(executable))throw Error('Native source activation unavailable');
  console.log('Windows Store-context source development log: '+path.join(launchDirectory,'host.log'));
  const stop=()=>{const file=path.join(launchDirectory,'stop.json');if(!fs.existsSync(file))fs.writeFileSync(file,JSON.stringify({kind:'aglit-source-development-quit-v1'}),{flag:'wx'});};

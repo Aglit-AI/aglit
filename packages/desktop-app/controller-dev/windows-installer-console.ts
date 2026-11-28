@@ -2,7 +2,7 @@ import {BrowserWindow,nativeImage,app} from 'electron';
 import net from 'node:net';
 import path from 'node:path';
 import {execFile} from 'node:child_process';
-import type {CustomerWindowsInstallerConsoleContext} from '../../desktop-app/controller-support/customer-windows-guest-custody';
+import type {CustomerWindowsInstallerConsoleContext} from '../controller-support/customer-windows-guest-custody';
 
 // Native owner/peer proof is identical to the fixed boot worker. The transport
 // below is separate: it has no boot/blank-disk authority and sends no input.

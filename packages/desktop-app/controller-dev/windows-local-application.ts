@@ -5,10 +5,10 @@ import canaryDiagnostic from 'aglit-windows-canary-diagnostic-source';
 import fs from 'node:fs';
 import path from 'node:path';
 import {hostDevelopmentRoot} from './profile';
-import {isPrivateCustomerProfile} from '../../desktop-app/electron/customer-host-package';
+import {isPrivateCustomerProfile} from '../electron/customer-host-package';
 import {parseCustomerWindowsDevelopmentGuestBaseline} from '../../host-setup-shared/src/contracts/customer-windows-guest-baseline-contract';
 import {customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts/customer-native-public-assets';
-import type {CustomerWindowsDevelopmentApplication} from '../../desktop-app/electron/customer-windows-guest-runtime';
+import type {CustomerWindowsDevelopmentApplication} from '../electron/customer-windows-guest-runtime';
 
 /** Content-addressed private development software. Existing guests keep their identity. */
 export function developmentWindowsApplication(assertOwner:()=>void):CustomerWindowsDevelopmentApplication|undefined {

@@ -1,16 +1,16 @@
-import {runCustomerWindowsVerification} from '../../desktop-app/electron/customer-windows-private-custody';
-import {startWindowsDesktopSourceReceiver} from '../../desktop-app/controller-support/customer-windows-development-receiver';
-import {getWindowsDevelopmentSourceCapability} from '../../desktop-app/controller-support/customer-windows-development-capability';
-import type {WindowsSourceEnvelope} from '../../desktop-app/controller-support/customer-windows-development-contract';
+import {runCustomerWindowsVerification} from '../electron/customer-windows-private-custody';
+import {startWindowsDesktopSourceReceiver} from '../controller-support/customer-windows-development-receiver';
+import {getWindowsDevelopmentSourceCapability} from '../controller-support/customer-windows-development-capability';
+import type {WindowsSourceEnvelope} from '../controller-support/customer-windows-development-contract';
 // Fixed source compiled once into the native Dev Host; never supplied by a renderer.
 // @ts-ignore -- fixed build alias emitted by scripts/dev.cjs.
 import windowsDevelopmentEntry from 'aglit-windows-development-entry-source';
 import {inspectWindowsDevelopmentProduct} from './windows-product-check';
 import {purgeMergedWindowsWorktrees} from './windows-worktree-cleanup';
 import {requestDevelopmentHostClose} from './windows-request-host-close';
-import {createCustomerWindowsCustody} from '../../desktop-app/controller-support/customer-windows-custody';
-import {createCustomerWindowsRecordStorage} from '../../desktop-app/controller-support/customer-windows-record-storage';
-import {CUSTOMER_HOST_WINDOW_CSS,customerHostWindowOptions,followCustomerHostAppearance} from '../../desktop-app/controller-support/customer-host-window';
+import {createCustomerWindowsCustody} from '../controller-support/customer-windows-custody';
+import {createCustomerWindowsRecordStorage} from '../controller-support/customer-windows-record-storage';
+import {CUSTOMER_HOST_WINDOW_CSS,customerHostWindowOptions,followCustomerHostAppearance} from '../controller-support/customer-host-window';
 import {mountWindowsDevelopmentConsole} from './windows-console-ui';
 import {developmentWindowsApplication} from './windows-local-application';
 import {retireWindowsDevelopmentPackaging} from './windows-packaging-retirement';
@@ -19,16 +19,16 @@ import { randomUUID } from 'node:crypto';
 import { backgroundDevelopment, boundBackgroundDevelopment, inspectDevelopmentPlatformAdapter } from './background';
 import fs from 'node:fs';
 import {hostDevelopmentRoot} from './profile';
-import {isPrivateCustomerProfile} from '../../desktop-app/electron/customer-host-package';
+import {isPrivateCustomerProfile} from '../electron/customer-host-package';
 import path from 'node:path';
 import http from 'node:http';
 import { configureWindowsDevelopment, isCustomerHostRuntime } from './windows-runtime';
-import { customerMiniComputerMenu } from '../../desktop-app/controller-support/customer-mini-computer-menu';
-import {createCustomerWindowsSetup} from '../../desktop-app/electron/customer-windows-setup';
-import { mountCustomerWindowsFirstPartySetup } from '../../desktop-app/electron/customer-windows-setup-main';
-import { mountCustomerHostSdk, type CustomerHostProductConnection } from '../../desktop-app/controller-support/customer-host-sdk';
+import { customerMiniComputerMenu } from '../controller-support/customer-mini-computer-menu';
+import {createCustomerWindowsSetup} from '../electron/customer-windows-setup';
+import { mountCustomerWindowsFirstPartySetup } from '../electron/customer-windows-setup-main';
+import { mountCustomerHostSdk, type CustomerHostProductConnection } from '../controller-support/customer-host-sdk';
 import { CUSTOMER_HOST_CONSOLE_ORIGIN, CUSTOMER_HOST_CONSOLE_SETUP } from '../../host-setup-shared/src/contracts/customer-host-console';
-import { isCustomerConsoleSignInNavigation } from '../../desktop-app/controller-support/customer-console-navigation';
+import { isCustomerConsoleSignInNavigation } from '../controller-support/customer-console-navigation';
 import {showWindowsInstallerConsole} from './windows-installer-console';
 import { windowsDevelopmentOperation, runWindowsDevelopmentOperation, resumeWindowsDevelopmentComputer } from './windows-operation';
 

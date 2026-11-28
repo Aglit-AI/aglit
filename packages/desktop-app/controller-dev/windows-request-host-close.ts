@@ -1,6 +1,6 @@
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {customerWindowsPowerShell,customerWindowsPowerShellEnvironment} from '../../desktop-app/electron/customer-windows-native';
+import {customerWindowsPowerShell,customerWindowsPowerShellEnvironment} from '../electron/customer-windows-native';
 
 /** Development restart only. The original window performs its normal VM cleanup. */
 export function requestDevelopmentHostClose(computerId:string|undefined):object {
