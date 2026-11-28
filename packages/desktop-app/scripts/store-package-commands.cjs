@@ -29,7 +29,7 @@ async function prepareNativeBuild(source,requireMacAppStore=false){
  }
  const stateDirectory=process.env.AGLIT_PACKAGE_CD_STATE_DIRECTORY;
  if(process.platform!=='darwin'||process.arch!=='arm64'||typeof stateDirectory!=='string'||!path.isAbsolute(stateDirectory)||path.resolve(stateDirectory)!==stateDirectory)throw Error('Canonical native Host CD input and state paths are required');
- require(path.join(host,'scripts/cd-native-source.cjs')).materializeNativeSource(root,source,requireMacAppStore);
+ require('./cd-native-source.cjs').materializeNativeSource(root,source,requireMacAppStore);
  // Reject stale frozen policy before dependency provisioning or Store runtime outputs.
  if(requireMacAppStore)require('./compile-store-controller.cjs').managedViewerPolicyInputs(source);
  const native=require(path.join(host,'scripts/cd-native-inputs.cjs'));
@@ -42,7 +42,7 @@ async function prepareNativeBuild(source,requireMacAppStore=false){
   if(failure)throw failure;
  }
  try{
- preparedTools=await native.dependencies({source:root,revision:source,stateDirectory,environment:native.buildEnvironment(process.env,admission),run:async(command,args,options)=>{
+ preparedTools=await require('./store-mac-build-dependencies.cjs').dependencies({source:root,revision:source,stateDirectory,environment:native.buildEnvironment(process.env,admission),run:async(command,args,options)=>{
   await admission.verify();
   await new Promise((resolve,reject)=>{
    const child=spawn(command,args,options);child.once('error',reject);

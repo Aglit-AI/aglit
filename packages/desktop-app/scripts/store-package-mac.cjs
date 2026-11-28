@@ -5,7 +5,7 @@ const {randomUUID}=require('node:crypto');
 const files=require('../../../scripts/deploy/package-receipt-files.cjs');
 const uploader=require('../../../scripts/deploy/mac-app-store-upload.cjs');
 const artifact=require('../../../scripts/deploy/mac-app-store-artifact.cjs');
-const {parseRelease,readMacStoreRelease,readProfile,unchangedProfile}=require('../../host-app/scripts/mac-store-release-inputs.cjs');
+const {parseRelease,readMacStoreRelease,readProfile,unchangedProfile}=require('./mac-store-release-inputs.cjs');
 const root=path.resolve(__dirname,'../../..');
 const need=value=>{if(!value)throw Error('Pinned Mac App Store release inputs or original distribution build unavailable');};
 
@@ -193,7 +193,7 @@ function retireSupersededBuilds(parent,current,keepNewest=2,openSources=openRunS
 }
 async function macAppStore({source,nativeAdmission},buildOnly){
  need(process.platform==='darwin'&&process.arch==='arm64'&&/^[a-f0-9]{64}$/.test(nativeAdmission?.identity||''));
- if(buildOnly&&require('../../host-app/scripts/mac-store-release-allocation.cjs').sourceIdentity(root))await require('../../host-app/scripts/mac-store-release-allocation.cjs').allocate(root,source,nativeAdmission);
+ if(buildOnly&&require('./mac-store-release-allocation.cjs').sourceIdentity(root))await require('./mac-store-release-allocation.cjs').allocate(root,source,nativeAdmission);
  const {pin,original,value}=readMacStoreRelease(root);
  const profileSnapshot=readProfile(value.profile),profile=profileSnapshot.bytes;
  const key=files.read(value.appStoreConnect.keyPath);need(key);

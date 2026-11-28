@@ -405,6 +405,13 @@ function releaseInputs(packageName,platform,readManifest){
    paths.add('packages/desktop-app/native/mac-store-vm-engine.swift');
    for(const name of ['entitlements.mac-store.plist','entitlements.mac-store-inherit.plist','entitlements.mac-store-engine.plist','PrivacyInfo.mac-store.xcprivacy'])
     paths.add('packages/desktop-app/resources/'+name);
+   for(const name of [
+    'cd-native-source.cjs','mac-store-release-inputs.cjs','mac-store-release-allocation.cjs',
+    'mac-store-public-payload.cjs','store-mac-build-dependencies.cjs','cd-native-yaml.cjs',
+    'host-yaml-package.json','host-yaml-pnpm-lock.yaml',
+   ])
+    paths.add('packages/desktop-app/scripts/'+name);
+   paths.add('packages/desktop-app/schema/mac-app-store-release.schema.json');
   }
   if(platform==='win'){
    // Host bundles the same fixed clone source even when the Windows branch never executes it.

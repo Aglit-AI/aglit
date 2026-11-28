@@ -175,7 +175,7 @@ async function main({source,preview=false,packageName='host-app'}={}){
  need(selector&&path.isAbsolute(selector),'Original pinned native Host input descriptor required');
  const original=files.read(selector);need(original,'Original Host descriptor unavailable');
  require('../../host-app/scripts/cd-native-inputs.cjs').parse(original.bytes);
- const {pin,original:descriptor,value}=require('../../host-app/scripts/mac-store-release-inputs.cjs').readMacStoreRelease(root);
+ const {pin,original:descriptor,value}=require('./mac-store-release-inputs.cjs').readMacStoreRelease(root);
  const work=path.join(root,'.deploy-state/mac-app-store',value.marketingVersion+'-'+value.buildNumber);
  const snapshots=new Map([[selector,original],[pin.path,descriptor]]);
  const recordFile=path.join(work,'build-complete.json'),uploadedFile=path.join(work,'uploaded-build.json'),intentFile=path.join(work,'upload-intent.json');

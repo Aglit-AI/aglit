@@ -11,7 +11,7 @@ const {validate}=require('../../scripts/deploy/package-customer-mac.cjs');
 const {localizeMacAppDisplayName,assertMacAppHelperLookup}=require('../../scripts/deploy/macos-app-display-name.cjs');
 const {assertPublicHostBytes}=require('../../scripts/deploy/host-release-privacy.cjs');
 const {oauthProxyLibraryRelease,checkOAuthProxyExecutable}=require('../host-setup-shared/src/contracts/oauth-proxy-release.cjs');
-const {preparePublicPayload,assertPublicPayload}=require('../host-app/scripts/mac-store-public-payload.cjs');
+const {preparePublicPayload,assertPublicPayload}=require('./scripts/mac-store-public-payload.cjs');
 const mode=process.env.AGLIT_MAC_STORE_MODE||'development',team='JXF6MR68Q8',bundle='ai.aglit.mobile';
 // A development number is not an App Store upload reservation. Distribution
 // publication separately requires the canonical upload intent for this sequence.
