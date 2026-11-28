@@ -358,10 +358,9 @@ function releaseInputs(packageName,platform,readManifest){
    'packages/cli/package.json',
    'packages/cli/README.md',
    'packages/host-app/package.json',
-   'packages/host-app/windows-store-identity.json',
    'packages/host-app/schema/customer-windows-guest-credential-policy.schema.json',
    'packages/host-app/schema/host-generation.schema.json',
-  ]:['scripts','packages/chrome-extension','packages/host-app/windows-store-identity.json'])paths.add(relative);
+  ]:['scripts','packages/chrome-extension'])paths.add(relative);
  }else{
   // These relative/native imports are outside host-app's npm dependency graph.
   paths.add('packages/model-proxy-service/src/oauth-proxy-library.ts');
@@ -381,6 +380,7 @@ function releaseInputs(packageName,platform,readManifest){
   for(const name of ['store-mac-review.cjs','store-package-mac.cjs','store-package-windows.cjs'])
    paths.add('packages/desktop-app/scripts/'+name);
   paths.add('packages/desktop-app/scripts/prepare-windows-store-submission.cjs');
+  paths.add('packages/desktop-app/windows-store-identity.json');
   if(platform==='win'){
    for(const input of [
     'native/windows-profile-acl.cpp',
@@ -388,6 +388,11 @@ function releaseInputs(packageName,platform,readManifest){
     'scripts/build-windows-profile-acl.cjs','scripts/build-windows-openvmm-assets.cjs',
     'scripts/run-windows-native-compiler.cjs','scripts/run-windows-native-compiler.ps1',
     'scripts/windows-openvmm-pins.cjs','scripts/windows-native-build-require.cjs',
+    'schema/windows-store-identity.schema.json','schema/windows-store-selection.schema.json',
+    'scripts/windows-store-options.cjs','scripts/windows-store-selection.cjs',
+    'scripts/inspect-windows-store-package.py','scripts/create-windows-store-upload.py',
+    'resources/windows-store-manifest.xml',
+    'electron-builder.windows-controller.config.cjs',
    ])paths.add('packages/desktop-app/'+input);
   }
   // The VM implementation is shared with the existing thin Store controller.

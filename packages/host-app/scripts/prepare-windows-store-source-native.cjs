@@ -32,7 +32,7 @@ if($p.Count-ne1-or[int]$p[0].SignatureKind-ne3-or$p[0].IsDevelopmentMode-or$p[0]
 function prepareWindowsStoreSourceNative(host){
  need(process.platform==='win32'&&process.arch==='x64'&&path.resolve(host)===host);
  const root=path.resolve(host,'../..');need(root===fs.realpathSync(path.resolve(__dirname,'../../..')));
- const identity=JSON.parse(read(path.join(host,'windows-store-identity.json'),16384)).identityName,original=originalPackage(identity),resources=path.join(original.root,'app/resources');
+ const identity=JSON.parse(read(path.join(root,'packages/desktop-app/windows-store-identity.json'),16384)).identityName,original=originalPackage(identity),resources=path.join(original.root,'app/resources');
  const entryBytes=read(path.join(resources,'customer-host-entry.json'),16384),descriptorBytes=read(path.join(resources,'windows-openvmm-assets.json'),16384),entry=JSON.parse(entryBytes),descriptor=JSON.parse(descriptorBytes);
  need(entry.kind==='aglit-customer-controller-entry-v1'&&/^[a-f0-9]{40}$/.test(entry.sourceCommit)&&descriptor.kind==='aglit-windows-openvmm-assets-v1'&&descriptor.sourceCommit===entry.sourceCommit&&descriptor.engineSourceCommit===pins.engineSourceCommit&&Object.keys(descriptor).sort().join(',')==='engineSourceCommit,files,kind,sourceCommit'&&Object.keys(descriptor.files).sort().join(',')===Object.keys(paths).sort().join(','));
  // Keep the exact public baseline supplied by this admitted Store package;

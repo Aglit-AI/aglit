@@ -20,7 +20,7 @@ function sourceAllowed(relative){
  if(relative==='packages/cli/src/control.cjs')return true;
  // Pure provider contracts and their release metadata; native transport stays with the Host.
  if(['response-tools.cjs','codex-model-catalog.cjs','codex-release.json'].some(name=>relative==='packages/runtime-api/provider/'+name))return true;
- if(relative==='packages/host-app/windows-store-identity.json')return true;
+ if(relative==='packages/desktop-app/windows-store-identity.json')return true;
  if(relative==='packages/host-setup-shared/src/billing/release-policy.json')return true;
  // Fixed same-volume clone primitive used by the admitted development shell migration.
  if(relative==='scripts/deploy/clone-controller-app.py')return true;

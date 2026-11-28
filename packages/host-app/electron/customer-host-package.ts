@@ -1,5 +1,5 @@
 import {windowsProfileAcl,prepareWindowsProfileAclBinding} from '../../desktop-app/electron/customer-windows-profile-acl';
-import storeIdentity from '../windows-store-identity.json';
+import storeIdentity from '../../desktop-app/windows-store-identity.json';
 import { selectCustomerHostNamespace } from '../../host-setup-shared/src/contracts/customer-host-environment';
 import fs from 'node:fs';
 import path from 'node:path';

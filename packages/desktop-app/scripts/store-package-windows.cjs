@@ -10,7 +10,7 @@ const need=(value,message)=>{if(!value)throw Error(message);};
 const custody=require('../../../scripts/deploy/customer-controller-windows-custody.cjs');
 const receipts=require('../../../scripts/deploy/package-build-receipt.cjs');
 const native=require('../../../scripts/deploy/package-cd-windows-native-input.cjs');
-const {options}=require('../../host-app/scripts/windows-store-options.cjs');
+const {options}=require('./windows-store-options.cjs');
 const ICON_SCRIPT=String.raw`
 $ErrorActionPreference='Stop'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
@@ -72,14 +72,14 @@ async function build(mode){
  native.verifyBuild({sourceRoot:root,source,packageName:'host-app',buildReceiptPath:receiptPath,identity:admission.identity});
  const actual=await receipts.assets(built.directory,built.version,'host-app','win');
  need(JSON.stringify(actual)===JSON.stringify(built.assets),'Original Host package assets changed');
- const identity=JSON.parse(fs.readFileSync(path.join(root,'packages/host-app/windows-store-identity.json')));
+ const identity=JSON.parse(fs.readFileSync(path.join(root,'packages/desktop-app/windows-store-identity.json')));
  const appx=options(identity,mode),id=crypto.randomUUID(),releaseRoot=path.join(root,'release'),work=path.join(releaseRoot,'windows-store-'+id),resources=path.join(work,'resources');
  custody.createPrivateWindowsChild(releaseRoot,work);custody.createPrivateWindowsChild(work,resources);custody.createPrivateWindowsChild(resources,path.join(resources,'appx'));
  const icon=path.join(work,'source-icon.png'),iconBytes=execFileSync('git',['show',source+':assets/icons/windows-icon-256x256.png'],{cwd:root,windowsHide:true,maxBuffer:1048576});
  custody.writePrivateWindowsFile(icon,iconBytes);
  const ps=path.win32.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe');
  need(execFileSync(ps,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',ICON_SCRIPT],{input:JSON.stringify({source:icon,destination:path.join(resources,'appx')}),encoding:'utf8',windowsHide:true,timeout:30000}).trim()==='icons-ready','Native Aglit Store icons required');
- const manifestSource='packages/host-app/resources/windows-store-manifest.xml',manifestBytes=execFileSync('git',['show',source+':'+manifestSource],{cwd:root,windowsHide:true,maxBuffer:65536});
+ const manifestSource='packages/desktop-app/resources/windows-store-manifest.xml',manifestBytes=execFileSync('git',['show',source+':'+manifestSource],{cwd:root,windowsHide:true,maxBuffer:65536});
  need(fs.readFileSync(path.join(root,manifestSource)).equals(manifestBytes),'Frozen Store billing manifest required');
  custody.writePrivateWindowsFile(path.join(resources,'AppxManifest.xml'),manifestBytes);
  const output=path.join(releaseRoot,'customer-'+crypto.randomBytes(6).toString('hex'));
@@ -97,13 +97,13 @@ async function build(mode){
  const name=appx.artifactName.replace('$'+'{version}',built.version),artifact=path.join(output,name),expectedPath=path.join(work,'expected-identity.json');
  const expected=Object.fromEntries(['identityName','publisher','publisherDisplayName','displayName','applicationId'].map(key=>[key,appx[key]]));expected.version=built.version;
  custody.writePrivateWindowsFile(expectedPath,Buffer.from(JSON.stringify(expected)+'\n'));
- const inspection=JSON.parse(execFileSync('python',['-I','-B',path.join(root,'packages/host-app/scripts/inspect-windows-store-package.py'),artifact,path.join(output,'win-unpacked'),expectedPath],{cwd:root,encoding:'utf8',windowsHide:true,timeout:300000,maxBuffer:65536}));
+ const inspection=JSON.parse(execFileSync('python',['-I','-B',path.join(root,'packages/desktop-app/scripts/inspect-windows-store-package.py'),artifact,path.join(output,'win-unpacked'),expectedPath],{cwd:root,encoding:'utf8',windowsHide:true,timeout:300000,maxBuffer:65536}));
  need(inspection.kind==='aglit-native-windows-store-byte-inspection-v1'&&inspection.storeSigned===false&&inspection.installed===false,'Actual native Store byte inspection required');
  const proof=custody.admitWindowsArtifactFiles([artifact])[0];
  let upload;
  if(mode==='store'){
   const uploadFile=path.join(output,name.replace(/\.appx$/,'.appxupload'));
-  const wrapped=JSON.parse(execFileSync('python',['-I','-B',path.join(root,'packages/host-app/scripts/create-windows-store-upload.py'),artifact,uploadFile,proof.sha256],{cwd:root,encoding:'utf8',windowsHide:true,timeout:300000,maxBuffer:65536}));
+  const wrapped=JSON.parse(execFileSync('python',['-I','-B',path.join(root,'packages/desktop-app/scripts/create-windows-store-upload.py'),artifact,uploadFile,proof.sha256],{cwd:root,encoding:'utf8',windowsHide:true,timeout:300000,maxBuffer:65536}));
   const admitted=custody.admitWindowsArtifactFiles([uploadFile])[0];
   need(wrapped.kind==='aglit-windows-store-upload-container-v1'&&wrapped.appxSha256===proof.sha256&&wrapped.sha256===admitted.sha256&&wrapped.bytes===admitted.bytes&&wrapped.published===false&&wrapped.storeSigned===false,'Original Store upload container required');
   upload={file:uploadFile,bytes:admitted.bytes,sha256:admitted.sha256};
@@ -115,7 +115,7 @@ async function build(mode){
  custody.writePrivateWindowsFile(recordFile,recordBytes);
  completed={recordFile,recordBytes,result:{output,artifact,...(upload?{uploadArtifact:upload.file}:{}),record:recordFile,storeSigned:false,published:false,installationVerified:false}};
  }finally{await admission.verify();}
- if(mode==='store')require('../../host-app/scripts/windows-store-selection.cjs').select(root,completed.recordFile,completed.recordBytes,receiptBytes);
+ if(mode==='store')require('./windows-store-selection.cjs').select(root,completed.recordFile,completed.recordBytes,receiptBytes);
  console.log(JSON.stringify(completed.result));
 }
 async function main(){

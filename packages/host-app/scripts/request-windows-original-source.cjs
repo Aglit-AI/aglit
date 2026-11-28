@@ -5,8 +5,8 @@
 // archives to the existing original Host and guest supervisor.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawn}=require('node:child_process');
-const identity=require('../windows-store-identity.json');
-const localTestIdentity=require('./windows-store-options.cjs').options(identity,'local-test');
+const identity=require('../../desktop-app/windows-store-identity.json');
+const localTestIdentity=require('../../desktop-app/scripts/windows-store-options.cjs').options(identity,'local-test');
 const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(v);
 const local=v=>typeof v==='string'&&v.length>=4&&v.length<=1024&&/^[A-Za-z]:\\/.test(v)&&
  !/[\x00-\x1f\x7f<>"|?*/]/.test(v)&&!v.slice(2).includes(':')&&v.slice(3).split('\\').every(p=>p&&p!=='.'&&p!=='..'&&!/[. ]$/.test(p)&&!/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p));

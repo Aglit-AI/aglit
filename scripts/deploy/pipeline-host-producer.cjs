@@ -129,7 +129,10 @@ async function produce({producer,job,source,workspace,run,authorize,log,allowUns
   const keychain=require(path.join(source,'packages/desktop-app/scripts/utils/managed-macos-signing-keychain.js')).prepareManagedMacSigningKeychain({log,warn:log});
   if(keychain)env.CSC_KEYCHAIN=keychain;
  }
- await queued([builder,'--publish','never','--projectDir',path.join(source,'packages/host-app'),'--config',path.join(source,'packages/host-app',producer.platform==='mac'?'electron-builder.customer.config.cjs':'electron-builder.windows-controller.config.cjs'),...(producer.platform==='mac'?['--mac','--arm64','--dir']:['--win','--x64'])]);
+ const windowsConfig=path.join(source,'packages/desktop-app/electron-builder.windows-controller.config.cjs');
+ const builderConfig=producer.platform==='mac'?path.join(source,'packages/host-app/electron-builder.customer.config.cjs'):
+  fs.existsSync(windowsConfig)?windowsConfig:path.join(source,'packages/host-app/electron-builder.windows-controller.config.cjs');
+ await queued([builder,'--publish','never','--projectDir',path.join(source,'packages/host-app'),'--config',builderConfig,...(producer.platform==='mac'?['--mac','--arm64','--dir']:['--win','--x64'])]);
  const packagedAt=Date.now();
  if(producer.platform==='mac'){
   await queued(['scripts/deploy/package-customer-mac.cjs','--app',path.join(output,'mac-arm64/Aglit AI.app'),'--output',path.join(workspace.outputs,'customer-mac'),'--version',version,'--source',job.sha,'--identity',producer.publisherIdentity,'--notary-profile',producer.notaryProfile]);

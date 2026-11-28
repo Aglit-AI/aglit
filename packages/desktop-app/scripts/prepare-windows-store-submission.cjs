@@ -2,11 +2,11 @@
 // Read-only preparation for the registered Store workflows. This never builds,
 // selects a package, writes acceptance receipts, or performs a Store mutation.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const root=path.resolve(__dirname,'../../..'),host=path.join(root,'packages/host-app');
+const root=path.resolve(__dirname,'../../..');
 const custody=require('../../../scripts/deploy/customer-controller-windows-custody.cjs');
 const receipts=require('../../../scripts/deploy/package-build-receipt.cjs');
-const {parseIdentity,options}=require(path.join(host,'scripts/windows-store-options.cjs'));
-const {parseSelection}=require(path.join(host,'scripts/windows-store-selection.cjs'));
+const {parseIdentity,options}=require('./windows-store-options.cjs');
+const {parseSelection}=require('./windows-store-selection.cjs');
 const need=(value,message)=>{if(!value)throw Error(message);};
 const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 function prepare(){
@@ -18,7 +18,7 @@ function prepare(){
  const selectedBytes=custody.heldPrivateWindowsBytes(selected,65536),built=JSON.parse(selectedBytes);
  receipts.validateBuild(built,'host-app','win');
  need(built.source===source&&built.windowsSigningPolicy==='unsigned-build-only','Current original unsigned Host build required');
- const identity=parseIdentity(JSON.parse(fs.readFileSync(path.join(root,'packages/host-app/windows-store-identity.json'),'utf8')));
+ const identity=parseIdentity(JSON.parse(fs.readFileSync(path.join(root,'packages/desktop-app/windows-store-identity.json'),'utf8')));
  const expected={...options(identity,'store'),version:built.version};
  const release=path.join(root,'release'),uuid='[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
  const storeSelected=path.join(root,'.deploy-state/host-app-store-package.json');

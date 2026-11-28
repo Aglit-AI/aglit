@@ -5,7 +5,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
 const custody=require('../../../scripts/deploy/customer-controller-windows-custody.cjs');
-const {options}=require('./windows-store-options.cjs');
+const {options}=require('../../desktop-app/scripts/windows-store-options.cjs');
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const xml=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
 function powershell(script,input,timeout=120000){
@@ -21,16 +21,17 @@ function directory(file,privacy=true){if(!fs.existsSync(file))custody.createPriv
 async function prepareWindowsStoreDevelopment(electron,host){
  if(process.platform!=='win32'||process.arch!=='x64'||path.resolve(host)!==host||!path.isAbsolute(electron))throw Error('Native source development required');
  console.log('Host source Store: checking development layout');
- const root=path.resolve(host,'../..'),work=path.join(host,'.dev/windows-store-development');directory(work,false);
- const identity=JSON.parse(fs.readFileSync(path.join(host,'windows-store-identity.json'),'utf8'));
+ const root=path.resolve(host,'../..'),desktop=path.join(root,'packages/desktop-app'),work=path.join(host,'.dev/windows-store-development');directory(work,false);
+ const identity=JSON.parse(fs.readFileSync(path.join(desktop,'windows-store-identity.json'),'utf8'));
  const selected=options(identity,'store'),identityHelper=require('./windows-source-identity.cjs');
  const selection=identityHelper.selectIdentity({host,base:selected.identityName,custody,powershell});
  selected.identityName=selection.identity?selection.identity.name:selected.identityName+'.Dev.'+sha(Buffer.from(fs.realpathSync(host))).slice(0,8);selected.publisher='CN=Aglit Source Development';
  const electronRoot=fs.realpathSync(path.dirname(electron));
  const {ICON_SCRIPT}=require('./package-windows-store.cjs');
  const iconBytes=execFileSync('git',['-c','maintenance.auto=false','-c','gc.auto=0','show','HEAD:assets/icons/windows-icon-256x256.png'],{cwd:root,windowsHide:true,maxBuffer:1048576});
- const envelopeInputs=['resources/windows-store-manifest.xml','resources/windows-store-development-priconfig.xml','native/windows-store-billing.cpp','native/windows-store-billing.manifest','scripts/windows-host-execution.cjs'];
- const runtimeKey=sha(Buffer.concat([fs.readFileSync(electron),Buffer.from('native-package-v6|'+JSON.stringify(selected)+'|'+fs.realpathSync(host)),Buffer.from(ICON_SCRIPT),iconBytes,...envelopeInputs.map(file=>fs.readFileSync(path.join(host,file)))])).slice(0,20);
+ const storeManifest=path.join(desktop,'resources/windows-store-manifest.xml');
+ const envelopeInputs=['resources/windows-store-development-priconfig.xml','native/windows-store-billing.cpp','native/windows-store-billing.manifest','scripts/windows-host-execution.cjs'];
+ const runtimeKey=sha(Buffer.concat([fs.readFileSync(electron),Buffer.from('native-package-v6|'+JSON.stringify(selected)+'|'+fs.realpathSync(host)),Buffer.from(ICON_SCRIPT),iconBytes,fs.readFileSync(storeManifest),...envelopeInputs.map(file=>fs.readFileSync(path.join(host,file)))])).slice(0,20);
  // A new layout needs a distinct AppX full name; re-registering the same version
  // can leave Windows pointing at the previous layout and its cached icon assets.
  const developmentVersion=[1,...[0,4,8].map(offset=>parseInt(runtimeKey.slice(offset,offset+4),16))].join('.');
@@ -62,7 +63,7 @@ async function prepareWindowsStoreDevelopment(electron,host){
  }
  const replacements={identityName:selected.identityName,arch:'x64',publisher:selected.publisher,version:developmentVersion,displayName:'Aglit Source Development',publisherDisplayName:selected.publisherDisplayName,description:'Aglit Windows source development',logo:'assets\\StoreLogo.png',resourceLanguages:'<Resource Language="en-US"/>',minVersion:selected.minVersion,maxVersionTested:selected.maxVersionTested,capabilities:'<Capabilities>'+selected.capabilities.map(name=>'<rescap:Capability Name="'+xml(name)+'"/>').join('')+'</Capabilities>',applicationId:selected.applicationId,executable:'app\\'+path.basename(electron),backgroundColor:selected.backgroundColor,square150x150Logo:'assets\\Square150x150Logo.png',square44x44Logo:'assets\\Square44x44Logo.png',lockScreen:'',defaultTile:'',splashScreen:'',extensions:''};
  const raw=new Set(['resourceLanguages','capabilities','lockScreen','defaultTile','splashScreen','extensions']);
- const manifest=fs.readFileSync(path.join(host,'resources/windows-store-manifest.xml'),'utf8').replace(/\$\{([a-zA-Z0-9]+)\}/g,(_,key)=>{if(!Object.hasOwn(replacements,key))throw Error('Unknown Store manifest field');return raw.has(key)?replacements[key]:xml(replacements[key]);});
+ const manifest=fs.readFileSync(storeManifest,'utf8').replace(/\$\{([a-zA-Z0-9]+)\}/g,(_,key)=>{if(!Object.hasOwn(replacements,key))throw Error('Unknown Store manifest field');return raw.has(key)?replacements[key]:xml(replacements[key]);});
  const manifestPath=path.join(layout,'AppxManifest.xml');
  if(!fs.existsSync(manifestPath))fs.writeFileSync(manifestPath,manifest,{flag:'wx'});
  else if(fs.readFileSync(manifestPath,'utf8')!==manifest)throw Error('Existing development registration differs; reset the development registration');
