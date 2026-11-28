@@ -6,6 +6,7 @@ const {desktopPath,toolchainPath}=require('../../../scripts/deploy/store-control
 const toolchain=path.join(repo,toolchainPath());
 const controllerSource=path.join(__dirname,'../store-controller');
 const {parse,hash}=require('../../../scripts/deploy/customer-controller-package.cjs');
+const {controllerOutputRoot}=require('../../../scripts/deploy/controller-output-layout.cjs');
 const {assertPublicHostBytes}=require('../../../scripts/deploy/host-release-privacy.cjs');
 const {measure}=require('../../../scripts/deploy/release-timings.cjs');
 const {releaseInputs,assertReleaseInputCoverage}=require('../../../scripts/deploy/package-release-inputs.cjs');
@@ -99,10 +100,12 @@ function compilationDiagnostic(error){
 }
 async function build(output){
  compileStage='arguments';
+ const source=git(['rev-parse','HEAD']);
+ const buildRoot=controllerOutputRoot(repo,source);
  if(process.env.NODE_ENV!=='production'||process.argv.length!==3||!path.isAbsolute(output)||path.resolve(output)!==output||fs.existsSync(output)||
-   (!path.relative(controller,output).startsWith('.build'+path.sep+'customer-controller-')&&!require('../../../scripts/deploy/package-output-allocation.cjs').assertControllerOutput(output,repo)))throw Error('New task-local controller output required');
+   (!(path.dirname(output)===buildRoot&&/^customer-controller-[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(path.basename(output)))&&!require('../../../scripts/deploy/package-output-allocation.cjs').assertControllerOutput(output,repo)))throw Error('New task-local controller output required');
  compileStage='frozen-source';
- const source=git(['rev-parse','HEAD']);if(git(['status','--porcelain','--untracked-files=no']))throw Error('Clean frozen controller source required');
+ if(git(['status','--porcelain','--untracked-files=no']))throw Error('Clean frozen controller source required');
  const nativeVendorSchema=JSON.parse(execFileSync('git',['-C',repo,'show',source+':scripts/vm/mac/customer-vendor-bootstrap.schema.json'],{stdio:['ignore','pipe','ignore']}));
  const consumerVendorSchema=JSON.parse(execFileSync('git',['-C',repo,'show',source+':scripts/vm/mac/customer-vendor-consumer.schema.json'],{stdio:['ignore','pipe','ignore']}));
  const publicVendorSchema={...nativeVendorSchema,$defs:{receipt:nativeVendorSchema.$defs.receipt,nativeManifest:nativeVendorSchema.$defs.nativeManifest}};
@@ -177,7 +180,7 @@ async function build(output){
     const real=fs.realpathSync(path.resolve(name)),relative=path.relative(repo,real).split(path.sep).join('/');
     if(!relative||relative==='..'||relative.startsWith('../')||path.isAbsolute(relative)||!allowed(relative)||relative.includes('/.env')||/\.(node|map|swift|c|dylib|exe)$/.test(relative))throw compiledInputError('runtime-source',relative);
     const snapshot=snapshots.get(real);if(!snapshot||inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(real))!==inputStamp(snapshot.st))throw compiledInputError('input-changed',relative);if(compilerCustody){await compilerCustody.admit(real,snapshot.bytes);if(inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(real))!==inputStamp(snapshot.st))throw Error('Actual held compiler input changed');}inputs.set(relative,hash(snapshot.bytes));}}
-  for(const name of ['packages/desktop-app/scripts/compile-store-controller.cjs','packages/desktop-app/scripts/build-store-controller.cjs','scripts/deploy/customer-controller-package.cjs','scripts/deploy/host-release-privacy.cjs','scripts/deploy/release-timings.cjs','scripts/deploy/customer-controller-package.schema.json','pnpm-lock.yaml',toolchainPath()+'/package.json','scripts/deploy/store-controller-toolchain.cjs','packages/host-setup-shared/package.json',...(windows?['scripts/deploy/package-release-inputs.cjs','scripts/deploy/customer-controller-windows-custody.cjs','scripts/deploy/customer-controller-windows-custody.schema.json']:[])])inputs.set(name,hash(execFileSync('git',['-C',repo,'show',source+':'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:33554432})));
+  for(const name of ['packages/desktop-app/scripts/compile-store-controller.cjs','packages/desktop-app/scripts/build-store-controller.cjs','scripts/deploy/customer-controller-package.cjs','scripts/deploy/host-release-privacy.cjs','scripts/deploy/release-timings.cjs','scripts/deploy/customer-controller-package.schema.json','pnpm-lock.yaml',toolchainPath()+'/package.json','scripts/deploy/store-controller-toolchain.cjs','scripts/deploy/controller-output-layout.cjs','packages/host-setup-shared/package.json',...(windows?['scripts/deploy/package-release-inputs.cjs','scripts/deploy/customer-controller-windows-custody.cjs','scripts/deploy/customer-controller-windows-custody.schema.json']:[])])inputs.set(name,hash(execFileSync('git',['-C',repo,'show',source+':'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:33554432})));
   const consoleSource=snapshots.get(path.join(repo,'packages/host-setup-shared/src/contracts/customer-host-console.ts'))?.bytes.toString('utf8');
   const publicOrigin=/export const CUSTOMER_HOST_PUBLIC_CONSOLE_ORIGIN = '(https:\/\/[a-z0-9.-]+)' as const;/.exec(consoleSource??'')?.[1];
   const setupPath=/export const CUSTOMER_HOST_SETUP_PATH = '(\/[a-z0-9/-]+)' as const;/.exec(consoleSource??'')?.[1];

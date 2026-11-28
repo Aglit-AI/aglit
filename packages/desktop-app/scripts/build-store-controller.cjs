@@ -4,6 +4,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
+const { controllerOutputRoot } = require('../../../scripts/deploy/controller-output-layout.cjs');
 
 const repo = path.resolve(__dirname, '../../..');
 function inheritsPipelineBuild() {
@@ -46,7 +47,8 @@ if (process.argv.length > 3 || !['darwin', 'win32'].includes(process.platform)) 
   console.error('Usage: build [absolute-output-directory] on macOS or Windows');
   process.exitCode = 1;
 } else {
-  const buildRoot = path.join(repo, 'packages/host-app/.build');
+  const source = require('../../../scripts/deploy/package-build-receipt.cjs').sourceHead(repo,false);
+  const buildRoot = controllerOutputRoot(repo,source);
   try { fs.mkdirSync(buildRoot, { mode: 0o700 }); }
   catch (error) { if (error.code !== 'EEXIST') throw error; }
   const directory = fs.lstatSync(buildRoot);
@@ -54,7 +56,7 @@ if (process.argv.length > 3 || !['darwin', 'win32'].includes(process.platform)) 
       fs.realpathSync(buildRoot) !== buildRoot ||
       (process.platform === 'darwin' && (directory.uid !== process.getuid() ||
         (directory.mode & 0o022)))) throw new Error('Owned canonical host build directory required');
-  const output = process.argv[2] || path.join(repo, 'packages/host-app/.build/customer-controller-' + randomUUID());
+  const output = process.argv[2] || path.join(buildRoot,'customer-controller-'+randomUUID());
   // The Windows native package job already wraps this process in both canonical queues.
   // Keep their actual owners visible to compile.cjs when it verifies the process ancestry.
   const packageBuild = inheritsPackageBuild();

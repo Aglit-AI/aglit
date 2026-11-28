@@ -89,7 +89,7 @@ async function produce({producer,job,source,workspace,run,authorize,log,allowUns
  const recipeSha256=job.hostProducerAdmission?require('./pipeline-host-producer-admission.cjs').parseReference(job.hostProducerAdmission).recipeSha256:undefined;
  const hostIdentity=cache?await cache.identity({source,producer,recipeSha256,dependencyRoot}):null;
  if(cache){const reused=await cache.load({workspace,identity:hostIdentity,producer,job,source});if(reused){await admitInputs(producer,{scope:inputScope});await authorize();if(git(['rev-parse','HEAD'])!==job.sha||git(['status','--porcelain','--untracked-files=no']))throw Error('Frozen host source changed during cache admission');log(JSON.stringify({hostProducerCache:{jobId:job.id,state:'verified-signed-hit',requestedSourceCommit:job.sha,artifactSourceCommit:reused.receipt.artifactSourceCommit,hostInputSha256:hostIdentity.sha256,finishedAt:Date.now()}}));return reused.binding;}}
- const controller=path.join(source,'packages/host-app/.build/customer-controller-'+job.id),output=path.join(source,'release/customer-'+job.id);
+ const [controller,output]=require('./controller-output-layout.cjs').hostOutputPaths(source,job.sha,job.id);
  const managed=producer.buildFlavor==='managed-existing-vm';
  const {desktopPath,frozenToolchainPath,toolchainRequire}=require('./store-controller-toolchain.cjs');
  const packagePath=frozenToolchainPath(source,job.sha);

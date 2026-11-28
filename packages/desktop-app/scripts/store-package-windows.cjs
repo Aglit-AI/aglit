@@ -10,6 +10,7 @@ const root=path.resolve(__dirname,'../../..'),own=toolchainRequire(root);
 const need=(value,message)=>{if(!value)throw Error(message);};
 const custody=require('../../../scripts/deploy/customer-controller-windows-custody.cjs');
 const receipts=require('../../../scripts/deploy/package-build-receipt.cjs');
+const {controllerOutput}=require('../../../scripts/deploy/controller-output-layout.cjs');
 const native=require('../../../scripts/deploy/package-cd-windows-native-input.cjs');
 const {options}=require('./windows-store-options.cjs');
 const ICON_SCRIPT=String.raw`
@@ -89,7 +90,7 @@ async function build(mode){
  need(indexedAssets.length>0&&indexedAssets.every(name=>
   path.join(output,'__appx-x64','appx','assets',name).length<260),
   'Windows Store resource paths exceed MakePri MAX_PATH; shorten the canonical build root');
- const controller=path.join(root,'packages/host-app/.build/customer-controller-'+suffix,'customer-controller-build.json'),entry=path.join(releaseRoot,'github-build-'+suffix,'customer-controller-entry.json');
+ const controller=path.join(controllerOutput(root,source,suffix),'customer-controller-build.json'),entry=path.join(releaseRoot,'github-build-'+suffix,'customer-controller-entry.json');
  const env=native.environment(process.env,admission);
  Object.assign(env,{NODE_ENV:'production',CSC_IDENTITY_AUTO_DISCOVERY:'false',AGLIT_CUSTOMER_WINDOWS_SIGNED:'0',AGLIT_CUSTOMER_ENTRY_MANIFEST:entry,AGLIT_CUSTOMER_CONTROLLER_BUILD:controller,AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY:path.join(releaseRoot,'github-build-'+suffix,'oauth-proxy'),AGLIT_CUSTOMER_OUTPUT_DIR:output,AGLIT_PACKAGE_RELEASE_VERSION:built.version,AGLIT_CUSTOMER_WINDOWS_STORE_MODE:mode,AGLIT_CUSTOMER_WINDOWS_STORE_RESOURCES:resources});
  await admission.verify();

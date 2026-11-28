@@ -12,7 +12,8 @@ const need=value=>{if(!value)throw Error('Pinned Mac App Store release inputs or
 
 // Use the compiler's existing task-local namespace; keep one release-scoped
 // controller output and bind its cleanup to the original source manifest.
-function controllerOutput(version,build){return path.join(root,'packages/host-app/.build','customer-controller-mac-store-'+version+'-'+build);}
+const {controllerOutput}=require('../../../scripts/deploy/controller-output-layout.cjs');
+function storeControllerOutput(version,build,source){return controllerOutput(root,source,'mac-store-'+version+'-'+build);}
 // Called only by the native child inside the existing heavy-build lease.
 // An interrupted allocation is not a completed build. Preserve its outputs
 // before retrying; never recycle an allocation that reached upload custody.
@@ -40,14 +41,16 @@ function nativeBuild(work){
  const {pin,original,value}=readMacStoreRelease(root),version=value.marketingVersion,profile=readProfile(value.profile);
  need(work===path.join(root,'.deploy-state/mac-app-store',version+'-'+value.buildNumber));
  const intent=files.read(path.join(work,'build-intent.json'));
- need(intent&&JSON.parse(intent.bytes).descriptorSha256===original.sha256);
+ const source=require('../../../scripts/deploy/package-build-receipt.cjs').sourceHead(root);
+ const recorded=intent&&JSON.parse(intent.bytes);
+ need(recorded?.source===source&&recorded.descriptorSha256===original.sha256);
  need(execFileSync('git',['status','--porcelain'],{cwd:root,encoding:'utf8'}).trim()==='');
  const env={...process.env,NODE_ENV:'production',AGLIT_PACKAGE_RELEASE_VERSION:version,AGLIT_MAC_STORE_MODE:'distribution',AGLIT_MAC_STORE_BUILD_NUMBER:value.buildNumber,AGLIT_MAC_STORE_PROFILE:value.profile.path,AGLIT_MAC_STORE_INSTALLER_IDENTITY:value.installerIdentity};
  for(const key of ['AGLIT_MAC_STORE_DEVELOPMENT_GUEST_RESOURCES','AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE','AGLIT_CUSTOMER_SETUP_SOURCE','AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE','AGLIT_CUSTOMER_ENTRY_MANIFEST','AGLIT_CUSTOMER_CONTROLLER_BUILD','AGLIT_CUSTOMER_OUTPUT_DIR','AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY','AGLIT_MAC_STORE_RUNTIME_MANIFEST','CSC_LINK','CSC_KEY_PASSWORD','CSC_IDENTITY_AUTO_DISCOVERY','CSC_NAME','NODE_PATH','NODE_OPTIONS'])delete env[key];
  // Use the same code-owned v2 input names as native admission. The runtime
  // creates this release's entry before the controller compiler consumes it.
  for(const name of require('./cd-native-inputs-mac-store.schema.json').properties.inputs.required)need(typeof env[name]==='string'&&path.isAbsolute(env[name])&&path.resolve(env[name])===env[name]);
- const runtime=path.join(work,'runtime'),controller=controllerOutput(version,value.buildNumber),output=path.join(work,'distribution'),oauth=path.join(work,'oauth-proxy');
+ const runtime=path.join(work,'runtime'),controller=storeControllerOutput(version,value.buildNumber,source),output=path.join(work,'distribution'),oauth=path.join(work,'oauth-proxy');
  retainIncompleteNativeBuild(work,controller);
  const log=fs.openSync(path.join(work,'native-build.log'),'wx',0o600);
  try{
@@ -72,7 +75,7 @@ function nativeBuild(work){
 function cleanupUploadedWork(work,candidate,observed){
  const result={store:'mac-app-store',version:candidate.version,build:candidate.build,buildId:observed.buildId,disposition:'removed',removed:[],deferred:[]};
  for(const name of ['distribution','runtime','oauth-proxy','controller']){
-  const directory=name==='controller'?controllerOutput(candidate.version,candidate.build):path.join(work,name);
+  const directory=name==='controller'?storeControllerOutput(candidate.version,candidate.build,candidate.sourceCommit):path.join(work,name);
   try{
    let stat;try{stat=fs.lstatSync(directory);}catch(error){if(error.code==='ENOENT')continue;throw error;}
    need(stat.isDirectory()&&!stat.isSymbolicLink());
@@ -99,7 +102,7 @@ function retireUnuploadedBuilds(parent,current,openSources){
    if(!intent)continue;
    const {source}=JSON.parse(intent.bytes);
    if(!/^[a-f0-9]{40}$/.test(source||'')||openSources.has(source))continue;
-   for(const directory of [path.join(work,'distribution'),path.join(work,'runtime'),path.join(work,'oauth-proxy'),controllerOutput(match[1],match[2])]){
+   for(const directory of [path.join(work,'distribution'),path.join(work,'runtime'),path.join(work,'oauth-proxy'),storeControllerOutput(match[1],match[2],source)]){
     let stat;try{stat=fs.lstatSync(directory);}catch(error){if(error.code==='ENOENT')continue;throw error;}
     need(stat.isDirectory()&&!stat.isSymbolicLink());files.directory(directory);
     fs.rmSync(directory,{recursive:true});
@@ -179,7 +182,7 @@ function retireSupersededBuilds(parent,current,keepNewest=2,openSources=openRunS
   const removed=[];
   try{
    files.directory(entry.work,true);
-   for(const directory of [path.join(entry.work,'distribution'),path.join(entry.work,'runtime'),path.join(entry.work,'oauth-proxy'),controllerOutput(entry.version,String(entry.build))]){
+   for(const directory of [path.join(entry.work,'distribution'),path.join(entry.work,'runtime'),path.join(entry.work,'oauth-proxy'),storeControllerOutput(entry.version,String(entry.build),source)]){
     let s;try{s=fs.lstatSync(directory);}catch(error){if(error.code==='ENOENT')continue;throw error;}
     need(s.isDirectory()&&!s.isSymbolicLink());files.directory(directory);
     fs.rmSync(directory,{recursive:true});removed.push(path.basename(directory));

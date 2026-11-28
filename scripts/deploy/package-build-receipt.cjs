@@ -221,12 +221,12 @@ function sourceHead(root,requireClean=true) {
   need(probe(['rev-parse', 'HEAD']) === head, 'Package source changed during inspection');
   return head;
 }
-function plannedOutputs(root, packageName, platform, suffix, allocation) {
+function plannedOutputs(root, packageName, platform, suffix, allocation, source) {
   if (allocation) { need(allocation.sourceRoot === root && allocation.packageName === packageName && allocation.platform === platform && allocation.outputSuffix === suffix, 'Original package allocation differs'); return allocation.outputs; }
   identity(packageName, platform); files.canonical(root); need(UUID.test(suffix), 'Reserved native package output identity required');
   const workspace = path.join(root, 'release', 'github-build-' + suffix);
   const customerOutput = packageName === 'host-app' ? path.join(root, 'release', 'customer-' + suffix) : null;
-  return { workspace, outputDirectory: packageName === 'host-app' && platform === 'win' ? customerOutput : path.join(workspace, 'artifacts'), customerOutput, controllerOutput: packageName === 'host-app' ? path.join(root, 'packages/host-app/.build/customer-controller-' + suffix) : null };
+  return { workspace, outputDirectory: packageName === 'host-app' && platform === 'win' ? customerOutput : path.join(workspace, 'artifacts'), customerOutput, controllerOutput: packageName === 'host-app' ? require('./controller-output-layout.cjs').controllerOutput(root,source,suffix) : null };
 }
 function validateBuild(built, packageName, platform) {
   identity(packageName, platform);
@@ -265,7 +265,7 @@ function assertBuildReservation(reference, packageName, platform, sourceRoot, so
   need(path.basename(reference.evidence) === 'operation.json' && path.basename(path.dirname(reference.evidence)) === reference.id && path.basename(path.dirname(path.dirname(reference.evidence))) === '.package-operations-' + packageName, 'Original private package operation capsule required');
   const allocation = record.outputLifecycleVersion === 1 ? require('./package-output-allocation.cjs').original(path.dirname(reference.evidence), record.allocationSha256) : null;
   need(record.outputSuffix === (resourceJobId ?? record.id) || allocation?.slot && allocation.outputSuffix === record.outputSuffix,'Original slot suffix differs');
-  const outputs = plannedOutputs(sourceRoot, packageName, platform, record.outputSuffix, allocation);
+  const outputs = plannedOutputs(sourceRoot, packageName, platform, record.outputSuffix, allocation, source);
   need(JSON.stringify(record.plannedOutputs) === JSON.stringify(outputs), 'Package build output reservation changed');
   return { outputSuffix: record.outputSuffix, outputs, allocation, ...(record.aglitDesktopEnvironment?{aglitDesktopEnvironment:record.aglitDesktopEnvironment}:{}) };
 }
@@ -304,7 +304,7 @@ async function begin(options) {
   const allocation = platform === 'mac' ? require('./package-output-allocation.cjs').plan({sourceRoot,packageName,platform,id,outputSuffix,capsule,home}) : null;
   try {
   if(allocation?.slot)outputSuffix=allocation.outputSuffix;
-  const outputs = plannedOutputs(sourceRoot,packageName,platform,outputSuffix,allocation);
+  const outputs = plannedOutputs(sourceRoot,packageName,platform,outputSuffix,allocation,source);
   for (const output of Object.values(outputs).filter(Boolean)) { files.canonical(output); if (allocation?.version !== 2 && !allocation?.slot) need(!fs.existsSync(output), 'Reserved package output already exists; preserve original build'); }
   const allocationSha256 = allocation ? files.hash(JSON.stringify(allocation)+'\n') : null;
   if (allocation) files.exclusive(path.join(capsule,'allocation.json'),JSON.stringify(allocation)+'\n');

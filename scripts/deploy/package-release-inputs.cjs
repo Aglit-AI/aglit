@@ -105,6 +105,7 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/package-cd-windows-native-input-contract.cjs',
  'scripts/deploy/package-cd-windows-native-input.cjs',
  'scripts/deploy/store-controller-toolchain.cjs',
+ 'scripts/deploy/controller-output-layout.cjs',
  'scripts/deploy/package-cd-windows-native-input.schema.json',
  'scripts/deploy/package-customer-mac.cjs',
  'scripts/deploy/package-native-build-receipt.schema.json',

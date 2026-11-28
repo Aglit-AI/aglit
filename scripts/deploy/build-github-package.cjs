@@ -44,7 +44,7 @@ function buildInside(packageName,platform,policy,reservation){
  const reserved=reservation?receiptCustody.assertBuildReservation(reservation,packageName,platform,root,source,operation):null;
  const suffix=operation??(reserved?reserved.outputSuffix:crypto.randomUUID());
  need(platform!=='mac'||reserved,'A Mac package build needs its reserved output');
- const outputs=reserved?reserved.outputs:receiptCustody.plannedOutputs(root,packageName,platform,suffix);
+ const outputs=reserved?reserved.outputs:receiptCustody.plannedOutputs(root,packageName,platform,suffix,undefined,source);
  const workspace=outputs.workspace;
  if(reserved?.allocation){require('./package-output-lifecycle.cjs').assertAllocation(reservation);require('./package-output-allocation.cjs').allocate(reserved.allocation);}
  else{fs.mkdirSync(path.dirname(workspace),{recursive:true,mode:0o700});fs.mkdirSync(workspace,{mode:0o700});}
