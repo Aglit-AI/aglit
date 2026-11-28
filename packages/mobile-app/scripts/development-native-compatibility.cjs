@@ -62,9 +62,28 @@ function installServerProof(server,root,servingPaths=[]){
  server.prependListener('request',(request,response)=>{
   if(request.method!=='GET')return;
   let before;try{if(!originalBindings())return;before=compatibility(root);}catch{return;}
+  // Signed iOS Dev clients revalidate by ETag. Metro validates its graph
+  // with an exact Last-Modified date, so use a weak tag for that same date.
+  const bundle=request.url?.split('?')[0].endsWith('.bundle');
+  const tag=bundle&&typeof request.headers['if-none-match']==='string'?
+   /^W\/"aglit-metro-(\d{1,10})"$/.exec(request.headers['if-none-match']):null;
+  if(tag&&!request.headers['if-modified-since']){
+   request.headers['if-modified-since']=new Date(Number(tag[1])*1000).toUTCString();
+   delete request.headers['if-none-match'];
+  }
   const writeHead=response.writeHead;
   response.writeHead=function(...args){
-   try{const after=compatibility(root);if(originalBindings()&&after.fingerprint===before.fingerprint&&after.generation===before.generation)this.setHeader(header,servedFingerprint(after,root));}catch{}
+   try{
+    const after=compatibility(root);
+    if(originalBindings()&&after.fingerprint===before.fingerprint&&after.generation===before.generation){
+     this.setHeader(header,servedFingerprint(after,root));
+     if(bundle&&(args[0]===200||args[0]===304)&&!this.hasHeader('etag')){
+      const modified=this.getHeader('last-modified')??(args[0]===304?request.headers['if-modified-since']:undefined);
+      const timestamp=typeof modified==='string'?Date.parse(modified):NaN;
+      if(Number.isFinite(timestamp))this.setHeader('etag','W/"aglit-metro-'+Math.floor(timestamp/1000)+'"');
+     }
+    }
+   }catch{}
    return writeHead.apply(this,args);
   };
  });
