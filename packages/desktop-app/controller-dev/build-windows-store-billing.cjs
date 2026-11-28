@@ -1,10 +1,10 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
 const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
-const {runWindowsNativeCompiler,sourceNames:compilerSources}=require('../../desktop-app/scripts/run-windows-native-compiler.cjs');
+const {runWindowsNativeCompiler,sourceNames:compilerSources}=require('../scripts/run-windows-native-compiler.cjs');
 function buildWindowsStoreBilling({root,output,sourceCommit}){
  if(process.platform!=='win32'||process.arch!=='x64'||!path.isAbsolute(output)||fs.existsSync(output))throw Error('New native Windows billing output required');
- const files=['packages/host-app/native/windows-store-billing.cpp','packages/host-app/native/windows-store-billing.manifest',...compilerSources];
+ const files=['packages/desktop-app/controller-dev/windows-store-billing.cpp','packages/desktop-app/controller-dev/windows-store-billing.manifest',...compilerSources];
  const inputs=files.map(name=>{const file=path.join(root,name),bytes=fs.readFileSync(file);if(sourceCommit&&!bytes.equals(execFileSync('git',['show',sourceCommit+':'+name],{cwd:root,windowsHide:true,maxBuffer:1048576})))throw Error('Frozen billing source required');return{file,path:name,sha256:hash(bytes)};});
  const vswhere=path.join(process.env['ProgramFiles(x86)']||'C:\\Program Files (x86)','Microsoft Visual Studio/Installer/vswhere.exe');
  const vs=execFileSync(vswhere,['-latest','-products','*','-requires','Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-property','installationPath'],{encoding:'utf8',windowsHide:true}).trim();
@@ -23,7 +23,7 @@ function buildWindowsStoreBilling({root,output,sourceCommit}){
  // Keep compiler-emitted source locations relative so private build paths do not ship.
  runWindowsNativeCompiler({root,sourceCommit,compiler,args:['/nologo','/std:c++20','/EHsc','/O2','/MT','/utf-8','/guard:cf','/Brepro',files[0],'/Fo'+path.join(output,'billing.obj'),'/Fe'+executable,
   '/link','/SUBSYSTEM:WINDOWS','/DYNAMICBASE','/NXCOMPAT','/HIGHENTROPYVA','/MANIFEST:EMBED','/MANIFESTINPUT:'+inputs[1].file,
-  'windowsapp.lib','ole32.lib','shell32.lib','user32.lib','advapi32.lib'],cwd:root,environment,output},'host-app');
+  'windowsapp.lib','ole32.lib','shell32.lib','user32.lib','advapi32.lib'],cwd:root,environment,output},'desktop-store-controller');
  const bytes=fs.readFileSync(executable),receipt={kind:'aglit-windows-store-billing-build-v1',sourceCommit:sourceCommit||null,inputs:inputs.map(({path,sha256})=>({path,sha256})),compilerSha256:hash(fs.readFileSync(compiler)),msvc,sdk,executable,bytes:bytes.length,sha256:hash(bytes),storeSigned:false};
  fs.writeFileSync(path.join(output,'billing-build.json'),JSON.stringify(receipt,null,2)+'\n',{flag:'wx'});return receipt;
 }

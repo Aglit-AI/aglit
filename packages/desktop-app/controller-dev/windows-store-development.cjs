@@ -5,7 +5,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
 const custody=require('../../../scripts/deploy/customer-controller-windows-custody.cjs');
-const {options}=require('../../desktop-app/scripts/windows-store-options.cjs');
+const {options}=require('../scripts/windows-store-options.cjs');
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const xml=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
 function powershell(script,input,timeout=120000){
@@ -27,11 +27,11 @@ async function prepareWindowsStoreDevelopment(electron,host){
  const selection=identityHelper.selectIdentity({host,base:selected.identityName,custody,powershell});
  selected.identityName=selection.identity?selection.identity.name:selected.identityName+'.Dev.'+sha(Buffer.from(fs.realpathSync(host))).slice(0,8);selected.publisher='CN=Aglit Source Development';
  const electronRoot=fs.realpathSync(path.dirname(electron));
- const {ICON_SCRIPT}=require('../../desktop-app/scripts/store-package-windows.cjs');
+ const {ICON_SCRIPT}=require('../scripts/store-package-windows.cjs');
  const iconBytes=execFileSync('git',['-c','maintenance.auto=false','-c','gc.auto=0','show','HEAD:assets/icons/windows-icon-256x256.png'],{cwd:root,windowsHide:true,maxBuffer:1048576});
  const storeManifest=path.join(desktop,'resources/windows-store-manifest.xml');
- const envelopeInputs=['resources/windows-store-development-priconfig.xml','native/windows-store-billing.cpp','native/windows-store-billing.manifest'];
- const runtimeKey=sha(Buffer.concat([fs.readFileSync(electron),Buffer.from('native-package-v6|'+JSON.stringify(selected)+'|'+fs.realpathSync(host)),Buffer.from(ICON_SCRIPT),iconBytes,fs.readFileSync(storeManifest),...envelopeInputs.map(file=>fs.readFileSync(path.join(host,file))),fs.readFileSync(path.join(desktop,'scripts/windows-host-execution.cjs'))])).slice(0,20);
+ const envelopeInputs=['windows-store-development-priconfig.xml','windows-store-billing.cpp','windows-store-billing.manifest'];
+ const runtimeKey=sha(Buffer.concat([fs.readFileSync(electron),Buffer.from('native-package-v6|'+JSON.stringify(selected)+'|'+fs.realpathSync(host)),Buffer.from(ICON_SCRIPT),iconBytes,fs.readFileSync(storeManifest),...envelopeInputs.map(file=>fs.readFileSync(path.join(__dirname,file))),fs.readFileSync(path.join(desktop,'scripts/windows-host-execution.cjs'))])).slice(0,20);
  // A new layout needs a distinct AppX full name; re-registering the same version
  // can leave Windows pointing at the previous layout and its cached icon assets.
  const developmentVersion=[1,...[0,4,8].map(offset=>parseInt(runtimeKey.slice(offset,offset+4),16))].join('.');
@@ -44,7 +44,7 @@ async function prepareWindowsStoreDevelopment(electron,host){
   const version=fs.readdirSync(kit).filter(value=>/^10\.0\.[0-9]+\.0$/.test(value)).sort((a,b)=>b.localeCompare(a,undefined,{numeric:true}))[0];
   const mt=path.join(kit,version,'x64/mt.exe'),image=path.join(target,path.basename(electron)),nativeManifest=path.join(layout,'electron-execution.manifest');
   execFileSync(mt,['-nologo','-inputresource:'+image+';#1','-out:'+nativeManifest],{windowsHide:true,timeout:30000,stdio:['ignore','pipe','pipe']});
-  const original=fs.readFileSync(nativeManifest,'utf8'),level=require('../../desktop-app/scripts/windows-host-execution.cjs').requestedExecutionLevel;
+  const original=fs.readFileSync(nativeManifest,'utf8'),level=require('../scripts/windows-host-execution.cjs').requestedExecutionLevel;
   if(level!=='asInvoker'||!original.includes('level="asInvoker"')||!original.includes('uiAccess="false"'))throw Error('Standard-user source execution manifest required');
 
  }
@@ -83,7 +83,7 @@ async function prepareWindowsStoreDevelopment(electron,host){
   const iconIndex=path.join(work,'icon-index-'+runtimeKey),indexAssets=path.join(iconIndex,'assets');
   directory(iconIndex,false);directory(indexAssets,false);
   for(const name of fs.readdirSync(assets))if(name!=='source.png')fs.copyFileSync(path.join(assets,name),path.join(indexAssets,name));
-  execFileSync(path.join(kit,version,'x64/makepri.exe'),['new','/Overwrite','/Manifest',manifestPath,'/ProjectRoot',iconIndex,'/ConfigXml',path.join(host,'resources/windows-store-development-priconfig.xml'),'/OutputFile',path.join(layout,'resources.pri')],{windowsHide:true,timeout:30000,stdio:['ignore','pipe','pipe']});
+  execFileSync(path.join(kit,version,'x64/makepri.exe'),['new','/Overwrite','/Manifest',manifestPath,'/ProjectRoot',iconIndex,'/ConfigXml',path.join(__dirname,'windows-store-development-priconfig.xml'),'/OutputFile',path.join(layout,'resources.pri')],{windowsHide:true,timeout:30000,stdio:['ignore','pipe','pipe']});
   execFileSync(makeappx,['pack','/d',layout,'/p',archive,'/o','/nc'],{windowsHide:true,timeout:120000,stdio:['ignore','pipe','pipe']});
   execFileSync(makeappx,['unpack','/p',archive,'/d',registeredLayout,'/o'],{windowsHide:true,timeout:120000,stdio:['ignore','pipe','pipe']});
  }
@@ -111,7 +111,7 @@ if(!$p.Count -or $p[0].InstallLocation -ine $r.layout){
 if($p.Count -ne 1 -or $p[0].InstallLocation -ine $r.layout -or !$p[0].IsDevelopmentMode -or $p[0].Publisher -cne $r.publisher -or ($r.familyName -and $p[0].PackageFamilyName -cne $r.familyName)){throw 'Native development registration unavailable'}
 @{name=$p[0].Name;fullName=$p[0].PackageFullName;familyName=$p[0].PackageFamilyName;layout=$p[0].InstallLocation;development=$p[0].IsDevelopmentMode}|ConvertTo-Json -Compress
 `,{name:selected.identityName,publisher:selected.publisher,work,layout:registeredLayout,manifest:path.join(registeredLayout,'AppxManifest.xml'),familyName:selection.identity?.familyName}));
- const receipt={kind:'aglit-windows-store-source-registration-v1',...registration,electronSha256:sha(fs.readFileSync(path.join(registeredLayout,'app',path.basename(electron)))),originalElectronSha256:sha(fs.readFileSync(electron)),executionLevel:require('../../desktop-app/scripts/windows-host-execution.cjs').requestedExecutionLevel,manifestSha256:sha(Buffer.from(manifest))};
+ const receipt={kind:'aglit-windows-store-source-registration-v1',...registration,electronSha256:sha(fs.readFileSync(path.join(registeredLayout,'app',path.basename(electron)))),originalElectronSha256:sha(fs.readFileSync(electron)),executionLevel:require('../scripts/windows-host-execution.cjs').requestedExecutionLevel,manifestSha256:sha(Buffer.from(manifest))};
  fs.writeFileSync(path.join(work,'registration.json'),JSON.stringify(receipt)+'\n');
  selection.identity??={kind:identityHelper.kind,name:receipt.name,publisher:selected.publisher,familyName:receipt.familyName,...selection.owner};
  identityHelper.storeIdentity(selection,custody);
@@ -128,9 +128,9 @@ async function launchWindowsStoreDevelopment(electron,host,args,{shouldStop=()=>
  const launchDirectory=path.join(launches,crypto.randomUUID());directory(launchDirectory);
  const file=path.join(launchDirectory,'launch.json');
  custody.writePrivateWindowsFile(file,Buffer.from(JSON.stringify({kind:'aglit-windows-store-source-launch-v1',familyName:registration.familyName,args})));
- for(const name of ['windows-store-entry.cjs','windows-store-context.ps1'])fs.copyFileSync(path.join(host,'../desktop-app/controller-dev',name),path.join(host,'.dev',name));
+ for(const name of ['windows-store-entry.cjs','windows-store-context.ps1'])fs.copyFileSync(path.join(__dirname,name),path.join(host,'.dev',name));
  const quote=value=>!/[\s"]/.test(value)?value:'"'+value.replace(/(\\*)"/g,'$1$1\\"').replace(/(\\+)$/,'$1$1')+'"';
- const activation=JSON.parse(powershell(fs.readFileSync(path.join(host,'../desktop-app/controller-dev/windows-store-activate.ps1'),'utf8'),{aumid:registration.familyName+'!Aglit',arguments:[path.join(host,'.dev/windows-store-entry.cjs'),'--source-launch='+file,...args.filter(value=>value==='--background'||value==='--show-host')].map(quote).join(' ')}));
+ const activation=JSON.parse(powershell(fs.readFileSync(path.join(__dirname,'windows-store-activate.ps1'),'utf8'),{aumid:registration.familyName+'!Aglit',arguments:[path.join(host,'.dev/windows-store-entry.cjs'),'--source-launch='+file,...args.filter(value=>value==='--background'||value==='--show-host')].map(quote).join(' ')}));
  if(!Number.isSafeInteger(activation.pid)||activation.pid<=0||!fs.existsSync(executable))throw Error('Native source activation unavailable');
  console.log('Windows Store-context source development log: '+path.join(launchDirectory,'host.log'));
  const stop=()=>{const file=path.join(launchDirectory,'stop.json');if(!fs.existsSync(file))fs.writeFileSync(file,JSON.stringify({kind:'aglit-source-development-quit-v1'}),{flag:'wx'});};
