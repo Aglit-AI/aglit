@@ -1508,6 +1508,10 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     isElectronDesktopContext() && !isRemoteScopedRoute &&
     (!effectiveRemoteDeviceId || effectiveRemoteDeviceId === `agent:${employeeId}`)
   );
+  // Host guests and remote computers have a separate display. The local
+  // Electron shell must not automatically stream the display it sits on.
+  const suppressLocalDesktopPreview = isElectronDesktopContext() &&
+    !isPrivateNativeRuntimeView() && useLocalDesktopTransport && !isRemoteScopedRoute;
   // Desktop stream autostart is device-scoped. Waiting for a non-root employee
   // left mobile new-chat stuck on "Connecting..." whenever the workspace still
   // resolved to root-agent (agents not loaded yet, or an explicit root fallback).
@@ -2648,7 +2652,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   );
   const initialDesktopPlaceholderStream = React.useMemo<DesktopPendingStream | null>(
     () =>
-      isRemoteScopedRoute || isMobileEmbeddedNewChat || useLocalDesktopTransport
+      !suppressLocalDesktopPreview && (isRemoteScopedRoute || isMobileEmbeddedNewChat || useLocalDesktopTransport)
         ? ({
             id: 'initial-desktop',
             displayName: 'Desktop',
@@ -2657,7 +2661,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
             layout: 'focused',
           } as DesktopPendingStream)
         : null,
-    [isMobileEmbeddedNewChat, isRemoteScopedRoute, useLocalDesktopTransport]
+    [isMobileEmbeddedNewChat, isRemoteScopedRoute, suppressLocalDesktopPreview, useLocalDesktopTransport]
   );
   // The new-chat desktop stage keeps its connection/loading surface at every width.
   // Compact employee previews belong to an existing conversation, not the empty stage.
@@ -3409,10 +3413,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   }, [createSession, draftSessionId, selectedProjectDirectory, showError, pendingDraftAttachmentKey, submissionAccount, effectiveRemoteDeviceId]);
 
   React.useEffect(() => {
-    // Aglit Host displays a separate guest desktop. Only suppress self-preview
-    // when the local Desktop app is showing its own computer.
+    if (suppressLocalDesktopPreview) return;
     const privateRuntime = isPrivateNativeRuntimeView();
-    if (!privateRuntime && useLocalDesktopTransport && !isRemoteScopedRoute && isElectronDesktopContext()) return;
     const shouldAutostartDesktopStream =
       privateRuntime ||
       (isRemoteScopedLocation() && !isElectronDesktopContext()) ||
@@ -3695,6 +3697,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     agentDisplayName,
 
     desktopAutostartLeaseRetryVersion,
+    suppressLocalDesktopPreview,
     deviceDesktopEmployeeId,
     desktopLiveStream?.status,
     desktopLiveStream?.streamId,
