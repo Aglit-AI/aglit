@@ -44,6 +44,26 @@ export const matchesNotificationChatScope = (
   );
 };
 
+function matchesNotificationPage(target: ActiveChatTarget, url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    const { pathname, searchParams } = new URL(url);
+    const page = pathname.replace(/\/$/, '');
+    if (target.pipeline) {
+      return page === '/projects' && searchParams.get('view') === 'pipelines' &&
+        searchParams.get('pipelineDeviceId') === target.deviceId &&
+        searchParams.get('pipelineId') === target.pipeline.pipelineId &&
+        searchParams.get('pipelineRunId') === target.pipeline.runId &&
+        searchParams.get('pipelineAttemptId') === target.pipeline.attemptId;
+    }
+    return !!target.task && page === '/tasks' &&
+      searchParams.get('deviceId') === target.deviceId &&
+      searchParams.get('taskId') === target.task.taskId;
+  } catch {
+    return false;
+  }
+}
+
 export const reconcileNotificationChatTargetForUrl = (
   target: ActiveChatTarget | null,
   url: string | null | undefined
@@ -54,9 +74,7 @@ export const reconcileNotificationChatTargetForUrl = (
 
   const normalizedSessionId = normalizeNonEmptyString(target.sessionId ?? null);
   if (!normalizedSessionId) {
-    // Keep a Pipeline or task launch through the session handoff; once the
-    // destination document loads, the launch has been applied.
-    return (target.pipeline || target.task) && isSessionHandoffDocument(url) ? target : null;
+    return (target.pipeline || target.task) && !matchesNotificationPage(target, url) ? target : null;
   }
 
   // A native session handoff loads its form and sync endpoint before the

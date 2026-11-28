@@ -1561,6 +1561,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         launchScopedChatTarget.mode,
         launchScopedChatTarget.audit,
         launchScopedChatTarget.loginToken,
+        launchScopedChatTarget.pipeline?.pipelineId,
         launchScopedChatTarget.pipeline?.runId,
         launchScopedChatTarget.pipeline?.attemptId,
         launchScopedChatTarget.task?.taskId,
@@ -1658,7 +1659,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       source,
       reloadKey: webViewReloadKey,
       rendererEntry,
-      launchRevision: launchTarget === notificationChatTarget && launchTarget?.sessionId
+      launchRevision: launchTarget && externalLaunchRevision > 0 &&
+        cachedSource?.launchRevision !== externalLaunchRevision
         ? -1
         : externalLaunchRevision,
     };
@@ -1803,9 +1805,19 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       deviceId: mobileWebChatDeviceId, sessionId: target.sessionId, mode: target.mode,
       audit: target.audit, loginToken: target.loginToken, pipeline: target.pipeline, task: target.task,
     });
-    // A notification/deep link changes history, never the WebView's launch source.
-    if (injectSafeMobileJavaScript(chatWebViewRef.current, 'external-chat-navigation', `
-      (function() {
+    const receipt = {
+      type: 'mobileExternalRouteApplied',
+      revision: externalLaunchRevision,
+      reloadKey: cached.reloadKey,
+      deviceId: mobileWebChatDeviceId,
+      scopeId: nativeSessionScopeId,
+    };
+    const applyRoute = () => {
+      if (webViewSourceCacheRef.current !== cached || cached.launchRevision === externalLaunchRevision ||
+          nativeSessionScopeRef.current.scopeId !== receipt.scopeId ||
+          (activeRemoteDeviceIdRef.current && activeRemoteDeviceIdRef.current !== mobileWebChatDeviceId)) return;
+      injectSafeMobileJavaScript(chatWebViewRef.current, 'external-chat-navigation', `
+        if (location.pathname === '/' || location.pathname === ${JSON.stringify(ACCOUNT_SESSION_SYNC_PATH)}) return;
         var target = new URL(${JSON.stringify(path)}, location.href);
         // Employee routes take their device from the history scope, not the query;
         // without it a root-agent chat resolves to whichever computer the roster picks.
@@ -1819,12 +1831,43 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           deviceId: ${JSON.stringify(mobileWebChatDeviceId)},
           employeeId: query.get('employeeId'), sessionId: query.get('sessionId'),
         } }, '', route);
-      })();
-      ${mobileWebBridgeScript}
-      window.dispatchEvent(new PopStateEvent('popstate'));
-      window.dispatchEvent(new Event('aglitMobileBridgeRuntimeUpdated'));
-    `)) cached.launchRevision = externalLaunchRevision;
-  }, [externalLaunchRevision, isMobileWebDocumentLoaded, mobileWebChatDeviceId, notificationChatTarget, launchScopedChatTarget, effectiveMobileWebRouteEmployeeId, mobileWebBridgeScript]);
+        var appliedRouteUrl = location.href;
+        ${mobileWebBridgeScript}
+        window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+        window.dispatchEvent(new Event('aglitMobileBridgeRuntimeUpdated'));
+        window.ReactNativeWebView.postMessage(JSON.stringify({
+          ...${JSON.stringify(receipt)}, url: appliedRouteUrl,
+        }));
+      `);
+    };
+    applyRoute();
+    // Native injection is asynchronous. Give the current document another
+    // chance if it changed or the bridge was unavailable during the first call.
+    const retry = setTimeout(applyRoute, 1000);
+    return () => clearTimeout(retry);
+  }, [externalLaunchRevision, isMobileWebDocumentLoaded, mobileWebChatDeviceId, mobileWebChatSource, notificationChatTarget, launchScopedChatTarget, effectiveMobileWebRouteEmployeeId, mobileWebBridgeScript, nativeSessionScopeId]);
+
+  const handleMobileExternalRouteApplied = useCallback((receipt: {
+    revision?: unknown;
+    reloadKey?: unknown;
+    deviceId?: unknown;
+    scopeId?: unknown;
+    url?: unknown;
+  }) => {
+    const cached = webViewSourceCacheRef.current;
+    const scope = nativeSessionScopeRef.current;
+    if (!cached || cached.launchRevision === externalLaunchRevision ||
+        receipt.revision !== externalLaunchRevision || receipt.reloadKey !== cached.reloadKey ||
+        receipt.scopeId !== scope.scopeId || receipt.deviceId !== scope.deviceId ||
+        (activeRemoteDeviceIdRef.current && receipt.deviceId !== activeRemoteDeviceIdRef.current) ||
+        typeof receipt.url !== 'string' || !isTrustedMobileWebUrl(receipt.url, TRUSTED_MOBILE_WEB_ORIGIN)) return;
+    const appliedUrl = receipt.url;
+    cached.launchRevision = externalLaunchRevision;
+    setNotificationChatTarget(target => {
+      if (!target || target.deviceId !== receipt.deviceId || target.sessionId) return target;
+      return reconcileNotificationChatTargetForUrl(target, appliedUrl);
+    });
+  }, [externalLaunchRevision]);
 
   const acceptWebSessionSnapshot = useCallback(
     async (value: unknown): Promise<boolean> => {
@@ -3318,6 +3361,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       );
     },
     onMobileRemoteRouteChanged: handleMobileRemoteRouteChanged,
+    onMobileExternalRouteApplied: handleMobileExternalRouteApplied,
     onNativeRealtimeVoiceMessage: handleNativeRealtimeVoiceMessage,
     clearAuthState,
     runtime,
@@ -3604,8 +3648,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           // hydrated. The bridge promotes readiness only after the shared web
           // runtime publishes its mounted-app debug state.
           const loadedUrl = nativeEvent?.url ?? mobileWebChatSource?.uri ?? null;
-          setIsMobileWebDocumentLoaded(isTrustedMobileWebUrl(loadedUrl, TRUSTED_MOBILE_WEB_ORIGIN) &&
-            !isSessionHandoffDocument(loadedUrl) && !isMobileWebLoginUrl(loadedUrl));
+          const isDestinationDocument = isTrustedMobileWebUrl(loadedUrl, TRUSTED_MOBILE_WEB_ORIGIN) &&
+            !isSessionHandoffDocument(loadedUrl) && !isMobileWebLoginUrl(loadedUrl);
+          setIsMobileWebDocumentLoaded(isDestinationDocument);
           if (isMobileWebLoginUrl(loadedUrl) && !hasSession) {
             console.warn(
               '[mobile-web-shell] WebView finished on web login; returning to native sign-in'
@@ -3621,7 +3666,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           }
           // A retained document can finish an earlier navigation before the
           // bridge commits the notification's new chat route.
-          if (webViewSourceCacheRef.current?.launchRevision === externalLaunchRevision) {
+          if (isDestinationDocument && webViewSourceCacheRef.current?.launchRevision === externalLaunchRevision) {
             setNotificationChatTarget(currentTarget =>
               reconcileNotificationChatTargetForUrl(currentTarget, loadedUrl)
             );

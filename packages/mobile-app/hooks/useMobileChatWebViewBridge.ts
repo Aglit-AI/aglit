@@ -135,6 +135,7 @@ export function useMobileChatWebViewBridge(props: any) {
     onMobileDesktopStreamStateChange,
     onMobileSessionReplyResult,
     onMobileRemoteRouteChanged,
+    onMobileExternalRouteApplied,
     clearAuthState,
     onNativeRealtimeVoiceMessage,
   } = props;
@@ -340,6 +341,11 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') {
+        return;
+      }
+
+      if (parsed.type === 'mobileExternalRouteApplied') {
+        onMobileExternalRouteApplied?.(parsed);
         return;
       }
 
@@ -1705,6 +1711,7 @@ export function useMobileChatWebViewBridge(props: any) {
       openedAnywhereAccessDialogRef,
       onMobileDesktopStreamStateChange,
       onMobileRemoteRouteChanged,
+      onMobileExternalRouteApplied,
       onMobileSessionReplyResult,
       onNativeRealtimeVoiceMessage,
       pendingSilentTwoFactorRequestRef,
