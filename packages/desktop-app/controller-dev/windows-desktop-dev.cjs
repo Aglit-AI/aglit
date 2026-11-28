@@ -37,7 +37,7 @@ async function main(){
  const configuration=JSON.parse(fs.readFileSync(options.configurationPath,'utf8'));
  await guard.assertUnchanged();
  const started=Date.now();report({phase:'compile-signed-javascript',publisherKeyId:guard.proof.keyId,output:options.output,workDirectory:options.workDirectory});
- const artifact=await require('../../desktop-app/scripts/build-runtime-release.cjs').buildRuntimeRelease({baselineRoot:options.baselineRoot,output:options.output,workDirectory:options.workDirectory,signingKeyPath:configuration.runtimeRelease.signingKeyPath});
+ const artifact=await require('../scripts/build-runtime-release.cjs').buildRuntimeRelease({baselineRoot:options.baselineRoot,output:options.output,workDirectory:options.workDirectory,signingKeyPath:configuration.runtimeRelease.signingKeyPath});
  await guard.assertUnchanged();
  report({phase:'signed-javascript-ready',source:artifact.source,sha256:artifact.sha256,bytes:artifact.bytes,baselineFingerprint:artifact.baselineFingerprint,output:options.output,elapsedMs:Date.now()-started});
  // No package/Store publication. The original signed Host forwards only this

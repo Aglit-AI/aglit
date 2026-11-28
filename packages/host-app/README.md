@@ -75,7 +75,7 @@ For a Windows secure-storage failure, run this bounded native diagnostic under
 the same Windows user and session as Host:
 
 ```powershell
-powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File packages/host-app/scripts/diagnose-windows-encryption.ps1
+powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File packages/desktop-app/controller-dev/diagnose-windows-encryption.ps1
 ```
 
 It reports whether a fresh user-scoped DPAPI encryption/decryption round trip

@@ -8,7 +8,7 @@
 // and build checks, native handoff and rollback as a published update.
 //
 //   (cd packages/desktop-app && AGLIT_PACKAGE_CD_SOURCE_COMMIT=$(git rev-parse HEAD) pnpm run build:production)
-//   node packages/host-app/scripts/install-dev-mini-computer-runtime.cjs \
+//   node packages/desktop-app/controller-dev/install-dev-mini-computer-runtime.cjs \
 //     --profile-id <development profile> --build-receipt <built-package-receipt.json>
 //
 // The build prints its output directory `.../github-build-<id>/artifacts`; its

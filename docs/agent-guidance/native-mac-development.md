@@ -48,7 +48,7 @@ and the mini computer only moves to a higher version.
 ```sh
 (cd packages/desktop-app && \
   AGLIT_PACKAGE_CD_SOURCE_COMMIT=$(git rev-parse HEAD) pnpm run build:production)
-node packages/host-app/scripts/install-dev-mini-computer-runtime.cjs \
+node packages/desktop-app/controller-dev/install-dev-mini-computer-runtime.cjs \
   --profile-id UUID --app "/absolute/Aglit AI.app"
 ```
 
