@@ -13,7 +13,7 @@ import type { GmailSendEnv } from './gmail-send-service';
 import { hasGmailSendCredentials } from './gmail-send-service';
 import { setupAccountTeam } from './account-team-setup';
 import type { KVNamespace } from '@cloudflare/workers-types';
-import { enrolledComputerIdentity } from './computer-identity';
+import { enrolledComputerIdentity, isProjectPhoneDeviceId } from './computer-identity';
 import { createPublicKey } from 'node:crypto';
 import { listAccountSessionsForTeamAdmin, type PasskeyEnv } from '../services/passkey-service';
 
@@ -36,7 +36,7 @@ async function inspect(env: TeamAccessEnv & GmailSendEnv, team: TeamDefinition, 
     ...(team.managerDeviceId ? { managerDeviceId: team.managerDeviceId } : {}),
     teamId: team.teamId, teamName: team.teamName, revision: policy.accessRevision ?? 0,
     taskIds: { prefix: taskIds.prefix, nextNumber: taskIds.nextNumber, revision: taskIds.revision },
-    agents: team.deviceIds.map(deviceId => ({ deviceId,
+    agents: team.deviceIds.filter(deviceId => !isProjectPhoneDeviceId(deviceId)).map(deviceId => ({ deviceId,
       name: team.deviceNames?.[deviceId] ?? deviceId })),
     members: policy.members.map(member => ({ scope: 'team', isSelf: member.email === email, email: member.email, role: member.role, status: member.status,
       ...(member.invitedBy ? { invitedBy: member.invitedBy } : {}),

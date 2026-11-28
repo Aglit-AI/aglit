@@ -1,10 +1,38 @@
 import { createHash, randomBytes, verify } from 'node:crypto';
 import path from 'node:path';
+import { getPublicApiBaseUrl } from '../../config/remote-config';
+import { createBearerAuthHeaders } from '../../utils/public-api-client';
 import type { FileStorageManager } from '../core/file-storage-manager';
+import { currentModelOwner } from '../provider/user-model-connections';
 import { folderSync, type FolderSyncService } from './folder-sync-service';
 import { serveProject } from './project-smb-host.cjs';
 
 export type PhoneProjectProof = {device_id:string; expires:number; signature:string};
+
+function phoneProjectEnrollment(storage: FileStorageManager, deviceId: string, ownerId: string) {
+  let cached: { sessionId: string; until: number; identity: { publicKey: string; publicKeyFingerprint: string; teamId: string | null } } | undefined;
+  return async () => {
+    const owner = await currentModelOwner(storage);
+    if (owner.ownerId !== ownerId) throw Error('Project account changed');
+    if (cached?.sessionId === owner.sessionId && cached.until > Date.now()) return cached.identity;
+    const url = new URL('/api/users/me/project-devices/' + encodeURIComponent(deviceId), getPublicApiBaseUrl());
+    const response = await fetch(url, {
+      headers: createBearerAuthHeaders(owner.token), cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw Error('Phone project enrollment unavailable');
+    }
+    const identity = await response.json() as { deviceId: string; publicKey: string; publicKeyFingerprint: string; teamId: string | null };
+    if (identity.deviceId !== deviceId || typeof identity.publicKey !== 'string' || identity.publicKey.length > 8192 ||
+        !/^[a-f0-9]{64}$/.test(identity.publicKeyFingerprint) || identity.teamId !== null && typeof identity.teamId !== 'string')
+      throw Error('Invalid phone project enrollment');
+    const current = await currentModelOwner(storage);
+    if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId) throw Error('Project account changed');
+    cached = { sessionId: owner.sessionId, until: Date.now() + 15_000, identity };
+    return identity;
+  };
+}
 
 export async function openProjectShare(storage: FileStorageManager, groupId: string, peerKey: string, platform: string, phone?: {proof:PhoneProjectProof; token:string}) {
   if (process.platform !== 'darwin' || !['darwin','win32','ios','android'].includes(platform) ||
@@ -14,31 +42,34 @@ export async function openProjectShare(storage: FileStorageManager, groupId: str
   // Mount admission prepares the local project once. Heartbeats only need the
   // current registry and the originally admitted record, never every replica.
   const initial = await service.account.admission(groupId);
+  const readPhone = phone && phoneProjectEnrollment(storage, phone.proof.device_id, initial.record.scope.ownerId);
   if (phone) {
     const {proof,token} = phone;
     const now = Math.floor(Date.now()/1000);
     if (!['ios','android'].includes(platform) || !/^mobile-[a-f0-9-]{36}$/.test(proof.device_id) ||
         !Number.isSafeInteger(proof.expires) || proof.expires < now || proof.expires > now+90 ||
         !/^[A-Za-z0-9+/=]{300,768}$/.test(proof.signature)) throw Error('Invalid phone project proof');
-    const registry = await service.account.snapshot(true);
-    const device = registry.devices.find(row=>row.device_id === proof.device_id);
+    const device = await readPhone!();
     const digest = createHash('sha256').update(token).digest('hex');
     const message = ['aglit-project-smb-v1',proof.device_id,initial.record.scope.deviceId,groupId,digest,String(proof.expires)].join('\n');
-    if (!device || !verify('RSA-SHA256',Buffer.from(message),device.public_key,Buffer.from(proof.signature,'base64')))
+    if (!verify('RSA-SHA256',Buffer.from(message),device.publicKey,Buffer.from(proof.signature,'base64')))
       throw Error('Enrolled phone signature required');
-    fingerprint = device.identity_fingerprint;
-    initial.registry = registry;
+    fingerprint = device.publicKeyFingerprint;
   }
   async function admittedSource({ registry, record }: typeof initial) {
     const group = registry.groups.find(item => item.id === groupId && item.enabled && !item.deleted);
-    const peer = registry.devices.find(device => device.identity_fingerprint === fingerprint && (!phone || device.device_id === phone.proof.device_id));
+    const phoneIdentity = await readPhone?.();
+    const peer = registry.devices.find(device => device.identity_fingerprint === fingerprint);
+    const peerId = phone ? phone.proof.device_id : peer?.device_id;
     if (!record.folder.enabled || record.folder.account_group_id !== groupId ||
         record.scope.ownerId !== initial.record.scope.ownerId ||
         !group || !registry.devices.some(device => device.device_id === group.source.device_id &&
-          device.identity_fingerprint === group.source.identity_fingerprint) || !peer || peer.device_id === record.scope.deviceId ||
+          device.identity_fingerprint === group.source.identity_fingerprint) || !peerId || peerId === record.scope.deviceId ||
+        phoneIdentity && phoneIdentity.publicKeyFingerprint !== fingerprint ||
         group.source.device_id !== record.scope.deviceId || group.source.employee_id !== record.employeeId ||
         group.source.folder_id !== record.folder.id || record.folder.role !== 'share' || !record.folder.path ||
-        group.team_id && !registry.teams.some(team => team.team_id === group.team_id && team.device_ids.includes(peer.device_id) && team.device_ids.includes(record.scope.deviceId)))
+        group.team_id && !registry.teams.some(team => team.team_id === group.team_id && team.device_ids.includes(record.scope.deviceId) &&
+          (phoneIdentity ? phoneIdentity.teamId === team.team_id : team.device_ids.includes(peerId))))
       throw Error('Project source or requesting device is not enrolled');
     await service.authorize(record.scope);
     return { path: record.folder.path, excludes: [...new Set([...record.folder.excludes, ...group.excludes])] };

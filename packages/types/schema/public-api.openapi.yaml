@@ -3469,7 +3469,7 @@ paths:
     post:
       operationId: post_api_users_me_devices
       summary: POST /api/users/me/devices
-      description: Register or update the authenticated user's remote access device.
+      description: Register or update a remote computer or an account-owned phone credential for shared projects.
       requestBody:
         required: true
         content:
@@ -3483,6 +3483,38 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /api/users/me/project-devices/{deviceId}:
+    get:
+      operationId: get_api_users_me_project_devices_deviceId
+      summary: Read the enrolled key for a phone's shared-project requests
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: non-empty
+      responses:
+        '200':
+          description: Account-owned phone project credential
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deviceId, publicKey, publicKeyFingerprint, teamId]
+                properties:
+                  deviceId: { type: string }
+                  publicKey: { type: string }
+                  publicKeyFingerprint: { type: string }
+                  teamId: { type: [string, 'null'] }
+        '400':
+          description: Invalid phone identity
+        '403':
+          description: Verified owner account required
+        '404':
+          description: Phone credential unavailable
   /api/users/me/devices/{deviceId}/heartbeat:
     post:
       operationId: post_api_users_me_devices_deviceId_heartbeat

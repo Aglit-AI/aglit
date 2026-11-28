@@ -7,7 +7,7 @@ import { gatePasskeyLogin, handlePasskeyPublic, handlePasskeyAccount } from './p
 import { accountPasskeyPolicy, accountSessionCutoff, listObservedAccountSessions, revokeOtherAccountSessions, updateAccountOAuthRefreshBinding, type SessionActivity } from '../services/passkey-service';
 import { summarizeClientEdgeLocation } from './remote-access/client-edge-location';
 import { EmailLoginError, requestEmailLoginChallengeCode, verifyEmailLoginChallengeCode, normalizeEmailAddress, isValidEmailLoginCode } from './email-login-shared';
-import { enrolledComputerIdentity } from './computer-identity';
+import { enrolledComputerIdentity, isProjectPhoneDeviceId } from './computer-identity';
 import { getTeamManagementActor } from './team-management-access';
 import { isDeviceHeartbeat } from './device-telemetry';
 import { accountLoginAllowed } from './account-login-access';
@@ -567,7 +567,7 @@ const getStoredDevices = (record: UserTunnelRecord): DeviceRegistration[] => {
 };
 
 const getEnabledDevices = (record: UserTunnelRecord): DeviceRegistration[] =>
-  getStoredDevices(record).filter(d => d.enabled);
+  getStoredDevices(record).filter(d => d.enabled && !isProjectPhoneDeviceId(d.deviceId));
 
 const parseScopedRemoteDeviceKey = (
   key: string
@@ -6095,6 +6095,19 @@ app.post('/me/devices', requireAuth, clearSharedDeviceLists, async c => {
     const existingIndex = record.devices.findIndex(device => device.deviceId === deviceId);
     const existingDevice = existingIndex >= 0 ? record.devices[existingIndex] : null;
     const now = new Date().toISOString();
+    if (isProjectPhoneDeviceId(deviceId)) {
+      if (!publicKey || !publicKeyFingerprint) return c.json({ error: 'Phone project key required' }, 400);
+      if (existingDevice?.publicKeyFingerprint && existingDevice.publicKeyFingerprint !== publicKeyFingerprint)
+        return c.json({ error: 'Phone project key differs; existing identity preserved' }, 409);
+      const projectClient: DeviceRegistration = {
+        deviceId, deviceName, publicKey, publicKeyFingerprint, enabled: body.enabled !== false,
+        registeredAt: existingDevice?.registeredAt ?? now, lastUpdated: now, lastSeen: now,
+      };
+      if (existingIndex >= 0) record.devices[existingIndex] = projectClient;
+      else record.devices.push(projectClient);
+      await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(record));
+      return c.json({ success: true, deviceId, deviceName, totalDevices: record.devices.length });
+    }
     const normalizedAgentEmailBoxes = normalizeAgentEmailBoxes(body.agentEmailBoxes);
     const appVersion =
       normalizeDeviceAppVersion(body.appVersion) ||
@@ -6190,6 +6203,23 @@ app.post('/me/devices', requireAuth, clearSharedDeviceLists, async c => {
       500
     );
   }
+});
+
+/** Owner-only verification of an individual native phone's shared-project key. */
+app.get('/me/project-devices/:deviceId', requireAuth, async c => {
+  c.header('Cache-Control', 'private, no-store');
+  const owner = getTeamManagementActor(c);
+  const user = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+  if (!owner || !user?.id) return c.json({ error: 'Verified owner account required' }, 403);
+  const deviceId = c.req.param('deviceId');
+  if (!isProjectPhoneDeviceId(deviceId)) return c.json({ error: 'Invalid phone project identity' }, 400);
+  const record = await c.env.USER_TUNNELS.get<UserTunnelRecord>(user.id, { type: 'json', cacheTtlBypass: true } as any);
+  const device = record?.devices?.find(item => item.deviceId === deviceId && item.enabled);
+  if (!device?.publicKey || !device.publicKeyFingerprint) return c.json({ error: 'Phone project key unavailable' }, 404);
+  const teams = await accountTeams(c.env, owner);
+  const owned = teams.filter(team => team.ownerUserId === owner.userId);
+  const team = owned.find(item => item.deviceIds.includes(deviceId)) ?? owned.find(item => item.kind === 'personal');
+  return c.json({ deviceId, publicKey: device.publicKey, publicKeyFingerprint: device.publicKeyFingerprint, teamId: team?.teamId ?? null });
 });
 
 /**

@@ -8,6 +8,8 @@ export type ComputerIdentity = {
   deviceId: string; publicKey: string; publicKeyFingerprint: string;
   ownerUserId: string; ownerEmail?: string;
 };
+// Native phone project credentials do not identify remotely hosted computers.
+export const isProjectPhoneDeviceId = (deviceId: string) => /^mobile-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(deviceId);
 // Whether a public key text is a >=2048-bit RSA key with this SPKI fingerprint depends only
 // on those two strings, so the parse is computed once per distinct pair.
 const keyChecks = new Map<string, boolean>();
@@ -29,6 +31,7 @@ function rsaKeyMatchesFingerprint(publicKey: string, fingerprint: string): boole
 
 /** Public keys are enrolled by the authenticated owner, never by a signed request itself. */
 export async function enrolledComputerIdentity(env: ComputerIdentityEnv, deviceId: string, options: { requireEnabled?: boolean } = {}): Promise<ComputerIdentity | undefined> {
+  if (isProjectPhoneDeviceId(deviceId)) return;
   const row = await env.SCOPED_REMOTE_DEVICES?.get<ComputerIdentity & { enabled?: boolean }>(
     `workspace-device:global:device:${encodeURIComponent(deviceId)}`, { type: 'json', cacheTtlBypass: true } as any);
   if (!row || row.deviceId !== deviceId || row.enabled === false || !row.ownerUserId ||
