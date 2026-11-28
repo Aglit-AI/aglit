@@ -514,7 +514,6 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
               {actionError && <p role="alert" className="px-3 py-2 text-xs text-[var(--aglit-color-danger)]">{actionError}</p>}
               {actionStatus && <p role="status" className="px-3 py-2 text-xs text-[var(--aglit-color-secondary)]">{actionStatus}</p>}
               {workspace.error && <p role="status" className="px-3 py-2 text-xs text-[var(--aglit-color-secondary)]">{workspace.error}<button type="button" className="ml-2 underline" onClick={workspace.retry}>Retry</button></p>}
-              {workspace.switching && <p role="status" className="px-3 py-2 text-xs text-[var(--aglit-color-secondary)]">Connecting…</p>}
               <HostComputerOptions onClose={() => setIsOpen(false)} />
               <MobileComputerEmployees inventory={deviceInventory} includeRemote={useNativeEmployeeCatalog} onClose={() => setIsOpen(false)} />
               {employeeSections.map(section => (
@@ -545,7 +544,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                             }
                             event.preventDefault();
                             if (workspace.computers.some(employee => employee.deviceId === device.deviceId)) {
-                              void workspace.select(device.deviceId).then(selected => { if (selected) setIsOpen(false); });
+                              if (workspace.select(device.deviceId)) setIsOpen(false);
                             } else {
                               onSelectDevice(device.deviceId);
                               setIsOpen(false);

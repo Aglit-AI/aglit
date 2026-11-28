@@ -1,9 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registration';
-import type { ApiAgent } from '../types/api';
 import { p1_employeeTools } from '../generated/tool-client';
-import { nativeWorkspaceAvailable, nativeWorkspaceResponse } from '../api/native-workspace-transport';
-import { waitForScopedRequest } from '../api/scoped-remote-transport';
+import { nativeWorkspaceAvailable } from '../api/native-workspace-transport';
 import { useNativeWorkspaceStore } from '../stores/nativeWorkspaceStore';
 import { usePageStore } from '../stores/pageStore';
 
@@ -32,7 +30,7 @@ export function useNativeWorkspaceEmployees() {
   const peer = useNativeWorkspaceStore(state => state.selected);
   const [devices, setDevices] = useState(computers);
   const [error, setError] = useState<string | null>(null);
-  const [switching, setSwitching] = useState(false);
+  const profileError = useNativeWorkspaceStore(state => state.profileError);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     if (!nativeWorkspaceAvailable() || peer) return;
@@ -41,34 +39,21 @@ export function useNativeWorkspaceEmployees() {
     void pending.then(() => { if (current) { setDevices(computers); setError(discoveryNotice); } }).catch(() => { if (current) setError('Other computers are unavailable'); });
     return () => { current = false; };
   }, [peer, refresh]);
-  async function select(deviceId: string) {
+  function select(deviceId: string) {
     const computer = computers.find(device => device.deviceId === deviceId);
-    if (!computer || switching) return false;
-    const originalSelection = useNativeWorkspaceStore.getState().selected;
-    setSwitching(true); setError(null);
-    try {
-      if (computer.local) {
-        // Returning to the original runtime only releases the selected peer.
-        useNativeWorkspaceStore.getState().select(null);
-      } else {
-        const path = `/agents/${encodeURIComponent(computer.employeeId)}`;
-        const signal = AbortSignal.timeout(20_000);
-        const response = await waitForScopedRequest(
-          nativeWorkspaceResponse(deviceId, 'GET', path, undefined, { signal }),
-          signal,
-        );
-        if (!response.ok) throw new Error('Employee unavailable');
-        const { agent } = await response.json() as { agent?: ApiAgent };
-        if (agent?.id !== computer.employeeId || typeof agent.name !== 'string') {
-          throw new Error('Selected employee unavailable');
-        }
-        if (useNativeWorkspaceStore.getState().selected !== originalSelection) return false;
-        useNativeWorkspaceStore.getState().select({ deviceId, agent });
-      }
-      usePageStore.getState().setCurrentView('new-chat');
-      return true;
-    } catch { setError('Could not connect to that computer. Try again.'); return false; }
-    finally { setSwitching(false); }
+    if (!computer) return false;
+    // Discovery already authenticated the device and its employee. Profile
+    // settings can load while the selected desktop opens.
+    useNativeWorkspaceStore.getState().select(computer.local ? null : {
+      deviceId,
+      agent: { id: computer.employeeId, name: computer.name },
+    });
+    usePageStore.getState().setCurrentView('new-chat');
+    return true;
   }
-  return { computers: nativeWorkspaceAvailable() ? devices : [], peer, error, switching, select, retry: () => setRefresh(value => value + 1) };
+  return { computers: nativeWorkspaceAvailable() ? devices : [], peer, error: peer ? profileError : error,
+    select, retry: () => {
+      if (peer) useNativeWorkspaceStore.getState().loadProfile();
+      else setRefresh(value => value + 1);
+    } };
 }
