@@ -12,6 +12,15 @@ const valid = (v: Handoff, origin: string): boolean => v?.version === 1 && v.ori
   /^[a-f0-9]{64}$/.test(v.identityFingerprint) && typeof v.account === 'string' &&
   /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.account);
 
+async function readBrowserAccountEmail(): Promise<string | null> {
+  const response = await fetch('/api/users/me', {
+    credentials: 'include', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw new Error(`Could not verify browser account (HTTP ${response.status})`);
+  const account = await response.json();
+  return typeof account?.user?.email === 'string' ? account.user.email.trim().toLowerCase() : null;
+}
+
 /** Protected native account handoff, then ordinary PAKE and E2E setup.
  * No device/private key or account bearer enters a URL. */
 export function DesktopWebPage() {
@@ -31,9 +40,7 @@ export function DesktopWebPage() {
       if (!ticket && !wrappingKey) {
         // The one-time ticket is gone after a reload or a second visit. A browser
         // that already holds the account session continues to the Console.
-        const who = await fetch('/api/users/me/session-transfer', { credentials: 'include', redirect: 'error',
-          signal: AbortSignal.timeout(15000) }).catch(() => null);
-        if (who?.ok) { location.replace('/'); return; }
+        if (await readBrowserAccountEmail().catch(() => null)) { location.replace('/'); return; }
       }
       if (!ticket || !wrappingKey || !/^[A-Za-z0-9_-]{43}$/.test(ticket) ||
           !/^[A-Za-z0-9_-]{43}$/.test(wrappingKey)) throw Error('Invalid browser authorization.');
@@ -105,9 +112,9 @@ export function DesktopWebPage() {
       sessionStorage.setItem('aglit.desktopWeb.client.v1', JSON.stringify({
         account: handoff.account, clientInstanceId: handoff.clientInstanceId,
       }));
-      const who = await fetch('/api/users/me/session-transfer', { credentials: 'include', redirect: 'error',
-        signal: AbortSignal.timeout(15000) });
-      if (!who.ok) throw Error('The account session is no longer authorized.');
+      step = 'verify the restored account';
+      if (await readBrowserAccountEmail() !== handoff.account.trim().toLowerCase())
+        throw Error('The browser account does not match the authorized desktop account.');
       step = 'verify this browser';
       setMessage('Verifying this browser and establishing encryption…');
       const result = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
