@@ -5,10 +5,10 @@ import { computerIdPattern, type VmComputer } from '../api/src/services/computer
 import { unavailableVm, type VmModule, type VmObservation, type VmResult } from '../api/src/services/computers/vm';
 import { isPrivateCustomerProfile } from '../../host-app/electron/customer-host-package';
 import { customerCliBootstrapResource } from '../../host-app/electron/customer-cli-bootstrap';
-import { customerWindowsHostTransportFile } from '../../host-app/electron/customer-windows-host-transport';
-import { openCustomerWindowsOpenVmmAssets } from '../../host-app/electron/customer-windows-openvmm-assets';
-import { prepareWindowsProfileAclBinding } from '../../host-app/electron/customer-windows-profile-acl';
-import { ensureCustomerWindowsPrivateDirectory } from '../../host-app/electron/customer-windows-private-custody';
+import { customerWindowsHostTransportFile } from './customer-windows-host-transport';
+import { openCustomerWindowsOpenVmmAssets } from './customer-windows-openvmm-assets';
+import { prepareWindowsProfileAclBinding } from './customer-windows-profile-acl';
+import { ensureCustomerWindowsPrivateDirectory } from './customer-windows-private-custody';
 import { acquireCustomerWindowsIso, rememberCustomerWindowsIso } from '../../host-app/electron/customer-windows-iso';
 import { readCustomerWindowsNativeFacts } from '../../host-app/electron/customer-windows-native';
 import { CUSTOMER_WINDOWS_ISO_SHA256 } from '../../host-app/electron/customer-windows-acquisition';

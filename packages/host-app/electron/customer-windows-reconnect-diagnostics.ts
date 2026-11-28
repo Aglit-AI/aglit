@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {ensureCustomerWindowsPrivateDirectory,runCustomerWindowsVerification} from './customer-windows-private-custody';
+import {ensureCustomerWindowsPrivateDirectory,runCustomerWindowsVerification} from '../../desktop-app/electron/customer-windows-private-custody';
 
 const writeReceipt=String.raw`
 $ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json

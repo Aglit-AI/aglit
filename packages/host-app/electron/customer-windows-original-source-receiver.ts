@@ -8,7 +8,7 @@ import { startCustomerWindowsOriginalSourceProducer } from './customer-windows-o
 import { mountCustomerWindowsOriginalSourceRenderer } from './customer-windows-original-source-renderer';
 import { installedCustomerWindowsGuestBaseline } from './customer-windows-guest-baseline-install';
 import { isPrivateCustomerProfile } from './customer-host-package';
-import { runCustomerWindowsVerification } from './customer-windows-private-custody';
+import { runCustomerWindowsVerification } from '../../desktop-app/electron/customer-windows-private-custody';
 import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { customerWindowsSourceLocalPath, customerWindowsSourceRequestUuid,
   parseCustomerWindowsOriginalSourceRequest, type CustomerWindowsRuntimeReload, type CustomerWindowsRuntimeReloadResult, type CustomerWindowsOriginalSourceStage, type CustomerWindowsOriginalSourceFailure } from '../../host-setup-shared/src/contracts/customer-windows-original-source-request';

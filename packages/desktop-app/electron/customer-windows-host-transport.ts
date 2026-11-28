@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import transport from '../../host-setup-shared/src/contracts/customer-windows-host-transport.json';
-import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
+import {customerWindowsPrivateFilePrelude} from '../../host-app/electron/customer-windows-private-file';
 
 // This is a Host transport executable, not the Desktop release/runtime. Its
 // admission remains fixed across Desktop upgrades and never discovers guest code.

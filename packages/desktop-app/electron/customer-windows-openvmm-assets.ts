@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {isCustomerHostRuntime} from './customer-host-runtime';
-import {isNativeCustomerWindowsPackageResources} from './customer-host-package';
-import {isAdmittedDesktopWindowsVm,type AdmittedDesktopWindowsVm} from '../../desktop-app/electron/desktop-windows-vm-runtime';
+import {isCustomerHostRuntime} from '../../host-app/electron/customer-host-runtime';
+import {isNativeCustomerWindowsPackageResources} from '../../host-app/electron/customer-host-package';
+import {isAdmittedDesktopWindowsVm,type AdmittedDesktopWindowsVm} from './desktop-windows-vm-runtime';
 
 export const windowsOpenVmmEngineSource='284127421030e1cc7c803183662b4287230e5f13';
 const paths={

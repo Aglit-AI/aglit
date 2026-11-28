@@ -36,7 +36,7 @@ import { bootstrapCustomerGuestNative } from './customer-guest-native-bootstrap'
 import { resumeCustomerGuestApp } from './customer-mac-guest-provisioning';
 import {getMacDevelopmentSourceCapability} from './customer-mac-development-capability';
 import { inspectCustomerHostPlatform } from './customer-host-platform';
-import { mountCustomerWindowsFirstPartySetup } from './customer-windows-setup-main';
+import { mountCustomerWindowsFirstPartySetup } from '../../desktop-app/electron/customer-windows-setup-main';
 import { requestCustomerGuestNativeValidation } from './customer-guest-native-validation';
 import {installedCustomerGuestBaseline} from './customer-guest-baseline';
 import { customerLocalProviders, customerMacLocalProviders, customerLocalProviderConnectionSchema, parseCustomerLocalNativeSetupComplete, type CustomerLocalNativeSetupComplete, type CustomerLocalProvider, type CustomerLocalNativeValidation, type CustomerLocalDraft } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';

@@ -1,4 +1,4 @@
-import {runCustomerWindowsVerification} from '../electron/customer-windows-private-custody';
+import {runCustomerWindowsVerification} from '../../desktop-app/electron/customer-windows-private-custody';
 import {startWindowsDesktopSourceReceiver} from '../electron/customer-windows-development-receiver';
 import {getWindowsDevelopmentSourceCapability} from '../electron/customer-windows-development-capability';
 import type {WindowsSourceEnvelope} from '../electron/customer-windows-development-contract';
@@ -24,8 +24,8 @@ import path from 'node:path';
 import http from 'node:http';
 import { configureWindowsDevelopment, isCustomerHostRuntime } from './windows-runtime';
 import { customerMiniComputerMenu } from '../electron/customer-mini-computer-menu';
-import {createCustomerWindowsSetup} from '../electron/customer-windows-setup';
-import { mountCustomerWindowsFirstPartySetup } from '../electron/customer-windows-setup-main';
+import {createCustomerWindowsSetup} from '../../desktop-app/electron/customer-windows-setup';
+import { mountCustomerWindowsFirstPartySetup } from '../../desktop-app/electron/customer-windows-setup-main';
 import { mountCustomerHostSdk, type CustomerHostProductConnection } from '../electron/customer-host-sdk';
 import { CUSTOMER_HOST_CONSOLE_ORIGIN, CUSTOMER_HOST_CONSOLE_SETUP } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { isCustomerConsoleSignInNavigation } from '../electron/customer-console-navigation';

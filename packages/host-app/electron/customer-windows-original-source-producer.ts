@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { customerHostConfiguredProfile } from './customer-host-package';
-import { ensureCustomerWindowsPrivateDirectory } from './customer-windows-private-custody';
+import { ensureCustomerWindowsPrivateDirectory } from '../../desktop-app/electron/customer-windows-private-custody';
 import { parseCustomerWindowsGuestBaseline } from '../../host-setup-shared/src/contracts/customer-windows-guest-baseline-contract';
 import type { admitCustomerWindowsOriginalSourceLease } from './customer-windows-original-source-lease';
 import type { CustomerWindowsSourceSnapshot } from './customer-windows-original-source-renderer';

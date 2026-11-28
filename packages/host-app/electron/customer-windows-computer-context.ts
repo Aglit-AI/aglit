@@ -1,7 +1,7 @@
 import type { BrowserWindow } from 'electron';
 import type { CustomerHostComputerContext } from './customer-host-computers';
 import type { CustomerHostProductConnection } from './customer-host-product-connection';
-import { mountCustomerWindowsFirstPartySetup } from './customer-windows-setup-main';
+import { mountCustomerWindowsFirstPartySetup } from '../../desktop-app/electron/customer-windows-setup-main';
 
 export interface CustomerWindowsComputerContext extends CustomerHostComputerContext {
   setup: ReturnType<typeof mountCustomerWindowsFirstPartySetup>;

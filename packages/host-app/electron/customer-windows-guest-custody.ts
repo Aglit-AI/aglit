@@ -1,5 +1,5 @@
 import type { ComputerSetupResources } from '../../host-setup-shared/src/contracts/customer-computer-resources';
-import {runCustomerWindowsVerification,ensureCustomerWindowsPrivateDirectory} from './customer-windows-private-custody';
+import {runCustomerWindowsVerification,ensureCustomerWindowsPrivateDirectory} from '../../desktop-app/electron/customer-windows-private-custody';
 import { customerVmResourceLimits, parseCustomerVmResources, type CustomerVmResourceState } from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import {customerWindowsDefaultGuestCredential,type CustomerWindowsGuestUser} from './customer-windows-guest-credential-policy';
 import fs from 'node:fs';
@@ -113,7 +113,7 @@ foreach ($node in $media) {
 if (!$seen.disk -or !$seen.image) { throw 'Local media binding changed' }
 [Console]::Write('bound')
 `;
-export {runCustomerWindowsVerification,ensureCustomerWindowsPrivateDirectory} from './customer-windows-private-custody';
+export {runCustomerWindowsVerification,ensureCustomerWindowsPrivateDirectory} from '../../desktop-app/electron/customer-windows-private-custody';
 /** Independent local custody. Does not import global VBox VMs or modify Hyper-V. */
 export class CustomerWindowsGuestCustody {
   private readonly root: string;

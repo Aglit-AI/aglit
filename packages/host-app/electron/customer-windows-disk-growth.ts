@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {ensureCustomerWindowsPrivateDirectory} from './customer-windows-private-custody';
+import {ensureCustomerWindowsPrivateDirectory} from '../../desktop-app/electron/customer-windows-private-custody';
 import type {CustomerWindowsCustody} from './customer-windows-guest-custody';
 import type {CustomerWindowsGuestLocalOwner} from '../../host-setup-shared/src/contracts/customer-windows-guest-local-owner';
 import type {CustomerHostVmControlState} from '../../host-setup-shared/src/contracts/customer-host-vm-control';

@@ -1,6 +1,6 @@
 import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
 import {customerWindowsHiddenGuestTaskPrelude} from './customer-windows-hidden-guest-task';
-import {customerWindowsHostTransport} from './customer-windows-host-transport';
+import {customerWindowsHostTransport} from '../../desktop-app/electron/customer-windows-host-transport';
 import {inspectCustomerCliBootstrapTree} from '../../host-setup-shared/src/contracts/customer-cli-bootstrap-tree.cjs';
 import {control} from '../../cli/src/control.cjs';
 

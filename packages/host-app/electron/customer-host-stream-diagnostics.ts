@@ -2,7 +2,7 @@ import type { BrowserWindow } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { ensureCustomerWindowsPrivateDirectory, runCustomerWindowsVerification } from './customer-windows-private-custody';
+import { ensureCustomerWindowsPrivateDirectory, runCustomerWindowsVerification } from '../../desktop-app/electron/customer-windows-private-custody';
 
 /** A closed projection of existing renderer observations; never requests capture,
  * getStats, input, transport reconnection, or a qualification receipt. Keep this

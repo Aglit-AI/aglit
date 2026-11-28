@@ -6,7 +6,7 @@ import {app,shell} from 'electron';
 import {customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts/customer-native-public-assets';
 import {customerWindowsCodexDependencyProgram} from './customer-windows-codex-dependency-program';
 import {customerWindowsPowerShell,customerWindowsPowerShellEnvironment} from './customer-windows-native';
-import {ensureCustomerWindowsPrivateDirectory} from './customer-windows-private-custody';
+import {ensureCustomerWindowsPrivateDirectory} from '../../desktop-app/electron/customer-windows-private-custody';
 import {openCustomerWindowsCodexResource} from './customer-windows-codex-resource';
 
 type WindowsCodexLoginOptions={profile:string;assertOwner():Promise<unknown>;signal:AbortSignal};

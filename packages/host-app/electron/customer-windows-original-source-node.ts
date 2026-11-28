@@ -3,8 +3,8 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { customerHostConfiguredProfile, isPrivateCustomerProfile } from './customer-host-package';
 import { installedCustomerWindowsGuestBaseline, customerWindowsGuestArchivePath } from './customer-windows-guest-baseline-install';
-import { ensureCustomerWindowsPrivateDirectory, runCustomerWindowsVerification } from './customer-windows-private-custody';
-import { customerWindowsHostTransport, customerWindowsHostTransportFile } from './customer-windows-host-transport';
+import { ensureCustomerWindowsPrivateDirectory, runCustomerWindowsVerification } from '../../desktop-app/electron/customer-windows-private-custody';
+import { customerWindowsHostTransport, customerWindowsHostTransportFile } from '../../desktop-app/electron/customer-windows-host-transport';
 import type { admitCustomerWindowsOriginalSourceLease } from './customer-windows-original-source-lease';
 
 const nodeEntry = 'resources/app.asar.unpacked/dist-electron/runtime/node.exe';

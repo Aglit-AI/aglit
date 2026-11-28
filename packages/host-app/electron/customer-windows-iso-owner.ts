@@ -1,4 +1,4 @@
-import {runCustomerWindowsVerification} from './customer-windows-private-custody';
+import {runCustomerWindowsVerification} from '../../desktop-app/electron/customer-windows-private-custody';
 
 /** Read-only original Windows user's public-media protection check. No DACL,
  * owner, device binding or file contents are changed. */

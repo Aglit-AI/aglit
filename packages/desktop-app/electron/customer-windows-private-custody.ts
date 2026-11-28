@@ -1,7 +1,7 @@
 import {windowsProfileAcl} from './customer-windows-profile-acl';
 import fs from 'node:fs';
 import {spawn} from 'node:child_process';
-import {customerWindowsPowerShell,customerWindowsPowerShellEnvironment} from './customer-windows-native';
+import {customerWindowsPowerShell,customerWindowsPowerShellEnvironment} from '../../host-app/electron/customer-windows-native';
 
 const privateDirectoryScript = String.raw`
 $ErrorActionPreference='Stop'
