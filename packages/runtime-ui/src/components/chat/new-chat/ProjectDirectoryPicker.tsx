@@ -90,8 +90,9 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
     setHighlight(-1); setError('');
   };
   const choose = async (path = input.trim()) => {
-    if (!supported || saving || !path) return;
+    if (saving || !path) return;
     const registered = teamProjects.find(project => project.path === path && project.enabled && isVisibleRegisteredProject(project));
+    if (!registered && !supported) return;
     if (!registered && !isVisibleProjectDirectory(path)) { setError('Choose a project folder outside system folders.'); return; }
     setSaving(true); setError('');
     try {
@@ -118,21 +119,21 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
   if (!onAddProject) shared.sort((a, b) =>
     (recentOrder.get(a.path) ?? projects.length) - (recentOrder.get(b.path) ?? projects.length));
   const sharedLabel = onAddProject ? 'Synced projects' : 'Team projects';
-  const projectRow = (path: string, name: string, paused = false) => <button key={path} type="button" title={path}
-    aria-pressed={path === value} disabled={saving || !supported} onClick={() => void choose(path)}
+  const projectRow = ({ path, name, enabled }: SharedProject) => <button key={path} type="button" title={path}
+    aria-pressed={path === value} disabled={saving || (!enabled && !supported)} onClick={() => void choose(path)}
     className="flex min-h-14 w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-neutral-100 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500">
     <Folder className="h-4 w-4 shrink-0 text-neutral-500" />
-    <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{name}{paused ? ' (paused)' : ''}</span><MiddleEllipsis text={path} className="block text-xs text-neutral-500" /></span>
+    <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{name}{enabled ? '' : ' (paused)'}</span><MiddleEllipsis text={path} className="block text-xs text-neutral-500" /></span>
     {path === value && <Check className="h-4 w-4 shrink-0" aria-label="Current project" />}
   </button>;
   const content = <div className="space-y-4 text-neutral-900">
       {!creating && <label className="flex items-center gap-2 rounded-lg border border-neutral-300 px-3 focus-within:ring-2 focus-within:ring-neutral-400"><Search size={16} className="shrink-0 text-neutral-500" /><input aria-label="Search projects" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search projects…" className="min-h-11 min-w-0 flex-1 bg-transparent text-base outline-none" /></label>}
-      {!creating && !!shared.length && <section className="space-y-2" aria-label={sharedLabel}><p className="text-xs font-semibold">{sharedLabel}</p><div>{shared.map(folder => projectRow(folder.path, folder.name, !folder.enabled))}</div></section>}
+      {!creating && !!shared.length && <section className="space-y-2" aria-label={sharedLabel}><p className="text-xs font-semibold">{sharedLabel}</p><div>{shared.map(projectRow)}</div></section>}
       {!creating && loadingTeamProjects && <p role="status" className="text-sm text-neutral-600">Loading projects…</p>}
       {!creating && !loadingTeamProjects && !shared.length && !teamError && <p className="text-sm text-neutral-600">{search ? 'No matching projects.' : onAddProject ? 'No synced projects yet.' : 'Add a project to start chats there.'}</p>}
       {preferenceError && <p role="status" className="text-xs text-neutral-600">{preferenceError}</p>}
       {teamError && <p role="status" className="text-xs text-neutral-600">{teamError}</p>}
-      {!creating && !supported && <p role="status" className="text-xs text-neutral-600">Connect to a computer that supports folder browsing to switch projects.</p>}
+      {!creating && !supported && <p role="status" className="text-xs text-neutral-600">Connect to a computer that supports folder browsing to add an existing folder.</p>}
       {!creating && saving && <p role="status" className="text-xs text-neutral-600">Opening project…</p>}
       {!creating && error && <p role="alert" className="text-xs text-red-700">{error}</p>}
       {!creating && !embedded && <>
