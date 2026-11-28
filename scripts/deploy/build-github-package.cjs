@@ -93,7 +93,7 @@ function buildInside(packageName,platform,policy,reservation){
    if(platform==='win'&&process.env.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT){
     need(!unsigned&&require('../../packages/desktop-app/scripts/utils/windows-artifact-signing.cjs').settings(env),
       'Windows Desktop VM builds require the existing Windows Artifact Signing configuration');
-    run(['-e',"require('./scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies('packages/host-app')"],env,'host-native-dependencies');
+    run(['-e',"require('./scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies('packages/desktop-app')"],env,'desktop-native-dependencies');
     const nativeOutput=path.join(workspace,'desktop-openvmm');
     const pin=env.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT_SHA256;
     need(/^[a-f0-9]{64}$/.test(pin||''),'Windows Desktop VM native input must be pinned in the Desktop runner descriptor');

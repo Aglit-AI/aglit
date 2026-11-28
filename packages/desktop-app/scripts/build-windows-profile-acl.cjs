@@ -2,10 +2,10 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
 const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const {runWindowsNativeCompiler,sourceNames:compilerSources}=require('./run-windows-native-compiler.cjs');
-function buildWindowsProfileAcl({root,output,sourceCommit}){
+function buildWindowsProfileAcl({root,output,sourceCommit},toolPackage='desktop-app'){
  if(process.platform!=='win32'||process.arch!=='x64'||!path.isAbsolute(output)||! /^[a-f0-9]{40}$/.test(sourceCommit))throw Error('Frozen native Windows profile binding build required');
  const custody=require('../../../scripts/deploy/customer-controller-windows-custody.cjs');custody.admitWindowsDirectory(output,true);
- const names=['packages/host-app/native/windows-profile-acl.cpp','packages/host-app/scripts/build-windows-profile-acl.cjs',...compilerSources];
+ const names=['packages/desktop-app/native/windows-profile-acl.cpp','packages/desktop-app/scripts/build-windows-profile-acl.cjs',...compilerSources];
  const inputs=names.map(name=>{const file=path.join(root,name),bytes=fs.readFileSync(file);if(!bytes.equals(execFileSync('git',['-c','maintenance.auto=false','-c','gc.auto=0','show',sourceCommit+':'+name],{cwd:root,windowsHide:true,maxBuffer:1048576})))throw Error('Frozen native profile binding source required');return{file,path:name,sha256:hash(bytes)};});
  const vswhere=path.join(process.env['ProgramFiles(x86)']||'C:\\Program Files (x86)','Microsoft Visual Studio/Installer/vswhere.exe');
  const vs=execFileSync(vswhere,['-latest','-products','*','-requires','Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-property','installationPath'],{encoding:'utf8',windowsHide:true}).trim();
@@ -29,7 +29,7 @@ function buildWindowsProfileAcl({root,output,sourceCommit}){
   if (!path.isAbsolute(compilerOutput) || fs.realpathSync.native(compilerOutput) !== fs.realpathSync.native(output))
    throw Error('Original native compiler output directory required');
  }
- runWindowsNativeCompiler({root,sourceCommit,compiler,args:['/nologo','/std:c++17','/EHsc','/O2','/MT','/LD','/W4','/WX','/utf-8','/guard:cf','/Brepro',inputs[0].file,'/Fo'+path.join(compilerOutput,'profile-acl.obj'),'/Fe'+path.join(compilerOutput,'windows-profile-acl.node'),'/link','/DYNAMICBASE','/NXCOMPAT','/HIGHENTROPYVA','/MANIFEST:NO','advapi32.lib'],cwd:compilerOutput,environment,output});
+ runWindowsNativeCompiler({root,sourceCommit,compiler,args:['/nologo','/std:c++17','/EHsc','/O2','/MT','/LD','/W4','/WX','/utf-8','/guard:cf','/Brepro',inputs[0].file,'/Fo'+path.join(compilerOutput,'profile-acl.obj'),'/Fe'+path.join(compilerOutput,'windows-profile-acl.node'),'/link','/DYNAMICBASE','/NXCOMPAT','/HIGHENTROPYVA','/MANIFEST:NO','advapi32.lib'],cwd:compilerOutput,environment,output},toolPackage);
  const bytes=fs.readFileSync(file),descriptor={path:'windows-profile-acl.node',bytes:bytes.length,sha256:hash(bytes)};
  const receipt={kind:'aglit-windows-profile-acl-build-v1',sourceCommit,nodeApiVersion:1,inputs:inputs.map(({path,sha256})=>({path,sha256})),compilerSha256:hash(fs.readFileSync(compiler)),msvc,sdk,...descriptor};
  fs.writeFileSync(path.join(output,'profile-acl-build.json'),JSON.stringify(receipt,null,2)+'\n',{flag:'wx'});return descriptor;

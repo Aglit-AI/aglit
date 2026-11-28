@@ -60,7 +60,7 @@ assertReleaseInputCoverage(releaseInputs('host-app','win',relative=>JSON.parse(f
  ...updateNames.map(name=>'scripts/deploy/'+name),
  'scripts/tools/aglit-codex-signed-proxy.js',
  ...(!managed?['scripts/deploy/customer-windows-codex-resource.cjs','packages/host-setup-shared/src/contracts/customer-windows-codex-release.json','packages/host-setup-shared/src/contracts/customer-windows-codex-release.schema.json']:[]),
- ...(!managed?['packages/host-app/scripts/build-windows-openvmm-assets.cjs','packages/host-app/scripts/windows-openvmm-pins.cjs','packages/desktop-app/native/openvmm-vsock-proxy.cs','packages/desktop-app/native/openvmm-vsock-relay.cs','packages/host-app/schema/windows-openvmm-assets.schema.json']:[]),
+ ...(!managed?['packages/desktop-app/scripts/build-windows-openvmm-assets.cjs','packages/desktop-app/scripts/windows-openvmm-pins.cjs','packages/desktop-app/scripts/windows-native-build-require.cjs','packages/desktop-app/native/openvmm-vsock-proxy.cs','packages/desktop-app/native/openvmm-vsock-relay.cs','packages/desktop-app/schema/windows-openvmm-assets.schema.json']:[]),
  ...templates.map(row=>'packages/host-app/electron/'+row.name),
 ]);
 const updateResources=updateNames.map(name=>{const from=path.join(repo,'scripts/deploy',name),bytes=read(from,262144);if(!bytes.equals(require('node:child_process').execFileSync('git',['-C',repo,'show',entry.sourceCommit+':scripts/deploy/'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:262144})))throw Error('Native update installer differs from frozen source');assertPublicHostBytes(bytes);return['host-update/'+name,from,bytes];});
@@ -80,20 +80,20 @@ if(!managed){
 }
 const openVmmResources=[],pinnedVendorResourceBytes=new Map();
 if(!managed){
- for(const name of ['packages/host-app/scripts/build-windows-openvmm-assets.cjs','packages/host-app/scripts/windows-openvmm-pins.cjs','packages/host-app/schema/windows-openvmm-assets.schema.json']){
+ for(const name of ['packages/desktop-app/scripts/build-windows-openvmm-assets.cjs','packages/desktop-app/scripts/windows-openvmm-pins.cjs','packages/desktop-app/scripts/windows-native-build-require.cjs','packages/desktop-app/schema/windows-openvmm-assets.schema.json']){
   const bytes=read(path.join(repo,name),1048576),frozen=require('node:child_process').execFileSync('git',['-C',repo,'show',entry.sourceCommit+':'+name],{windowsHide:true,maxBuffer:1048576});
   if(!bytes.equals(frozen))throw Error('Frozen native OpenVMM producer source required');
  }
  const descriptorPath=input('AGLIT_CUSTOMER_WINDOWS_OPENVMM_ASSETS'),descriptor=JSON.parse(read(descriptorPath,16384));
- const valid=new(require('ajv/dist/2020').default)({strict:true}).compile(require('./schema/windows-openvmm-assets.schema.json'));
+ const valid=new(require('ajv/dist/2020').default)({strict:true}).compile(require('../desktop-app/schema/windows-openvmm-assets.schema.json'));
  if(!valid(descriptor))throw Error('Closed pinned OpenVMM build inputs required');
- const sourceRoot=path.dirname(descriptorPath),pins=require('./scripts/windows-openvmm-pins.cjs');
+ const sourceRoot=path.dirname(descriptorPath),pins=require('../desktop-app/scripts/windows-openvmm-pins.cjs');
  admitWindowsDirectory(sourceRoot,true);
  const sources=Object.fromEntries(Object.keys(pins.files).map(name=>[name,path.join(sourceRoot,descriptor.files[name].path)]));
  // Reuse only independently pinned upstream bytes. Compile the first-party
  // helpers again from this Host's frozen source instead of trusting a receipt.
  const nativeOutput=path.join(path.dirname(controller.app),'openvmm-'+require('node:crypto').randomUUID());
- const installed=require('./scripts/build-windows-openvmm-assets.cjs').buildWindowsOpenVmmAssets({root:repo,output:nativeOutput,sourceCommit:entry.sourceCommit,sources,notices:path.join(sourceRoot,descriptor.files.notices.path)});
+ const installed=require('../desktop-app/scripts/build-windows-openvmm-assets.cjs').buildWindowsOpenVmmAssets({root:repo,output:nativeOutput,sourceCommit:entry.sourceCommit,sources,notices:path.join(sourceRoot,descriptor.files.notices.path)},'host-app');
  const installedPath=path.join(nativeOutput,'windows-openvmm-assets.json');
  openVmmResources.push(['windows-openvmm-assets.json',installedPath,read(installedPath,16384)]);
  for(const [name,row] of Object.entries(installed.files)){

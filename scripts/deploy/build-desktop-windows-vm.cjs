@@ -33,27 +33,27 @@ function verify(pin, bytes, signed) {
 
 async function build({ source, output, selector, expected }) {
   frozen(source);
-  const admission = await require('./package-cd-windows-native-input.cjs').admit({sourceRoot:repo,source,packageName:'host-app',selector});
+  const admission = await require('./package-cd-windows-native-input.cjs').admit({sourceRoot:repo,source,packageName:'host-app',toolPackage:'desktop-app',selector});
   if (admission.identity !== expected) throw Error('Original pinned OpenVMM input descriptor changed');
   // This only reuses the reviewed public Windows inputs. The Desktop build
   // keeps its own signing policy and assembles both first-party helpers again.
-  const host = path.join(repo, 'packages/host-app');
+  const desktop = path.join(repo, 'packages/desktop-app');
   const descriptorFile = admission.environment.AGLIT_CUSTOMER_WINDOWS_OPENVMM_ASSETS;
   const descriptor = JSON.parse(custody.heldBytes(descriptorFile, 16384));
-  const upstream = require(path.join(host, 'scripts/windows-openvmm-pins.cjs'));
+  const upstream = require(path.join(desktop, 'scripts/windows-openvmm-pins.cjs'));
   const inputPath = row => path.join(path.dirname(descriptorFile), row.path);
   await admission.verify();
 
   custody.createPrivateWindowsChild(path.dirname(output), output);
   const openVmmRoot = path.join(output, 'native');
-  const { files } = require(path.join(host, 'scripts/build-windows-openvmm-assets.cjs')).buildWindowsOpenVmmAssets({
+  const { files } = require(path.join(desktop, 'scripts/build-windows-openvmm-assets.cjs')).buildWindowsOpenVmmAssets({
     root: repo, output: openVmmRoot, sourceCommit: source,
     sources: Object.fromEntries(Object.keys(upstream.files).map(name => [name, inputPath(descriptor.files[name])])),
     notices: inputPath(descriptor.files.notices),
   });
   const aclRoot = path.join(output, 'acl');
   custody.createPrivateWindowsChild(output, aclRoot);
-  const acl = require(path.join(host, 'scripts/build-windows-profile-acl.cjs')).buildWindowsProfileAcl({
+  const acl = require(path.join(desktop, 'scripts/build-windows-profile-acl.cjs')).buildWindowsProfileAcl({
     root: repo, output: aclRoot, sourceCommit: source,
   });
   const cli = require('./prepare-mini-computer-cli.cjs').prepareHostCliBootstrap(repo);
@@ -98,7 +98,7 @@ function admit(directory, source) {
   const value = JSON.parse(bytes);
   const resourceRoot = path.join(directory, 'resources');
   const descriptor = JSON.parse(custody.heldBytes(path.join(resourceRoot, 'windows-openvmm-assets.json'), 16384));
-  const own = createRequire(path.join(repo, 'packages/host-app/package.json'));
+  const own = createRequire(path.join(repo, 'packages/desktop-app/package.json'));
   const validate = new (own('ajv/dist/2020').default)({strict:true}).compile(own('./schema/windows-openvmm-assets.schema.json'));
   const cli = require('../../packages/host-setup-shared/src/contracts/customer-cli-bootstrap.cjs');
   if (!value || Object.keys(value).sort().join(',') !== 'files,kind,sourceCommit' ||

@@ -2,16 +2,18 @@
 // Build-only finite compiler lifetime; never selects or publishes an artifact.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
+const {windowsNativeBuildRequire}=require('./windows-native-build-require.cjs');
 const sourceNames=Object.freeze([
- 'packages/host-app/scripts/run-windows-native-compiler.cjs',
- 'packages/host-app/scripts/run-windows-native-compiler.ps1',
- 'packages/host-app/schema/windows-native-compiler.schema.json',
+ 'packages/desktop-app/scripts/run-windows-native-compiler.cjs',
+ 'packages/desktop-app/scripts/run-windows-native-compiler.ps1',
+ 'packages/desktop-app/schema/windows-native-compiler.schema.json',
  'scripts/deploy/windows-build-native-job.ps1',
  'scripts/deploy/package-publication-windows-retirement.ps1',
+ 'packages/desktop-app/scripts/windows-native-build-require.cjs',
 ]);
 const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const need=value=>{if(!value)throw Error('Original finite Windows compiler invocation required');};
-function runWindowsNativeCompiler(options){
+function runWindowsNativeCompiler(options,toolPackage='desktop-app'){
  need(options&&Object.keys(options).sort().join(',')==='args,compiler,cwd,environment,output,root,sourceCommit');
  const {root,sourceCommit,compiler,args,cwd,environment,output}=options;
  need(process.platform==='win32'&&process.arch==='x64'&&root===path.resolve(__dirname,'../../..')&&
@@ -22,7 +24,7 @@ function runWindowsNativeCompiler(options){
  const bytes=name=>sources.find(row=>row.name===name).bytes;
  const typeSource=name=>{const text=bytes(name).toString('utf8'),start=text.indexOf('using System;'),end=text.indexOf("\n'@",start);need(start>=0&&end>start);return Buffer.from(text.slice(start,end)).toString('base64');};
  const schema=JSON.parse(bytes(sourceNames[2]));
- const Ajv=require('ajv/dist/2020').default,ajv=new Ajv({strict:true});
+ const Ajv=windowsNativeBuildRequire(root,toolPackage)('ajv/dist/2020').default,ajv=new Ajv({strict:true});
  const requestValidator=ajv.compile({...schema,$ref:'#/$defs/request'}),resultValidator=ajv.compile({...schema,$ref:'#/$defs/result'});
  const custody=require('../../../scripts/deploy/customer-controller-windows-custody.cjs');
  const before=custody.admitWindowsArtifactFiles([compiler])[0];

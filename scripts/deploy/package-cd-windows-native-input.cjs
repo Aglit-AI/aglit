@@ -35,8 +35,9 @@ function admitInputSource(sourceRoot,source,packageName,identity,policy){
  const assert=()=>{files.unchanged(selected,held);verifyBuild({sourceRoot,source,packageName,buildReceiptPath:selected,identity});selection.assertUnchanged();sourceUnchanged();};
  assert();return assert;
 }
-async function admit({sourceRoot,source,packageName,selector=process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT}){
- if(process.platform!=='win32'||process.arch!=='x64'||!['desktop-app','host-app'].includes(packageName)||typeof selector!=='string'||!path.isAbsolute(selector)||path.resolve(selector)!==selector)fail();
+async function admit({sourceRoot,source,packageName,toolPackage=packageName,selector=process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT}){
+ if(process.platform!=='win32'||process.arch!=='x64'||!['desktop-app','host-app'].includes(packageName)||
+  ![packageName,'desktop-app'].includes(toolPackage)||typeof selector!=='string'||!path.isAbsolute(selector)||path.resolve(selector)!==selector)fail();
  const original=files.read(selector);if(!original)fail();const value=parse(original.bytes);
  if(value.package!==packageName||typeof source!=='string'||!/^[a-f0-9]{40}$/.test(source)||process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined&&process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==source)fail();
  const sourceUnchanged=admitInputSource(sourceRoot,source,packageName,original.sha256,value.windowsSigningPolicy);
@@ -54,10 +55,12 @@ async function admit({sourceRoot,source,packageName,selector=process.env.AGLIT_P
   if(archive.sha256!==baseline.sha256||proofs[index].bytes!==baseline.bytes)fail();
   const enginePin=value.inputs.AGLIT_CUSTOMER_WINDOWS_OPENVMM_ASSETS,engineBytes=custody.heldBytes(enginePin.path,16384);
   if(hash(engineBytes)!==enginePin.sha256)fail();
-  const hostRequire=require('node:module').createRequire(path.join(sourceRoot,'packages/host-app/package.json'));
-  const descriptor=JSON.parse(engineBytes),validate=new(hostRequire('ajv/dist/2020').default)({strict:true}).compile(hostRequire('./schema/windows-openvmm-assets.schema.json'));
+  const {windowsNativeBuildRequire}=require('../../packages/desktop-app/scripts/windows-native-build-require.cjs');
+  const own=windowsNativeBuildRequire(sourceRoot,toolPackage);
+  const desktop=toolPackage==='desktop-app'?own:windowsNativeBuildRequire(sourceRoot);
+  const descriptor=JSON.parse(engineBytes),validate=new(own('ajv/dist/2020').default)({strict:true}).compile(desktop('./schema/windows-openvmm-assets.schema.json'));
   if(!validate(descriptor))fail();
-  const upstream=hostRequire('./scripts/windows-openvmm-pins.cjs');
+  const upstream=desktop('./scripts/windows-openvmm-pins.cjs');
   if(descriptor.engineSourceCommit!==upstream.engineSourceCommit)fail();
   if(descriptor.files.notices.bytes!==upstream.notices.bytes||descriptor.files.notices.sha256!==upstream.notices.sha256)fail();
   for(const [name,pin] of Object.entries(upstream.files))if(descriptor.files[name].sha256!==pin.sha256)fail();

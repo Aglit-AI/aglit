@@ -359,14 +359,6 @@ function releaseInputs(packageName,platform,readManifest){
    'packages/cli/README.md',
    'packages/host-app/package.json',
    'packages/host-app/windows-store-identity.json',
-   'packages/host-app/native/windows-profile-acl.cpp',
-   'packages/host-app/scripts/build-windows-openvmm-assets.cjs',
-   'packages/host-app/scripts/windows-openvmm-pins.cjs',
-   'packages/host-app/scripts/build-windows-profile-acl.cjs',
-   'packages/host-app/scripts/run-windows-native-compiler.cjs',
-   'packages/host-app/scripts/run-windows-native-compiler.ps1',
-   'packages/host-app/schema/windows-native-compiler.schema.json',
-   'packages/host-app/schema/windows-openvmm-assets.schema.json',
    'packages/host-app/schema/customer-windows-guest-credential-policy.schema.json',
    'packages/host-app/schema/host-generation.schema.json',
   ]:['scripts','packages/chrome-extension','packages/host-app/windows-store-identity.json'])paths.add(relative);
@@ -389,6 +381,15 @@ function releaseInputs(packageName,platform,readManifest){
   for(const name of ['store-mac-review.cjs','store-package-mac.cjs','store-package-windows.cjs'])
    paths.add('packages/desktop-app/scripts/'+name);
   paths.add('packages/desktop-app/scripts/prepare-windows-store-submission.cjs');
+  if(platform==='win'){
+   for(const input of [
+    'native/windows-profile-acl.cpp',
+    'schema/windows-native-compiler.schema.json','schema/windows-openvmm-assets.schema.json',
+    'scripts/build-windows-profile-acl.cjs','scripts/build-windows-openvmm-assets.cjs',
+    'scripts/run-windows-native-compiler.cjs','scripts/run-windows-native-compiler.ps1',
+    'scripts/windows-openvmm-pins.cjs','scripts/windows-native-build-require.cjs',
+   ])paths.add('packages/desktop-app/'+input);
+  }
   // The VM implementation is shared with the existing thin Store controller.
   for(const name of ['customer-vm-controller-main.ts','customer-controller-storage.ts','customer-controller-storage-preparation.ts','customer-local-os-owner.ts','customer-mac-store-consumer.ts','customer-mac-store-custody.ts','customer-windows-setup.ts','customer-windows-guest-runtime.ts','customer-mac-store-runtime.ts','customer-mac-store-enrollment.ts','customer-mac-guest-authority.ts','local-mac-guest.ts','customer-mac-store-image.ts','customer-windows-custody.ts','customer-windows-openvmm-custody.ts','desktop-windows-vm-runtime.ts','customer-windows-setup-main.ts','customer-windows-setup-storage.ts','customer-windows-host-transport.ts','customer-windows-openvmm-assets.ts','customer-windows-profile-acl.ts','customer-windows-private-custody.ts'])paths.add('packages/desktop-app/electron/'+name);
   if(platform==='mac')paths.add('packages/desktop-app/native/mac-store-vm-engine.swift');

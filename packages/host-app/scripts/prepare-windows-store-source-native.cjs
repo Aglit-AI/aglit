@@ -3,7 +3,7 @@
 // not compile, sign, republish or grant access to any guest or account.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),cp=require('node:child_process');
 const custody=require('../../../scripts/deploy/customer-controller-windows-custody.cjs');
-const pins=require('./windows-openvmm-pins.cjs');
+const pins=require('../../desktop-app/scripts/windows-openvmm-pins.cjs');
 const {isUtf8}=require('node:buffer');
 const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 // Git may check out C# as CRLF on Windows. Admit only that text conversion;

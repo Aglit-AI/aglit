@@ -143,13 +143,13 @@ async function build(output){
  const inputStamp=st=>[st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs,st.mode,st.uid,st.nlink].join(':');
  try{
  let profileAclNative;
- const profileAclSources=['packages/host-app/native/windows-profile-acl.cpp','packages/host-app/scripts/build-windows-profile-acl.cjs',...require('./run-windows-native-compiler.cjs').sourceNames];
+ const profileAclSources=['packages/desktop-app/native/windows-profile-acl.cpp','packages/desktop-app/scripts/build-windows-profile-acl.cjs',...require('../../desktop-app/scripts/run-windows-native-compiler.cjs').sourceNames];
  if(windows){
   compileStage='native-profile-acl';
   for(const relative of profileAclSources)await readSnapshot(path.join(repo,relative),name=>profileAclSources.includes(name));
   windows.createPrivateWindowsDirectory(output);created=true;
   const nativeOutput=path.join(output,'native');windows.createPrivateWindowsDirectory(nativeOutput);
-  profileAclNative=require('./build-windows-profile-acl.cjs').buildWindowsProfileAcl({root:repo,output:nativeOutput,sourceCommit:source});
+  profileAclNative=require('../../desktop-app/scripts/build-windows-profile-acl.cjs').buildWindowsProfileAcl({root:repo,output:nativeOutput,sourceCommit:source},'host-app');
  }
  compileStage='node-bundle';
   results.push(await esbuild.build({entryPoints:{main:path.join(controller,'src/main.ts'),'setup-preload':path.join(controller,'src/preload.ts'),'factory-admission':path.join(controller,'src/factory-admission.ts'),'baseline-admission':path.join(controller,'src/baseline-admission.ts')},
