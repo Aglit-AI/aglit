@@ -103,6 +103,10 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
       : action === 'models-list' && readTimeoutMs !== undefined ? readTimeoutMs
       // The authenticated publication read can spend 60 seconds on the device relay.
       : action === 'pipelines-cli-acceptance' ? 75_000
+      // The native SSH owner can retry a 15s registration read before returning.
+      // Connect also admits the device and opens its authenticated WebSocket.
+      : action === 'ssh-exchange' ? 45_000
+      : action === 'ssh-connect' ? 75_000
       : action === 'login' && fields.provider_id === 'email' ? 90_000
       : ['permissions','enroll-team'].includes(action) ? 5 * 60000
       : ['models-list','configure','models-setup','enable','models-test','models-login'].includes(action) ? 120000 : 30000;

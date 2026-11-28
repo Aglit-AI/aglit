@@ -51,6 +51,7 @@ export async function readSshPublicKey(key: string) {
 
 type Entry = {
   project?: ProjectShareSession;
+  pendingSshd?: { peer: net.Socket; config: string };
   id: string; binding: string; directory?: string; socket: net.Socket; child?: ChildProcess;
   closed: boolean; output: Buffer; touched: number;
   assertCurrent(): Promise<void>; checking: boolean; timer: NodeJS.Timeout;
@@ -79,7 +80,7 @@ export class SshTunnelStreams {
     this.opening++;
     let openedId: string | undefined;
     let project: ProjectShareSession | undefined;
-    let directory: string | undefined, server: net.Server | undefined, socket: net.Socket | undefined, child: ChildProcess | undefined;
+    let directory: string | undefined, server: net.Server | undefined, socket: net.Socket | undefined, peerSocket: net.Socket | undefined;
     try {
       await assertCurrent();
       const root = await privateSshDirectory(this.profile);
@@ -110,23 +111,21 @@ export class SshTunnelStreams {
       await assertCurrent();
       let accept!: () => void;
       const accepted = new Promise<void>(resolve => { accept = resolve; });
-      let handedOff = false;
       server = net.createServer({ pauseOnConnect: true }, peer => {
-        if (handedOff) { peer.destroy(); return; }
-        handedOff = true;
+        if (peerSocket) { peer.destroy(); return; }
+        peerSocket = peer;
+        peer.once('error', () => socket?.destroy());
         // A local process racing the handoff cannot authenticate without the
         // ephemeral source private key. Accept exactly one socket and close.
         server!.close();
-        child = spawn('/usr/sbin/sshd', ['-i', '-e', '-f', config], { stdio: [peer, peer, 'ignore'] });
-        child.on('error', () => socket?.destroy());
-        peer.destroy(); accept();
+        accept();
       });
       await new Promise<void>((resolve, reject) => { server!.once('error', reject); server!.listen(0, '127.0.0.1', resolve); });
       const address = server.address(); if (!address || typeof address === 'string') throw Error('Local SSH handoff failed');
       socket = net.createConnection({ host: '127.0.0.1', port: address.port });
       await Promise.all([accepted, new Promise<void>((resolve, reject) => { socket!.once('connect', resolve); socket!.once('error', reject); })]);
       const id = randomUUID();
-      const entry: Entry = { id, binding, directory, socket, child: child!,
+      const entry: Entry = { id, binding, directory, socket, pendingSshd: { peer: peerSocket!, config },
         project, closed: false, output: Buffer.alloc(0), touched: Date.now(),
         assertCurrent: async () => { await assertCurrent(); await project?.assertCurrent(); }, checking: false, timer: undefined! };
       this.observe(entry);
@@ -139,7 +138,7 @@ export class SshTunnelStreams {
     } catch (error) {
       if (openedId) await this.close(openedId, binding);
       else await project?.close();
-      server?.close(); socket?.destroy(); await stopSshProcess(child);
+      server?.close(); socket?.destroy(); peerSocket?.destroy();
       if (directory) await fs.rm(directory, { recursive: true, force: true });
       throw error;
     } finally { this.opening--; }
@@ -195,7 +194,18 @@ export class SshTunnelStreams {
     const entry = this.entries.get(id);
     if (!entry || entry.binding !== binding || entry.claimed || entry.closed) throw Error('SSH stream unavailable');
     entry.claimed = true;
-    try { await entry.assertCurrent(); }
+    try {
+      await entry.assertCurrent();
+      if (this.entries.get(id) !== entry || entry.closed) throw Error('SSH stream unavailable');
+      if (entry.pendingSshd) {
+        // Start OpenSSH's login clock once the authorized viewer has a transport.
+        const { peer, config } = entry.pendingSshd;
+        entry.child = spawn('/usr/sbin/sshd', ['-i', '-e', '-f', config], { stdio: [peer, peer, 'ignore'] });
+        entry.child.on('error', () => entry.socket.destroy());
+        peer.destroy();
+        entry.pendingSshd = undefined;
+      }
+    }
     catch (error) { await this.close(id, binding); throw error; }
     entry.socket.pause();
     if (entry.capture) entry.socket.off('data', entry.capture);
@@ -209,7 +219,7 @@ export class SshTunnelStreams {
     if (!entry || entry.binding !== binding) return;
     this.entries.delete(id);
     const pending = (async () => {
-      clearInterval(entry.timer); entry.socket.destroy();
+      clearInterval(entry.timer); entry.socket.destroy(); entry.pendingSshd?.peer.destroy();
       await Promise.all([stopSshProcess(entry.child), entry.project?.close()]);
       if (entry.directory) await fs.rm(entry.directory, { recursive: true, force: true });
       console.info('[SshTunnel] closed', id);
