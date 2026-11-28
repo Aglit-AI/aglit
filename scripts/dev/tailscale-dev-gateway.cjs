@@ -156,6 +156,16 @@ function start(filename) {
     const pathname = url.pathname;
     if (pathname === '/__aglit-prod' || pathname.startsWith('/__aglit-prod/')) return null;
     const hostname = host.split(':')[0];
+    // Metro already serves the admitted native Dev bundle. Its private TLS
+    // origin can also recover the static mobile renderer when Dev's web URL fails.
+    if (hostname === 'metro.aglit.app' && !request.headers.upgrade && ['GET', 'HEAD'].includes(request.method)) {
+      if (pathname === '/setup/local-employee' && url.searchParams.get('client') === 'mobile') {
+        return {host: '127.0.0.1', port: config.apiPort, path: pathname + '?client=mobile', mobileRenderer: true};
+      }
+      if (pathname.startsWith('/remote-access/assets/')) {
+        return {host: '127.0.0.1', port: config.rendererPort, path: pathname, mobileRenderer: true};
+      }
+    }
     if (isConsoleHost(hostname) && /^\/setup\/local-employee\/?$/.test(pathname) &&
         ['GET', 'HEAD'].includes(request.method) && !request.headers.upgrade &&
         (url.searchParams.get('client') === 'mobile' || request.headers['x-aglit-mobile-client'] === '1')) {
@@ -262,7 +272,7 @@ function start(filename) {
   const server = http2.createSecureServer({cert, key, ...(devContext || stagingOnly ? {SNICallback: selectTlsContext} : {}), minVersion: 'TLSv1.2', allowHTTP1: true, settings: {maxConcurrentStreams: 128}}, (request, response) => {
     const forwardedHost = request.headers.host || request.headers[':authority'];
     const browserAlias = /^console\.(dev|staging)\.aglit\.ai(?::443)?$/.test(String(forwardedHost));
-    const upstreamHost = browserAlias ? String(forwardedHost).replace(/^console\./, '') : forwardedHost;
+    let upstreamHost = browserAlias ? String(forwardedHost).replace(/^console\./, '') : forwardedHost;
     const forwardedHeaders = Object.fromEntries(Object.entries(request.headers).filter(([name]) => !name.startsWith(':')));
     // These two TLS aliases address the same private backend. Canonicalize only
     // a browser Origin matching its exact requested alias; never other origins.
@@ -272,7 +282,11 @@ function start(filename) {
     const browserRoute = browserConsoleRoute(request, requestedHost);
     const destination = target(request, browserRoute?.upstreamPath);
     if (!destination) {response.writeHead(421).end(); return;}
-    if (isConsoleHost(requestedHost) && ['GET', 'HEAD'].includes(request.method)) {
+    if (destination.mobileRenderer) {
+      upstreamHost = 'dev.aglit.ai';
+      for (const name of ['authorization', 'cookie', 'origin', 'referer']) delete forwardedHeaders[name];
+    }
+    if ((isConsoleHost(requestedHost) || requestedHost === 'metro.aglit.app') && ['GET', 'HEAD'].includes(request.method)) {
       const brandingPath = /^\/(remote-access\/)?(favicon\.(?:ico|png)|logo-icon(?:-white)?\.png)(?:\?|$)/.exec(request.url);
       const branding = devBranding.get(brandingPath?.[2]);
       if (branding) {
@@ -426,6 +440,12 @@ function start(filename) {
       }
       if (retry) logModuleUpstream({outcome: 'recovered', attempts: retry + 1, status: result.statusCode});
       for (const name of ['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection']) delete result.headers[name];
+      if (destination.mobileRenderer) {
+        delete result.headers['set-cookie'];
+        if (result.headers.location) {
+          result.resume(); response.writeHead(502).end('Unexpected renderer redirect'); return;
+        }
+      }
       // WebKit does not consistently include WebSockets in CSP 'self'. Keep
       // private Vite HMR on this same validated origin without adding hosts.
       if (typeof result.headers['content-security-policy'] === 'string') {

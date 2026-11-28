@@ -3,6 +3,7 @@ import { buildMobileAppearanceBootstrap, buildMobileAppearanceSync } from '../st
 import { recordNativeComputerBridge } from './nativeComputerDiagnostics';
 import { markEmployeeOpen } from './mobileStartupTiming';
 import { NATIVE_RUNTIME_UI_HOST_URL } from '../config/mobileRuntimeConfig';
+import { MOBILE_DEEP_LINK_SCHEME } from '../config/mobileAppIdentity';
 import {mobileAccountServerController} from './accountServer';
 import {readMobileAccountServer} from '../config/accountServerSelection';
 import { MobileStartupStatus } from '../components/MobileStartupStatus';
@@ -68,6 +69,16 @@ function pinnedOrigin(sourceUrl: string) {
       (url.origin === configuredDevelopmentOrigin && /^\[fd[0-9a-f:]+\]$/i.test(url.hostname)));
   if (url.username || url.password || (url.protocol !== 'https:' && !localDevelopment)) throw new Error('A trusted HTTPS UI URL or configured local development URL is required');
   return url.origin;
+}
+
+// The signed iOS Dev loader already trusts Metro as a source of native JS.
+// Only this private local-computer document can recover on that origin.
+function privateDevRecoveryUrl(sourceUrl: string): URL | null {
+  if (Platform.OS !== 'ios' || MOBILE_DEEP_LINK_SCHEME !== 'aglit-ai-dev' || mobileAppBoundDomains) return null;
+  const source = new URL(sourceUrl);
+  if (!['https://dev.aglit.ai', 'https://console.aglit.app'].includes(source.origin) ||
+    source.pathname !== '/setup/local-employee' || source.searchParams.get('client') !== 'mobile') return null;
+  return new URL('/setup/local-employee?client=mobile', 'https://metro.aglit.app');
 }
 function record(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value); }
 
@@ -172,17 +183,29 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
   const openLegalDocument = useMobileLegalDocuments();
   const [startupError, setStartupError] = useState<string | null>(null);
 
-  const origin = useMemo(() => pinnedOrigin(sourceUrl), [sourceUrl]);
+  const configuredOrigin = useMemo(() => pinnedOrigin(sourceUrl), [sourceUrl]);
+  const recoveryUrl = useMemo(() => privateDevRecoveryUrl(sourceUrl), [sourceUrl]);
   const authority = useRef({ runtime: nativeRuntime, authorized });
   authority.current = { runtime: nativeRuntime, authorized };
   // The source is a launch document. Subsequent trusted routes use History,
   // otherwise a task notification tears down every chat stream and viewer.
   const [documentSource, setDocumentSource] = useState(() => ({ uri: sourceUrl }));
   const startupRecoveryAttempted = useRef(false);
-  if (new URL(documentSource.uri).origin !== origin) throw new Error('Native runtime origin changed');
-  const desiredRoute = routeUrl ?? sourceUrl;
-  if (pinnedOrigin(desiredRoute) !== origin) throw new Error('Native runtime route origin changed');
-  const routePending = useRef(desiredRoute !== sourceUrl);
+  const origin = pinnedOrigin(documentSource.uri);
+  const usingRecovery = origin !== configuredOrigin;
+  if (usingRecovery && (!recoveryUrl || origin !== recoveryUrl.origin ||
+    new URL(documentSource.uri).pathname !== recoveryUrl.pathname)) throw new Error('Native runtime origin changed');
+  const guardRecoveryBoot = (script: string) => usingRecovery
+    ? `if(location.pathname===${JSON.stringify(recoveryUrl?.pathname)}&&new URLSearchParams(location.search).get('client')==='mobile'){${script}}true;`
+    : script;
+  const requestedRoute = new URL(routeUrl ?? sourceUrl);
+  if (!isTrustedMobileWebUrl(requestedRoute.href, configuredOrigin)) throw new Error('Native runtime route origin changed');
+  const rendererRoute = new URL(origin);
+  rendererRoute.pathname = requestedRoute.pathname;
+  rendererRoute.search = requestedRoute.search;
+  rendererRoute.hash = requestedRoute.hash;
+  const desiredRoute = rendererRoute.href;
+  const routePending = useRef(Boolean(routeUrl && routeUrl !== sourceUrl));
   const previousSourceUrl = useRef(desiredRoute);
   if (previousSourceUrl.current !== desiredRoute) {
     previousSourceUrl.current = desiredRoute;
@@ -191,6 +214,14 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
   const routeScript = `(() => {
     const target = new URL(${JSON.stringify(desiredRoute)});
     if (location.origin !== target.origin || location.href === target.href) return true;
+    const current = new URL(location.href);
+    if (${usingRecovery} && current.searchParams.has('_aglitStart')) {
+      current.searchParams.delete('_aglitStart');
+      if (current.href === target.href) {
+        history.replaceState(history.state, '', target.href);
+        return true;
+      }
+    }
     history.pushState(history.state, '', target.pathname + target.search + target.hash);
     dispatchEvent(new PopStateEvent('popstate'));
     dispatchEvent(new Event('aglit:remote-route-change'));
@@ -305,7 +336,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
   }) : null, [computers, origin, secret, nativeRuntime]);
 
   const computerBootstrap = computerDocument
-    ? `if(window===window.top&&location.origin===${JSON.stringify(origin)}){${computerDocument.script}}true;` : '';
+    ? guardRecoveryBoot(`if(window===window.top&&location.origin===${JSON.stringify(origin)}){${computerDocument.script}}true;`) : '';
   useEffect(() => {
     // Account restoration can replace the catalog while this document stays open.
     if (host.current.document && computerBootstrap) ref.current?.injectJavaScript(computerBootstrap);
@@ -408,7 +439,12 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       runtimeLifetime.current.runtime !== nativeRuntime) return;
     if (computerDocument && await computerDocument.handle(event)) return;
     const state = host.current;
-    try { if (!state.live || new URL(event.nativeEvent.url).origin !== origin || bytes(event.nativeEvent.data) > MAX_MESSAGE) return; }
+    try {
+      const sender = new URL(event.nativeEvent.url);
+      if (!state.live || sender.origin !== origin || bytes(event.nativeEvent.data) > MAX_MESSAGE ||
+        usingRecovery && !state.document &&
+        (sender.pathname !== recoveryUrl?.pathname || sender.searchParams.get('client') !== 'mobile')) return;
+    }
     catch { return; }
     let value: unknown;
     try { value = JSON.parse(event.nativeEvent.data); } catch { return; }
@@ -630,22 +666,20 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     requestAgentSettings();
   }, [agentSettingsRequest, active, authorized, nativeRuntime]);
 
-  const documentBootstrap = buildMobileAppearanceBootstrap(origin, palette.dark) + bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup), Boolean(nativeRuntime.voice), Boolean(onSignIn), Boolean(onPrepareMemorySharing)) +
-    computerBootstrap;
+  const documentBootstrap = guardRecoveryBoot(buildMobileAppearanceBootstrap(origin, palette.dark) + bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup), Boolean(nativeRuntime.voice), Boolean(onSignIn), Boolean(onPrepareMemorySharing))) + computerBootstrap;
   const retryDevStartup = (): boolean => {
-    const url = new URL(sourceUrl);
-    if (url.origin !== 'https://dev.aglit.ai' || url.pathname !== '/setup/local-employee' ||
-      url.searchParams.get('client') !== 'mobile') return false;
+    if (!recoveryUrl) return false;
+    const url = new URL(recoveryUrl.href);
     // Refresh only the document. Versioned renderer assets still use WebView's cache.
-    url.searchParams.set('_aglitStart', Date.now().toString(36));
+    if (usingRecovery) url.searchParams.set('_aglitStart', Date.now().toString(36));
     retainedDocumentReady.current = false;
-    routePending.current = desiredRoute !== sourceUrl;
+    routePending.current = usingRecovery || Boolean(routeUrl && routeUrl !== sourceUrl);
     reset();
     setDocumentSource({ uri: url.href });
     return true;
   };
 
-  return <View style={{ flex: 1, backgroundColor: palette.canvas }}><WebView limitsNavigationsToAppBoundDomains={mobileAppBoundDomains} ref={ref} style={[styles.webview, { backgroundColor: palette.canvas }]} containerStyle={{ backgroundColor: palette.canvas }} source={documentSource} webviewDebuggingEnabled={__DEV__}
+  return <View style={{ flex: 1, backgroundColor: palette.canvas }}><WebView key={origin} limitsNavigationsToAppBoundDomains={mobileAppBoundDomains} ref={ref} style={[styles.webview, { backgroundColor: palette.canvas }]} containerStyle={{ backgroundColor: palette.canvas }} source={documentSource} webviewDebuggingEnabled={__DEV__}
     originWhitelist={['*']} injectedJavaScriptBeforeContentLoaded={documentBootstrap}
     injectedJavaScriptBeforeContentLoadedForMainFrameOnly injectedJavaScriptForMainFrameOnly
     onLoadEnd={() => { diagnostic('load-end'); markEmployeeOpen('chat-load-end'); ref.current?.injectJavaScript(documentBootstrap); ref.current?.injectJavaScript(accountAvailabilityScript); applyPendingRoute(); }}
@@ -675,18 +709,22 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       }
       // Only user-clicked external pages may leave the trusted runtime document.
       if (request.isTopFrame !== false && request.navigationType === 'click' && openLegalDocument(request.url)) return false;
+      // Metro serves other development pages. Only the renderer entry can
+      // load as a top-level document. Chat navigation still uses History.
+      if (usingRecovery && request.isTopFrame !== false && (!retainedDocumentReady.current || request.navigationType === 'reload')) {
+        if (!isTrustedMobileWebUrl(request.url, origin)) return false;
+        const destination = new URL(request.url);
+        if (destination.pathname !== recoveryUrl?.pathname || destination.searchParams.get('client') !== 'mobile') {
+          if (request.navigationType === 'reload') retryDevStartup();
+          return false;
+        }
+      }
       // Explicit recovery (including stale development chunks) needs a new
       // document. Normal links and task/chat routing retain the existing one.
       if (request.isTopFrame !== false && request.navigationType === 'reload' && isTrustedMobileWebUrl(request.url, origin)) {
         diagnostic('document-reload');
         retainedDocumentReady.current = false;
         reset();
-        return true;
-      }
-      // Explicit recovery (including stale development chunks) needs a new
-      // document. Normal links and task/chat routing retain the existing one.
-      if (request.isTopFrame !== false && request.navigationType === 'reload' && isTrustedMobileWebUrl(request.url, origin)) {
-        retainedDocumentReady.current = false;
         return true;
       }
       const decision = retainedMobileWebNavigationDecision(request, origin, retainedDocumentReady.current);
@@ -705,7 +743,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       const { url, statusCode } = event.nativeEvent;
       if (url !== documentSource.uri) return;
       diagnostic(`load-http-${statusCode}`);
-      if (statusCode === 404 && !startupRecoveryAttempted.current && !retainedDocumentReady.current) {
+      if ([404, 421].includes(statusCode) && !startupRecoveryAttempted.current && !retainedDocumentReady.current) {
         startupRecoveryAttempted.current = true;
         if (retryDevStartup()) return;
       }
