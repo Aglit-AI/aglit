@@ -408,7 +408,8 @@ function releaseInputs(packageName,platform,readManifest){
    for(const name of [
     'cd-native-source.cjs','mac-store-release-inputs.cjs','mac-store-release-allocation.cjs',
     'mac-store-public-payload.cjs','store-mac-build-dependencies.cjs','cd-native-yaml.cjs',
-    'host-yaml-package.json','host-yaml-pnpm-lock.yaml',
+    'host-yaml-package.json','host-yaml-pnpm-lock.yaml','cd-native-inputs.cjs',
+    'cd-native-inputs.schema.json','cd-native-inputs-v2.schema.json','cd-native-inputs-mac-store.schema.json',
    ])
     paths.add('packages/desktop-app/scripts/'+name);
    paths.add('packages/desktop-app/schema/mac-app-store-release.schema.json');

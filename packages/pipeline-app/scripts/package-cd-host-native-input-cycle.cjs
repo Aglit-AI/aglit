@@ -2,7 +2,7 @@
 // A fresh Store build at the SAME source, never resumption of the old output.
 const fs=require('node:fs'),path=require('node:path'),{isDeepStrictEqual:same}=require('node:util');
 const files=require('../../../scripts/deploy/package-receipt-files.cjs');
-const native=require('../../host-app/scripts/cd-native-inputs.cjs');
+const native=require('../../desktop-app/scripts/cd-native-inputs.cjs');
 const store=require('../../desktop-app/scripts/mac-store-release-inputs.cjs');
 const schema=require('./package-cd-host-native-input-cycle.schema.json');
 const cycles=new WeakMap();

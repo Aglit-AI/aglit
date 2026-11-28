@@ -32,7 +32,7 @@ async function prepareNativeBuild(source,requireMacAppStore=false){
  require('./cd-native-source.cjs').materializeNativeSource(root,source,requireMacAppStore);
  // Reject stale frozen policy before dependency provisioning or Store runtime outputs.
  if(requireMacAppStore)require('./compile-store-controller.cjs').managedViewerPolicyInputs(source);
- const native=require(path.join(host,'scripts/cd-native-inputs.cjs'));
+ const native=require('./cd-native-inputs.cjs');
  const admission=await native.admit({package:'packages/host-app',platform:'darwin',buildScript:'build',nativeBuildInput:selector});
  let preparedTools;
  async function close(){

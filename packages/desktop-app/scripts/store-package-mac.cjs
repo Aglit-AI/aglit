@@ -45,7 +45,7 @@ function nativeBuild(work){
  for(const key of ['AGLIT_MAC_STORE_DEVELOPMENT_GUEST_RESOURCES','AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE','AGLIT_CUSTOMER_SETUP_SOURCE','AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE','AGLIT_CUSTOMER_ENTRY_MANIFEST','AGLIT_CUSTOMER_CONTROLLER_BUILD','AGLIT_CUSTOMER_OUTPUT_DIR','AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY','AGLIT_MAC_STORE_RUNTIME_MANIFEST','CSC_LINK','CSC_KEY_PASSWORD','CSC_IDENTITY_AUTO_DISCOVERY','CSC_NAME','NODE_PATH','NODE_OPTIONS'])delete env[key];
  // Use the same code-owned v2 input names as native admission. The runtime
  // creates this release's entry before the controller compiler consumes it.
- for(const name of require('../../host-app/scripts/cd-native-inputs-mac-store.schema.json').properties.inputs.required)need(typeof env[name]==='string'&&path.isAbsolute(env[name])&&path.resolve(env[name])===env[name]);
+ for(const name of require('./cd-native-inputs-mac-store.schema.json').properties.inputs.required)need(typeof env[name]==='string'&&path.isAbsolute(env[name])&&path.resolve(env[name])===env[name]);
  const runtime=path.join(work,'runtime'),controller=controllerOutput(version,value.buildNumber),output=path.join(work,'distribution'),oauth=path.join(work,'oauth-proxy');
  retainIncompleteNativeBuild(work,controller);
  const log=fs.openSync(path.join(work,'native-build.log'),'wx',0o600);
@@ -218,7 +218,7 @@ async function macAppStore({source,nativeAdmission},buildOnly){
   const savedIntent=JSON.parse(intent.bytes);
   need(savedIntent.source===source&&savedIntent.descriptorSha256===original.sha256&&savedIntent.nativeBuildInputSha256===nativeAdmission.identity);
   need(!files.read(path.join(work,'upload-intent.json'))&&!files.read(path.join(work,'uploaded-build.json')));
-  const environment=require('../../host-app/scripts/cd-native-inputs.cjs').buildEnvironment(process.env,nativeAdmission);
+  const environment=require('./cd-native-inputs.cjs').buildEnvironment(process.env,nativeAdmission);
   const result=spawnSync(process.execPath,[path.join(root,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','mac-app-store-distribution','--wait-ms','60000','--',process.execPath,path.join(root,'scripts/dev/low-resource-run.js'),'--',process.execPath,__filename,'--native-build',work],{cwd:root,env:environment,stdio:'inherit'});
   need(!result.error&&result.status===0&&!result.signal);await nativeAdmission.verify();
   const directory=path.join(work,'distribution/mas-arm64');files.directory(directory);

@@ -19,11 +19,12 @@ const CONSUMERS=Object.freeze({
  'pipeline-customer-download-input':'pipeline-customer-download-release.cjs',
  'pipeline-host-native-input':'pipeline-host-producer.cjs',
  'pipeline-host-admission-publication-input':'pipeline-host-producer-admission.cjs',
- 'host-cd-native-input':'packages/host-app/scripts/cd-native-inputs.cjs',
+ 'host-cd-native-input':'packages/desktop-app/scripts/cd-native-inputs.cjs',
 });
 // CLOSED v1 scopes from these exact reviewed implementations retain their
 // input-scope semantics after source checkout advancement/removal. This list
 // never releases an active, missing-terminal or malformed scope.
+const HISTORICAL_HOST_INPUT_READER='packages/host-app/scripts/cd-native-inputs.cjs';
 const CLOSED_V1=Object.freeze({
  'github-publication-input':['b16056c2b5e1cce5f383d45c45942f1c807ec38427a4ff232d4225b679b29771'],
  'github-existing-publication-input':['eda58bf6f623be84110d911558faad85e1c8e82de7f2cb4be3a7e501a5df4f54','b4ece1a6b12531b21cee59b18b58252632c34680e8639d07f14d5285dc2b35ee'],
@@ -33,7 +34,7 @@ const CLOSED_V1=Object.freeze({
  'pipeline-controller-app-input':['ad4e06e08d68a5ecb32f4772602710186c9600d28d9c8e932641a28ef9e7ea50'],
 });
 // Future reviewed helper versions may add exact compatible v2 helper digests.
-const CLOSED_V2_HELPERS=Object.freeze(['43b89c08461f2c7823ee88d333bd997bc2fc42232b9fdde8be9fd6e725a30c0b','5b302f9715249d67c68303f8772f9e0ab7fa8f0bf12634f055192cf0add08e49','90a67a075c44f6e8d149a644e989976fcd9f7c1e1805ba729cfaa1edb0c8418b','0f6eb0a488fc4acd9f7bac7aa35755c79e1a2578f0f09d8b0f40dfc59a61b75b','b655c8b03576ad58da2990dedb2cedee8488cda096e7829468da8c4dec2614ee']);
+const CLOSED_V2_HELPERS=Object.freeze(['2fbbbe68ed115541d9e566f3b4492bec137d2df21654d627d683c89fd3e20e8e','43b89c08461f2c7823ee88d333bd997bc2fc42232b9fdde8be9fd6e725a30c0b','5b302f9715249d67c68303f8772f9e0ab7fa8f0bf12634f055192cf0add08e49','90a67a075c44f6e8d149a644e989976fcd9f7c1e1805ba729cfaa1edb0c8418b','0f6eb0a488fc4acd9f7bac7aa35755c79e1a2578f0f09d8b0f40dfc59a61b75b','b655c8b03576ad58da2990dedb2cedee8488cda096e7829468da8c4dec2614ee']);
 const gitCache=new Map();let gitCacheBytes=0;
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 function nativeOwner(v){return v&&Object.keys(v).sort().join(',')==='pgid,pid,ppid,startMicroseconds,startSeconds,uid'&&['pid','ppid','pgid','uid'].every(k=>Number.isSafeInteger(v[k]))&&v.pid>1&&v.ppid>=0&&v.pgid>0&&v.uid===process.getuid()&&/^[1-9]\d{0,19}$/.test(v.startSeconds)&&/^\d{1,6}$/.test(v.startMicroseconds)&&Number(v.startMicroseconds)<1000000;}
@@ -189,7 +190,7 @@ async function waitLock(capsule,waitMs=10000){
  for(;;){try{return lock(capsule);}catch(error){if(error.code!=='EEXIST'||Date.now()>=deadline)throw error;await new Promise(resolve=>setTimeout(resolve,25));}}
 }
 function sourceRelative(name){
- need(['package-output-use.cjs',...Object.values(CONSUMERS)].includes(name),'Closed package reader source path required');
+ need(['package-output-use.cjs',HISTORICAL_HOST_INPUT_READER,...Object.values(CONSUMERS)].includes(name),'Closed package reader source path required');
  return name.includes('/')?name:'scripts/deploy/'+name;
 }
 function ownedSource(basename){
@@ -219,7 +220,9 @@ function closedCompatible(v){
  const helper=ownedSource('package-output-use.cjs').sha256;
  if(v.readerHelperSha256!==helper&&!CLOSED_V2_HELPERS.includes(v.readerHelperSha256))return false;
  if(v.readerHelperSha256===helper&&sourceHash(v.consumer)===v.consumerSourceSha256)return true;
- try{return hash(gitBlob(v.readerSource,CONSUMERS[v.consumer]))===v.consumerSourceSha256&&hash(gitBlob(v.readerSource,'package-output-use.cjs'))===v.readerHelperSha256;}catch{return false;}
+ try{if(hash(gitBlob(v.readerSource,'package-output-use.cjs'))!==v.readerHelperSha256)return false;}catch{return false;}
+ const paths=v.consumer==='host-cd-native-input'?[CONSUMERS[v.consumer],HISTORICAL_HOST_INPUT_READER]:[CONSUMERS[v.consumer]];
+ return paths.some(file=>{try{return hash(gitBlob(v.readerSource,file))===v.consumerSourceSha256;}catch{return false;}});
 }
 function beginHeld(located,input,consumer,held,preparedReference){
  const {allocation:a,context:c,allocationSha256}=located;

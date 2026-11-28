@@ -174,7 +174,7 @@ async function main({source,preview=false,packageName='host-app'}={}){
  const selector=process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT;
  need(selector&&path.isAbsolute(selector),'Original pinned native Host input descriptor required');
  const original=files.read(selector);need(original,'Original Host descriptor unavailable');
- require('../../host-app/scripts/cd-native-inputs.cjs').parse(original.bytes);
+ require('./cd-native-inputs.cjs').parse(original.bytes);
  const {pin,original:descriptor,value}=require('./mac-store-release-inputs.cjs').readMacStoreRelease(root);
  const work=path.join(root,'.deploy-state/mac-app-store',value.marketingVersion+'-'+value.buildNumber);
  const snapshots=new Map([[selector,original],[pin.path,descriptor]]);
