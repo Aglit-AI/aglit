@@ -2076,7 +2076,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         ) : null}
         {showDesktopControlBanner || (interactionBlocked && !suppressInteractionBlockedNotice) ? (
           <div
-            className={`pointer-events-none absolute inset-x-4 z-40 flex flex-col items-center gap-1 ${
+            className={`pointer-events-none absolute z-40 flex flex-col items-center gap-1 ${
+              mobileClient && showDesktopControlBanner
+                ? 'left-[max(1rem,var(--aglit-native-safe-area-left,0px),env(safe-area-inset-left,0px))] right-[max(1rem,var(--aglit-native-safe-area-right,0px),env(safe-area-inset-right,0px))]'
+                : 'inset-x-4'
+            } ${
               showDesktopControlBanner
                 ? resolveDesktopControlBannerTopClassName(mobileClient)
                 : 'top-4'
@@ -2091,7 +2095,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 (!mobileClient || isFullscreenLike)
               ),
               hasActionCta: Boolean(desktopControlBanner.showAskMillyCta && onAskMillyAboutHiring),
-            })} flex justify-center`}
+            })} flex max-w-full min-w-0 justify-center`}
             onTouchStartCapture={event => {
               if (
                 desktopControlBanner.showTakeControl &&
@@ -2105,7 +2109,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               }
             }}
           >
-            <div className="flex max-w-[min(50rem,calc(100vw-2rem))] flex-col items-center gap-1 text-center text-[12px] font-medium text-white">
+            <div className="flex max-w-full min-w-0 flex-col items-center gap-1 text-center text-[12px] font-medium text-white">
               {showDemoDeviceBanner &&
               (desktopControlBanner.demoWarning ||
                 (desktopControlBanner.showAskMillyCta && onAskMillyAboutHiring)) ? (
@@ -2140,8 +2144,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 <div
                   className={`${
                     mobileClient
-                      ? 'flex max-w-[min(16rem,calc(100vw-13.5rem))] flex-col items-center gap-1'
-                      : 'flex flex-wrap items-center justify-center gap-x-3 gap-y-1'
+                      ? 'flex max-w-full flex-col items-center gap-1'
+                      : 'flex max-w-[min(50rem,calc(100vw-2rem))] flex-wrap items-center justify-center gap-x-3 gap-y-1'
                   } aglit-stream-status-pill rounded-2xl border px-3 py-1.5 shadow-lg backdrop-blur-sm`}
                 >
                   {showDesktopControlWarning && !mobileClient ? <span>{desktopControlBanner.warning}</span> : null}
@@ -2185,9 +2189,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                       Take control
                     </button>
                   ) : null}
-                  {/* Phones: the button first, then a short line that fits between the Back and Annotate controls. */}
                   {showDesktopControlWarning && mobileClient && mobileDesktopControlNote ? (
-                    <span className="block max-w-full truncate text-[11px] font-normal opacity-80">
+                    <span className="block max-w-full break-words text-[11px] font-normal opacity-80">
                       {mobileDesktopControlNote}
                     </span>
                   ) : null}
