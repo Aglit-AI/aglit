@@ -3,7 +3,7 @@
 // updater, Tart resources, notarization and provisioning rules do not apply.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process'),{createRequire}=require('node:module');
-const repo=path.resolve(__dirname,'../..'),taskRequire=createRequire(path.join(__dirname,'package.json'));
+const repo=path.resolve(__dirname,'../..'),host=path.join(repo,'packages/host-app'),taskRequire=createRequire(path.join(host,'package.json'));
 const resolveOwn=name=>{const file=fs.realpathSync(taskRequire.resolve(name)),relative=path.relative(repo,file);if(relative.startsWith('..')||path.isAbsolute(relative)||!relative.split(path.sep).includes('node_modules'))throw Error('Own task MAS dependency installation required');return file;};
 const own=name=>{resolveOwn(name);return taskRequire(name);};own.resolve=resolveOwn;
 const {admit,read,verifyAsar}=require('../../scripts/deploy/customer-controller-package.cjs');
@@ -11,7 +11,7 @@ const {validate}=require('../../scripts/deploy/package-customer-mac.cjs');
 const {localizeMacAppDisplayName,assertMacAppHelperLookup}=require('../../scripts/deploy/macos-app-display-name.cjs');
 const {assertPublicHostBytes}=require('../../scripts/deploy/host-release-privacy.cjs');
 const {oauthProxyLibraryRelease,checkOAuthProxyExecutable}=require('../host-setup-shared/src/contracts/oauth-proxy-release.cjs');
-const {preparePublicPayload,assertPublicPayload}=require('./scripts/mac-store-public-payload.cjs');
+const {preparePublicPayload,assertPublicPayload}=require('../host-app/scripts/mac-store-public-payload.cjs');
 const mode=process.env.AGLIT_MAC_STORE_MODE||'development',team='JXF6MR68Q8',bundle='ai.aglit.mobile';
 // A development number is not an App Store upload reservation. Distribution
 // publication separately requires the canonical upload intent for this sequence.
@@ -50,7 +50,7 @@ const publicInputs=[
   ['customer-host-entry.json',entryPath,entryBytes],
   ['customer-guest-baseline.json',input('AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST')],
   ...(process.env.AGLIT_CUSTOMER_GUEST_RELEASE_TRUST?[['customer-guest-release-trust.json',input('AGLIT_CUSTOMER_GUEST_RELEASE_TRUST')]]:[]),
-  ['PrivacyInfo.xcprivacy',path.join(__dirname,'resources/PrivacyInfo.xcprivacy')],
+  ['PrivacyInfo.xcprivacy',path.join(host,'resources/PrivacyInfo.xcprivacy')],
 ].map(([to,from,bytes])=>({to,from,bytes:bytes||read(from,publicResourceLimit(to))}));
 for(const resource of publicInputs)if(!cliBootstrap.verifiedResource(resource.to,resource.bytes))assertPublicHostBytes(resource.bytes);
 const baseline=require(path.join(controller.app,'controller/baseline-admission.cjs'));
@@ -70,7 +70,7 @@ const oauth=input('AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY'),oauthExecutable=path.j
 const oauthBytes=read(oauthExecutable,268435456),licenseBytes=read(oauthLicense,65536);
 if(checkOAuthProxyExecutable(oauthBytes,'darwin-arm64')!=='vendor'||crypto.createHash('sha256').update(licenseBytes).digest('hex')!==oauthProxyLibraryRelease.licenseSha256)throw Error('Pinned public OAuth library required');
 const oauthResources=[{from:oauthExecutable,to:'cli-proxy-api/cli-proxy-api'},{from:oauthLicense,to:'cli-proxy-api/LICENSE'}];
-const entitlements=path.join(__dirname,'resources/entitlements.mac-store.plist'),inherit=path.join(__dirname,'resources/entitlements.mac-store-inherit.plist'),engine=path.join(__dirname,'resources/entitlements.mac-store-engine.plist');
+const entitlements=path.join(host,'resources/entitlements.mac-store.plist'),inherit=path.join(host,'resources/entitlements.mac-store-inherit.plist'),engine=path.join(host,'resources/entitlements.mac-store-engine.plist');
 const command=(args)=>execFileSync('/usr/bin/codesign',args,{stdio:['ignore','pipe','pipe'],maxBuffer:262144});
 const assertInputs=()=>{controller.verify();runtime.verify();icon.verify();developmentGuest?.verify();developmentDesktop?.verify();if(!read(profile,1048576).equals(profileBytes)||!read(oauthExecutable,268435456).equals(oauthBytes)||!read(oauthLicense,65536).equals(licenseBytes))throw Error('Original MAS inputs changed');for(const resource of publicInputs)if(!read(resource.from,publicResourceLimit(resource.to)).equals(resource.bytes))throw Error('Original public MAS resource changed');};
 function verifyVersions(appPath){

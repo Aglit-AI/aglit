@@ -384,6 +384,7 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/pipeline-app/src/windows-process-native.cjs');
   for(const relative of ['packages/host-setup-shared','packages/types','scripts/vm/'+(platform==='mac'?'mac':'windows'),'scripts/sync','scripts/dev','scripts/install','packages/desktop-app/scripts/utils/build-info-fingerprint.js','packages/desktop-app/scripts/utils/customer-oauth-proxy-resources.cjs','packages/desktop-app/scripts/utils/pe-authenticode.cjs','packages/desktop-app/scripts/utils/windows-artifact-signing.cjs','packages/desktop-app/scripts/utils/windows-artifact-signing.ps1'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS]:['scripts/deploy'])paths.add(relative);
+  paths.add('packages/desktop-app/electron-builder.'+(platform==='mac'?'mac':'windows')+'-store.config.cjs');
   paths.add('packages/desktop-app/scripts/store-package-commands.cjs');
   for(const name of ['store-mac-review.cjs','store-package-mac.cjs','store-package-windows.cjs'])
    paths.add('packages/desktop-app/scripts/'+name);

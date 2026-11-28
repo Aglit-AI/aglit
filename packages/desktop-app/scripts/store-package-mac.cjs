@@ -62,7 +62,7 @@ function nativeBuild(work){
  env.CSC_KEYCHAIN=require('../../../scripts/deploy/mac-store-signing-keychain.cjs').prepare().keychainPath;
  const packageMask=process.umask(0o022);
  try{
- run('package',[own.resolve('electron-builder/cli.js'),'--publish','never','--projectDir',path.join(root,'packages/host-app'),'--config',path.join(root,'packages/host-app/electron-builder.mac-store.config.cjs'),'--mac','mas','--arm64']);
+ run('package',[own.resolve('electron-builder/cli.js'),'--publish','never','--projectDir',path.join(root,'packages/host-app'),'--config',path.join(root,'packages/desktop-app/electron-builder.mac-store.config.cjs'),'--mac','mas','--arm64']);
  }finally{process.umask(packageMask);}
  }finally{fs.closeSync(log);}
 }
