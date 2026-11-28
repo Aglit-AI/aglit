@@ -33,7 +33,7 @@ function superviseDevelopmentMetro(child, metroOrigin) {
   const startedAt = Date.now();
   const origin = new URL(metroOrigin);
   let checking = false, failures = 0, restarting = false;
-  let warming = false, warmed = false, nextWarmAt = 0;
+  let warming = false, warmedSignedIOS = false, warmedLegacyIOS = false, nextWarmAt = 0;
   let forceStop, nextMemoryCheckAt = Date.now() + MEMORY_CHECK_MS;
   const recycle = reason => {
     restarting = true;
@@ -46,7 +46,7 @@ function superviseDevelopmentMetro(child, metroOrigin) {
   const signal = timeout => AbortSignal.any([shutdown.signal, AbortSignal.timeout(timeout)]);
 
   async function warmBundle() {
-    if (warming || warmed || shutdown.signal.aborted || Date.now() < nextWarmAt) return;
+    if (warming || warmedSignedIOS && warmedLegacyIOS || shutdown.signal.aborted || Date.now() < nextWarmAt) return;
     warming = true;
     const started = Date.now();
     try {
@@ -58,13 +58,32 @@ function superviseDevelopmentMetro(child, metroOrigin) {
       const value = await manifest.json();
       const url = new URL(value.launchAsset?.url);
       if (url.origin !== origin.origin || !url.pathname.endsWith('.bundle')) throw Error('Unexpected development bundle');
-      const bundle = await fetch(url, {signal: signal(300000)});
-      if (!bundle.ok || !bundle.body) throw Error('Bundle unavailable');
-      let bytes = 0;
-      for await (const chunk of bundle.body) bytes += chunk.byteLength;
-      if (!bytes) throw Error('Empty development bundle');
-      warmed = true;
-      console.info(`Dev Metro bundle ready: ${bytes} bytes in ${Date.now() - started} ms`);
+      const warm = async (target, variant) => {
+        const loopback = new URL('http://127.0.0.1:57882');
+        loopback.pathname = target.pathname;
+        loopback.search = target.search;
+        const bundle = await fetch(loopback, {
+          headers: {accept: 'application/javascript'}, signal: signal(300000),
+        });
+        if (!bundle.ok || !bundle.body) throw Error('Bundle unavailable');
+        let bytes = 0;
+        for await (const chunk of bundle.body) bytes += chunk.byteLength;
+        if (!bytes) throw Error('Empty development bundle');
+        console.info(`Dev Metro ${variant} bundle ready: ${bytes} bytes in ${Date.now() - started} ms`);
+      };
+      if (!warmedSignedIOS) {
+        // Match the signed native loader's complete, non-HMR launch bundle.
+        const signed = new URL(url);
+        const flags = {lazy: 'false', dev: 'false', hot: 'false', modulesOnly: 'false', runModule: 'true'};
+        for (const key of Object.keys(flags)) signed.searchParams.delete(key);
+        for (const [key, value] of Object.entries(flags)) signed.searchParams.append(key, value);
+        await warm(signed, 'signed iOS');
+        warmedSignedIOS = true;
+      }
+      if (!warmedLegacyIOS) {
+        await warm(url, 'legacy iOS');
+        warmedLegacyIOS = true;
+      }
     } catch (error) {
       if (!shutdown.signal.aborted) {
         nextWarmAt = Date.now() + 60000;
