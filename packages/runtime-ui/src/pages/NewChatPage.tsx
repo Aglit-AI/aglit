@@ -726,6 +726,8 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
   if (!hasPrimarySurface) {
     return null;
   }
+  const mobileNewChatDesktopPreview = !chatOpen && !fullscreenLiveStreamId &&
+    detectMobileEmbed() && isDesktopLiveStream(interactivePrimaryStream);
   const primaryLabel = primaryConfiguredStream
     ? getConfiguredStreamLabel(primaryConfiguredStream)
     : 'Desktop';
@@ -747,7 +749,7 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
             signalingSessionId={normalizedStreamControlSessionId ?? undefined}
             deferWebRtc={connectionPending || !normalizedStreamControlSessionId}
             variant="full"
-            showControls={!connectionPending && !avatarMonitorActive}
+            showControls={!connectionPending && !avatarMonitorActive && !mobileNewChatDesktopPreview}
             showFooter={!avatarMonitorActive}
             showDeviceSelector={!avatarMonitorActive}
             lockStreamTarget={avatarMonitorActive}
