@@ -86,7 +86,8 @@ if(profileId&&(!fresh||miniComputer||newComputer||process.platform!=='darwin'))t
 if(profileId)console.info(JSON.stringify({kind:'aglit-development-profile-v1',profileId}));
 fs.mkdirSync(output,{recursive:true,mode:0o700});
 const tooling=path.join(output,'tooling/node_modules');
-const resolve=name=>require.resolve(name,{paths:[root,tooling]});
+const packagePath=require('../../../scripts/deploy/store-controller-toolchain.cjs').toolchainPath();
+const resolve=name=>require.resolve(name,{paths:[path.resolve(root,'../..',packagePath),tooling]});
 (async()=>{
  require('./prepare-development-contract.cjs')();
  const esbuild=developmentCompiler=require(resolve('esbuild'));

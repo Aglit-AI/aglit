@@ -23,5 +23,19 @@
     "tailwindcss": "^3.4.10",
     "wrangler": "^4.123.0",
     "yaml": "2.9.1"
+  },
+  "main": "main.ts",
+  "scripts": {
+    "prepare:windows-application": "node ../../host-app/scripts/prepare-windows-development-application.cjs",
+    "dev": "node ../../host-app/scripts/dev.cjs",
+    "build:controller": "node ../scripts/build-store-controller.cjs",
+    "check:managed-viewer-policy": "node ../scripts/check-managed-viewer-policy.cjs",
+    "build": "node ../scripts/store-package-commands.cjs build",
+    "build:mac-app-store": "node ../scripts/store-package-commands.cjs mac-app-store-build",
+    "deploy": "node ../scripts/store-package-commands.cjs deploy",
+    "deploy:mac-app-store": "node ../scripts/store-package-commands.cjs mac-app-store",
+    "review:mac-app-store": "node ../scripts/store-package-commands.cjs mac-app-store-review",
+    "build:windows:store": "node ../scripts/store-package-windows.cjs",
+    "prepare:windows-store-submission": "node ../scripts/prepare-windows-store-submission.cjs"
   }
 }

@@ -71,7 +71,7 @@ async function main(){
  if(!macStore&&args[0]!=='build')throw Error('Mac App Store command requires the original Mac runner');
  delete process.env.AGLIT_STORE_CONTROLLER_TOOLCHAIN;
  const sameDirectory=(left,right)=>platform==='win'?left.toLowerCase()===right.toLowerCase():left===right;
- if(sameDirectory(process.cwd(),path.join(root,'packages/desktop-app')))process.env.AGLIT_STORE_CONTROLLER_TOOLCHAIN='desktop';
+ if([path.join(root,'packages/desktop-app'),path.join(root,desktopPath)].some(directory=>sameDirectory(process.cwd(),directory)))process.env.AGLIT_STORE_CONTROLLER_TOOLCHAIN='desktop';
  const source=git('rev-parse','HEAD');
  const desktopReview=args[0]==='desktop-mac-app-store-review';
  if(macStore&&(desktopReview||args[0]==='mac-app-store-review')){

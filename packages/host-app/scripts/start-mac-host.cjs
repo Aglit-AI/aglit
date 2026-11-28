@@ -82,7 +82,7 @@ async function main(args=process.argv.slice(2)){
   delete developmentEnv.AGLIT_DEV_AUTO_RESTART;
   // The Host-only frozen graph already admits Tailwind's watcher. Pass that
   // exact installation instead of requiring an unrelated root workspace install.
-  const hostRequire=createRequire(path.join(root,'packages/host-app/package.json'));
+  const hostRequire=require('../../../scripts/deploy/store-controller-toolchain.cjs').toolchainRequire(root);
   const watcherRequire=createRequire(hostRequire.resolve('tailwindcss/package.json'));
   if(!selected.cliSetup)desktopWatcher=require(path.join(desktopScripts,'dev-electron-watcher.js')).runDevElectronWatcher(developmentEnv,{
    guestAdapter:require(path.join(desktopScripts,'customer-development-guest-adapter.cjs')).createCustomerDevelopmentGuestAdapter({sourceTransport:transport}),

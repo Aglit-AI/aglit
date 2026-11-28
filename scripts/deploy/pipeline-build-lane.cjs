@@ -283,7 +283,7 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   const pipelineName = path.basename(require('./pipeline-package-root.cjs').pipelinePackageRoot(lane.source));
   // Desktop publication uses the same pinned npm client as the CLI publisher.
   const desktopFilters = ['@aglit-ai/desktop-app...', '@aglit-ai/cli'];
-  const filters = packageName === 'host-app' ? ['@aglit-ai/host-app...']
+  const filters = packageName === 'host-app' ? [frozenToolchainPath(lane.source,job.sha)===desktopPath?'@aglit-ai/desktop-store-controller...':'@aglit-ai/host-app...']
     : deployment ? desktopFilters
     : packageName === 'desktop-app'
       ? [...desktopFilters, '@aglit-ai/' + pipelineName + '...', '@aglit-ai/public-api...']

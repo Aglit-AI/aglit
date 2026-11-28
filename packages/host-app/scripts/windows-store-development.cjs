@@ -27,7 +27,7 @@ async function prepareWindowsStoreDevelopment(electron,host){
  const selection=identityHelper.selectIdentity({host,base:selected.identityName,custody,powershell});
  selected.identityName=selection.identity?selection.identity.name:selected.identityName+'.Dev.'+sha(Buffer.from(fs.realpathSync(host))).slice(0,8);selected.publisher='CN=Aglit Source Development';
  const electronRoot=fs.realpathSync(path.dirname(electron));
- const {ICON_SCRIPT}=require('./package-windows-store.cjs');
+ const {ICON_SCRIPT}=require('../../desktop-app/scripts/store-package-windows.cjs');
  const iconBytes=execFileSync('git',['-c','maintenance.auto=false','-c','gc.auto=0','show','HEAD:assets/icons/windows-icon-256x256.png'],{cwd:root,windowsHide:true,maxBuffer:1048576});
  const storeManifest=path.join(desktop,'resources/windows-store-manifest.xml');
  const envelopeInputs=['resources/windows-store-development-priconfig.xml','native/windows-store-billing.cpp','native/windows-store-billing.manifest'];

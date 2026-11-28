@@ -1157,61 +1157,6 @@ importers:
         specifier: 2.9.1
         version: 2.9.1
 
-  packages/host-app:
-    dependencies:
-      ws:
-        specifier: 8.21.0
-        version: 8.21.0
-    devDependencies:
-      '@aglit-ai/cli':
-        specifier: workspace:*
-        version: link:../cli
-      '@aglit-ai/host-setup-shared':
-        specifier: workspace:*
-        version: link:../host-setup-shared
-      '@electron/asar':
-        specifier: ^4.3.0
-        version: 4.3.0
-      '@electron/notarize':
-        specifier: ^3.1.1
-        version: 3.1.1(supports-color@10.2.2)
-      adm-zip:
-        specifier: 0.6.1
-        version: 0.6.1
-      ajv:
-        specifier: 8.20.0
-        version: 8.20.0
-      electron:
-        specifier: ^43.4.1
-        version: 43.4.1(supports-color@10.2.2)
-      electron-builder:
-        specifier: ^26.15.3
-        version: 26.15.3(electron-builder-squirrel-windows@26.15.3)(supports-color@10.2.2)
-      esbuild:
-        specifier: ^0.23.0
-        version: 0.23.1
-      postcss:
-        specifier: 8.5.31
-        version: 8.5.31
-      protobufjs:
-        specifier: 7.6.6
-        version: 7.6.6
-      react:
-        specifier: ^19.2.8
-        version: 19.2.8
-      react-dom:
-        specifier: ^19.2.8
-        version: 19.2.8(react@19.2.8)
-      tailwindcss:
-        specifier: ^3.4.10
-        version: 3.4.19(tsx@4.21.0)(yaml@2.9.1)
-      wrangler:
-        specifier: ^4.123.0
-        version: 4.123.0(@types/node@24.13.3)
-      yaml:
-        specifier: 2.9.1
-        version: 2.9.1
-
   packages/host-setup-shared:
     dependencies:
       react:

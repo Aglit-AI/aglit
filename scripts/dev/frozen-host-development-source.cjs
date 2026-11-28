@@ -82,7 +82,8 @@ async function withFrozenHostDevelopmentSource({repository,sourceCommit,cacheRoo
   save(stateFile,{kind:'aglit-native-development-source-state-v1',invocation,repository,source,sourceCommit,closed:false});
   if(install){
    const planner=require(path.join(source,'scripts/deploy/pipeline-host-dependencies.cjs'));
-   const plan=planner.planHostDependencies(source,sourceCommit,dependencyRoot);
+   const {desktopPath,frozenToolchainPath}=require('../deploy/store-controller-toolchain.cjs');
+   const plan=planner.planHostDependencies(source,sourceCommit,dependencyRoot,undefined,{desktopStore:frozenToolchainPath(source,sourceCommit)===desktopPath});
    const {nativePackageManager}=require('./../deploy/native-package-manager.cjs'),pm=nativePackageManager('pnpm');
    const version=(await execute(pm.executable,[...pm.args,'--version'],{cwd:source,maxBuffer:4096},true)).stdout.trim();
    const pin=JSON.parse(fs.readFileSync(path.join(source,'package.json'),'utf8')).packageManager;

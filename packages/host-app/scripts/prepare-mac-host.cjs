@@ -34,7 +34,8 @@ async function main(){
   await queued(tools,[process.execPath,path.join(root,'scripts/deploy/bootstrap-host-mac-pnpm.cjs'),'--source',root,'--revision',revision,'--tools',tools],env);
   const manager=nativePnpm.select(tools);
   const dependencyRoot=await require('../../desktop-app/scripts/cd-native-yaml.cjs').provision({source:root,revision,tools,store,environment:env,queued,packageManager:manager});
-  const plan=require('../../../scripts/deploy/pipeline-host-dependencies.cjs').planHostDependencies(root,revision,dependencyRoot);plan.prepare();
+  const {desktopPath,frozenToolchainPath}=require('../../../scripts/deploy/store-controller-toolchain.cjs');
+  const plan=require('../../../scripts/deploy/pipeline-host-dependencies.cjs').planHostDependencies(root,revision,dependencyRoot,undefined,{desktopStore:frozenToolchainPath(root,revision)===desktopPath});plan.prepare();
   const marker=path.join(tools,'host-source-dependencies.json'),expected={kind:'aglit-host-source-dependencies-v1',fingerprint:plan.fingerprint};
   let cacheHit=false;
   try{const s=fs.lstatSync(marker);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.uid!==process.getuid()||(s.mode&0o077)||s.size>1024)throw Error('Original Host dependency completion record required');cacheHit=JSON.stringify(JSON.parse(fs.readFileSync(marker,'utf8')))===JSON.stringify(expected);}catch(error){if(error.code!=='ENOENT')throw error;}

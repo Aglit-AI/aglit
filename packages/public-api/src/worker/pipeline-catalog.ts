@@ -4,9 +4,10 @@ import { name as mobilePackage } from '../../../mobile-app/package.json';
 import { name as publicApiPackage } from '../../package.json';
 import { name as webPackage } from '../../../web-app/package.json';
 import { name as desktopPackage } from '../../../desktop-app/package.json';
-import { name as hostPackage } from '../../../host-app/package.json';
 import { name as pipelinePackage } from '../../../pipeline-app/package.json';
 import { name as modelProxyPackage } from '../../../model-proxy-service/package.json';
+// Retained API/release catalog name for historical Host publications.
+const hostPackage = '@aglit-ai/host-app';
 const packageName = (name: string) => name.slice(name.lastIndexOf('/') + 1);
 /** Resource ownership is distinct from device cohorts; pending adapters never grant deploy authority. */
 export const pipelineFlows: components['schemas']['PipelineFlow'][] = [

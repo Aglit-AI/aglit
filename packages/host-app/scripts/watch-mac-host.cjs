@@ -5,14 +5,15 @@ const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 function atomic(file,bytes){const temp=file+'.'+crypto.randomUUID(),fd=fs.openSync(temp,'wx',0o600);try{try{fs.writeFileSync(fd,bytes)}finally{fs.closeSync(fd)}fs.renameSync(temp,file)}finally{if(fs.existsSync(temp))fs.unlinkSync(temp)}}
 async function compileHostSource(root,output,{watch=false}={}){
  const host=path.join(root,'packages/host-app'),tooling=path.join(host,'.dev/tooling/node_modules');
- const resolve=name=>require.resolve(name,{paths:[host,tooling]});
+ const importerPath=require('../../../scripts/deploy/store-controller-toolchain.cjs').toolchainPath();
+ const resolve=name=>require.resolve(name,{paths:[path.join(root,importerPath),tooling]});
  const esbuild=require(resolve('esbuild')),postcss=require(resolve('postcss')),tailwind=require(resolve('tailwindcss'));
  // Resolve shared imports through this Host's admitted dependency installation,
  // rather than requiring another workspace's node_modules on a lean runner.
  const dependencyRoot=name=>{
   const file=fs.realpathSync(resolve(name+'/package.json')),relative=path.relative(root,file).split(path.sep).join('/');
   if(!relative||relative.startsWith('..')||path.isAbsolute(relative)||!relative.includes('node_modules/'))throw Error('Own Host dependency installation required');
-  const importer=name==='unique-names-generator'?'packages/host-setup-shared':'packages/host-app';
+  const importer=name==='unique-names-generator'?'packages/host-setup-shared':importerPath;
   const section=fs.readFileSync(path.join(root,'pnpm-lock.yaml'),'utf8').split('  '+importer+':\n')[1]?.split(/\n  [^ ]/)[0];
   const lines=section?.split('\n'),at=lines?.indexOf('      '+name+':');
   const version=at>=0?lines.slice(at+1,at+5).find(line=>line.startsWith('        version: '))?.slice(17).split('(')[0]:undefined;

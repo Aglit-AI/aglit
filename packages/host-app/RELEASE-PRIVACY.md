@@ -1,6 +1,6 @@
 # Host installer privacy
 
-The downloadable application is built from `@aglit-ai/host-app`. Its compiler
+The downloadable application is built from Desktop’s Store controller. Its compiler
 admits the native host/setup closure and selected shared contracts, bundles its
 registry dependencies, and emits exactly the eight files in
 `scripts/deploy/customer-controller-package.schema.json`. Desktop runtime,

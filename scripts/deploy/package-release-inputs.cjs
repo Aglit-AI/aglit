@@ -325,7 +325,7 @@ function releaseInputs(packageName,platform,readManifest){
  if(!['host-app','desktop-app'].includes(packageName)||!['mac','win'].includes(platform)||typeof readManifest!=='function')throw Error('release-input-scope');
  const paths=new Set(),seen=new Set();
  const include=(folder,expected)=>{
-  if(!/^[a-z0-9][a-z0-9-]*$/.test(folder)||seen.size>=32&&!seen.has(folder))throw Error('release-input-scope');
+  if((folder!=='desktop-app/store-controller'&&!/^[a-z0-9][a-z0-9-]*$/.test(folder))||seen.size>=32&&!seen.has(folder))throw Error('release-input-scope');
   if(seen.has(folder))return;seen.add(folder);
   const relative='packages/'+folder,manifest=readManifest(relative+'/package.json');
   if(!manifest||typeof manifest!=='object'||Array.isArray(manifest)||manifest.name!==expected)throw Error('release-input-scope');
@@ -344,7 +344,14 @@ function releaseInputs(packageName,platform,readManifest){
    }
   }
  };
- include(packageName,'@aglit-ai/'+packageName);
+ if(packageName==='host-app'){
+  let store;
+  try{store=readManifest('packages/desktop-app/store-controller/package.json');}catch{/* Historical sources used the original Host importer. */}
+  if(store){
+   include('desktop-app/store-controller','@aglit-ai/desktop-store-controller');
+   paths.add('packages/host-app');
+  }else include('host-app','@aglit-ai/host-app');
+ }else include(packageName,'@aglit-ai/'+packageName);
  if(packageName==='desktop-app')include('runtime-ui','@aglit-ai/runtime-ui');
  for(const relative of ['assets/icons','patches'])paths.add(relative);
  if(packageName==='desktop-app'){
