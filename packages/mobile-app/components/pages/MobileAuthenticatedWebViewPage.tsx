@@ -60,6 +60,7 @@ type MobileAuthenticatedWebViewPageProps = {
   reloadKey: number;
   loadingError?: string | null;
   onRetry: () => void;
+  onRetrySessionHandoff: (isCurrent: () => boolean) => Promise<boolean>;
   onOpenLocalComputer?: () => Promise<void>;
   onRendererTerminated?: () => void;
   onReturnToSignIn: () => void;
@@ -82,6 +83,7 @@ export function MobileAuthenticatedWebViewPage({
   reloadKey,
   loadingError,
   onRetry,
+  onRetrySessionHandoff,
   onOpenLocalComputer,
   onRendererTerminated,
   onReturnToSignIn,
@@ -202,8 +204,19 @@ export function MobileAuthenticatedWebViewPage({
   const [openingLocalComputer, setOpeningLocalComputer] = useState(false);
   const [localComputerError, setLocalComputerError] = useState('');
   const documentRetryBlocked = useRef(false);
-  const recoveryInputs = useRef({ onRetry, ready, source });
-  recoveryInputs.current = { onRetry, ready, source };
+  const interruptedHandoff = useRef(false);
+  const retryCurrentDocument = () => {
+    if (!interruptedHandoff.current) { onRetry(); return; }
+    // A failed POST may have reached the server. Ask native auth for current
+    // transfer material before constructing another document request.
+    const canRenew = () => isCurrentRenderer() && activeRef.current && AppState.currentState === 'active';
+    if (!canRenew()) return;
+    void onRetrySessionHandoff(canRenew).then(replaced => {
+      if (!replaced && isCurrentRenderer()) setWebViewFailed(true);
+    });
+  };
+  const recoveryInputs = useRef({ onRetry: retryCurrentDocument, ready, source });
+  recoveryInputs.current = { onRetry: retryCurrentDocument, ready, source };
   const recoveryRef = useRef<ReturnType<typeof createMobileWebViewLivenessRecovery> | null>(null);
   useEffect(() => {
     const recovery = createMobileWebViewLivenessRecovery({
@@ -248,6 +261,7 @@ export function MobileAuthenticatedWebViewPage({
     // Only a new native document resets liveness/presentation. Employee, auth
     // and source updates rebind the existing document in place.
     recoveryRef.current?.documentChanged();
+    interruptedHandoff.current = false;
     documentBridgeInjectionPendingRef.current = true;
     documentRetryBlocked.current = false;
     setWebViewFailed(false);
@@ -308,12 +322,18 @@ export function MobileAuthenticatedWebViewPage({
     documentRetryBlocked.current = false;
     documentBridgeInjectionPendingRef.current = true;
     setWebViewFailed(false); setLoadTimedOut(false); setShellVisible(false);
-    onRetry();
+    retryCurrentDocument();
   };
-  const recoverStartupDocument = (url: string) => {
+  const recoverStartupDocument = (url: string, transientHttp = false) => {
     if (!ready && !shellVisible && !retainedDocumentReady.current && activeRef.current &&
         AppState.currentState === 'active' && isTrustedMobileWebUrl(url, TRUSTED_MOBILE_WEB_ORIGIN) &&
-        !isSessionHandoffDocument(url) && isMobileWebViewDocumentHttpError(url, documentUrlRef.current)) {
+        isMobileWebViewDocumentHttpError(url, documentUrlRef.current)) {
+      if (isSessionHandoffDocument(url)) {
+        if (!transientHttp || !documentSource || !('method' in documentSource) ||
+            documentSource.method !== 'POST' || documentSource.uri !== url ||
+            new URL(url).pathname !== ACCOUNT_SESSION_SYNC_PATH) return false;
+        interruptedHandoff.current = true;
+      }
       return recoveryRef.current?.startupFailed() ?? false;
     }
     return false;
@@ -678,7 +698,7 @@ export function MobileAuthenticatedWebViewPage({
           reportRenderer('document-http-error', { status });
           recoveryRef.current?.cancelProbe();
           documentRetryBlocked.current = !(status >= 500 || [408, 425, 429].includes(status));
-          if (documentRetryBlocked.current || !recoverStartupDocument(event.nativeEvent.url)) setWebViewFailed(true);
+          if (documentRetryBlocked.current || !recoverStartupDocument(event.nativeEvent.url, true)) setWebViewFailed(true);
           onHttpError?.(event);
         }}
       />

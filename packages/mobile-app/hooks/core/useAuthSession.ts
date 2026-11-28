@@ -609,17 +609,17 @@ export function useAuthSession(props: any) {
     refreshAccessTokenRef.current = refreshAccessToken;
   }, [refreshAccessToken, refreshAccessTokenRef]);
 
-  const webSessionSyncRecoveryRef = useRef<Promise<void> | null>(null);
+  const webSessionSyncRecoveryRef = useRef<Promise<boolean> | null>(null);
   const webSessionSyncAttemptRef = useRef<string | null>(null);
   const webSessionSyncReplacementRef = useRef<{ sessionId: string; issuedAt: number } | null>(null);
-  const recoverWebSessionSync = useCallback((): Promise<void> => {
+  const recoverWebSessionSync = useCallback((reason: 'rejected' | 'interrupted' = 'rejected', isCurrent?: () => boolean): Promise<boolean> => {
     if (webSessionSyncRecoveryRef.current) {
       return webSessionSyncRecoveryRef.current;
     }
-    const rejectedSessionId = publicSessionIdRef.current;
+    const originalSessionId = publicSessionIdRef.current;
     const recover = async () => {
       const requirePublicLogin = async () => {
-        if (publicSessionIdRef.current !== rejectedSessionId) return;
+        if (publicSessionIdRef.current !== originalSessionId) return;
         // Public authentication expired; retain remote keys, selection and chats.
         // clearAuthState is a full sign-out and must not be used for this repair.
         webSessionSyncRequiresLoginRef.current = true;
@@ -633,13 +633,14 @@ export function useAuthSession(props: any) {
       try {
         setIsRestoringSession(true);
         const replacement = webSessionSyncReplacementRef.current;
-        const rejectedFreshHandoff = replacement?.sessionId === rejectedSessionId &&
+        const rejectedFreshHandoff = replacement && replacement.sessionId === originalSessionId &&
           Date.now() - replacement.issuedAt < 60_000;
-        if (!rejectedSessionId || webSessionSyncAttemptRef.current === rejectedSessionId || rejectedFreshHandoff) {
+        if (reason === 'interrupted' && (!originalSessionId || !isCurrent?.())) return false;
+        if (reason === 'rejected' && (!originalSessionId || webSessionSyncAttemptRef.current === originalSessionId || rejectedFreshHandoff)) {
           await requirePublicLogin();
-          return;
+          return false;
         }
-        webSessionSyncAttemptRef.current = rejectedSessionId;
+        if (reason === 'rejected') webSessionSyncAttemptRef.current = originalSessionId;
         const requestTransfer = () =>
           mobilePublicApiClient.request(
             '/users/me/session-transfer',
@@ -650,6 +651,9 @@ export function useAuthSession(props: any) {
             }
           );
         let response = await requestTransfer();
+        // An interrupted document does not establish rejected credentials. On
+        // transfer failure leave recovery to the current WebView's retry action.
+        if (reason === 'interrupted' && (!isCurrent?.() || !response.ok)) return false;
         if ((response.status === 401 || response.status === 403) && refreshTokenRef.current) {
           const refreshResult: MobileAuthRefreshResult = await refreshAccessTokenSafely();
           if (refreshResult === 'transient_failure') {
@@ -657,38 +661,41 @@ export function useAuthSession(props: any) {
             // because refresh could not reach the authentication service.
             throw new Error('Authentication refresh temporarily unavailable');
           }
-          if (refreshResult === 'superseded') return;
+          if (refreshResult === 'superseded') return false;
           // A concurrent sign-in or refresh has already replaced the handoff.
-          if (publicSessionIdRef.current !== rejectedSessionId) {
+          if (publicSessionIdRef.current !== originalSessionId) {
             if (publicSessionIdRef.current) {
               webSessionSyncReplacementRef.current = { sessionId: publicSessionIdRef.current, issuedAt: Date.now() };
             }
             setAccessTokenVersion((version: number) => version + 1);
             setWebViewReloadKey((version: number) => version + 1);
-            return;
+            return true;
           }
           response = await requestTransfer();
         }
-        if (publicSessionIdRef.current !== rejectedSessionId) return;
+        if (publicSessionIdRef.current !== originalSessionId) return false;
         if (response.status === 401 || response.status === 403) {
           await requirePublicLogin();
-          return;
+          return false;
         }
         if (!response.ok) throw new Error(`Session transfer failed (${response.status})`);
         const payload = await response.json();
-        if (publicSessionIdRef.current !== rejectedSessionId) return;
+        if (publicSessionIdRef.current !== originalSessionId || (isCurrent && !isCurrent())) return false;
         if (!payload?.sessionId?.trim() || !payload?.csrfToken?.trim()) {
           throw new Error('Session transfer returned an incomplete handoff');
         }
         // A newly issued handoff rejected immediately must not mint/reload forever.
-        webSessionSyncReplacementRef.current = { sessionId: payload.sessionId, issuedAt: Date.now() };
+        if (reason === 'rejected') webSessionSyncReplacementRef.current = { sessionId: payload.sessionId, issuedAt: Date.now() };
         await applyAuthPayload(payload);
+        if (isCurrent && !isCurrent()) return false;
         // The rejected bootstrap is an error document, not a mounted chat.
         // Rebuild its POST with the fresh handoff instead of retaining that page.
         setAccessTokenVersion((version: number) => version + 1);
         setWebViewReloadKey((version: number) => version + 1);
         injectMobileWebViewBridgeRepair(chatWebViewRef, 'session-cookie-repaired');
+        return true;
       } catch {
+        if (reason === 'interrupted') return false;
         // Transport failures are not evidence of invalid credentials.
         webSessionSyncAttemptRef.current = null;
         setAuthError('Could not reconnect. Please try again.');
@@ -696,6 +703,7 @@ export function useAuthSession(props: any) {
           { text: 'Cancel', style: 'cancel' },
           { text: 'Retry', onPress: () => { void recoverWebSessionSync(); } },
         ]);
+        return false;
       } finally {
         setIsRestoringSession(false);
       }

@@ -3540,6 +3540,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           setWebViewReloadKey(key => key + 1);
           void loadRemoteDevices();
         }}
+        onRetrySessionHandoff={isCurrent => recoverWebSessionSync('interrupted', isCurrent)}
         onReturnToSignIn={handleReturnToSignIn}
         onOpenLocalComputer={localComputers.computers ? async () => {
           const computers = localComputers.computers;
