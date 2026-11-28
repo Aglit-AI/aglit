@@ -16,7 +16,7 @@
     "review:mac-app-store": "node scripts/package-commands.cjs mac-app-store-review",
     "build:windows:store": "node scripts/package-windows-store.cjs",
     "prepare:windows-store-submission": "node scripts/prepare-windows-store-submission.cjs",
-    "check:managed-viewer-policy": "node scripts/check-managed-viewer-policy.cjs"
+    "check:managed-viewer-policy": "node ../desktop-app/scripts/check-managed-viewer-policy.cjs"
   },
   "dependencies": {
     "ws": "8.21.0"

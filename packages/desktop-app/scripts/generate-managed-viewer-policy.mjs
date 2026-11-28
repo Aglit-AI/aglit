@@ -14,7 +14,7 @@ if (args.length !== 2 || args[0] !== '--yaml-module' || !path.isAbsolute(args[1]
   throw new Error('Use --yaml-module with the installed Host YAML parser directory');
 const require = createRequire(import.meta.url);
 const yamlRoot = fs.realpathSync(args[1]);
-const yamlVersion = JSON.parse(fs.readFileSync(path.join(repo,'packages/host-app/package.json'),'utf8')).devDependencies.yaml;
+const yamlVersion = JSON.parse(fs.readFileSync(path.join(repo,'packages/desktop-app/store-controller/package.json'),'utf8')).devDependencies.yaml;
 if (!/^\d+\.\d+\.\d+$/.test(yamlVersion) || JSON.parse(fs.readFileSync(path.join(yamlRoot,'package.json'),'utf8')).version !== yamlVersion) throw new Error('Declared pinned Host YAML parser required');
 const yaml = require(yamlRoot);
 const canonical = 'scripts/sync/sync-runtime-api.js';

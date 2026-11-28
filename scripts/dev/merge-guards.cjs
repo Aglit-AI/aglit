@@ -12,7 +12,7 @@
 //   release-input-coverage  a release input now imports a file outside its
 //                           package's release inputs (scripts/deploy/package-release-inputs.cjs)
 //   viewer-policy-pins      Host managed-viewer pins no longer match their
-//                           schemas (packages/host-app/scripts/check-managed-viewer-policy.cjs)
+//                           schemas (packages/desktop-app/scripts/check-managed-viewer-policy.cjs)
 //   mobile-interface-prep   packages/types generate:interfaces runs a command the
 //                           mobile build source refuses (scripts/mobile/prepare-build-source.cjs)
 //   cli-release-files       a file the CLI publishes requires a CLI file its closed
@@ -218,7 +218,7 @@ function viewerPolicyPinsGuard(context) {
   return pins.filter(pin => {
     const bytes = context.git.blob(context.commit, pin.file, true);
     return !bytes || crypto.createHash('sha256').update(bytes).digest('hex') !== pin.sha;
-  }).map(pin => `${policy}: pin for ${pin.file} is stale; run node packages/host-app/scripts/check-managed-viewer-policy.cjs --write and commit the result`);
+  }).map(pin => `${policy}: pin for ${pin.file} is stale; run node packages/desktop-app/scripts/check-managed-viewer-policy.cjs --write and commit the result`);
 }
 
 // Same admission as prepareBuildSource() in scripts/mobile/prepare-build-source.cjs.
