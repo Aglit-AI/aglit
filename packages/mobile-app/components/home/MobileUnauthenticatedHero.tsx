@@ -1,10 +1,10 @@
 import {useDevicePalette} from '../../styles/devicePalette';
-import {Fragment, useEffect, useState, type ReactNode} from 'react';
+import {Fragment, useEffect, useRef, useState, type ReactNode} from 'react';
 import {useLoginProviders} from '../../../host-setup-shared/src/account-server/useLoginProviders';
 import {API_BASE_URL} from '../../config/mobileRuntimeConfig';
 import {readMobileAccountServer} from '../../config/accountServerSelection';
 import {mobileAccountServerController} from '../../on-device-computer/accountServer';
-import { ActivityIndicator, Platform, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, Text, TouchableOpacity, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 
 type MobileUnauthenticatedHeroProps = {
@@ -67,6 +67,23 @@ export function MobileUnauthenticatedHero({
   const palette = useDevicePalette();
   const origin = new URL(API_BASE_URL).origin;
   const options = useLoginProviders(origin);
+  const recoveryDelay = useRef(2000);
+  useEffect(() => {
+    if (options.discovery) recoveryDelay.current = 2000;
+    if (!options.temporaryError) return;
+
+    // While the sign-in screen is visible, recheck the selected server as soon
+    // as the app returns, or after a bounded delay if the network comes back.
+    const reloadIfActive = () => {
+      if (AppState.currentState === 'active' || AppState.currentState === null) options.reload();
+    };
+    const timer = setTimeout(reloadIfActive, recoveryDelay.current);
+    recoveryDelay.current = Math.min(30000, recoveryDelay.current * 2);
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') options.reload();
+    });
+    return () => { clearTimeout(timer); subscription.remove(); };
+  }, [options.discovery, options.temporaryError, options.reload]);
   const companyServer = Boolean(readMobileAccountServer().origin);
   const [companyPending, setCompanyPending] = useState(false);
   const [companyStarting, setCompanyStarting] = useState(false);
@@ -130,8 +147,12 @@ export function MobileUnauthenticatedHero({
 
         <View style={styles.unauthenticatedSection}>
           <View style={styles.signInButtonsContainer}>
-            {options.loading ? <Text accessibilityRole="text">Loading sign-in options…</Text> : null}
-            {options.error ? <TouchableOpacity accessibilityRole="button" onPress={options.reload}><Text>{options.error} Retry</Text></TouchableOpacity> : null}
+            {options.loading ? <Text accessibilityRole="text" style={{color: palette.secondary}}>Loading sign-in options…</Text> : null}
+            {options.error ? (
+              <TouchableOpacity accessibilityRole="button" onPress={options.reload}>
+                <Text style={{color: palette.text}}>{options.error} <Text style={{color: palette.link}}>Retry</Text></Text>
+              </TouchableOpacity>
+            ) : null}
             {companyError ? <Text accessibilityRole="alert" style={styles.errorText}>{companyError}</Text> : null}
             {options.providers.map(provider => <Fragment key={provider.id}>
             {provider.protocol === 'oidc' || (companyServer && ['google', 'apple'].includes(provider.id)) ? <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Continue with ${provider.displayName}`} disabled={isSigningIn || companyPending} onPress={() => void signInWithCompany(provider.id)} style={styles.googleButton}><View style={[styles.googleButtonContent, {gap: 8}]}>{provider.id === 'tailscale' ? <Svg width={20} height={20} viewBox="0 0 24 24">{[5, 12, 19].flatMap((cy, row) => [5, 12, 19].map((cx, column) => <Circle key={`${row}-${column}`} cx={cx} cy={cy} r={2.6} fill={palette.text} opacity={row === 1 || column === 1 ? 1 : 0.35}/>))}</Svg> : null}<Text style={styles.googleButtonLabel}>{companyPending ? 'Complete sign-in in your browser…' : `Continue with ${provider.displayName}`}</Text></View></TouchableOpacity> : null}

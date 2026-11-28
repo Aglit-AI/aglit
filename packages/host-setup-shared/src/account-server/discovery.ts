@@ -3,6 +3,13 @@ import {createPublicApiClient, type PublicApiRoutes} from '@aglit-ai/public-api-
 export type AccountLoginDiscovery = PublicApiRoutes['/auth/providers']['output'];
 export type AccountLoginProvider = AccountLoginDiscovery['providers'][number];
 
+export class TemporaryLoginDiscoveryError extends Error {}
+
+function temporaryReadFailure(error: unknown) {
+  const status = (error as {status?: number})?.status;
+  return status === undefined || [408, 502, 503, 504].includes(status);
+}
+
 /** Public bootstrap only: never send a prior account's credentials to discovery. */
 export async function discoverAccountLoginProviders(origin: string, signal?: AbortSignal): Promise<AccountLoginDiscovery> {
   const url = new URL(origin);
@@ -37,12 +44,16 @@ export async function discoverAccountLoginProviders(origin: string, signal?: Abo
   try {
     text = await readCatalog(10000);
   } catch (error) {
-    const status = (error as {status?: number})?.status;
-    if (signal?.aborted || (status !== undefined && ![408, 502, 503, 504].includes(status))) throw error;
+    if (signal?.aborted || !temporaryReadFailure(error)) throw error;
     // Only public discovery is replayable. Keep cancellation tied to the
     // selected server and give a cold connection time to finish.
     await new Promise(resolve => setTimeout(resolve, 500));
-    text = await readCatalog(20000);
+    try {
+      text = await readCatalog(20000);
+    } catch (retryError) {
+      if (signal?.aborted || !temporaryReadFailure(retryError)) throw retryError;
+      throw new TemporaryLoginDiscoveryError('Account server temporarily unavailable.');
+    }
   }
   if (text.length > 65536) throw Error('Server discovery was too large.');
   const data = JSON.parse(text) as AccountLoginDiscovery;
