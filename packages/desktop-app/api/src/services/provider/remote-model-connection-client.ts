@@ -139,7 +139,12 @@ export async function requestPrivateDevice(deps: {
   client.usedAt=Date.now();
   const held = client;
   const { ecdh, encryptionPublicKey, signing, signingPublicKey } = held;
-  const lifetime = signal ? AbortSignal.any([signal, AbortSignal.timeout(300000)]) : AbortSignal.timeout(300000);
+  // The viewer owns the signaling subscription and cancels it on a switch
+  // or close. A finite request timer would interrupt a healthy desktop.
+  const isSignalingStream = nativeOperation?.stream &&
+    /^\/chats\/[^/]+\/remote-desktop\/webrtc\/sessions\/[^/]+\/events$/.test(nativeOperation.path);
+  const lifetime = isSignalingStream && signal ? signal
+    : signal ? AbortSignal.any([signal, AbortSignal.timeout(300000)]) : AbortSignal.timeout(300000);
   if (!held.auth) {
     waitingPhase = 'enrollment';
     const enrollment = recovery ? recovery.certificate ?? null : approved?.certificate ?? (!authentication && deps.enrollment

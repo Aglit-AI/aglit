@@ -46,15 +46,20 @@ export function useNativeWorkspaceEmployees() {
     const originalSelection = useNativeWorkspaceStore.getState().selected;
     setSwitching(true); setError(null);
     try {
-      const response = await nativeWorkspaceResponse(deviceId, 'GET', '/agents');
-      if (!response.ok) throw Error();
-      const value = await response.json() as { agents?: ApiAgent[] };
-      const agent = value.agents?.find(entry => entry.id === computer.employeeId);
-      if (!agent || typeof agent.name !== 'string') throw Error();
-      if (useNativeWorkspaceStore.getState().selected !== originalSelection) return false;
-      // The original device owns app-wide settings and native capabilities.
-      // Both destinations use the same device selection and employee lookup.
-      useNativeWorkspaceStore.getState().select(computer.local ? null : { deviceId, agent });
+      if (computer.local) {
+        // Returning to the original runtime only releases the selected peer.
+        useNativeWorkspaceStore.getState().select(null);
+      } else {
+        const path = `/agents/${encodeURIComponent(computer.employeeId)}`;
+        const response = await nativeWorkspaceResponse(deviceId, 'GET', path);
+        if (!response.ok) throw new Error('Employee unavailable');
+        const { agent } = await response.json() as { agent?: ApiAgent };
+        if (agent?.id !== computer.employeeId || typeof agent.name !== 'string') {
+          throw new Error('Selected employee unavailable');
+        }
+        if (useNativeWorkspaceStore.getState().selected !== originalSelection) return false;
+        useNativeWorkspaceStore.getState().select({ deviceId, agent });
+      }
       usePageStore.getState().setCurrentView('new-chat');
       return true;
     } catch { setError('Could not connect to that computer. Try again.'); return false; }

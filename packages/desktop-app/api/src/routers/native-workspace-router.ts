@@ -16,6 +16,10 @@ export function nativeWorkspaceHandler(storage: FileStorageManager, streaming: b
       if (!operation || operation.stream !== streaming) {
         res.status(400).json({ error: 'explicit_native_stream_mode_required' }); return;
       }
+      // Bound foreground employee selection independently of long-lived streams.
+      const signal = operation.operationId === 'getAgent'
+        ? AbortSignal.any([abort.signal, AbortSignal.timeout(20_000)])
+        : abort.signal;
       const response = await requestNativeWorkspace(storage, req.body, async request => {
         const port = req.socket.localPort;
         const address = req.socket.localAddress;
@@ -34,9 +38,9 @@ export function nativeWorkspaceHandler(storage: FileStorageManager, streaming: b
           },
           ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
           redirect: 'error',
-          signal: abort.signal,
+          signal,
         });
-      }, abort.signal);
+      }, signal);
       const headers: Record<string, string> = {};
       for (const key of ['content-type', 'cache-control']) {
         const value = response.headers.get(key); if (value) headers[key] = value;
