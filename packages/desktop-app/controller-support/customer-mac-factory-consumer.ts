@@ -11,9 +11,9 @@ import type { FileStorageManager } from '../../host-setup-shared/src/contracts/c
 import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession, type CustomerLocalOsPrincipal } from '../electron/customer-local-os-owner';
 import { parseCustomerMacFactoryCatalog, parseCustomerMacFactoryProof, parseFactoryJson,
   validateCustomerMacFactorySourceValue, type CustomerMacFactoryMaterial, type FactoryRequestBinding } from './customer-mac-factory-contract';
-import lifetimeSchema from '../../host-app/electron/customer-tart-lifetime.schema.json';
+import lifetimeSchema from '../electron/customer-tart-lifetime.schema.json';
 import {currentGeneration,generationDirectoryFor,generationPrivateRead,generationCanonical,generationReceipt} from './customer-host-generation-native';
-import recoverySchema from '../../host-app/electron/customer-mac-factory-recovery.schema.json';
+import recoverySchema from './customer-mac-factory-recovery.schema.json';
 import { runCustomerTartBootstrap } from './customer-tart-bootstrap-client';
 import { CustomerMacDesktopCredentialStore, desktopStableOwner, canonicalDesktopJson, desktopPublicDigest, checkCustomerMacDesktopContract,
   type CustomerMacDesktopContext, type CustomerMacDesktopEnrollment } from './customer-mac-desktop-credential-store';

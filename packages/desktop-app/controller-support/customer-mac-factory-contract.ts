@@ -1,5 +1,5 @@
-import schema from '../../host-app/electron/customer-mac-factory-consumer.schema.json';
-import sharedAdminSchema from '../../host-app/electron/customer-mac-factory-consumer-v3.schema.json';
+import schema from '../electron/customer-mac-factory-consumer.schema.json';
+import sharedAdminSchema from './customer-mac-factory-consumer-v3.schema.json';
 import { isSharedAdmin, type CustomerMacCredentialPolicy } from './customer-mac-credential-policy';
 
 type PublicObject = Record<string, unknown>;

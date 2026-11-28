@@ -40,6 +40,7 @@ function sourceAllowed(relative){
  if(relative.includes('node_modules/'))return !/(@openai|@anthropic|gemini|qwen|copilot|onnx|transformers|mediapipe|better-sqlite|robotjs|sharp|cloudflared)/i.test(relative)&&!/(?:^|\/)(?:react|react-dom|postcss|tailwindcss)(?:@|\/|$)/i.test(relative);
  // The existing native credential-policy module imports this authoritative contract.
  if(['customer-windows-guest-credential-policy.schema.json','host-generation.schema.json'].some(name=>relative==='packages/desktop-app/schema/'+name))return true;
+ if(['customer-mac-factory-consumer.schema.json','customer-mac-factory-runtime-handoff.schema.json','customer-tart-bootstrap-transport.schema.json','customer-tart-lifetime.schema.json'].some(name=>relative==='packages/desktop-app/electron/'+name))return true;
  if(relative==='scripts/vm/mac/customer-vendor-consumer.schema.json')return true;
  if(relative.startsWith('packages/desktop-app/store-controller/'))return true;
  if(relative.startsWith('packages/types/'))return true;

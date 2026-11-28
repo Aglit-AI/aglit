@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import type { Readable } from 'node:stream';
-import schema from '../../host-app/electron/customer-tart-lifetime.schema.json';
+import schema from '../electron/customer-tart-lifetime.schema.json';
 import diagnosticSchema from './customer-tart-lifetime-diagnostic.schema.json';
 import { parseFactoryJson, validateCustomerMacFactorySourceValue } from './customer-mac-factory-contract';
 

@@ -2,7 +2,7 @@ import type { CustomerTartLifetimeContext } from './customer-tart-lifetime';
 import type { CustomerLocalOsPrincipal } from '../electron/customer-local-os-owner';
 import type { LocalMacGuestOptions } from '../electron/local-mac-guest';
 import { validateCustomerMacFactorySourceValue } from './customer-mac-factory-contract';
-import schema from '../../host-app/electron/customer-mac-factory-runtime-handoff.schema.json';
+import schema from '../electron/customer-mac-factory-runtime-handoff.schema.json';
 
 export interface CustomerMacFactoryRuntimeProvenance {
   kind: 'aglit-customer-mac-factory-runtime-provenance-v1'; vmId: string; cloneId: string; factoryId: string;

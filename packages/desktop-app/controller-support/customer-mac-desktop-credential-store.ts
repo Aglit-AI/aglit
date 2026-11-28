@@ -4,8 +4,8 @@ import path from 'node:path';
 import { LocalAccountKeyStore, type MacProtectedStorage } from './local-account-key-store';
 import { parseCustomerLocalOsPrincipal, type CustomerLocalOsPrincipal } from '../electron/customer-local-os-owner';
 import { parseFactoryJson, parseCustomerMacFactoryProof, type CustomerMacFactoryMaterial } from './customer-mac-factory-contract';
-import schema from '../../host-app/electron/customer-mac-desktop-continuation.schema.json';
-import sharedAdminSchema from '../../host-app/electron/customer-mac-desktop-continuation-v3.schema.json';
+import schema from './customer-mac-desktop-continuation.schema.json';
+import sharedAdminSchema from './customer-mac-desktop-continuation-v3.schema.json';
 import { isSharedAdmin, customerMacGuestUser, assertCustomerMacCredential, type CustomerMacCredentialPolicy } from './customer-mac-credential-policy';
 
 const namespace = 'customer-mac-desktop-v1';

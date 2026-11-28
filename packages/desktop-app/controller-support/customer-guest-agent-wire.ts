@@ -1,5 +1,5 @@
 import protobuf from 'protobufjs';
-import transport from '../../host-app/electron/customer-tart-bootstrap-transport.schema.json';
+import transport from '../electron/customer-tart-bootstrap-transport.schema.json';
 
 // Private fixed-protocol framing only. Callers retain separate closed command
 // contracts, native transport admission and the irreversible RPC boundary.

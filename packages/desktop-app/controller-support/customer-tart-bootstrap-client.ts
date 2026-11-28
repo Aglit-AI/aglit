@@ -7,7 +7,7 @@ import { Duplex, Writable, type Readable } from 'node:stream';
 import {frame,closedResponse} from './customer-guest-agent-wire';
 import vendorRequestSchema from '../../../scripts/vm/mac/customer-vendor-consumer.schema.json';
 import guestArchive from '../../host-setup-shared/src/contracts/customer-mac-store-guest-archive.cjs';
-import transport from '../../host-app/electron/customer-tart-bootstrap-transport.schema.json';
+import transport from '../electron/customer-tart-bootstrap-transport.schema.json';
 import diagnosticSchema from './customer-tart-bootstrap-diagnostic.schema.json';
 import { parseFactoryJson, validateCustomerMacFactoryRequest, validateCustomerMacFactorySourceValue } from './customer-mac-factory-contract';
 

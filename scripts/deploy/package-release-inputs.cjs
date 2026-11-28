@@ -391,6 +391,8 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/desktop-app/scripts/generate-managed-viewer-policy.mjs');
   paths.add('packages/desktop-app/store-controller');
   paths.add('packages/desktop-app/controller-support');
+  for(const name of ['customer-mac-factory-consumer.schema.json','customer-mac-factory-runtime-handoff.schema.json','customer-tart-bootstrap-transport.schema.json','customer-tart-lifetime.schema.json'])
+   paths.add('packages/desktop-app/electron/'+name);
   for(const name of ['customer-windows-guest-credential-policy.schema.json','host-generation.schema.json'])
    paths.add('packages/desktop-app/schema/'+name);
   paths.add('scripts/deploy/store-controller-toolchain.cjs');
