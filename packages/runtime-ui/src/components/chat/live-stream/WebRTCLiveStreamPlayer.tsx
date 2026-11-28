@@ -71,6 +71,9 @@ import {
 } from './webRtcPreservedFrameCache';
 import { nativeDesktopPreviewRequested, observeNativeDesktopPreview, rememberNativeDesktopPreview } from './nativeDesktopPreviewFrame';
 
+const isDesktopPlaceholderFrame = (streamType: string, video: HTMLVideoElement): boolean =>
+  streamType === 'desktop' && video.videoWidth === 2 && video.videoHeight === 2;
+
 type WebRTCLiveStreamPlayerProps = {
   deviceSelector?: ReactNode;
   collaborationOverlay?: ReactNode;
@@ -486,7 +489,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       captureKey !== preservedFrameKeyRef.current ||
       video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
       !video.videoWidth ||
-      !video.videoHeight
+      !video.videoHeight ||
+      isDesktopPlaceholderFrame(streamType, video)
     ) {
       return;
     }
@@ -509,7 +513,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     } catch (error) {
       console.warn('[WebRTCLiveStreamPlayer] Failed to preserve the last decoded frame:', error);
     }
-  }, []);
+  }, [streamType]);
   const playerRootRef = useRef<HTMLDivElement | null>(null);
   const surfaceViewportRef = useRef<HTMLDivElement | null>(null);
   const lastFullscreenPointerActivationRef = useRef(0);
@@ -856,20 +860,28 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
 
   const handleVideoMeasurement = useCallback(
     (decodedFrameObserved = false) => {
-      onLoadedMetadata();
       const video = webRtcVideoElement ?? webRtcVideoRef.current;
       if (!video) {
         return;
       }
       const attachedSource = video.srcObject as MediaStream | null;
-      if (decodedFrameObserved && attachedSource) {
+      if (attachedSource !== webRtcRemoteStream || !attachedSource) {
+        return;
+      }
+      const { videoWidth: width, videoHeight: height } = video;
+      if (isDesktopPlaceholderFrame(streamType, video)) {
+        decodedVideoSourceRef.current = null;
+        setRenderableVideoSource(null);
+        return;
+      }
+      const hasDimensions = width > 0 && height > 0;
+      onLoadedMetadata();
+      if (decodedFrameObserved && hasDimensions) {
         decodedVideoSourceRef.current = attachedSource;
       }
       const hasDecodedVideoFrames = decodedVideoSourceRef.current === attachedSource;
       const renderable =
-        attachedSource === webRtcRemoteStream &&
-        video.videoWidth > 0 &&
-        video.videoHeight > 0 &&
+        hasDimensions &&
         video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
         hasDecodedVideoFrames;
       if (renderable) {
@@ -882,11 +894,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         }
         return previous === attachedSource && hasAttachedLiveVideoTrack ? previous : null;
       });
-      if (video.videoWidth > 0 && video.videoHeight > 0) {
+      if (hasDimensions) {
         setRenderSurfaceSize(prev =>
-          prev?.width === video.videoWidth && prev?.height === video.videoHeight
-            ? prev
-            : { width: video.videoWidth, height: video.videoHeight }
+          prev?.width === width && prev?.height === height ? prev : { width, height }
         );
       }
       if (video.paused) {
@@ -903,6 +913,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       playWebRtcMediaElement,
       interactiveContainerRef,
       stream.sessionId,
+      streamType,
       webRtcRemoteStream,
       webRtcVideoElement,
       webRtcVideoRef,
@@ -1063,7 +1074,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         // effect replaces an older MediaStream. Do not spend our one decoded
         // frame signal on that old source or the new stream can remain healthy
         // and playing behind opacity: 0 forever.
-        if (video.srcObject !== webRtcRemoteStream) {
+        if (video.srcObject !== webRtcRemoteStream || isDesktopPlaceholderFrame(streamType, video)) {
           scheduleFirstDecodedFrameMeasurement();
           return;
         }
