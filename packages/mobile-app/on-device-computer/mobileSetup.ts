@@ -57,7 +57,7 @@ export function createMobileAgentSetup(computer: OnDeviceComputer, options: {
       if (operation) throw new Error('A provider operation is already running');
       abandoned = false; chooseLocal(value.provider);
       const controller = operation = new AbortController();
-      try { await computer.connectChatGPT(value.provider === 'codex' ? 'gpt-6-luna' : '', controller.signal, () => {}, true); current(); }
+      try { await computer.connectChatGPT('', controller.signal, () => {}, true); current(); }
       finally { finish(controller); }
     },
     async selectAccount(input) {

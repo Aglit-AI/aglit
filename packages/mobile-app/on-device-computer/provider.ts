@@ -707,8 +707,11 @@ export class MobileCodexAdapter {
       native?.closeSignIn();
       pendingAuthURL = null;
       onChallenge(null);
-      // A completed real harness turn establishes model access, not merely a saved login.
-      await this.verifyModel(model, signal);
+      // During onboarding, save the account first so setup can show its actual
+      // catalog. Saving a selected model still verifies it with a real turn.
+      if (model) await this.verifyModel(model, signal);
+      else if (!await this.connected() || epoch !== connection.generation || signal.aborted)
+        throw new Error('Provider sign-in did not complete');
     } finally {
       clearTimeout(timer); signal.removeEventListener('abort', abort); unsubscribe(); dismissal.remove();
       if (epoch === connection.generation) { pendingAuthURL = null; native?.closeSignIn(); }

@@ -400,19 +400,24 @@ export class OnDeviceComputer {
   async providerAccounts() {
     if (this.configuration || this.selectedProvider !== 'codex') return this.adapter.accounts();
     const sharedModels = this.sharedModels;
-    const [pools, shared] = await Promise.all([this.availablePools(), sharedModels?.connections() ?? []]);
-    const availablePools = pools.filter(pool => pool.available && pool.models.length > 0);
-    const local = await this.adapter.accounts().catch(error => {
-      if (!availablePools.length) throw error;
-      return [];
-    });
-    if (this.sharedModels !== sharedModels || this.configuration || this.selectedProvider !== 'codex') throw new Error('Provider account changed');
+    const [pools, shared, local] = await Promise.allSettled([
+      this.availablePools(), sharedModels?.connections() ?? [], this.adapter.accounts(),
+    ]);
+    if (this.configuration || this.selectedProvider !== 'codex') throw new Error('Provider account changed');
+    // The local OAuth account can be used while the optional shared catalog is
+    // unavailable or while its account server binding is being refreshed.
+    const sharedCurrent = this.sharedModels === sharedModels;
+    const availablePools = sharedCurrent && pools.status === 'fulfilled'
+      ? pools.value.filter(pool => pool.available && pool.models.length > 0) : [];
+    if (local.status === 'rejected' && !availablePools.length) throw local.reason;
+    const localAccounts = local.status === 'fulfilled' ? local.value : [];
+    const remoteAccounts = sharedCurrent && shared.status === 'fulfilled' ? shared.value : [];
     const selected = this.modelSelection?.connectionId;
-    const sharedAccounts = [...availablePools, ...shared].map(account => ({ id: account.id, label: account.name.slice(0, 256), selected: selected === account.id }));
-    const localAccounts = selected ? local.map(account => ({ ...account, selected: false })) : local;
+    const sharedAccounts = [...availablePools, ...remoteAccounts].map(account => ({ id: account.id, label: account.name.slice(0, 256), selected: selected === account.id }));
     const selectedShared = sharedAccounts.find(account => account.selected);
     return [...(selectedShared ? [selectedShared] : []), ...sharedAccounts.filter(account => !account.selected && isMobileTeamPoolId(account.id)),
-      ...localAccounts, ...sharedAccounts.filter(account => !account.selected && !isMobileTeamPoolId(account.id))].slice(0, 32);
+      ...(selected ? localAccounts.map(account => ({ ...account, selected: false })) : localAccounts),
+      ...sharedAccounts.filter(account => !account.selected && !isMobileTeamPoolId(account.id))].slice(0, 32);
   }
   async selectProviderAccount(id: string) {
     if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current provider operation');
@@ -496,7 +501,7 @@ export class OnDeviceComputer {
 
   async connectChatGPT(model: string, signal: AbortSignal, onChallenge: (challenge: LoginChallenge | null) => void, forceLogin = false) {
     if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current provider operation');
-    if ((!model.trim() && this.selectedProvider === 'codex') || model.length > 128) throw new Error('Choose a model');
+    if ((!forceLogin && !model.trim() && this.selectedProvider === 'codex') || model.length > 128) throw new Error('Choose a model');
     this.providerBusy = true;
     const sharedDraft = forceLogin && !this.configuration && this.modelSelection?.useModelProxy ? this.modelSelection : null;
     const sharedModels = this.sharedModels;
