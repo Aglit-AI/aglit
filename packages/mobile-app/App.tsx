@@ -788,7 +788,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         if (cancelled) return;
         if (!target && !canRestore) return;
         initialScopedLaunchHydratedRef.current = true;
-        if (target) await openScopedChatTarget(target);
+        // Install the restored route before opening its WebView. Device pairing
+        // continues independently so an offline employee cannot hold the shell.
+        const opening = target ? openScopedChatTarget(target) : null;
+        setInitialLinkHydrationReady(true);
+        await opening;
       })
       .catch(() => { if (!cancelled) initialScopedLaunchHydratedRef.current = true; })
       .finally(() => {
@@ -1576,6 +1580,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     if (
       pendingLaunchTarget &&
       pendingLaunchTarget.deviceId?.trim() !== mobileWebChatDeviceId &&
+      (!rosterAccount || remoteDevices.some(device => device.deviceId === pendingLaunchTarget.deviceId)) &&
       (!cachedSource || cachedSource.launchRevision !== externalLaunchRevision)
     ) {
       return cachedSource?.source ?? null;
@@ -1657,6 +1662,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     initialLinkHydrationReady,
     mobileWebChatDeviceId,
     notificationLaunchRouteKey,
+    remoteDevices,
+    rosterAccount,
     scopedLaunchRouteKey,
     webViewReloadKey,
   ]);

@@ -1,5 +1,6 @@
 import { holdPrivateMetroRefresh } from '../../voice/privateMetroRefresh';
 import { ACCOUNT_SESSION_SYNC_PATH } from '@aglit-ai/types';
+import { MOBILE_PINNED_APP_ORIGIN } from '../../config/mobileAppIdentity';
 import { mobileAppBoundDomains } from '../../config/mobileBrowserPolicy';
 import { type RefObject, useEffect, useRef, useState } from 'react';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
@@ -38,6 +39,7 @@ type WebViewHttpErrorEvent = Parameters<NonNullable<WebViewProps['onHttpError']>
 type WebViewMessageEvent = Parameters<NonNullable<WebViewProps['onMessage']>>[0];
 type WebViewNavigationEvent = Parameters<NonNullable<WebViewProps['onLoadStart']>>[0];
 const REPLACEMENT_NAVIGATION_TIMEOUT_MS = 10_000;
+let remainingDevFailureReports = 8;
 
 type MobileAuthenticatedWebViewStyles = {
   mobileWebShellLoading: StyleProp<ViewStyle>;
@@ -132,14 +134,29 @@ export function MobileAuthenticatedWebViewPage({
   useEffect(syncAppearance, [active, processGeneration, webViewRef]);
 
   const reportRenderer = (stage: string, details: Record<string, string | number | boolean> = {}) => {
-    if (!__DEV__) return;
+    const reportDevFailure = Platform.OS === 'ios' && MOBILE_PINNED_APP_ORIGIN && activeRef.current &&
+      remainingDevFailureReports > 0 &&
+      ['document-timeout', 'document-error', 'document-http-error', 'replacement-navigation-timeout', 'recovery-exhausted'].includes(stage);
+    if (!__DEV__ && !reportDevFailure) return;
     const { generation, phase, startedAt } = renderer.current;
-    console.info('[mobile-webview]', stage, {
+    const data = {
       generation,
       phase,
       elapsedMs: Date.now() - startedAt,
       ...details,
-    });
+    };
+    if (__DEV__) console.info('[mobile-webview]', stage, data);
+    if (!reportDevFailure || !MOBILE_PINNED_APP_ORIGIN) return;
+    remainingDevFailureReports -= 1;
+    // The signed Dev build also runs with __DEV__ false. Use its private
+    // diagnostics sink and send stages and codes only, never URLs or auth data.
+    void fetch(`${MOBILE_PINNED_APP_ORIGIN}/__aglit_dev_startup_error`, {
+      method: 'POST',
+      credentials: 'omit',
+      headers: { 'Content-Type': 'application/json', Origin: MOBILE_PINNED_APP_ORIGIN },
+      body: JSON.stringify({ kind: 'probe', file: 'mobile/authenticated-webview',
+        message: JSON.stringify({ stage, ...data, hasSource: Boolean(retainedSource.current) }) }),
+    }).catch(() => {});
   };
   const bridgeRevisionRef = useRef({
     script: bridgeScript,
