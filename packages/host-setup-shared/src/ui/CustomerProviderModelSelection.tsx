@@ -4,22 +4,24 @@ import { CustomerSetupModelSelect, CustomerSetupProviderButton, type CustomerSet
 
 /** Shared selector; adapters retain authentication, account custody and catalog loading. */
 export function CustomerProviderModelSelection({ providers, provider, onProviderChange, models, model,
-  onModelChange, disabled = false, showModels = true, optionalModel = false, appearance = 'light', layout = 'row', children, icon,
+  onModelChange, disabled = false, showModels = true, optionalModel = false, appearance = 'light', layout = 'row', compact = false, children, icon,
 }: {
   providers: readonly ProviderSelectionOption[]; provider: string | null; onProviderChange(id: string): void;
   models: readonly ProviderSelectionModel[]; model: string; onModelChange(id: string): void;
   disabled?: boolean; showModels?: boolean; optionalModel?: boolean; appearance?: CustomerSetupAppearance;
-  children?: ReactNode; icon?(id: string): ReactNode; layout?: 'row' | 'grid';
+  children?: ReactNode; icon?(id: string): ReactNode; layout?: 'row' | 'grid'; compact?: boolean;
 }) {
   const choices = availableProviderChoices(providers)
     .sort((first, second) => Number(second.id === 'codex') - Number(first.id === 'codex'));
-  const modelSelect = <CustomerSetupModelSelect fullWidth appearance={appearance} value={model}
+  const modelSelect = <CustomerSetupModelSelect fullWidth={!compact} mobile={compact} appearance={appearance} value={model}
     disabled={disabled || !models.length} onChange={onModelChange}>
     <option value="">Choose a model</option>
     {models.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
   </CustomerSetupModelSelect>;
-  return <div className="space-y-7">
-    <div role="radiogroup" aria-label="AI provider" className={layout === 'grid' ? "grid min-w-0 grid-cols-2 gap-x-8 gap-y-5 pb-2 pt-3" : "flex min-w-0 flex-nowrap gap-3 overflow-x-auto pb-2 pt-3 [&>button]:w-28 [&>button]:shrink-0"}
+  return <div className={compact ? 'space-y-3' : 'space-y-7'}>
+    <div role="radiogroup" aria-label="AI provider" className={layout === 'grid'
+      ? `grid min-w-0 grid-cols-2 ${compact ? 'gap-2 [&>button]:gap-2 [&>button]:py-2' : 'gap-x-8 gap-y-5 pb-2 pt-3'}`
+      : 'flex min-w-0 flex-nowrap gap-3 overflow-x-auto pb-2 pt-3 [&>button]:w-28 [&>button]:shrink-0'}
       onKeyDown={event => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
         const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));

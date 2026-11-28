@@ -12,6 +12,9 @@ import { CustomerProgressRing } from './CustomerProgressRing';
 import { CustomerSetupNameInput, customerSetupSystemButton as customerSetupButton, customerSetupSystemPrimaryButton as customerSetupPrimaryButton, customerProviderLabels } from './CustomerSetupFields';
 import { customerSetupFailureDetails, type CustomerSetupFailureDetails } from './customerSetupFailureMessage';
 
+// Native account IDs cannot contain a dollar sign.
+const newLoginOption = '$new-login';
+
 /** The Host account/name presentation, backed by an actual private phone computer. */
 export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel, existingModelsLogin }: {
   adapter: MobileAgentSetupAdapter; onComplete?(): void; onCancel?(): void; existingModelsLogin?: ReactNode;
@@ -31,6 +34,7 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel, existi
   const selectedProvider = state?.account.provider ?? 'codex';
   const connected = state?.account.status === 'connected';
   const accounts = state?.accounts ?? [];
+  const selectedAccountId = accounts.find(account => account.selected)?.id ?? '';
   const availableModels = connected ? state.account.models : [];
   const modelAvailable = availableModels.some(item => item.id === model);
   const apply = (value: unknown, initialize = false) => {
@@ -64,6 +68,15 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel, existi
   }
   const currentGeneration = generation.current;
   const busyNow = Boolean(pending) || saved;
+  const canLogIn = Boolean(state && state.account.status !== 'unavailable');
+  function logIn() {
+    if (!canLogIn) return;
+    void run(`Connecting ${customerProviderLabels[selectedProvider]}…`, async () => {
+      await adapter.connectProvider({ provider: selectedProvider, source: 'new-login' });
+      const value = await adapter.getState({ provider: selectedProvider });
+      if (generation.current === currentGeneration) apply(value);
+    });
+  }
   function back() {
     if (step === 'name' && !busyNow) { setStep('provider'); return; }
     cancel();
@@ -74,54 +87,55 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel, existi
       .catch(failure => { if (generation.current === current) setError(customerSetupFailureDetails(failure)); })
       .finally(() => { if (generation.current === current) { busy.current = false; setPending(null); } });
   }
-  return <main className="flex h-full min-h-0 flex-col overflow-y-auto overscroll-contain bg-[var(--aglit-color-canvas)] px-6 text-[var(--aglit-color-text)]" style={{ height: 'var(--aglit-native-webview-height, 100dvh)', WebkitOverflowScrolling: 'touch', paddingTop: 'max(0.5rem, var(--aglit-native-safe-area-top, 0px))', paddingBottom: 'max(1.5rem, var(--aglit-native-safe-area-bottom, 0px))' }}>
+  return <main className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--aglit-color-canvas)] px-6 text-[var(--aglit-color-text)]" style={{ height: 'var(--aglit-native-webview-height, 100dvh)', paddingTop: 'max(0.5rem, var(--aglit-native-safe-area-top, 0px))', paddingBottom: 'max(1rem, var(--aglit-native-safe-area-bottom, 0px))' }}>
     <nav className="mx-auto flex w-full max-w-xl shrink-0 items-center justify-between">
       {step === 'name' ? <button type="button" className="inline-flex min-h-11 items-center gap-2 text-sm text-[var(--aglit-color-secondary)] hover:text-[var(--aglit-color-text)]" disabled={busyNow} onClick={back}><span aria-hidden="true" className="text-2xl">‹</span> Back</button> : <span />}
       <button type="button" className="min-h-11 px-2 text-sm text-[var(--aglit-color-secondary)] hover:text-[var(--aglit-color-text)]" disabled={saved || pending === 'Going back…' || pending === 'Saving your mini computer…'} onClick={cancel}>Cancel</button>
     </nav>
-    <div className={`mx-auto my-auto w-full shrink-0 ${step === 'provider' ? 'max-w-xl' : 'max-w-[420px]'} space-y-8 py-6 text-center`}>
-      <header className="space-y-4 text-center">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain" style={{ WebkitOverflowScrolling: 'touch' }}>
+    <div className={`mx-auto w-full shrink-0 text-center ${step === 'provider' ? 'max-w-xl space-y-4 py-2' : 'my-auto max-w-[420px] space-y-8 py-6'}`}>
+      <header className={step === 'provider' ? 'space-y-2' : 'space-y-4'}>
         {busyNow && <CustomerProgressRing appearance="system" />}
         <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.035em]">{step === 'provider' ? 'Choose an AI provider' : 'Name your AI'}</h1>
         <p className="mx-auto max-w-[340px] text-[15px] leading-6 text-[var(--aglit-color-secondary)]">{step === 'provider' ? 'Connect an AI account to run your AI on this phone.' : 'Choose a name for your AI.'}</p>
       </header>
-      {step === 'provider' ? <section className="aglit-setup-step space-y-8 text-center" aria-label="AI provider">
-        <fieldset disabled={busyNow} className="space-y-7">
+      {step === 'provider' ? <section className="aglit-setup-step space-y-3 text-center" aria-label="AI provider">
+        <fieldset disabled={busyNow} className="min-w-0 space-y-3">
           {/* Registration choices are independent of connected accounts and inference readiness.
               The mobile onboarding allowlist excludes device-blocked integrations. */}
-          <CustomerProviderModelSelection layout="grid" appearance="system" providers={customerMacLocalProviders.filter(id => mobileOAuthProviders.some(provider => provider === id)).map(id => ({
+          <CustomerProviderModelSelection layout="grid" appearance="system" compact providers={customerMacLocalProviders.filter(id => mobileOAuthProviders.some(provider => provider === id)).map(id => ({
             id, label: customerProviderLabels[id], available: true,
             connected: id === selectedProvider && connected,
             accountSetupRequired: id === selectedProvider && state?.account.issue === 'provider-setup-required',
           }))} provider={selectedProvider} disabled={busyNow} models={availableModels} model={model ?? ''}
-            optionalModel showModels={connected} onModelChange={value => { providerModels.current[selectedProvider] = value || null; setModel(value || null); }}
+            showModels={connected} onModelChange={value => { providerModels.current[selectedProvider] = value || null; setModel(value || null); }}
             onProviderChange={provider => void run('Checking account...', async () => {
               const value = await adapter.getState({ provider: provider as MobileOAuthProvider });
               if (generation.current === currentGeneration) apply(value);
             })}>
-          {adapter.selectAccount && accounts.length > 0 && <label className="mx-auto block max-w-sm text-left text-sm text-[var(--aglit-color-secondary)]">
+          {connected || accounts.length > 0 ? <label className="mx-auto block max-w-sm text-left text-sm text-[var(--aglit-color-secondary)]">
             AI account
-            <select className="mt-2 block min-h-11 w-full rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] px-3 py-2 text-base text-[var(--aglit-color-text)]" value={accounts.find(account => account.selected)?.id ?? ''} disabled={busyNow} onChange={event => {
+            <select className="mt-2 block min-h-11 w-full rounded-xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] px-4 py-2 text-base text-[var(--aglit-color-text)]" value={selectedAccountId} disabled={busyNow} onChange={event => {
               const accountId = event.target.value;
-              if (!accountId) return;
+              if (accountId === newLoginOption) { logIn(); return; }
+              const selectAccount = adapter.selectAccount;
+              if (!accountId || !selectAccount) return;
               void run('Switching account…', async () => {
-                await adapter.selectAccount!({ provider: selectedProvider, accountId });
+                await selectAccount.call(adapter, { provider: selectedProvider, accountId });
                 const value = await adapter.getState({ provider: selectedProvider });
                 if (generation.current === currentGeneration) apply(value);
               });
             }}>
-              <option value="" disabled>Choose an account</option>
-              {accounts.map(account => <option key={account.id} value={account.id}>{account.label}</option>)}
+              <option value="" disabled>{connected && !accounts.length ? 'Current account' : 'Choose an account'}</option>
+              {accounts.map(account => <option key={account.id} value={account.id} disabled={!adapter.selectAccount && !account.selected}>{account.label}</option>)}
+              <option value={newLoginOption} disabled={!canLogIn}>Log in to a different account</option>
             </select>
-          </label>}
-          <button type="button" className={customerSetupButton} disabled={busyNow || !state || state.account.status === 'unavailable'} onClick={() => void run(`Connecting ${customerProviderLabels[selectedProvider]}…`, async () => {
-            await adapter.connectProvider({ provider: selectedProvider, source: 'new-login' });
-            const value = await adapter.getState({ provider: selectedProvider }); if (generation.current === currentGeneration) apply(value);
-          })}>{connected || accounts.length > 0 ? 'Log in to a different account' : `Connect ${selectedProvider === 'codex' ? 'OpenAI' : customerProviderLabels[selectedProvider]}`}</button>
+          </label> : <button type="button" className={customerSetupButton} disabled={busyNow || !canLogIn} onClick={logIn}>
+            Connect {selectedProvider === 'codex' ? 'OpenAI' : customerProviderLabels[selectedProvider]}
+          </button>}
           {!connected && existingModelsLogin && <p className="text-sm text-[var(--aglit-color-secondary)]">{existingModelsLogin}</p>}
           </CustomerProviderModelSelection>
           {connected && !availableModels.length && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">No models are available for this account. Check its connection and try again.</p>}
-          {connected && <button type="button" className={customerSetupPrimaryButton} disabled={busyNow || !modelAvailable} onClick={() => setStep('name')}>Continue</button>}
         </fieldset>
         {connected && existingModelsLogin && <p className="text-sm text-[var(--aglit-color-secondary)]">{existingModelsLogin}</p>}
       </section> : <section className="aglit-setup-step mx-auto max-w-sm space-y-8 text-center" aria-label="Name your AI">
@@ -141,6 +155,10 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel, existi
       {!state && !busyNow && <button type="button" className={customerSetupPrimaryButton} onClick={() => setReload(value => value + 1)}>Try again</button>}
       {(pending || saved) && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">{saved ? 'Opening your mini computer…' : pending}</p>}
     </div>
+    </div>
+    {step === 'provider' && connected && <footer className="mx-auto w-full max-w-sm shrink-0 pt-2 text-center">
+      <button type="button" className={customerSetupPrimaryButton} disabled={busyNow || !modelAvailable} onClick={() => setStep('name')}>Continue</button>
+    </footer>}
   </main>;
   function availableModel(value: MobileAgentSetupState, selected: string | null) {
     return selectedAccountModel(value.account, selected);
