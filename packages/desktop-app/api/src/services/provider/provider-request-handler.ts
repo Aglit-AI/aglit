@@ -1729,6 +1729,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     let terminalProviderFailureObserved = false;
     // Why the turn failed before a provider ran (model or account selection, setup).
     let handlerFailureDetail: string | null = null;
+    let persistedProviderFailure: { id: string; content: string; timestamp: string } | undefined;
     let finalizeQueuedMessage: (status: 'completed' | 'failed') => Promise<void> = async () => {};
 
     try {
@@ -2641,6 +2642,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let requestProducedAssistantOutput = false;
       let lastProviderErrorMessage: string | null = null;
       let providerFailureNotePersisted = false;
+      let modelAccountUnavailable = false;
       let providerErrorWithSpecificMessageObserved = false;
       let providerErrorDetailHint: string | null = null;
       let stderrLineBuffer = '';
@@ -3205,16 +3207,30 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             buildProviderFallbackMessage(effectiveProviderForAgent, providerErrorDetailHint);
           const detail = failureAccountLabel && (terminalPolicyFailure || lastProviderErrorMessage)
             ? `${failureReason}\n\n${failureAccountLabel}` : failureReason;
+          const content = `${detail}\n\nNothing was changed. Send your message again to retry.`;
           try {
-            const entry = appendSessionTimelineEntry(sessionPath, {
-              id: `provider-failure-${crypto.randomUUID()}`,
-              role: 'assistant',
-              content: `${detail}\n\nNothing was changed. Send your message again to retry.`,
-              timestamp: new Date().toISOString(),
-              metadata: { messageType: 'message', providerEventType: 'provider_error',
-                provider: effectiveProviderForAgent, persistedProviderFailure: true },
-            } as never);
-            emitEventToSession(actualSessionId, { type: 'message_added', message: entry });
+            const previousFailure = internalDispatch && modelAccountUnavailable
+              ? readRecentSessionTimelineEntries(sessionPath, { roles: ['user', 'assistant'], limit: 1 })[0]
+              : undefined;
+            const previousMetadata = previousFailure?.metadata;
+            if (previousFailure?.role === 'assistant' && previousFailure.content === content &&
+                'id' in previousFailure && typeof previousFailure.id === 'string' &&
+                previousMetadata?.provider === effectiveProviderForAgent && previousMetadata &&
+                'persistedProviderFailure' in previousMetadata && previousMetadata.persistedProviderFailure === true) {
+              persistedProviderFailure = { id: previousFailure.id, content, timestamp: previousFailure.timestamp };
+            } else {
+              const id = `provider-failure-${crypto.randomUUID()}`;
+              const entry = appendSessionTimelineEntry(sessionPath, {
+                id,
+                role: 'assistant',
+                content,
+                timestamp: new Date().toISOString(),
+                metadata: { messageType: 'message', providerEventType: 'provider_error',
+                  provider: effectiveProviderForAgent, persistedProviderFailure: true },
+              } as never);
+              persistedProviderFailure = { id, content, timestamp: entry.timestamp };
+              emitEventToSession(actualSessionId, { type: 'message_added', message: entry });
+            }
           } catch (error) {
             console.warn('[ProviderInvocationRouter] Failed to persist the provider failure note:', error);
           }
@@ -3626,8 +3642,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // Account rotation can temporarily remove the selected connection. Accept the
         // human turn into the existing durable mailbox before ending its send stream.
         // Internal continuations must fail normally so the dispatcher retains the input.
-        if (!isExplicitUserFollowUp || !pendingUserMessageService || !(error instanceof Error) ||
-            !['Selected model account is unavailable', 'Preferred model account is unavailable for this provider'].includes(error.message)) {
+        modelAccountUnavailable = error instanceof Error &&
+          ['Selected model account is unavailable', 'Preferred model account is unavailable for this provider'].includes(error.message);
+        if (!isExplicitUserFollowUp || !pendingUserMessageService || !modelAccountUnavailable) {
           throw error;
         }
         await queueFollowUpMessage(actualSessionId, query, 'model_account_rotation');
@@ -5690,6 +5707,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       terminalProviderFailureObserved = true;
       handlerFailureDetail = sanitizeProviderErrorDetail(error instanceof Error ? error.message : String(error));
 
+      await finalizeQueuedMessage('failed');
+
       // Send error as SSE event
       if (!res.writableEnded) {
         try {
@@ -5697,6 +5716,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             `data: ${JSON.stringify({
               type: 'error',
               error: error instanceof Error ? error.message : 'Unknown error',
+              ...(persistedProviderFailure ? {
+                messageId: persistedProviderFailure.id,
+                message: persistedProviderFailure.content,
+                timestamp: persistedProviderFailure.timestamp,
+              } : {}),
             })}\n\n`
           );
         } catch (writeError) {
@@ -5706,8 +5730,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           );
         }
       }
-
-      await finalizeQueuedMessage('failed');
 
       if (!res.writableEnded) {
         res.end();
