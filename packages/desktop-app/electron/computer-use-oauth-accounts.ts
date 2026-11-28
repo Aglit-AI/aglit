@@ -208,7 +208,7 @@ async function startLibrarySignIn(storage: FileStorageManager, provider: Library
   if (!fs.existsSync(oauthLibraryPath())) throw Error(`${label} sign-in needs the latest Aglit on this computer`);
   const accounts = protectedVault();
   const { signal, release } = claim(provider);
-  const { customerOAuthAccount } = await import('../../host-app/electron/customer-oauth-account');
+  const { customerOAuthAccount } = await import('../controller-support/customer-oauth-account');
   // Return once the sign-in page is open; the flow keeps waiting for the person.
   let opened!: () => void;
   const ready = new Promise<void>(resolve => { opened = resolve; });

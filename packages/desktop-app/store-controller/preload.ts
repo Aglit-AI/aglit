@@ -3,7 +3,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 window.addEventListener('DOMContentLoaded',()=>{
   document.documentElement.classList.add('aglit-native-host-window',`aglit-native-host-${process.platform}`);
 },{once:true});
-import { isVendorConsoleUrl, MAX_VENDOR_CONSOLE_PIXELS, parseVendorConsoleInput, vendorConsoleChannels } from '../../host-app/electron/customer-mac-vendor-console-contract';
+import { isVendorConsoleUrl, MAX_VENDOR_CONSOLE_PIXELS, parseVendorConsoleInput, vendorConsoleChannels } from '../controller-support/customer-mac-vendor-console-contract';
 
 if (isVendorConsoleUrl(window.location.href)) {
   // No setup/account/SDK bridge is mounted in the console document.
@@ -30,5 +30,5 @@ if (isVendorConsoleUrl(window.location.href)) {
     },
   }));
 } else {
-  require('../../host-app/electron/customer-controller-preload');
+  require('../controller-support/customer-controller-preload');
 }

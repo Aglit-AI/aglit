@@ -1,14 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { parseCustomerLocalDraft, recoverStoredCustomerLocalDraft } from '../../host-app/electron/customer-local-setup-storage';
+import { parseCustomerLocalDraft, recoverStoredCustomerLocalDraft } from '../controller-support/customer-local-setup-storage';
 import { readCustomerWindowsNativeOwner } from './customer-windows-native';
-import { ensureCustomerWindowsPrivateDirectory } from '../../host-app/electron/customer-windows-guest-custody';
+import { ensureCustomerWindowsPrivateDirectory } from '../controller-support/customer-windows-guest-custody';
 import { isPrivateCustomerProfile } from './customer-host-package';
 import { parseCustomerHostComputerCatalog } from '../../host-setup-shared/src/contracts/customer-host-computers';
 import type { CustomerControllerStorage } from './customer-controller-storage';
 import type { CustomerLocalDraft } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
-import { windowsRecordStorage, type CustomerWindowsStorage } from '../../host-app/electron/customer-windows-record-storage';
+import { windowsRecordStorage, type CustomerWindowsStorage } from '../controller-support/customer-windows-record-storage';
 
 /** Native Windows preferences only; no Aglit user, account authority or credentials. */
 export function createCustomerWindowsSetupStorage(deps: {

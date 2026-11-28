@@ -16,7 +16,7 @@ async function main(){
  need(info.gitCommit===source&&info.dirty===false&&/^[a-f0-9]{64}$/.test(info.fingerprint));
  const esbuild=require(require.resolve('esbuild',{paths:[root,path.join(host,'.dev/tooling')]}));
  const compiled=path.join(host,'.dev/development-baseline-producer.cjs');
- esbuild.buildSync({stdin:{contents:"export {parseCustomerWindowsDevelopmentGuestBaseline,windowsBaselineRelativePath,windowsBaselineFileBytes} from './packages/host-setup-shared/src/contracts/customer-windows-guest-baseline-contract'; export {ensureCustomerWindowsPrivateDirectory} from './packages/host-app/electron/customer-windows-guest-custody';",resolveDir:root},outfile:compiled,bundle:true,platform:'node',format:'cjs',external:['electron']});
+ esbuild.buildSync({stdin:{contents:"export {parseCustomerWindowsDevelopmentGuestBaseline,windowsBaselineRelativePath,windowsBaselineFileBytes} from './packages/host-setup-shared/src/contracts/customer-windows-guest-baseline-contract'; export {ensureCustomerWindowsPrivateDirectory} from './packages/desktop-app/controller-support/customer-windows-guest-custody';",resolveDir:root},outfile:compiled,bundle:true,platform:'node',format:'cjs',external:['electron']});
  const contract=require(compiled),files=[],pins=[];let total=0;
  async function visit(dir){for(const entry of fs.readdirSync(dir,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name))){
   const file=path.join(dir,entry.name),relative=path.relative(app,file).split(path.sep).join('/'),s=fs.lstatSync(file);

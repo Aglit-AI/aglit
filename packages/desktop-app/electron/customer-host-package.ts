@@ -7,7 +7,7 @@ import { userInfo } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { customerWindowsPowerShellEnvironment } from './customer-windows-native';
 import { customerMiniComputerArgument } from '../../host-setup-shared/src/contracts/customer-mini-computers';
-import { customerMiniComputers } from '../../host-app/electron/customer-mini-computers';
+import { customerMiniComputers } from '../controller-support/customer-mini-computers';
 
 export const CUSTOMER_HOST_PROFILE_NAME = 'Aglit Customer Host';
 /** Immutable native build flavor selects a container, never device authority. */

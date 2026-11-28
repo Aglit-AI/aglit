@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {CustomerWindowsOpenVmmCustody} from './customer-windows-openvmm-custody';
-import type {CustomerWindowsCustody,CustomerWindowsGuestDependencies} from '../../host-app/electron/customer-windows-guest-custody';
+import type {CustomerWindowsCustody,CustomerWindowsGuestDependencies} from '../controller-support/customer-windows-guest-custody';
 
 import type {CustomerWindowsVmEngine} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 export type {CustomerWindowsVmEngine} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';

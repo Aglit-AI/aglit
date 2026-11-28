@@ -1,14 +1,14 @@
-import {customerMacVendorImageForDigest} from '../../host-app/electron/customer-mac-vendor-contract';
+import {customerMacVendorImageForDigest} from '../controller-support/customer-mac-vendor-contract';
 import fs from 'node:fs';
 import path from 'node:path';
 import {execFile,spawn,type ChildProcessWithoutNullStreams} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import os from 'node:os';
-import {parseFactoryJson,validateCustomerMacFactorySourceValue} from '../../host-app/electron/customer-mac-factory-contract';
+import {parseFactoryJson,validateCustomerMacFactorySourceValue} from '../controller-support/customer-mac-factory-contract';
 import vendorSchema from '../../../scripts/vm/mac/customer-vendor-consumer.schema.json';
 import engineSchema from '../../host-setup-shared/src/contracts/customer-mac-store-engine.schema.json';
 import guestArchive from '../../host-setup-shared/src/contracts/customer-mac-store-guest-archive.cjs';
-import {runCustomerTartBootstrap,runCustomerMacStoreVendorBootstrap,runCustomerMacStoreIdentity,runCustomerMacStoreAddress,runCustomerMacStoreAdminProbe,runCustomerMacStoreBootstrapReceipt,type CustomerTartBootstrapOptions} from '../../host-app/electron/customer-tart-bootstrap-client';
+import {runCustomerTartBootstrap,runCustomerMacStoreVendorBootstrap,runCustomerMacStoreIdentity,runCustomerMacStoreAddress,runCustomerMacStoreAdminProbe,runCustomerMacStoreBootstrapReceipt,type CustomerTartBootstrapOptions} from '../controller-support/customer-tart-bootstrap-client';
 import {createHash} from 'node:crypto';
 import {promisify} from 'node:util';
 import {parseComputerSetupResources,type ComputerSetupResources} from '../../host-setup-shared/src/contracts/customer-computer-resources';

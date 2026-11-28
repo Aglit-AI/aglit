@@ -44,7 +44,7 @@ function sourceAllowed(relative){
  if(relative.startsWith('packages/desktop-app/store-controller/'))return true;
  if(relative.startsWith('packages/types/'))return true;
  if(relative.startsWith('packages/host-setup-shared/src/'))return /^(contracts|native)\//.test(relative.slice('packages/host-setup-shared/src/'.length));
- if(relative.startsWith('packages/host-app/electron/'))return /^(customer-|local-mac-guest|local-account-key-store)/.test(path.basename(relative))&&!/(?:inference|gemini-worker|host-session|model-transport|guest-claude\.ts|mac-guest-models|windows-guest-models)/.test(relative);
+ if(relative.startsWith('packages/desktop-app/controller-support/')||relative.startsWith('packages/host-app/electron/'))return /^(customer-|local-mac-guest|local-account-key-store)/.test(path.basename(relative))&&!/(?:inference|gemini-worker|host-session|model-transport|guest-claude\.ts|mac-guest-models|windows-guest-models)/.test(relative);
  return false;
 }
 function browserSourceAllowed(relative){

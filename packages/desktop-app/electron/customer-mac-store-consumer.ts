@@ -1,6 +1,6 @@
-import {readOriginalGuestDisk,assertOriginalGuestDiskAdmin,resizeOriginalGuestFilesystem,shutdownOriginalGuestForResize,type OriginalGuestDiskTransport} from '../../host-app/electron/customer-mac-guest-disk-growth';
+import {readOriginalGuestDisk,assertOriginalGuestDiskAdmin,resizeOriginalGuestFilesystem,shutdownOriginalGuestForResize,type OriginalGuestDiskTransport} from '../controller-support/customer-mac-guest-disk-growth';
 import {readCustomerMacStoreEnrollment} from './customer-mac-store-enrollment';
-import {readMacDiskGrowthState,queueOriginalMacDiskGrowth,applyPendingMacDiskGrowth,assertMacDiskGrowthSettled,completeMacDiskFilesystem,finalizeOriginalMacDiskGrowth,pendingMacDiskFilesystem} from '../../host-app/electron/customer-mac-disk-growth';
+import {readMacDiskGrowthState,queueOriginalMacDiskGrowth,applyPendingMacDiskGrowth,assertMacDiskGrowthSettled,completeMacDiskFilesystem,finalizeOriginalMacDiskGrowth,pendingMacDiskFilesystem} from '../controller-support/customer-mac-disk-growth';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -12,11 +12,11 @@ import {computerSetupDefaultDiskGB,parseComputerSetupResources,type ComputerSetu
 import {customerVmResourceLimits,parseCustomerVmResources} from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import recordSchema from '../../host-setup-shared/src/contracts/customer-mac-store-guest.schema.json';
 import bootstrapSchema from '../../../scripts/vm/mac/customer-vendor-consumer.schema.json';
-import {parseFactoryJson,validateCustomerMacFactorySourceValue} from '../../host-app/electron/customer-mac-factory-contract';
+import {parseFactoryJson,validateCustomerMacFactorySourceValue} from '../controller-support/customer-mac-factory-contract';
 import {parseCustomerLocalOsPrincipal,sameLocalOsIdentity,sameLocalOsSession,type CustomerLocalOsPrincipal} from './customer-local-os-owner';
 import {isAdmittedMacVmRuntime,assertCustomerMacStoreImageCapacity,CustomerMacStoreVm,completedCustomerMacStoreImage,importCustomerMacStoreImage,recoverCustomerMacStoreImage,inspectStoppedDesktopMacVm,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
 import {acquireCustomerMacStoreImage,verifyCustomerMacStoreImageCache,releaseCustomerMacStoreImageVerification,retireCustomerMacStoreImageSource} from './customer-mac-store-image';
-import {customerMacVendorImage,customerMacVendorLegacyImage,customerMacVendorImageForDigest,parseCustomerVendorProvenance,type CustomerMacVendorProvenance} from '../../host-app/electron/customer-mac-vendor-contract';
+import {customerMacVendorImage,customerMacVendorLegacyImage,customerMacVendorImageForDigest,parseCustomerVendorProvenance,type CustomerMacVendorProvenance} from '../controller-support/customer-mac-vendor-contract';
 import type {LocalMacGuestOptions} from './local-mac-guest';
 const execute=promisify(execFile),namespace='customer-mac-store-guest-v1';
 const digest=(bytes:Buffer|string)=>createHash('sha256').update(bytes).digest('hex');

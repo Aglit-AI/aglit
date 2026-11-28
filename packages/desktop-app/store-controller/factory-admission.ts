@@ -1,1 +1,1 @@
-export * from '../../host-app/electron/customer-mac-factory-package-admission';
+export * from '../controller-support/customer-mac-factory-package-admission';

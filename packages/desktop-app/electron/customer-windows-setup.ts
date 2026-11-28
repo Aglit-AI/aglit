@@ -1,23 +1,23 @@
-import type {WindowsSourceDependencies} from '../../host-app/electron/customer-windows-development-contract';
+import type {WindowsSourceDependencies} from '../controller-support/customer-windows-development-contract';
 import type {CustomerHostInstallationMediaAdapter} from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import type { ComputerSetupResources } from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import path from 'node:path';
 import { acquireCustomerWindowsIso,rememberCustomerWindowsIso } from './customer-windows-iso';
 import type {CustomerWindowsIsoDownload} from './customer-windows-iso';
-import { customerWindowsHostPlatform, customerWindowsEngineReady, type CustomerHostPlatform } from '../../host-app/electron/customer-host-platform';
+import { customerWindowsHostPlatform, customerWindowsEngineReady, type CustomerHostPlatform } from '../controller-support/customer-host-platform';
 import {createCustomerWindowsCustody} from './customer-windows-custody';
 import { readCustomerWindowsNativeFacts, readCustomerWindowsNativeOwner, openCustomerWindowsFeatures } from './customer-windows-native';
 import {CustomerWindowsGuestRuntime,type CustomerWindowsDevelopmentApplication} from './customer-windows-guest-runtime';
-import type {CustomerWindowsStorage} from '../../host-app/electron/customer-windows-record-storage';
-import {createCustomerWindowsAccounts} from '../../host-app/electron/customer-windows-accounts';
+import type {CustomerWindowsStorage} from '../controller-support/customer-windows-record-storage';
+import {createCustomerWindowsAccounts} from '../controller-support/customer-windows-accounts';
 import { CUSTOMER_WINDOWS_DOWNLOAD_URL, CUSTOMER_WINDOWS_ISO_SHA256 } from './customer-windows-acquisition';
 import {customerLocalProviders, type CustomerLocalDraft} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
-import {parseCustomerLocalDraft} from '../../host-app/electron/customer-local-setup-storage';
+import {parseCustomerLocalDraft} from '../controller-support/customer-local-setup-storage';
 import {isCustomerWindowsConfiguredEmployeeId,customerWindowsPreservedRootEmployeeId} from '../../host-setup-shared/src/contracts/customer-windows-configured-agent';
 import {customerHostStartupAction,customerHostUnfinishedSetupCheckpoint,closeCustomerHostVm,CustomerHostStartupRecoveryError,type CustomerHostVmCloseIntent,type CustomerHostVmLifecycleState} from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
-import type { CustomerNativeVmControls } from '../../host-app/electron/customer-host-vm-control';
+import type { CustomerNativeVmControls } from '../controller-support/customer-host-vm-control';
 import type {CustomerHostVmControlState} from '../../host-setup-shared/src/contracts/customer-host-vm-control';
-import {createCustomerWindowsDiskGrowth} from '../../host-app/electron/customer-windows-disk-growth';
+import {createCustomerWindowsDiskGrowth} from '../controller-support/customer-windows-disk-growth';
 
 export interface CustomerWindowsSetupState {
   platform: CustomerHostPlatform;

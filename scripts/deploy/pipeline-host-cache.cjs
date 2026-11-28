@@ -99,6 +99,7 @@ async function identity({source,producer,recipeSha256,dependencyRoot}) {
  const roots=['packages/desktop-app/scripts/utils/build-info-fingerprint.js','packages/pipeline-app/scripts/package-cd-build-current.cjs','packages/pipeline-app/scripts/package-cd-capacity-status.cjs','packages/pipeline-app/scripts/package-cd-dispatcher.cjs','packages/pipeline-app/scripts/package-cd-storage.cjs','packages/pipeline-app/src/package-cd-report.cjs','packages/host-app','packages/host-setup-shared','packages/types/schema','packages/types/src','scripts/deploy','scripts/vm/mac/customer-factory-qualification',...(producer.setupSource?['scripts/vm/mac/customer-vendor-bootstrap.schema.json','scripts/vm/mac/customer-vendor-bootstrap-native.swift','scripts/vm/mac/customer-vendor-bootstrap.swift']:[]),'scripts/sync/sync-runtime-api.js','scripts/sync/boolean-schema-type.js','scripts/sync/write-file-if-changed.js','scripts/dev/low-resource-run.js','scripts/dev/cpu-work-capacity.js','scripts/dev/task-worktree-profile.json','assets/icons/icon.icns','assets/icons/icon.ico','package.json','pnpm-workspace.yaml','.npmrc','patches'];
  if(desktop)roots.push(
   'packages/desktop-app/store-controller',
+  'packages/desktop-app/controller-support',
   'packages/desktop-app/electron',
   'packages/desktop-app/native',
   'packages/desktop-app/schema',

@@ -9,9 +9,9 @@ import * as http from 'http';
 import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
-import type { CustomerGuestActivation, CustomerGuestAuthority } from '../../host-app/electron/customer-mac-guest-provisioning';
-import { customerGuestSshOptions } from '../../host-app/electron/customer-mac-guest-provisioning';
-import { customerViewerRequestHeaders, openCustomerViewerAuthorization, closeManagedViewerAuthorization, assertCustomerViewerAuthorizationLive } from '../../host-app/electron/customer-managed-viewer-authorization';
+import type { CustomerGuestActivation, CustomerGuestAuthority } from '../controller-support/customer-mac-guest-provisioning';
+import { customerGuestSshOptions } from '../controller-support/customer-mac-guest-provisioning';
+import { customerViewerRequestHeaders, openCustomerViewerAuthorization, closeManagedViewerAuthorization, assertCustomerViewerAuthorizationLive } from '../controller-support/customer-managed-viewer-authorization';
 
 export type LocalMacGuestStatus = {
   mode: 'local' | 'remote';

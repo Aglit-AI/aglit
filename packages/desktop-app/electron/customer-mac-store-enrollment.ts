@@ -4,8 +4,8 @@ import {isIP} from 'node:net';
 import type {CustomerControllerStorage} from './customer-controller-storage';
 import type {MacStoreGuestRecord} from './customer-mac-store-consumer';
 import type {LocalMacGuestOptions} from './local-mac-guest';
-import {customerGuestSshOptions,shellQuote} from '../../host-app/electron/customer-mac-guest-provisioning';
-import {parseFactoryJson,validateCustomerMacFactorySourceValue} from '../../host-app/electron/customer-mac-factory-contract';
+import {customerGuestSshOptions,shellQuote} from '../controller-support/customer-mac-guest-provisioning';
+import {parseFactoryJson,validateCustomerMacFactorySourceValue} from '../controller-support/customer-mac-factory-contract';
 import schema from '../../host-setup-shared/src/contracts/customer-mac-store-enrollment.schema.json';
 
 type Enrollment={kind:'customer-mac-store-enrollment-v1';uid:number;installationId:string;hostBinding:string;

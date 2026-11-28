@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createHash,createPublicKey,verify,randomUUID} from 'node:crypto';
 import {app} from 'electron';
-import {getMacDevelopmentSourceCapability} from '../../host-app/electron/customer-mac-development-capability';
-import {getWindowsDevelopmentSourceCapability} from '../../host-app/electron/customer-windows-development-capability';
+import {getMacDevelopmentSourceCapability} from '../controller-support/customer-mac-development-capability';
+import {getWindowsDevelopmentSourceCapability} from '../controller-support/customer-windows-development-capability';
 import {archiveName,descriptorName,parseCustomerCliBootstrap,type CustomerCliBootstrap} from '../../host-setup-shared/src/contracts/customer-cli-bootstrap.cjs';
-import {isCustomerHostRuntime} from '../../host-app/electron/customer-host-runtime';
+import {isCustomerHostRuntime} from '../controller-support/customer-host-runtime';
 import {isAdmittedMacVmRuntime,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
 
 import {isAdmittedDesktopWindowsVm,type AdmittedDesktopWindowsVm} from './desktop-windows-vm-runtime';

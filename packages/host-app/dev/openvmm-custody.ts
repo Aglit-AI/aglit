@@ -1,7 +1,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
-import {CustomerWindowsOpenVmmCustody} from '../electron/customer-windows-openvmm-custody';
-import type {CustomerWindowsGuestDependencies} from '../electron/customer-windows-guest-custody';
+import {CustomerWindowsOpenVmmCustody} from '../../desktop-app/controller-support/customer-windows-openvmm-custody';
+import type {CustomerWindowsGuestDependencies} from '../../desktop-app/controller-support/customer-windows-guest-custody';
 
 /** Source compiler adapter only; shipping code selects its backend explicitly. */
 export class CustomerWindowsSourceCustody extends CustomerWindowsOpenVmmCustody {

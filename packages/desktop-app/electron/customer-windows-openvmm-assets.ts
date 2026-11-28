@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {isCustomerHostRuntime} from '../../host-app/electron/customer-host-runtime';
+import {isCustomerHostRuntime} from '../controller-support/customer-host-runtime';
 import {isNativeCustomerWindowsPackageResources} from './customer-host-package';
 import {isAdmittedDesktopWindowsVm,type AdmittedDesktopWindowsVm} from './desktop-windows-vm-runtime';
 
