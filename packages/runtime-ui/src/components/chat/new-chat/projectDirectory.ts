@@ -4,15 +4,21 @@ import { p1_fileTools } from '../../../generated/tool-client';
 export type ProjectDirectory = Extract<P1FileOutput, { action: 'browse' }>;
 export const projectName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() || path;
 
+// Exact retired fixtures, rather than a broad QA substring that hides real projects.
+const isRetiredProjectName = (name: string) =>
+  /^(?:Drive (?:proof renamed|sync QA|QA)|Renamed project QA)(?:[ -]|$)/i.test(name.trim()) ||
+  /^(?:EFTO-371 SMB QA|Code Guide QA EFTO-213|Monorepo(?: Eglit)? Legacy)$/i.test(name.trim());
+
 const isSystemProjectName = (value: string) => {
   const name = value.trim();
   return name.startsWith('.') || name.startsWith('_') || /^provider accounts(?: \([0-9a-f]+\))?$/i.test(name) || /\bcredentials$/i.test(name);
 };
 
 export const isVisibleProjectDirectory = (path: string, name = projectName(path)) =>
-  !isSystemProjectName(name) && !path.split(/[\\/]/).some(isSystemProjectName);
+  !isRetiredProjectName(name) && !isSystemProjectName(name) && !path.split(/[\\/]/).some(part => isSystemProjectName(part) || isRetiredProjectName(part));
 
-export function isVisibleRegisteredProject(project: { id: string; name: string; path: string; requires_mount?: boolean }) {
+export function isVisibleRegisteredProject(project: { id: string; name: string; path: string; requires_mount?: boolean; hidden?: boolean; kind?: string }) {
+  if (project.hidden === true || project.kind === 'credentials' || isRetiredProjectName(project.name)) return false;
   if (isVisibleProjectDirectory(project.path, project.name)) return true;
   if (project.requires_mount !== true || isSystemProjectName(project.name)) return false;
   // A registered follower can point at a private placeholder until its project is opened by ID.
