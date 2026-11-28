@@ -163,7 +163,9 @@ export async function requestPrivateDevice(deps: {
     held.pending ??= (async () => {
       const postBootstrap = async (verification?: Record<string, unknown>): Promise<any> => {
         const requestNonce = randomBytes(32).toString('base64url');
-        const bootstrap = await fetch(url('/auth'), { method: 'POST', redirect: 'error', signal: AbortSignal.any([lifetime,AbortSignal.timeout(15000)]),
+        // The account relay maps this public route to the device's private bootstrap handler.
+        const bootstrapUrl = url('/auth');
+        const bootstrap = await fetch(bootstrapUrl, { method: 'POST', redirect: 'error', signal: AbortSignal.any([lifetime,AbortSignal.timeout(15000)]),
           headers: { ...Object.fromEntries(new Headers(createBearerAuthHeaders(owner.token)).entries()),'content-type':'application/json','x-aglit-user-email':owner.email,
             'x-aglit-bootstrap-version':'2','x-aglit-bootstrap-nonce':requestNonce },
           body: JSON.stringify({clientInstanceId:held.clientId,signingPublicKey,signingKeyAlgorithm:'RSA-SHA256',encryptionPublicKey,encryptionKeyAlgorithm:'ECDH-P256',...verification}) });
@@ -200,7 +202,7 @@ export async function requestPrivateDevice(deps: {
         }
         if (raw?.authenticated === false) return raw;
         return openRemoteBootstrapEnvelope(raw, {
-          requestNonce, httpStatus: bootstrap.status, path: '/remote-access/api/auth',
+          requestNonce, httpStatus: bootstrap.status, path: bootstrapUrl.pathname,
           deviceId: deps.endpoint.device_id, authenticatedEmail: owner.email.trim().toLowerCase(),
           clientEncryptionPublicKey: encryptionPublicKey, clientSigningPublicKey: signingPublicKey,
         }, (envelope, serverPublicKey) => decryptRemoteSessionPayload(
