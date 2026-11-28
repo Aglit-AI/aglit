@@ -6206,7 +6206,7 @@ app.post('/me/devices', requireAuth, clearSharedDeviceLists, async c => {
 });
 
 /** Owner-only verification of an individual native phone's shared-project key. */
-app.get('/me/project-devices/:deviceId', requireAuth, async c => {
+userManagementApiOnlyApp.get('/me/project-devices/:deviceId', requireAuth, async c => {
   c.header('Cache-Control', 'private, no-store');
   const owner = getTeamManagementActor(c);
   const user = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
