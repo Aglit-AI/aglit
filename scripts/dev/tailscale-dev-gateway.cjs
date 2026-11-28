@@ -156,6 +156,11 @@ function start(filename) {
     const pathname = url.pathname;
     if (pathname === '/__aglit-prod' || pathname.startsWith('/__aglit-prod/')) return null;
     const hostname = host.split(':')[0];
+    if (isConsoleHost(hostname) && /^\/setup\/local-employee\/?$/.test(pathname) &&
+        ['GET', 'HEAD'].includes(request.method) && !request.headers.upgrade &&
+        (url.searchParams.get('client') === 'mobile' || request.headers['x-aglit-mobile-client'] === '1')) {
+      return {host: '127.0.0.1', port: config.apiPort, path: '/setup/local-employee' + url.search};
+    }
     if (hostname === 'dev.aglit.ai' && routesToDevWebsite(request, url)) {
       return {host: '127.0.0.1', port: config.webPort};
     }
@@ -306,6 +311,7 @@ function start(filename) {
     const metroPath = metro ? new URL(request.url, 'https://metro.aglit.app').pathname : null;
     const metroBundle = metro && metroPath.endsWith('.bundle');
     const metroManifest = metro && metroPath === '/' && request.headers['expo-platform'] === 'ios';
+    const nativeStartupDocument = destination.path?.startsWith('/setup/local-employee');
     const started = performance.now();
     let upstreamMs = null, sentBytes = 0, logged = false;
     let errorBody = '';
@@ -324,7 +330,7 @@ function start(filename) {
     pendingTimer.unref();
     response.once('finish', () => clearTimeout(pendingTimer));
     response.once('close', () => clearTimeout(pendingTimer));
-    if ((phone || metroManifest) && Date.now() < diagnosticUntil && requestBudget[client] > 0)
+    if ((phone || metroManifest || nativeStartupDocument) && Date.now() < diagnosticUntil && requestBudget[client] > 0)
       console.log(JSON.stringify({event:'private-dev-request-start',at:new Date().toISOString(),host:forwardedHost,path:request.url.split('?')[0],client,nativeBuild}));
     for (const name of ['write', 'end']) {
       const original = response[name].bind(response);
@@ -344,10 +350,10 @@ function start(filename) {
       const ms = Math.round(performance.now() - started);
       if (!stagingRequest && destination.port === config.apiPort && !events &&
           !String(response.getHeader('content-type') || '').includes('event-stream') &&
-          (upstreamError || response.statusCode >= 500 || ms >= 1000 ||
+          (upstreamError || response.statusCode >= 500 || ms >= 1000 || nativeStartupDocument && response.statusCode >= 400 ||
             [401, 402, 403].includes(response.statusCode))) {
         // Throttle per route and status class so a steady 401 can't hide a 503.
-        const route = (health ? 'health' : requestPath.startsWith('/remote-access/') ? 'remote_access' : 'other') +
+        const route = (nativeStartupDocument ? 'mobile_startup' : health ? 'health' : requestPath.startsWith('/remote-access/') ? 'remote_access' : 'other') +
           (response.statusCode >= 400 && response.statusCode < 500 ? '_' + response.statusCode : '');
         const now = performance.now();
         if (now - (lastDevApiIssueByRoute.get(route) ?? -Infinity) >= 10_000) {
@@ -369,7 +375,7 @@ function start(filename) {
           complete, ms, upstreamMs, sentBytes, contentType: response.getHeader('content-type') || null}));
       }
       if (Date.now() > diagnosticUntil || requestBudget[client] <= 0 ||
-          !(phone || metroBundle || metroManifest || response.statusCode >= 500 || ms > 1500 && /\.(?:js|mjs|css)$/.test(request.url.split('?')[0]))) return;
+          !(phone || metroBundle || metroManifest || nativeStartupDocument || response.statusCode >= 500 || ms > 1500 && /\.(?:js|mjs|css)$/.test(request.url.split('?')[0]))) return;
       requestBudget[client]--;
       console.log(JSON.stringify({event: 'private-dev-request', at: new Date().toISOString(), host: forwardedHost,
         path: request.url.split('?')[0], client, nativeBuild,

@@ -177,8 +177,9 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
   authority.current = { runtime: nativeRuntime, authorized };
   // The source is a launch document. Subsequent trusted routes use History,
   // otherwise a task notification tears down every chat stream and viewer.
-  const documentSource = useRef({ uri: sourceUrl });
-  if (new URL(documentSource.current.uri).origin !== origin) throw new Error('Native runtime origin changed');
+  const [documentSource, setDocumentSource] = useState(() => ({ uri: sourceUrl }));
+  const startupRecoveryAttempted = useRef(false);
+  if (new URL(documentSource.uri).origin !== origin) throw new Error('Native runtime origin changed');
   const desiredRoute = routeUrl ?? sourceUrl;
   if (pinnedOrigin(desiredRoute) !== origin) throw new Error('Native runtime route origin changed');
   const routePending = useRef(desiredRoute !== sourceUrl);
@@ -426,7 +427,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
           try { const url = new URL(source); return url.origin + url.pathname; } catch { return '[URL]'; }
         }).slice(0, 4800) : null,
         rendererOrigin: origin,
-        rendererPath: new URL(documentSource.current.uri).pathname,
+        rendererPath: new URL(documentSource.uri).pathname,
         rendererActive: activeRef.current,
         componentStack: typeof value.componentStack === 'string' ? value.componentStack.slice(0, 2400) : null,
       });
@@ -631,7 +632,20 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
 
   const documentBootstrap = buildMobileAppearanceBootstrap(origin, palette.dark) + bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup), Boolean(nativeRuntime.voice), Boolean(onSignIn), Boolean(onPrepareMemorySharing)) +
     computerBootstrap;
-  return <View style={{ flex: 1, backgroundColor: palette.canvas }}><WebView limitsNavigationsToAppBoundDomains={mobileAppBoundDomains} ref={ref} style={[styles.webview, { backgroundColor: palette.canvas }]} containerStyle={{ backgroundColor: palette.canvas }} source={documentSource.current} webviewDebuggingEnabled={__DEV__}
+  const retryDevStartup = (): boolean => {
+    const url = new URL(sourceUrl);
+    if (url.origin !== 'https://dev.aglit.ai' || url.pathname !== '/setup/local-employee' ||
+      url.searchParams.get('client') !== 'mobile') return false;
+    // Refresh only the document. Versioned renderer assets still use WebView's cache.
+    url.searchParams.set('_aglitStart', Date.now().toString(36));
+    retainedDocumentReady.current = false;
+    routePending.current = desiredRoute !== sourceUrl;
+    reset();
+    setDocumentSource({ uri: url.href });
+    return true;
+  };
+
+  return <View style={{ flex: 1, backgroundColor: palette.canvas }}><WebView limitsNavigationsToAppBoundDomains={mobileAppBoundDomains} ref={ref} style={[styles.webview, { backgroundColor: palette.canvas }]} containerStyle={{ backgroundColor: palette.canvas }} source={documentSource} webviewDebuggingEnabled={__DEV__}
     originWhitelist={['*']} injectedJavaScriptBeforeContentLoaded={documentBootstrap}
     injectedJavaScriptBeforeContentLoadedForMainFrameOnly injectedJavaScriptForMainFrameOnly
     onLoadEnd={() => { diagnostic('load-end'); markEmployeeOpen('chat-load-end'); ref.current?.injectJavaScript(documentBootstrap); ref.current?.injectJavaScript(accountAvailabilityScript); applyPendingRoute(); }}
@@ -688,8 +702,14 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     onContentProcessDidTerminate={() => { diagnostic('webkit-process-terminated'); retainedDocumentReady.current = false; reset(); ref.current?.reload(); }}
     onRenderProcessGone={() => { diagnostic('renderer-process-gone'); retainedDocumentReady.current = false; reset(); ref.current?.reload(); }} onError={event => { if (Platform.OS === 'ios' && event.nativeEvent.code === -999) return; setStartupError('The connection failed (code ' + event.nativeEvent.code + '). Check your connection and try again.'); diagnostic('load-error'); reset(); }}
     onHttpError={event => {
-      if (event.nativeEvent.url !== documentSource.current.uri) return;
-      setStartupError('Aglit returned HTTP ' + event.nativeEvent.statusCode + '. Try again in a moment.');
+      const { url, statusCode } = event.nativeEvent;
+      if (url !== documentSource.uri) return;
+      diagnostic(`load-http-${statusCode}`);
+      if (statusCode === 404 && !startupRecoveryAttempted.current && !retainedDocumentReady.current) {
+        startupRecoveryAttempted.current = true;
+        if (retryDevStartup()) return;
+      }
+      setStartupError('Aglit returned HTTP ' + statusCode + '. Try again in a moment.');
     }}
     onOpenWindow={event => { if (activeRef.current && host.current.document) openLink(event.nativeEvent.targetUrl); }}
     // Shared chat panels own scrolling and keyboard layout, as in the
@@ -708,6 +728,8 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     {active && startupError && <View style={{ ...StyleSheet.absoluteFillObject, justifyContent: 'center', backgroundColor: palette.canvas }}>
       <MobileStartupStatus stage="Opening Aglit" error={startupError} onRetry={() => {
         setStartupError(null);
+        startupRecoveryAttempted.current = true;
+        if (retryDevStartup()) return;
         retainedDocumentReady.current = false; reset(); ref.current?.reload();
       }} />
     </View>}
