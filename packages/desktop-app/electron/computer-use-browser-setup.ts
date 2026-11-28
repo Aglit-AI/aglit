@@ -9,15 +9,10 @@ import { PathManager } from '../api/src/utils/path-manager';
 const execute = promisify(execFile);
 export const aglitBrowserExtensionStoreUrl = 'https://chromewebstore.google.com/detail/aglit-ai/bbobmchijgohbkajmidhccpdgmdfinno';
 const storeExtensionId = 'bbobmchijgohbkajmidhccpdgmdfinno';
-export const chromeProfileAccessSettingsUrl = 'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders';
-const browserProfileAccessErrorCode = 'BROWSER_PROFILE_ACCESS_DENIED';
 
 export type ComputerUseBrowserStatus = {
   installed: boolean; enabled: boolean; connected: boolean; detectionAvailable?: boolean;
   extensionId: string; version?: string; storeUrl?: string;
-  errorCode?: typeof browserProfileAccessErrorCode;
-  permissionRequired?: 'chrome-profile-access';
-  permissionSettingsUrl?: typeof chromeProfileAccessSettingsUrl;
   /** Dev/Staging: outcome of refreshing the managed unpacked extension after a runtime update. */
   managedExtension?: ManagedExtensionRefresh;
 };
@@ -38,7 +33,7 @@ function inspectBrowserOffMainThread(resources: string, userData: string): Promi
     // complete verification, but keep its filesystem reads off Electron's main thread.
     pendingBrowserInspection = execute(PathManager.getNodeExecutablePath(), [
       '-e',
-      'const host=require(process.argv[1]);try{process.stdout.write(JSON.stringify(host.inspect(process.argv[2])))}catch(error){if(error.code!=="BROWSER_PROFILE_ACCESS_DENIED")throw error;process.stdout.write(JSON.stringify({errorCode:error.code}))}',
+      'const host=require(process.argv[1]);process.stdout.write(JSON.stringify(host.inspect(process.argv[2])))',
       path.join(resources, 'browser-host.cjs'),
       userData,
     ], {
@@ -47,12 +42,7 @@ function inspectBrowserOffMainThread(resources: string, userData: string): Promi
       maxBuffer: 65536,
       windowsHide: true,
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
-    }).then(({ stdout }) => {
-      const inspection = JSON.parse(stdout) as BrowserInspection & { errorCode?: unknown };
-      if (inspection.errorCode === browserProfileAccessErrorCode)
-        throw Object.assign(new Error('macOS blocked access to the original Chrome profile.'), { code: browserProfileAccessErrorCode });
-      return inspection;
-    })
+    }).then(({ stdout }) => JSON.parse(stdout) as BrowserInspection)
       .finally(() => { pendingBrowserInspection = undefined; });
   }
   return pendingBrowserInspection;
@@ -70,19 +60,14 @@ export async function getComputerUseBrowserStatus(): Promise<ComputerUseBrowserS
       const connection = await host.resolveConnection(userData);
       return { installed: true, enabled: true, connected: true, extensionId: connection.extensionId, storeUrl, managedExtension: managedRefresh };
     } catch { /* Not connected: fall through to install guidance. */ }
-    try {
-      const extension = await inspectBrowserOffMainThread(resources, userData);
-      return { installed: extension.installed, enabled: extension.enabled, connected: false,
-        extensionId: extension.id, version: extension.version, storeUrl, managedExtension: managedRefresh };
-    } catch (error) {
-      if ((error as { code?: unknown }).code !== browserProfileAccessErrorCode) throw error;
-      // The connection itself needs no consent, but install detection and registration
-      // read Chrome's profile. Report the exact macOS consent; only a person grants it.
+    if (process.platform === 'darwin') {
       return { installed: false, enabled: false, connected: false, detectionAvailable: false,
         extensionId: process.env.AGLIT_DESKTOP_ENVIRONMENT ? '' : storeExtensionId, storeUrl,
-        errorCode: browserProfileAccessErrorCode, permissionRequired: 'chrome-profile-access',
-        permissionSettingsUrl: chromeProfileAccessSettingsUrl, managedExtension: managedRefresh };
+        managedExtension: managedRefresh };
     }
+    const extension = await inspectBrowserOffMainThread(resources, userData);
+    return { installed: extension.installed, enabled: extension.enabled, connected: false,
+      extensionId: extension.id, version: extension.version, storeUrl, managedExtension: managedRefresh };
   } catch {
     return { installed: false, enabled: false, connected: false, detectionAvailable: false, extensionId: process.env.AGLIT_DESKTOP_ENVIRONMENT ? '' : storeExtensionId,
       storeUrl: process.env.AGLIT_DESKTOP_ENVIRONMENT ? undefined : aglitBrowserExtensionStoreUrl, managedExtension: managedRefresh };
@@ -202,7 +187,11 @@ export async function setupComputerUseBrowser() {
   const chromeBundle = process.platform === 'darwin' ? host.resolveMacChromeBundle() : undefined;
   const userData = PathManager.getUserDataPath();
   const prepared = prepare(resources, userData, scoped);
-  host.register(userData, undefined, browserHostNodeExecutable());
+  const node = browserHostNodeExecutable();
+  if (process.platform !== 'darwin' || !host.refreshExistingRegistration(userData, node)) {
+    host.register(userData, undefined, node,
+      process.platform === 'darwin' ? (scoped ? 'managed' : 'store') : undefined);
+  }
   if (chromeBundle) {
     await execute('/usr/bin/open', ['-a', chromeBundle, 'chrome://extensions'], { timeout: 10000 });
   }

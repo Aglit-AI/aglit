@@ -52,11 +52,11 @@ is reported as `managedExtension` in `browser-status` and in the employee
 
 The Chrome extension Pipeline's `staging` stage
 (`packages/chrome-extension/scripts/update-staging-agent.cjs`) remains the
-fallback, and it installs extension commits before a runtime ships them. The
-bridge connection itself needs no Chrome profile access. Install detection and
-registration do, so `browser-status` reports `BROWSER_PROFILE_ACCESS_DENIED` and
-`permissionRequired: chrome-profile-access` only while the extension is not
-connected. That Files & Folders consent stays a human step.
+fallback, and it installs extension commits before a runtime ships them. On
+macOS, CLI browser status leaves installation unverified until the native
+bridge connects, rather than reading Chrome's profile preferences. CLI setup
+preserves an existing trusted registration or registers the known extension
+for that environment without inspecting Chrome's profile preferences.
 
 A fresh guest without an installed unpacked extension still needs first-time
 setup. The current updater detects that state rather than claiming installation.

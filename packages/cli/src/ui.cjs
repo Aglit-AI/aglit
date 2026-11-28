@@ -36,8 +36,8 @@ function teamsFromRoles(value) {
   return (value?.teams || []).map(team => ({ id: team.teamId, roles: [team.canManage ? 'Administrator' : 'Member'] }));
 }
 function browserStatus(value) {
-  if (value.permissionRequired === 'chrome-profile-access') return 'Chrome profile access required (BROWSER_PROFILE_ACCESS_DENIED: allow Google Chrome in Files & Folders)';
-  if (value.detectionAvailable === false || typeof value.installed !== 'boolean') return 'status unavailable';
+  if (value.permissionRequired === 'chrome-profile-access' || value.detectionAvailable === false || typeof value.installed !== 'boolean')
+    return 'connection not confirmed; open the Aglit AI extension in its original Chrome profile';
   if (!value.installed) return 'not installed';
   if (!value.enabled) return 'installed, disabled';
   if (value.connected === true) return 'connected';
@@ -79,12 +79,6 @@ async function createUi(interactive, prompts) {
       options: providers.map(value => ({ value, label: value === 'codex' ? 'Codex' : 'Claude' })) })),
     selection: (label, value) => p.log.step(clean(label) + '\n' + clean(value)),
     permissions: () => p.note('In System Settings → Privacy & Security, enable the app or helper shown in each requested pane:\n1. Screen Recording (Screen & System Audio Recording on newer macOS)\n2. Accessibility\n\nCurrent helpers may appear as Open Computer Use or Aglit Screen Capture Helper.\nThe desktop app may appear as Aglit Computer Use (with its environment suffix).\nSetup waits for each grant before opening the next pane.\nPreviously denied permissions must be enabled there manually.\nIf macOS asks you to quit and reopen the named app, do so and rerun this CLI’s init command.', 'Allow screen sharing and input'),
-    async browserPermission() {
-      activeSpinner?.stop('Chrome profile permission required');
-      try {
-        return await answer(p.confirm({message:'Open Files & Folders so you can allow Chrome profile access?',initialValue:true}));
-      } finally { activeSpinner?.start('Waiting for Chrome profile access'); }
-    },
     browserExtension: value => p.note(browserInstructions(value) +
       '\nIf already installed but disabled, enable Aglit AI in chrome://extensions.\nSetup checks the native connection after installation.', 'Set up Aglit AI in Chrome'),
     teams(value) {

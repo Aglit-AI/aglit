@@ -1,5 +1,5 @@
 export function inspect(userData: string, chromeRoot?: string): {root: string; id: string; version: string; installed: boolean; enabled: boolean; disabled: boolean; profile?: string};
-export function register(userData: string, file?: string, node?: string): string;
+export function register(userData: string, file?: string, node?: string, channel?: 'managed' | 'store'): string;
 export function nativeManifest(browser?: string): string;
 export function refreshExistingRegistration(userData: string, node?: string): boolean;
 export function resolveMacChromeBundle(): string;

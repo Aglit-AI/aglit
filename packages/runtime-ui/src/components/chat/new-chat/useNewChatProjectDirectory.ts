@@ -36,12 +36,12 @@ const readProjects = (scope: string): string[] => {
     return [...new Set([...(selected ? [selected] : []), ...saved])].slice(0, 20);
   } catch { const selected = readSelectedProject(scope); return selected ? [selected] : []; }
 };
-export type SharedProject = {id: string; name: string; path: string; enabled: boolean; requires_mount?: boolean; mountedPath?: string};
+export type SharedProject = {id: string; name: string; path: string; enabled: boolean; hidden?: boolean; kind?: string; requires_mount?: boolean; mountedPath?: string};
 type ProjectContext = {employeeId?: string | null; deviceId?: string | null; teamId?: string; reviewOnly?: boolean};
 const sharedProjects = (data: unknown): SharedProject[] | null => {
   if (!data || typeof data !== 'object' || !('team_projects' in data) || !Array.isArray(data.team_projects)) return null;
   return data.team_projects.filter((value): value is SharedProject => !!value && typeof value.id === 'string' && typeof value.name === 'string' &&
-    typeof value.path === 'string' && value.path.length > 0 && value.path.length <= 4096 && typeof value.enabled === 'boolean' && isVisibleRegisteredProject(value));
+    typeof value.path === 'string' && value.path.length > 0 && value.path.length <= 4096 && value.enabled === true && isVisibleRegisteredProject(value));
 };
 const pathKey = (value: string) => {
   const normalized = value.replace(/\\/g, '/').replace(/\/$/, '');
@@ -49,14 +49,14 @@ const pathKey = (value: string) => {
 };
 // Once the catalog is authoritative, recents are limited to registered projects, so removed,
 // hidden (credential) and temporary folders drop out of the picker.
-const recentProjects = (selected: string | null, shared: SharedProject[], saved: string[], authoritative: boolean) => {
-  const registered = new Set(shared.flatMap(project => [pathKey(project.path), ...(project.mountedPath ? [pathKey(project.mountedPath)] : [])]));
+const recentProjects = (selected: string | null, shared: SharedProject[], saved: string[], _authoritative: boolean) => {
+  const registered = new Set(shared.filter(project => project.enabled && isVisibleRegisteredProject(project)).flatMap(project => [pathKey(project.path), ...(project.mountedPath ? [pathKey(project.mountedPath)] : [])]));
   return [...new Set([...(selected ? [selected] : []), ...shared.filter(project => project.enabled).map(project => project.path),
-    ...saved.filter(path => !authoritative || registered.has(pathKey(path)))])].slice(0, 20);
+    ...saved.filter(path => registered.has(pathKey(path)))])].slice(0, 20);
 };
 // New chats open in the most recently used project that is still available, else the first listed one.
 const defaultProject = (shared: SharedProject[], recent: string[]) => {
-  const enabled = shared.filter(project => project.enabled);
+  const enabled = shared.filter(project => project.enabled && isVisibleRegisteredProject(project));
   return recent.map(path => enabled.find(project => pathKey(project.path) === pathKey(path) || project.mountedPath === path)).find(Boolean) ?? enabled[0];
 };
 
@@ -71,7 +71,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
   const reviewOnly = context?.reviewOnly === true;
   const account = useWebChatDockStore(state => state.accountScopeKey);
   const [selection, setSelection] = useState<{scope: string; path: string | null; projects: string[]; label?: string}>(() =>
-    ({scope, path: readChoice(scope, reviewOnly).path, projects: readProjects(scope), label: readChoice(scope, reviewOnly).name}));
+    ({scope, path: null, projects: []}));
   const [failure, setFailure] = useState({scope, error: ''});
   const [refresh, setRefresh] = useState(0);
   const revision = useRef(0);
@@ -91,8 +91,8 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
   const identity = JSON.stringify([scope, employeeId, deviceId, teamId, reviewOnly]);
   const activeIdentity = useRef(identity);
   activeIdentity.current = identity;
-  const path = selection.scope === scope ? selection.path : readChoice(scope, reviewOnly).path;
-  const projects = selection.scope === scope ? selection.projects : readProjects(scope);
+  const path = selection.scope === scope ? selection.path : null;
+  const projects = selection.scope === scope ? selection.projects : [];
 
   const persist = useCallback((next: string | null, recent: string[]) => {
     const selected = catalog.current.scope === scope ? catalog.current.projects.find(project => next && (pathKey(project.path) === pathKey(next) || project.mountedPath === next)) : undefined;
@@ -154,25 +154,11 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         const authoritative = !('sync_unavailable' in data && data.sync_unavailable);
         const saved = rememberedChoice.current.scope === scope ? rememberedChoice.current : readChoice(scope, reviewOnly);
         if (!authoritative) {
-          const previous = catalog.current.scope === scope ? catalog.current.projects : [];
-          const available = [...shared.map(project => {
-            const mountedPath = previous.find(entry => entry.id === project.id)?.mountedPath;
-            return project.requires_mount && mountedPath ? {...project, mountedPath} : project;
-          }), ...previous.filter(project => !shared.some(value => value.id === project.id))];
-          catalog.current = {scope, projects: available};
-          const savedPath = saved.path;
-          const remembered = available.find(project => saved.id ? project.id === saved.id : !!savedPath &&
-            (pathKey(project.path) === pathKey(savedPath) || project.mountedPath === savedPath));
-          if ((!reviewOnly && remembered?.requires_mount && (!remembered.enabled || !remembered.mountedPath || remembered.mountedPath !== savedPath)) || (saved.id && !remembered)) {
-            setSelection({scope, path:null, projects:available.map(project => project.path)});
-            setFailure({scope, error:'The synced project is unavailable. Check that its source computer is online, then select it again before editing.'});
-            return;
-          }
-          if (!reviewOnly && remembered?.requires_mount) return;
-          const fallback = defaultProject(available.filter(project => reviewOnly || !project.requires_mount || project.mountedPath), readProjects(scope));
-          const selected = saved.path ?? fallback?.mountedPath ?? fallback?.path ?? null;
-          persist(selected, recentProjects(selected, available, readProjects(scope), false));
-          setFailure({scope, error:''});
+          // A stale catalog cannot establish whether a registration remains enabled.
+          // Keep recents as ranking hints only; never resurrect a cached default.
+          catalog.current = {scope, projects: []};
+          setSelection({scope, path:null, projects:[]});
+          setFailure({scope, error:'Projects are temporarily unavailable. Retry when sync reconnects.'});
           return;
         }
         catalog.current = {scope, projects: shared};
@@ -182,7 +168,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         const lastUsed = readLastUsedProject(account);
         const preferred = lastUsed?.deviceId === preferenceDevice ? shared.find(project => project.enabled &&
           (pathKey(project.path) === pathKey(lastUsed.path) || project.mountedPath === lastUsed.path)) : undefined;
-        const selected = (remembered ?? preferred)?.path ?? (!reviewOnly && !rememberedId ? local : null) ?? defaultProject(shared, readProjects(scope))?.path ?? null;
+        const selected = (remembered ?? preferred)?.path ?? defaultProject(shared, readProjects(scope))?.path ?? null;
         const project = shared.find(item => item.enabled && item.path === selected);
         if (!reviewOnly && project?.requires_mount) {
           const restoreKey = JSON.stringify([identity, project.id]);
@@ -297,6 +283,6 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     setFailure({scope, error: ''});
     if (fallback && !next) setRefresh(value => value + 1);
   }, [scope, identity, reviewOnly]);
-  const label = selection.scope === scope ? selection.label : readChoice(scope, reviewOnly).name;
+  const label = selection.scope === scope ? selection.label : undefined;
   return [path, select, projects, failure.scope === scope ? failure.error : '', label, clearDraftProject] as const;
 }

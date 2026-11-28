@@ -12,7 +12,7 @@ import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
 import { useRemoteBootstrapStore } from '../../stores/remoteBootstrapStore';
 import { useWebChatDockStore } from '../../stores/webChatDockStore';
 import { ProjectPickerButton } from '../chat/new-chat/NewChatProjectCard';
-import { isVisibleProjectDirectory } from '../chat/new-chat/projectDirectory';
+import { isVisibleProjectDirectory, isVisibleRegisteredProject } from '../chat/new-chat/projectDirectory';
 import { readLastUsedProject, rememberLastUsedProject } from '../chat/new-chat/useNewChatProjectDirectory';
 
 type Computer = { deviceId: string; employeeId: string; name: string };
@@ -70,6 +70,7 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
         const path = typeof project.mountedPath === 'string' ? project.mountedPath : project.requires_mount ? undefined : project.path;
         return project.enabled === true && typeof project.id === 'string' && typeof project.name === 'string' &&
           typeof path === 'string' && path && isVisibleProjectDirectory(path, project.name) &&
+          isVisibleRegisteredProject({id: project.id, name: project.name, path, hidden: project.hidden === true, kind: typeof project.kind === 'string' ? project.kind : undefined}) &&
           (typeof project.path !== 'string' || isVisibleProjectDirectory(project.path))
           ? [{ ...computer, id: project.id, key: `${computer.deviceId}:${path}`, projectName: project.name, path }] : [];
       });
