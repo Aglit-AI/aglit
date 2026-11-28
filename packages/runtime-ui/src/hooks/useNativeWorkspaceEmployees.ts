@@ -3,6 +3,7 @@ import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registra
 import type { ApiAgent } from '../types/api';
 import { p1_employeeTools } from '../generated/tool-client';
 import { nativeWorkspaceAvailable, nativeWorkspaceResponse } from '../api/native-workspace-transport';
+import { waitForScopedRequest } from '../api/scoped-remote-transport';
 import { useNativeWorkspaceStore } from '../stores/nativeWorkspaceStore';
 import { usePageStore } from '../stores/pageStore';
 
@@ -51,7 +52,11 @@ export function useNativeWorkspaceEmployees() {
         useNativeWorkspaceStore.getState().select(null);
       } else {
         const path = `/agents/${encodeURIComponent(computer.employeeId)}`;
-        const response = await nativeWorkspaceResponse(deviceId, 'GET', path);
+        const signal = AbortSignal.timeout(20_000);
+        const response = await waitForScopedRequest(
+          nativeWorkspaceResponse(deviceId, 'GET', path, undefined, { signal }),
+          signal,
+        );
         if (!response.ok) throw new Error('Employee unavailable');
         const { agent } = await response.json() as { agent?: ApiAgent };
         if (agent?.id !== computer.employeeId || typeof agent.name !== 'string') {
