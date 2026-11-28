@@ -371,15 +371,24 @@ export function buildTimelineItems(
   });
   const hasOlderMessages =
     options?.hasOlderHistory === true || session.sessionContext?.hasOlderMessages === true;
-  const visibleMessages = includeHiddenMessages
-    ? allMessages
-    : allMessages.filter(
-        message => message.hidden !== true && !isCompletionProofNagMessage(message)
-      );
   // Causal event sequence is authoritative when persisted; timestamps only order legacy records
   // that predate explicit sequence metadata.
-  const orderedVisibleMessages = sortTimelineRecordsByTimestamp(visibleMessages);
-  const displayMessages: typeof orderedVisibleMessages = [...orderedVisibleMessages];
+  const orderedMessages = sortTimelineRecordsByTimestamp(allMessages);
+  const displayMessages = orderedMessages.filter((message, index) => {
+    if (!includeHiddenMessages && (message.hidden === true || isCompletionProofNagMessage(message))) {
+      return false;
+    }
+    const previous = orderedMessages[index - 1];
+    return !(message.role === 'assistant' && previous?.role === 'assistant' &&
+      (includeHiddenMessages || previous.hidden !== true) &&
+      message.metadata?.persistedProviderFailure === true &&
+      previous.metadata?.persistedProviderFailure === true &&
+      message.metadata?.provider === previous.metadata?.provider &&
+      message.metadata?.author?.id === previous.metadata?.author?.id &&
+      typeof message.content === 'string' &&
+      /^(Selected model account is unavailable|Preferred model account is unavailable for this provider)\n\n/.test(message.content) &&
+      message.content === previous.content);
+  });
   // Some older task launches saved their original request as a hidden row.
   // Keep the saved identity and author when displaying that message.
   if (!hasOlderMessages && !displayMessages.some(message => message.role === 'user')) {
