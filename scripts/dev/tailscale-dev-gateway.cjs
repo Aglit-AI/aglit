@@ -61,6 +61,10 @@ function browserConsoleRoute(request, host) {
 
   const hostname = url.hostname;
   const pathname = url.pathname;
+  if (['dev.aglit.ai', 'console.dev.aglit.ai'].includes(hostname) && pathname === '/login') {
+    url.searchParams.set('login', '1');
+    return {redirect: 'https://dev.aglit.ai/' + url.search};
+  }
   if (hostname.startsWith('console.') && ['/', '/index.html'].includes(pathname)) {
     // Serve Dev's browser entry through the same Worker shell as saved chats.
     const entry = hostname === 'console.dev.aglit.ai' ? '/chats' : '/remote-access/';
@@ -73,7 +77,7 @@ function routesToDevWebsite(request, url) {
   const { pathname, searchParams } = url;
   if (/^\/(?:assets\/|@|src\/|node_modules\/|__vite_hmr_website$)/.test(pathname)) return true;
   if (!['GET', 'HEAD'].includes(request.method)) return false;
-  if (pathname === '/oauth-callback-bridge.js') return true;
+  if (pathname === '/oauth-callback-bridge.js' || pathname === '/__aglit_dev_flip') return true;
   if (pathname === '/oauth/callback') {
     const destination = request.headers['sec-fetch-dest'];
     const accept = request.headers.accept;
@@ -287,6 +291,10 @@ function start(filename) {
     const browserRoute = browserConsoleRoute(request, requestedHost);
     const destination = target(request, browserRoute?.upstreamPath);
     if (!destination) {response.writeHead(421).end(); return;}
+    if (browserRoute?.redirect) {
+      response.writeHead(302, {location: browserRoute.redirect, 'cache-control': 'no-store'}).end();
+      return;
+    }
     if (destination.mobileRenderer) {
       upstreamHost = 'dev.aglit.ai';
       for (const name of ['authorization', 'cookie', 'origin', 'referer']) delete forwardedHeaders[name];
