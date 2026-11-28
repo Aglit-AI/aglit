@@ -3,7 +3,6 @@
 // Native packaging only. Never uploads source, artifacts, logs or credentials.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawn,spawnSync,execFileSync}=require('node:child_process');
-const {createRequire}=require('node:module');
 const receiptCustody=require('./package-build-receipt.cjs');
 const {parseWaitingFrame}=require('./heavy-deploy-lease-disk-admission.cjs');
 const runningCapacity=require('./package-output-build-capacity.cjs');
@@ -150,8 +149,9 @@ function buildInside(packageName,platform,policy,reservation){
    env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY=path.join(workspace,'oauth-proxy');
    run(['scripts/dev/stage-oauth-proxy.mjs',env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY],env);
   }
-  const own=createRequire(path.join(root,'packages/host-app/package.json'));
-  run([own.resolve('electron-builder/cli.js'),'--publish','never','--projectDir',path.join(root,'packages/host-app'),'--config',path.join(root,platform==='mac'?'packages/host-app/electron-builder.customer.config.cjs':'packages/desktop-app/electron-builder.windows-controller.config.cjs'),...(platform==='mac'?['--mac','--arm64','--dir']:['--win','--x64'])],env);
+  const {toolchainPath,toolchainRequire}=require('./store-controller-toolchain.cjs');
+  const own=toolchainRequire(root);
+  run([own.resolve('electron-builder/cli.js'),'--publish','never','--projectDir',path.join(root,toolchainPath()),'--config',path.join(root,platform==='mac'?'packages/host-app/electron-builder.customer.config.cjs':'packages/desktop-app/electron-builder.windows-controller.config.cjs'),...(platform==='mac'?['--mac','--arm64','--dir']:['--win','--x64'])],env);
   if(platform==='win')return env.AGLIT_CUSTOMER_OUTPUT_DIR;
   const output=outputs.outputDirectory;
   run(['scripts/deploy/package-customer-mac.cjs','--app',path.join(env.AGLIT_CUSTOMER_OUTPUT_DIR,'mac-arm64/Aglit AI.app'),'--output',output,'--version',version,'--source',source,'--identity','Developer ID Application: Aglit AI, Inc. (8DVJD3J343)','--notary-profile',env.APPLE_NOTARY_PROFILE],env);

@@ -2,6 +2,7 @@
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 const {execFileSync} = require('node:child_process');
 const {createRequire} = require('node:module');
+const {toolchainPath}=require('./store-controller-toolchain.cjs');
 
 function bootstrapPackageManifest(name,parent) {
   const resolver=createRequire(path.join(parent,'package.json'));
@@ -22,7 +23,8 @@ function bootstrapDependencies(repository) {
   try{
     if(['@clack/prompts','yauzl','npm'].every(name=>fs.realpathSync(bootstrapPackageManifest(name,cli)).startsWith(repository+path.sep)))return normal;
   }catch(error){if(!['MODULE_NOT_FOUND','ERR_PACKAGE_PATH_NOT_EXPORTED'].includes(error.code))throw error;}
-  const link=path.join(repository,'packages/host-app/node_modules');
+  const producer=toolchainPath();
+  const link=path.join(repository,producer,'node_modules');
   let linked;try{linked=fs.lstatSync(link);}catch(error){if(error.code==='ENOENT')return normal;throw error;}
   if(!linked.isSymbolicLink())return normal;
   const modules=fs.realpathSync(link),directory=path.dirname(modules),projects=path.dirname(directory),leaf=path.basename(directory);
@@ -55,8 +57,8 @@ function bootstrapDependencies(repository) {
     const bytes=read(path.join(directory,row[0]),32*1024**2,true);
     if(crypto.createHash('sha256').update(bytes).digest('hex')!==row[1])throw Error('Original Host projection bytes changed');files.set(row[0],bytes);
   }
-  const host=JSON.parse(read(path.join(repository,'packages/host-app/package.json'),1024**2)),root=JSON.parse(read(path.join(repository,'package.json'),1024**2));
-  if(host.name!=='@aglit-ai/host-app'||host.devDependencies?.['@aglit-ai/cli']!=='workspace:*'||['source-workspaces.json','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc'].some(name=>!files.has(name)))throw Error('Current Host CLI workspace declaration required');
+  const host=JSON.parse(read(path.join(repository,producer,'package.json'),1024**2)),root=JSON.parse(read(path.join(repository,'package.json'),1024**2));
+  if(host.name!==(producer==='packages/host-app'?'@aglit-ai/host-app':'@aglit-ai/desktop-store-controller')||host.devDependencies?.['@aglit-ai/cli']!=='workspace:*'||['source-workspaces.json','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc'].some(name=>!files.has(name)))throw Error('Current Host CLI workspace declaration required');
   const resolver=createRequire(path.join(directory,'package.json')),parser=fs.realpathSync(resolver.resolve('yaml/package.json'));
   if(!parser.startsWith(modules+path.sep)||JSON.parse(fs.readFileSync(parser)).version!==root.devDependencies?.yaml||host.devDependencies?.yaml!==root.devDependencies?.yaml)throw Error('Frozen projected YAML tool required');
   const yaml=resolver('yaml'),parse=bytes=>{
@@ -73,8 +75,8 @@ function bootstrapDependencies(repository) {
     const expected=item?.name==='@aglit-ai/cli'?'packages/cli':item?.name==='@aglit-ai/host-setup-shared'?'packages/host-setup-shared':null;
     if(!expected||names.has(item.name)||Object.keys(item).sort().join(',')!=='directory,importer,manifest,name,pin,section'||item.directory!==expected||item.section!=='devDependencies'||item.pin!=='workspace:*'||host.devDependencies?.[item.name]!=='workspace:*')throw Error('Closed current source workspace required');names.add(item.name);
     const manifest=JSON.parse(read(path.join(repository,expected,'package.json'),1024**2));
-    const linked=lock.importers?.['packages/host-app']?.devDependencies?.[item.name];
-    if(manifest.name!==item.name||canonical(item.manifest)!==canonical(manifest)||canonical(item.importer)!==canonical(lock.importers?.[expected])||canonical(linked)!==canonical({specifier:'workspace:*',version:'link:'+path.posix.relative('packages/host-app',expected)}))throw Error('Current source workspace projection changed');
+    const linked=lock.importers?.[producer]?.devDependencies?.[item.name];
+    if(manifest.name!==item.name||canonical(item.manifest)!==canonical(manifest)||canonical(item.importer)!==canonical(lock.importers?.[expected])||canonical(linked)!==canonical({specifier:'workspace:*',version:'link:'+path.posix.relative(producer,expected)}))throw Error('Current source workspace projection changed');
     for(const section of ['dependencies','devDependencies','optionalDependencies'])for(const [name,pin]of Object.entries(manifest[section]??{})){
       const original=item.importer[section]?.[name],slots=['dependencies','devDependencies','optionalDependencies'].filter(key=>projected[key]?.[name]!==undefined);
       const selected=slots.length===1?projectedLock.importers?.['.']?.[slots[0]]?.[name]:undefined;
@@ -83,7 +85,7 @@ function bootstrapDependencies(repository) {
       // even when the workspace and Host declared different ranges.
       const hostMatch=['dependencies','devDependencies','optionalDependencies'].some(section=>
         host[section]?.[name]===projected[slots[0]]?.[name]&&
-        canonical(lock.importers?.['packages/host-app']?.[section]?.[name])===canonical(selected));
+        canonical(lock.importers?.[producer]?.[section]?.[name])===canonical(selected));
       const workspaceMatch=qualifiedRegistryRows.has(name)&&canonical(qualifiedRegistryRows.get(name))===canonical(selected);
       if(!original||original.specifier!==pin||slots.length!==1||!selected||canonical({...selected,specifier:pin})!==canonical(original)||(!originalMatch&&!hostMatch&&!workspaceMatch))throw Error('Exact projected CLI registry dependencies required');
       qualifiedRegistryRows.set(name,selected);
@@ -216,7 +218,7 @@ with zipfile.ZipFile(out,'x',compression=zipfile.ZIP_DEFLATED,compresslevel=6) a
 }
 function hostCliBootstrapInputFingerprint(sourceRoot, desktop = false) {
   const root=fs.realpathSync(sourceRoot), fingerprint=crypto.createHash('sha256');
-  const producer=desktop?'packages/desktop-app/package.json':'packages/host-app/package.json';
+  const producer=desktop?'packages/desktop-app/package.json':toolchainPath()+'/package.json';
   const paths=['packages/cli/bin','packages/cli/src','packages/cli/package.json','packages/cli/README.md',producer,'packages/host-setup-shared/package.json','package.json','pnpm-lock.yaml',
     'scripts/deploy/prepare-mini-computer-cli.cjs','scripts/deploy/pipeline-host-projection-lifecycle.cjs','scripts/deploy/pipeline-host-projection-lifecycle.schema.json','scripts/deploy/customer-cli-bootstrap-vendors.json','scripts/deploy/verify-cli-bootstrap-vendor.py',
     'scripts/deploy/npm-package-release.cjs','scripts/deploy/scan-npm-release.py','packages/host-setup-shared/src/contracts/customer-cli-bootstrap.schema.json',

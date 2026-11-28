@@ -4,6 +4,7 @@
 const path=require('node:path');
 const {execFileSync,spawnSync,spawn}=require('node:child_process');
 const {packageVersion}=require('../../../scripts/deploy/package-release-version.cjs');
+const {desktopPath,toolchainPath}=require('../../../scripts/deploy/store-controller-toolchain.cjs');
 const receiptCustody=require('../../../scripts/deploy/package-build-receipt.cjs');
 const root=path.resolve(__dirname,'../../..'),host=path.join(root,'packages/host-app'),state=path.join(root,'.deploy-state/host-app-package.json');
 const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
@@ -15,10 +16,10 @@ async function prepareNativeBuild(source,requireMacAppStore=false){
  if(platform==='win'&&(selector!==undefined||process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined)){
   if(typeof selector!=='string'||!path.isAbsolute(selector)||path.resolve(selector)!==selector)
    throw Error('Windows Store build needs the Host native input of this runner at ~/.aglit-ai/pipelines/native-inputs/host-app/windows.json (guest image, OpenVMM assets and Codex MSIX); the Staging runner lists it in its execution configuration');
-  // The OpenVMM input contract uses the Host workspace's pinned schema validator.
-  require('../../../scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(path.join(root,'packages/host-app'));
+  // The OpenVMM input contract uses the selected Store toolchain's pinned schema validator.
+  require('../../../scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(path.join(root,toolchainPath()));
   const native=require('../../../scripts/deploy/package-cd-windows-native-input.cjs');
-  const admission=await native.admit({sourceRoot:root,source,packageName:'host-app',selector});
+  const admission=await native.admit({sourceRoot:root,source,packageName:'host-app',toolPackage:toolchainPath()===desktopPath?'desktop-store-controller':'host-app',selector});
   const environment=native.environment(process.env,admission);
   for(const key of Object.keys(process.env))if(!Object.hasOwn(environment,key))delete process.env[key];
   Object.assign(process.env,environment);return admission;
@@ -60,7 +61,7 @@ async function prepareNativeBuild(source,requireMacAppStore=false){
 async function main(){
  const args=process.argv.slice(2).filter(arg=>arg!=='--');
  if(args.length===1&&args[0]==='--help'){
-  console.log('Store-only Host: build (Mac App Store or native Windows AppX), mac-app-store-build, deploy (Mac: upload then submit the exact upload for review), mac-app-store (upload only), mac-app-store-review (submit exact upload; existing review/release holds remain). GitHub Host publication is retired.');
+  console.log('Desktop Store packaging: build (Mac App Store or native Windows AppX), mac-app-store-build, deploy (Mac: upload and review), mac-app-store (upload only), mac-app-store-review (submit exact upload).');
   return;
  }
  if(args.length!==1||!['build','deploy','mac-app-store-build','mac-app-store','mac-app-store-review','desktop-mac-app-store-release','desktop-mac-app-store-review'].includes(args[0]))throw Error('Host GitHub publication retired; use the app store build and upload commands.');
@@ -68,6 +69,9 @@ async function main(){
  const macStore=platform==='mac';
  if(!macStore&&args[0]==='deploy')throw Error('Windows Store deploy is not scripted yet; the Pipeline Windows Store workflows submit it');
  if(!macStore&&args[0]!=='build')throw Error('Mac App Store command requires the original Mac runner');
+ delete process.env.AGLIT_STORE_CONTROLLER_TOOLCHAIN;
+ const sameDirectory=(left,right)=>platform==='win'?left.toLowerCase()===right.toLowerCase():left===right;
+ if(sameDirectory(process.cwd(),path.join(root,'packages/desktop-app')))process.env.AGLIT_STORE_CONTROLLER_TOOLCHAIN='desktop';
  const source=git('rev-parse','HEAD');
  const desktopReview=args[0]==='desktop-mac-app-store-review';
  if(macStore&&(desktopReview||args[0]==='mac-app-store-review')){

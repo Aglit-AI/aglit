@@ -6,6 +6,7 @@ const fs=require('node:fs'),path=require('node:path');
 const {execFileSync}=require('node:child_process'),{createRequire,Module}=require('node:module');
 const {performance}=require('node:perf_hooks');
 const repo=path.resolve(__dirname,'../..');
+const {toolchainPath}=require('./store-controller-toolchain.cjs');
 const {read,hash}=require('./customer-controller-package.cjs');
 const guest=require('./customer-mac-store-guest-archive.cjs');
 const {admitCustomerMacVendorBootstrap}=require('./customer-mac-vendor-bootstrap.cjs');
@@ -59,8 +60,8 @@ function pins(source){return sourcePaths.map(relative=>{
   if(!bytes.equals(frozen))failure();return {path:relative,sha256:hash(bytes)};
 });}
 function contract(desktop){
-  const packageName=desktop?'desktop-app':'host-app';
-  const own=createRequire(path.join(repo,'packages',packageName,'package.json'));
+  const packagePath=desktop?'packages/desktop-app':toolchainPath();
+  const own=createRequire(path.join(repo,packagePath,'package.json'));
   const relative=path.relative(repo,fs.realpathSync(own.resolve('esbuild')));
   if(process.env.NODE_PATH||relative.startsWith('..')||path.isAbsolute(relative)||!relative.split(path.sep).includes('node_modules')||own('esbuild/package.json').version!=='0.23.1')failure();
   const result=own('esbuild').buildSync({stdin:{contents:'export * from '+JSON.stringify(path.join(repo,contractPath))+';export {parseCustomerGuestBaseline} from '+JSON.stringify(path.join(repo,baselineContractPath))+';',resolveDir:repo,loader:'ts'},bundle:true,platform:'node',format:'cjs',write:false,logLevel:'silent'});

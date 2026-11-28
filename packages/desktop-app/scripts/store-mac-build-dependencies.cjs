@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
+const {toolchainPath,desktopPath}=require('../../../scripts/deploy/store-controller-toolchain.cjs');
 
 const fail=()=>{throw Error('Mac Store build dependencies are unavailable or changed');};
 
@@ -37,7 +38,7 @@ async function dependencies({source,revision,stateDirectory,run,environment}){
  // Selected controllers contain source only. Provision the sole parser into
  // protected state before deriving the frozen Host graph; never borrow modules.
  const dependencyRoot=await require('./cd-native-yaml.cjs').provision({source,revision,tools,store,environment:env,queued,packageManager:pm});
- const plan=planner.planHostDependencies(source,revision,dependencyRoot);plan.prepare();
+ const plan=planner.planHostDependencies(source,revision,dependencyRoot,undefined,{desktopStore:toolchainPath()===desktopPath});plan.prepare();
  await queued(plan.directory,[pm.executable,...pm.args,'install','--prod=false','--frozen-lockfile','--ignore-scripts','--node-linker=isolated','--package-import-method=clone','--os','darwin','--cpu','arm64','--store-dir',store,'--reporter','append-only'],env);
  plan.verify();plan.link();plan.verifyLink();
  const electron=fs.realpathSync(path.join(plan.directory,'node_modules/electron'));

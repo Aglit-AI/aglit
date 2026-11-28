@@ -3,7 +3,8 @@
 // updater, Tart resources, notarization and provisioning rules do not apply.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process'),{createRequire}=require('node:module');
-const repo=path.resolve(__dirname,'../..'),host=path.join(repo,'packages/host-app'),taskRequire=createRequire(path.join(host,'package.json'));
+const {toolchainRequire}=require('../../scripts/deploy/store-controller-toolchain.cjs');
+const repo=path.resolve(__dirname,'../..'),taskRequire=toolchainRequire(repo);
 const resolveOwn=name=>{const file=fs.realpathSync(taskRequire.resolve(name)),relative=path.relative(repo,file);if(relative.startsWith('..')||path.isAbsolute(relative)||!relative.split(path.sep).includes('node_modules'))throw Error('Own task MAS dependency installation required');return file;};
 const own=name=>{resolveOwn(name);return taskRequire(name);};own.resolve=resolveOwn;
 const {admit,read,verifyAsar}=require('../../scripts/deploy/customer-controller-package.cjs');

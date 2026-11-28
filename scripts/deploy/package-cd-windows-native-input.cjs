@@ -37,7 +37,7 @@ function admitInputSource(sourceRoot,source,packageName,identity,policy){
 }
 async function admit({sourceRoot,source,packageName,toolPackage=packageName,selector=process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT}){
  if(process.platform!=='win32'||process.arch!=='x64'||!['desktop-app','host-app'].includes(packageName)||
-  ![packageName,'desktop-app'].includes(toolPackage)||typeof selector!=='string'||!path.isAbsolute(selector)||path.resolve(selector)!==selector)fail();
+  ![packageName,'desktop-app',...(packageName==='host-app'?['desktop-store-controller']:[])].includes(toolPackage)||typeof selector!=='string'||!path.isAbsolute(selector)||path.resolve(selector)!==selector)fail();
  const original=files.read(selector);if(!original)fail();const value=parse(original.bytes);
  if(value.package!==packageName||typeof source!=='string'||!/^[a-f0-9]{40}$/.test(source)||process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined&&process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==source)fail();
  const sourceUnchanged=admitInputSource(sourceRoot,source,packageName,original.sha256,value.windowsSigningPolicy);

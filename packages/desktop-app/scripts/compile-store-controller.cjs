@@ -2,6 +2,8 @@
 "use strict";
 const fs=require('node:fs'),path=require('node:path'),{builtinModules,createRequire}=require('node:module'),{execFileSync}=require('node:child_process');
 const repo=path.resolve(__dirname,'../../..'),controller=path.join(repo,'packages/host-app');
+const {desktopPath,toolchainPath}=require('../../../scripts/deploy/store-controller-toolchain.cjs');
+const toolchain=path.join(repo,toolchainPath());
 const controllerSource=path.join(__dirname,'../store-controller');
 const {parse,hash}=require('../../../scripts/deploy/customer-controller-package.cjs');
 const {assertPublicHostBytes}=require('../../../scripts/deploy/host-release-privacy.cjs');
@@ -10,9 +12,9 @@ const {releaseInputs,assertReleaseInputCoverage}=require('../../../scripts/deplo
 const git=args=>execFileSync('git',['-C',repo,...args],{stdio:['ignore','pipe','ignore'],encoding:'utf8'}).trim();
 const windows=process.platform==='win32'?require('../../../scripts/deploy/customer-controller-windows-custody.cjs'):null;
 const admitCanonicalQueues=process.platform==='darwin'?require('../../../scripts/vm/mac/customer-factory-qualification/build-supervision.cjs').admitCanonicalQueues:null;
-function own(name){const file=require.resolve(name+'/package.json',{paths:[controller]});const real=fs.realpathSync(file),relative=path.relative(repo,real).split(path.sep).join('/');
+function own(name){const file=require.resolve(name+'/package.json',{paths:[toolchain]});const real=fs.realpathSync(file),relative=path.relative(repo,real).split(path.sep).join('/');
  if(!relative||relative.startsWith('..')||path.isAbsolute(relative)||!relative.includes('node_modules/'))throw Error('Own task dependency installation required');
- const p=JSON.parse(fs.readFileSync(real));const lock=fs.readFileSync(path.join(repo,'pnpm-lock.yaml'),'utf8'),importer=name==='unique-names-generator'?'packages/host-setup-shared':'packages/host-app',section=lock.split('  '+importer+':\n')[1]?.split(/\n  [^ ]/)[0];
+ const p=JSON.parse(fs.readFileSync(real));const lock=fs.readFileSync(path.join(repo,'pnpm-lock.yaml'),'utf8'),importer=name==='unique-names-generator'?'packages/host-setup-shared':toolchainPath(),section=lock.split('  '+importer+':\n')[1]?.split(/\n  [^ ]/)[0];
  const lines=section?.split('\n'),at=lines?.indexOf('      '+name+':'),version=at>=0?lines.slice(at+1,at+5).find(x=>x.startsWith('        version: '))?.slice(17).split('(')[0]:undefined;
  if(!version||p.version!==version)throw Error('Exact controller importer dependency required');return require(path.dirname(real));}
 function sourceAllowed(relative){
@@ -124,7 +126,7 @@ async function build(output){
   '@aglit-ai/host-setup-shared/contracts/customer-mac-store-engine':path.join(repo,'packages/host-setup-shared/src/contracts/customer-mac-store-engine.ts'),
   '@aglit-ai/host-setup-shared/oauth-proxy-release':path.join(repo,'packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs'),
  });
- for(const name of ['protobufjs','ws','unique-names-generator']){own(name);alias[name]=path.dirname(fs.realpathSync(require.resolve(name+'/package.json',{paths:[controller]})));}
+ for(const name of ['protobufjs','ws','unique-names-generator']){own(name);alias[name]=path.dirname(fs.realpathSync(require.resolve(name+'/package.json',{paths:[toolchain]})));}
  const results=[], snapshots=new Map(), snapshotLoads=new Map();
  const compilerCustody=windows?windows.createWindowsCompilerSnapshotSession():null;let created=false,totalInput=0;
  const readSnapshot=async(file,allowed)=>{
@@ -150,7 +152,7 @@ async function build(output){
   for(const relative of profileAclSources)await readSnapshot(path.join(repo,relative),name=>profileAclSources.includes(name));
   windows.createPrivateWindowsDirectory(output);created=true;
   const nativeOutput=path.join(output,'native');windows.createPrivateWindowsDirectory(nativeOutput);
-  profileAclNative=require('./build-windows-profile-acl.cjs').buildWindowsProfileAcl({root:repo,output:nativeOutput,sourceCommit:source},'host-app');
+  profileAclNative=require('./build-windows-profile-acl.cjs').buildWindowsProfileAcl({root:repo,output:nativeOutput,sourceCommit:source},toolchainPath()===desktopPath?'desktop-store-controller':'host-app');
  }
  compileStage='node-bundle';
   results.push(await esbuild.build({entryPoints:{main:path.join(controllerSource,'main.ts'),'setup-preload':path.join(controllerSource,'preload.ts'),'factory-admission':path.join(controllerSource,'factory-admission.ts'),'baseline-admission':path.join(controllerSource,'baseline-admission.ts')},
@@ -159,7 +161,7 @@ async function build(output){
  compileStage='browser-bundle';
   for(const name of ['react','react-dom']){own(name);}
   const browserAlias={'@aglit-ai/types':alias['@aglit-ai/types']};
-  for(const name of ['react','react-dom','unique-names-generator'])browserAlias[name]=path.dirname(fs.realpathSync(require.resolve(name+'/package.json',{paths:[controller]})));
+  for(const name of ['react','react-dom','unique-names-generator'])browserAlias[name]=path.dirname(fs.realpathSync(require.resolve(name+'/package.json',{paths:[toolchain]})));
   results.push(await esbuild.build({entryPoints:{setup:path.join(controllerSource,'setup-renderer.tsx')},
    outdir:path.join(output,'app/renderer'),alias:browserAlias,bundle:true,write:false,metafile:true,platform:'browser',target:'es2022',format:'iife',jsx:'automatic',define:{__AGLIT_SOURCE_HOST_UI__:'false','process.env.NODE_ENV':'"production"'},minify:true,sourcemap:false,logLevel:'silent',plugins:[snapshotPlugin(browserSourceAllowed)]}));
  compileStage='compiled-inputs';
@@ -175,7 +177,7 @@ async function build(output){
     const real=fs.realpathSync(path.resolve(name)),relative=path.relative(repo,real).split(path.sep).join('/');
     if(!relative||relative==='..'||relative.startsWith('../')||path.isAbsolute(relative)||!allowed(relative)||relative.includes('/.env')||/\.(node|map|swift|c|dylib|exe)$/.test(relative))throw compiledInputError('runtime-source',relative);
     const snapshot=snapshots.get(real);if(!snapshot||inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(real))!==inputStamp(snapshot.st))throw compiledInputError('input-changed',relative);if(compilerCustody){await compilerCustody.admit(real,snapshot.bytes);if(inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(real))!==inputStamp(snapshot.st))throw Error('Actual held compiler input changed');}inputs.set(relative,hash(snapshot.bytes));}}
-  for(const name of ['packages/desktop-app/scripts/compile-store-controller.cjs','packages/desktop-app/scripts/build-store-controller.cjs','scripts/deploy/customer-controller-package.cjs','scripts/deploy/host-release-privacy.cjs','scripts/deploy/release-timings.cjs','scripts/deploy/customer-controller-package.schema.json','pnpm-lock.yaml','packages/host-app/package.json','packages/host-setup-shared/package.json',...(windows?['scripts/deploy/package-release-inputs.cjs','scripts/deploy/customer-controller-windows-custody.cjs','scripts/deploy/customer-controller-windows-custody.schema.json']:[])])inputs.set(name,hash(execFileSync('git',['-C',repo,'show',source+':'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:33554432})));
+  for(const name of ['packages/desktop-app/scripts/compile-store-controller.cjs','packages/desktop-app/scripts/build-store-controller.cjs','scripts/deploy/customer-controller-package.cjs','scripts/deploy/host-release-privacy.cjs','scripts/deploy/release-timings.cjs','scripts/deploy/customer-controller-package.schema.json','pnpm-lock.yaml',toolchainPath()+'/package.json','scripts/deploy/store-controller-toolchain.cjs','packages/host-setup-shared/package.json',...(windows?['scripts/deploy/package-release-inputs.cjs','scripts/deploy/customer-controller-windows-custody.cjs','scripts/deploy/customer-controller-windows-custody.schema.json']:[])])inputs.set(name,hash(execFileSync('git',['-C',repo,'show',source+':'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:33554432})));
   const consoleSource=snapshots.get(path.join(repo,'packages/host-setup-shared/src/contracts/customer-host-console.ts'))?.bytes.toString('utf8');
   const publicOrigin=/export const CUSTOMER_HOST_PUBLIC_CONSOLE_ORIGIN = '(https:\/\/[a-z0-9.-]+)' as const;/.exec(consoleSource??'')?.[1];
   const setupPath=/export const CUSTOMER_HOST_SETUP_PATH = '(\/[a-z0-9/-]+)' as const;/.exec(consoleSource??'')?.[1];
@@ -192,7 +194,7 @@ async function build(output){
    snapshots.set(heldStylePath,{fd:styleFd,st,bytes,relative:styleName});inputs.set(styleName,hash(bytes));
   }catch(error){fs.closeSync(styleFd);throw error;}
   }
-  const tailwind=own('tailwindcss'),tailwindRequire=createRequire(require.resolve('tailwindcss/package.json',{paths:[controller]}));
+  const tailwind=own('tailwindcss'),tailwindRequire=createRequire(require.resolve('tailwindcss/package.json',{paths:[toolchain]}));
   const content=Object.keys(results[1].metafile.inputs).map(name=>{const snapshot=snapshots.get(fs.realpathSync(path.resolve(name)));return snapshot&&!snapshot.relative.includes('node_modules/')?{raw:snapshot.bytes.toString('utf8'),extension:'tsx'}:null;}).filter(Boolean);
   const css=(await tailwindRequire('postcss')([tailwind({content,theme:{extend:{}},plugins:[]})]).process(styleNames.map(name=>snapshots.get(path.join(repo,name)).bytes.toString('utf8')).join('\n'),{from:stylePath,map:false})).css;
   const html='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aglit Mini Computer</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div id="root"></div><noscript>Open the installed Aglit app to finish setup.</noscript></body></html>';
@@ -208,7 +210,7 @@ async function build(output){
   fs.mkdirSync(path.join(app,'renderer'),{recursive:true,mode:0o700});
   fs.writeFileSync(path.join(app,'renderer/setup.css'),css,{flag:'wx',mode:0o400});
   fs.writeFileSync(path.join(app,'renderer/index.html'),html,{flag:'wx',mode:0o400});
-  const version=process.env.AGLIT_PACKAGE_RELEASE_VERSION||JSON.parse(fs.readFileSync(path.join(controller,'package.json'))).version;if(typeof version!=='string'||!/^\d+\.\d+\.\d+$/.test(version)||version.split('.').some(part=>Number(part)>65535))throw Error('Native host release version required');
+  const version=process.env.AGLIT_PACKAGE_RELEASE_VERSION||JSON.parse(fs.readFileSync(path.join(toolchain,'package.json'))).version;if(typeof version!=='string'||!/^\d+\.\d+\.\d+$/.test(version)||version.split('.').some(part=>Number(part)>65535))throw Error('Native host release version required');
   fs.writeFileSync(path.join(app,'package.json'),JSON.stringify({name:'aglit-host-app',version,main:'controller/main.cjs',private:true,dependencies:{}},null,2),{flag:'wx',mode:0o400});
   const paths=require('../../../scripts/deploy/customer-controller-package.schema.json').properties.files.items.properties.path.enum;
   compileStage='privacy';

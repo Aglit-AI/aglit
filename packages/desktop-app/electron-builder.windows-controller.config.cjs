@@ -2,8 +2,9 @@
 require('../../scripts/dev/windows-build-scheduling.cjs').enableWindowsBuildScheduling();
 const {assertPublicHostBytes}=require('../../scripts/deploy/host-release-privacy.cjs');
 // Thin Windows controller; independently admitted guest archives stay outside the host.
-const fs=require('node:fs'),path=require('node:path'),{createPublicKey}=require('node:crypto'),{createRequire}=require('node:module');
-const repo=path.resolve(__dirname,'../..'),host=path.join(repo,'packages/host-app'),own=createRequire(path.join(host,'package.json'));
+const fs=require('node:fs'),path=require('node:path'),{createPublicKey}=require('node:crypto');
+const {desktopPath,toolchainPath,toolchainRequire}=require('../../scripts/deploy/store-controller-toolchain.cjs');
+const repo=path.resolve(__dirname,'../..'),host=path.join(repo,'packages/host-app'),own=toolchainRequire(repo);
 const {admit,read,hash,verifyAsar}=require('../../scripts/deploy/customer-controller-windows-package.cjs');
 const {admitWindowsDirectory,createPrivateWindowsChild}=require('../../scripts/deploy/customer-controller-windows-custody.cjs');
 const {validate}=require('../../scripts/deploy/package-customer-mac.cjs'),entrySchema=require('../../scripts/deploy/customer-controller-entry.schema.json');
@@ -93,7 +94,7 @@ if(!managed){
  // Reuse only independently pinned upstream bytes. Compile the first-party
  // helpers again from this Host's frozen source instead of trusting a receipt.
  const nativeOutput=path.join(path.dirname(controller.app),'openvmm-'+require('node:crypto').randomUUID());
- const installed=require('./scripts/build-windows-openvmm-assets.cjs').buildWindowsOpenVmmAssets({root:repo,output:nativeOutput,sourceCommit:entry.sourceCommit,sources,notices:path.join(sourceRoot,descriptor.files.notices.path)},'host-app');
+ const installed=require('./scripts/build-windows-openvmm-assets.cjs').buildWindowsOpenVmmAssets({root:repo,output:nativeOutput,sourceCommit:entry.sourceCommit,sources,notices:path.join(sourceRoot,descriptor.files.notices.path)},toolchainPath()===desktopPath?'desktop-store-controller':'host-app');
  const installedPath=path.join(nativeOutput,'windows-openvmm-assets.json');
  openVmmResources.push(['windows-openvmm-assets.json',installedPath,read(installedPath,16384)]);
  for(const [name,row] of Object.entries(installed.files)){
@@ -159,7 +160,7 @@ const verifyCopied=root=>{oauthResources?.verifyCopied(root);if(codexResource)co
  verifyAsar(path.join(root,'app.asar'),controller,own('@electron/asar'));};
 // pnpm's hoisted layout keeps Electron above this workspace. Bind the exact
 // installed version to the frozen Host importer rather than a package range.
-const electronVersion=own('electron/package.json').version,electronPins=own('yaml').parseAllDocuments(read(path.join(repo,'pnpm-lock.yaml'),16*1024**2).toString('utf8')).map(document=>{if(document.errors.length)throw Error('Frozen Host dependency lock required');return document.toJS()?.importers?.['packages/host-app']?.devDependencies?.electron?.version;}).filter(value=>value!==undefined);
+const electronVersion=own('electron/package.json').version,electronPins=own('yaml').parseAllDocuments(read(path.join(repo,'pnpm-lock.yaml'),16*1024**2).toString('utf8')).map(document=>{if(document.errors.length)throw Error('Frozen Host dependency lock required');return document.toJS()?.importers?.[toolchainPath()]?.devDependencies?.electron?.version;}).filter(value=>value!==undefined);
 if(!/^\d+\.\d+\.\d+$/.test(electronVersion)||electronPins.length!==1||typeof electronPins[0]!=='string'||electronVersion!==electronPins[0].split('(')[0])throw Error('Frozen installed Host Electron version required');
 module.exports={appId:'ai.aglit.desktop',productName:'Aglit Mini Computer',executableName:'Aglit AI',copyright:defaults.copyright,forceCodeSigning:signed,asar:true,asarUnpack:[],electronVersion,
  beforeBuild:async options=>{

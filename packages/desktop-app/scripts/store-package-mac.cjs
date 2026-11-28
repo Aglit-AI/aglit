@@ -1,11 +1,12 @@
 'use strict';
 // Package-owned distribution build/upload. Downloaded Host artifacts are never inputs.
-const fs=require('node:fs'),path=require('node:path'),{spawnSync,execFileSync}=require('node:child_process'),{createRequire}=require('node:module');
+const fs=require('node:fs'),path=require('node:path'),{spawnSync,execFileSync}=require('node:child_process');
 const {randomUUID}=require('node:crypto');
 const files=require('../../../scripts/deploy/package-receipt-files.cjs');
 const uploader=require('../../../scripts/deploy/mac-app-store-upload.cjs');
 const artifact=require('../../../scripts/deploy/mac-app-store-artifact.cjs');
 const {parseRelease,readMacStoreRelease,readProfile,unchangedProfile}=require('./mac-store-release-inputs.cjs');
+const {toolchainPath,toolchainRequire}=require('../../../scripts/deploy/store-controller-toolchain.cjs');
 const root=path.resolve(__dirname,'../../..');
 const need=value=>{if(!value)throw Error('Pinned Mac App Store release inputs or original distribution build unavailable');};
 
@@ -56,13 +57,13 @@ function nativeBuild(work){
  run('runtime',['scripts/deploy/build-mac-store-runtime.cjs','--output',runtime,'--node-headers',value.nodeHeaders,'--version',version,'--guest-manifest',env.AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST]);
  Object.assign(env,{AGLIT_MAC_STORE_RUNTIME_MANIFEST:path.join(runtime,'runtime-build.json'),AGLIT_CUSTOMER_ENTRY_MANIFEST:path.join(runtime,'customer-host-entry.json'),AGLIT_CUSTOMER_CONTROLLER_BUILD:path.join(controller,'customer-controller-build.json'),AGLIT_CUSTOMER_OUTPUT_DIR:output,AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY:oauth});
  run('controller',['packages/desktop-app/scripts/build-store-controller.cjs',controller]);run('oauth',['scripts/dev/stage-oauth-proxy.mjs',oauth]);
- const own=createRequire(path.join(root,'packages/host-app/package.json'));
+ const own=toolchainRequire(root);
  // Only the public app/installer producer inherits this mask. Its private
  // work, input custody and log were created under the original operator mask.
  env.CSC_KEYCHAIN=require('../../../scripts/deploy/mac-store-signing-keychain.cjs').prepare().keychainPath;
  const packageMask=process.umask(0o022);
  try{
- run('package',[own.resolve('electron-builder/cli.js'),'--publish','never','--projectDir',path.join(root,'packages/host-app'),'--config',path.join(root,'packages/desktop-app/electron-builder.mac-store.config.cjs'),'--mac','mas','--arm64']);
+ run('package',[own.resolve('electron-builder/cli.js'),'--publish','never','--projectDir',path.join(root,toolchainPath()),'--config',path.join(root,'packages/desktop-app/electron-builder.mac-store.config.cjs'),'--mac','mas','--arm64']);
  }finally{process.umask(packageMask);}
  }finally{fs.closeSync(log);}
 }

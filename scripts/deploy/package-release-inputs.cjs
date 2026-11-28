@@ -104,6 +104,7 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/package-build-receipt.cjs',
  'scripts/deploy/package-cd-windows-native-input-contract.cjs',
  'scripts/deploy/package-cd-windows-native-input.cjs',
+ 'scripts/deploy/store-controller-toolchain.cjs',
  'scripts/deploy/package-cd-windows-native-input.schema.json',
  'scripts/deploy/package-customer-mac.cjs',
  'scripts/deploy/package-native-build-receipt.schema.json',
@@ -381,6 +382,7 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/desktop-app/scripts/build-store-controller.cjs');
   paths.add('packages/desktop-app/scripts/generate-managed-viewer-policy.mjs');
   paths.add('packages/desktop-app/store-controller');
+  paths.add('scripts/deploy/store-controller-toolchain.cjs');
   for(const name of ['store-mac-review.cjs','store-package-mac.cjs','store-package-windows.cjs'])
    paths.add('packages/desktop-app/scripts/'+name);
   paths.add('packages/desktop-app/scripts/prepare-windows-store-submission.cjs');

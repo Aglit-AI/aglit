@@ -4,6 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {ChildProcess,spawnSync}=require('node:child_process');
 const files=require('./package-receipt-files.cjs');
 const schema=require('./pipeline-host-projection-lifecycle.schema.json');
+const {legacyPath,desktopPath}=require('./store-controller-toolchain.cjs');
 const {need,hash}=files,UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const owners=new WeakMap();
@@ -148,9 +149,11 @@ function plan(sourceRoot,projectionRoot,laneToken){
  // A candidate plan is not authority to unlink. No liveness-by-PID inference.
  const protectedBy=[],original=ownerRecord(sourceRoot,projectionRoot);
  if(!original)return {disposition:'protected',protectedBy:['historical-projection-without-lifecycle'],retirementAuthorized:false};
- const {value,capsule}=original,selected=path.join(sourceRoot,'packages/host-app/node_modules');
- let selectionPresent=false;
- try{const s=fs.lstatSync(selected);selectionPresent=true;if(!s.isSymbolicLink())protectedBy.push('unknown-selection');else if(fs.realpathSync(selected)===path.join(projectionRoot,'node_modules'))protectedBy.push('selected');}catch(error){if(selectionPresent||error.code!=='ENOENT')protectedBy.push('unknown-selection');}
+ const {value,capsule}=original;
+ for(const packagePath of [legacyPath,desktopPath]){
+  const selected=path.join(sourceRoot,packagePath,'node_modules');let selectionPresent=false;
+  try{const s=fs.lstatSync(selected);selectionPresent=true;if(!s.isSymbolicLink())protectedBy.push('unknown-selection');else if(fs.realpathSync(selected)===path.join(projectionRoot,'node_modules'))protectedBy.push('selected');}catch(error){if(selectionPresent||error.code!=='ENOENT')protectedBy.push('unknown-selection');}
+ }
  for(const [file,reason]of [[path.join(value.lane,'.build-lock'),'lane-owned-or-uncertain'],[path.join(path.dirname(sourceRoot),'dependencies-pending-capacity.json'),'pending-install']])try{fs.lstatSync(file);const admitted=retirementLanes.get(laneToken);if(admitted&&file===admitted.lock&&equal(nativeOwner(),admitted.owner))files.unchanged(admitted.file,admitted.held);else protectedBy.push(reason);}catch(error){if(error.code!=='ENOENT')throw error;}
  const directory=path.join(capsule,'readers'),rows=fs.readdirSync(directory);need(rows.length<=4096,'Projection reader inventory bound reached');
  for(const id of rows){need(UUID.test(id),'Unknown projection reader preserved');const root=path.join(directory,id);files.directory(root,true);const reader=files.read(path.join(root,'reader.json')),terminal=files.read(path.join(root,'closed.json'));if(!reader||!terminal){protectedBy.push('reader-open-or-uncertain');continue;}
