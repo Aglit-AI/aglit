@@ -18,6 +18,9 @@ export function ComputerFiles({ computer, active = true }: { computer: OnDeviceC
   const [path, setPath] = useState('/home/mobile');
   const [listingResult, setListingResult] = useState<{computer: OnDeviceComputer; path: string; entries: WorkspaceEntry[]} | null>(null);
   const entries = listingResult?.computer === computer && listingResult.path === path ? listingResult.entries : [];
+  const visibleEntries = isSyncedFilePath(path)
+    ? entries.filter(entry => entry.kind !== 'directory' || !entry.name.startsWith('.'))
+    : entries;
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedPhoto, setSelectedPhoto] = useState(false);
   const [content, setContent] = useState('');
@@ -136,7 +139,7 @@ export function ComputerFiles({ computer, active = true }: { computer: OnDeviceC
         <InputPressable inputVisible={active} accessibilityRole="button" disabled={busy} style={[s.button, s.flex]} onPress={() => void pick(false)}><Text style={s.buttonText}>Open from Files</Text></InputPressable>
         <InputPressable inputVisible={active} accessibilityRole="button" disabled={busy} style={[s.button, s.secondary]} onPress={() => void pick(true)}><Text style={s.secondaryText}>Choose photo</Text></InputPressable>
       </View>}
-      <ScrollView style={s.flex}>{entries.map(entry => <InputPressable inputVisible={active} accessibilityRole="button" key={entry.path} style={s.fileRow} onPress={() => {
+      <ScrollView style={s.flex}>{visibleEntries.map(entry => <InputPressable inputVisible={active} accessibilityRole="button" key={entry.path} style={s.fileRow} onPress={() => {
         setError(''); setStatus('');
         if (entry.kind === 'directory') setPath(entry.path);
         else void operation(() => openFile(entry));
