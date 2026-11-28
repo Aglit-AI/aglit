@@ -176,7 +176,7 @@ function admitCanonicalQueues(repo) {
   const lane = process.env.AGLIT_PIPELINE_BUILD_LANE;
   // Pipeline retains its source/job binding. Other native producers carry an
   // independently owned invocation record, without machine CPU admission.
-  if (process.argv[1] === path.join(root,'packages/host-app/scripts/compile.cjs') && process.env.AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT === '1' &&
+  if (process.argv[1] === path.join(root,'packages/desktop-app/scripts/compile-store-controller.cjs') && process.env.AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT === '1' &&
       process.env.AGLIT_PIPELINE_SOURCE === root && typeof lane === 'string' && path.isAbsolute(lane) &&
       path.basename(lane) === 'darwin-arm64-node'+process.versions.node.split('.')[0]+'-host-source-v4' && path.join(lane,'reusable-v1/source') === root) {
     directory(lane); const ownerFile = path.join(lane,'.build-lock/owner.json'), ownerBytes = ownedBytes(ownerFile,65536), owner = JSON.parse(ownerBytes);

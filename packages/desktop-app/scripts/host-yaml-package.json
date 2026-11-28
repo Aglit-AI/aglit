@@ -1,0 +1,9 @@
+{
+  "name": "aglit-package-cd-host-yaml",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@12.6.0",
+  "dependencies": {
+    "yaml": "2.9.1"
+  }
+}

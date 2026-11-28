@@ -1,2 +1,2 @@
 // Compatibility only; native controller ownership lives outside the guest package.
-export * from '../../host-app/electron/customer-mac-guest-provisioning';
+export * from '../controller-support/customer-mac-guest-provisioning';

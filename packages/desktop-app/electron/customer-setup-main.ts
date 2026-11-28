@@ -1,2 +1,2 @@
 // Compatibility only; native controller ownership lives outside the guest package.
-export * from '../../host-app/electron/customer-setup-main';
+export * from '../controller-support/customer-setup-main';

@@ -21,4 +21,11 @@ function repositoryIdentity(value){
   return (scp||url.protocol==='ssh:'?'ssh:'+user+'@'+host+':'+(url?.port||'22'):'https:'+host+':'+(url.port||'443'))+'/'+pathname;
 }
 
-module.exports={validateRepositoryUrl:repositoryUrl,repositoryIdentity};
+function pipelineDefinitionIdentity(url, configPath) {
+  // This source move keeps the same Store job, native grants and run history.
+  if(configPath==='packages/desktop-app/store/.aglit/pipelines.yaml'&&repositoryIdentity(url)==='github.com/aglit-ai/monorepo')
+    return 'packages/host-app/.aglit/pipelines.yaml';
+  return configPath;
+}
+
+module.exports={validateRepositoryUrl:repositoryUrl,repositoryIdentity,pipelineDefinitionIdentity};

@@ -1,4 +1,4 @@
-import { matchRoute } from '@aglit-ai/types';
+import { matchRoute, privateAssetRequest, RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types';
 import { isCustomerHostGuestView, customerHostResponse } from './customer-host-transport';
 import { isElectronDesktopContext } from '../config/app-execution-context';
 import { isMobileNativeRuntimeView } from './private-native-runtime';
@@ -12,15 +12,22 @@ export async function nativeWorkspaceResponse(deviceId: string, method: string, 
   options: { signal?: AbortSignal; stream?: boolean } = {}): Promise<Response> {
   if (!nativeWorkspaceAvailable()) throw Error('Native workspace transport unavailable');
   options.signal?.throwIfAborted();
+  ({ method, path, body } = privateAssetRequest(method.toUpperCase(), path, body));
   const target = new URL(path, 'http://native-workspace.invalid');
   if (!path.startsWith('/') || target.origin !== 'http://native-workspace.invalid' || target.hash)
     throw Error('Canonical native workspace route required');
   const pathname = target.pathname.replace(/^\/(?:remote-access\/)?api\//, '/');
   const matched = matchRoute(method.toUpperCase(), pathname);
   if (!matched) throw Error('Canonical native workspace operation unavailable');
+  const route = RUNTIME_API_ROUTE_DEFS[matched.operationId];
   const query: Record<string, string | string[]> = {};
   for (const key of new Set(target.searchParams.keys())) {
-    const values = target.searchParams.getAll(key); query[key] = values.length === 1 ? values[0] : values;
+    const values = target.searchParams.getAll(key);
+    if (key === 'deviceId') {
+      if (values.length !== 1 || values[0] !== deviceId) throw Error('Native target device changed');
+      if (!route.queryParams.includes(key)) continue;
+    }
+    query[key] = values.length === 1 ? values[0] : values;
   }
   const request = { target_device_id: deviceId, operation: { operationId: matched.operationId,
     pathParams: matched.params, query, ...(body === undefined ? {} : { body }), stream: options.stream === true } };

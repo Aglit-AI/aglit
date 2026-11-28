@@ -775,7 +775,7 @@ export function useCreateTask(scope?: TaskActionScope, ready = true) {
         ...requireMutationScope(),
         x_aglit_ai_tool_reason: 'Create task from Console',
       });
-      if (!result.success || !result.data?.task) {
+      if (!result.success || !result.data || !('task' in result.data) || !result.data.task) {
         throw new Error(result.error || 'Failed to create task');
       }
       // Cast to ApiTask since P1SystemTaskOutput.task has compatible but structurally different types

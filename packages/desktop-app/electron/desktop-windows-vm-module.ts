@@ -1,0 +1,214 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { dialog, safeStorage, type BrowserWindow } from 'electron';
+import { computerIdPattern, type VmComputer } from '../api/src/services/computers/model';
+import { unavailableVm, type VmModule, type VmObservation, type VmResult } from '../api/src/services/computers/vm';
+import { isPrivateCustomerProfile } from './customer-host-package';
+import { customerCliBootstrapResource } from './customer-cli-bootstrap';
+import { customerWindowsHostTransportFile } from './customer-windows-host-transport';
+import { openCustomerWindowsOpenVmmAssets } from './customer-windows-openvmm-assets';
+import { prepareWindowsProfileAclBinding } from './customer-windows-profile-acl';
+import { ensureCustomerWindowsPrivateDirectory } from './customer-windows-private-custody';
+import { acquireCustomerWindowsIso, rememberCustomerWindowsIso } from './customer-windows-iso';
+import { readCustomerWindowsNativeFacts } from './customer-windows-native';
+import { CUSTOMER_WINDOWS_ISO_SHA256 } from './customer-windows-acquisition';
+import { CustomerWindowsGuestRuntime } from './customer-windows-guest-runtime';
+import { CustomerWindowsOpenVmmCustody } from './customer-windows-openvmm-custody';
+import { admitDesktopWindowsVm } from './desktop-windows-vm-runtime';
+
+const success = <T>(value: T): VmResult<T> => ({ ok: true, value });
+const failed = (reason: string): Extract<VmResult, { ok: false }> => ({ ok: false, code: 'engine-failed', reason });
+
+export function createDesktopWindowsVmModule(input: {
+  profile: string;
+  assertRuntime(): void;
+  getWindow(): BrowserWindow | null;
+}): VmModule {
+  const root = path.join(input.profile, 'desktop-openvmm-v1');
+  type Context = { custody: CustomerWindowsOpenVmmCustody; runtime: CustomerWindowsGuestRuntime };
+  const contexts = new Map<string, Context>();
+  let admitted: ReturnType<typeof admitDesktopWindowsVm> | undefined;
+
+  function admit() {
+    input.assertRuntime();
+    return admitted ??= admitDesktopWindowsVm().then(candidate => {
+      input.assertRuntime();
+      prepareWindowsProfileAclBinding(process.resourcesPath, candidate);
+      const resources = openCustomerWindowsOpenVmmAssets(process.resourcesPath, candidate);
+      resources.close();
+      return candidate;
+    }).catch(error => {
+      admitted = undefined;
+      throw error;
+    });
+  }
+
+  function present(directory: string) {
+    try { fs.lstatSync(directory); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
+    if (!isPrivateCustomerProfile(directory)) throw Error('Original private Windows VM profile required');
+    return true;
+  }
+
+  function window() {
+    input.assertRuntime();
+    const owner = input.getWindow();
+    if (!owner || owner.isDestroyed() || !owner.isVisible()) throw Error('Open Desktop to approve Windows VM setup');
+    return owner;
+  }
+
+  async function open(computer: VmComputer, create = false): Promise<Context | null> {
+    const packaged = await admit();
+    if (computer.platform !== 'win32' || !computerIdPattern.test(computer.id)) throw Error('Original Desktop VM record required');
+    const profile = path.join(root, computer.id);
+    if (create) {
+      await ensureCustomerWindowsPrivateDirectory(root);
+      await ensureCustomerWindowsPrivateDirectory(profile);
+    }
+    if (!present(root) || !present(profile)) return null;
+    const previous = contexts.get(computer.id);
+    if (previous) return previous;
+    const original = fs.lstatSync(profile, { bigint: true });
+    const assertRuntime = () => {
+      input.assertRuntime();
+      if (!present(root) || !present(profile)) throw Error('Original Windows VM profile unavailable');
+      const current = fs.lstatSync(profile, { bigint: true });
+      if (original.ino !== current.ino || original.dev !== current.dev || original.birthtimeNs !== current.birthtimeNs)
+        throw Error('Original Windows VM profile changed');
+    };
+    const custody = new CustomerWindowsOpenVmmCustody({
+      profile,
+      assertRuntime,
+      async assertConsent(_action, vmId) {
+        assertRuntime();
+        if (vmId !== computer.id) throw Error('Original Windows VM identity changed');
+      },
+      async selectWindowsImage() {
+        const signal = AbortSignal.timeout(60 * 60_000);
+        const assertLive = async () => assertRuntime();
+        const options = { profile: root, assertRuntime, assertLive, signal };
+        let file: string;
+        try { file = await acquireCustomerWindowsIso(options); }
+        catch (error) {
+          if (!(error instanceof Error) || !error.message.startsWith('Microsoft needs confirmation')) throw error;
+          const owner = window();
+          const picked = await dialog.showOpenDialog(owner, {
+            title: 'Choose the Windows ISO for this virtual machine',
+            properties: ['openFile'],
+            filters: [{ name: 'Windows installation image', extensions: ['iso'] }],
+          });
+          if (owner !== window() || picked.canceled || picked.filePaths.length !== 1) return null;
+          file = await rememberCustomerWindowsIso({ ...options, file: picked.filePaths[0] });
+        }
+        assertRuntime();
+        return { path: file, sha256: CUSTOMER_WINDOWS_ISO_SHA256 };
+      },
+    }, undefined, { package: packaged, catalogId: computer.id });
+    const runtime = new CustomerWindowsGuestRuntime({ custody, storage: safeStorage, assertRuntime, desktopVm: packaged });
+    const context = { custody, runtime };
+    contexts.set(computer.id, context);
+    return context;
+  }
+
+  async function inspect(computer: VmComputer): Promise<VmResult<VmObservation>> {
+    try { await admit(); } catch { return unavailableVm('win32'); }
+    try {
+      const context = await open(computer);
+      if (!context) return success('unallocated');
+      const native = await context.custody.inspect();
+      if (native.state === 'new') return success('unallocated');
+      if (native.vmId !== computer.id || !native.runtime) return success('unresolved');
+      const checkpoint = await context.runtime.activationCheckpoint();
+      if (checkpoint?.state === 'installed' && await context.runtime.signInConfigured()) return success(native.runtime);
+      return success(native.runtime === 'stopped' ? 'setup-stopped' : 'unresolved');
+    } catch { return success('unresolved'); }
+  }
+
+  async function consent(computer: VmComputer) {
+    const owner = window();
+    const decision = await dialog.showMessageBox(owner, {
+      type: 'question', title: 'Set up Windows virtual machine', message: `Set up “${computer.name}”?`,
+      detail: 'Review the Microsoft license terms and continue only if you are licensed to install Windows in this virtual machine. Aglit installs Windows and its guest software and enables automatic sign-in inside the virtual machine.',
+      buttons: ['Cancel', 'Continue'], defaultId: 0, cancelId: 0, noLink: true,
+    });
+    if (owner !== window() || decision.response !== 1) throw Error('Windows VM setup canceled');
+  }
+
+  async function connect(computer: VmComputer, provision: boolean): Promise<VmResult> {
+    try {
+      const packaged = await admit();
+      const host = await readCustomerWindowsNativeFacts();
+      if (!host.client || host.build < 22000 || host.whpState !== 1 || !host.whpUsable || !host.hypervisorPresent)
+        return failed('Windows 11 with Windows Hypervisor Platform enabled is required to start this virtual machine.');
+      if (!safeStorage.isEncryptionAvailable()) return failed('Windows protected guest storage is unavailable.');
+      if (provision) {
+        // Check the actual installation resources before allocating native disks.
+        await customerCliBootstrapResource(packaged);
+        await customerWindowsHostTransportFile();
+        try { await consent(computer); }
+        catch { return failed('Open Desktop and approve setup for this Windows virtual machine.'); }
+      }
+      const context = await open(computer, provision);
+      if (!context) return failed('The original Windows VM profile is unavailable.');
+      const { custody, runtime } = context;
+      const signal = AbortSignal.timeout(90 * 60_000);
+      if (provision) {
+        const original = await custody.inspect();
+        if (original.state === 'new') {
+          if (!await custody.create(computer.resources, signal)) return failed('Choose a verified Windows installation image to continue.');
+        } else if (original.vmId !== computer.id || original.runtime !== 'stopped') {
+          return failed('The original Windows VM could not confirm that it was safe to resume setup.');
+        }
+        const state = await runtime.state(), prepared = await custody.hasPreparedInstallation();
+        if (state === 'unprepared') {
+          if (prepared) return failed('The original Windows installation credentials are unavailable.');
+          await runtime.prepare(signal);
+        } else if (!prepared) await runtime.resumeUnattendedPreparation(signal);
+      }
+      await custody.open('headless', signal);
+      await runtime.waitForEnrollment(signal);
+      if (provision) {
+        await runtime.configureSignIn(async () => ({ mode: 'automatic' }), signal);
+        await runtime.ensureFirstDesktopSession(signal);
+        const installed = await runtime.installCliApplication(signal);
+        if (installed.state !== 'installed') throw Error('Original guest installation incomplete');
+      }
+      const ready = await runtime.readNativeReadiness('status', signal);
+      if (ready.state === 'revoked') throw Error('Original Windows guest readiness revoked');
+      if (provision) await runtime.recordActivation('installed');
+      return success(undefined);
+    } catch {
+      return failed('The Windows VM or its guest runtime could not finish starting. The original files were preserved.');
+    }
+  }
+
+  return {
+    inspect,
+    provision: computer => connect(computer, true),
+    start: computer => connect(computer, false),
+    async stop(computer) {
+      try {
+        const context = await open(computer);
+        if (!context) return failed('The original Windows VM is unavailable.');
+        await context.custody.stop();
+        const native = await context.custody.inspect();
+        if (native.vmId === computer.id && native.runtime === 'stopped') return success(undefined);
+      } catch { /* Keep the catalog's running reservation when native shutdown is uncertain. */ }
+      return failed('The Windows VM could not confirm shutdown.');
+    },
+    async delete(computer) {
+      try {
+        const context = await open(computer);
+        const native = await context?.custody.inspect();
+        if (!context || native?.vmId !== computer.id || native.runtime !== 'stopped')
+          return failed('Stop the original Windows VM before removing it.');
+        await context.custody.deleteComputer();
+        contexts.delete(computer.id);
+        return success(undefined);
+      } catch { return failed('The original Windows VM could not be removed safely.'); }
+    },
+  };
+}

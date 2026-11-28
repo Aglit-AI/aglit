@@ -28,9 +28,12 @@ export function localDeviceId(): string | null {
 export function localDeviceRequestTarget(path: string, selectedDeviceId: string | null | undefined): string | null {
   const local = localDeviceId();
   if (!local) return null;
-  let requested: string | null = null;
-  try { requested = new URL(path, 'https://local-device.invalid').searchParams.get('deviceId'); } catch { return null; }
-  return (requested?.trim() || selectedDeviceId?.trim() || null) === local ? local : null;
+  let requested: string[];
+  try { requested = new URL(path, 'https://local-device.invalid').searchParams.getAll('deviceId'); } catch { return null; }
+  if (requested.length && (requested.length !== 1 || !requested[0].trim())) {
+    throw Error('One explicit device is required');
+  }
+  return (requested[0]?.trim() || selectedDeviceId?.trim() || null) === local ? local : null;
 }
 
 export async function localDeviceResponse(deviceId: string, method: string, path: string, body: unknown,

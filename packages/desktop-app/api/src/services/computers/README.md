@@ -10,22 +10,45 @@ these commands do not create, authenticate, or register an employee or device.
 
 List, add and removal of an unprovisioned record return the current catalog and
 revision. Adding only records the desired configuration. It does not allocate
-disk, boot a VM, or run bootstrap. Operations that need the engine return a
-structured refusal; the stubs do not claim a state transition or change the
-catalog. A Mac start checks the two-slot limit before calling the engine. A
-Windows start uses available host memory, unreserved CPU and free space on the
-profile volume. The Windows adapter will need to account for the additional
-disk space actually needed once allocated disks can be reused.
+disk, boot a VM, or run bootstrap. A build without an engine returns a structured
+refusal without changing the catalog. With an engine, first start records
+`setting-up`, allocates the VM, starts it, and completes bootstrap before
+recording `running`. An interrupted setup retains its slot until custody is
+reconciled; even stopping its process does not mark setup complete. A Mac start
+checks the two-slot limit. Windows checks available host memory and unreserved
+CPU for every start and checks allocation space only for a new VM. The native
+engine must still verify disk custody before starting an existing VM.
 
 The catalog lives at `computers/catalog.json` in the owning runtime profile. The
 local dispatcher serializes catalog operations in the owning Desktop process.
 The file is replaced atomically; a corrupt catalog is reported, not overwritten.
 Only this profile owner should write it.
 
-When adding Store packaging, set `__AGLIT_DESKTOP_VM_ONLY__` to the literal `true`
-in the bundler `define` map for every shipped API and Electron entrypoint that
-bundles the control service. This lets the bundler eliminate the this-machine
-creation branch. Electron's MAS/Windows Store runtime markers also deny creation
-and hide any existing this-machine record without deleting it. Do not replace the
-build define with an environment flag. Full removal of the existing host-control
-implementation and the packaged-binary audit belong to the Store packaging phase.
+Signed Apple Silicon direct Desktop packages can include the native Virtualization
+engine and the vendor guest bootstrap. The native release builder accepts the operator's
+existing sealed AglitVendorBootstrap bundle manifest at
+`AGLIT_DESKTOP_MAC_VM_GUEST_MANIFEST`. The helper authenticates its signed Desktop
+parent, and the Desktop process authenticates the original guest before marking it
+running. VM disks live under `~/Library/Application Support/Aglit Desktop Virtual Machines`.
+The catalog UUID binds the disk, guest and Desktop profile. Interrupted enrolled
+guests may resume setup after native custody confirms they are stopped.
+
+Regular Windows Desktop on x64 uses OpenVMM and Windows Hypervisor Platform.
+The runner's signed Desktop input descriptor can include
+`inputs.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT` with the absolute path and SHA-256
+of its existing Windows Host native input descriptor. Desktop uses its own
+Artifact Signing configuration and rebuilds the native helpers for the selected source. The signed package binds the
+OpenVMM and guest bootstrap resources to its original ASAR manifest.
+
+The first start asks for Windows license confirmation and permission to enable
+automatic sign-in inside the guest. Desktop uses the official pinned Windows
+ISO or a matching ISO chosen through the file picker. The catalog UUID binds
+guest hardware and protected custody under the Desktop profile's
+`desktop-openvmm-v1` directory. Desktop records running after the guest answers
+its authenticated SDK. Account and provider setup takes place in the guest.
+The Windows Store build uses its isolated OpenVMM controller.
+
+Store builds must define `__AGLIT_DESKTOP_VM_ONLY__` as the literal `true` for each
+shipped API or Electron entry point that bundles this service. Electron's native
+Store runtime markers also deny creation and hide existing this-machine records.
+Use the Store package audits to verify the shipped controller and resources.

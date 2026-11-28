@@ -2118,9 +2118,16 @@ const makeRequest = async <T>(
 ): Promise<T> => {
   throwIfRequestAborted(options?.signal);
   invalidateChatReadsForWrite(method, path);
-  const nativeScope = nativeWorkspaceRequestScope(options?.signal);
+  const nativeScope = !isPublicAuthPath(path) ? nativeWorkspaceRequestScope(options?.signal) : null;
+  if (nativeScope || (context === 'remote' && !isPublicAuthPath(path))) {
+    path = bindSessionRequestDevice(path, options?.sessionId?.trim() ||
+      extractSessionIdFromPath(path) || extractSessionIdFromRequestBody(body));
+  }
   if (nativeScope) {
-    const response = await nativeWorkspaceResponse(nativeScope.peer.deviceId, method, path, body, { signal: nativeScope.signal });
+    // Recent chats reads stars across devices; retain the explicit owning device.
+    const targetDeviceId = new URL(path, "http://native-workspace.invalid").searchParams.get("deviceId")
+      || nativeScope.peer.deviceId;
+    const response = await nativeWorkspaceResponse(targetDeviceId, method, path, body, { signal: nativeScope.signal });
     if (!response.ok) {
       const failure = await readModelAdmissionFailure(response);
       throw failure ?? Object.assign(Error('Selected native peer request failed (' + response.status + ')'),
@@ -2128,7 +2135,8 @@ const makeRequest = async <T>(
     }
     return response.status === 204 ? undefined as T : response.json() as Promise<T>;
   }
-  const localDevice = context === 'remote' ? localDeviceRequestTarget(path, useRemoteScopeStore.getState().deviceId) : null;
+  const localDevice = context === 'remote' && !isPublicAuthPath(path)
+    ? localDeviceRequestTarget(path, useRemoteScopeStore.getState().deviceId) : null;
   if (localDevice) {
     // This phone's own employee: same canonical request, answered on the device.
     const response = await localDeviceResponse(localDevice, method, path, body, { signal: options?.signal });
@@ -2172,14 +2180,6 @@ const makeRequest = async <T>(
   ({ method, path, body } = privateAssetRequest(method, path, body));
   if (path.split('?')[0].endsWith('/assets/read') && options?.skipRemoteEncryption) {
     throw new Error('Asset requests require encryption');
-  }
-  if (context === 'remote' && !isPublicAuthPath(path)) {
-    path = bindSessionRequestDevice(
-      path,
-      options?.sessionId?.trim() ||
-        extractSessionIdFromPath(path) ||
-        extractSessionIdFromRequestBody(body)
-    );
   }
   // In desktop context, use IPC if available
   if (
@@ -2922,15 +2922,21 @@ const makeRawRequest = async (
   retryState?: RuntimeRequestRetryState
 ): Promise<Response> => {
   throwIfRequestAborted(options?.signal);
-  const nativeScope = nativeWorkspaceRequestScope(options?.signal);
+  const nativeScope = !isPublicAuthPath(path) ? nativeWorkspaceRequestScope(options?.signal) : null;
+  if (nativeScope || (context === 'remote' && !isPublicAuthPath(path))) {
+    path = bindSessionRequestDevice(path, options?.sessionId?.trim() ||
+      extractSessionIdFromPath(path) || extractSessionIdFromRequestBody(body));
+  }
   if (nativeScope) {
-    const operation = matchPrivateTerminalRoute(method.toUpperCase(), new URL(path, 'http://native-workspace.invalid').pathname)?.operationId;
-    return nativeWorkspaceResponse(nativeScope.peer.deviceId, method, path, body, {
+    const target = new URL(path, 'http://native-workspace.invalid');
+    const operation = matchPrivateTerminalRoute(method.toUpperCase(), target.pathname)?.operationId;
+    return nativeWorkspaceResponse(target.searchParams.get('deviceId') || nativeScope.peer.deviceId, method, path, body, {
       signal: nativeScope.signal,
       stream: operation === 'getRegisteredDeviceWebRtcVideo' || operation === 'streamTerminalSessionPublicPost' || Object.entries(options?.headers ?? {}).some(([key, value]) => key.toLowerCase() === 'accept' && String(value).includes('text/event-stream')),
     });
   }
-  const localDevice = context === 'remote' ? localDeviceRequestTarget(path, useRemoteScopeStore.getState().deviceId) : null;
+  const localDevice = context === 'remote' && !isPublicAuthPath(path)
+    ? localDeviceRequestTarget(path, useRemoteScopeStore.getState().deviceId) : null;
   if (localDevice) {
     return localDeviceResponse(localDevice, method, path, body, {
       signal: options?.signal,
@@ -2979,12 +2985,6 @@ const makeRawRequest = async (
     });
   }
   if (context === 'remote' && !isPublicAuthPath(path)) {
-    path = bindSessionRequestDevice(
-      path,
-      options?.sessionId?.trim() ||
-        extractSessionIdFromPath(path) ||
-        extractSessionIdFromRequestBody(body)
-    );
     const target = new URL(path, 'https://aglit.invalid');
     const deviceId = target.searchParams.get('deviceId');
     if (deviceId && deviceId !== getRemoteDeviceId() && globalThis.crypto?.subtle) {

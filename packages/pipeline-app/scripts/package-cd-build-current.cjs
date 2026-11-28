@@ -142,7 +142,10 @@ function closedGeneratedInputSource(stateDirectory,targetId,request,event,nextSo
 }
 
 function retainedFiles(target) {
-  const names=[target.package+'/package.json',...(target.package === 'packages/desktop-app' ? ['.deploy-state/desktop-app-package.json'] : []),
+  const toolchain=require('../../../scripts/deploy/store-controller-toolchain.cjs');
+  const desktopManifest=toolchain.desktopPath+'/package.json';
+  const manifest=target.package===toolchain.legacyPath&&!fs.existsSync(path.join(target.directory,target.package,'package.json'))?desktopManifest:target.package+'/package.json';
+  const names=[manifest,...(target.package === 'packages/desktop-app' ? ['.deploy-state/desktop-app-package.json'] : []),
     ...(target.package === 'packages/web-app' ? ['dist/index.html','dist/release.json','dist-app/index.html','dist-app/release.json'].map(name=>target.package+'/'+name) : [])];
   return JSON.stringify(names.map(name=>{
     const file=path.join(target.directory,name);
@@ -379,7 +382,7 @@ function writeExclusive(file, value) {
 // Only committed workspace manifests/configured inputs define the source
 // closure. No include, path, branch or command is transported by an operator.
 function includes(directory, source, target) {
-  const files = git(directory,['ls-tree','-r','--name-only',source,'--','packages']).split('\n').filter(file => /^packages\/(?:[^/]+|sdk\/typescript)\/package\.json$/.test(file));
+  const files = git(directory,['ls-tree','-r','--name-only',source,'--','packages']).split('\n').filter(file => /^packages\/(?:[^/]+|sdk\/typescript|desktop-app\/store-controller)\/package\.json$/.test(file));
   const packages = new Map(files.map(file => {const pkg=JSON.parse(git(directory,['show',source+':'+file]));return [pkg.name,{directory:path.posix.dirname(file),pkg}];}));
   const selected = new Set(), visit = entry => {
     if (!entry || selected.has(entry.directory)) return;
@@ -388,15 +391,19 @@ function includes(directory, source, target) {
       if (typeof version === 'string' && version.startsWith('workspace:')) { if (!packages.has(name)) throw Error('Workspace source closure unavailable'); visit(packages.get(name)); }
     }
   };
-  visit([...packages.values()].find(entry => entry.directory === target.package));
-  if (!selected.has(target.package)) throw Error('Package source closure unavailable');
+  const toolchain=require('../../../scripts/deploy/store-controller-toolchain.cjs');
+  const packagePath=target.package===toolchain.legacyPath?toolchain.frozenPackageCommandPath(directory,source):target.package;
+  visit([...packages.values()].find(entry => entry.directory === packagePath));
+  if (!selected.has(packagePath)) throw Error('Package source closure unavailable');
   const fixed = ['scripts','patches','assets/icons','skills/aglit-product-architecture','packages/pipeline-app','packages/chrome-extension','packages/desktop-app','packages/host-app','packages/host-setup-shared','packages/web-app/public'];
   for (const name of fixed) visit([...packages.values()].find(entry=>entry.directory===name));
-  // Desktop's shared Host Electron imports require these committed leaves,
-  // without materializing Host renderer, factory or native build outputs.
+  // Archived Desktop releases imported the credential policy from the Host workspace.
+  const credentialPolicy='customer-windows-guest-credential-policy.schema.json';
+  const currentCredentialPolicy='packages/desktop-app/schema/'+credentialPolicy;
+  const archivedCredentialPolicy='packages/host-app/schema/'+credentialPolicy;
   const desktopHostInputs = target.package === 'packages/desktop-app' ? [
-    'packages/host-app/src/managed-viewer-route-policy.ts',
-    'packages/host-app/schema/customer-windows-guest-credential-policy.schema.json',
+    'packages/desktop-app/store-controller/managed-viewer-route-policy.ts',
+    git(directory,['ls-tree',source,'--',currentCredentialPolicy])?currentCredentialPolicy:archivedCredentialPolicy,
   ] : [];
   for (const name of desktopHostInputs) {
     if (!/^100644 blob [a-f0-9]{40}\t/.test(git(directory,['ls-tree',source,'--',name]))) throw Error('Desktop shared Host source closure unavailable');

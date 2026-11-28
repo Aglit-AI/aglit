@@ -2,8 +2,8 @@
 // A fresh Store build at the SAME source, never resumption of the old output.
 const fs=require('node:fs'),path=require('node:path'),{isDeepStrictEqual:same}=require('node:util');
 const files=require('../../../scripts/deploy/package-receipt-files.cjs');
-const native=require('../../host-app/scripts/cd-native-inputs.cjs');
-const store=require('../../host-app/scripts/mac-store-release-inputs.cjs');
+const native=require('../../desktop-app/scripts/cd-native-inputs.cjs');
+const store=require('../../desktop-app/scripts/mac-store-release-inputs.cjs');
 const schema=require('./package-cd-host-native-input-cycle.schema.json');
 const cycles=new WeakMap();
 const need=value=>{if(!value)throw Error('Closed Host Mac Store native-input successor unavailable; preserve the original build');};
@@ -68,7 +68,7 @@ async function prepare({config,target,state,stateFile,nextSource,assertCurrentTa
   admissions.push(await native.admit(previousTarget,undefined,{archivedStoreRelease:true}));admissions.push(await native.admit(target,undefined,{archivedStoreRelease:true}));
   need(admissions[0].identity===oldInput.sha256&&admissions[1].identity===input.sha256);
   const workDirectory=path.join(target.directory,'.deploy-state/mac-app-store',current.marketingVersion+'-'+current.buildNumber);
-  const controllerDirectory=path.join(target.directory,'packages/host-app/.build','customer-controller-mac-store-'+current.marketingVersion+'-'+current.buildNumber);
+  const controllerDirectory=require('../../../scripts/deploy/controller-output-layout.cjs').controllerOutput(target.directory,nextSource,'mac-store-'+current.marketingVersion+'-'+current.buildNumber);
   const proof={kind:schema.properties.kind.const,targetId:target.id,package:target.package,sourceCommit:nextSource,stateSha256:original.sha256,
    previousSignatureSha256:files.hash(Buffer.from(state.signature)),signatureSha256:files.hash(Buffer.from(signature(config,target))),
    previousInput:{path:previousTarget.nativeBuildInput,sha256:oldInput.sha256},input:{path:target.nativeBuildInput,sha256:input.sha256},previousRelease:before.macAppStore,release:after.macAppStore,

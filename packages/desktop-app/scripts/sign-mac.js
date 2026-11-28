@@ -23,7 +23,8 @@ module.exports = async function signMac(options) {
   // Developer ID builds do not require automatic provisioning-profile discovery.
   // That scan stats unrelated cwd entries, including optional runtime links.
   // Explicit profiles and Mac App Store signing retain the signer's normal path.
-  const signedInputs=require('./utils/native-signed-input-slots.cjs').prepareSignedInputSlots(options,path.join(path.dirname(require.resolve('@electron/osx-sign',{paths:[signingRoot]})),'sign.js'));
+  const vmOptions = require('./utils/desktop-mac-vm-signing.cjs').withSigningOptions(options);
+  const signedInputs=require('./utils/native-signed-input-slots.cjs').prepareSignedInputSlots(vmOptions,path.join(path.dirname(require.resolve('@electron/osx-sign',{paths:[signingRoot]})),'sign.js'));
   try {
   await require('../../../scripts/deploy/release-timings.cjs').measure('app-sign',()=>signAsync({
     ...require('./utils/mac-signing-data-resources.cjs').withDataResourceIgnore(signedInputs.options),

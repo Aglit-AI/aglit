@@ -46,7 +46,10 @@ SOURCE_ROLE_CONTROLS = ('packages/pipeline-app/scripts/package-cd.cjs',
                         'scripts/deploy/pipeline-customer-download-release.cjs',
                         'scripts/deploy/pipeline-host-producer.cjs',
                         'scripts/deploy/pipeline-host-producer-admission.cjs',
-                        'packages/host-app/scripts/cd-native-inputs.cjs')
+                        'packages/desktop-app/scripts/cd-native-inputs.cjs',
+                        'packages/desktop-app/scripts/cd-native-inputs.schema.json',
+                        'packages/desktop-app/scripts/cd-native-inputs-v2.schema.json',
+                        'packages/desktop-app/scripts/cd-native-inputs-mac-store.schema.json')
 
 
 def bundle_source_names(root):

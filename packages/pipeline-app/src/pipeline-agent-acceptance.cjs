@@ -32,8 +32,12 @@ function candidateForWorkflow(run,node,readResult){
  const candidate=validateCandidate(value.kind==='aglit-windows-store-submission-preparation-v1'?value.candidate:value);
  if(value.kind==='aglit-windows-store-submission-preparation-v1'&&(value.prepared!==true||value.source!==candidate.sourceCommit||value.version!==candidate.version||value.uploadSha256!==candidate.artifactSha256))throw Error('Original Windows preparation differs');
  const target=node.acceptance.target,platform={mac:'mac',windows:'win',ios:'ios',android:'android'}[target];
- if(candidate.sourceCommit!==run.sourceCommit||candidate.packagePath!==run.packagePath||candidate.platform!==platform)throw Error('Candidate source/package/platform differs');
- const channel=run.packagePath==='packages/desktop-app'?'canary':run.packagePath==='packages/host-app'?(platform==='mac'?'mac-app-store':'windows-store'):(platform==='ios'?'testflight':'internal');
+ const movedStore=run.packagePath==='packages/cli'&&previousNode.packageSource==='packages/desktop-app'&&(
+  platform==='mac'&&node.branch==='mac-store'&&previousNode.command==='store:mac:upload'||
+  platform==='win'&&node.branch==='windows-store'&&previousNode.command==='store:windows:prepare');
+ const candidatePackage=movedStore?'packages/host-app':run.packagePath;
+ if(candidate.sourceCommit!==run.sourceCommit||candidate.packagePath!==candidatePackage||candidate.platform!==platform)throw Error('Candidate source/package/platform differs');
+ const channel=candidatePackage==='packages/desktop-app'?'canary':candidatePackage==='packages/host-app'?(platform==='mac'?'mac-app-store':'windows-store'):(platform==='ios'?'testflight':'internal');
  if(candidate.channel!==channel)throw Error('Candidate release channel differs');
  return candidate;
 }

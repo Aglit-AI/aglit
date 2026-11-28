@@ -610,6 +610,47 @@ if (process.platform === 'darwin' && process.arch === 'arm64' && process.env.AGL
   };
 }
 
+if (process.env.AGLIT_DESKTOP_MAC_VM_RUNTIME_BUILD) {
+  if (process.platform !== 'darwin' || process.arch !== 'arm64' || config.appId !== 'ai.aglit.desktop' ||
+      process.env.AGLIT_GITHUB_RELEASE_PACKAGE !== 'desktop-app') throw Error('Native ARM64 Desktop VM package required');
+  const source = require('node:child_process').execFileSync('/usr/bin/git',
+    ['-C', path.resolve(__dirname, '../..'), 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  const runtime = require('../../scripts/deploy/build-mac-store-runtime.cjs').admitDesktop(process.env.AGLIT_DESKTOP_MAC_VM_RUNTIME_BUILD, source);
+  const macVmSigning = require('./scripts/utils/desktop-mac-vm-signing.cjs');
+  process.once('exit', runtime.close);
+  if (runtime.manifest.version !== process.env.AGLIT_PACKAGE_RELEASE_VERSION) throw Error('Original Desktop package version required');
+  const cli = require('../../scripts/deploy/prepare-mini-computer-cli.cjs').prepareHostCliBootstrap(path.resolve(__dirname, '../..'),{desktop:true});
+  const fs = require('node:fs');
+  const cliDescriptor = fs.readFileSync(cli.manifest);
+  const verifyCli = directory => {
+    if (!cli.verifiedResource(path.basename(cli.archive), fs.readFileSync(path.join(directory, path.basename(cli.archive)))) ||
+        !fs.readFileSync(path.join(directory, path.basename(cli.manifest))).equals(cliDescriptor))
+      throw Error('Original Desktop VM CLI bootstrap required');
+  };
+  config.mac.extraResources.push(...runtime.resources, ...cli.resources);
+  const hook = value => typeof value === 'function' ? value : require(path.resolve(__dirname, value));
+  const before = hook(config.beforePack), after = hook(config.afterPack), signed = hook(config.afterSign);
+  const bundle = context => path.join(context.appOutDir, context.packager.appInfo.productFilename + '.app');
+  const resources = context => path.join(bundle(context), 'Contents/Resources');
+  config.beforePack = async context => {
+    if (context.electronPlatformName !== 'darwin' || context.arch !== 3) throw Error('Native ARM64 Desktop VM package required');
+    runtime.verify();
+    await before(context);
+    runtime.verify();
+  };
+  config.afterPack = async context => {
+    await after(context);
+    runtime.verifyCopied(resources(context));
+    verifyCli(resources(context));
+  };
+  config.afterSign = async context => {
+    await signed(context);
+    runtime.verifyCopied(resources(context));
+    verifyCli(resources(context));
+    macVmSigning.verify(bundle(context));
+  };
+}
+
 // Azure Artifact Signing for signed Windows builds: electron-builder's own
 // pass plus an afterSign pass over every PE file. It runs inside the pinned
 // resource verifiers below, which then admit only Authenticode-only changes.
@@ -636,6 +677,35 @@ if (['darwin','win32'].includes(process.platform) && process.env.AGLIT_GITHUB_RE
   config.beforePack = async context => { oauth.verifyInputs(); await before(context); oauth.verifyInputs(); };
   config.afterPack = async context => { oauth.verifyInputs(); await after(context); oauth.verifyCopied(resources(context)); };
   config.afterSign = async context => { oauth.verifyCopied(resources(context), true); await signed(context); oauth.verifyCopied(resources(context), true); };
+}
+
+if (process.env.AGLIT_DESKTOP_WINDOWS_VM_BUILD) {
+  if (!windowsArtifactSigning || process.platform !== 'win32' || process.arch !== 'x64' ||
+      process.env.AGLIT_GITHUB_RELEASE_PACKAGE !== 'desktop-app' || config.asar !== true ||
+      config.disableAsarIntegrity) throw Error('Signed Windows Desktop VM package required');
+  const repo = path.resolve(__dirname, '../..');
+  const source = require('node:child_process').execFileSync('git', ['-C',repo,'rev-parse','HEAD'],
+    {encoding:'utf8',windowsHide:true}).trim();
+  const vm = require('../../scripts/deploy/build-desktop-windows-vm.cjs').admit(process.env.AGLIT_DESKTOP_WINDOWS_VM_BUILD,source);
+  config.files.push(vm.manifest);
+  config.extraResources.push(...vm.resources);
+  config.electronFuses = {...config.electronFuses,enableEmbeddedAsarIntegrityValidation:true,onlyLoadAppFromAsar:true};
+  const before=config.beforePack, after=config.afterPack, signed=config.afterSign;
+  const resources=context=>path.join(context.appOutDir,'resources');
+  config.beforePack=async context=>{vm.verifyInputs();await before(context);};
+  config.afterPack=async context=>{await after(context);vm.verifyCopied(resources(context),false);};
+  config.afterSign=async context=>{
+    await signed(context);
+    const builderRoot=path.dirname(require.resolve('electron-builder'));
+    const signingRoot=path.dirname(require.resolve('app-builder-lib',{paths:[builderRoot]}));
+    const {getCurrentFuseWire,FuseV1Options}=require(require.resolve('@electron/fuses',{paths:[signingRoot]}));
+    const enabled=Buffer.from('1')[0];
+    const executable=path.join(context.appOutDir,context.packager.appInfo.productFilename+'.exe');
+    const fuses=await getCurrentFuseWire(executable);
+    if(fuses[FuseV1Options.EnableEmbeddedAsarIntegrityValidation]!==enabled ||
+        fuses[FuseV1Options.OnlyLoadAppFromAsar]!==enabled) throw Error('Original Desktop ASAR integrity fuses required');
+    vm.verifyCopied(resources(context),true);
+  };
 }
 
 require('./scripts/utils/codex-computer-use-bundle.cjs').configure(config, __dirname);

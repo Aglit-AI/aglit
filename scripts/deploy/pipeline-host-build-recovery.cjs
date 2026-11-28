@@ -21,7 +21,7 @@ function validateManifest(m,job,workspace,source){
  closed(m,['version','jobId','source','state','buildMode','outputs','createdAt','ownerPid','children','finished','hostOutputPlan']);
  if(m.version!==2||m.jobId!==job.targetJobId||m.source!==job.sha||m.state!=='failed'||m.buildMode!=='host-controller'||m.outputs!==workspace.outputs||m.finished!==true||!Array.isArray(m.children)||m.children.length||!Number.isSafeInteger(m.ownerPid)||m.ownerPid<2||!Number.isSafeInteger(m.createdAt)||m.createdAt<1||m.createdAt>job.expectedUpdatedAt)throw Error('Original finished unsealed host build required');
  const p=m.hostOutputPlan;closed(p,['version','jobId','source','sourceRoot','createdAt','paths']);
- const expected=[path.join(source,'packages/host-app/.build/customer-controller-'+job.targetJobId),path.join(source,'release/customer-'+job.targetJobId)];
+ const expected=require('./controller-output-layout.cjs').hostOutputPaths(source,job.sha,job.targetJobId);
  if(p.version!==1||p.jobId!==m.jobId||p.source!==m.source||p.sourceRoot!==source||!Number.isSafeInteger(p.createdAt)||p.createdAt<m.createdAt||p.createdAt>Date.now()||JSON.stringify(p.paths)!==JSON.stringify(expected))throw Error('Original early host output plan required');
  return expected;
 }

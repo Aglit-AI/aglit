@@ -96,6 +96,10 @@
         },
         "AGLIT_CUSTOMER_WINDOWS_TRANSPORT_NODE": {
           "$ref": "#/$defs/input"
+        },
+        "AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT": {
+          "description": "Optional pin to existing Windows Host native inputs for an Artifact Signing Windows Desktop build.",
+          "$ref": "#/$defs/input"
         }
       }
     }

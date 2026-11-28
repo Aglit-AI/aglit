@@ -1,2 +1,2 @@
 // Compatibility only; native controller ownership lives outside the guest package.
-export * from '../../host-app/electron/customer-guest-model-selection';
+export * from '../controller-support/customer-guest-model-selection';

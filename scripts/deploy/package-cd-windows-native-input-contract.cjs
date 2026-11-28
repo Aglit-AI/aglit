@@ -21,7 +21,9 @@ function parse(raw){
  const v=JSON.parse(text);object(v,schema.required,Object.keys(schema.properties));
  if(v.kind!==schema.properties.kind.const||!schema.properties.package.enum.includes(v.package)||!schema.properties.windowsSigningPolicy.enum.includes(v.windowsSigningPolicy))fail();
  const required=[...(v.package==='host-app'?['AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE','AGLIT_CUSTOMER_WINDOWS_OPENVMM_ASSETS','AGLIT_CUSTOMER_WINDOWS_CODEX_MSIX','AGLIT_CUSTOMER_WINDOWS_TRANSPORT_NODE']:[])];
- object(v.inputs,required);const seen=new Set();
+ const desktopVmInput='AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT';
+ const allowed=v.package==='desktop-app'&&v.windowsSigningPolicy==='signed'&&v.artifactSigning?[desktopVmInput]:required;
+ object(v.inputs,required,allowed);const seen=new Set();
  for(const pin of Object.values(v.inputs)){object(pin,['path','sha256']);if(typeof pin.path!=='string'||pin.path.length>4096||!/^[A-Za-z]:\\/.test(pin.path)||/[\x00-\x1f\x7f]/.test(pin.path)||path.win32.resolve(pin.path).toLowerCase()!==pin.path.toLowerCase()||typeof pin.sha256!=='string'||!/^[a-f0-9]{64}$/.test(pin.sha256)||seen.has(pin.path.toLowerCase()))fail();seen.add(pin.path.toLowerCase());}
  if(v.windowsSigningPolicy==='signed'){
   // Exactly one signer: a certificate-store thumbprint pin, or Artifact Signing

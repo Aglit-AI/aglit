@@ -15,6 +15,7 @@ release-test*/
 /QA_OK_*/
 # Native compiler caches and development bundles are regenerated locally.
 packages/desktop-app/.build/customer-restore/
+/packages/desktop-app/.build/customer-controller-*/
 packages/desktop-app/native/**/.build/
 packages/public-api/remote-access-dev-dist/
 native/camera-capture-helper/.build/

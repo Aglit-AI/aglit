@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 import { once } from 'node:events';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
 import { requestNativeWorkspace } from '../services/devices/native-workspace-request';
-import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
+import { getLocalSdkAuthorizationHeaders, isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 
 /** Transport only; product operations are implemented at their canonical peer route. */
 export function nativeWorkspaceHandler(storage: FileStorageManager, streaming: boolean) {
@@ -16,7 +16,27 @@ export function nativeWorkspaceHandler(storage: FileStorageManager, streaming: b
       if (!operation || operation.stream !== streaming) {
         res.status(400).json({ error: 'explicit_native_stream_mode_required' }); return;
       }
-      const response = await requestNativeWorkspace(storage, req.body, abort.signal);
+      const response = await requestNativeWorkspace(storage, req.body, async request => {
+        const port = req.socket.localPort;
+        const address = req.socket.localAddress;
+        if (!port || !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(address ?? ''))
+          throw Error('Original local runtime listener required');
+        const origin = `http://${address === '::1' ? '[::1]' : '127.0.0.1'}:${port}`;
+        const url = new URL(request.path, origin);
+        if (url.origin !== origin) throw Error('Canonical local runtime route required');
+        url.search = request.query.toString();
+        return fetch(url, {
+          method: request.method,
+          headers: {
+            ...getLocalSdkAuthorizationHeaders(),
+            'content-type': 'application/json',
+            accept: streaming ? 'text/event-stream' : 'application/json',
+          },
+          ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
+          redirect: 'error',
+          signal: abort.signal,
+        });
+      }, abort.signal);
       const headers: Record<string, string> = {};
       for (const key of ['content-type', 'cache-control']) {
         const value = response.headers.get(key); if (value) headers[key] = value;

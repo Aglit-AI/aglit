@@ -1,0 +1,561 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aglit.ai/schemas/customer-mac-desktop-continuation-v1.json",
+  "title": "Native Mac desktop continuation private and public contracts",
+  "description": "New source-only continuation. Private VNC header is followed by exact-length secret bytes on the same owner-private pipe; no URL, password or image is a public output. Requires separately admitted signed observer in future offline payload; frozen50d/21ae remain unchanged.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/reservation"
+    },
+    {
+      "$ref": "#/$defs/enrolled"
+    },
+    {
+      "$ref": "#/$defs/query"
+    },
+    {
+      "$ref": "#/$defs/observation"
+    },
+    {
+      "$ref": "#/$defs/checkpoint"
+    }
+  ],
+  "$defs": {
+    "owner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "uid",
+        "hostBinding",
+        "installationId"
+      ],
+      "properties": {
+        "kind": {
+          "const": "customer-local-os-v1"
+        },
+        "uid": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967294
+        },
+        "hostBinding": {
+          "type": "string",
+          "pattern": "^customer-mac:[0-9a-f]{64}$"
+        },
+        "installationId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        }
+      }
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "owner",
+        "vmId",
+        "restoreId",
+        "catalogSha256",
+        "factoryId",
+        "workerSourceCommit",
+        "cloneConfigurationSha256",
+        "cloneVZIdentifierSha256",
+        "actualMac",
+        "actualSerial",
+        "sshClientPublicKey",
+        "enrollmentNonce"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-mac-desktop-binding-v1"
+        },
+        "owner": {
+          "$ref": "#/$defs/owner"
+        },
+        "vmId": {
+          "type": "string",
+          "pattern": "^aglit-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "restoreId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "catalogSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "factoryId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "workerSourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "cloneConfigurationSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "cloneVZIdentifierSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "actualMac": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"
+        },
+        "actualSerial": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9]{8,32}$"
+        },
+        "sshClientPublicKey": {
+          "type": "string",
+          "pattern": "^ssh-ed25519 [A-Za-z0-9+/]{68}$"
+        },
+        "enrollmentNonce": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "reservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "binding",
+        "iv",
+        "tag",
+        "ciphertext"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-mac-desktop-reservation-v1"
+        },
+        "binding": {
+          "$ref": "#/$defs/binding"
+        },
+        "iv": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{24}$"
+        },
+        "tag": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "ciphertext": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+/]{86}==$"
+        }
+      }
+    },
+    "enrolled": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "binding",
+        "enrollmentBindingSha256",
+        "guestGeneratedUid",
+        "sshHostPublicKey",
+        "sshHostFingerprint"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-mac-desktop-enrolled-v1"
+        },
+        "binding": {
+          "$ref": "#/$defs/binding"
+        },
+        "enrollmentBindingSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "guestGeneratedUid": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        },
+        "sshHostPublicKey": {
+          "type": "string",
+          "pattern": "^ssh-ed25519 [A-Za-z0-9+/]{68}$"
+        },
+        "sshHostFingerprint": {
+          "type": "string",
+          "pattern": "^SHA256:[A-Za-z0-9+/]{43}$"
+        }
+      }
+    },
+    "query": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "requestNonce",
+        "bindingSha256",
+        "vmId",
+        "enrollmentNonce",
+        "guestGeneratedUid",
+        "actualMac",
+        "actualSerial",
+        "sshHostFingerprint"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-mac-desktop-query-v1"
+        },
+        "requestNonce": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "bindingSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "vmId": {
+          "type": "string",
+          "pattern": "^aglit-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "enrollmentNonce": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "guestGeneratedUid": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        },
+        "actualMac": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"
+        },
+        "actualSerial": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9]{8,32}$"
+        },
+        "sshHostFingerprint": {
+          "type": "string",
+          "pattern": "^SHA256:[A-Za-z0-9+/]{43}$"
+        }
+      }
+    },
+    "observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "requestNonce",
+        "bindingSha256",
+        "vmId",
+        "enrollmentNonce",
+        "guestGeneratedUid",
+        "actualMac",
+        "actualSerial",
+        "sshHostFingerprint",
+        "bootSessionUuid",
+        "guestUid",
+        "consoleUser",
+        "consoleUid",
+        "aquaSession",
+        "dockRunning",
+        "finderRunning",
+        "secureToken",
+        "volumeOwner",
+        "sipEnabled",
+        "authenticatedRootEnabled",
+        "gatekeeperEnabled",
+        "observedAtUTC"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-mac-desktop-observation-v1"
+        },
+        "requestNonce": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "bindingSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "vmId": {
+          "type": "string",
+          "pattern": "^aglit-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "enrollmentNonce": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "guestGeneratedUid": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        },
+        "actualMac": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"
+        },
+        "actualSerial": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9]{8,32}$"
+        },
+        "sshHostFingerprint": {
+          "type": "string",
+          "pattern": "^SHA256:[A-Za-z0-9+/]{43}$"
+        },
+        "bootSessionUuid": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        },
+        "guestUid": {
+          "const": 501
+        },
+        "consoleUser": {
+          "enum": [
+            "loginwindow",
+            "aglit",
+            "none"
+          ]
+        },
+        "consoleUid": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 4294967294
+        },
+        "aquaSession": {
+          "type": "boolean"
+        },
+        "dockRunning": {
+          "type": "boolean"
+        },
+        "finderRunning": {
+          "type": "boolean"
+        },
+        "secureToken": {
+          "enum": [
+            "enabled",
+            "disabled",
+            "unavailable"
+          ]
+        },
+        "volumeOwner": {
+          "enum": [
+            "yes",
+            "no",
+            "unavailable"
+          ]
+        },
+        "sipEnabled": {
+          "type": "boolean"
+        },
+        "authenticatedRootEnabled": {
+          "type": "boolean"
+        },
+        "gatekeeperEnabled": {
+          "type": "boolean"
+        },
+        "observedAtUTC": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "vncConnect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "action",
+        "requestNonce",
+        "tartPid",
+        "tartGuardianPid",
+        "port",
+        "vncPasswordBytes",
+        "budgetMs"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-mac-private-vnc-v1"
+        },
+        "action": {
+          "const": "connect"
+        },
+        "requestNonce": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "tartPid": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 2147483647
+        },
+        "tartGuardianPid": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65535
+        },
+        "vncPasswordBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "budgetMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 180000
+        },
+        "guardianEndpoint": {
+          "type": "string",
+          "pattern": "^/private/tmp/aglit-tart-update-[A-Za-z0-9_-]+/owner\\.sock$"
+        }
+      }
+    },
+    "vncInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "action",
+        "requestNonce",
+        "expectedFrameSha256",
+        "guestPasswordBytes"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-mac-private-vnc-v1"
+        },
+        "action": {
+          "const": "type-password"
+        },
+        "requestNonce": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "expectedFrameSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "guestPasswordBytes": {
+          "const": 64
+        }
+      }
+    },
+    "vncObserve": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "action",
+        "requestNonce"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-mac-private-vnc-v1"
+        },
+        "action": {
+          "enum": [
+            "observe-login",
+            "observe-desktop",
+            "close"
+          ]
+        },
+        "requestNonce": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "vncResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "requestNonce",
+        "state",
+        "frameSha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-mac-private-vnc-result-v1"
+        },
+        "requestNonce": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "state": {
+          "enum": [
+            "connected",
+            "login-layout-recognized",
+            "desktop-layout-observed",
+            "layout-unrecognized",
+            "password-submitted",
+            "closed"
+          ]
+        },
+        "frameSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "checkpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "binding",
+        "enrolled",
+        "firstBoot",
+        "coldBoot",
+        "firstDesktopFrameSha256",
+        "coldDesktopFrameSha256",
+        "observedAtUTC",
+        "runtimeReady",
+        "modelAccountsCopied",
+        "distributionEligible"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-mac-first-desktop-checkpoint-v1"
+        },
+        "binding": {
+          "$ref": "#/$defs/binding"
+        },
+        "enrolled": {
+          "$ref": "#/$defs/enrolled"
+        },
+        "firstBoot": {
+          "$ref": "#/$defs/observation"
+        },
+        "coldBoot": {
+          "$ref": "#/$defs/observation"
+        },
+        "firstDesktopFrameSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "coldDesktopFrameSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "observedAtUTC": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "runtimeReady": {
+          "const": false
+        },
+        "modelAccountsCopied": {
+          "const": false
+        },
+        "distributionEligible": {
+          "const": false
+        }
+      }
+    }
+  }
+}

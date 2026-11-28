@@ -996,7 +996,8 @@
             "deploy:staging",
             "deploy:staging-check",
             "deploy:staging-verify",
-            "deploy"
+            "deploy",
+            "store:mac:release"
           ]
         },
         "scriptSha256": {

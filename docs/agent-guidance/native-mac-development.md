@@ -48,7 +48,7 @@ and the mini computer only moves to a higher version.
 ```sh
 (cd packages/desktop-app && \
   AGLIT_PACKAGE_CD_SOURCE_COMMIT=$(git rev-parse HEAD) pnpm run build:production)
-node packages/host-app/scripts/install-dev-mini-computer-runtime.cjs \
+node packages/desktop-app/controller-dev/install-dev-mini-computer-runtime.cjs \
   --profile-id UUID --app "/absolute/Aglit AI.app"
 ```
 
@@ -100,8 +100,8 @@ The explicit preparation command uses the repository's public checksum-pinned
 pnpm 12.6.0, pinned YAML parser and canonical Host-only dependency projection:
 
 ```sh
-node packages/host-app/scripts/prepare-mac-host.cjs
-node packages/host-app/scripts/start-mac-host.cjs --compile-only
+node packages/desktop-app/controller-dev/prepare-mac-host.cjs
+node packages/desktop-app/controller-dev/start-mac-host.cjs --compile-only
 ```
 
 It preserves the original manifests and lockfile, projects only the Host's
@@ -120,7 +120,7 @@ If global Corepack is unavailable, run the direct Node source entry instead of
 repairing shared tool state:
 
 ```sh
-node packages/host-app/scripts/start-mac-host.cjs
+node packages/desktop-app/controller-dev/start-mac-host.cjs
 ```
 
 Run the source launcher from the existing authorized Terminal or SSH session.

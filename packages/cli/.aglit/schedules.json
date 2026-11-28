@@ -2,6 +2,8 @@
   "version": 1,
   "branches": {
     "mac": "Desktop and CLI (Mac)",
-    "windows": "Desktop and CLI (Windows)"
+    "windows": "Desktop and CLI (Windows)",
+    "mac-store": "Desktop and CLI (Mac App Store)",
+    "windows-store": "Desktop and CLI (Microsoft Store)"
   }
 }

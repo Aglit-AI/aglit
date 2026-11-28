@@ -1,0 +1,109 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "attemptId",
+    "vmId",
+    "restoreId",
+    "nativeOwnerSha256",
+    "enrollmentSha256",
+    "checkpointSha256",
+    "configurationSha256",
+    "startedAtUTC",
+    "state",
+    "bootSessionUuid",
+    "guardianPid",
+    "tartPid",
+    "desktopFrameSha256"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-customer-mac-factory-recovery-v1"
+    },
+    "attemptId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+    },
+    "vmId": {
+      "type": "string",
+      "pattern": "^aglit-[a-f0-9-]{36}$"
+    },
+    "restoreId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+    },
+    "nativeOwnerSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "enrollmentSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "checkpointSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "configurationSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "startedAtUTC": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "state": {
+      "enum": [
+        "opening",
+        "verified",
+        "closed",
+        "failed"
+      ]
+    },
+    "bootSessionUuid": {
+      "anyOf": [
+        {
+          "const": null
+        },
+        {
+          "type": "string",
+          "pattern": "^[A-Fa-f0-9-]{36}$"
+        }
+      ]
+    },
+    "guardianPid": {
+      "anyOf": [
+        {
+          "const": null
+        },
+        {
+          "type": "integer",
+          "minimum": 1
+        }
+      ]
+    },
+    "tartPid": {
+      "anyOf": [
+        {
+          "const": null
+        },
+        {
+          "type": "integer",
+          "minimum": 1
+        }
+      ]
+    },
+    "desktopFrameSha256": {
+      "anyOf": [
+        {
+          "const": null
+        },
+        {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      ]
+    }
+  }
+}

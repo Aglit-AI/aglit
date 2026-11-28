@@ -4,6 +4,7 @@ const { execFileSync } = require('node:child_process');
 const { nativePackageManager } = require('./native-package-manager.cjs');
 const { buildCacheEnvironment } = require('./pipeline-build-cache.cjs');
 const { acquireStore, assertCapacity, assertFreeSpace } = require('./pipeline-package-store.cjs');
+const {desktopPath,frozenToolchainPath}=require('./store-controller-toolchain.cjs');
 const resources = { 'public-worker': 'public-api', testflight: 'mobile/ios', 'google-play': 'mobile/android', website: 'web/site', 'web-app': 'web/app', 'customer-download-mac':'customer-download/mac', 'customer-download-win':'customer-download/win' };
 const downloadHost=job=>['customer-download-mac','customer-download-win'].includes(job.resourceId);
 function pipelineRoot(config) {
@@ -282,7 +283,7 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   const pipelineName = path.basename(require('./pipeline-package-root.cjs').pipelinePackageRoot(lane.source));
   // Desktop publication uses the same pinned npm client as the CLI publisher.
   const desktopFilters = ['@aglit-ai/desktop-app...', '@aglit-ai/cli'];
-  const filters = packageName === 'host-app' ? ['@aglit-ai/host-app...']
+  const filters = packageName === 'host-app' ? [frozenToolchainPath(lane.source,job.sha)===desktopPath?'@aglit-ai/desktop-store-controller...':'@aglit-ai/host-app...']
     : deployment ? desktopFilters
     : packageName === 'desktop-app'
       ? [...desktopFilters, '@aglit-ai/' + pipelineName + '...', '@aglit-ai/public-api...']
@@ -296,7 +297,8 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   const packageImportMethod = importer.packageImportMethod(packageName);
   const nativeSharing = process.platform === 'darwin' && packageImportMethod === 'clone';
   const hostDependencies = packageName === 'host-app'
-    ? require('./pipeline-host-dependencies.cjs').planHostDependencies(lane.source,job.sha,lane.runnerDependencyRoot,lane.lane) : null;
+    ? require('./pipeline-host-dependencies.cjs').planHostDependencies(lane.source,job.sha,lane.runnerDependencyRoot,lane.lane,
+      {desktopStore:frozenToolchainPath(lane.source,job.sha)===desktopPath}) : null;
   const pm = nativePackageManager('pnpm');
   const managerVersion = execFileSync(pm.executable, [...pm.args, '--version'], { cwd: lane.source, env: { ...process.env, ...lane.env, CI: 'true' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, maxBuffer: 4096 }).trim();
   const declaredManager = JSON.parse(fs.readFileSync(path.join(lane.source, 'package.json'), 'utf8')).packageManager;

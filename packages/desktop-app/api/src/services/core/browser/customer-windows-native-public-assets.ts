@@ -10,7 +10,7 @@ import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationRece
 import { CustomerWindowsInferenceCustody } from '../../../../../electron/customer-windows-inference-custody';
 import { assertCustomerNativeBrowserSession } from './customer-native-browser-client';
 import { customerNativePublicAssetsSource, customerNativePublicAssetsGuardCount } from '../../../../../../host-setup-shared/src/contracts/customer-native-public-assets';
-import { customerWindowsNativeAppConnection } from '../../../../../../host-app/electron/customer-windows-native-app-connection';
+import { customerWindowsNativeAppConnection } from '../../../../../controller-support/customer-windows-native-app-connection';
 import { customerWindowsInitialCodexInstallSource } from './customer-windows-initial-codex';
 
 const criticalFiles = Object.freeze([

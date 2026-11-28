@@ -1,0 +1,131 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { computerIdPattern, type VmComputer } from '../api/src/services/computers/model';
+import { unavailableVm, type VmModule, type VmResult, type VmObservation } from '../api/src/services/computers/vm';
+import { createCustomerControllerStorage } from './customer-controller-storage';
+import { NativeCustomerMacGuestAuthority } from './customer-mac-guest-authority';
+import { createCustomerLocalOsOwner } from './customer-local-os-owner';
+import { LocalMacGuestController } from './local-mac-guest';
+import { CustomerMacStoreCustody } from './customer-mac-store-custody';
+import { admitDesktopMacVmRuntime } from './customer-mac-store-runtime';
+
+const namespace = 'customer-mac-store-guest-v1';
+const bootstrapKey = 'desktop-runtime-ready';
+const unavailable = () => unavailableVm('darwin');
+const success = <T>(value:T):VmResult<T> => ({ok:true,value});
+const failed = (reason:string):Extract<VmResult,{ok:false}> => ({ok:false,code:'engine-failed',reason});
+
+function privateDirectory(directory:string, create=false):boolean {
+  if(create)try{fs.mkdirSync(directory,{mode:0o700});}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
+  let value:fs.Stats;
+  try{value=fs.lstatSync(directory);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return false;throw error;}
+  if(!value.isDirectory()||value.isSymbolicLink()||value.uid!==process.getuid?.()||(value.mode&0o077)||fs.realpathSync(directory)!==directory)
+    throw Error('Original private Desktop VM profile required');
+  return true;
+}
+
+/** Native setup records are per catalog computer, separate from its disks and
+ * from every Store profile. Accounts belong exclusively to the guest. */
+export function createDesktopMacVmModule(input:{profile:string;version:string;assertRuntime():void}):VmModule {
+  const root=path.join(input.profile,'computers','mac-native-v1');
+  let admitted:ReturnType<typeof admitDesktopMacVmRuntime>|undefined;
+  const admit=()=>admitted??=admitDesktopMacVmRuntime(input.version).catch(error=>{admitted=undefined;throw error;});
+  type Context = {
+    custody: CustomerMacStoreCustody;
+    controller: LocalMacGuestController;
+    storage: ReturnType<typeof createCustomerControllerStorage>;
+    ready(): Promise<boolean>;
+  };
+  const contexts=new Map<string,Context>();
+
+  async function open(computer:VmComputer,create=false):Promise<Context|null> {
+    input.assertRuntime();
+    const runtime=await admit();
+    const directory=path.join(root,computer.id);
+    if(computer.platform!=='darwin'||!computerIdPattern.test(computer.id)||path.dirname(directory)!==root)throw Error('Original Desktop VM identity required');
+    const catalog=path.dirname(root);
+    if(!privateDirectory(catalog)||!privateDirectory(root,create)||!privateDirectory(directory,create))return null;
+    const previous=contexts.get(computer.id);
+    if(previous)return previous;
+    if (!create && (!fs.existsSync(path.join(directory,'controller-setup-v1')) ||
+        !fs.existsSync(path.join(directory,'customer-local-owner','installation-id')))) return null;
+    const original=fs.lstatSync(directory);
+    const live=()=>{
+      input.assertRuntime();
+      if(!privateDirectory(directory))throw Error('Original Desktop VM profile missing');
+      const observed=fs.lstatSync(directory);
+      if(original.ino!==observed.ino||original.dev!==observed.dev)throw Error('Original Desktop VM profile changed');
+    };
+    const storage=createCustomerControllerStorage(directory,live,runtime);
+    const localPrincipal=createCustomerLocalOsOwner(directory,live);
+    const ready=async()=>await storage.get(namespace,bootstrapKey)===`aglit-${computer.id}`;
+    const custody=new CustomerMacStoreCustody({profile:directory,appBundle:path.resolve(process.resourcesPath,'../..'),storage,
+      catalogId:computer.id,localPrincipal,assertRuntime:live,configurationReady:ready,configurationComplete:ready},runtime);
+    const controller=new LocalMacGuestController(undefined,new NativeCustomerMacGuestAuthority(custody));
+    const context={custody,controller,storage,ready};
+    contexts.set(computer.id,context);
+    return context;
+  }
+
+  async function inspect(computer:VmComputer):Promise<VmResult<VmObservation>> {
+    const runtime=await admit().catch(()=>null);
+    if(!runtime)return unavailable();
+    try{
+      const context=await open(computer);
+      if(!context){
+        // A missing catalog profile is not proof that a partial allocation did not happen.
+        try{fs.lstatSync(path.join(runtime.vmRoot,computer.id));return success('unresolved');}
+        catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return success('unallocated');throw error;}
+      }
+      const state=await context.custody.inspectDesktop();
+      if(state==='unallocated'||state==='unresolved')return success(state);
+      return success(await context.ready()?state:state==='stopped'?'setup-stopped':'unresolved');
+    }catch{return success('unresolved');}
+  }
+
+  async function connect(computer:VmComputer,provision:boolean):Promise<VmResult> {
+    try{
+      const context=await open(computer,provision);
+      if(!context)return failed('The original macOS VM profile is unavailable.');
+      if (provision) {
+        const original = await context.custody.current();
+        if (original.state === 'new') await context.custody.create(computer.resources);
+        else if (original.state !== 'enrolled' || await context.custody.inspectDesktop() !== 'stopped')
+          return failed('The original macOS VM could not confirm it was safe to resume setup.');
+      } else if(!await context.ready())return failed('Finish setup for the original macOS VM before restarting it.');
+      const options=await context.custody.options();
+      if (provision) await context.custody.ensureDesktopDisk(computer.resources.diskGB);
+      if(options.vmId!==`aglit-${computer.id}`)throw Error('Original Desktop VM identity changed');
+      const runtime=await context.controller.start(options);
+      if(runtime.status.state!=='ready'||runtime.status.vmId!==options.vmId)throw Error('Original VM runtime has not started');
+      await context.storage.put(namespace,bootstrapKey,options.vmId);
+      return success(undefined);
+    }catch{return failed('The macOS VM or its guest runtime could not finish starting. The original files were preserved.');}
+  }
+
+  return {
+    inspect,
+    provision:computer=>connect(computer,true),
+    start:computer=>connect(computer,false),
+    async stop(computer){
+      try{
+        const context=await open(computer);
+        if(!context)return failed('The original macOS VM is unavailable.');
+        const activeId = context.controller.getStatus().vmId;
+        if (activeId !== undefined) await context.controller.stop(`aglit-${computer.id}`);
+        await context.custody.stopVendorGuestExplicitly();
+        const state=await context.custody.inspectDesktop();
+        return state==='stopped'?success(undefined):failed('The macOS VM could not confirm that it stopped.');
+      }catch{return failed('The macOS VM did not confirm shutdown.');}
+    },
+    async delete(computer){
+      try{
+        const context=await open(computer);
+        if(!context||await context.custody.inspectDesktop()!=='stopped')return failed('Stop the original macOS VM before removing it.');
+        await context.custody.deleteComputer();
+        await context.storage.put(namespace,bootstrapKey,null);
+        return success(undefined);
+      }catch{return failed('The original macOS VM could not be removed safely.');}
+    },
+  };
+}
