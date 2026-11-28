@@ -22,7 +22,9 @@ const history = createNativeSessionHistoryRuntime({
     isReassignedSourceChat(storage.userDataPath, taskId, scope),
   getTaskTitle: async taskId => {
     const { TaskService } = await import('../task/task-service');
-    return (await container.resolve(TaskService).getTask(taskId))?.name;
+    // A catalogue label needs only the admitted definition. Detail hydration also
+    // scans the task catalogue and latest run for every returned chat.
+    return (await container.resolve(TaskService).getTaskForExecution(taskId))?.name;
   },
   getUserDataPath: () => PathManager.getUserDataPath(),
   getBundledPythonHomePath: () => PathManager.getBundledPythonHomePath(),

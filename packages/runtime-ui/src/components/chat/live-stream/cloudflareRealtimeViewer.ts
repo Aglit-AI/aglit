@@ -401,6 +401,8 @@ export class CloudflareRealtimeViewer {
   }
 
   detachEventHandlers(): void {
+    this.pendingTakeControl = false;
+    this.clearTakeControlRetry();
     this.options.onCursor = undefined;
     this.options.onDisconnectDiagnostic = undefined;
     this.options.onInputStateChange = undefined;

@@ -1,6 +1,6 @@
 'use strict';
 const { CodexAdapter } = require('./codex-adapter.cjs');
-const { visibleUserMessage, visibleNativeUserPreview } = require('./prompt.cjs');
+const { isNativeMailboxContinuation, visibleUserMessage, visibleNativeUserPreview } = require('./prompt.cjs');
 const { createCodexVoiceTranscript, codexVoiceMessage } = require('./codex-voice.cjs');
 
 /** Scope is supplied by the admitted runtime, never by HTTP input or the saved pointer itself. */
@@ -208,6 +208,8 @@ class CodexHistory {
       const content = item.type === 'agentMessage' ? item.text :
         (item.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('\n');
       if (typeof content !== 'string') throw new Error('Invalid native message');
+      if (item.type === 'userMessage' && !item.clientId && item.content?.length === 1 &&
+          item.content[0].type === 'text' && isNativeMailboxContinuation(content)) continue;
       messages.push({ id, role: item.type === 'userMessage' ? 'user' : 'assistant',
         content: item.type === 'userMessage' ? visibleUserMessage(content) : content,
         timestamp: typeof (entry.startedAtMs ?? item.startedAtMs) === 'number'

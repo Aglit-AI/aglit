@@ -388,7 +388,7 @@ export function useMobileChatWebViewBridge(props: any) {
         return;
       }
 
-      if (parsed.type === 'nativeDeviceAssetRead' || parsed.type === 'nativeDeviceRecentChats') {
+      if (parsed.type === 'nativeDeviceAssetRead' || parsed.type === 'nativeDeviceRecentChats' || parsed.type === 'nativeDeviceTaskCancel') {
         const destination = responseWebViewRef.current;
         if (!destination || typeof parsed.id !== 'string' || !/^[A-Za-z0-9-]{1,100}$/.test(parsed.id)) return;
         let result: unknown = null;
@@ -401,7 +401,8 @@ export function useMobileChatWebViewBridge(props: any) {
           result = await onNativeDeviceRead(parsed);
         } catch (failure) {
           const status = Number((failure as { status?: unknown })?.status);
-          error = { message: 'Device read failed', status: Number.isInteger(status) && status >= 400 && status <= 599 ? status : 403 };
+          error = { message: parsed.type === 'nativeDeviceTaskCancel' ? 'Device action could not be confirmed' : 'Device read failed',
+            status: Number.isInteger(status) && status >= 400 && status <= 599 ? status : 403 };
         } finally { if (admitted) nativeDeviceReadCountRef.current -= 1; }
         if (responseWebViewRef.current !== destination) return;
         injectSafeMobileJavaScript(destination, 'native-device-read-response',

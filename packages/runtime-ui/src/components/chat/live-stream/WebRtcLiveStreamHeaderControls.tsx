@@ -82,6 +82,7 @@ type WebRtcLiveStreamHeaderControlsProps = {
   isFullscreenLike?: boolean;
   isStreamRotated?: boolean;
   keyboardPanelHost?: HTMLElement | null;
+  portalInlineKeyboardPanel?: boolean;
   showDesktopActionControls?: boolean;
   showAppPickerControl?: boolean;
   hidePointerMode?: boolean;
@@ -136,6 +137,7 @@ export function WebRtcLiveStreamHeaderControls({
   isFullscreenLike = false,
   isStreamRotated = false,
   keyboardPanelHost = null,
+  portalInlineKeyboardPanel = false,
   showDesktopActionControls = true,
   showAppPickerControl = true,
   hidePointerMode = false,
@@ -314,6 +316,7 @@ export function WebRtcLiveStreamHeaderControls({
     !isPhysicalLandscapeViewport &&
     !isFullscreenLike &&
     !isStreamRotated &&
+    !portalInlineKeyboardPanel &&
     keyboardPanelHost != null;
   const panelActionButtonClass = isTouchLayout
     ? 'min-w-0 rounded-md border border-white/25 bg-black px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-zinc-900'
@@ -1058,7 +1061,7 @@ export function WebRtcLiveStreamHeaderControls({
               <div
                 ref={keyboardPanelRef}
                 data-testid="webrtc-keyboard-panel"
-                className={`stream-window-panel z-40 rounded-2xl p-2 shadow-2xl ${
+                className={`stream-window-panel ${portalInlineKeyboardPanel ? 'z-[90]' : 'z-40'} rounded-2xl p-2 shadow-2xl ${
                   isTouchLayout
                     ? shouldPortalKeyboardPanelBelowStream
                       ? 'relative w-full rounded-none border-x-0 border-b-0'
@@ -1289,7 +1292,7 @@ export function WebRtcLiveStreamHeaderControls({
                 ) : null}
               </div>
             );
-            return dockedDesktopPanel && typeof document !== 'undefined'
+            return (dockedDesktopPanel || portalInlineKeyboardPanel) && typeof document !== 'undefined'
               ? createPortal(keyboardPanel, document.body)
               : shouldPortalKeyboardPanelBelowStream && keyboardPanelHost
                 ? createPortal(keyboardPanel, keyboardPanelHost)

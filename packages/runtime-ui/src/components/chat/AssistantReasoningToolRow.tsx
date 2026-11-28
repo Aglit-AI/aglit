@@ -187,10 +187,9 @@ export const AssistantReasoningToolRow = React.memo(
                 {row.text || row.toolDisplayName}
               </button>
             ) : null}
-            <span className="shrink-0 whitespace-nowrap text-right text-[8px] leading-tight text-neutral-400">
-              {cleanedTimestampLabel}
-            </span>
-            {row.model && <span className="min-w-0 break-words text-[8px] leading-tight text-[var(--aglit-color-secondary)]">{row.model}</span>}
+            <HoverScrollTitle holdToScroll className="max-w-full text-[8px] leading-tight text-[var(--aglit-color-secondary)]">
+              {row.model ? `${cleanedTimestampLabel} · ${row.model}` : cleanedTimestampLabel}
+            </HoverScrollTitle>
           </div>
           {previewNode ? <div className="mt-2">{previewNode}</div> : null}
         </div>

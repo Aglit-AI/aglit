@@ -137,8 +137,10 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
     const registered = await storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
     if (!registered || registered.userId !== owner.ownerId || registered.deviceId !== config.remoteAccessDeviceId)
       throw Error('Original registered Computer Use owner required');
-    const employee = await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployee();
-    return { profileRoot: profile, deviceId: registered.deviceId, employeeId: employee.id,
+    const employee = await container.resolve<EmployeeManagementService>('EmployeeManagementService')
+      .getInstalledEmployeeScope(registered.deviceId);
+    if (!employee) throw Error('Persistent installed employee assignment unavailable');
+    return { profileRoot: profile, deviceId: registered.deviceId, employeeId: employee.employeeId,
       ownerId: owner.ownerId, email: owner.email, sessionId: owner.sessionId };
   });
   app.once('before-quit', releaseHistoryOwner);

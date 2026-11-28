@@ -681,9 +681,11 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       window.removeEventListener('keyup', handleExitShortcut, true);
     };
   }, [isDeviceExpanded, isPreview, streamType, toggleDesktopFullscreen]);
-  const [largeInputViewport, setLargeInputViewport] = useState(false);
+  const [embeddedDesktopInputAvailable, setEmbeddedDesktopInputAvailable] = useState(false);
   useEffect(() => {
-    const update = () => setLargeInputViewport(isFloatingChatViewport(window));
+    const update = () => setEmbeddedDesktopInputAvailable(
+      isFloatingChatViewport(window) || (!selectedPeripheral && detectMobileEmbed()),
+    );
     update();
     window.addEventListener('resize', update);
     window.addEventListener('aglitMobileBridgeReady', update);
@@ -691,9 +693,9 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       window.removeEventListener('resize', update);
       window.removeEventListener('aglitMobileBridgeReady', update);
     };
-  }, []);
-  const canUseEmbeddedDesktopInput = streamType === 'desktop' && !isPreview && largeInputViewport;
-  const isInputSurfaceExpanded = isDeviceExpanded || canUseEmbeddedDesktopInput;
+  }, [selectedPeripheral]);
+  const canUseEmbeddedDesktopInput = streamType === 'desktop' && !isPreview && embeddedDesktopInputAvailable;
+  const canUseInputSurface = isDeviceExpanded || canUseEmbeddedDesktopInput;
   const [desktopInputControl, setDesktopInputControl] = useState<RemoteDesktopInputControlUiState>({
     connectedEmails: [],
     hasControl: false,
@@ -779,7 +781,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     shouldAttachOwnedDedicatedWebRtc &&
     (!deviceDesktop || Boolean(employeeId)) &&
     !interactionBlocked &&
-    isInputSurfaceExpanded &&
+    canUseInputSurface &&
     hasInteractionContext &&
     webRtcConnected &&
     (!registeredDeviceId || assignedDevices.selected?.capabilities.some(capability =>
@@ -1441,6 +1443,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     />
   ) : undefined;
 
+  const showInlineMobileDesktopActions = !isDeviceExpanded && showControls && isRtcInteractive &&
+    canUseEmbeddedDesktopInput && detectMobileEmbed();
   const renderKeyboardActionControl = () => (
     <div className="flex h-full w-full items-center justify-center gap-2">
       <WebRtcLiveStreamHeaderControls
@@ -1493,7 +1497,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         isFullscreenLike={isDeviceExpanded}
         isStreamRotated={streamRotationEnabled}
         keyboardPanelHost={keyboardPanelHost}
-        showDesktopActionControls={showDesktopActionControls || selectedPeripheral}
+        portalInlineKeyboardPanel={showInlineMobileDesktopActions}
+        showDesktopActionControls={showDesktopActionControls || selectedPeripheral || showInlineMobileDesktopActions}
         phoneControls={selectedPhone}
         showAppPickerControl={showAppPickerControl && !selectedPeripheral}
         hidePointerMode={selectedPhone}
@@ -1518,6 +1523,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   );
 
   const floatingRightContent = (
+    showInlineMobileDesktopActions ||
     (isDeviceExpanded && (showDesktopActionControls || selectedPeripheral)) ||
     (!isDeviceExpanded && !isPreview && deviceDesktop && showDesktopActionControls)
   )
@@ -1616,6 +1622,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         previewBodyHeight={previewBodyHeight}
         isPreview={isPreview}
         isInteractive={isRtcInteractive && !appControlPickerOpen}
+        canUseEmbeddedDesktopInput={canUseEmbeddedDesktopInput}
         onNativeFullscreenChange={setIsNativePlayerFullscreen}
         desktopInputControl={
           collaboration.state || (streamType === 'desktop' && !selectedPeripheral) ? desktopInputControl : undefined

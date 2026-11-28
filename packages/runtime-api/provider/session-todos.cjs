@@ -60,7 +60,7 @@ class SessionTodoService {
         const previousWrite = pendingTodoWrites.get(todoPath) ?? Promise.resolve();
         const mutation = previousWrite.then(async () => {
             const todoList = await this.loadTodoList(todoPath);
-            return mutate(todoList, () => this.persistence.write(todoPath, JSON.stringify(todoList, null, 2)));
+            return mutate(todoList, () => this.persistence.write(todoPath, JSON.stringify(todoList, null, 2), { employeeId, sessionId }));
         });
         const tail = mutation.catch(() => {});
         pendingTodoWrites.set(todoPath, tail);

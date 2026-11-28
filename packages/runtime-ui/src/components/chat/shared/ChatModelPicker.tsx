@@ -98,6 +98,11 @@ const effortLabel = (effort: string) => effort === 'xhigh' ? 'Extra high' : effo
 const effectiveEffort = (value?: ProviderModelSettings | null, defaults?: ProviderModelSettings | null) =>
   value?.reasoningEffort ?? defaults?.reasoningEffort;
 
+type ChatModelCatalogSnapshot = { scope: string; local?: RuntimeApi.GetAgentModelCatalogOutput; full?: RuntimeApi.GetAgentModelCatalogOutput; failed?: boolean };
+// Display-only cache. Account, device and authorization epoch remain part of its identity;
+// the backend still validates every model selection and inference request.
+const chatModelCatalogCache = new Map<string, ChatModelCatalogSnapshot>();
+
 function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatModelPickerProps, open = true) {
   const epoch = useRemoteScopeStore(state => state.cacheEpoch);
   const authReady = useRemoteScopeStore(state => state.authReady);
@@ -106,7 +111,7 @@ function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatMo
   const account = useRemoteScopeStore(state => state.activeContext?.authenticatedEmail);
   const connectionPending = remoteEnabled && !authReady;
   const scope = JSON.stringify([employeeId, deviceId, routeDeviceId, epoch, account]);
-  const [catalog, setCatalog] = useState<{ scope: string; local?: RuntimeApi.GetAgentModelCatalogOutput; full?: RuntimeApi.GetAgentModelCatalogOutput; failed?: boolean }>();
+  const [catalog, setCatalog] = useState<ChatModelCatalogSnapshot | undefined>(() => chatModelCatalogCache.get(scope));
   const [attempt, setAttempt] = useState(0);
   const canLoad = !connectionPending || (open && Boolean(connectForCatalog));
   useEffect(() => {
@@ -118,10 +123,17 @@ function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatMo
       ...(localOnly ? { local_only: true } : {}),
       ...(nativeMobile ? { use_model_proxy: false } : {}) }, deviceId ?? undefined).then(({ catalog_result: data }) => {
       if (!data?.success) throw new Error('Model catalog unavailable');
-      if (active) setCatalog(previous => ({
-        ...(previous?.scope === scope ? previous : {}), scope,
-        ...(localOnly ? { local: data } : { full: data, failed: false }),
-      }));
+      if (active) {
+        const snapshot = {
+          ...chatModelCatalogCache.get(scope), scope,
+          ...(localOnly ? { local: data } : { full: data, failed: false }),
+        };
+        chatModelCatalogCache.delete(scope);
+        chatModelCatalogCache.set(scope, snapshot);
+        while (chatModelCatalogCache.size > 32)
+          chatModelCatalogCache.delete(chatModelCatalogCache.keys().next().value!);
+        setCatalog(snapshot);
+      }
     });
     const readLocal = () => isMobileNativeRuntimeView() ? Promise.resolve(true) : read(true).then(() => true, () => false);
     const load = async () => {
@@ -132,12 +144,12 @@ function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatMo
       await read(false);
     };
     void load().catch(() => {
-      if (active) setCatalog(previous => ({ scope, local: previous?.scope === scope ? previous.local : undefined, failed: true }));
+      if (active) setCatalog(previous => ({ ...(previous?.scope === scope ? previous : chatModelCatalogCache.get(scope)), scope, failed: true }));
     });
     return () => { active = false; };
   }, [employeeId, deviceId, scope, attempt, connectionPending, connectForCatalog, canLoad]);
 
-  const current = catalog?.scope === scope ? catalog : undefined;
+  const current = catalog?.scope === scope ? catalog : chatModelCatalogCache.get(scope);
   return {
     data: (!connectionPending ? current?.full : undefined) ?? current?.local,
     connectionPending: connectionPending && !connectForCatalog,

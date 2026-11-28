@@ -127,8 +127,10 @@ export const claimCloudflareRealtimeViewer = (key: string): CloudflareRealtimeVi
 
 export const claimPendingCloudflareRealtimeViewer = async (
   key: string,
+  isCurrent: () => boolean,
   waitMs = 250
 ): Promise<CloudflareRealtimeViewer | null> => {
+  if (!isCurrent()) return null;
   const claimed = claimCloudflareRealtimeViewer(key);
   if (claimed || !consumeCloudflareRealtimeViewerHandoffRequest(key) || waitMs <= 0) {
     return claimed;
@@ -137,6 +139,7 @@ export const claimPendingCloudflareRealtimeViewer = async (
   const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {
     await new Promise<void>(resolve => setTimeout(resolve, 16));
+    if (!isCurrent()) return null;
     const parked = claimCloudflareRealtimeViewer(key);
     if (parked) {
       return parked;

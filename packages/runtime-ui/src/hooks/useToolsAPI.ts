@@ -251,7 +251,7 @@ export async function executeTool<
   const activeRemoteContext = useRemoteScopeStore.getState().activeContext;
   const explicitDeviceId = deviceId?.trim();
   const resolvedRemoteEmployeeId =
-    isRemoteChatMode && (!explicitDeviceId || activeRemoteContext?.deviceId === explicitDeviceId)
+    isRemoteChatMode && !explicitDeviceId
       ? normalizeExecutionEmployeeId(activeRemoteContext?.resolvedEmployeeId)
       : null;
   const remoteRuntimeEnabled = typeof window !== 'undefined' ? getRemoteRuntime().enabled : false;

@@ -3143,7 +3143,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                         onClick: (event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) =>
                           handleConversationLinkClick(event, summary, context),
                         className: `group relative flex ${previewFrameSrc ? 'min-h-[80px]' : 'min-h-[60px]'} min-w-0 flex-1 items-center rounded-lg px-3 py-2.5 text-left no-underline transition-all hover:bg-neutral-100 ${
-                          isSelectedConversation ? 'bg-blue-50 ring-1 ring-blue-200' : ''
+                          isSelectedConversation
+                            ? 'bg-blue-50 ring-1 ring-blue-200 [@media(prefers-color-scheme:dark)]:bg-blue-950 [@media(prefers-color-scheme:dark)]:ring-blue-700'
+                            : ''
                         } ${
                           isOpenInDock
                             ? 'hover:ring-1 hover:ring-black/30 hover:shadow-[0_0_10px_rgba(0,0,0,0.22)]'

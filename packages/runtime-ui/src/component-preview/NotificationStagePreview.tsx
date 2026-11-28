@@ -63,10 +63,12 @@ const transcripts: Record<string, Array<['user' | 'assistant', string]>> = {
 };
 const chat = (sessionId: string, extra: Record<string, unknown>) => ({
   id: sessionId, employeeId: employee, agentName: 'Maya', messages: said(sessionId, transcripts[sessionId] ?? []), lastActivity: requestedAt,
-  sessionContext: { deviceId: device }, ...extra,
+  sessionContext: { deviceId: device, providerSettings: { chatModel: 'gpt-5' } }, ...extra,
 });
 const conversations: Record<string, unknown> = {
-  'preview-approval': chat('preview-approval', { pendingApprovals: [{
+  'preview-approval': chat('preview-approval', {
+    sessionContext: { deviceId: device, providerSettings: { chatModel: 'gpt-5', reasoningEffort: 'medium' }, reasoningEffortOverride: 'xhigh' },
+    pendingApprovals: [{
     id: 'approval-1', type: 'tool', status: 'pending', sessionId: 'preview-approval', employeeId: employee,
     tool: { name: 'shell', arguments: { command: 'git push origin HEAD:dev-swarm' } },
     approvalRequest: 'Push 2 files to dev-swarm?', riskScore: 72,

@@ -15,6 +15,7 @@ import { resolveToolPresentationModel } from '../../stores/toolPresentationStore
 import MarkdownRenderer from '../MarkdownRenderer';
 import { AssistantReasoningToolRow, type ToolSegment } from './AssistantReasoningToolRow';
 import { stripPastedTags } from './PastedContentInput';
+import { HoverScrollTitle } from './shared/HoverScrollTitle';
 import { timelineModelLabel } from './timelineModelLabel';
 import { doesExecutionMatchPendingApproval } from './shared/toolPresentationModel';
 import {
@@ -830,26 +831,9 @@ export const AssistantReasoningTimeline = memo(
                           enableBreaks
                         />
                       </div>
-                      <span className="shrink-0 text-right text-[8px] text-neutral-400 leading-tight">
-                        {(() => {
-                          // Split into date and time parts, keep time+AM/PM together
-                          const clean = timestampLabel.replace(/,/g, '');
-                          const parts = clean.split(' ');
-                          const timeIdx = parts.findIndex(p => p.includes(':'));
-                          if (timeIdx > 0) {
-                            const dateParts = parts.slice(0, timeIdx).join(' ');
-                            const timeParts = parts.slice(timeIdx).join(' ');
-                            return (
-                              <>
-                                <span className="block">{dateParts}</span>
-                                <span className="block">{timeParts}</span>
-                              </>
-                            );
-                          }
-                          return clean;
-                        })()}
-                      </span>
-                      {row.model && <span className="max-w-[40%] break-words text-[8px] leading-tight text-[var(--aglit-color-secondary)]">{row.model}</span>}
+                      <HoverScrollTitle holdToScroll className="max-w-[45%] shrink-0 text-[8px] leading-tight text-[var(--aglit-color-secondary)]">
+                        {row.model ? `${timestampLabel} · ${row.model}` : timestampLabel}
+                      </HoverScrollTitle>
                     </div>
                   </div>
                 </div>

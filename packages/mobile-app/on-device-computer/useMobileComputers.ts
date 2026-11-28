@@ -225,7 +225,7 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
       const guests = await openLocalComputerRegistry(DEVICE_LOCAL_COMPUTER_SCOPE); current();
       const available = await guests.list({ limit: 100 }); current(); owner.assertCurrent();
       for (const ref of available.computers) {
-        if (await guests.isDeleting(ref.id) || (ownedDefault && !await guests.isConfigured(ref))) continue;
+        if (await guests.isDeleting(ref.id) || !await guests.isConfigured(ref)) continue;
         current(); owner.assertCurrent();
         return { ref, source: guests };
       }
@@ -237,12 +237,11 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
     if (!registry) { setSeed(null); return; }
     let alive = true;
     void readPhoneEmployee().then(async ({ ref, source }) => {
+      const configured = await source.isConfigured(ref);
       if (!alive || scope.current !== accountScope) return;
-      setSeed({ registry, verifiedAccountKey, ref });
+      setSeed(configured ? { registry, verifiedAccountKey, ref } : null);
       const owner = authority.current;
-      if (automatic || source !== registry || !owner || owner.accountId !== accountId) return;
-      owner.assertCurrent();
-      if (!await registry.isConfigured(ref) || !alive || scope.current !== accountScope) return;
+      if (!configured || automatic || source !== registry || !owner || owner.accountId !== accountId) return;
       owner.assertCurrent();
       setActive(previous => previous ?? ref);
     }).catch(() => {});
@@ -258,7 +257,7 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
       const runtime = await getLocalComputer(ref); current();
       return { io:async (input:unknown)=>{syncCurrent();const result=await runtime.syncStorage(input);syncCurrent();return result;}, binding: { ownerId: ref.accountNamespace, deviceId: storage.deviceId, profile: ref.accountNamespace + ':' + ref.id } };
     });
-    const initial = active?.accountNamespace === registry.accountNamespace ? active : seed?.registry === registry && seed.verifiedAccountKey === verifiedAccountKey ? seed.ref : undefined;
+    const initial = seed?.registry === registry && seed.verifiedAccountKey === verifiedAccountKey ? seed.ref : undefined;
     const localEmployee = initial && { id: initial.id, name: initial.name };
     return { version: 1, kind: 'mobile-computers',
       ...(localEmployee ? { initialLocalEmployee: localEmployee } : {}),
@@ -314,13 +313,14 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
         const page = parseMobileComputerPageInput(input); current();
         if (page.cursor) return { computers: [] };
         const { ref, source } = await readPhoneEmployee(); current();
-        const preview = await source.preview(ref); current();
+        const configured = await source.isConfigured(ref); current();
+        const preview = configured ? await source.preview(ref) : undefined; current();
         if (source !== registry) {
           const owner = authority.current;
           if (owner?.accountId !== accountId) throw new Error('Mobile account changed');
           owner.assertCurrent();
         }
-        return { computers: [{ id: ref.id, name: ref.name, ...preview }] };
+        return { computers: [{ id: ref.id, name: configured ? ref.name : 'Set up this phone', ...preview }] };
       },
       async listOther(input) {
         const { cursor } = parseMobileComputerPageInput(input); current();

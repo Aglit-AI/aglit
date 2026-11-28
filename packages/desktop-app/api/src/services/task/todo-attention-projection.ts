@@ -11,6 +11,7 @@ import {
 } from '../chat/chat-orchestrator-service';
 import type { ChatHistoryService } from '../chat/chat-history-service';
 import type { SessionTodoService } from '../chat/session-todo-service';
+import { readCurrentTodoEscalation, STALLED_TODO_REASON_PREFIX } from '../chat/pending-todo-follow-up';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { PausedToolService } from '../../runtime/desktop-approvals';
 import { getTaskDefinitionEmployeeId } from './task-definition-contract';
@@ -313,7 +314,7 @@ export class TodoAttentionProjection {
     }
     const reviewChats: TodoCandidate[] = [];
     const reviewTasks = new Map<string, (typeof tasks)[number]>();
-    // Durable p1_system waits: listed as "waiting on X" (paused tasks are never stuck).
+    // Durable p1_system waits: listed as "waiting on X".
     const waitingChats: TodoAttention['waitingChats'] = [];
     for (const task of tasks) {
       const employeeId = getTaskDefinitionEmployeeId(task);
@@ -340,14 +341,19 @@ export class TodoAttentionProjection {
             waitingOn: typeof wait.label === 'string' && wait.label ? wait.label : task.waitingReason || 'a condition',
             since: iso(wait.started_at), deadlineAt: iso(wait.deadline_at) });
         }
-        if (task.status === 'completed' || task.status === 'paused'
+        const stalledAt = task.status === 'paused' && !wait && !task.nextRunAt &&
+            task.waitingReason?.startsWith(STALLED_TODO_REASON_PREFIX)
+          ? readCurrentTodoEscalation(todos.getSessionPath(employeeId, sessionId))
+          : undefined;
+        if (task.status === 'completed' || (task.status === 'paused' && stalledAt === undefined)
           || (sessionId === task.latestRunChatSessionId && task.latestRunStatus === 'cancelled')) {
           excludedSessions.add(sessionId);
           continue;
         }
         candidates.set(sessionId, {
           sessionId, employeeId, taskId: task.id, taskName: task.name, ticketId: task.ticketId,
-          raisedAt: (sessionId === task.latestRunChatSessionId ? latestRunFinishedAt : undefined) ??
+          raisedAt: (stalledAt === undefined ? undefined : new Date(stalledAt).toISOString()) ??
+            (sessionId === task.latestRunChatSessionId ? latestRunFinishedAt : undefined) ??
             candidates.get(sessionId)?.raisedAt ?? validTimestamp(task.updatedAt) ?? validTimestamp(task.createdAt),
         });
       }

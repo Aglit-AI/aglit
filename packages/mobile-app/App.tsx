@@ -32,7 +32,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { PublicApiClientError } from '@aglit-ai/public-api-client';
-import { readMobileNativeDeviceRequest, type NativeDeviceAssetContext } from './utils/mobileNativeDeviceAssetRead';
+import { cancelMobileNativeDeviceTask, parseMobileNativeTaskCancel, readMobileNativeDeviceRequest, type NativeDeviceAssetContext } from './utils/mobileNativeDeviceAssetRead';
 import type WebView from 'react-native-webview';
 
 import {
@@ -129,7 +129,7 @@ import { clearMobileNotificationTrust, readMobileNotificationEnvelope, reconcile
 import { sha256 } from '@noble/hashes/sha256';
 import { parseCompositeEmployeeId } from './lib/mobileAppHelpers';
 import { toAbsoluteUrl } from './lib/mobilePreviewHelpers';
-import { buildMobileRemoteChatUrl } from './lib/mobileRemoteRoutes';
+import { buildMobileRemoteChatPath, buildMobileRemoteChatUrl } from './lib/mobileRemoteRoutes';
 import { createMobilePublicApiClient } from './lib/publicApiClient';
 import { parseDeepLink } from './links/mobileDeepLinks';
 import { normalizeEmployeeIdForMatch } from './links/mobileWebNavigation';
@@ -1658,7 +1658,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       source,
       reloadKey: webViewReloadKey,
       rendererEntry,
-      launchRevision: externalLaunchRevision,
+      launchRevision: launchTarget === notificationChatTarget && launchTarget?.sessionId
+        ? -1
+        : externalLaunchRevision,
     };
     return source;
   }, [
@@ -1797,27 +1799,30 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     if (!isMobileWebDocumentLoaded || !cached || cached.launchRevision === externalLaunchRevision || !mobileWebChatDeviceId) return;
     const target = notificationChatTarget ?? launchScopedChatTarget;
     if (!target || target.deviceId?.trim() !== mobileWebChatDeviceId) return;
-    const url = buildMobileRemoteChatUrl(target.employeeId ?? effectiveMobileWebRouteEmployeeId, {
+    const path = buildMobileRemoteChatPath(target.employeeId ?? effectiveMobileWebRouteEmployeeId, {
       deviceId: mobileWebChatDeviceId, sessionId: target.sessionId, mode: target.mode,
       audit: target.audit, loginToken: target.loginToken, pipeline: target.pipeline, task: target.task,
     });
-    // Install the current native scope before asking the shared router to navigate.
     // A notification/deep link changes history, never the WebView's launch source.
     if (injectSafeMobileJavaScript(chatWebViewRef.current, 'external-chat-navigation', `
-      ${mobileWebBridgeScript}
       (function() {
-        var target = new URL(${JSON.stringify(url)}, location.href);
-        if (target.origin !== location.origin) return;
+        var target = new URL(${JSON.stringify(path)}, location.href);
         // Employee routes take their device from the history scope, not the query;
         // without it a root-agent chat resolves to whichever computer the roster picks.
         var query = target.searchParams;
-        history.pushState({ aglitRemoteRouteScope: {
+        var route = target.pathname + target.search + target.hash;
+        var current = new URL(location.href);
+        current.searchParams.delete('_mobileSurface');
+        var commit = route === current.pathname + current.search + current.hash
+          ? 'replaceState' : 'pushState';
+        history[commit]({ aglitRemoteRouteScope: {
           deviceId: ${JSON.stringify(mobileWebChatDeviceId)},
           employeeId: query.get('employeeId'), sessionId: query.get('sessionId'),
-        } }, '', target.pathname + target.search + target.hash);
-        window.dispatchEvent(new PopStateEvent('popstate'));
-        window.dispatchEvent(new Event('aglitMobileBridgeRuntimeUpdated'));
-      })(); true;
+        } }, '', route);
+      })();
+      ${mobileWebBridgeScript}
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      window.dispatchEvent(new Event('aglitMobileBridgeRuntimeUpdated'));
     `)) cached.launchRevision = externalLaunchRevision;
   }, [externalLaunchRevision, isMobileWebDocumentLoaded, mobileWebChatDeviceId, notificationChatTarget, launchScopedChatTarget, effectiveMobileWebRouteEmployeeId, mobileWebBridgeScript]);
 
@@ -3172,6 +3177,20 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     const timer = setTimeout(() => controller.abort(), 15000);
     const getRequestContext = () => ({ ...getNativeDeviceReadContext(), signal: controller.signal });
     try {
+    if ((message as { type?: unknown })?.type === 'nativeDeviceTaskCancel') {
+      const action = parseMobileNativeTaskCancel(message);
+      const original = getRequestContext();
+      if (!nativeEmployeeTool || original.scopeId !== action.scopeId || !original.deviceIds.includes(action.deviceId)) {
+        throw Object.assign(new Error('Verified device action unavailable'), { status: 403 });
+      }
+      await nativeEmployeeTool.ensureSession(action.deviceId, controller.signal, false);
+      const current = getRequestContext();
+      if (current.accountId !== original.accountId || current.scopeId !== original.scopeId ||
+          current.signing !== original.signing || current.encryption !== original.encryption) {
+        throw Object.assign(new Error('Verified device action account changed'), { status: 403 });
+      }
+      return await cancelMobileNativeDeviceTask(action, getRequestContext);
+    }
     const target = message as { deviceId?: unknown; scopeId?: unknown };
     const originalSession = typeof target?.deviceId === 'string'
       ? remoteSessionByDeviceRef.current[target.deviceId] : null;
@@ -3225,7 +3244,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     assertCurrent();
     return await readMobileNativeDeviceRequest(message, getRequestContext);
     } finally { clearTimeout(timer); }
-  }, [getNativeDeviceReadContext, buildAuthHeaders, persistRemoteSessionMap]);
+  }, [getNativeDeviceReadContext, buildAuthHeaders, persistRemoteSessionMap, nativeEmployeeTool]);
   const { handleWebViewMessage } = useMobileChatWebViewBridge({
     onNativeDeviceRead,
     chatWebViewRef,

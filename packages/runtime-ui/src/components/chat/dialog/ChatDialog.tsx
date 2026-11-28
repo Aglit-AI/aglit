@@ -6969,6 +6969,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         approvingToolId={approvingToolId}
         onReviewPendingApproval={handleAvatarViewApprovalDetails}
         pendingApprovalCard={pendingApprovalCard}
+        showTaskCompletionSummary={Boolean(linkedTaskId && persistedTaskMetadata?.status === 'completed')}
         taskReviewCard={!nativeHistoryReadOnly && !stopAvailable && !isChatActive && !localSendPending && !shouldShowHydrationAsInputLoading && linkedTaskId && (
           (persistedTaskMetadata?.status === 'ready_for_review' &&
             (ratingTaskId === linkedTaskId || hasReviewableTodos(queuedMessages))) ||

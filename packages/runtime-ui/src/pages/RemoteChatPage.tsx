@@ -1203,15 +1203,23 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
     [accountScopeKey, deviceId, employeeId, identifier, cachedConversation, warmRevision]
   );
   const [retryRevision, setRetryRevision] = useState(0);
-  const key = JSON.stringify([
-    identifier, deviceId, employeeId, scope.cacheEpoch, accountScopeKey, retryRevision,
+  const presentationKey = JSON.stringify([
+    identifier, deviceId, employeeId, scope.cacheEpoch, accountScopeKey,
     warmChatReadInvalidation(accountScopeKey, deviceId, identifier),
   ]);
+  const key = JSON.stringify([presentationKey, retryRevision]);
+  const mobilePresentationKey = detectMobileEmbed() ? presentationKey : undefined;
   const authorizedHistory = useRef<{
     key: string;
     snapshot: AuthorizedChatHistorySnapshot;
   } | null>(null);
   const historyGeneration = useRef(0);
+  const activeReadKey = useRef(key);
+  if (activeReadKey.current !== key) {
+    activeReadKey.current = key;
+    historyGeneration.current += 1;
+    authorizedHistory.current = null;
+  }
   const hasLocalSubmission = Boolean(props.localSubmissionPreview);
   const resolveTarget = useCallback(async () => {
     if (!identifier || !deviceId) return null;
@@ -1229,6 +1237,11 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
               .getState()
               .getConversation(sessionId, targetScope),
             onAuthorized: snapshot => {
+              if (
+                mobilePresentationKey !== undefined && snapshot.offline &&
+                !warmChatHistorySnapshot(accountScopeKey, targetScope.deviceId,
+                  targetScope.employeeId, sessionId, snapshot.conversation)
+              ) return;
               authorizedOwners.set(
                 JSON.stringify([targetScope.deviceId, sessionId]),
                 snapshot.conversation.employeeId
@@ -1254,7 +1267,7 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
     // The selected employee and saved owner are hints, never the conversation owner.
     // Commit only the owner returned by the fresh authenticated history read.
     return resolvedEmployeeId ? { ...target, employeeId: resolvedEmployeeId } : null;
-  }, [identifier, deviceId, employeeId, key, accountScopeKey, hasLocalSubmission]);
+  }, [identifier, deviceId, employeeId, key, accountScopeKey, hasLocalSubmission, mobilePresentationKey]);
   const applyTarget = useCallback(
     (target: import('../utils/chatRouteTarget').ChatRouteTarget) => {
       if (
@@ -1287,7 +1300,7 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
     // Transport readiness can drop on foreground. The scoped receipt itself
     // checks the account, device, owner and revocation before history can paint.
     if (resolution === 'loading' && warmHistory)
-      return <ResolvedRemoteChatPage {...props} routeHistory={warmHistory} />;
+      return <ResolvedRemoteChatPage key={mobilePresentationKey} {...props} routeHistory={warmHistory} />;
     if (resolution === 'loading' && scope.authReady && props.localSubmissionPreview)
       return <>{props.localSubmissionPreview}</>;
     if (resolution === 'loading') return (
@@ -1300,6 +1313,7 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
   }
   return (
     <ResolvedRemoteChatPage
+      key={mobilePresentationKey}
       {...props}
       routeHistory={authorizedHistory.current?.key === key ? authorizedHistory.current.snapshot : null}
     />
@@ -6316,6 +6330,22 @@ function ResolvedRemoteChatPage({
     };
   }, [sessionIdParam, showBootstrapLoading, showSessionLoading, suppressEmbeddedLoadingChrome]);
 
+  const handleLeaveChat = () => {
+    if (embeddedPanel && onEmbeddedClose) {
+      onEmbeddedClose();
+      return;
+    }
+    if (isMobileEmbed || detectMobileEmbed()) {
+      handleMobileBack();
+      return;
+    }
+    if (window.history.length > 1) {
+      window.history.back();
+      return;
+    }
+    if (!navigateWithinApp('/')) window.location.assign('/');
+  };
+
   if (requiresTwoFactor && twoFactorChallenge) {
     const hasPendingChallenge = true;
     return (
@@ -6469,25 +6499,7 @@ function ResolvedRemoteChatPage({
           <div className="pt-2">
             <button
               type="button"
-              onClick={() => {
-                // Check for mobile embed directly to avoid any state timing issues
-                const isMobile = isMobileEmbed || detectMobileEmbed();
-                console.log('[RemoteChatPage] Error page back button clicked', {
-                  isMobileEmbed,
-                  isMobileDetected: detectMobileEmbed(),
-                  isMobile,
-                  historyLength: window.history.length,
-                });
-                if (isMobile) {
-                  handleMobileBack();
-                  return;
-                }
-                if (window.history.length > 1) {
-                  window.history.back();
-                  return;
-                }
-                if (!navigateWithinApp('/')) window.location.assign('/');
-              }}
+              onClick={handleLeaveChat}
               className="inline-flex items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-neutral-950 px-12 py-3 min-w-[160px] text-lg font-semibold text-white shadow-sm transition hover:bg-neutral-800"
             >
               {t('common.action.back')}
@@ -6637,9 +6649,19 @@ function ResolvedRemoteChatPage({
         </main>
       ) : showBootstrapLoading ? (
         bootstrapLoading === 'conversation' ? (
-          <div className="flex min-h-0 flex-1" role="status" aria-live="polite">
-            <EmployeeLoadingState
-            />
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div className="shrink-0 px-3 py-1">
+              <button
+                type="button"
+                onClick={handleLeaveChat}
+                className="min-h-11 rounded-lg px-3 text-sm font-medium text-neutral-700 hover:bg-neutral-100 focus-visible:outline focus-visible:outline-2"
+              >
+                {t('common.action.back')}
+              </button>
+            </div>
+            <div className="flex min-h-0 flex-1" role="status" aria-live="polite">
+              <EmployeeLoadingState />
+            </div>
           </div>
         ) : shouldUseStartupSplashLoader && !suppressEmbeddedLoadingChrome ? (
           <div className="flex flex-1" aria-hidden="true" />

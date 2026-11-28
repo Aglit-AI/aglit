@@ -4861,9 +4861,18 @@ export class RuntimeAPI {
 
     if (this.context === 'remote') {
       const toolPath = this.getRoutePath(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC);
-      const basePath = deviceId?.trim()
-        ? withRemoteDeviceContext(toolPath, { deviceId })
+      const targetDeviceId = deviceId?.trim();
+      const basePath = targetDeviceId
+        ? withRemoteDeviceContext(toolPath, { deviceId: targetDeviceId })
         : bindSessionRequestDevice(toolPath, options?.sessionId || request.context?.sessionId);
+      const args = request.params.arguments as { action?: string; complete_session_id?: string } | undefined;
+      if (targetDeviceId && request.params.name === 'p1_task' && args?.action === 'cancel' && args.complete_session_id) {
+        const { hasNativeDeviceTaskCancel } = await import('@aglit-ai/public-api-client/browser-native-bootstrap');
+        if (hasNativeDeviceTaskCancel()) {
+          const { requestScopedRemoteJson } = await import('./scoped-remote-request');
+          return requestScopedRemoteJson<T>({ deviceId: targetDeviceId }, basePath, 'POST', requestWithAgentContext, options);
+        }
+      }
       return this.fetchJson<T>('POST', basePath, requestWithAgentContext, options);
     }
 

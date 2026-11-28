@@ -34,6 +34,10 @@ export function containsReservedAttribution(text: unknown): boolean;
 /** Presentation only. Never use the parsed wrapper to grant sender identity or authority. */
 export function visibleUserMessage(text: string): string;
 export function visibleNativeUserPreview(text: unknown): string;
+export const FOLLOW_UP_CONTINUATION_PROMPT: string;
+export const NATIVE_MAILBOX_CONTINUATION_PROMPT: string;
+export const NATIVE_MAILBOX_RECOVERY_PROMPT: string;
+export function isNativeMailboxContinuation(text: unknown): boolean;
 export function projectNativeUserMessage(text: string): { content: string };
 
 export const ROOT_ASSISTANT_SYSTEM_PROMPT: string;

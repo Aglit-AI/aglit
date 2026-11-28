@@ -7,6 +7,7 @@ export function HoverScrollTitle({
   children,
   className = '',
   holdToScroll = false,
+  tapToScroll = false,
   pixelsPerSecond = 30,
   label,
   autoScrollAfterMs,
@@ -14,6 +15,7 @@ export function HoverScrollTitle({
   children: ReactNode;
   className?: string;
   holdToScroll?: boolean;
+  tapToScroll?: boolean;
   pixelsPerSecond?: number;
   label?: string;
   autoScrollAfterMs?: number;
@@ -156,7 +158,11 @@ export function HoverScrollTitle({
       }}
       onPointerUp={event => { if (pointer.current?.id === event.pointerId) stop(); }}
       onPointerCancel={stop}
-      onPointerLeave={stop}
+      onPointerLeave={event => { if (!tapToScroll || event.pointerType === 'mouse' || holdToScroll) stop(); }}
+      onClick={event => {
+        const pointerType = (event.nativeEvent as MouseEvent & { pointerType?: string }).pointerType;
+        if (tapToScroll && event.detail > 0 && pointerType !== 'mouse') start();
+      }}
       onClickCapture={event => {
         if (!suppressClick.current) return;
         suppressClick.current = false;

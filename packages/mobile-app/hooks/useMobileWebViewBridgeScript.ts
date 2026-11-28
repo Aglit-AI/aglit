@@ -138,6 +138,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   var embeddedDeviceId = ${JSON.stringify(embeddedDeviceId)};
   window.__AGLIT_NATIVE_SESSION_SCOPE__ = ${JSON.stringify(nativeSessionScopeId ?? null)};
   window.__AGLIT_NATIVE_DEVICE_READ_VERSION__ = 1;
+  window.__AGLIT_NATIVE_DEVICE_TASK_CANCEL_VERSION__ = 1;
   ${MOBILE_WEB_AUTHN_SCRIPT}
   var nativeCryptoScope = function () {
     return {

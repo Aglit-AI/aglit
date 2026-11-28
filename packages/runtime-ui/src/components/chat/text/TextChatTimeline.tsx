@@ -1783,6 +1783,7 @@ interface TextChatTimelineProps {
   /** Task fallback for the same area that displays pending tool approvals. */
   taskActionCard?: ReactNode;
   taskReviewCard?: ReactNode;
+  showTaskCompletionSummary?: boolean;
   showHiddenMessages?: boolean;
   conversationOnly?: boolean;
   userMessageSentCounter?: number;
@@ -2380,6 +2381,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   pendingApprovalCard,
   taskActionCard,
   taskReviewCard,
+  showTaskCompletionSummary,
   showHiddenMessages,
   conversationOnly = false,
   userMessageSentCounter,
@@ -2804,6 +2806,34 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     : getPendingNativeInput(pendingToolApproval, sessionId, employeeId) ??
       getPendingNativeInput(session.pausedAction, sessionId, employeeId);
   const pendingNativeRequest = pendingNativeInput?.userInputRequest;
+  const hasTaskReviewCard = Boolean(taskReviewCard);
+  const taskCompletionItem = useMemo<TextChatTimelineItem | null>(() => {
+    if (!hasTaskReviewCard && !showTaskCompletionSummary) return null;
+    const summaries = new Set<string>();
+    let completedAt = 0;
+    for (const todo of todos ?? []) {
+      if ((todo.type && todo.type !== 'todo') || todo.status !== 'completed') continue;
+      const summary = todo.completionSummary?.trim();
+      if (!summary) continue;
+      summaries.add(summary);
+      completedAt = Math.max(completedAt, Date.parse(todo.completedAt ?? todo.updatedAt) || 0);
+    }
+    if (!summaries.size) return null;
+    const timestamp = new Date(completedAt);
+    return {
+      type: 'message',
+      timestamp,
+      data: {
+        id: `${sessionId}:task-completion-summary`,
+        role: 'assistant',
+        content: [...summaries].join('\n\n'),
+        timestamp,
+        messageType: 'message',
+        finalized: true,
+      } satisfies SessionMessage,
+    };
+  }, [hasTaskReviewCard, showTaskCompletionSummary, todos, sessionId]);
+  const historicalTaskCompletionItem = hasTaskReviewCard ? null : taskCompletionItem;
   const displayItems = useMemo(() => {
     const baseTimeline = getMemoizedCollapsedTimelineItems(
       items,
@@ -2824,6 +2854,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       taskId: reassignmentTaskId,
     }, reassignmentHistory).sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
     const collapsed = keepAgentActivityTogether(timeline);
+    if (historicalTaskCompletionItem) {
+      const nextItem = collapsed.findIndex(item => item.timestamp > historicalTaskCompletionItem.timestamp);
+      collapsed.splice(nextItem < 0 ? collapsed.length : nextItem, 0, historicalTaskCompletionItem);
+    }
     if (pendingNativeRequest) {
       const questionIndex = collapsed.findIndex(item => isNativeInputQuestionMessage(item, pendingNativeRequest));
       if (questionIndex >= 0) {
@@ -2865,6 +2899,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   }, [
     items,
     stableToolExecutions,
+    historicalTaskCompletionItem,
     reassignmentHistory,
     reassignmentTaskId,
     session.id,
@@ -4474,7 +4509,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const showFollowUpHelper = followUpHelperText &&
     !(pendingNativeRequest && displayItems.some(item => isNativeInputQuestionMessage(item, pendingNativeRequest)));
   const taskReviewSlot = taskReviewCard && (
-    <div className={`mt-2 w-full min-w-0 ${timelineMessagePaddingClass}`}>{taskReviewCard}</div>
+    <>
+      {taskCompletionItem ? renderTimelineItem(taskCompletionItem, displayItems.length) : null}
+      <div className={`mt-2 w-full min-w-0 ${timelineMessagePaddingClass}`}>{taskReviewCard}</div>
+    </>
   );
   const followUpSuggestionsSlot = followUpSuggestionsRef ? (
     <>

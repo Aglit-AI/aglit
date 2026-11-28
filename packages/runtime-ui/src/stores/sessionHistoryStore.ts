@@ -107,7 +107,18 @@ let recentConversationsRequestGeneration = 0;
 const RECENT_CONVERSATIONS_REQUEST_DEDUPE_MS = 750;
 // One shared history cache, partitioned by the existing authorized query identity.
 // The active UI snapshot remains summaries; these entries retain competing header/Tasks pages.
-type RecentConversationPage = Awaited<ReturnType<typeof loadRecentConversationSummaries>>;
+type RecentConversationPage = {
+  summaries: P1ChatConversationSummary[];
+  defaultSummaries?: P1ChatConversationSummary[];
+  totalCount: number;
+  lastScanTime: Date | null;
+  hasMore: boolean;
+  nextOffset: number;
+  nextBoundary?: RecentHistoryBoundary;
+  unavailableTargets?: RecentChatTarget[];
+  partialHistory?: boolean;
+  targetKey?: string;
+};
 type RecentConversationCacheEntry = {
   scopeKey: string;
   requestedAt: number;
@@ -471,7 +482,8 @@ const loadRecentConversationSummaries = async (
   employeeId?: string,
   offset?: number,
   options?: LoadRecentConversationsOptions,
-  before?: RecentHistoryBoundary
+  before?: RecentHistoryBoundary,
+  onProgress?: (page: RecentConversationPage) => void
 ): Promise<{
   summaries: P1ChatConversationSummary[];
   defaultSummaries?: P1ChatConversationSummary[];
@@ -647,18 +659,50 @@ const loadRecentConversationSummaries = async (
     }
     // Bound cross-device handshakes without retaining failed authorization results.
     const results: PromiseSettledResult<Awaited<ReturnType<typeof readTarget>>>[] = [];
+    const publishProgress = () => {
+      if (!onProgress) return;
+      const pages = results.flatMap(result => result?.status === 'fulfilled' ? [result.value] : []);
+      if (!pages.length) return;
+      const summaries = sortRecentSummaries(pages.flatMap(page => page.summaries));
+      const pageOffset = before ? 0 : normalizedOffset;
+      const consumed = summaries.slice(pageOffset, pageOffset + limit);
+      const last = consumed.at(-1);
+      onProgress({
+        summaries: consumed.filter(summary => !isInternalHiddenConversationId(summary.id)),
+        defaultSummaries: pages.flatMap(page => page.defaultSummaries),
+        totalCount: pages.reduce((count, page) => count + page.totalCount, 0),
+        hasMore: summaries.length > pageOffset + limit || pages.some(page => page.hasMore),
+        nextOffset: normalizedOffset + consumed.length,
+        nextBoundary: last && typeof last.lastActivity === 'string'
+          ? { activity: last.lastActivity, id: last.id } : undefined,
+        lastScanTime: new Date(),
+        targetKey,
+        // Keep cached rows from devices still pending or transiently unavailable.
+        unavailableTargets: targets.filter((_, index) => !results[index] ||
+          (results[index].status === 'rejected' &&
+            ((results[index] as PromiseRejectedResult).reason?.name === 'TimeoutError' ||
+             (results[index] as PromiseRejectedResult).reason?.name === 'AbortError' ||
+             (results[index] as PromiseRejectedResult).reason?.status >= 500))),
+        partialHistory: results.filter(Boolean).length < targets.length ||
+          results.some(result => result?.status === 'rejected') || pages.some(page => page.partial),
+      });
+    };
     let nextTarget = 0;
     await Promise.all(
       Array.from({ length: Math.min(4, targets.length) }, async () => {
         while (nextTarget < targets.length) {
           const index = nextTarget++;
+          const startedAt = Date.now();
           try {
             results[index] = { status: 'fulfilled', value: await readTarget(targets[index]) };
+            console.debug('[Recent Chats] device responded', { deviceId: targets[index].deviceId, elapsedMs: Date.now() - startedAt });
             recentTargetUnreachableUntil.delete(targets[index].deviceId);
+            publishProgress();
             stragglerTimer ??= setTimeout(
               () => stragglers.abort(recentTargetTimeoutError()), RECENT_TARGET_STRAGGLER_GRACE_MS
             );
           } catch (reason) {
+            console.warn('[Recent Chats] device read failed', { deviceId: targets[index].deviceId, elapsedMs: Date.now() - startedAt, reason });
             const timedOut = stragglers.signal.aborted ||
               (reason as { name?: string } | undefined)?.name === 'TimeoutError' ||
               (reason as { name?: string } | undefined)?.name === 'AbortError';
@@ -674,6 +718,7 @@ const loadRecentConversationSummaries = async (
                 (timedOut || (Number.isInteger(status) && (status! >= 500 || status === 408)))) {
               recentTargetUnreachableUntil.set(targets[index].deviceId, Date.now() + RECENT_TARGET_UNREACHABLE_MS);
             }
+            publishProgress();
           }
         }
       })
@@ -1074,7 +1119,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
 
     recentConversationsLoadPromise = (async () => {
       set({
-        loading: true,
+        loading: recentConversationsActiveScopeKey !== scopeKey || get().summaries.length === 0,
         recentHistoryError: null,
         ...(recentConversationsActiveScopeKey !== scopeKey
           ? { summaries: [], defaultSummaries: [], totalCount: 0, nextOffset: 0 }
@@ -1089,7 +1134,46 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           employeeId,
           normalizedOffset,
           options,
-          before
+          before,
+          normalizedOffset === 0 ? page => {
+            if (!acceptsPage(page)) return;
+            const previous = previousPage;
+            const retain = <T extends P1ChatConversationSummary>(rows: T[]) =>
+              rows.filter(row => page.unavailableTargets?.some(
+                target => row.sessionContext?.deviceId === target.deviceId
+              ));
+            const summaries = sortRecentSummaries([
+              ...page.summaries,
+              ...retain(previous?.summaries ?? []).filter(row =>
+                !page.summaries.some(fresh => fresh.id === row.id)
+              ),
+            ]).slice(0, limit);
+            const progress = {
+              ...page,
+              summaries,
+              defaultSummaries: [...(page.defaultSummaries ?? []),
+                ...retain(previous?.defaultSummaries ?? [])],
+              totalCount: Math.max(page.totalCount, summaries.length),
+            };
+            cacheEntry.page = progress;
+            if (!isCurrentRequest()) return;
+            set(state => {
+              const preserveOlderPages = previous && previous.nextOffset > limit &&
+                recentConversationsActiveScopeKey === scopeKey &&
+                recentConversationsActiveFilterKey === filterKey;
+              const olderRows = preserveOlderPages && page.nextBoundary
+                ? previous.summaries.filter(row => isBeforeRecentBoundary(row, page.nextBoundary!))
+                : [];
+              const rows = [...summaries, ...olderRows.filter(row =>
+                !summaries.some(fresh => fresh.id === row.id))];
+              return { ...progress, summaries: rows,
+                totalCount: Math.max(progress.totalCount, rows.length),
+                ...(preserveOlderPages ? { nextOffset: state.nextOffset, hasMore: state.hasMore } : {}),
+                loading: false, recentHistoryError: null };
+            });
+            recentConversationsActiveScopeKey = scopeKey;
+            recentConversationsActiveFilterKey = filterKey;
+          } : undefined
         );
         // The same query can overlap across SSE refreshes. Query identity alone
         // cannot distinguish an older response from the latest request.

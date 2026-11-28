@@ -631,6 +631,17 @@ export interface GeneratedPublicApiRoutes {
     input: Record<string, unknown>;
     output: components['schemas']['GenericObject'];
   };
+  '/users/me/project-devices/:deviceId': {
+    input: {
+  "deviceId": string;
+};
+    output: {
+  "deviceId": string;
+  "publicKey": string;
+  "publicKeyFingerprint": string;
+  "teamId": unknown;
+};
+  };
   '/users/me/push/attention': {
     input: {
   "recipientEmails": string[];
@@ -1958,6 +1969,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: [],
+  },
+  '/users/me/project-devices/:deviceId': {
+    pathTemplate: '/users/me/project-devices/:deviceId',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
   },
   '/users/me/push/attention': {
     pathTemplate: '/users/me/push/attention',

@@ -64,7 +64,7 @@ function createCodexHistoryIndexReader(signal) {
     }, close,
   };
 }
-// Only complete, positive catalogue pages are projected. SQLite remains the
+// Only complete catalogue pages are projected, including empty homes. SQLite remains the
 // source of truth for each private home and is reopened on a file change.
 async function indexRevision(home) {
   try {
@@ -103,15 +103,15 @@ function createCodexHistoryListProjection() {
     cachedBytes -= entry.bytes;
     entries.delete(key);
   };
-  return async (scope, home, method, input, load, signal) => {
+  return async (scope, home, method, input, load, signal, indexHome = home) => {
     if (method !== 'thread/list' || input.archived !== false ||
         input.sortKey !== 'updated_at' || input.sortDirection !== 'desc' ||
         !Number.isInteger(input.limit) || input.limit < 1 || input.limit > 50 ||
         input.searchTerm !== undefined || input.cursor !== undefined) return load();
-    const revision = await indexRevision(home);
+    const revision = await indexRevision(indexHome);
     signal?.throwIfAborted();
     if (!revision) return load();
-    const key = JSON.stringify([scope, home]);
+    const key = JSON.stringify([scope, home, indexHome]);
     const previous = entries.get(key);
     if (previous && previous.revision === revision && previous.page.data.length <= input.limit) {
       entries.delete(key);
@@ -126,7 +126,7 @@ function createCodexHistoryListProjection() {
       try {
         const page = await existing;
         signal?.throwIfAborted();
-        if (revision === await indexRevision(home)) return page;
+        if (revision === await indexRevision(indexHome)) return page;
       } catch {
         // A coalesced build belongs to one request. Its disconnect is not a
         // verdict on another caller that still holds the original owner.
@@ -137,8 +137,8 @@ function createCodexHistoryListProjection() {
     }
     const rebuild = (async () => {
       const page = await load();
-      const bytes = !page?.nextCursor && page?.data?.length ? Buffer.byteLength(JSON.stringify(page)) : 0;
-      if (bytes && bytes <= maxPageBytes && revision === await indexRevision(home)) {
+      const bytes = !page?.nextCursor && Array.isArray(page?.data) ? Buffer.byteLength(JSON.stringify(page)) : 0;
+      if (bytes && bytes <= maxPageBytes && revision === await indexRevision(indexHome)) {
         const snapshot = Object.freeze({
           data: Object.freeze(page.data.map(row => Object.freeze(row))),
           nextCursor: null,

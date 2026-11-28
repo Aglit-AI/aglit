@@ -405,7 +405,7 @@ export class ChatTool extends ChatInvocationTool {
     // The execution boundary installs these verified principals independently of
     // delivery flags. Signed continuation/employee/reviewer provenance above wins.
     if (context?.metadata?.localSdkOperator === true) {
-      return { author: { kind: 'agent', id: 'local-sdk-operator', displayName: 'Local SDK operator', role: 'operator' } };
+      return { author: { kind: 'agent', id: 'local-sdk-operator', displayName: 'You', role: 'operator' } };
     }
     const remoteAuth = context?.metadata?.remoteAuth as { userEmail?: unknown } | undefined;
     const authenticatedUserAuthor = await resolveAuthenticatedMessageAuthor(container.resolve(FileStorageManager), remoteAuth?.userEmail);

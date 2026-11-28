@@ -3,7 +3,7 @@ export interface TodoPersistence {
     key(employeeId: string, sessionId: string): string;
     read(key: string): Promise<string>;
     readSync(key: string): string;
-    write(key: string, serialized: string): Promise<void>;
+    write(key: string, serialized: string, scope: { employeeId: string; sessionId: string }): Promise<void>;
 }
 export declare function countTodoStatuses(items: Array<{
     status?: string;

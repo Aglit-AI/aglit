@@ -188,6 +188,7 @@ export function ProjectWiki({ employeeId, deviceId, teamId, path }: Props) {
   }, [employeeId, deviceId, teamId, path, requested]);
 
   const visiblePage = !requested || current?.path === requested ? current : undefined;
+  const readerTitle = visiblePage?.title ?? pages.find(page => page.path === requested)?.title ?? 'Wiki';
 
   useEffect(() => {
     if (showReader) articleRef.current?.focus({ preventScroll: true });
@@ -291,7 +292,7 @@ export function ProjectWiki({ employeeId, deviceId, teamId, path }: Props) {
         </ul>
       </div>)}
     </nav>
-    {splitLayout ? article : showReader && <Dialog isOpen onClose={closeReader} title="Wiki" showHeaderIcon={false} sheetOnCompact={false} fullScreen
+    {splitLayout ? article : showReader && <Dialog isOpen onClose={closeReader} title={readerTitle} showHeaderIcon={false} sheetOnCompact={false} fullScreen
       className="[&>div:first-child>button]:!text-[var(--aglit-color-text)] [&>div:first-child_h2]:!text-[var(--aglit-color-text)]">
       {article}
     </Dialog>}

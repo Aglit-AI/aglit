@@ -5,6 +5,47 @@ import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } fro
 export type { NativeDeviceAssetContext } from './verifiedMobileDeviceRequest';
 const denied = (message: string, status = 403) => Object.assign(new Error(message), { status });
 
+const record = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+const identifier = (value: unknown): value is string => typeof value === 'string' && /^[a-z0-9][a-z0-9._:-]{0,127}$/i.test(value);
+
+export function parseMobileNativeTaskCancel(input: unknown) {
+  const value = record(input);
+  const body = record(value.body);
+  const params = record(body.params);
+  const args = record(params.arguments);
+  const context = record(body.context);
+  const meta = record(body._meta);
+  if (value.type !== 'nativeDeviceTaskCancel' || !identifier(value.deviceId) || !identifier(value.scopeId) ||
+      !identifier(body.id) || body.jsonrpc !== '2.0' || body.method !== 'tools/call' ||
+      params.name !== 'p1_task' || args.action !== 'cancel' || !identifier(args.taskId) ||
+      !identifier(context.sessionId) || args.complete_session_id !== context.sessionId ||
+      meta.sessionId !== context.sessionId || meta.conversationSessionId !== context.sessionId ||
+      meta.source !== 'user' || args.__userInitiated !== true ||
+      Object.keys(args).some(key => !['action', 'taskId', 'complete_session_id', 'x_aglit_ai_tool_reason', '__userInitiated'].includes(key))) {
+    throw denied('invalid_device_task_cancel', 400);
+  }
+  return { deviceId: value.deviceId, scopeId: value.scopeId, body: {
+    jsonrpc: '2.0', id: body.id, method: 'tools/call',
+    params: { name: 'p1_task', arguments: { action: 'cancel', taskId: args.taskId,
+      complete_session_id: context.sessionId, __userInitiated: true,
+      x_aglit_ai_tool_reason: 'Cancel the task the person chose to cancel' } },
+    context: { sessionId: context.sessionId, userHidden: true },
+    _meta: { source: 'user', stream: false, persistExecution: true,
+      sessionId: context.sessionId, conversationSessionId: context.sessionId },
+  } };
+}
+
+export async function cancelMobileNativeDeviceTask(input: ReturnType<typeof parseMobileNativeTaskCancel>,
+  getContext: () => NativeDeviceAssetContext) {
+  const context = getContext();
+  const client = createRuntimeApiClient({ baseUrl: context.runtimeBaseUrl, context: 'remote' });
+  return performVerifiedMobileDeviceRequest(input.scopeId, input.deviceId, {
+    method: 'POST', path: client.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, { query: { deviceId: input.deviceId } }),
+    body: input.body,
+  }, getContext);
+}
+
 /** This capability reads authorized images; it never exposes keys or a general HTTP proxy. */
 export async function readMobileNativeDeviceRequest(
   input: unknown,

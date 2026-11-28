@@ -1,5 +1,5 @@
 import { holdPrivateMetroRefresh } from '../../voice/privateMetroRefresh';
-import { ACCOUNT_SESSION_SYNC_PATH } from '@aglit-ai/types';
+import { ACCOUNT_SESSION_SYNC_PATH, REMOTE_ROUTE_PATTERNS } from '@aglit-ai/types';
 import { MOBILE_PINNED_APP_ORIGIN } from '../../config/mobileAppIdentity';
 import { mobileAppBoundDomains } from '../../config/mobileBrowserPolicy';
 import { type RefObject, useEffect, useRef, useState } from 'react';
@@ -40,6 +40,24 @@ type WebViewMessageEvent = Parameters<NonNullable<WebViewProps['onMessage']>>[0]
 type WebViewNavigationEvent = Parameters<NonNullable<WebViewProps['onLoadStart']>>[0];
 const REPLACEMENT_NAVIGATION_TIMEOUT_MS = 10_000;
 let remainingDevFailureReports = 8;
+
+const knownDevDocuments = new Set<string>([
+  ACCOUNT_SESSION_SYNC_PATH, ...Object.values(REMOTE_ROUTE_PATTERNS),
+  '/', '/setup/local-employee', '/remote-access', '/login',
+]);
+
+// Only static route names can leave the device. Unknown paths may contain IDs.
+function devDocumentRoute(value: string | undefined): string {
+  if (!value) return 'none';
+  try {
+    const url = new URL(value);
+    if (url.origin !== MOBILE_PINNED_APP_ORIGIN) return 'other-origin';
+    const path = url.pathname.replace(/\/$/, '') || '/';
+    return knownDevDocuments.has(path) ? path : 'other-route';
+  } catch {
+    return 'invalid';
+  }
+}
 
 type MobileAuthenticatedWebViewStyles = {
   mobileWebShellLoading: StyleProp<ViewStyle>;
@@ -150,14 +168,20 @@ export function MobileAuthenticatedWebViewPage({
     if (__DEV__) console.info('[mobile-webview]', stage, data);
     if (!reportDevFailure || !MOBILE_PINNED_APP_ORIGIN) return;
     remainingDevFailureReports -= 1;
-    // The signed Dev build also runs with __DEV__ false. Use its private
-    // diagnostics sink and send stages and codes only, never URLs or auth data.
+    // Inspect only the native entry URI and navigation URI. Handoff bodies
+    // contain credentials and redirect targets and are never read here.
+    const entry = retainedSource.current;
+    const entryUri = entry && 'uri' in entry ? entry.uri : undefined;
+    const entryMethod = entry && 'html' in entry ? 'inline' :
+      entry && 'uri' in entry && entry.method === 'POST' ? 'POST' : 'GET';
     void fetch(`${MOBILE_PINNED_APP_ORIGIN}/__aglit_dev_startup_error`, {
       method: 'POST',
       credentials: 'omit',
       headers: { 'Content-Type': 'application/json', Origin: MOBILE_PINNED_APP_ORIGIN },
       body: JSON.stringify({ kind: 'probe', file: 'mobile/authenticated-webview',
-        message: JSON.stringify({ stage, ...data, hasSource: Boolean(retainedSource.current) }) }),
+        message: JSON.stringify({ stage, ...data, hasSource: Boolean(entry), entryMethod,
+          entryRoute: devDocumentRoute(entryUri), documentRoute: devDocumentRoute(documentUrlRef.current),
+          navigationChanged: Boolean(entryUri && documentUrlRef.current && entryUri !== documentUrlRef.current) }) }),
     }).catch(() => {});
   };
   const bridgeRevisionRef = useRef({

@@ -9,6 +9,21 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       started_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
       PRIMARY KEY(employee_id, session_id)
     );
+    CREATE TABLE IF NOT EXISTS chat_work_state (
+      employee_id TEXT NOT NULL, session_id TEXT NOT NULL,
+      work_state TEXT CHECK(work_state IN ('unfinished', 'user_paused', 'cancelled', 'completed', 'waiting', 'review')),
+      open_todo_count INTEGER CHECK(open_todo_count >= 0),
+      activity_at INTEGER NOT NULL,
+      PRIMARY KEY(employee_id, session_id)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS chat_work_stopped_cursor
+      ON chat_work_state(employee_id, activity_at DESC, session_id DESC)
+      WHERE work_state = 'unfinished' AND open_todo_count > 0;
+    CREATE TABLE IF NOT EXISTS chat_work_todo_writes (
+      employee_id TEXT NOT NULL, session_id TEXT NOT NULL,
+      write_id TEXT NOT NULL,
+      PRIMARY KEY(employee_id, session_id)
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS chat_incidents (
       id TEXT NOT NULL, owner_id TEXT NOT NULL, project_id TEXT,
       employee_id TEXT NOT NULL, session_id TEXT NOT NULL, task_id TEXT,
@@ -69,6 +84,38 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
   const incidentCounts = database.prepare(`SELECT employee_id AS employeeId, model, effort, severity, COUNT(*) AS count
     FROM chat_incidents WHERE owner_id = @ownerId AND recorded_at >= @since GROUP BY employee_id, model, effort, severity`);
   const get = database.prepare('SELECT * FROM chat_session_lifecycle WHERE employee_id = ? AND session_id = ?');
+  const workStates = new Set(['unfinished', 'user_paused', 'cancelled', 'completed', 'waiting', 'review']);
+  const upsertWork = database.prepare(`INSERT INTO chat_work_state VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(employee_id, session_id) DO UPDATE SET
+      work_state = CASE WHEN ? THEN COALESCE(chat_work_state.work_state, excluded.work_state)
+        ELSE COALESCE(excluded.work_state, chat_work_state.work_state) END,
+      open_todo_count = CASE WHEN ? THEN COALESCE(chat_work_state.open_todo_count, excluded.open_todo_count)
+        ELSE COALESCE(excluded.open_todo_count, chat_work_state.open_todo_count) END,
+      activity_at = MAX(chat_work_state.activity_at, excluded.activity_at)
+    WHERE NOT ? OR (chat_work_state.work_state IS NULL AND excluded.work_state IS NOT NULL)
+      OR (chat_work_state.open_todo_count IS NULL AND excluded.open_todo_count IS NOT NULL)`);
+  const beginWorkTodoWrite = database.prepare(`INSERT INTO chat_work_todo_writes VALUES (?, ?, ?)
+    ON CONFLICT(employee_id, session_id) DO UPDATE SET write_id = excluded.write_id`);
+  const finishWorkTodoWrite = database.prepare(`DELETE FROM chat_work_todo_writes
+    WHERE employee_id = ? AND session_id = ? AND write_id = ?`);
+  const pendingWorkTodoWrites = database.prepare(`SELECT employee_id AS employeeId, session_id AS sessionId, write_id AS writeId
+    FROM chat_work_todo_writes WHERE employee_id = ? AND session_id > ? ORDER BY session_id LIMIT ?`);
+  const commitWorkTodoWrite = runTransaction((employeeId, sessionId, writeId, count, activityAt) => {
+    if (!finishWorkTodoWrite.run(employeeId, sessionId, writeId).changes) return false;
+    upsertWork.run(employeeId, sessionId, null, count, activityAt, 0, 0, 0);
+    return true;
+  });
+  const listStoppedWork = database.prepare(`SELECT work.session_id AS sessionId,
+      work.open_todo_count AS openTodoCount, work.activity_at AS activityAt
+    FROM chat_work_state AS work
+    WHERE work.employee_id = ? AND (work.activity_at, work.session_id) < (?, ?)
+      AND work.work_state = 'unfinished' AND work.open_todo_count > 0
+      AND NOT EXISTS (SELECT 1 FROM chat_work_todo_writes AS pending
+        WHERE pending.employee_id = work.employee_id AND pending.session_id = work.session_id)
+      AND NOT EXISTS (SELECT 1 FROM chat_session_lifecycle AS turn
+        WHERE turn.employee_id = work.employee_id AND turn.session_id = work.session_id
+          AND turn.state IN ('running', 'awaiting_input'))
+    ORDER BY work.activity_at DESC, work.session_id DESC LIMIT ?`);
   const modelUsageColumns = `model, SUM(input_tokens) AS inputTokens, SUM(output_tokens) AS outputTokens,
     SUM(cached_input_tokens) AS cachedInputTokens`;
   const modelUsageBySession = database.prepare(`SELECT ${modelUsageColumns} FROM chat_session_model_usage
@@ -320,6 +367,45 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       return benchmarkTaskFacts.all(JSON.stringify(taskIds));
     }
     const { employeeId, sessionId } = input;
+    if (action === 'session.lifecycle.pendingWorkTodoWrites') {
+      const { afterSessionId = '', limit = 100 } = input;
+      if (typeof employeeId !== 'string' || !employeeId || typeof afterSessionId !== 'string' ||
+          !Number.isSafeInteger(limit) || limit < 1 || limit > 250)
+        throw new Error('Invalid todo write recovery scope or cursor');
+      return pendingWorkTodoWrites.all(employeeId, afterSessionId, limit);
+    }
+    if (action === 'session.lifecycle.beginWorkTodoWrite' || action === 'session.lifecycle.commitWorkTodoWrite') {
+      const { writeId, openTodoCount, activityAt } = input;
+      if (typeof employeeId !== 'string' || !employeeId || typeof sessionId !== 'string' || !sessionId ||
+          typeof writeId !== 'string' || !writeId)
+        throw new Error('Todo write requires an employee, chat, and write identity');
+      if (action === 'session.lifecycle.beginWorkTodoWrite') {
+        beginWorkTodoWrite.run(employeeId, sessionId, writeId);
+        return true;
+      }
+      if (!Number.isSafeInteger(openTodoCount) || openTodoCount < 0 ||
+          !Number.isSafeInteger(activityAt) || activityAt < 0 || activityAt >= Number.MAX_SAFE_INTEGER)
+        throw new Error('Invalid todo write count or activity');
+      return commitWorkTodoWrite(employeeId, sessionId, writeId, openTodoCount, activityAt);
+    }
+    if (action === 'session.lifecycle.listStoppedWork') {
+      const { beforeActivityAt = Number.MAX_SAFE_INTEGER, beforeSessionId = '', limit = 100 } = input;
+      if (typeof employeeId !== 'string' || !employeeId || !Number.isSafeInteger(beforeActivityAt) ||
+          typeof beforeSessionId !== 'string' || !Number.isSafeInteger(limit) || limit < 1 || limit > 250)
+        throw new Error('Invalid stopped work scope or cursor');
+      return listStoppedWork.all(employeeId, beforeActivityAt, beforeSessionId, limit);
+    }
+    if (action === 'session.lifecycle.putWorkState') {
+      const { workState = null, openTodoCount = null, activityAt, backfill = false } = input;
+      if (typeof employeeId !== 'string' || !employeeId || typeof sessionId !== 'string' || !sessionId ||
+          !Number.isSafeInteger(activityAt) || activityAt < 0 || activityAt >= Number.MAX_SAFE_INTEGER ||
+          typeof backfill !== 'boolean' || (workState === null && openTodoCount === null) ||
+          (workState !== null && !workStates.has(workState)) ||
+          (openTodoCount !== null && (!Number.isSafeInteger(openTodoCount) || openTodoCount < 0)))
+        throw new Error('Invalid chat work state');
+      const seed = Number(backfill);
+      return upsertWork.run(employeeId, sessionId, workState, openTodoCount, activityAt, seed, seed, seed).changes > 0;
+    }
     if (typeof employeeId !== 'string' || !employeeId || typeof sessionId !== 'string' || !sessionId)
       throw new Error('Session lifecycle requires its original employee and chat');
     if (action === 'session.lifecycle.usageEvent') {
@@ -388,6 +474,7 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       if (!input.turnId && previous.source === 'codex' && !['stopped', 'cancelled'].includes(input.state)) return false;
       database.prepare('UPDATE chat_session_lifecycle SET state=?, updated_at=? WHERE employee_id=? AND session_id=?')
         .run(input.state, now, employeeId, sessionId);
+      upsertWork.run(employeeId, sessionId, null, null, now, 0, 0, 0);
       if (input.state === 'failed') recordUsageEvent(employeeId, sessionId, previous.turn_id, 'failedTurn', '');
       if (input.state === 'stopped' && ['running', 'awaiting_input'].includes(previous.state))
         recordUsageEvent(employeeId, sessionId, previous.turn_id, 'stoppedTurn', '');

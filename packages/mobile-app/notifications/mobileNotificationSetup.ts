@@ -59,8 +59,6 @@ export function configureMobileNotificationSetup(refresh = false): void {
   }
 
   // Tapping any notification opens the app at its chat, so no open button.
-  // Actions match the Notifications cards: approvals Approve / Reject,
-  // questions Reply, reviews Request changes, updates Reply / Add to-do.
   void setMobileNotificationCategoryAsync('notification_open', []);
 
   // Old native shells must keep their foreground fallback until rebuilt with
@@ -129,13 +127,5 @@ export function configureMobileNotificationSetup(refresh = false): void {
       textInput: { submitButtonTitle: 'Add', placeholder: 'Add one or more todos…' },
     },
   ]);
-  void setMobileNotificationCategoryAsync('todo_actions', [
-    replyAction,
-    {
-      identifier: 'reopen_todo',
-      buttonTitle: 'Request changes',
-      options: { opensAppToForeground: true },
-      textInput: { submitButtonTitle: 'Send', placeholder: 'What should change?' },
-    },
-  ]);
+  void setMobileNotificationCategoryAsync('todo_actions', [replyAction]);
 }

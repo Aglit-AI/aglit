@@ -7,6 +7,8 @@ import { getRemoteDeviceId } from '../config/api';
 import { localDeviceId } from './local-device-transport';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { bindScopedRemoteDevicePath, createScopedRemoteTransport, waitForScopedRequest } from './scoped-remote-transport';
+import { hasNativeDeviceTaskCancel, isNativeRemoteSessionContext, requestNativeDeviceTaskCancel } from '@aglit-ai/public-api-client/browser-native-bootstrap';
+import { buildRuntimeApiPath, RuntimeApiEndpoint } from '@aglit-ai/types';
 
 const transport = createScopedRemoteTransport({
   getRemotePublicApiAuthHeaders, getRemoteUserEmail,
@@ -42,6 +44,16 @@ export const requestScopedRemoteJson: typeof transport.requestScopedRemoteJson =
     const response = await nativeWorkspaceResponse(scope.deviceId, method, path, body, { signal: native.signal });
     if (!response.ok) throw Object.assign(Error('Native peer request failed (' + response.status + ')'), { status: response.status });
     return response.status === 204 ? undefined : response.json();
+  }
+  const request = body as { params?: { name?: string; arguments?: { action?: string; complete_session_id?: string } } } | undefined;
+  if (method === 'POST' && request?.params?.name === 'p1_task' &&
+      request.params.arguments?.action === 'cancel' && request.params.arguments.complete_session_id &&
+      isNativeRemoteSessionContext() && (hasNativeDeviceTaskCancel() || !selectedConnection(scope.deviceId))) {
+    const target = new URL(bindScopedRemoteDevicePath(scope.deviceId, path, body, options?.headers), window.location.origin);
+    if (target.origin === window.location.origin && !target.hash &&
+        target.pathname === buildRuntimeApiPath(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, 'remote')) {
+      return requestNativeDeviceTaskCancel({ deviceId: scope.deviceId, body, signal: options?.signal });
+    }
   }
   const assertCurrent = selectedConnection(scope.deviceId);
   if (!assertCurrent) return transport.requestScopedRemoteJson(scope, path, method, body, options);

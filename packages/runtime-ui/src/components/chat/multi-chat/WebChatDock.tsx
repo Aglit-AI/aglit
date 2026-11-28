@@ -839,32 +839,17 @@ const MiniChat = memo(function MiniChat({
           </div>
         ) : null}
         {!minimized && !hasRenderableConversation ? (
-          <div
-            className={`flex min-h-0 flex-1 flex-col overflow-hidden text-sm text-neutral-600 ${
-              hydrationError === chatReadScopeKey
-                ? 'items-center justify-center gap-3 p-5 text-center'
-                : 'justify-end gap-2 p-3'
-            }`}
-          >
-            {hydrationError === chatReadScopeKey ? (
-              <>
-                <p role="alert" data-load-state="failed" data-load-what="dock-chat">{chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey) ?? "Couldn't load this chat."}</p>
-                <button
-                  type="button"
-                  className="rounded-full border border-neutral-300 px-4 py-2 text-neutral-950 hover:bg-neutral-100"
-                  onClick={retryHistory}
-                >
-                  Retry loading chat
-                </button>
-              </>
-            ) : (
-              isRuntimeInRange
-                ? <LoadState what="dock-chat" label="Loading chat…" className="contents" loadingClassName="aglit-skeleton-bar px-2 py-1"
-                    onRetry={retryHistory} retryLabel="Retry loading chat"
-                    ids={{ deviceId: chat.deviceId, employeeId: renderedChat.employeeId, sessionId: chat.sessionId }} />
-                : <p className="aglit-skeleton-bar px-2 py-1">Loading chat…</p>
-            )}
-          </div>
+          <LoadState
+            what="dock-chat"
+            error={hydrationError === chatReadScopeKey
+              ? chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey) ?? "Couldn't load this chat."
+              : undefined}
+            monitor={isRuntimeInRange}
+            onRetry={retryHistory}
+            retryLabel="Retry loading chat"
+            ids={{ deviceId: chat.deviceId, employeeId: renderedChat.employeeId, sessionId: chat.sessionId }}
+            className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-hidden p-5 text-center text-sm text-neutral-600"
+          />
         ) : null}
       </div>
     </article>
@@ -1128,7 +1113,7 @@ export function WebChatDock({
                     ...chat,
                     // A saved layout does not authorize exposing the original title or reading metadata.
                     sessionId: '',
-                    title: 'Loading chat...',
+                    title: chat.minimized && restoringSavedChats ? 'Loading chat…' : 'Chat',
                     participants: [],
                     taskId: null,
                     ticketLabel: null,
@@ -1141,18 +1126,13 @@ export function WebChatDock({
                   onClose={() => onClose(chat)}
                 />
                 {!chat.minimized && (
-                  <div className="flex flex-1 flex-col items-center justify-center gap-3 p-5 text-center">
-                    {restoringSavedChats ? <LoadState what="dock-saved-chat" label="Loading chat…" className="contents" loadingClassName="aglit-skeleton-bar"
-                      onRetry={onRetryRestore} retryLabel="Retry opening saved chats" /> : (
-                      <>
-                        <p role="alert" data-load-state="failed" data-load-what="dock-saved-chat">Couldn’t open this saved chat.</p>
-                        <button type="button" onClick={onRetryRestore}
-                          className="rounded-full border border-neutral-300 px-4 py-2 text-neutral-950 hover:bg-neutral-100">
-                          Retry opening saved chats
-                        </button>
-                      </>
-                    )}
-                  </div>
+                  <LoadState
+                    what="dock-saved-chat"
+                    error={restoringSavedChats ? undefined : 'Couldn’t open this saved chat.'}
+                    onRetry={onRetryRestore}
+                    retryLabel="Retry opening saved chats"
+                    className="flex flex-1 flex-col items-center justify-center gap-3 p-5 text-center"
+                  />
                 )}
               </div>
             ) : (
@@ -1160,7 +1140,7 @@ export function WebChatDock({
                 key={JSON.stringify([accountScopeKey, miniChatIdentityKey(chat)])}
                 fallback={
                   <article
-                    aria-label="Reconnecting chat"
+                    aria-label="Loading chat"
                     aria-busy="true"
                     style={{ zoom: 0.9 }}
                     className={`pointer-events-auto flex shrink-0 flex-col overflow-hidden rounded-[4px] border border-neutral-200 bg-white shadow-[0_12px_40px_rgba(15,23,42,0.18)] ${
@@ -1173,6 +1153,8 @@ export function WebChatDock({
                       loadTaskMetadata={false}
                       onClose={() => onClose(chat)}
                     />
+                    {!chat.minimized && <LoadState what="dock-reconnect" monitor={false}
+                      className="flex flex-1 items-center justify-center p-5 text-center text-sm text-neutral-600" />}
                   </article>
                 }
               >

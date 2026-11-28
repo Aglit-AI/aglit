@@ -11,6 +11,7 @@ import type { PendingUserMessageService } from './pending-user-message-service';
 import type { FollowUpDispatcher } from './follow-up-dispatcher';
 
 const MAX_LISTED_TODOS = 8;
+export const STALLED_TODO_REASON_PREFIX = 'Stopped after a reminder with ';
 
 export type PendingTodo = { id: string; content: string; status: string };
 
@@ -62,7 +63,7 @@ export function buildStalledTodoReason(todos: PendingTodo[], blocker?: string | 
   const named = todos.slice(0, 2).map(todo => clip(todo.content || todo.id, 120)).join('; ');
   const more = todos.length > 2 ? ` and ${todos.length - 2} more` : '';
   return [
-    `Stopped after a reminder with ${todos.length} todo${todos.length === 1 ? '' : 's'} still open and no progress: ${named}${more}.`,
+    `${STALLED_TODO_REASON_PREFIX}${todos.length} todo${todos.length === 1 ? '' : 's'} still open and no progress: ${named}${more}.`,
     blocker?.trim() ? `Blocker: ${clip(blocker, 300)}` : '',
   ].filter(Boolean).join(' ');
 }
@@ -103,6 +104,18 @@ function saveContinuation(sessionPath: string, value: TodoContinuation): void {
     fs.renameSync(temporary, file);
   } finally {
     if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
+  }
+}
+
+export function readCurrentTodoEscalation(sessionPath: string): number | undefined {
+  try {
+    const continuation = readContinuation(sessionPath);
+    if (continuation?.escalatedAt !== undefined &&
+        continuation.hintSequence === readLatestSessionUserSequence(sessionPath)) {
+      return continuation.escalatedAt;
+    }
+  } catch {
+    return undefined;
   }
 }
 

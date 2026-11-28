@@ -728,15 +728,22 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             }
             continue;
           }
+          const turnIsMissing =
+            existing.executionStatus === 'running' &&
+            !existing.hasPendingApproval &&
+            !isNativeApprovalPausedAction(existing.pausedAction) &&
+            !existing.awaitingUserMessage &&
+            !hasPendingNativeUserInput(existing.pausedAction);
           reconciledActiveSessions[sessionId] = {
             ...existing,
             status: existing.status === 'ended' ? 'active' : existing.status,
             isStreaming: false,
             // Keep task progress, but never carry cached provider activity beyond a terminal
             // snapshot. The manager preserves explicit pending sends in its active map.
-            ...(recentlyEnded.includes(sessionId)
+            ...(turnIsMissing || recentlyEnded.includes(sessionId)
               ? {
                   status: 'stopped' as const,
+                  providerProcessAlive: false,
                   turnEnded: true,
                   hasPendingApproval: false,
                   awaitingUserMessage: false,

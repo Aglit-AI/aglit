@@ -24,7 +24,7 @@ import { createPortal } from 'react-dom';
 import { AssignedDeviceSelectorHostContext } from './AssignedDeviceSelectorHostContext';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
-import { Ellipsis, Loader2, Maximize, Minimize } from 'lucide-react';
+import { Ellipsis, GripVertical, Loader2, Maximize, Minimize } from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
@@ -98,6 +98,7 @@ type WebRTCLiveStreamPlayerProps = {
   previewBodyHeight: number;
   isPreview: boolean;
   isInteractive: boolean;
+  canUseEmbeddedDesktopInput: boolean;
   desktopInputControl?: RemoteDesktopInputControlUiState;
   onTakeDesktopControl?: () => void;
   isDemoComputer?: boolean;
@@ -321,6 +322,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   previewBodyHeight,
   isPreview,
   isInteractive,
+  canUseEmbeddedDesktopInput,
   desktopInputControl,
   onTakeDesktopControl,
   isDemoComputer = false,
@@ -1474,6 +1476,65 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         )
       : null;
   const stableDesktopSurfaceContainedSize = stableDesktopSurfaceGeometry?.renderedBox ?? null;
+  const desktopActionBarRef = useRef<HTMLDivElement>(null);
+  const desktopActionGripRef = useRef<HTMLButtonElement>(null);
+  const desktopActionDragRef = useRef<{ pointerId: number; startX: number; startY: number; offsetX: number; offsetY: number } | null>(null);
+  const [desktopActionOffset, setDesktopActionOffset] = useState({ x: 0, y: 0 });
+  const [desktopActionsOverlapVideo, setDesktopActionsOverlapVideo] = useState(false);
+  const canMoveDesktopActions = useDesktopBottomActionRail && !mobileClient && streamType === 'desktop' &&
+    !manualLandscapeRotation && showControls && !isPreview && Boolean(floatingRightContent);
+  const desktopActionsMoved = desktopActionOffset.x !== 0 || desktopActionOffset.y !== 0;
+  const showDesktopActionGrip = canMoveDesktopActions && (desktopActionsOverlapVideo || desktopActionsMoved);
+
+  useEffect(() => {
+    desktopActionDragRef.current = null;
+    setDesktopActionOffset({ x: 0, y: 0 });
+  }, [canMoveDesktopActions, stream.streamId]);
+
+  useEffect(() => {
+    const rail = desktopActionBarRef.current;
+    const surface = surfaceViewportRef.current;
+    if (!canMoveDesktopActions || !rail || !surface || !hasRenderableVideo || desktopActionsMoved) {
+      setDesktopActionsOverlapVideo(false);
+      return;
+    }
+    const measure = () => {
+      const surfaceRect = surface.getBoundingClientRect();
+      const railRect = rail.getBoundingClientRect();
+      const renderedSize = stableDesktopSurfaceContainedSize ??
+        (effectiveRenderSurfaceSize && resolveContainedDesktopVideoGeometry(effectiveRenderSurfaceSize, surfaceRect)?.renderedBox);
+      if (!renderedSize) {
+        setDesktopActionsOverlapVideo(false);
+        return;
+      }
+      const { width, height } = renderedSize;
+      const left = surfaceRect.left + (surfaceRect.width - width) / 2;
+      const top = surfaceRect.top + (surfaceRect.height - height) / 2;
+      setDesktopActionsOverlapVideo(width > 0 && height > 0 &&
+        railRect.left < left + width && railRect.right > left &&
+        railRect.top < top + height && railRect.bottom > top);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(surface);
+    observer.observe(rail);
+    return () => observer.disconnect();
+  }, [canMoveDesktopActions, hasRenderableVideo, stableDesktopSurfaceContainedSize,
+    effectiveRenderSurfaceSize, desktopActionsMoved]);
+
+  const moveDesktopActions = useCallback((nextX: number, nextY: number) => {
+    const rootRect = playerRootRef.current?.getBoundingClientRect();
+    const barRect = desktopActionBarRef.current?.getBoundingClientRect();
+    if (!rootRect || !barRect) return;
+    const originLeft = barRect.left - desktopActionOffset.x;
+    const originTop = barRect.top - desktopActionOffset.y;
+    const railRight = desktopActionGripRef.current?.getBoundingClientRect().right ?? barRect.right;
+    const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+    setDesktopActionOffset({
+      x: clamp(nextX, rootRect.left - originLeft, rootRect.right - railRight + desktopActionOffset.x),
+      y: clamp(nextY, rootRect.top + 20 - originTop, rootRect.bottom - originTop - barRect.height),
+    });
+  }, [desktopActionOffset]);
   const tinyLandscapeContentStyle =
     shouldUseTinyLandscapeStreamLayout && tinyLandscapeContentGeometry
       ? shouldRotateMobileFullscreenLayout
@@ -1650,11 +1711,16 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             data-dock-action="true"
             data-testid="webrtc-live-stream-action-rail"
             data-aglit-fixed-action-rail="true"
+            style={canMoveDesktopActions && desktopActionsMoved
+              ? { translate: `${desktopActionOffset.x}px ${desktopActionOffset.y}px` }
+              : undefined}
             className={`pointer-events-none z-[70] ${
               usesViewportFullscreen ? 'fixed' : 'absolute'
             } ${useDesktopBottomActionRail
               ? 'bottom-[max(0.25rem,var(--aglit-native-safe-area-bottom,0px),env(safe-area-inset-bottom,0px))] left-[max(0.5rem,var(--aglit-native-safe-area-left,0px),env(safe-area-inset-left,0px))] right-[max(0.5rem,var(--aglit-native-safe-area-right,0px),env(safe-area-inset-right,0px))]'
-              : `touch-none max-h-[calc(100%-4.5rem)] ${dockPositionClassName}`}`}
+              : `touch-none max-h-[calc(100%-4.5rem)] ${dockPositionClassName}`} ${showDesktopActionGrip
+              ? 'grid grid-cols-[minmax(0,max-content)_auto] items-center justify-center gap-1'
+              : ''}`}
             onPointerDown={stopControlEvent}
             onPointerUp={stopControlEvent}
             onClick={stopControlEvent}
@@ -1666,11 +1732,49 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             onMouseUp={stopControlEvent}
             onWheel={useDesktopBottomActionRail ? stopControlEvent : undefined}
           >
+            {showDesktopActionGrip ? (
+              <button
+                ref={desktopActionGripRef}
+                type="button"
+                aria-label="Move desktop controls"
+                className="pointer-events-auto col-start-2 row-start-1 flex h-8 w-7 touch-none cursor-grab items-center justify-center rounded-lg bg-slate-950/75 text-white/75 focus-visible:outline focus-visible:outline-white active:cursor-grabbing"
+                onPointerDown={event => {
+                  if (!event.isPrimary || event.button !== 0) return;
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  desktopActionDragRef.current = {
+                    pointerId: event.pointerId,
+                    startX: event.clientX,
+                    startY: event.clientY,
+                    offsetX: desktopActionOffset.x,
+                    offsetY: desktopActionOffset.y,
+                  };
+                }}
+                onPointerMove={event => {
+                  const drag = desktopActionDragRef.current;
+                  if (drag?.pointerId !== event.pointerId) return;
+                  moveDesktopActions(drag.offsetX + event.clientX - drag.startX, drag.offsetY + event.clientY - drag.startY);
+                }}
+                onLostPointerCapture={() => { desktopActionDragRef.current = null; }}
+                onKeyDown={event => {
+                  const directions: Record<string, [number, number]> = {
+                    ArrowLeft: [-16, 0], ArrowRight: [16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16],
+                  };
+                  const direction = directions[event.key];
+                  if (!direction) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  moveDesktopActions(desktopActionOffset.x + direction[0], desktopActionOffset.y + direction[1]);
+                }}
+              >
+                <GripVertical size={16} aria-hidden="true" />
+              </button>
+            ) : null}
             <div
+              ref={canMoveDesktopActions ? desktopActionBarRef : undefined}
               className={`pointer-events-auto text-white ${
                 useDesktopBottomActionRail
-                  ? 'mx-auto w-fit max-w-full touch-pan-x overflow-x-auto overflow-y-hidden overscroll-x-contain rounded-2xl bg-slate-950/75 px-1 backdrop-blur-sm [scrollbar-width:auto] [scrollbar-color:auto] [&_[data-testid=webrtc-live-stream-header-controls]]:!w-max [&_[data-testid=webrtc-live-stream-header-control-list]]:!max-w-none [&_[data-testid=webrtc-live-stream-header-control-list]]:!flex-row [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-visible [&_[data-testid=webrtc-live-stream-header-control-list]]:![mask-image:none] [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-transparent hover:[&::-webkit-scrollbar-thumb]:bg-white/50'
-                  : 'aglit-material-dock flex max-h-[inherit] w-14 flex-col items-center justify-center overflow-visible rounded-2xl px-1 py-1'
+                    ? 'mx-auto w-fit max-w-full touch-pan-x overflow-x-auto overflow-y-hidden overscroll-x-contain rounded-2xl bg-slate-950/75 px-1 backdrop-blur-sm [scrollbar-width:auto] [scrollbar-color:auto] [&_[data-testid=webrtc-live-stream-header-controls]]:!w-max [&_[data-testid=webrtc-live-stream-header-control-list]]:!max-w-none [&_[data-testid=webrtc-live-stream-header-control-list]]:!flex-row [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-visible [&_[data-testid=webrtc-live-stream-header-control-list]]:![mask-image:none] [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-transparent hover:[&::-webkit-scrollbar-thumb]:bg-white/50'
+                    : 'aglit-material-dock flex max-h-[inherit] w-14 flex-col items-center justify-center overflow-visible rounded-2xl px-1 py-1'
               }`}
             >
               {controlsContent}
@@ -1692,6 +1796,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     isFullscreenLike,
     usesViewportFullscreen,
     useDesktopBottomActionRail,
+    canMoveDesktopActions,
+    desktopActionOffset,
+    desktopActionsMoved,
+    moveDesktopActions,
+    showDesktopActionGrip,
     t,
   ]);
 
@@ -1783,24 +1892,24 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         : hideWindowChrome || isFullscreen || isFullscreenOverride
           ? 'rounded-none'
           : 'rounded-[24px]';
-  const showEmbeddedDesktopControl = streamType === 'desktop' && !isPreview &&
-    (viewportSize?.width ?? 0) > 720 && (viewportSize?.height ?? 0) > 560;
-  const showDesktopControlWarning = Boolean(
-    desktopControlBanner.warning && (isFullscreenLike || showEmbeddedDesktopControl)
+  const showEmbeddedDesktopControl = streamType === 'desktop' && !isPreview && (
+    mobileClient
+      ? canUseEmbeddedDesktopInput
+      : (viewportSize?.width ?? 0) > 720 && (viewportSize?.height ?? 0) > 560
   );
-  const mobileTakeControlVisible = Boolean(
-    desktopControlBanner.showTakeControl && onTakeDesktopControl && isFullscreenLike
+  const showDesktopControl = isFullscreenLike || showEmbeddedDesktopControl;
+  const showDesktopControlWarning = Boolean(
+    desktopControlBanner.warning && showDesktopControl
+  );
+  const showTakeDesktopControl = Boolean(
+    desktopControlBanner.showTakeControl && onTakeDesktopControl && showDesktopControl
   );
   // With the button visible the short line only says who holds control;
   // without it, the line carries the whole message.
-  const mobileDesktopControlNote = mobileTakeControlVisible
+  const mobileDesktopControlNote = showTakeDesktopControl
     ? desktopControlBanner.compactWarning
     : (desktopControlBanner.compactWarning ?? desktopControlBanner.warning);
-  const showDesktopControlStatusRow = Boolean(
-    showDesktopControlWarning ||
-    (desktopControlBanner.showTakeControl &&
-      onTakeDesktopControl && (isFullscreenLike || showEmbeddedDesktopControl))
-  );
+  const showDesktopControlStatusRow = showDesktopControlWarning || showTakeDesktopControl;
   const showDemoDeviceBanner = !mobileClient && (viewportSize?.width ?? 640) >= 640;
   const showDesktopControlBanner =
     (showDemoDeviceBanner && Boolean(desktopControlBanner.demoWarning)) ||
@@ -2160,9 +2269,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                   } aglit-stream-status-pill rounded-2xl border px-3 py-1.5 shadow-lg backdrop-blur-sm`}
                 >
                   {showDesktopControlWarning && !mobileClient ? <span>{desktopControlBanner.warning}</span> : null}
-                  {desktopControlBanner.showTakeControl &&
-                  onTakeDesktopControl &&
-                  (!mobileClient || isFullscreenLike) ? (
+                  {showTakeDesktopControl && onTakeDesktopControl ? (
                     <button
                       type="button"
                       className="pointer-events-auto shrink-0 aglit-stream-action-pill rounded-full border px-2.5 py-0.5 text-[12px] font-semibold transition"

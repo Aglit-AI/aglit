@@ -83,6 +83,7 @@ export interface ProviderSelectorProps {
 export interface ChatInputPanelProps {
   sessionId: string;
   attachmentStorageKey?: string;
+  inputRef?: React.RefObject<HTMLDivElement | null>;
   showUnsafeWarning: boolean;
   followUpMessage: string;
   suggestedFollowUps?: readonly string[];
@@ -115,6 +116,7 @@ export interface ChatInputPanelProps {
 export const ChatInputPanel = memo(function ChatInputPanel({
   sessionId,
   attachmentStorageKey: suppliedAttachmentStorageKey,
+  inputRef,
   showUnsafeWarning,
   followUpMessage,
   suggestedFollowUps,
@@ -157,7 +159,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     return 'idle';
   }, [voiceState.recordingState]);
   const isVoiceMode = voiceModeActiveOverride ?? voiceState.isVoiceMode;
-  const composerRef = useRef<HTMLDivElement>(null);
+  const defaultInputRef = useRef<HTMLDivElement>(null);
+  const composerRef = inputRef ?? defaultInputRef;
   const suggestionsRef = useRef<HTMLDivElement>(null);
   const [submissionVersion, setSubmissionVersion] = useState(0);
   // "Not sent" line below the input. A submitted draft either leaves the input because the

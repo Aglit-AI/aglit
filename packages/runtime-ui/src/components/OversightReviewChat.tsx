@@ -1,5 +1,6 @@
 import { NotificationActions } from './notifications/NotificationActions';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useNotificationTodo } from './notifications/ChatTodoButton';
 import { useQuery } from '@tanstack/react-query';
 import { RuntimeAPI, type SendMessageAttachmentInput } from '../api/runtime-api';
@@ -47,6 +48,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   const [reason, setReason] = useCardDraft(draftKey);
   // The composer stays out of the way until the person asks for changes; a saved draft reopens it.
   const [changesOpen, setChangesOpen] = useState(() => Boolean(reason));
+  const changesInputRef = useRef<HTMLDivElement>(null);
   // Complete runs at once; the rating that follows waits for it, then moves to the next card.
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
@@ -170,7 +172,14 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     {canDecide && <div className="space-y-2">
       {/* The decision this card waits for: two buttons, the filled one completes. */}
       <div className="flex items-center justify-end gap-2">
-        <button type="button" disabled={busy} aria-expanded={changesOpen} onClick={() => setChangesOpen(open => !open)}
+        <button type="button" disabled={busy} aria-expanded={changesOpen} onClick={() => {
+          if (changesOpen) {
+            setChangesOpen(false);
+            return;
+          }
+          flushSync(() => setChangesOpen(true));
+          changesInputRef.current?.focus();
+        }}
           className={`${glassButtonClass} shrink-0`}>
           Request changes
         </button>
@@ -179,6 +188,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
         </button>
       </div>
       {changesOpen && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={sessionId}
+        inputRef={changesInputRef}
         attachmentStorageKey={attachmentKey} followUpMessage={reason} onMessageChange={setReason}
         onSendClick={() => void sendChanges()}
         followUpDisabled={busy} isLoadingOverride={busy}

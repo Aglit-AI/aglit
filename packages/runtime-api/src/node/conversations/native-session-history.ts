@@ -1071,8 +1071,11 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
       // the live app server resumes every rollout in the shared index to filter
       // it, which kept each chat worker busy on every Recent Chats refresh.
       const liveIndexHome = scope.nativeExecution ? scope.originalCodexHome : sharedHome;
+      const projectionScope = [scope.profileRoot, scope.originalDeviceId, scope.employeeId, scope.accountNamespace];
       const indexed: CodexHistoryOwner = { ...scope, request: (method, input) =>
-        indexReader.request(scope.originalCodexHome, method, input, undefined, liveIndexHome) };
+        readIndexedCataloguePage(projectionScope, scope.originalCodexHome, method, input,
+          () => indexReader.request(scope.originalCodexHome, method, input, undefined, liveIndexHome),
+          options.signal, liveIndexHome) };
       const probe = await indexed.request('thread/list', { limit: 1, sortKey: 'updated_at', sortDirection: 'desc', archived: false })
         .catch(() => null) as { data?: unknown[] } | null;
       await scope.assertCurrent();
@@ -1082,7 +1085,8 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
       let useWriter = Boolean(probe?.data?.length);
       if (sharedCold && useWriter) {
         const firstPage = { limit: 2, sortKey: 'updated_at', sortDirection: 'desc', archived: false };
-        const privatePage = await indexReader.request(scope.originalCodexHome, 'thread/list', firstPage)
+        const privatePage = await readIndexedCataloguePage(projectionScope, scope.originalCodexHome, 'thread/list', firstPage,
+          () => indexReader.request(scope.originalCodexHome, 'thread/list', firstPage), options.signal)
           .catch(() => null) as { data?: { id: string }[]; nextCursor?: string } | null;
         const only = privatePage?.data?.length === 1 && !privatePage.nextCursor ? privatePage.data[0] : undefined;
         useWriter = privatePage?.data?.length === 0 || Boolean(only &&
@@ -1401,18 +1405,13 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
       }
     }
     const visibleMessages = all.slice(Math.max(0, end - options.messageLimit), end);
-    const rollout: unknown = read.binding?.rolloutPath ?? binding.rolloutPath;
-    const nativeTurnSettings = typeof rollout === 'string' &&
-      visibleMessages.some(message => message.metadata?.nativeThreadId === binding.threadId &&
-        typeof message.metadata.nativeTurnId === 'string') &&
-      await hasOriginalDeviceRollout(scope.originalCodexHome, rollout)
-      ? await readCodexTurnSettings(rollout, binding.threadId).catch(() => undefined)
-      : undefined;
+    const nativeTurnSettings = await settingsFor(visibleMessages);
     const messages = visibleMessages.map(message => {
-      if (message.metadata?.nativeThreadId === binding.threadId) {
-        const { nativeTurnId, nativeItemId } = message.metadata;
-        const settings = nativeTurnSettings?.get(nativeTurnId) ??
-          assistantSettings.get(JSON.stringify([nativeTurnId, nativeItemId]));
+      const turnId = originalTurnId(message);
+      if (turnId) {
+        const itemId = message.metadata.nativeItemId ?? message.metadata.providerItemId;
+        const settings = nativeTurnSettings?.get(turnId) ??
+          assistantSettings.get(JSON.stringify([turnId, itemId]));
         if (settings) message = { ...message, metadata: { ...message.metadata, ...settings } };
       }
       const saved = message.role === 'user' && message.clientMessageId

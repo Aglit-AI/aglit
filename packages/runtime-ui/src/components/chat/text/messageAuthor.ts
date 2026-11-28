@@ -25,7 +25,10 @@ const readPersistedSpeaker = (
   return {
     kind: author.kind as PersistedSpeaker['kind'],
     id: author.id,
-    displayName: author.displayName,
+    displayName: author.kind === 'agent' && author.id === 'local-sdk-operator' &&
+      author.role === 'operator' && author.displayName === 'Local SDK operator'
+      ? 'You'
+      : author.displayName,
     role: typeof author.role === 'string' ? author.role : undefined,
   };
 };

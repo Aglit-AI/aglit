@@ -58,6 +58,7 @@ import { ChatCard, getChatCardBubbleClass } from './ChatCard';
 import { MessageOriginLink } from './MessageOriginLink';
 import { TimelineToolTransition } from './TimelineToolTransition';
 import { isWaitPreviewExecution } from './WaitPreviewBadge';
+import { HoverScrollTitle } from '../shared/HoverScrollTitle';
 import { timelineModelLabel } from '../timelineModelLabel';
 import { resolveAssistantCardTimestamp } from './assistantCardTimestamp';
 import { getChatCardKind, isAgentOutputCard } from './chatCardModel';
@@ -867,8 +868,10 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
   const displayTimestamp = isAssistantMessage
     ? resolveAssistantCardTimestamp(item.timestamp, tools, cardKind === 'thought')
     : item.timestamp;
-  const modelLabel = timelineModelLabel(message.metadata) ||
-    (isAssistantMessage ? timelineModelLabel(tools[tools.length - 1]?.metadata) : '');
+  const modelLabel = timelineModelLabel(message.metadata, { showReasoningPrefix: false }) ||
+    (isAssistantMessage ? timelineModelLabel(tools[tools.length - 1]?.metadata, { showReasoningPrefix: false }) : '');
+  const timestampLabel = formatTimestamp(displayTimestamp);
+  const timestampDetails = modelLabel ? `${timestampLabel} · ${modelLabel}` : timestampLabel;
   const isLatestAssistant = Boolean(
     isAssistantMessage && isSameAssistantMessage(message, latestAssistantMessage)
   );
@@ -1271,9 +1274,8 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                       {labelText}
                     </span>
                     {/* Hidden by the sender-row rule; hovering the card reveals it. */}
-                    <span data-message-timestamp="" className="text-[11px] text-neutral-400 [@media(hover:hover)]:group-hover/message-card:!inline group-focus-visible/message-card:!inline [@media(hover:none)]:group-focus-within/message-card:!inline">
-                      {formatTimestamp(displayTimestamp)}
-                      {modelLabel ? ` · ${modelLabel}` : ''}
+                    <span data-message-timestamp="" className="min-w-0 flex-1 text-[11px] text-neutral-400 [@media(hover:hover)]:group-hover/message-card:!block group-focus-visible/message-card:!block [@media(hover:none)]:group-focus-within/message-card:!block">
+                      <HoverScrollTitle holdToScroll>{timestampDetails}</HoverScrollTitle>
                     </span>
                   </div>
                   {isAgentFollowUp ? <MessageOriginLink message={message} /> : null}

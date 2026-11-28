@@ -164,6 +164,39 @@ Each phase ends with the local release check below, on Mac first and then Window
    in place, never recreate it), then delete `packages/host-app` and the unused
    parts of `host-setup-shared`.
 
+## Phase 3 engine handoff
+
+- **Mac:** Start from the signed helper admission in
+  [`customer-controller-main.ts`](../../packages/host-app/electron/customer-controller-main.ts)
+  and the per-VM lifecycle in
+  [`customer-mac-store-runtime.ts`](../../packages/host-app/electron/customer-mac-store-runtime.ts).
+  Keep helper signature, entitlement, source revision, and guest archive checks.
+  The [native executable](../../packages/desktop-app/native/mac-store-vm-engine.swift)
+  also derives the Host-owned VM directory itself. Bind the Desktop helper to its
+  own signed application/container identity, rather than accepting an arbitrary
+  directory from Desktop or assuming a catalog record grants custody of an old VM.
+- **Windows:** Use the OpenVMM engine and custody wiring in
+  [`customer-windows-custody.ts`](../../packages/host-app/electron/customer-windows-custody.ts),
+  following its caller in
+  [`customer-windows-setup.ts`](../../packages/host-app/electron/customer-windows-setup.ts).
+  The [OpenVMM implementation](../../packages/host-app/electron/customer-windows-openvmm-custody.ts)
+  has one `current.json` per custody root. For Desktop, isolate that root per
+  catalog VM and bind the engine receipt to the catalog ID. A missing current
+  record alone is not a never-created proof; check for partial allocation too.
+  Carry over runtime admission and separate the storage needed to create a VM
+  from the storage needed to restart an existing allocation.
+- **Desktop:** The [catalog control](../../packages/desktop-app/api/src/services/computers/control.ts)
+  records desired configuration on add. On first start it reserves capacity,
+  then calls create, start, and first-boot bootstrap in order before recording
+  `running`. The [engine registry](../../packages/desktop-app/api/src/services/computers/vm.ts)
+  still has no native modules registered, so the current build refuses start
+  before mutating the record. This is orchestration, not a working VM engine.
+  The catalog uses read-only engine inspection to reconcile before mutation.
+  Native adapters must prove ownership and completed bootstrap before reporting
+  `running` or `stopped`, and rule out partial allocation before reporting
+  `unallocated`. Unknown observations preserve the record and any capacity
+  reservation. Keep the existing setup UI and guest account sign-in.
+
 ## Local release check (required before any promotion)
 
 Run on a clean test profile with no other Aglit environment installed, in dark and

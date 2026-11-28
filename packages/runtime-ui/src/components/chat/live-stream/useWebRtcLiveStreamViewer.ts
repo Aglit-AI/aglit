@@ -909,13 +909,11 @@ export const useWebRtcLiveStreamViewer = ({
       webAuthnCleanup?.();
       const cloudflareRealtimeViewer = cloudflareRealtimeViewerRef.current;
       const isCloudflareRealtimeViewer = Boolean(cloudflareRealtimeViewer);
-      // Explicit display close releases this viewer rather than parking its
-      // media peer for an employee-switch handoff. It does not stop the publisher.
       const stopReason = options?.reason === 'viewer-unmount' && !isVmDisplayVisible()
         ? 'viewer-inactive' : options?.reason ?? 'unspecified';
       const handoffKey = cloudflareRealtimeViewerHandoffKeyRef.current;
-      const shouldParkForEmployeeSwitch =
-        (stopReason === 'viewer-unmount' || stopReason === 'viewer-target-cleared') &&
+      const shouldParkHealthyViewer =
+        (stopReason === 'viewer-unmount' || stopReason === 'viewer-target-cleared' || stopReason === 'viewer-inactive') &&
         options?.terminateRemoteSession !== true &&
         (streamType === 'desktop' || webRtcResolvedChatSessionIdRef.current?.startsWith('stream-only-') === true) &&
         viewerMicrophoneStreamRef.current === null && !captureSpeakerAudio &&
@@ -1003,11 +1001,11 @@ export const useWebRtcLiveStreamViewer = ({
         webRtcStartupRetryTimerRef.current = null;
       }
       if (cloudflareRealtimeViewer) {
-        if ((shouldHandoffCloudflareRealtimeViewer || shouldParkForEmployeeSwitch) && handoffKey) {
+        if ((shouldHandoffCloudflareRealtimeViewer || shouldParkHealthyViewer) && handoffKey) {
           recordViewerDebugStep('cloudflare-realtime-viewer-handoff-parked', {
             realtimeSessionId: nextSessionId,
           });
-          parkCloudflareRealtimeViewer(handoffKey, cloudflareRealtimeViewer, shouldParkForEmployeeSwitch);
+          parkCloudflareRealtimeViewer(handoffKey, cloudflareRealtimeViewer, shouldParkHealthyViewer);
         } else {
           viewerReleaseRef.current.add(() => cloudflareRealtimeViewer.close(true));
         }
@@ -1075,7 +1073,7 @@ export const useWebRtcLiveStreamViewer = ({
           )
         );
       }
-      if (!shouldHandoffCloudflareRealtimeViewer && !shouldParkForEmployeeSwitch) {
+      if (!shouldHandoffCloudflareRealtimeViewer && !shouldParkHealthyViewer) {
         try {
           webRtcPeerRef.current?.close();
         } catch {
@@ -1136,17 +1134,6 @@ export const useWebRtcLiveStreamViewer = ({
   );
 
   const startWebRtcViewer = useCallback(async () => {
-    const releaseGeneration = webRtcInstanceTokenRef.current;
-    try {
-      await viewerReleaseRef.current.flush();
-    } catch {
-      setWebRtcUnavailableMessage(
-        'The previous device control session could not be released. Reconnect before switching devices.'
-      );
-      setWebRtcBootstrapping(false);
-      return;
-    }
-    if (releaseGeneration !== webRtcInstanceTokenRef.current) return;
     const visibilityState = typeof document === 'undefined' ? undefined : document.visibilityState;
     if (
       !shouldRunWebRtcViewerReconnect({
@@ -1526,7 +1513,14 @@ export const useWebRtcLiveStreamViewer = ({
         // The replacement presentation can mount before React runs the source
         // presentation's effect cleanup. Give that source a short bounded window
         // to park its live viewer instead of racing ahead with a second peer.
-        const handedOffViewer = await claimPendingCloudflareRealtimeViewer(handoffKey);
+        const viewerAccount = getRemoteUserEmail();
+        const isCurrentViewerStart = () =>
+          instanceToken === webRtcInstanceTokenRef.current && viewerAccount === getRemoteUserEmail();
+        const handedOffViewer = await claimPendingCloudflareRealtimeViewer(handoffKey, isCurrentViewerStart);
+        if (!isCurrentViewerStart()) {
+          void handedOffViewer?.close();
+          return;
+        }
         const viewer =
           handedOffViewer ??
           new CloudflareRealtimeViewer({
@@ -1565,6 +1559,7 @@ export const useWebRtcLiveStreamViewer = ({
           await viewer.connect();
         }
         if (
+          isCurrentViewerStart() &&
           typeof document !== 'undefined' &&
           document.visibilityState === 'visible' &&
           shouldRestoreMobileRemoteDesktopControlLease({

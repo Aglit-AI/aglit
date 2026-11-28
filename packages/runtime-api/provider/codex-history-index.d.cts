@@ -5,5 +5,5 @@ export function createCodexHistoryIndexReader(signal?: AbortSignal): {
 };
 export function createCodexHistoryListProjection(): (
   scope: readonly string[], home: string, method: string, input: Record<string, unknown>,
-  load: () => ReturnType<CodexRequest>, signal?: AbortSignal
+  load: () => ReturnType<CodexRequest>, signal?: AbortSignal, indexHome?: string
 ) => ReturnType<CodexRequest>;

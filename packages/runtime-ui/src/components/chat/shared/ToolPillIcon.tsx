@@ -1,5 +1,9 @@
 import React, { memo, useEffect, useState } from 'react';
 
+import { COMPUTER_APP_ICONS } from '@aglit-ai/types';
+
+import { DesktopPlatformIcon, resolveDesktopPlatformIconDataUri } from './DesktopPlatformIcon';
+
 interface ToolPillIconProps {
   src?: string | null;
   sizeClassName?: string;
@@ -11,6 +15,7 @@ interface ToolPillIconProps {
 const LOCALHOST_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
 const EMOJI_ICON_PATTERN = /\p{Extended_Pictographic}/u;
 const REMOTE_DEVICE_PATH_PREFIX = '/devices';
+const APPLE_PLATFORM_ICON_SRC = resolveDesktopPlatformIconDataUri('apple');
 
 export const sanitizeToolPillIconSrc = (src?: string | null): string | null => {
   if (typeof src !== 'string') {
@@ -99,6 +104,16 @@ export const ToolPillIcon = memo(function ToolPillIcon({
   useEffect(() => {
     setDidFail(false);
   }, [emojiIcon, safeSrc]);
+
+  if (safeSrc === COMPUTER_APP_ICONS.apple || (safeSrc && safeSrc === APPLE_PLATFORM_ICON_SRC)) {
+    return (
+      <DesktopPlatformIcon
+        platform="apple"
+        className={`aglit-tool-glyph shrink-0 ${sizeClassName} ${className}`}
+        style={forceWhite ? { color: '#fff' } : undefined}
+      />
+    );
+  }
 
   if (emojiIcon && !didFail) {
     return (

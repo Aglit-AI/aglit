@@ -12,6 +12,7 @@ import {
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import type { P1TaskInput } from '@aglit-ai/types';
 import { runtimeAPI } from '../api/runtime-api';
+import { requestScopedRemoteJson } from '../api/scoped-remote-request';
 import { getRemoteDeviceId } from '../config/api';
 import { CONSOLE_LIST_PAGE_SIZE } from '../constants/listPagination';
 import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
@@ -414,11 +415,11 @@ export function useTasks(options?: {
   ]);
 
   // The board requests a paginated, task-only feed across several devices.
-  // Seed its exact selected-device page after live bootstrap verifies the viewer
-  // and employee. Other devices still acquire their own authorized connection.
-  const verifiedBoardScope = useRemoteScopeStore(state => verifiedTaskBoardScope(state, identity.principal));
-  const boardDeviceId = verifiedBoardScope?.deviceId;
-  const boardEmployeeId = verifiedBoardScope?.resolvedEmployeeId;
+  // A task snapshot is a hint. The aggregate route may use explicit device
+  // connections without ever marking the page-wide runtime ready.
+  const boardScope = useRemoteScopeStore(state => matchingTaskBoardScope(state, identity.principal));
+  const boardDeviceId = boardScope?.deviceId;
+  const boardEmployeeId = boardScope?.resolvedEmployeeId;
   const boardPrincipal = remoteWorkspaceAuthReady && options?.paginate && options.kind === 'task' &&
     (options.dateField ?? 'activity') === 'activity' &&
     !category && !parentTaskId && !originSessionId && !search && !options.rangeStart && !options.rangeEnd
@@ -430,6 +431,23 @@ export function useTasks(options?: {
     boardDeviceId && boardEmployeeId && boardPrincipal
     ? loadPersistedRemoteTasks(boardDeviceId, boardEmployeeId, boardPrincipal, 'board')
     : null, [boardDeviceId, boardEmployeeId, boardPrincipal, boardSnapshotKey, invalidatedBoardSnapshot]);
+
+  const boardAccess = useQuery({
+    queryKey: ['task-board-snapshot-access', identity.key, boardDeviceId, boardEmployeeId],
+    enabled: Boolean(boardSnapshot && !remoteScopeAuthReady && boardDeviceId && boardEmployeeId &&
+      isVisible && options?.enabled !== false),
+    queryFn: async ({ signal }) => {
+      if (!boardDeviceId || !boardEmployeeId) return false;
+      const path = `/agents/${encodeURIComponent(boardEmployeeId)}`;
+      const result = await requestScopedRemoteJson<{ agent?: { id?: string } }>(
+        { deviceId: boardDeviceId }, path, 'GET', undefined, { cache: 'no-store', signal }
+      );
+      return result.agent?.id === boardEmployeeId;
+    },
+    retry: false,
+    staleTime: 30_000,
+  });
+  const authorizedBoardSnapshot = remoteScopeAuthReady || boardAccess.data === true ? boardSnapshot : null;
 
   const availableScopes: TaskEmployeeScope[] =
     employeeScopes.length > 0
@@ -538,7 +556,7 @@ export function useTasks(options?: {
         const loadScopeTasks = async (scope: TaskEmployeeScope): Promise<Task[]> => {
           const queryKey = scopeQueryKey(scope);
           const persistBoardPage = (tasks: Task[]) => {
-            const verified = verifiedTaskBoardScope(useRemoteScopeStore.getState(), boardPrincipal);
+            const verified = matchingTaskBoardScope(useRemoteScopeStore.getState(), boardPrincipal);
             if (signal.aborted || !boardPrincipal || !scope.employeeId || !verified ||
                 verified.deviceId !== scope.deviceId || verified.resolvedEmployeeId !== scope.employeeId) return;
             persistRemoteTasks(scope.deviceId, tasks.slice(0, CONSOLE_LIST_PAGE_SIZE), scope.employeeId, boardPrincipal, 'board');
@@ -672,8 +690,8 @@ export function useTasks(options?: {
       // Provide persisted data (if any) so remote workspace UIs render previous tasks list
       // right away on mount/refresh instead of starting empty/loading. Query will still
       // fetch fresh in background per staleTime/lifecycle.
-      ...(boardSnapshot && scope.deviceId === boardDeviceId && scope.employeeId === boardEmployeeId
-        ? { placeholderData: boardSnapshot.tasks }
+      ...(authorizedBoardSnapshot && scope.deviceId === boardDeviceId && scope.employeeId === boardEmployeeId
+        ? { placeholderData: authorizedBoardSnapshot.tasks }
         : {}),
       ...(remoteTasksPersisted
         ? {
@@ -1028,9 +1046,9 @@ export function useTaskRuns(taskId: string | null) {
 // while the query still runs to fetch fresh data per its lifecycle (staleTime etc).
 // Survives full page reloads; 24h expiry. Only for remote workspace contexts.
 
-function verifiedTaskBoardScope(state: ReturnType<typeof useRemoteScopeStore.getState>, principal: string | null) {
+function matchingTaskBoardScope(state: ReturnType<typeof useRemoteScopeStore.getState>, principal: string | null) {
   const context = state.activeContext;
-  return principal && state.authReady && context && context.authenticatedEmail === principal &&
+  return principal && context && context.authenticatedEmail === principal &&
     context.deviceId === state.deviceId ? context : null;
 }
 

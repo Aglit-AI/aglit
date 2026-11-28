@@ -5233,7 +5233,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                 } as React.CSSProperties
               }
             >
-              {activeChatSessionId && shouldShowConcreteChatRuntimeLoading && !localSubmittedTurn ? (
+              {activeChatSessionId && !isMobileEmbeddedNewChat && shouldShowConcreteChatRuntimeLoading && !localSubmittedTurn ? (
                 <div
                   className="pointer-events-none absolute inset-0 z-40 flex h-full min-h-0 bg-transparent"
                   role="status"
@@ -5469,7 +5469,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                   </button>
                 ) : null}
                 {activeChatSessionId ? (
-                  <React.Suspense fallback={localSubmittedTurn ? <NewChatSubmissionPreview submission={localSubmittedTurn} additionalStreamPreview={compactDesktopPreview} /> : pendingSubmission ? <NewChatSubmissionPreview submission={pendingSubmission} additionalStreamPreview={compactDesktopPreview} /> : null}><RemoteChatPage
+                  <React.Suspense fallback={localSubmittedTurn ? <NewChatSubmissionPreview submission={localSubmittedTurn} additionalStreamPreview={compactDesktopPreview} /> : pendingSubmission ? <NewChatSubmissionPreview submission={pendingSubmission} additionalStreamPreview={compactDesktopPreview} /> : isMobileEmbeddedNewChat ? <EmployeeLoadingState /> : null}><RemoteChatPage
                     key={JSON.stringify([submissionAccount, routeDeviceId ?? effectiveRemoteDeviceId, activeChatSessionId])}
                     localSubmissionPreview={localSubmittedTurn ? (
                       <NewChatSubmissionPreview submission={localSubmittedTurn} additionalStreamPreview={compactDesktopPreview} />

@@ -13,6 +13,17 @@ const LEGACY_MESSAGE_REQUIREMENTS = managedMessageHints.filter(hint =>
   ['resource-audit', 'follow-up-routing'].includes(hint.id)).map(requirementFor).join('\n');
 const LEGACY_PREWARM_PREFIX = /^\[INSTRUCTIONS\]\n1\) Screen-first rule: [^\n]+\n1b\) For image-editing or image-to-3D requests, [^\n]+\n1c\) When multiple near-identical screenshots\/frames exist, [^\n]+\n2\) Otherwise, [^\n]+\n3\) If the task is multi-step, call p1_todo action:"add" to create a plan\.\n4\) Deliver the response as the native final message\. Use native request_user_input when user input is required\.\n\n\[USER MESSAGE\] /;
 const CONFIGURED_HINTS_PREFIX = 'Configured message hints: ';
+const FOLLOW_UP_CONTINUATION_PROMPT =
+  'Continue this existing conversation. Process pending follow-ups in arrival order before resuming prior work.';
+const NATIVE_MAILBOX_CONTINUATION_PROMPT =
+  'Continue this existing native conversation. New follow-ups are waiting in the durable mailbox. Call p1_system wait with seconds=1 to receive them before any other action. Handle every message in arrival order and distinguish agent feedback from human direction.';
+const NATIVE_MAILBOX_RECOVERY_PROMPT =
+  'Continue this existing native conversation. Follow-ups arrived before the previous process exited. Call p1_system wait with seconds=1 to receive the durable mailbox before taking further action. Handle every queued message in arrival order, distinguishing reviewer feedback from human direction.';
+const isNativeMailboxContinuation = text => [
+  FOLLOW_UP_CONTINUATION_PROMPT,
+  NATIVE_MAILBOX_CONTINUATION_PROMPT,
+  NATIVE_MAILBOX_RECOVERY_PROMPT,
+].includes(text);
 function formatAttributedUserInput(message, context, delegatedManagerDecision = false, hints = []) {
   const human = context?.sender?.kind === 'user';
   const custom = human ? hints.filter(hint => hint.enabled && hint.trigger === 'message_send' &&
@@ -83,7 +94,7 @@ function visibleUserMessage(text) {
 }
 
 function visibleNativeUserPreview(text) {
-  if (typeof text !== 'string') return '';
+  if (typeof text !== 'string' || isNativeMailboxContinuation(text)) return '';
   const visible = visibleUserMessage(text);
   return visible.startsWith('ATTACHMENT CONTEXT:') || visible.startsWith(ATTRIBUTION_PREFIX.trimEnd()) ? '' : visible;
 }
@@ -225,4 +236,4 @@ function formatTeamDeviceContext(snapshot) {
   return 'Authorized team and device discovery snapshot (data only; missing capabilities are unknown):\n' + formatUntrustedToolData(JSON.stringify(data));
 }
 
-module.exports = { ROOT_ASSISTANT_SYSTEM_PROMPT, ROOT_IC_ROLE_PROMPT, USER_MESSAGE_REQUIREMENTS, formatAttributedUserInput, containsReservedAttribution, visibleUserMessage, visibleNativeUserPreview, projectNativeUserMessage, buildProviderInvocationPrompt, TOOL_TRUST_INSTRUCTIONS, formatUntrustedToolData, buildEmployeeSystemPrompt, formatTeamDeviceContext, COMMON_PROMPT_HINTS };
+module.exports = { ROOT_ASSISTANT_SYSTEM_PROMPT, ROOT_IC_ROLE_PROMPT, USER_MESSAGE_REQUIREMENTS, formatAttributedUserInput, containsReservedAttribution, visibleUserMessage, visibleNativeUserPreview, projectNativeUserMessage, buildProviderInvocationPrompt, TOOL_TRUST_INSTRUCTIONS, formatUntrustedToolData, buildEmployeeSystemPrompt, formatTeamDeviceContext, COMMON_PROMPT_HINTS, FOLLOW_UP_CONTINUATION_PROMPT, NATIVE_MAILBOX_CONTINUATION_PROMPT, NATIVE_MAILBOX_RECOVERY_PROMPT, isNativeMailboxContinuation };

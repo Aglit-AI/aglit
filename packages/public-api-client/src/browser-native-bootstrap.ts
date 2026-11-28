@@ -35,10 +35,11 @@ async function requestNativeDeviceRead(
 ): Promise<unknown> {
   if (!isNativeRemoteSessionContext()) throw Object.assign(new Error('Native device read unavailable'), { status: 403 });
   const target = window as any;
+  const action = fields.type === 'nativeDeviceTaskCancel';
   if (target.__AGLIT_NATIVE_DEVICE_READ_VERSION__ !== 1) {
     throw Object.assign(new Error('Update Aglit to load other employees on this phone'), { status: 403 });
   }
-  const assertCurrent = captureNativeScope();
+  const assertCurrent = captureNativeScope(!action);
   const scopeId = target.__AGLIT_NATIVE_SESSION_SCOPE__;
   const deadline = Date.now() + 20000;
   if (nativeDeviceReadQueue.length >= 64) throw Object.assign(new Error('Native device reads busy'), { status: 429 });
@@ -63,7 +64,7 @@ async function requestNativeDeviceRead(
       if (!response || typeof response.id !== 'string') return;
       const pending = nativeDeviceReads.get(response.id);
       if (!pending) return;
-      if (response.error) pending.reject(Object.assign(new Error('Device read failed'), { status: response.error.status }));
+      if (response.error) pending.reject(Object.assign(new Error('Device request failed'), { status: response.error.status }));
       else pending.accept(response.result);
     };
     const id = crypto.randomUUID();
@@ -125,14 +126,32 @@ export async function requestNativeDeviceRecentChats(input: NativeDeviceReadInpu
   });
 }
 
-function captureNativeScope(): () => void {
+export function hasNativeDeviceTaskCancel(): boolean {
+  return typeof window !== 'undefined' && (window as any).__AGLIT_NATIVE_DEVICE_TASK_CANCEL_VERSION__ === 1;
+}
+
+export async function requestNativeDeviceTaskCancel<T>(input: NativeDeviceReadInput & { body: unknown }): Promise<T> {
+  if (!hasNativeDeviceTaskCancel()) {
+    throw Object.assign(new Error('Update Aglit to cancel tasks on other verified devices.'), { status: 403 });
+  }
+  try {
+    return await requestNativeDeviceRead(input, { type: 'nativeDeviceTaskCancel', body: input.body }) as T;
+  } catch (error) {
+    if (input.signal?.aborted) throw error;
+    throw Object.assign(new Error('The device did not confirm cancellation. Check the task before retrying.'), {
+      status: (error as { status?: number })?.status,
+    });
+  }
+}
+
+function captureNativeScope(requireSelectedDevice = true): () => void {
   const target = window as any;
   const scope = target.__AGLIT_NATIVE_SESSION_SCOPE__;
   const deviceId = getNativeRemoteDeviceId();
-  if (typeof scope !== 'string' || !scope || !deviceId)
+  if (typeof scope !== 'string' || !scope || (requireSelectedDevice && !deviceId))
     throw new Error('Native identity scope is unavailable');
   return () => {
-    if (scope !== target.__AGLIT_NATIVE_SESSION_SCOPE__ || deviceId !== getNativeRemoteDeviceId())
+    if (scope !== target.__AGLIT_NATIVE_SESSION_SCOPE__ || (requireSelectedDevice && deviceId !== getNativeRemoteDeviceId()))
       throw new Error('Native identity scope changed');
   };
 }

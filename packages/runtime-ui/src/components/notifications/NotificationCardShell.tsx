@@ -2,6 +2,7 @@ import { createContext, type ReactNode, useContext, useEffect, useRef, useState 
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { runtimeAPI } from '../../api/runtime-api';
+import { HoverScrollTitle } from '../chat/shared/HoverScrollTitle';
 import { LiquidGlass } from '../glass/LiquidGlass';
 import type { ChatScope } from './ChatScreenStage';
 
@@ -36,14 +37,14 @@ function NotificationTime({ at, loading }: { at?: string; loading?: boolean }) {
   const exact = at ? new Date(at).toLocaleString() : loading ? 'Loading timestamp…' : 'Timestamp unavailable';
   return <span className="relative shrink-0">
     <button type="button" title={exact} aria-label={exact} aria-expanded={expanded}
-      className={`${notificationCaptionClass} min-h-7 rounded px-1 tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--aglit-color-focus)]`}
+      className={`${notificationCaptionClass} min-h-7 rounded whitespace-nowrap tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--aglit-color-focus)]`}
       onClick={() => { if (!longPressed.current) setExpanded(value => !value); longPressed.current = false; }} onBlur={() => setExpanded(false)}
       onKeyDown={event => { if (event.key === 'Escape') setExpanded(false); }}
       onPointerDown={() => { longPressed.current = false; timer.current = setTimeout(() => { longPressed.current = true; setExpanded(true); }, 500); }}
       onPointerUp={() => clearTimeout(timer.current)} onPointerCancel={() => clearTimeout(timer.current)} onPointerLeave={() => clearTimeout(timer.current)}>
       <time dateTime={at}>{notificationAgeLabel(at, now) || (loading ? 'Loading time…' : 'Time unavailable')}</time>
     </button>
-    {expanded && <span role="status" className="absolute right-0 top-full z-10 w-max max-w-64 rounded-lg border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] p-2 text-xs text-[var(--aglit-color-text)] shadow-lg">{exact}</span>}
+    {expanded && <span role="status" className="absolute left-0 top-full z-10 w-max max-w-64 rounded-lg border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] p-2 text-xs text-[var(--aglit-color-text)] shadow-lg">{exact}</span>}
   </span>;
 }
 
@@ -62,20 +63,21 @@ export function NotificationCardHeader({ title, status, at, scope, identity, err
       return response.conversation;
     },
   });
-  const model = chat.data?.sessionContext.providerSettings?.chatModel;
+  const context = chat.data?.sessionContext;
+  const model = context?.providerSettings?.chatModel;
+  const effort = context?.reasoningEffortOverride ?? context?.providerSettings?.reasoningEffort;
+  const effortLabel = effort === 'xhigh' ? 'Extra high' : effort && effort.charAt(0).toUpperCase() + effort.slice(1);
   const employee = scope?.employeeName?.trim() || chat.data?.agentName?.trim();
   const time = validTime(at) ?? validTime(chat.data?.lastActivity) ?? validTime(chat.data?.startTime);
-  const secondary = identity || [employee, model].filter(Boolean).join(' · ');
+  const secondary = identity || [employee, model, effortLabel].filter(Boolean).join(' · ');
+  const metadata = `${status} · ${secondary || (chat.isLoading ? 'Loading employee…' : 'Employee details unavailable')}`;
   const headerSlot = useContext(NotificationHeaderContext);
   const header = <header className="space-y-1" {...attributes}>
     <div className="min-w-0 truncate text-sm font-semibold">{title}</div>
     <div className={`${notificationCaptionClass} flex min-w-0 items-center gap-1.5`}>
-      <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
-        <span className="min-w-0 shrink-0 truncate max-w-[65%]" title={status}>{status}</span>
-        <span aria-hidden="true">·</span>
-        <span className="min-w-0 truncate" title={secondary}>{secondary || (chat.isLoading ? 'Loading employee…' : 'Employee details unavailable')}</span>
-      </div>
       <NotificationTime at={time} loading={chat.isLoading} />
+      <span aria-hidden="true">·</span>
+      <HoverScrollTitle className="flex-1" label={metadata} tapToScroll>{metadata}</HoverScrollTitle>
     </div>
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
   </header>;

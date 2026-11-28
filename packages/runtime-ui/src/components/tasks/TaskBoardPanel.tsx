@@ -1532,7 +1532,11 @@ export function TaskBoardPanel({
                           moveMenuAnchor.current = event.currentTarget;
                           setMoveSheet({ summary, source: column.id });
                         }}
-                        style={canMoveTask ? { WebkitTouchCallout: 'none' } : undefined}
+                        style={isPhone || canMoveTask ? {
+                          userSelect: 'none',
+                          WebkitUserSelect: 'none',
+                          WebkitTouchCallout: 'none',
+                        } : undefined}
                         onDragStart={event => {
                           const target = event.target;
                           if (!canMoveTask || !taskActionId || movingTask.current ||
@@ -1562,7 +1566,7 @@ export function TaskBoardPanel({
                           }
                         }}
                         data-focused-task={isFocusedTask ? 'true' : undefined}
-                        className={`block w-full rounded-lg border bg-white ${compactCards ? 'p-3' : 'p-4'} ${canMoveTask ? 'cursor-grab select-none active:cursor-grabbing' : ''} text-left shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
+                        className={`block w-full rounded-lg border bg-white ${compactCards ? 'p-3' : 'p-4'} ${canMoveTask ? 'cursor-grab active:cursor-grabbing' : ''} text-left shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
                           isFocusedTask
                             ? 'border-cyan-400 ring-2 ring-cyan-200'
                             : 'border-neutral-200'
