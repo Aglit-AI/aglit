@@ -86,6 +86,8 @@ import { publishWebRtcQualityDebugState } from './webRtcQualityDebugState';
 import { collectWebRtcAudioQualityStats } from './webRtcAudioQualityStats';
 import { createDefaultCloudflareRealtimeViewerBindings } from './cloudflareRealtimePublicApi';
 import { getRemoteUserEmail } from '../../../config/api-auth-storage';
+import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
+import { isDeviceScopedRemoteDesktopStream } from '../remoteDesktopSessionIds';
 import { CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED } from './cloudflareRealtimeProtocol';
 import {
   CloudflareRealtimeViewer,
@@ -1250,7 +1252,15 @@ export const useWebRtcLiveStreamViewer = ({
     };
 
     try {
+      const scope = useRemoteScopeStore.getState();
+      // Console already verified this exact device before exposing its desktop.
+      // The signed signaling request still authorizes access on the device.
+      const verifiedSelectedDesktop =
+        scope.authReady && scope.deviceId === deviceId &&
+        scope.activeContext?.deviceId === deviceId &&
+        isDeviceScopedRemoteDesktopStream({ deviceId, sessionId, streamType: streamType ?? 'desktop' });
       if (
+        !verifiedSelectedDesktop &&
         !canUseCloudflareRealtimePublicAuth &&
         shouldPrimeRemoteSessionAuth({
           isScopedRemoteChat: isScopedRemoteChat(),
