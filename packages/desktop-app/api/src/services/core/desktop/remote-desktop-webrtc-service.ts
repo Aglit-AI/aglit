@@ -1323,17 +1323,20 @@ export class RemoteDesktopWebRtcService {
   onChange(listener: () => void): () => void {
     this.changeListeners.add(listener);
     if (!this.changeWatcher && this.storageFilePath) {
-      const file = path.basename(this.storageFilePath);
+      const persistedPath = this.explicitStorageFilePath
+        ? this.storageFilePath
+        : this.getWebrtcStorageDbPath();
+      const directory = path.dirname(persistedPath);
+      const file = path.basename(persistedPath);
       try {
-        fs.mkdirSync(path.dirname(this.storageFilePath), { recursive: true });
-        // Writers replace the file by rename, which directory watches report reliably.
-        this.changeWatcher = fs.watch(
-          path.dirname(this.storageFilePath),
-          { persistent: false },
-          (_event, name) => {
-            if (!name || String(name) === file) this.emitChange();
-          }
-        );
+        fs.mkdirSync(directory, { recursive: true });
+        // Writers replace the active file by rename. Do not keep a stale cached
+        // snapshot when its change notification is what woke the subscription.
+        this.changeWatcher = fs.watch(directory, { persistent: false }, (_event, name) => {
+          if (name && String(name) !== file) return;
+          if (this.diskSessionCache) this.diskSessionCache.loadedAt = 0;
+          this.emitChange();
+        });
         this.changeWatcher.on('error', () => {
           this.changeWatcher?.close();
           this.changeWatcher = null;
