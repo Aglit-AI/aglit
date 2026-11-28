@@ -215,6 +215,7 @@ export function useMobileAuthSignIn(props: any) {
   const [hasRequestedDemoAccess, setHasRequestedDemoAccess] = useState(false);
   const [emailDebugCodeHint, setEmailDebugCodeHint] = useState<string | null>(null);
   const emailVerifyInFlight = useRef(false);
+  const previousEmailCodeInput = useRef('');
   const resolvePublicApiUrl = useCallback(
     <Path extends PublicApiRoutePath>(
       path: Path,
@@ -268,15 +269,6 @@ export function useMobileAuthSignIn(props: any) {
       setHasRequestedDemoAccess(false);
       setEmailDebugCodeHint(null);
       setVerificationCode('');
-      setAuthError(null);
-    },
-    [setAuthError]
-  );
-
-  const handleEmailVerificationCodeChange = useCallback(
-    (value: string) => {
-      const normalized = value.replace(/\D+/g, '').slice(0, 6);
-      setVerificationCode(normalized);
       setAuthError(null);
     },
     [setAuthError]
@@ -342,6 +334,7 @@ export function useMobileAuthSignIn(props: any) {
       setEmailAddress(normalizedEmail);
       setIsEmailIneligible(false);
       setIsEmailCodeSent(true);
+      previousEmailCodeInput.current = '';
       setEmailDebugCodeHint(
         typeof requestPayload?.debugCode === 'string' && requestPayload.debugCode.trim().length > 0
           ? `Dev code: ${requestPayload.debugCode.trim()}`
@@ -395,12 +388,12 @@ export function useMobileAuthSignIn(props: any) {
     }
   }, [emailAddress, logAppEvent, setAuthError, setIsSigningIn, submitDemoRequest]);
 
-  const handleVerifyEmailCode = useCallback(async () => {
+  const handleVerifyEmailCode = useCallback(async (code: string = verificationCode) => {
     if (emailVerifyInFlight.current) {
       return;
     }
     const normalizedEmail = emailAddress.trim().toLowerCase();
-    const normalizedCode = verificationCode.trim();
+    const normalizedCode = code.trim();
     if (!normalizedEmail || !normalizedCode) {
       setAuthError('Email and code are required.');
       return;
@@ -472,6 +465,20 @@ export function useMobileAuthSignIn(props: any) {
     userEmailStorageKey,
     verificationCode,
   ]);
+
+  const handleEmailVerificationCodeChange = useCallback(
+    (value: string) => {
+      const normalized = value.replace(/\D+/g, '').slice(0, 6);
+      if (normalized === previousEmailCodeInput.current) return;
+      previousEmailCodeInput.current = normalized;
+      setVerificationCode(normalized);
+      setAuthError(null);
+      if (isEmailCodeSent && normalized.length === 6) {
+        void handleVerifyEmailCode(normalized);
+      }
+    },
+    [handleVerifyEmailCode, isEmailCodeSent, setAuthError]
+  );
 
   const finalizeWithAuthorizationCode = useCallback(
     async (
