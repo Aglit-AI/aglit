@@ -1503,10 +1503,13 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const routeChatEmployeeId = routeRequestedChatEmployeeId ?? employeeId;
   const isRemoteScopedRoute = isRemoteScopedLocation();
   const usesWindowsDragRegions = isElectronDesktopContext() && window.electronAPI?.platform === 'win32';
-  const useLocalDesktopTransport = Boolean(nativeAgent) || (
+  // Native workspace switches keep the shell URL. A verified peer still owns
+  // the same device-scoped desktop as that computer's web route.
+  const isDeviceScopedDesktop = isRemoteScopedRoute || Boolean(nativePeer);
+  const useLocalDesktopTransport = !nativePeer && (Boolean(nativeAgent) || (
     isElectronDesktopContext() && !isRemoteScopedRoute &&
     (!effectiveRemoteDeviceId || effectiveRemoteDeviceId === `agent:${employeeId}`)
-  );
+  ));
   // Host guests and remote computers have a separate display. The local
   // Electron shell must not automatically stream the display it sits on.
   const suppressLocalDesktopPreview = isElectronDesktopContext() &&
@@ -2081,23 +2084,17 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const themeSurfaceClassName =
     "before:absolute before:inset-0 before:bg-[radial-gradient(circle_at_top_right,rgba(23,23,23,0.05),transparent_34%),radial-gradient(circle_at_bottom_left,rgba(115,115,115,0.08),transparent_28%)] before:content-['']";
 
-  const deviceDesktopEmployeeId = useDeviceDesktopEmployeeId({
+  const resolvedDesktopEmployeeId = useDeviceDesktopEmployeeId({
     deviceId: effectiveRemoteDeviceId,
   });
+  const deviceDesktopEmployeeId = nativePeer?.agent.id ?? resolvedDesktopEmployeeId;
   const streamOnlySessionId = React.useMemo(() => {
     return buildRemoteDesktopStreamSessionId({
       employeeId: stableSessionLaunchEmployeeId,
       deviceId: useLocalDesktopTransport ? null : effectiveRemoteDeviceId,
-      remoteScoped: isRemoteScopedRoute,
+      remoteScoped: isDeviceScopedDesktop,
     });
-  }, [
-    nativeAgent,
-    useLocalDesktopTransport,
-    effectiveRemoteDeviceId,
-    isRemoteScopedRoute,
-    selectedEmployee.id,
-    stableSessionLaunchEmployeeId,
-  ]);
+  }, [useLocalDesktopTransport, effectiveRemoteDeviceId, isDeviceScopedDesktop, stableSessionLaunchEmployeeId]);
   const isElectronDefaultStreamOnlySession = React.useCallback(
     (sessionId?: string | null) => {
       const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
@@ -2128,7 +2125,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const preferredLiveStreamMap = useLiveStreamStore(state =>
     preferredStreamSessionId ? (state.streams[preferredStreamSessionId] ?? null) : null
   );
-  const streamSessionId = isRemoteScopedRoute
+  const streamSessionId = isDeviceScopedDesktop
     ? streamOnlySessionId
     : hasLiveStreamEntries(preferredLiveStreamMap)
       ? preferredStreamSessionId
@@ -2651,7 +2648,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   );
   const initialDesktopPlaceholderStream = React.useMemo<DesktopPendingStream | null>(
     () =>
-      !suppressLocalDesktopPreview && (isRemoteScopedRoute || isMobileEmbeddedNewChat || useLocalDesktopTransport)
+      !suppressLocalDesktopPreview && (isDeviceScopedDesktop || isMobileEmbeddedNewChat || useLocalDesktopTransport)
         ? ({
             id: 'initial-desktop',
             displayName: 'Desktop',
@@ -2660,7 +2657,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
             layout: 'focused',
           } as DesktopPendingStream)
         : null,
-    [isMobileEmbeddedNewChat, isRemoteScopedRoute, suppressLocalDesktopPreview, useLocalDesktopTransport]
+    [isMobileEmbeddedNewChat, isDeviceScopedDesktop, suppressLocalDesktopPreview, useLocalDesktopTransport]
   );
   // The new-chat desktop stage keeps its connection/loading surface at every width.
   // Compact employee previews belong to an existing conversation, not the empty stage.
@@ -2782,9 +2779,9 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     remoteHeaderSelectedDeviceId,
     routeDeviceId,
   ]);
-  const headerSelectorSelectedDeviceId = nativeAgent ? fallbackHeaderDeviceId :
+  const headerSelectorSelectedDeviceId = nativePeer?.deviceId ?? (nativeAgent ? fallbackHeaderDeviceId :
     routeDeviceId?.trim() || remoteHeaderSelectedDeviceId?.trim() || remoteScopeDeviceId?.trim() ||
-    headerSelectorDevices[0]?.deviceId || fallbackHeaderDeviceId;
+    headerSelectorDevices[0]?.deviceId || fallbackHeaderDeviceId);
   const runtimeDeviceId = useLocalDesktopTransport ? undefined : headerSelectorSelectedDeviceId;
   const selectedEmployeeDisplayName = headerSelectorDevices
     .find(device => device.deviceId === headerSelectorSelectedDeviceId)?.deviceName?.trim() || agentDisplayName;
@@ -3416,26 +3413,25 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     const privateRuntime = isPrivateNativeRuntimeView();
     const shouldAutostartDesktopStream =
       privateRuntime ||
-      (isRemoteScopedLocation() && !isElectronDesktopContext()) ||
+      isDeviceScopedDesktop ||
       (isElectronDesktopContext() && !isElectronDefaultStreamOnlySession(streamOnlySessionId));
+    const autostartEmployeeId = isDeviceScopedDesktop ? deviceDesktopEmployeeId : sessionLaunchEmployeeId || employeeId;
     if (
       !canStartDesktopStream ||
       !vmDisplayVisible ||
-      (isRemoteScopedRoute && !deviceDesktopEmployeeId) ||
       !shouldAutostartDesktopStream ||
-      (!isRemoteScopedLocation() && concreteRouteSessionId) ||
-      !employeeId ||
+      (!isDeviceScopedDesktop && concreteRouteSessionId) ||
+      !autostartEmployeeId ||
       !remoteScopedChatAgentReady ||
       (isRemoteScopedRoute && (!remoteScopedAgentReady || !remoteScopedDesktopStreamAuthReady))
     ) {
       return;
     }
     const autostartDeviceId = useLocalDesktopTransport ? '' : effectiveRemoteDeviceId || '';
-    const autostartEmployeeId = sessionLaunchEmployeeId || employeeId;
     const autostartKey = [
       autostartEmployeeId,
       autostartDeviceId || 'device',
-      isRemoteScopedLocation()
+      isDeviceScopedDesktop
         ? streamOnlySessionId || 'stream-only'
         : concreteRouteSessionId || 'draft',
     ].join(':');
@@ -3498,7 +3494,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
         // Remote desktop transport is independent of chat creation. A failed
         // draft chat must never replace or disable the authorized stream input
         // scope while the visual stream remains connected.
-        const sessionId = isRemoteScopedLocation()
+        const sessionId = isDeviceScopedDesktop
           ? streamOnlySessionId
           : (concreteRouteSessionId ?? streamOnlySessionId);
         if (!sessionId) {
@@ -3507,7 +3503,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
           }
           return null;
         }
-        const targetEmployeeId = isRemoteScopedRoute
+        const targetEmployeeId = isDeviceScopedDesktop
           ? deviceDesktopEmployeeId
           : getCreatedSessionEmployeeId(sessionId, sessionLaunchEmployeeId || employeeId) ||
             routeChatEmployeeId ||
@@ -3709,6 +3705,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     getCreatedSessionEmployeeId,
     isElectronDefaultStreamOnlySession,
     canStartDesktopStream,
+    isDeviceScopedDesktop,
     isRemoteScopedRoute,
     remoteScopedChatAgentReady,
     remoteScopedAgentReady,
@@ -3734,7 +3731,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       const shouldSuppressErrorToast = options?.suppressErrorToast === true;
       const existingDesktopStream =
         desktopLiveStream?.status === 'running' ? desktopLiveStream : null;
-      const preferredDesktopSignalingSessionId = isRemoteScopedRoute ? streamOnlySessionId : null;
+      const preferredDesktopSignalingSessionId = isDeviceScopedDesktop ? streamOnlySessionId : null;
       if (existingDesktopStream?.streamId) {
         const sessionId =
           preferredDesktopSignalingSessionId ||
@@ -3769,22 +3766,22 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
         draftSessionId ??
         (isRemoteScopedLocation() ? await ensureDraftSession() : null) ??
         streamOnlySessionId;
-      if (!sessionId || !employeeId) {
+      if (!sessionId || !(isDeviceScopedDesktop ? deviceDesktopEmployeeId : employeeId)) {
         if (!shouldSuppressErrorToast) {
           showError('Unable to start the desktop stream.');
         }
         return null;
       }
-      const targetEmployeeId = isRemoteScopedRoute
+      const targetEmployeeId = isDeviceScopedDesktop
         ? deviceDesktopEmployeeId
         : getCreatedSessionEmployeeId(sessionId, sessionLaunchEmployeeId || employeeId) ||
           routeChatEmployeeId ||
           sessionLaunchEmployeeId ||
           employeeId;
       if (!targetEmployeeId) return null;
-      const deviceId = nativeAgent ? null : effectiveRemoteDeviceId;
+      const deviceId = useLocalDesktopTransport ? null : effectiveRemoteDeviceId;
       const shouldUseAutostartLease =
-        shouldSuppressErrorToast && (!concreteRouteSessionId || isRemoteScopedRoute);
+        shouldSuppressErrorToast && (!concreteRouteSessionId || isDeviceScopedDesktop);
       const autostartLeaseKey = shouldUseAutostartLease
         ? getDesktopAutostartLeaseKey({
             employeeId,
@@ -3987,9 +3984,9 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       forceHydrateLiveStreams,
       getCreatedSessionEmployeeId,
         preservedStreamSessionId,
-      nativeAgent,
-    useLocalDesktopTransport,
+      useLocalDesktopTransport,
       effectiveRemoteDeviceId,
+      isDeviceScopedDesktop,
       isRemoteScopedRoute,
       routeChatEmployeeId,
       selectedEmployee.id,
@@ -5285,12 +5282,12 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                       employeeId={
                         desktopStageTarget?.employeeId ??
                         focusedEmployeeDesktop?.employeeId ??
-                        (isRemoteScopedRoute ? deviceDesktopEmployeeId : employeeId)
+                        (isDeviceScopedDesktop ? deviceDesktopEmployeeId : employeeId)
                       }
                       streamControlSessionId={
                         desktopStageTarget?.sessionId ??
                         focusedEmployeeDesktop?.sessionId ??
-                        (isRemoteScopedRoute
+                        (isDeviceScopedDesktop
                           ? streamOnlySessionId
                           : (streamStagePrimaryStream?.sessionId ??
                             preservedStreamSessionId ??
