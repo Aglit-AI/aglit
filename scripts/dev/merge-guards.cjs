@@ -210,7 +210,7 @@ function releaseInputCoverageGuard(context) {
 }
 
 function viewerPolicyPinsGuard(context) {
-  const policy = 'packages/host-app/src/managed-viewer-route-policy.ts';
+  const policy = 'packages/desktop-app/store-controller/managed-viewer-route-policy.ts';
   const text = context.git.blob(context.commit, policy);
   if (text === null) return [];
   const pins = [...text.matchAll(/"([^"\n]+)":\s*"([0-9a-f]{64})"/g)].map(([, file, sha]) => ({ file, sha }));

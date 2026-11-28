@@ -6,5 +6,5 @@
     "jsx": "react-jsx",
     "baseUrl": "../desktop-app"
   },
-  "include": ["src", "electron", "dev", "../desktop-app/api/src/types/**/*.d.ts"]
+  "include": ["../desktop-app/store-controller", "electron", "dev", "../desktop-app/api/src/types/**/*.d.ts"]
 }

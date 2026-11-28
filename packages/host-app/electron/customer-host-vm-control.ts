@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import type { CustomerHostProductConnection } from './customer-host-product-connection';
-import { customerHostVmControlOperation } from '../src/managed-viewer-route-policy';
+import { customerHostVmControlOperation } from '../../desktop-app/store-controller/managed-viewer-route-policy';
 import {
   parseCustomerHostVmControlExchangeInput,
   parseCustomerHostVmControlExchangeResult,

@@ -1,5 +1,5 @@
 import WebSocket, {type RawData} from 'ws';
-import { customerHostOperation } from '../src/managed-viewer-route-policy';
+import { customerHostOperation } from '../../desktop-app/store-controller/managed-viewer-route-policy';
 import type { CustomerHostProductConnection } from './customer-host-sdk';
 
 export type CustomerHostVoiceEvent={type:'open'}|{type:'message';text:string}|{type:'message';bytesBase64:string}|{type:'close';code:number}|{type:'error'};

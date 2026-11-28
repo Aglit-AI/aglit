@@ -31,7 +31,7 @@ async function prepareNativeBuild(source,requireMacAppStore=false){
  if(process.platform!=='darwin'||process.arch!=='arm64'||typeof stateDirectory!=='string'||!path.isAbsolute(stateDirectory)||path.resolve(stateDirectory)!==stateDirectory)throw Error('Canonical native Host CD input and state paths are required');
  require(path.join(host,'scripts/cd-native-source.cjs')).materializeNativeSource(root,source,requireMacAppStore);
  // Reject stale frozen policy before dependency provisioning or Store runtime outputs.
- if(requireMacAppStore)require(path.join(host,'scripts/compile.cjs')).managedViewerPolicyInputs(source);
+ if(requireMacAppStore)require('./compile-store-controller.cjs').managedViewerPolicyInputs(source);
  const native=require(path.join(host,'scripts/cd-native-inputs.cjs'));
  const admission=await native.admit({package:'packages/host-app',platform:'darwin',buildScript:'build',nativeBuildInput:selector});
  let preparedTools;

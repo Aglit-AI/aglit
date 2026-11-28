@@ -4,7 +4,7 @@ import { Duplex, type Readable, type Writable } from 'node:stream';
 import type { Socket } from 'node:net';
 import type {CustomerHostProductConnection} from './customer-host-product-connection';
 import {parseCustomerHostPipelineExchangeInput,parseCustomerHostPipelineExchangeResult} from '../../host-setup-shared/src/contracts/customer-host-pipeline-exchange';
-import { customerHostPipelineOperation, managedViewerSdkSecured } from '../src/managed-viewer-route-policy';
+import { customerHostPipelineOperation, managedViewerSdkSecured } from '../../desktop-app/store-controller/managed-viewer-route-policy';
 
 /** Main-only lease created after actual original guest authority is proved.
  * IDs, health, VM inventory and this TypeScript interface never grant authority.

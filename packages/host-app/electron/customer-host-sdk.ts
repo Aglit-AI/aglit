@@ -10,7 +10,7 @@ import type {createCustomerHostBridgeAudit} from './customer-host-bridge-audit';
 import { createCustomerHostVoiceSocket } from './customer-host-voice-socket';
 import http from 'node:http';
 import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
-import { customerHostOperation } from '../src/managed-viewer-route-policy';
+import { customerHostOperation } from '../../desktop-app/store-controller/managed-viewer-route-policy';
 import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { installedCustomerDevelopmentGuestBaseline } from '../../desktop-app/electron/customer-development-guest-baseline';
 import {getMacDevelopmentSourceCapability} from './customer-mac-development-capability';

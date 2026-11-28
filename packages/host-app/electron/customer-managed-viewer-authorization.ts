@@ -2,7 +2,7 @@ import {isNativeCustomerFactoryActivation} from '../../desktop-app/electron/cust
 import { spawn } from 'node:child_process';
 import { app } from 'electron';
 import type { IncomingHttpHeaders } from 'node:http';
-import { managedViewerSdkSecured } from '../src/managed-viewer-route-policy';
+import { managedViewerSdkSecured } from '../../desktop-app/store-controller/managed-viewer-route-policy';
 import type { CustomerGuestActivation } from './customer-mac-guest-provisioning';
 
 // Main-only fresh/managed guest SDK state. The renderer receives only its random local proxy capability,

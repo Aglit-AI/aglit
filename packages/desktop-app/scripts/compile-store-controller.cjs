@@ -2,6 +2,7 @@
 "use strict";
 const fs=require('node:fs'),path=require('node:path'),{builtinModules,createRequire}=require('node:module'),{execFileSync}=require('node:child_process');
 const repo=path.resolve(__dirname,'../../..'),controller=path.join(repo,'packages/host-app');
+const controllerSource=path.join(__dirname,'../store-controller');
 const {parse,hash}=require('../../../scripts/deploy/customer-controller-package.cjs');
 const {assertPublicHostBytes}=require('../../../scripts/deploy/host-release-privacy.cjs');
 const {measure}=require('../../../scripts/deploy/release-timings.cjs');
@@ -37,7 +38,7 @@ function sourceAllowed(relative){
  // The existing native credential-policy module imports this authoritative contract.
  if(['customer-windows-guest-credential-policy.schema.json','host-generation.schema.json'].some(name=>relative==='packages/host-app/schema/'+name))return true;
  if(relative==='scripts/vm/mac/customer-vendor-consumer.schema.json')return true;
- if(relative.startsWith('packages/host-app/src/'))return true;
+ if(relative.startsWith('packages/desktop-app/store-controller/'))return true;
  if(relative.startsWith('packages/types/'))return true;
  if(relative.startsWith('packages/host-setup-shared/src/'))return /^(contracts|native)\//.test(relative.slice('packages/host-setup-shared/src/'.length));
  if(relative.startsWith('packages/host-app/electron/'))return /^(customer-|local-mac-guest|local-account-key-store)/.test(path.basename(relative))&&!/(?:inference|gemini-worker|host-session|model-transport|guest-claude\.ts|mac-guest-models|windows-guest-models)/.test(relative);
@@ -45,14 +46,14 @@ function sourceAllowed(relative){
 }
 function browserSourceAllowed(relative){
  if(relative==='packages/host-setup-shared/src/billing/release-policy.json')return true;
- if(['packages/host-app/src/setup-renderer.tsx','packages/types/src/provider-types.ts','packages/types/src/realtime-voice-selection.ts','packages/types/src/employee-persona-defaults.ts'].includes(relative))return true;
+ if(['packages/desktop-app/store-controller/setup-renderer.tsx','packages/types/src/provider-types.ts','packages/types/src/realtime-voice-selection.ts','packages/types/src/employee-persona-defaults.ts'].includes(relative))return true;
  if(['CustomerWindowsSetupProgress.tsx','CustomerProviderModelSelection.tsx','CustomerSetupFields.tsx','CustomerSetupEntry.tsx','CustomerLocalSetupPage.tsx','ComputerSetupAdvancedSettings.tsx','CustomerProgressRing.tsx','CustomerSetupStateHeader.tsx','CustomerVmResourceSettings.tsx','CustomerVmControls.tsx','customerSetupBridge.ts','customerSetupFailureMessage.ts','customerProviderImages.ts','ProductIntroduction.tsx','product-intro-copy.json','product-intro-assets.ts','subscription-copy.json'].some(name=>relative==='packages/host-setup-shared/src/ui/'+name))return true;
  if(['customer-local-setup-contract.ts','customer-host-console.ts','provider-selection.ts','customer-employee-name.ts','customer-windows-configured-agent.ts','customer-windows-setup-save-failure.ts','customer-guest-app-install-failure.ts','customer-oauth-account.ts','customer-computer-resources.ts','customer-computer-setup.ts'].some(name=>relative==='packages/host-setup-shared/src/contracts/'+name))return true;
  // React's browser renderer and the pure name generator; no Node, Electron or provider runtime.
  return /(?:^|\/)node_modules\/(?:react|react-dom|scheduler|unique-names-generator)\//.test(relative);
 }
 function managedViewerPolicyInputs(source){
- const policy='packages/host-app/src/managed-viewer-route-policy.ts';
+ const policy='packages/desktop-app/store-controller/managed-viewer-route-policy.ts';
  const frozen=name=>execFileSync('git',['-C',repo,'show',source+':'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:33554432});
  const bytes=frozen(policy),match=/^export const MANAGED_VIEWER_POLICY_INPUT_SHA256 = (\{[\s\S]*?\n\}) as const;$/m.exec(bytes.toString('utf8'));
  if(!match)throw Error('Schema-bound managed viewer policy required');
@@ -60,7 +61,7 @@ function managedViewerPolicyInputs(source){
  if(!pins||Object.keys(pins).sort().join(',')!==expected.slice().sort().join(','))throw Error('Closed managed viewer policy inputs required');
  const inputs=new Map();
  for(const name of expected){const digest=hash(frozen(name));if(pins[name]!==digest)throw Error('Managed viewer policy is stale; regenerate from authoritative schemas');inputs.set(name,digest);}
- const generator='packages/host-app/scripts/generate-managed-viewer-policy.mjs';inputs.set(generator,hash(frozen(generator)));
+ const generator='packages/desktop-app/scripts/generate-managed-viewer-policy.mjs';inputs.set(generator,hash(frozen(generator)));
  return inputs;
 }
 let compileStage='arguments';
@@ -83,7 +84,7 @@ function compilationDiagnostic(error){
   const match=/^Could not resolve "([^"\r\n]{1,200})"/.exec(text),specifier=match?.[1];
   const dependency=specifier&&/^(?:@[A-Za-z0-9_-]+\/)?[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(specifier)&&!specifier.split('/').includes('..')?specifier:null;
   const detail=typeof item?.detail?.stack==='string'?item.detail.stack.split('\n').slice(1,8):[];
-  const guard=detail.map(frame=>/compile\.cjs:(\d+):\d+\)/.exec(frame)).find(Boolean);
+  const guard=detail.map(frame=>/compile-store-controller\.cjs:(\d+):\d+\)/.exec(frame)).find(Boolean);
   return {reason,source:sourceName(item?.location?.file),guardSource:['source-admission','input-custody'].includes(reason)?sourceName(item?.detail?.guardSource):null,line:number(item?.location?.line),column:number(item?.location?.column),dependency,compilerGuardLine:guard?number(Number(guard[1])):null};
  }):[];
  const privacyReasons=['email-address','private-key','access-token','credential-url','private-workspace-resource','private-network','developer-profile'];
@@ -91,7 +92,7 @@ function compilationDiagnostic(error){
  const outputLabel=['package.json','controller/main.cjs','controller/setup-preload.cjs','controller/factory-admission.cjs','controller/baseline-admission.cjs','renderer/index.html','renderer/setup.js','renderer/setup.css'].includes(error?.outputLabel)?error.outputLabel:null;
  const guardReason=['external-runtime','runtime-source','input-changed','public-ui-origin'].includes(error?.guardReason)?error.guardReason:null;
  const guardDependency=typeof error?.guardDependency==='string'&&error.guardDependency.length<=200&&/^(?:node:)?(?:@[A-Za-z0-9_-]+\/)?[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(error.guardDependency)&&!error.guardDependency.split('/').includes('..')?error.guardDependency:null;
- const compilerGuard=frames.map(frame=>/compile\.cjs:(\d+):\d+\)/.exec(frame)).find(Boolean);
+ const compilerGuard=frames.map(frame=>/compile-store-controller\.cjs:(\d+):\d+\)/.exec(frame)).find(Boolean);
  return {kind:'aglit-host-compile-failure-v1',stage:compileStage,guardReason,privacyReason,outputLabel,guardSource:sourceName(error?.guardSource),guardDependency,compilerGuardLine:compilerGuard?number(Number(compilerGuard[1])):null,errorClass:['ENOENT','EACCES','EPERM','ENOTDIR','EEXIST','AGLIT_HOST_RELEASE_PRIVACY'].includes(error?.code)?error.code:Array.isArray(error?.errors)?'bundle':'guard',queueGuardLine,bundle};
 }
 async function build(output){
@@ -114,7 +115,7 @@ async function build(output){
  const policyInputs=managedViewerPolicyInputs(source);
  compileStage='dependencies';
  const esbuild=own('esbuild');own('yaml');
- const alias={'@aglit-ai/runtime-api/provider/codex-model-catalog':path.join(repo,'packages/runtime-api/provider/codex-model-catalog.cjs'),'@aglit-ai/runtime-api/provider/response-tools':path.join(repo,'packages/runtime-api/provider/response-tools.cjs'),'@aglit-ai/types':path.join(repo,'packages/types/src/provider-types.ts'),bufferutil:path.join(controller,'src/customer-ws-native-disabled.ts'),'utf-8-validate':path.join(controller,'src/customer-ws-native-disabled.ts')};
+ const alias={'@aglit-ai/runtime-api/provider/codex-model-catalog':path.join(repo,'packages/runtime-api/provider/codex-model-catalog.cjs'),'@aglit-ai/runtime-api/provider/response-tools':path.join(repo,'packages/runtime-api/provider/response-tools.cjs'),'@aglit-ai/types':path.join(repo,'packages/types/src/provider-types.ts'),bufferutil:path.join(controllerSource,'customer-ws-native-disabled.ts'),'utf-8-validate':path.join(controllerSource,'customer-ws-native-disabled.ts')};
  // Resolve these public workspace contracts from their authored source. The
  // frozen Host compiler does not depend on a previously generated shared dist.
  Object.assign(alias,{
@@ -143,23 +144,23 @@ async function build(output){
  const inputStamp=st=>[st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs,st.mode,st.uid,st.nlink].join(':');
  try{
  let profileAclNative;
- const profileAclSources=['packages/desktop-app/native/windows-profile-acl.cpp','packages/desktop-app/scripts/build-windows-profile-acl.cjs',...require('../../desktop-app/scripts/run-windows-native-compiler.cjs').sourceNames];
+ const profileAclSources=['packages/desktop-app/native/windows-profile-acl.cpp','packages/desktop-app/scripts/build-windows-profile-acl.cjs',...require('./run-windows-native-compiler.cjs').sourceNames];
  if(windows){
   compileStage='native-profile-acl';
   for(const relative of profileAclSources)await readSnapshot(path.join(repo,relative),name=>profileAclSources.includes(name));
   windows.createPrivateWindowsDirectory(output);created=true;
   const nativeOutput=path.join(output,'native');windows.createPrivateWindowsDirectory(nativeOutput);
-  profileAclNative=require('../../desktop-app/scripts/build-windows-profile-acl.cjs').buildWindowsProfileAcl({root:repo,output:nativeOutput,sourceCommit:source},'host-app');
+  profileAclNative=require('./build-windows-profile-acl.cjs').buildWindowsProfileAcl({root:repo,output:nativeOutput,sourceCommit:source},'host-app');
  }
  compileStage='node-bundle';
-  results.push(await esbuild.build({entryPoints:{main:path.join(controller,'src/main.ts'),'setup-preload':path.join(controller,'src/preload.ts'),'factory-admission':path.join(controller,'src/factory-admission.ts'),'baseline-admission':path.join(controller,'src/baseline-admission.ts')},
+  results.push(await esbuild.build({entryPoints:{main:path.join(controllerSource,'main.ts'),'setup-preload':path.join(controllerSource,'preload.ts'),'factory-admission':path.join(controllerSource,'factory-admission.ts'),'baseline-admission':path.join(controllerSource,'baseline-admission.ts')},
    define:{__AGLIT_SOURCE_HOST_UI__:'false',__AGLIT_WINDOWS_PROFILE_ACL_NATIVE__:profileAclNative?JSON.stringify(profileAclNative):'undefined'},
    outdir:path.join(output,'app/controller'),outExtension:{'.js':'.cjs'},alias,bundle:true,write:false,metafile:true,platform:'node',target:'node20',format:'cjs',minify:true,sourcemap:false,logLevel:'silent',plugins:[snapshotPlugin(sourceAllowed)],external:['electron','original-fs']}));
  compileStage='browser-bundle';
   for(const name of ['react','react-dom']){own(name);}
   const browserAlias={'@aglit-ai/types':alias['@aglit-ai/types']};
   for(const name of ['react','react-dom','unique-names-generator'])browserAlias[name]=path.dirname(fs.realpathSync(require.resolve(name+'/package.json',{paths:[controller]})));
-  results.push(await esbuild.build({entryPoints:{setup:path.join(controller,'src/setup-renderer.tsx')},
+  results.push(await esbuild.build({entryPoints:{setup:path.join(controllerSource,'setup-renderer.tsx')},
    outdir:path.join(output,'app/renderer'),alias:browserAlias,bundle:true,write:false,metafile:true,platform:'browser',target:'es2022',format:'iife',jsx:'automatic',define:{__AGLIT_SOURCE_HOST_UI__:'false','process.env.NODE_ENV':'"production"'},minify:true,sourcemap:false,logLevel:'silent',plugins:[snapshotPlugin(browserSourceAllowed)]}));
  compileStage='compiled-inputs';
   const inputs=new Map(policyInputs);
@@ -174,13 +175,13 @@ async function build(output){
     const real=fs.realpathSync(path.resolve(name)),relative=path.relative(repo,real).split(path.sep).join('/');
     if(!relative||relative==='..'||relative.startsWith('../')||path.isAbsolute(relative)||!allowed(relative)||relative.includes('/.env')||/\.(node|map|swift|c|dylib|exe)$/.test(relative))throw compiledInputError('runtime-source',relative);
     const snapshot=snapshots.get(real);if(!snapshot||inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(real))!==inputStamp(snapshot.st))throw compiledInputError('input-changed',relative);if(compilerCustody){await compilerCustody.admit(real,snapshot.bytes);if(inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(real))!==inputStamp(snapshot.st))throw Error('Actual held compiler input changed');}inputs.set(relative,hash(snapshot.bytes));}}
-  for(const name of ['packages/host-app/scripts/compile.cjs','packages/host-app/scripts/build.cjs','scripts/deploy/customer-controller-package.cjs','scripts/deploy/host-release-privacy.cjs','scripts/deploy/release-timings.cjs','scripts/deploy/customer-controller-package.schema.json','pnpm-lock.yaml','packages/host-app/package.json','packages/host-setup-shared/package.json',...(windows?['scripts/deploy/package-release-inputs.cjs','scripts/deploy/customer-controller-windows-custody.cjs','scripts/deploy/customer-controller-windows-custody.schema.json']:[])])inputs.set(name,hash(execFileSync('git',['-C',repo,'show',source+':'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:33554432})));
+  for(const name of ['packages/desktop-app/scripts/compile-store-controller.cjs','packages/desktop-app/scripts/build-store-controller.cjs','scripts/deploy/customer-controller-package.cjs','scripts/deploy/host-release-privacy.cjs','scripts/deploy/release-timings.cjs','scripts/deploy/customer-controller-package.schema.json','pnpm-lock.yaml','packages/host-app/package.json','packages/host-setup-shared/package.json',...(windows?['scripts/deploy/package-release-inputs.cjs','scripts/deploy/customer-controller-windows-custody.cjs','scripts/deploy/customer-controller-windows-custody.schema.json']:[])])inputs.set(name,hash(execFileSync('git',['-C',repo,'show',source+':'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:33554432})));
   const consoleSource=snapshots.get(path.join(repo,'packages/host-setup-shared/src/contracts/customer-host-console.ts'))?.bytes.toString('utf8');
   const publicOrigin=/export const CUSTOMER_HOST_PUBLIC_CONSOLE_ORIGIN = '(https:\/\/[a-z0-9.-]+)' as const;/.exec(consoleSource??'')?.[1];
   const setupPath=/export const CUSTOMER_HOST_SETUP_PATH = '(\/[a-z0-9/-]+)' as const;/.exec(consoleSource??'')?.[1];
   if(!publicOrigin||!setupPath)throw compiledInputError('public-ui-origin','packages/host-setup-shared/src/contracts/customer-host-console.ts');
  compileStage='browser-styles';
-  const styleNames=['packages/host-app/src/setup.css','packages/host-setup-shared/src/ui/product-introduction.css'];
+  const styleNames=['packages/desktop-app/store-controller/setup.css','packages/host-setup-shared/src/ui/product-introduction.css'];
   const stylePath=path.join(repo,styleNames[0]);
   for(const styleName of styleNames){
   const heldStylePath=path.join(repo,styleName),styleFd=fs.openSync(heldStylePath,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);

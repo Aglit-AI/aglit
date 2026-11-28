@@ -22,11 +22,11 @@ async function compileHostSource(root,output,{watch=false}={}){
 
  for(const dir of [output,path.join(output,'controller'),path.join(output,'renderer')]){fs.mkdirSync(dir,{recursive:true,mode:0o700});const s=fs.lstatSync(dir);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||(s.mode&0o077)||fs.realpathSync(dir)!==dir)throw Error('Private Host compilation directory required');}
  const publish=()=>{if(!names.every(name=>fs.existsSync(path.join(output,name))))return;atomic(path.join(output,'ready.json'),JSON.stringify({kind:'aglit-host-source-files-v1',files:names.map(name=>{const bytes=fs.readFileSync(path.join(output,name));return{path:name,bytes:bytes.length,sha256:hash(bytes)}})}));};
- const alias={'@aglit-ai/types':path.join(root,'packages/types/src/provider-types.ts'),'@aglit-ai/host-setup-shared/oauth-proxy-release':path.join(root,'packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs'),bufferutil:path.join(host,'src/customer-ws-native-disabled.ts'),'utf-8-validate':path.join(host,'src/customer-ws-native-disabled.ts')};
+ const alias={'@aglit-ai/types':path.join(root,'packages/types/src/provider-types.ts'),'@aglit-ai/host-setup-shared/oauth-proxy-release':path.join(root,'packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs'),bufferutil:path.join(root,'packages/desktop-app/store-controller/customer-ws-native-disabled.ts'),'utf-8-validate':path.join(root,'packages/desktop-app/store-controller/customer-ws-native-disabled.ts')};
  for(const name of ['account-model-default','customer-oauth-account','customer-mac-store-engine'])alias['@aglit-ai/host-setup-shared/contracts/'+name]=path.join(root,'packages/host-setup-shared/src/contracts',name+'.ts');
  for(const name of ['protobufjs','ws','unique-names-generator'])alias[name]=dependencyRoot(name);
  for(const name of ['codex-model-catalog','response-tools'])alias['@aglit-ai/runtime-api/provider/'+name]=path.join(root,'packages/runtime-api/provider',name+'.cjs');
- const styles=[path.join(host,'src/setup.css'),path.join(root,'packages/host-setup-shared/src/ui/product-introduction.css')];
+ const styles=[path.join(root,'packages/desktop-app/store-controller/setup.css'),path.join(root,'packages/host-setup-shared/src/ui/product-introduction.css')];
  const define={__AGLIT_SOURCE_HOST_UI__:'true',__AGLIT_WINDOWS_PROFILE_ACL_NATIVE__:'undefined',__AGLIT_PHYSICAL_PIPELINE_RESOURCES__:'undefined'};
  const install=(renderer)=>({name:'publish-host-source',setup(build){build.onEnd(async result=>{if(result.errors.length)return;try{
   for(const file of result.outputFiles)atomic(file.path,file.contents);
@@ -38,9 +38,9 @@ async function compileHostSource(root,output,{watch=false}={}){
  }catch(error){return{errors:[{text:error.message}]}}});}});
  const common={absWorkingDir:root,bundle:true,write:false,metafile:true,alias,nodePaths:[tooling],loader:{'.ps1':'text','.cs':'text','.py':'text','.sh':'text'},logLevel:'warning'};
  const browserAlias={...alias};for(const name of ['react','react-dom'])browserAlias[name]=path.dirname(fs.realpathSync(resolve(name+'/package.json')));
- const node=await esbuild.context({...common,entryPoints:{main:path.join(host,'electron/customer-controller-main.ts'),'setup-preload':path.join(host,'src/preload.ts')},outdir:path.join(output,'controller'),outExtension:{'.js':'.cjs'},platform:'node',format:'cjs',target:'node22',external:['electron','original-fs'],define,plugins:[install(false)]});
+ const node=await esbuild.context({...common,entryPoints:{main:path.join(root,'packages/desktop-app/electron/customer-vm-controller-main.ts'),'setup-preload':path.join(root,'packages/desktop-app/store-controller/preload.ts')},outdir:path.join(output,'controller'),outExtension:{'.js':'.cjs'},platform:'node',format:'cjs',target:'node22',external:['electron','original-fs'],define,plugins:[install(false)]});
  let renderer,styleWatchers=[];
- try{renderer=await esbuild.context({...common,entryPoints:{setup:path.join(host,'src/setup-renderer.tsx')},outdir:path.join(output,'renderer'),platform:'browser',format:'iife',target:'es2022',jsx:'automatic',alias:browserAlias,define:{__AGLIT_SOURCE_HOST_UI__:'true','process.env.NODE_ENV':'"development"'},plugins:[install(true)]});
+ try{renderer=await esbuild.context({...common,entryPoints:{setup:path.join(root,'packages/desktop-app/store-controller/setup-renderer.tsx')},outdir:path.join(output,'renderer'),platform:'browser',format:'iife',target:'es2022',jsx:'automatic',alias:browserAlias,define:{__AGLIT_SOURCE_HOST_UI__:'true','process.env.NODE_ENV':'"development"'},plugins:[install(true)]});
   // Watch starts its own initial build. Await the shared rebuild promises before
   // opening Host, so it never admits outputs while that initial write is active.
   if(watch){await node.watch();await renderer.watch();}

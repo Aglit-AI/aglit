@@ -350,9 +350,9 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/cli/src/control.cjs');
   paths.add('packages/cli/src/mini-computer-installation.cjs');
   // Native runtime/workspace inputs already watched by normal package CD.
-  for(const relative of ['packages/public-api/src/worker','packages/public-api/src/auth/deployment.ts','packages/public-api/src/core/services/user-information-service.ts','packages/public-api/src/core/services/public-user-profile.ts','packages/public-api/src/core/services/account-trial-policy.ts','packages/public-api/src/services/passkey-service.ts','packages/public-api/src/services/session-authority.ts','packages/host-app/electron','packages/host-app/scripts/compile.cjs','packages/public-api/infra/scripts/verify-remote-ui.cjs','packages/host-app/src/managed-viewer-route-policy.ts','packages/host-app/schema/customer-windows-guest-credential-policy.schema.json','packages/host-app/schema/host-generation.schema.json','packages/model-proxy-service/src','packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs','packages/host-setup-shared/src/contracts/oauth-proxy-release.d.cts'])paths.add(relative);
+  for(const relative of ['packages/public-api/src/worker','packages/public-api/src/auth/deployment.ts','packages/public-api/src/core/services/user-information-service.ts','packages/public-api/src/core/services/public-user-profile.ts','packages/public-api/src/core/services/account-trial-policy.ts','packages/public-api/src/services/passkey-service.ts','packages/public-api/src/services/session-authority.ts','packages/host-app/electron','packages/desktop-app/scripts/compile-store-controller.cjs','packages/public-api/infra/scripts/verify-remote-ui.cjs','packages/desktop-app/store-controller/managed-viewer-route-policy.ts','packages/host-app/schema/customer-windows-guest-credential-policy.schema.json','packages/host-app/schema/host-generation.schema.json','packages/model-proxy-service/src','packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs','packages/host-setup-shared/src/contracts/oauth-proxy-release.d.cts'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS,'scripts/build','scripts/dev','scripts/install','scripts/sync','scripts/tools','scripts/vm/mac/customer-vendor-consumer.schema.json','packages/chrome-extension',
-   'packages/host-app/src/managed-viewer-route-policy.ts',
+   'packages/desktop-app/store-controller/managed-viewer-route-policy.ts',
    'packages/cli/bin',
    'packages/cli/src',
    'packages/cli/package.json',
@@ -377,6 +377,10 @@ function releaseInputs(packageName,platform,readManifest){
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS]:['scripts/deploy'])paths.add(relative);
   paths.add('packages/desktop-app/electron-builder.'+(platform==='mac'?'mac':'windows')+'-store.config.cjs');
   paths.add('packages/desktop-app/scripts/store-package-commands.cjs');
+  paths.add('packages/desktop-app/scripts/compile-store-controller.cjs');
+  paths.add('packages/desktop-app/scripts/build-store-controller.cjs');
+  paths.add('packages/desktop-app/scripts/generate-managed-viewer-policy.mjs');
+  paths.add('packages/desktop-app/store-controller');
   for(const name of ['store-mac-review.cjs','store-package-mac.cjs','store-package-windows.cjs'])
    paths.add('packages/desktop-app/scripts/'+name);
   paths.add('packages/desktop-app/scripts/prepare-windows-store-submission.cjs');

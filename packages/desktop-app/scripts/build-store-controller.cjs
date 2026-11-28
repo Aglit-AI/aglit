@@ -83,12 +83,12 @@ if (process.argv.length > 3 || !['darwin', 'win32'].includes(process.platform)) 
     delete env.AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH;
   }
   const result = spawnSync(process.execPath, inheritedWindowsQueues ? [
-    path.join(repo, 'packages/host-app/scripts/compile.cjs'), output,
+    path.join(repo, 'packages/desktop-app/scripts/compile-store-controller.cjs'), output,
   ] : [
     path.join(repo, 'scripts/deploy/with-heavy-deploy-lease.js'),
     '--label', 'host-app-build', '--wait-ms', '1800000', '--',
     process.execPath, path.join(repo, 'scripts/dev/low-resource-run.js'), '--',
-    process.execPath, path.join(repo, 'packages/host-app/scripts/compile.cjs'), output,
+    process.execPath, path.join(repo, 'packages/desktop-app/scripts/compile-store-controller.cjs'), output,
   ], {
     cwd: repo,
     stdio: 'inherit',

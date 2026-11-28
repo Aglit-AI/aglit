@@ -9,6 +9,6 @@ const own=createRequire(path.join(__dirname,'../package.json'));
 let parser;
 try{parser=fs.realpathSync(path.dirname(own.resolve('yaml/package.json')));}
 catch(error){if(write&&error.code==='MODULE_NOT_FOUND'){console.log('[managed-viewer-policy] Host YAML parser not installed; skipped regeneration');return;}throw error;}
-const result=spawnSync(process.execPath,[path.join(__dirname,'generate-managed-viewer-policy.mjs'),...(write?[]:['--check']),'--yaml-module',parser],{stdio:'inherit'});
+const result=spawnSync(process.execPath,[path.join(__dirname,'../../desktop-app/scripts/generate-managed-viewer-policy.mjs'),...(write?[]:['--check']),'--yaml-module',parser],{stdio:'inherit'});
 if(result.error)throw result.error;
 process.exitCode=result.status===0?0:1;

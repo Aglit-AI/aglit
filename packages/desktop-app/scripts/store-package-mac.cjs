@@ -55,7 +55,7 @@ function nativeBuild(work){
  const run=(stage,args)=>{try{files.unchanged(pin.path,original);unchangedProfile(value.profile,profile);const result=spawnSync(process.execPath,args,{cwd:root,env,stdio:['ignore',log,log],timeout:30*60*1000,killSignal:'SIGKILL'});need(!result.error&&result.status===0&&!result.signal);files.unchanged(pin.path,original);unchangedProfile(value.profile,profile);}catch{throw Object.assign(Error('Mac App Store native build failed ('+stage+'); retain the original private output.'),{code:'AGLIT_MAC_STORE_NATIVE_BUILD',stage});}};
  run('runtime',['scripts/deploy/build-mac-store-runtime.cjs','--output',runtime,'--node-headers',value.nodeHeaders,'--version',version,'--guest-manifest',env.AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST]);
  Object.assign(env,{AGLIT_MAC_STORE_RUNTIME_MANIFEST:path.join(runtime,'runtime-build.json'),AGLIT_CUSTOMER_ENTRY_MANIFEST:path.join(runtime,'customer-host-entry.json'),AGLIT_CUSTOMER_CONTROLLER_BUILD:path.join(controller,'customer-controller-build.json'),AGLIT_CUSTOMER_OUTPUT_DIR:output,AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY:oauth});
- run('controller',['packages/host-app/scripts/build.cjs',controller]);run('oauth',['scripts/dev/stage-oauth-proxy.mjs',oauth]);
+ run('controller',['packages/desktop-app/scripts/build-store-controller.cjs',controller]);run('oauth',['scripts/dev/stage-oauth-proxy.mjs',oauth]);
  const own=createRequire(path.join(root,'packages/host-app/package.json'));
  // Only the public app/installer producer inherits this mask. Its private
  // work, input custody and log were created under the original operator mask.

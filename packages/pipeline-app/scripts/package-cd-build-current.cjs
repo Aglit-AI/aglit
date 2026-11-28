@@ -395,7 +395,7 @@ function includes(directory, source, target) {
   // Desktop's shared Host Electron imports require these committed leaves,
   // without materializing Host renderer, factory or native build outputs.
   const desktopHostInputs = target.package === 'packages/desktop-app' ? [
-    'packages/host-app/src/managed-viewer-route-policy.ts',
+    'packages/desktop-app/store-controller/managed-viewer-route-policy.ts',
     'packages/host-app/schema/customer-windows-guest-credential-policy.schema.json',
   ] : [];
   for (const name of desktopHostInputs) {

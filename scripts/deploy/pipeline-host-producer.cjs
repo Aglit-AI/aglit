@@ -106,7 +106,8 @@ async function produce({producer,job,source,workspace,run,authorize,log,allowUns
   await authorize();
   await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-host-'+job.id,'--wait-ms','7200000','--',process.execPath,'scripts/dev/low-resource-run.js','--',process.execPath,...args],{cwd:source,env});
  };
- await queued(['packages/host-app/scripts/build.cjs',controller]);
+ const controllerBuild='packages/desktop-app/scripts/build-store-controller.cjs';
+ await queued([fs.existsSync(path.join(source,controllerBuild))?controllerBuild:'packages/host-app/scripts/build.cjs',controller]);
  if(!managed){
   env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY=path.join(workspace.root,'oauth-proxy');
   await queued(['scripts/dev/stage-oauth-proxy.mjs',env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY]);
