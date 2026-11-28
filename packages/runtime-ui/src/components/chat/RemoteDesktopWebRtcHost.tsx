@@ -232,7 +232,6 @@ type ActiveWebRtcHostConnection = {
   moveDispatchTimer: number | null;
   moveInputInFlight: boolean;
   pendingTypeInputBatch: PendingTypeInputBatch | null;
-  typeInputTimer: number | null;
   typeInputDispatchesPending: number;
   pendingScrollInputBatch: PendingScrollInputBatch | null;
   scrollInputTimer: number | null;
@@ -314,7 +313,6 @@ const DESKTOP_WEBRTC_IPC_FRAME_FALLBACK_FPS = 1;
 const DESKTOP_WEBRTC_CURSOR_METADATA_INTERVAL_MS = 66;
 const DESKTOP_WEBRTC_CURSOR_METADATA_KEEPALIVE_MS = 750;
 const DESKTOP_WEBRTC_CURSOR_METADATA_MAX_FAILURES = 5;
-const WEBRTC_TYPE_BATCH_DELAY_MS = 8;
 const WEBRTC_SCROLL_BATCH_DELAY_MS = 16;
 const WEBRTC_HOST_PERF_LOG_INTERVAL_MS = 15_000;
 let desktopCaptureObservationSequence = 0;
@@ -1700,10 +1698,6 @@ export function RemoteDesktopWebRtcHostProvider({
       window.clearTimeout(connection.moveDispatchTimer);
       connection.moveDispatchTimer = null;
     }
-    if (connection.typeInputTimer != null) {
-      window.clearTimeout(connection.typeInputTimer);
-      connection.typeInputTimer = null;
-    }
     if (connection.scrollInputTimer != null) {
       window.clearTimeout(connection.scrollInputTimer);
       connection.scrollInputTimer = null;
@@ -2269,10 +2263,6 @@ export function RemoteDesktopWebRtcHostProvider({
 
   const flushPendingTypeInput = useCallback(
     (connection: ActiveWebRtcHostConnection, force = false) => {
-      if (connection.typeInputTimer != null) {
-        window.clearTimeout(connection.typeInputTimer);
-        connection.typeInputTimer = null;
-      }
       const pending = connection.pendingTypeInputBatch;
       if (connection.typeInputDispatchesPending > 0 && !force) {
         return;
@@ -2305,16 +2295,7 @@ export function RemoteDesktopWebRtcHostProvider({
             0,
             connection.typeInputDispatchesPending - 1
           );
-          if (
-            connection.typeInputDispatchesPending === 0 &&
-            connection.pendingTypeInputBatch &&
-            connection.typeInputTimer == null
-          ) {
-            connection.typeInputTimer = window.setTimeout(() => {
-              connection.typeInputTimer = null;
-              flushPendingTypeInput(connection);
-            }, 0);
-          }
+          if (connection.pendingTypeInputBatch) flushPendingTypeInput(connection);
         });
     },
     [enqueueReliableInput]
@@ -2380,18 +2361,6 @@ export function RemoteDesktopWebRtcHostProvider({
       flushPendingScrollInput(connection, true);
     },
     [flushPendingScrollInput, flushPendingTypeInput]
-  );
-
-  const scheduleTypeInputFlush = useCallback(
-    (connection: ActiveWebRtcHostConnection) => {
-      if (connection.typeInputTimer != null) {
-        return;
-      }
-      connection.typeInputTimer = window.setTimeout(() => {
-        flushPendingTypeInput(connection);
-      }, WEBRTC_TYPE_BATCH_DELAY_MS);
-    },
-    [flushPendingTypeInput]
   );
 
   const scheduleScrollInputFlush = useCallback(
@@ -3266,7 +3235,6 @@ export function RemoteDesktopWebRtcHostProvider({
           moveDispatchTimer: null,
           moveInputInFlight: false,
           pendingTypeInputBatch: null,
-          typeInputTimer: null,
           typeInputDispatchesPending: 0,
           pendingScrollInputBatch: null,
           scrollInputTimer: null,
@@ -3936,7 +3904,7 @@ export function RemoteDesktopWebRtcHostProvider({
             }
             if (parsed.type === 'type') {
               if (connection.pendingScrollInputBatch) {
-                flushPendingScrollInput(connection);
+                flushPendingScrollInput(connection, true);
               }
               const pending = connection.pendingTypeInputBatch;
               if (
@@ -3955,7 +3923,7 @@ export function RemoteDesktopWebRtcHostProvider({
                 };
               } else {
                 if (pending) {
-                  flushPendingTypeInput(connection);
+                  flushPendingTypeInput(connection, true);
                 }
                 connection.pendingTypeInputBatch = {
                   message: parsed,
@@ -3963,12 +3931,14 @@ export function RemoteDesktopWebRtcHostProvider({
                   receivedAt,
                 };
               }
-              scheduleTypeInputFlush(connection);
+              // Send the first text immediately. Later text can coalesce while
+              // the native dispatcher is busy with the previous batch.
+              flushPendingTypeInput(connection);
               return;
             }
             if (parsed.type === 'scroll') {
               if (connection.pendingTypeInputBatch) {
-                flushPendingTypeInput(connection);
+                flushPendingTypeInput(connection, true);
               }
               const pending = connection.pendingScrollInputBatch;
               if (
@@ -4606,7 +4576,6 @@ export function RemoteDesktopWebRtcHostProvider({
       releaseSharedCapture,
       scheduleMoveDispatch,
       scheduleScrollInputFlush,
-      scheduleTypeInputFlush,
     ]
   );
 
