@@ -5,6 +5,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
+const EJECT_TIMEOUT_MS = 15_000;
 
 async function mountProject(args, port, share, user, secretFile) {
   // Use a fresh, private directory so mounting cannot hide a replica or build outputs.
@@ -50,15 +51,26 @@ async function mountProject(args, port, share, user, secretFile) {
       await delay(2000);
     }
   } finally {
+    let canRemoveDirectory = !mounted;
     try {
       if (mounted && (await fs.stat(directory)).dev !== (await fs.stat(path.dirname(directory))).dev) {
-        const eject = spawn('/sbin/umount', [directory], { stdio: 'inherit' });
-        if ((await once(eject, 'close'))[0] !== 0) throw Error('macOS could not eject ' + directory);
+        const eject = spawn('/sbin/umount', [directory], {
+          stdio: 'inherit', signal: AbortSignal.timeout(EJECT_TIMEOUT_MS),
+        });
+        try {
+          if ((await once(eject, 'close'))[0] !== 0) throw Error('macOS could not eject ' + directory);
+        } finally {
+          // After abort, a stalled system eject must not retain the Dev mount worker.
+          eject.unref();
+        }
       }
+      canRemoveDirectory = true;
     } finally {
       stop();
       for (const signal of signals) process.removeListener(signal, stop);
-      await fs.rmdir(directory).catch(error => { if (!['EBUSY','ENOTEMPTY','ENOENT'].includes(error.code)) throw error; });
+      if (canRemoveDirectory) {
+        await fs.rmdir(directory).catch(error => { if (!['EBUSY','ENOTEMPTY','ENOENT'].includes(error.code)) throw error; });
+      }
     }
   }
   return { closed: true, exit_code: 0 };
