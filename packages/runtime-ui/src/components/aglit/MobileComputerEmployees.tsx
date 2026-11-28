@@ -39,7 +39,9 @@ function useMobileEmployeeRuntime() {
   return bridge;
 }
 
-export function MobileComputerEmployees({ onClose, includeRemote = true, inventory }: { onClose(): void; includeRemote?: boolean; inventory?: EmployeeDeviceInventoryState }) {
+export function MobileComputerEmployees({ onClose, includeRemote = true, showLocalManagement = true, inventory }: {
+  onClose(): void; includeRemote?: boolean; showLocalManagement?: boolean; inventory?: EmployeeDeviceInventoryState;
+}) {
   const bridge = useMobileEmployeeRuntime();
   const [managing, setManaging] = useState(false);
   const sources = useMemo<ComputerEmployeeSource[]>(() => {
@@ -57,11 +59,11 @@ export function MobileComputerEmployees({ onClose, includeRemote = true, invento
         localOptions.set(bridge, computers);
         return { computers };
       },
-      ...(bridge.create && !bridge.listOther ? { create: () => bridge.create!() } : {}),
+      ...(showLocalManagement && bridge.create && !bridge.listOther ? { create: () => bridge.create!() } : {}),
       select: id => bridge.select({ id }),
-      ...(bridge.edit ? { edit: (id: string) => bridge.edit!({ id }) } : {}),
+      ...(showLocalManagement && bridge.edit ? { edit: (id: string) => bridge.edit!({ id }) } : {}),
     };
-    const other: ComputerEmployeeSource[] = bridge.listOther ? [{
+    const other: ComputerEmployeeSource[] = showLocalManagement && bridge.listOther ? [{
       label: 'Other phone employees',
       async list(cursor) { return validateLocalPage(await bridge.listOther!(cursor ? { cursor } : undefined)); },
       select: id => bridge.select({ id }),
@@ -90,7 +92,7 @@ export function MobileComputerEmployees({ onClose, includeRemote = true, invento
       ...(bridge.editRemote ? { edit: (id: string) => bridge.editRemote!({ id }) } : {}),
     };
     return [local, ...other, remote];
-  }, [bridge, includeRemote]);
+  }, [bridge, includeRemote, showLocalManagement]);
   return <>{sources.map(source => source.label === 'Other phone employees' ? <div key={source.label}>
     <button type="button" aria-expanded={managing} className="min-h-11 px-3 text-xs underline" onClick={() => setManaging(value => !value)}>Manage phone employees</button>
     {managing && <ComputerEmployeeOptions source={source} onClose={onClose} />}
@@ -117,11 +119,5 @@ export function MobileEmployeeLoginFooter({ onClose }: { onClose(): void }) {
 
 /** Pairing must not trap the native app on a previously selected computer. */
 export function MobilePairingComputerSelector() {
-  const bridge = useMobileEmployeeRuntime();
-  const [open, setOpen] = useState(false);
-  if (!bridge) return null;
-  return <div className="space-y-2">
-    <button type="button" className="min-h-11 text-sm font-semibold underline" aria-expanded={open} onClick={() => setOpen(value => !value)}>Choose another computer</button>
-    {open && <MobileComputerEmployees onClose={() => setOpen(false)} />}
-  </div>;
+  return <MobileComputerEmployees includeRemote={false} showLocalManagement={false} onClose={() => {}} />;
 }

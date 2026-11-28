@@ -7,6 +7,7 @@ import { getNativeRemoteBootstrapKeys, isNativeRemoteSessionContext } from '@agl
 import { runtimeAPI } from '../api/runtime-api';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
+import { MobilePairingComputerSelector } from '../components/aglit/MobileComputerEmployees';
 import { TwoFactorHeader } from '../components/shared/TwoFactorHeader';
 import { getRemoteDeviceId, getRemoteSessionClientId, getRemoteUserEmail } from '../config/api';
 import { fetchRemoteAuthenticatedAccountEmail } from '../utils/remoteAuthenticatedAccount';
@@ -177,6 +178,7 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
       onSubmit={event => { event.preventDefault(); void submit(); }}>
       <TwoFactorHeader title={stage === 'complete' ? 'Device verified' : 'Verify this device'}
         description="Approve sign-in on an available computer, then enter its security code. Aglit connects to the computer that approved." />
+      {['loading', 'entry', 'error'].includes(stage) && !busy && <MobilePairingComputerSelector />}
       {window.location.hostname === 'console.dev.aglit.ai' && stage !== 'complete' && <p className="text-sm text-[var(--aglit-color-secondary)]">
         Using local Dev? Run <code>aglit-dev console</code> on your enrolled Dev computer to open Console with its Desktop sign-in in the agent Chrome profile.
       </p>}
@@ -375,6 +377,7 @@ function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFa
       onSubmit={event => { event.preventDefault(); void verify(); }}>
       <TwoFactorHeader title="Verify this device"
         description="Approve sign-in on a computer from this team, then enter its security code." />
+      {stage !== 'opening' && stage !== 'cancelled' && !verifying && <MobilePairingComputerSelector />}
       {prompt && <p className="break-words text-sm text-[var(--aglit-color-secondary)]">Team: <strong className="font-medium text-[var(--aglit-color-text)]">{prompt.team.label}</strong></p>}
       {stage === 'entry' && prompt && <OneTimeCodeField inputId="team-approval-code" label="Security code" value={code}
         onChange={value => {

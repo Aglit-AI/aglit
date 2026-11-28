@@ -207,24 +207,30 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
     if (!registry || !accountId) throw new Error('This phone employee is not available yet');
     const current = () => { if (scope.current !== accountScope) throw new Error('Mobile account changed'); };
     const owned = await registry.list({ limit: 100 }); current();
+    let ownedDefault: LocalComputerRef | undefined;
     for (const candidate of owned.computers) {
       if (await registry.isDeleting(candidate.id)) continue;
       current();
-      const ref = await registry.defaultComputer(); current();
-      return { ref, source: registry };
+      ownedDefault = await registry.defaultComputer(); current();
+      break;
     }
     const owner = authority.current;
+    if (ownedDefault && (accountId === DEVICE_LOCAL_COMPUTER_SCOPE || owner?.accountId !== accountId ||
+      await registry.isConfigured(ownedDefault))) {
+      current();
+      return { ref: ownedDefault, source: registry };
+    }
     if (accountId !== DEVICE_LOCAL_COMPUTER_SCOPE && owner?.accountId === accountId) {
       owner.assertCurrent();
       const guests = await openLocalComputerRegistry(DEVICE_LOCAL_COMPUTER_SCOPE); current();
       const available = await guests.list({ limit: 100 }); current(); owner.assertCurrent();
       for (const ref of available.computers) {
-        if (await guests.isDeleting(ref.id)) continue;
+        if (await guests.isDeleting(ref.id) || (ownedDefault && !await guests.isConfigured(ref))) continue;
         current(); owner.assertCurrent();
         return { ref, source: guests };
       }
     }
-    const ref = await registry.defaultComputer(); current();
+    const ref = ownedDefault ?? await registry.defaultComputer(); current();
     return { ref, source: registry };
   }, [registry, accountId, accountScope]);
   useEffect(() => {
