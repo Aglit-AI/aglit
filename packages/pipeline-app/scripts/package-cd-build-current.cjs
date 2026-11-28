@@ -397,11 +397,13 @@ function includes(directory, source, target) {
   if (!selected.has(packagePath)) throw Error('Package source closure unavailable');
   const fixed = ['scripts','patches','assets/icons','skills/aglit-product-architecture','packages/pipeline-app','packages/chrome-extension','packages/desktop-app','packages/host-app','packages/host-setup-shared','packages/web-app/public'];
   for (const name of fixed) visit([...packages.values()].find(entry=>entry.directory===name));
-  // Desktop's shared Host Electron imports require these committed leaves,
-  // without materializing Host renderer, factory or native build outputs.
+  // Archived Desktop releases imported the credential policy from the Host workspace.
+  const credentialPolicy='customer-windows-guest-credential-policy.schema.json';
+  const currentCredentialPolicy='packages/desktop-app/schema/'+credentialPolicy;
+  const archivedCredentialPolicy='packages/host-app/schema/'+credentialPolicy;
   const desktopHostInputs = target.package === 'packages/desktop-app' ? [
     'packages/desktop-app/store-controller/managed-viewer-route-policy.ts',
-    'packages/host-app/schema/customer-windows-guest-credential-policy.schema.json',
+    git(directory,['ls-tree',source,'--',currentCredentialPolicy])?currentCredentialPolicy:archivedCredentialPolicy,
   ] : [];
   for (const name of desktopHostInputs) {
     if (!/^100644 blob [a-f0-9]{40}\t/.test(git(directory,['ls-tree',source,'--',name]))) throw Error('Desktop shared Host source closure unavailable');

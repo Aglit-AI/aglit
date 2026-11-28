@@ -1,4 +1,4 @@
-import schema from '../../host-app/schema/host-generation.schema.json';
+import schema from '../schema/host-generation.schema.json';
 
 interface HostGenerationTicketV1 {
   kind:'aglit-host-generation-ticket-v1';mode:'adopted'|'current-customer'|'factory-customer';requestId:string;capability:string;sourceCommit:string;version:string;

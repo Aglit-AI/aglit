@@ -1,4 +1,4 @@
-import schema from '../../host-app/schema/customer-windows-guest-credential-policy.schema.json';
+import schema from '../schema/customer-windows-guest-credential-policy.schema.json';
 
 export type CustomerWindowsGuestUser = 'aglit' | 'admin';
 const policy = schema.$defs;
