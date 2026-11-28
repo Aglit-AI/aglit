@@ -619,7 +619,7 @@ if (process.env.AGLIT_DESKTOP_MAC_VM_RUNTIME_BUILD) {
   const macVmSigning = require('./scripts/utils/desktop-mac-vm-signing.cjs');
   process.once('exit', runtime.close);
   if (runtime.manifest.version !== process.env.AGLIT_PACKAGE_RELEASE_VERSION) throw Error('Original Desktop package version required');
-  const cli = require('../../scripts/deploy/prepare-mini-computer-cli.cjs').prepareHostCliBootstrap(path.resolve(__dirname, '../..'));
+  const cli = require('../../scripts/deploy/prepare-mini-computer-cli.cjs').prepareHostCliBootstrap(path.resolve(__dirname, '../..'),{desktop:true});
   const fs = require('node:fs');
   const cliDescriptor = fs.readFileSync(cli.manifest);
   const verifyCli = directory => {

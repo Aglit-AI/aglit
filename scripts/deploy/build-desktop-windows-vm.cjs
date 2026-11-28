@@ -56,7 +56,7 @@ async function build({ source, output, selector, expected }) {
   const acl = require(path.join(desktop, 'scripts/build-windows-profile-acl.cjs')).buildWindowsProfileAcl({
     root: repo, output: aclRoot, sourceCommit: source,
   });
-  const cli = require('./prepare-mini-computer-cli.cjs').prepareHostCliBootstrap(repo);
+  const cli = require('./prepare-mini-computer-cli.cjs').prepareHostCliBootstrap(repo,{desktop:true});
   const resources = [
     ...['windows-openvmm-assets.json', ...Object.values(files).map(row => row.path)]
       .map(to => ({ from: path.join(openVmmRoot, to), to })),
