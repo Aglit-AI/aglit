@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { createHash, createPublicKey } from 'node:crypto';
 import { container } from 'tsyringe';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
@@ -8,9 +8,41 @@ import { folderSync } from '../services/devices/folder-sync-service';
 import { currentModelOwner } from '../services/provider/user-model-connections';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
 import { readEnrolledAccountDevices } from '../services/remote/personal-device-enrollment';
+import { BaseRouter } from '../utils/base-router';
+import { isDesktopRendererRequest } from '../utils/desktop-renderer-request';
 import { validateModelOperation } from './model-connections-router';
 
 const sameEmail = (left: string, right: string) => left.trim().toLowerCase() === right.trim().toLowerCase();
+
+const accountCatalogHandler = (storage: FileStorageManager) => async (req: Request, res: Response): Promise<void> => {
+  try {
+    const remote = req as RemoteAccessRequest;
+    const owner = await currentModelOwner(storage);
+    const channel = getAuthenticatedRemoteChannel(req);
+    if (channel && (!remote.remoteUser?.email || !sameEmail(owner.email, remote.remoteUser.email))) {
+      res.status(403).json({ error: 'Original owner required' });
+      return;
+    }
+    const catalog = await folderSync(storage).account.catalog();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(catalog);
+  } catch {
+    if (res.headersSent) res.destroy();
+    else if (!res.destroyed) res.status(403).json({ error: 'Account projects unavailable on this computer' });
+  }
+};
+
+export function registerLocalFolderSyncCatalogRoute(storage: FileStorageManager): void {
+  const router = new BaseRouter({ prefix: 'folder-sync', mode: 'ipc' });
+  const handler = accountCatalogHandler(storage);
+  router.registerRoute({ method: 'GET', path: '/account', handler: async (req, res) => {
+    if (!isDesktopRendererRequest(req)) {
+      res.status(403).json({ error: 'Original Desktop renderer required' });
+      return;
+    }
+    await handler(req, res);
+  } });
+}
 
 /** Account project definitions are exchanged only between this account's enrolled
  * computers, inside the encrypted private device channel. The account service
@@ -59,20 +91,6 @@ export function createFolderSyncCatalogRouter(storage: FileStorageManager) {
 
   // Owner settings view. Locally the API's own authentication applies; remotely only
   // the original account owner may read it.
-  router.get('/account', (req, res) => {
-    void (async () => {
-      const remote = req as RemoteAccessRequest;
-      const owner = await currentModelOwner(storage);
-      const channel = getAuthenticatedRemoteChannel(req);
-      if (channel && (!remote.remoteUser?.email || !sameEmail(owner.email, remote.remoteUser.email)))
-        return res.status(403).json({ error: 'Original owner required' });
-      const catalog = await folderSync(storage).account.catalog();
-      res.setHeader('Cache-Control', 'no-store');
-      return res.json(catalog);
-    })().catch(() => {
-      if (res.headersSent) res.destroy();
-      else if (!res.destroyed) res.status(403).json({ error: 'Account projects unavailable on this computer' });
-    });
-  });
+  router.get('/account', accountCatalogHandler(storage));
   return router;
 }

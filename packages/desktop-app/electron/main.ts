@@ -8,6 +8,7 @@ import {initializeMiniComputerCli} from './mini-computer-cli';
 import { initializeRemoteSecurityWindow } from './remote-security-window';
 import { startRendererMemoryGovernor } from './renderer-memory-governor';
 import { formatTeamDisplayName } from '@aglit-ai/runtime-api/provider/teams';
+import { registerLocalFolderSyncCatalogRoute } from '../api/src/routers/folder-sync-catalog-router';
 import { createLocalModelConnectionsRouter } from '../api/src/routers/local-model-connections-router';
 
 import { registerNativeChatReads } from './native-chat-read';
@@ -9035,6 +9036,7 @@ async function initializeServices() {
       validateAndMountRouter('/setup', setupRouter, 'Setup (Legacy)');
       validateAndMountRouter('/system', systemRouter, 'System');
       validateAndMountRouter('/models', sourceRouterHandoff.construct("/models", () => createLocalModelConnectionsRouter(storageManager)), 'Local Model Settings');
+      registerLocalFolderSyncCatalogRoute(storageManager);
       validateAndMountRouter('/remote-access', remoteAccessRouter, 'Remote Access');
       // Note: live-stream-interactions is now mounted inside chats router at /chats/live-streams
 
