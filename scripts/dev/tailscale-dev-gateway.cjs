@@ -77,6 +77,10 @@ function routesToDevWebsite(request, url) {
   const { pathname, searchParams } = url;
   if (/^\/(?:assets\/|@|src\/|node_modules\/|__vite_hmr_website$)/.test(pathname)) return true;
   if (!['GET', 'HEAD'].includes(request.method)) return false;
+  // The on-device browser authorizes its fullscreen Console on this exact origin.
+  // Sending this document to the website redirects it away from its native session.
+  if (pathname === '/chats' && searchParams.get('desktopFullscreen') === '1' &&
+      searchParams.get('employeeId') && searchParams.get('deviceId')) return false;
   if (pathname === '/oauth-callback-bridge.js' || pathname === '/__aglit_dev_flip') return true;
   if (pathname === '/oauth/callback') {
     const destination = request.headers['sec-fetch-dest'];
