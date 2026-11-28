@@ -360,6 +360,24 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/cli/src/mini-computer-installation.cjs');
   // Native runtime/workspace inputs already watched by normal package CD.
   for(const relative of ['packages/public-api/src/worker','packages/public-api/src/auth/deployment.ts','packages/public-api/src/core/services/user-information-service.ts','packages/public-api/src/core/services/public-user-profile.ts','packages/public-api/src/core/services/account-trial-policy.ts','packages/public-api/src/services/passkey-service.ts','packages/public-api/src/services/session-authority.ts','packages/host-app/electron','packages/desktop-app/scripts/compile-store-controller.cjs','packages/public-api/infra/scripts/verify-remote-ui.cjs','packages/desktop-app/store-controller/managed-viewer-route-policy.ts','packages/host-app/schema/customer-windows-guest-credential-policy.schema.json','packages/host-app/schema/host-generation.schema.json','packages/model-proxy-service/src','packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs','packages/host-setup-shared/src/contracts/oauth-proxy-release.d.cts'])paths.add(relative);
+  if(platform==='win')for(const relative of [
+   'scripts/deploy/app-store-connect-credential.cjs',
+   'scripts/deploy/apple-subscription-review.cjs',
+   'scripts/deploy/build-mac-store-runtime.cjs',
+   'scripts/deploy/clone-controller-app.py',
+   'scripts/deploy/customer-controller-mac-store-entry.schema.json',
+   'scripts/deploy/customer-mac-store-development-desktop.cjs',
+   'scripts/deploy/customer-mac-store-development-guest.cjs',
+   'scripts/deploy/customer-macos-app-icon.cjs',
+   'scripts/deploy/mac-app-store-artifact.cjs',
+   'scripts/deploy/mac-app-store-upload.cjs',
+   'scripts/deploy/mac-store-signing-keychain.cjs',
+   'scripts/deploy/mac-store-unlock-existing.cjs',
+   'scripts/deploy/macos-app-display-name.cjs',
+   'scripts/deploy/package-customer-mac-native-guest.cjs',
+   'scripts/deploy/pipeline-mobile-stores.cjs',
+   'scripts/vm/mac/customer-factory-qualification/build-supervision.cjs',
+  ])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS,'scripts/build','scripts/dev','scripts/install','scripts/sync','scripts/tools','scripts/vm/mac/customer-vendor-consumer.schema.json','packages/chrome-extension',
    'packages/desktop-app/store-controller/managed-viewer-route-policy.ts',
    'packages/cli/bin',
@@ -391,6 +409,46 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/desktop-app/scripts/generate-managed-viewer-policy.mjs');
   paths.add('packages/desktop-app/store-controller');
   paths.add('packages/desktop-app/controller-support');
+  // The retained native release entry points also load platform-specific tooling
+  // that lives outside the controller package's workspace.
+  for(const relative of [
+   'packages/desktop-app/controller-dev/host-source-transport.cjs',
+   'packages/desktop-app/controller-dev/start-mac-host.cjs',
+   'packages/desktop-app/controller-dev/watch-mac-host.cjs',
+   'packages/pipeline-app/src/pipeline-agent-candidate.cjs',
+   ...(platform==='win'?[
+   'packages/desktop-app/api/src/services/computers/vm.ts',
+   'packages/desktop-app/api/src/services/computers/model.ts',
+   'packages/desktop-app/electron/desktop-mac-vm-module.ts',
+   'packages/desktop-app/electron/desktop-windows-vm-module.ts',
+   'packages/desktop-app/scripts/cd-native-inputs-mac-store.schema.json',
+   'packages/desktop-app/scripts/cd-native-inputs.cjs',
+   'packages/desktop-app/scripts/cd-native-source.cjs',
+   'packages/desktop-app/scripts/cd-native-inputs.schema.json',
+   'packages/desktop-app/scripts/cd-native-inputs-v2.schema.json',
+   'packages/desktop-app/scripts/cd-native-yaml.cjs',
+   'packages/desktop-app/scripts/mac-store-release-allocation.cjs',
+   'packages/desktop-app/scripts/mac-store-release-inputs.cjs',
+   'packages/desktop-app/schema/mac-app-store-release.schema.json',
+   'scripts/deploy/app-store-connect-credential.cjs',
+   'packages/desktop-app/scripts/store-mac-build-dependencies.cjs',
+   'scripts/deploy/apple-subscription-review.cjs',
+   'scripts/deploy/mac-app-store-artifact.cjs',
+   'scripts/deploy/mac-app-store-upload.cjs',
+   'scripts/deploy/mac-store-signing-keychain.cjs',
+   'scripts/deploy/pipeline-mobile-stores.cjs',
+   'scripts/vm/mac/customer-factory-qualification/build-supervision.cjs',
+   ]:[
+   'packages/desktop-app/scripts/build-windows-profile-acl.cjs',
+   'packages/desktop-app/schema/windows-store-identity.schema.json',
+   'packages/desktop-app/schema/windows-store-selection.schema.json',
+   'packages/desktop-app/scripts/bundled-windows-guest.cjs',
+   'packages/desktop-app/scripts/run-windows-native-compiler.cjs',
+   'packages/desktop-app/scripts/windows-native-build-require.cjs',
+   'packages/desktop-app/scripts/windows-store-options.cjs',
+   'packages/desktop-app/scripts/windows-store-selection.cjs',
+   ]),
+  ])paths.add(relative);
   for(const name of ['customer-mac-factory-consumer.schema.json','customer-mac-factory-runtime-handoff.schema.json','customer-tart-bootstrap-transport.schema.json','customer-tart-lifetime.schema.json'])
    paths.add('packages/desktop-app/electron/'+name);
   for(const name of ['customer-windows-guest-credential-policy.schema.json','host-generation.schema.json'])
