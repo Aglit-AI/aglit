@@ -20,6 +20,18 @@ export { logRemoteAuthDiagnostic, readRemoteAuthDiagnostics, remoteAuthDiagnosti
 
 const MAX_TEAM_ENROLLMENTS = 100;
 const enrollmentKey = (account: string) => 'aglit.client-enrollment.v1:' + encodeURIComponent(account);
+const pairingPreferencesKey = (account: string) => 'aglit.client-local-pairing.v1:' + encodeURIComponent(account);
+type PairingPreference = { deviceId: string; clientInstanceId: string };
+function readPairingPreferences(account: string): PairingPreference[] {
+  try {
+    const raw = localStorage.getItem(pairingPreferencesKey(account));
+    if (!raw || raw.length > 32768) return [];
+    const entries = JSON.parse(raw);
+    return Array.isArray(entries) ? entries.filter(entry =>
+      typeof entry?.deviceId === 'string' && typeof entry.clientInstanceId === 'string'
+    ).slice(0, MAX_TEAM_ENROLLMENTS) : [];
+  } catch { return []; }
+}
 function cachedEnrollments(account: string): RemoteClientEnrollment[] {
   try {
     const raw = localStorage.getItem(enrollmentKey(account));
@@ -55,6 +67,9 @@ export async function forgetSignedOutBrowserEnrollment(account: string, clientIn
   const retained = cachedEnrollments(normalized).filter(item => item.clientInstanceId !== clientInstanceId);
   if (retained.length) localStorage.setItem(enrollmentKey(normalized), JSON.stringify(retained));
   else localStorage.removeItem(enrollmentKey(normalized));
+  const preferences = readPairingPreferences(normalized).filter(entry => entry.clientInstanceId !== clientInstanceId);
+  if (preferences.length) localStorage.setItem(pairingPreferencesKey(normalized), JSON.stringify(preferences));
+  else localStorage.removeItem(pairingPreferencesKey(normalized));
   await deleteBrowserEnrollmentKeys(normalized, clientInstanceId);
 }
 
@@ -92,9 +107,18 @@ export async function getRemoteClientEnrollmentKeys(deviceId: string, account: s
   clientInstanceId: string, options?: { reuseOtherTrustedClients: boolean }): Promise<BrowserEnrollmentKeys | null> {
   if (!account) return null;
   account = account.trim().toLowerCase();
+  // A fresh code approval on this device takes precedence over the browser's
+  // shared client ID, which can still name a different device's old grant.
+  const pairedClientId = options?.reuseOtherTrustedClients
+    ? readPairingPreferences(account).find(entry => entry.deviceId === deviceId)?.clientInstanceId
+    : undefined;
+  const priority = (certificate: RemoteClientEnrollment) => {
+    if (certificate.clientInstanceId === pairedClientId && certificate.issuerDeviceId === deviceId) return 2;
+    return Number(certificate.clientInstanceId === clientInstanceId);
+  };
   const certificates = cachedEnrollments(account)
     .filter(certificate => certificate.computers.some(computer => computer.deviceId === deviceId))
-    .sort((a, b) => Number(b.clientInstanceId === clientInstanceId) - Number(a.clientInstanceId === clientInstanceId));
+    .sort((a, b) => priority(b) - priority(a));
   let matchingClients = 0, missingKeys = 0, missingPins = 0, invalidGrants = 0;
   for (const certificate of certificates) {
     const approvedClientId = certificate.clientInstanceId;
@@ -287,6 +311,15 @@ async function rememberClientEnrollment(value: unknown, expected: ExpectedDevice
     const values = [certificate, ...previous].slice(0, MAX_TEAM_ENROLLMENTS);
     while (values.length > 1 && JSON.stringify(values).length > 1500000) values.pop();
     localStorage.setItem(enrollmentKey(expected.authenticatedEmail), JSON.stringify(values));
+    // Only the completed, verified pairing path supplies a client ID here.
+    // A regular session or roster refresh cannot change the device preference.
+    if (clientInstanceId) {
+      const account = expected.authenticatedEmail;
+      const deviceId = expected.deviceId;
+      const preferences = readPairingPreferences(account).filter(entry => entry.deviceId !== deviceId);
+      preferences.unshift({ deviceId, clientInstanceId });
+      localStorage.setItem(pairingPreferencesKey(account), JSON.stringify(preferences.slice(0, MAX_TEAM_ENROLLMENTS)));
+    }
   } catch { /* Optional sharing cannot invalidate an existing verified connection. */ }
 }
 
