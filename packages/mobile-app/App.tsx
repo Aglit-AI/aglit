@@ -3534,6 +3534,14 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           void loadRemoteDevices();
         }}
         onReturnToSignIn={handleReturnToSignIn}
+        onOpenLocalComputer={localComputers.computers ? async () => {
+          const computers = localComputers.computers;
+          if (!computers) throw new Error('This phone is still opening.');
+          const page = await computers.list();
+          const phone = page.computers.find(computer => computer.canSelect !== false);
+          if (!phone) throw new Error('This phone is still opening.');
+          await computers.select({ id: phone.id });
+        } : undefined}
         debugLabel={SHOW_WEBVIEW_DEBUG_OVERLAY ? webViewDebugLabel : null}
         safeAreaInsets={authenticatedWebContentInset}
         onMessage={event => { event.persist?.(); void (async () => { if ((!computerDocument || !await computerDocument.handle(event)) && !await localDeviceEndpoint.handle(event)) await handleWebViewMessage(event); })(); }}

@@ -30,17 +30,19 @@ export function createMobileWebViewLivenessRecovery({
   };
   const requestRecovery = () => {
     cancelProbe();
-    if (disposed) return;
-    if (recovering) return;
+    if (disposed) return false;
+    if (recovering) return true;
     if (recovered) {
       exhausted();
-      return;
+      return false;
     }
     recovered = true;
     recovering = true;
     recover();
+    return true;
   };
   return {
+    startupFailed: requestRecovery,
     processTerminated(active: boolean) {
       if (disposed) return;
       cancelProbe();

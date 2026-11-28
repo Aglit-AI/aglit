@@ -23,6 +23,7 @@ import { buildMobileAppearanceBootstrap, buildMobileAppearanceSync } from '../..
 import { buildMobileWebViewDocumentBridge } from '../../utils/mobileWebViewDocumentBridge';
 import { MOBILE_WEB_SURFACE_CSS } from '../../utils/mobileWebSurface';
 import { createMobileWebViewLivenessRecovery } from '../../utils/mobileWebViewLivenessRecovery';
+import { isSessionHandoffDocument } from '../../utils/mobileNotificationChatTarget';
 import {
   isMobileWebViewDocumentHttpError,
 } from '../../utils/mobileWebViewRuntimeRecovery';
@@ -57,6 +58,7 @@ type MobileAuthenticatedWebViewPageProps = {
   reloadKey: number;
   loadingError?: string | null;
   onRetry: () => void;
+  onOpenLocalComputer?: () => Promise<void>;
   onRendererTerminated?: () => void;
   onReturnToSignIn: () => void;
   debugLabel?: string | null;
@@ -78,6 +80,7 @@ export function MobileAuthenticatedWebViewPage({
   reloadKey,
   loadingError,
   onRetry,
+  onOpenLocalComputer,
   onRendererTerminated,
   onReturnToSignIn,
   debugLabel,
@@ -179,6 +182,8 @@ export function MobileAuthenticatedWebViewPage({
   const [shellVisible, setShellVisible] = useState(false);
   const [, setDocumentLoading] = useState(true);
   const [webViewFailed, setWebViewFailed] = useState(false);
+  const [openingLocalComputer, setOpeningLocalComputer] = useState(false);
+  const [localComputerError, setLocalComputerError] = useState('');
   const documentRetryBlocked = useRef(false);
   const recoveryInputs = useRef({ onRetry, ready, source });
   recoveryInputs.current = { onRetry, ready, source };
@@ -288,6 +293,26 @@ export function MobileAuthenticatedWebViewPage({
     setWebViewFailed(false); setLoadTimedOut(false); setShellVisible(false);
     onRetry();
   };
+  const recoverStartupDocument = (url: string) => {
+    if (!ready && !shellVisible && !retainedDocumentReady.current && activeRef.current &&
+        AppState.currentState === 'active' && isTrustedMobileWebUrl(url, TRUSTED_MOBILE_WEB_ORIGIN) &&
+        !isSessionHandoffDocument(url) && isMobileWebViewDocumentHttpError(url, documentUrlRef.current)) {
+      return recoveryRef.current?.startupFailed() ?? false;
+    }
+    return false;
+  };
+  const openLocalComputer = async () => {
+    if (!onOpenLocalComputer || openingLocalComputer) return;
+    setOpeningLocalComputer(true);
+    setLocalComputerError('');
+    try {
+      await onOpenLocalComputer();
+    } catch (error) {
+      setLocalComputerError(error instanceof Error ? error.message : 'Could not open This Phone.');
+    } finally {
+      setOpeningLocalComputer(false);
+    }
+  };
   const recoveryContent = failureMessage ? (
     <>
       <Text accessibilityRole="alert" style={statusText}>
@@ -299,6 +324,10 @@ export function MobileAuthenticatedWebViewPage({
       <Pressable accessibilityRole="button" onPress={retryDocument} style={{ padding: 16 }}>
         <Text style={{ color: palette.link, fontWeight: '600' }}>Try again</Text>
       </Pressable>
+      {onOpenLocalComputer && <Pressable accessibilityRole="button" disabled={openingLocalComputer} onPress={() => void openLocalComputer()} style={{ padding: 16 }}>
+        <Text style={{ color: palette.link }}>{openingLocalComputer ? 'Opening This Phone…' : 'Open This Phone'}</Text>
+      </Pressable>}
+      {localComputerError && <Text accessibilityRole="alert" style={statusText}>{localComputerError}</Text>}
       <Pressable accessibilityRole="button" onPress={onReturnToSignIn} style={{ padding: 16 }}>
         <Text style={{ color: palette.link }}>Return to sign in</Text>
       </Pressable>
@@ -619,7 +648,9 @@ export function MobileAuthenticatedWebViewPage({
           if (Platform.OS === 'ios' && event.nativeEvent.code === -999) return;
           reportRenderer('document-error', { code: event.nativeEvent.code });
           recoveryRef.current?.cancelProbe();
-          setWebViewFailed(true);
+          const code = event.nativeEvent.code;
+          const transient = Platform.OS === 'ios' ? [-1001, -1004, -1005].includes(code) : [-6, -7, -8].includes(code);
+          if (!transient || !recoverStartupDocument(event.nativeEvent.url)) setWebViewFailed(true);
           onError?.(event);
         }}
         onHttpError={event => {
@@ -630,7 +661,7 @@ export function MobileAuthenticatedWebViewPage({
           reportRenderer('document-http-error', { status });
           recoveryRef.current?.cancelProbe();
           documentRetryBlocked.current = !(status >= 500 || [408, 425, 429].includes(status));
-          setWebViewFailed(true);
+          if (documentRetryBlocked.current || !recoverStartupDocument(event.nativeEvent.url)) setWebViewFailed(true);
           onHttpError?.(event);
         }}
       />
