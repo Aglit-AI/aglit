@@ -1,0 +1,63 @@
+import { buildRuntimeApiPath, RuntimeApiEndpoint } from '@aglit-ai/types';
+import { getRuntimeAPI } from '../../../api/runtime-api';
+
+type SignalEvent = { type: string; timestamp: number; payload?: unknown };
+type SignalingBatch = { events: SignalEvent[] };
+
+export async function* subscribeWebRtcSignaling({
+  sessionId, webRtcSessionId, employeeId, deviceId, role, since, signal,
+}: {
+  sessionId: string;
+  webRtcSessionId: string;
+  employeeId: string;
+  deviceId?: string | null;
+  role: 'host' | 'viewer';
+  since: number;
+  signal: AbortSignal;
+}): AsyncGenerator<SignalingBatch> {
+  const api = getRuntimeAPI();
+  const pathname = buildRuntimeApiPath(RuntimeApiEndpoint.GET_REMOTE_DESKTOP_WEB_RTC_EVENTS, {
+    sessionId,
+    webrtcSessionId: webRtcSessionId,
+  }, api.getContext() === 'remote' ? 'remote' : undefined);
+  const query = new URLSearchParams({ employeeId, role, since: String(since) });
+  if (deviceId) query.set('deviceId', deviceId);
+  const response = await api.fetchRaw('GET', `${pathname}?${query}`, undefined, {
+    sessionId,
+    headers: { Accept: 'text/event-stream' },
+    cache: 'no-store',
+    signal,
+  });
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw Object.assign(new Error('WebRTC signaling stream unavailable'), { status: response.status });
+  }
+  if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) {
+    await response.body?.cancel().catch(() => {});
+    throw Object.assign(new Error('Update the selected computer to start its live desktop.'), { status: 426 });
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      buffer += decoder.decode(value, { stream: true });
+      let end: number;
+      while ((end = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + 1);
+        if (!line.startsWith('data:')) continue;
+        const batch: SignalingBatch = JSON.parse(line.slice(5));
+        if (!batch || !Array.isArray(batch.events)) throw new Error('Invalid WebRTC signaling event batch');
+        yield batch;
+      }
+      if (buffer.length > 1024 * 1024) throw new Error('WebRTC signaling event too large');
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}

@@ -43,7 +43,7 @@ import {
   shouldPreserveWebRtcMediaDuringStop,
   shouldTerminateWebRtcSessionOnStop,
 } from './webRtcLiveStreamViewerStopPolicy';
-import { nextWebRtcHttpSignalingPollDelayMs } from './webRtcSignalingPollDelay';
+import { subscribeWebRtcSignaling } from './webRtcSignalingEvents';
 
 import {
   createWebRtcPeerConnectionConfiguration,
@@ -113,10 +113,9 @@ const MOBILE_WEBRTC_CREATE_SESSION_TIMEOUT_MS = 60_000;
 const WEBRTC_CREATE_OFFER_TIMEOUT_MS = 8_000;
 const WEBRTC_SIGNALING_REQUEST_TIMEOUT_MS = 35_000;
 const MOBILE_WEBRTC_SIGNALING_REQUEST_TIMEOUT_MS = 45_000;
-const WEBRTC_SIGNALING_POLL_MS = 2_000;
-const WEBRTC_HEARTBEAT_POLL_MS = 5_000;
-const WEBRTC_CONNECTED_POLL_FAILURE_BACKOFF_MS = 750;
-const WEBRTC_CONNECTED_POLL_MAX_DELAY_MS = 5_000;
+const WEBRTC_SIGNALING_RECONNECT_MS = 1_500;
+const WEBRTC_SIGNALING_RECONNECT_BACKOFF_MS = 750;
+const WEBRTC_SIGNALING_MAX_RECONNECT_MS = 5_000;
 // Let the media-progress watchdog decide whether a disconnected peer is truly dead.
 // A shorter ICE grace tears down still-renderable video and causes visible flicker.
 const WEBRTC_DISCONNECTED_RESTART_GRACE_MS = 40_000;
@@ -138,7 +137,6 @@ const WEBRTC_MEDIA_PROGRESS_POLL_MS = 2_000;
 const WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT = 8;
 const WEBRTC_MEDIA_TRANSPORT_STALL_MS = 30_000;
 const MOBILE_WEBRTC_HANDSHAKE_TIMEOUT_MS = 180_000;
-const MOBILE_WEBRTC_SIGNALING_POLL_MS = 2_000;
 const MOBILE_WEBRTC_INITIAL_ICE_GATHERING_TIMEOUT_MS = 3_000;
 const sanitizeRemoteAnswerSdp = (sdp: string): string =>
   sdp.replace(/^a=max-message-size:.*(?:\r?\n)?/gm, '');
@@ -365,8 +363,6 @@ const getWebRtcHandshakeTimeoutMs = (): number => {
   return WEBRTC_HANDSHAKE_TIMEOUT_MS;
 };
 
-const getWebRtcSignalingPollMs = (): number =>
-  isMobileWebRtcClient() ? MOBILE_WEBRTC_SIGNALING_POLL_MS : WEBRTC_SIGNALING_POLL_MS;
 
 const shouldCreateChatScopedWebRtcSession = (sessionId: string): boolean => {
   const trimmed = sessionId.trim();
@@ -748,7 +744,7 @@ export const useWebRtcLiveStreamViewer = ({
   const viewerMicrophoneStreamRef = useRef<MediaStream | null>(null);
   const viewerAuthPrimedSessionRef = useRef<string | null>(null);
   const viewerStartupRequestRef = useRef<AbortController | null>(null);
-  const viewerSignalPollRef = useRef<AbortController | null>(null);
+  const viewerSignalSubscriptionRef = useRef<AbortController | null>(null);
   const webRtcResolvedEmployeeIdRef = useRef<string | null>(null);
   const webRtcResolvedChatSessionIdRef = useRef<string | null>(null);
   const webRtcWasBackgroundedRef = useRef(false);
@@ -974,8 +970,8 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcInstanceTokenRef.current += 1;
       viewerStartupRequestRef.current?.abort();
       viewerStartupRequestRef.current = null;
-      viewerSignalPollRef.current?.abort();
-      viewerSignalPollRef.current = null;
+      viewerSignalSubscriptionRef.current?.abort();
+      viewerSignalSubscriptionRef.current = null;
       webRtcStartingRef.current = false;
       if (webRtcPollTimerRef.current != null) {
         window.clearTimeout(webRtcPollTimerRef.current);
@@ -1986,7 +1982,7 @@ export const useWebRtcLiveStreamViewer = ({
         }, restartGraceMs);
       };
 
-      let consecutivePollFailures = 0;
+      let consecutiveSubscriptionFailures = 0;
       const scheduleInputChannelRestart = (reason: string): void => {
         if (webRtcInputChannelRestartTimerRef.current != null) {
           return;
@@ -2011,7 +2007,7 @@ export const useWebRtcLiveStreamViewer = ({
             peer.connectionState === 'connected' ||
             peer.iceConnectionState === 'connected' ||
             peer.iceConnectionState === 'completed';
-          if (mediaStillUsable && consecutivePollFailures > 0) {
+          if (mediaStillUsable && consecutiveSubscriptionFailures > 0) {
             console.warn(
             '[WebRTCLiveStreamWindow] Deferring input recovery while signaling is unavailable and media is connected',
               formatWebRtcDebugPayload({
@@ -2684,7 +2680,7 @@ export const useWebRtcLiveStreamViewer = ({
       };
 
       webRtcSinceRef.current = 0;
-      const pollEvents = async (): Promise<void> => {
+      const listenForEvents = async (): Promise<void> => {
         if (recoverTerminalDesktopPeer()) return;
         if (
           !isCurrentWebRtcInstance(instanceToken, peer) ||
@@ -2694,238 +2690,216 @@ export const useWebRtcLiveStreamViewer = ({
           return;
         }
         const activeWebRtcSessionId = webRtcSessionIdRef.current;
-        let shouldScheduleNextPoll = true;
-        let nextPollDelayMs = getWebRtcSignalingPollMs();
-        const pollStartedAt = Date.now();
-        const pollController = new AbortController();
-        viewerSignalPollRef.current = pollController;
+        let shouldReconnectSubscription = true;
+        let subscriptionRetryMs = WEBRTC_SIGNALING_RECONNECT_MS;
+        const subscription = new AbortController();
+        viewerSignalSubscriptionRef.current = subscription;
         try {
-          const payload = await withWebRtcTimeout(
-            signal =>
-              getRuntimeAPI().requestEndpoint(
-                RuntimeApiEndpoint.GET_REMOTE_DESKTOP_WEB_RTC_EVENTS,
-                {
-                  input: {
-                    sessionId: resolvedWebRtcChatSessionId,
-                    webrtcSessionId: activeWebRtcSessionId,
-                    employeeId: resolvedWebRtcEmployeeId,
-                    role: 'viewer',
-                    since: webRtcSinceRef.current,
-                    waitMs: 25_000,
-                  },
-                  query: {
-                    ...signalingQuery,
-                    since: webRtcSinceRef.current,
-                  },
-                  cache: 'no-store',
-                  signal,
+          for await (const { events } of subscribeWebRtcSignaling({
+            sessionId: resolvedWebRtcChatSessionId,
+            webRtcSessionId: activeWebRtcSessionId,
+            employeeId: resolvedWebRtcEmployeeId,
+            deviceId,
+            role: 'viewer',
+            since: webRtcSinceRef.current,
+            signal: subscription.signal,
+          })) {
+            if (!isCurrentWebRtcInstance(instanceToken, peer)) return;
+            const signalingRecovered = consecutiveSubscriptionFailures > 0;
+            consecutiveSubscriptionFailures = 0;
+            if (signalingRecovered) scheduleInputChannelRestart('signaling-recovered');
+            if (events.length > 0) {
+              recordViewerDebugStep('signaling-events', {
+                webrtcSessionId: activeWebRtcSessionId,
+                eventCount: events.length,
+                eventTypes: events.map(event =>
+                  typeof (event as any)?.type === 'string' ? (event as any).type : 'unknown'
+                ),
+                hostErrors: events
+                  .filter(event => (event as any)?.type === 'error')
+                  .map(event => {
+                    const payload = (event as any)?.payload;
+                    if (!payload || typeof payload !== 'object') {
+                      return { message: null, code: null, recoverable: null };
                     }
-              ),
-            WEBRTC_SIGNALING_REQUEST_TIMEOUT_MS,
-            pollController
-          );
-          if (!isCurrentWebRtcInstance(instanceToken, peer)) {
-            return;
-          }
-          const signalingRecovered = consecutivePollFailures > 0;
-          consecutivePollFailures = 0;
-          if (signalingRecovered) scheduleInputChannelRestart('signaling-recovered');
-          const events = Array.isArray(payload?.events) ? payload.events : [];
-          if (events.length > 0) {
-            recordViewerDebugStep('signaling-events', {
-              webrtcSessionId: activeWebRtcSessionId,
-              eventCount: events.length,
-              eventTypes: events.map(event =>
-                typeof (event as any)?.type === 'string' ? (event as any).type : 'unknown'
-              ),
-              hostErrors: events
-                .filter(event => (event as any)?.type === 'error')
-                .map(event => {
-                  const payload = (event as any)?.payload;
-                  if (!payload || typeof payload !== 'object') {
-                    return { message: null, code: null, recoverable: null };
-                  }
-                  return {
-                    message:
-                      typeof (payload as any).message === 'string'
-                        ? (payload as any).message
-                        : null,
-                    code: typeof (payload as any).code === 'string' ? (payload as any).code : null,
-                    recoverable:
-                      typeof (payload as any).recoverable === 'boolean'
-                        ? (payload as any).recoverable
-                        : null,
-                  };
-                }),
-            });
-          }
-          for (const signalEvent of events) {
-            if (!isCurrentWebRtcInstance(instanceToken, peer)) {
-              return;
+                    return {
+                      message:
+                        typeof (payload as any).message === 'string'
+                          ? (payload as any).message
+                          : null,
+                      code: typeof (payload as any).code === 'string' ? (payload as any).code : null,
+                      recoverable:
+                        typeof (payload as any).recoverable === 'boolean'
+                          ? (payload as any).recoverable
+                          : null,
+                    };
+                  }),
+              });
             }
-            const ts =
-              typeof (signalEvent as any)?.timestamp === 'number'
-                ? (signalEvent as any).timestamp
-                : webRtcSinceRef.current;
-            webRtcSinceRef.current = Math.max(webRtcSinceRef.current, ts);
-
-            if (
-              (signalEvent as any)?.type === 'answer' &&
-              (signalEvent as any)?.payload?.sdp &&
-              !peer.currentRemoteDescription &&
-              isCurrentWebRtcInstance(instanceToken, peer)
-            ) {
-              const rawSdp = String((signalEvent as any).payload.sdp);
-              logWebRtcViewerDebug(
-                '[WebRTCLiveStreamWindow] Applying remote WebRTC answer',
-                formatWebRtcDebugPayload({
-                  sessionId,
-                  streamId,
-                  webrtcSessionId,
-                  pendingRemoteCandidateCount: pendingRemoteIceCandidates.length,
-                  remoteCandidateCount,
-                  signalingState: peer.signalingState,
-                  iceConnectionState: peer.iceConnectionState,
-                  connectionState: peer.connectionState,
-                })
-              );
-              await peer.setRemoteDescription({
-                type: 'answer',
-                sdp: sanitizeRemoteAnswerSdp(applyIceSdpPolicy(rawSdp, 'host')),
-              });
-              recordViewerDebugStep('answer-applied', {
-                webrtcSessionId,
-                signalingState: peer.signalingState,
-                iceConnectionState: peer.iceConnectionState,
-                connectionState: peer.connectionState,
-              });
-              logWebRtcViewerDebug(
-                '[WebRTCLiveStreamWindow] Applied remote WebRTC answer',
-                formatWebRtcDebugPayload({
-                  sessionId,
-                  streamId,
-                  webrtcSessionId,
-                  pendingRemoteCandidateCount: pendingRemoteIceCandidates.length,
-                  remoteCandidateCount,
-                  signalingState: peer.signalingState,
-                  iceConnectionState: peer.iceConnectionState,
-                  connectionState: peer.connectionState,
-                })
-              );
-              await flushPendingRemoteIceCandidates();
-            } else if (
-              (signalEvent as any)?.type === 'ice' &&
-              (signalEvent as any)?.payload?.candidate &&
-              isCurrentWebRtcInstance(instanceToken, peer)
-            ) {
-              const rawCandidate = (signalEvent as any).payload.candidate as RTCIceCandidateInit;
-              const candidate = applyIceCandidatePolicy(rawCandidate, 'host');
-              if (!candidate) continue;
-              remoteCandidateCount += 1;
-              logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Applying remote ICE candidate', {
-                sessionId,
-                streamId,
-                webrtcSessionId,
-                remoteCandidateCount,
-                candidate: summarizeWebRtcIceCandidate(candidate),
-                queued: !peer.currentRemoteDescription,
-              });
-              if (!peer.currentRemoteDescription) {
-                pendingRemoteIceCandidates.push(candidate);
-              } else {
-                await peer.addIceCandidate(candidate).catch(error => {
-                  console.warn(
-                    '[WebRTCLiveStreamWindow] Failed to apply remote ICE candidate:',
-                    error
-                  );
-                });
-              }
-              recordViewerDebugStep('remote-ice-candidate', {
-                webrtcSessionId,
-                remoteCandidateCount,
-                queued: !peer.currentRemoteDescription,
-              });
-            } else if (
-              (signalEvent as any)?.type === 'error' &&
-              isCurrentWebRtcInstance(instanceToken, peer)
-            ) {
-              const payload =
-                (signalEvent as any)?.payload && typeof (signalEvent as any).payload === 'object'
-                  ? ((signalEvent as any).payload as {
-                      message?: string;
-                      code?: string;
-                      recoverable?: boolean;
-                    })
-                  : null;
-              const message =
-                typeof payload?.message === 'string' && payload.message.trim().length > 0
-                  ? payload.message.trim()
-                  : 'Live stream unavailable.';
-              recordViewerDebugStep('host-error', { errorCode: payload?.code });
-              console.warn('[WebRTCLiveStreamWindow] Received host WebRTC error event', JSON.stringify({
-                sessionId,
-                streamId,
-                webrtcSessionId: webRtcSessionIdRef.current,
-                message,
-                code: payload?.code ?? null,
-                recoverable: payload?.recoverable ?? null,
-              }));
-              if (
-                payload?.code === 'viewer-microphone-unavailable' ||
-                payload?.code === 'speaker-audio-unavailable'
-              ) {
-                if (payload.code === 'viewer-microphone-unavailable') {
-                  viewerMicrophoneStreamRef.current?.getTracks().forEach(track => track.stop());
-                  viewerMicrophoneStreamRef.current = null;
-                  onViewerMicrophoneCaptureFailed?.();
-                  onAudioWarning?.('microphone', message);
-                } else {
-                  onAudioWarning?.('speaker', message);
-                }
-                // Audio capability failures do not invalidate desktop video/input.
-                continue;
-              }
-              shouldScheduleNextPoll = false;
-              webRtcStartingRef.current = false;
-              setWebRtcBootstrapping(false);
-              if (payload?.recoverable === true && !isTerminalWebRtcHostError(payload)) {
-                console.warn('[WebRTCLiveStreamWindow] Recoverable host WebRTC error reported', {
-                  message,
-                  code: payload?.code ?? null,
-                });
-                setWebRtcUnavailableMessage(
-                  'Desktop stream temporarily unavailable. Reconnecting...'
-                );
-                stopWebRtcViewer({
-                  reason: 'recoverable-host-error',
-                  terminateRemoteSession: false,
-                  preserveRemoteStream: true,
-                });
-                scheduleSoftReconnect('recoverable-host-error', WEBRTC_TRANSIENT_STARTUP_RETRY_MS);
+            for (const signalEvent of events) {
+              if (!isCurrentWebRtcInstance(instanceToken, peer)) {
                 return;
               }
-              setWebRtcUnavailableMessage(message);
-              stopWebRtcViewer({ reason: 'host-error' });
-              return;
-            }
-          }
+              const ts =
+                typeof (signalEvent as any)?.timestamp === 'number'
+                  ? (signalEvent as any).timestamp
+                  : webRtcSinceRef.current;
+              webRtcSinceRef.current = Math.max(webRtcSinceRef.current, ts);
 
-          nextPollDelayMs = nextWebRtcHttpSignalingPollDelayMs({
-            heldMs: Date.now() - pollStartedAt,
-            receivedEvents: events.length > 0,
-            busyWaitBackoffMs: WEBRTC_HEARTBEAT_POLL_MS,
-          });
+              if (
+                (signalEvent as any)?.type === 'answer' &&
+                (signalEvent as any)?.payload?.sdp &&
+                !peer.currentRemoteDescription &&
+                isCurrentWebRtcInstance(instanceToken, peer)
+              ) {
+                const rawSdp = String((signalEvent as any).payload.sdp);
+                logWebRtcViewerDebug(
+                  '[WebRTCLiveStreamWindow] Applying remote WebRTC answer',
+                  formatWebRtcDebugPayload({
+                    sessionId,
+                    streamId,
+                    webrtcSessionId,
+                    pendingRemoteCandidateCount: pendingRemoteIceCandidates.length,
+                    remoteCandidateCount,
+                    signalingState: peer.signalingState,
+                    iceConnectionState: peer.iceConnectionState,
+                    connectionState: peer.connectionState,
+                  })
+                );
+                await peer.setRemoteDescription({
+                  type: 'answer',
+                  sdp: sanitizeRemoteAnswerSdp(applyIceSdpPolicy(rawSdp, 'host')),
+                });
+                recordViewerDebugStep('answer-applied', {
+                  webrtcSessionId,
+                  signalingState: peer.signalingState,
+                  iceConnectionState: peer.iceConnectionState,
+                  connectionState: peer.connectionState,
+                });
+                logWebRtcViewerDebug(
+                  '[WebRTCLiveStreamWindow] Applied remote WebRTC answer',
+                  formatWebRtcDebugPayload({
+                    sessionId,
+                    streamId,
+                    webrtcSessionId,
+                    pendingRemoteCandidateCount: pendingRemoteIceCandidates.length,
+                    remoteCandidateCount,
+                    signalingState: peer.signalingState,
+                    iceConnectionState: peer.iceConnectionState,
+                    connectionState: peer.connectionState,
+                  })
+                );
+                await flushPendingRemoteIceCandidates();
+              } else if (
+                (signalEvent as any)?.type === 'ice' &&
+                (signalEvent as any)?.payload?.candidate &&
+                isCurrentWebRtcInstance(instanceToken, peer)
+              ) {
+                const rawCandidate = (signalEvent as any).payload.candidate as RTCIceCandidateInit;
+                const candidate = applyIceCandidatePolicy(rawCandidate, 'host');
+                if (!candidate) continue;
+                remoteCandidateCount += 1;
+                logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Applying remote ICE candidate', {
+                  sessionId,
+                  streamId,
+                  webrtcSessionId,
+                  remoteCandidateCount,
+                  candidate: summarizeWebRtcIceCandidate(candidate),
+                  queued: !peer.currentRemoteDescription,
+                });
+                if (!peer.currentRemoteDescription) {
+                  pendingRemoteIceCandidates.push(candidate);
+                } else {
+                  await peer.addIceCandidate(candidate).catch(error => {
+                    console.warn(
+                      '[WebRTCLiveStreamWindow] Failed to apply remote ICE candidate:',
+                      error
+                    );
+                  });
+                }
+                recordViewerDebugStep('remote-ice-candidate', {
+                  webrtcSessionId,
+                  remoteCandidateCount,
+                  queued: !peer.currentRemoteDescription,
+                });
+              } else if (
+                (signalEvent as any)?.type === 'error' &&
+                isCurrentWebRtcInstance(instanceToken, peer)
+              ) {
+                const payload =
+                  (signalEvent as any)?.payload && typeof (signalEvent as any).payload === 'object'
+                    ? ((signalEvent as any).payload as {
+                        message?: string;
+                        code?: string;
+                        recoverable?: boolean;
+                      })
+                    : null;
+                const message =
+                  typeof payload?.message === 'string' && payload.message.trim().length > 0
+                    ? payload.message.trim()
+                    : 'Live stream unavailable.';
+                recordViewerDebugStep('host-error', { errorCode: payload?.code });
+                console.warn('[WebRTCLiveStreamWindow] Received host WebRTC error event', JSON.stringify({
+                  sessionId,
+                  streamId,
+                  webrtcSessionId: webRtcSessionIdRef.current,
+                  message,
+                  code: payload?.code ?? null,
+                  recoverable: payload?.recoverable ?? null,
+                }));
+                if (
+                  payload?.code === 'viewer-microphone-unavailable' ||
+                  payload?.code === 'speaker-audio-unavailable'
+                ) {
+                  if (payload.code === 'viewer-microphone-unavailable') {
+                    viewerMicrophoneStreamRef.current?.getTracks().forEach(track => track.stop());
+                    viewerMicrophoneStreamRef.current = null;
+                    onViewerMicrophoneCaptureFailed?.();
+                    onAudioWarning?.('microphone', message);
+                  } else {
+                    onAudioWarning?.('speaker', message);
+                  }
+                  // Audio capability failures do not invalidate desktop video/input.
+                  continue;
+                }
+                shouldReconnectSubscription = false;
+                webRtcStartingRef.current = false;
+                setWebRtcBootstrapping(false);
+                if (payload?.recoverable === true && !isTerminalWebRtcHostError(payload)) {
+                  console.warn('[WebRTCLiveStreamWindow] Recoverable host WebRTC error reported', {
+                    message,
+                    code: payload?.code ?? null,
+                  });
+                  setWebRtcUnavailableMessage(
+                    'Desktop stream temporarily unavailable. Reconnecting...'
+                  );
+                  stopWebRtcViewer({
+                    reason: 'recoverable-host-error',
+                    terminateRemoteSession: false,
+                    preserveRemoteStream: true,
+                  });
+                  scheduleSoftReconnect('recoverable-host-error', WEBRTC_TRANSIENT_STARTUP_RETRY_MS);
+                  return;
+                }
+                setWebRtcUnavailableMessage(message);
+                stopWebRtcViewer({ reason: 'host-error' });
+                return;
+              }
+            }
+
+          }
+          throw new DOMException('WebRTC signaling stream disconnected', 'NetworkError');
         } catch (error) {
-          // A long poll can settle after a reconnect has replaced this peer.
-          // Its failure must never stop or restart the replacement viewer.
+          // Closing the old subscription must never restart its replacement.
           if (!isCurrentWebRtcInstance(instanceToken, peer)) {
             return;
           }
-          consecutivePollFailures += 1;
+          consecutiveSubscriptionFailures += 1;
           const staleSessionFailure = isStaleWebRtcSessionFailure(error);
-          const hardFailure = isHardWebRtcPollingFailure(error);
+          const updateRequired = connectionFailure(error).httpStatus === 426;
+          const hardFailure = updateRequired || isHardWebRtcPollingFailure(error);
           const transientFailure = isTransientWebRtcFailure(error);
-          const exceededFailureLimit = consecutivePollFailures >= WEBRTC_POLL_FAILURE_LIMIT;
+          const exceededFailureLimit = consecutiveSubscriptionFailures >= WEBRTC_POLL_FAILURE_LIMIT;
           const connectionEstablished =
             webRtcConnectedRef.current ||
             peer.connectionState === 'connected' ||
@@ -2938,19 +2912,19 @@ export const useWebRtcLiveStreamViewer = ({
           });
           if (connectionEstablished && !staleSessionFailure && !hardFailure) {
             const retryDelayMs = Math.min(
-              WEBRTC_CONNECTED_POLL_MAX_DELAY_MS,
-              WEBRTC_HEARTBEAT_POLL_MS +
-                WEBRTC_CONNECTED_POLL_FAILURE_BACKOFF_MS * consecutivePollFailures
+              WEBRTC_SIGNALING_MAX_RECONNECT_MS,
+              WEBRTC_SIGNALING_RECONNECT_MS +
+                WEBRTC_SIGNALING_RECONNECT_BACKOFF_MS * consecutiveSubscriptionFailures
             );
-            nextPollDelayMs = retryDelayMs;
+            subscriptionRetryMs = retryDelayMs;
             console.warn(
-              '[WebRTCLiveStreamWindow] WebRTC signaling poll failed after connection; keeping peer alive and retrying:',
+              '[WebRTCLiveStreamWindow] WebRTC signaling disconnected after connection; keeping peer alive and retrying:',
               {
                 error: getWebRtcErrorMessage(error) || error,
                 sessionId,
                 streamId,
                 webrtcSessionId: webRtcSessionIdRef.current,
-                consecutivePollFailures,
+                consecutiveSubscriptionFailures,
                 retryDelayMs,
                 connectionState: peer.connectionState,
                 iceConnectionState: peer.iceConnectionState,
@@ -2959,7 +2933,7 @@ export const useWebRtcLiveStreamViewer = ({
             return;
           }
           if (staleSessionFailure || hardFailure || exceededFailureLimit) {
-            shouldScheduleNextPoll = false;
+            shouldReconnectSubscription = false;
             webRtcStartingRef.current = false;
             setWebRtcBootstrapping(false);
             const terminateRemoteSession = keepConnectedDesktopStaleSession
@@ -2970,7 +2944,7 @@ export const useWebRtcLiveStreamViewer = ({
                   exceededFailureLimit,
                   hardFailure,
                 });
-            console.warn('[WebRTCLiveStreamWindow] Stopping WebRTC viewer after polling failure:', {
+            console.warn('[WebRTCLiveStreamWindow] Stopping WebRTC viewer after signaling failure:', {
               error: getWebRtcErrorMessage(error) || error,
               staleSessionFailure,
               hardFailure,
@@ -2993,11 +2967,11 @@ export const useWebRtcLiveStreamViewer = ({
               hardFailure,
               transientFailure,
               exceededFailureLimit,
-              consecutivePollFailures,
+              consecutiveSubscriptionFailures,
               keepConnectedDesktopStaleSession,
               terminateRemoteSession,
             });
-            if (staleSessionFailure && streamType !== 'desktop') {
+            if (updateRequired || (staleSessionFailure && streamType !== 'desktop')) {
               webRtcStaleSessionStoppedRef.current = true;
             }
             stopWebRtcViewer({
@@ -3034,25 +3008,25 @@ export const useWebRtcLiveStreamViewer = ({
             }
             return;
           }
-          console.warn('[WebRTCLiveStreamWindow] WebRTC event polling failed:', error);
+          console.warn('[WebRTCLiveStreamWindow] WebRTC signaling subscription failed:', error);
         } finally {
-          if (viewerSignalPollRef.current === pollController) viewerSignalPollRef.current = null;
+          if (viewerSignalSubscriptionRef.current === subscription) viewerSignalSubscriptionRef.current = null;
           if (
-            shouldScheduleNextPoll &&
+            shouldReconnectSubscription &&
             instanceToken === webRtcInstanceTokenRef.current &&
             webRtcPeerRef.current &&
             webRtcSessionIdRef.current
           ) {
             webRtcPollTimerRef.current = window.setTimeout(() => {
-              void pollEvents();
-            }, nextPollDelayMs);
+              void listenForEvents();
+            }, subscriptionRetryMs);
           }
         }
       };
       // The session already exists. Listen for its answer while the signed
       // offer is in flight, so a delayed acknowledgement cannot hold up media.
       const offerSubmission = submitOffer();
-      void pollEvents();
+      void listenForEvents();
       await offerSubmission;
       if (!isCurrentWebRtcInstance(instanceToken, peer) || webRtcConnectedRef.current) return;
       const handshakeTimeoutMs = getWebRtcHandshakeTimeoutMs();
