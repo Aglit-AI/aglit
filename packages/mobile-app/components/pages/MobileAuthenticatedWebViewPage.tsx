@@ -204,19 +204,22 @@ export function MobileAuthenticatedWebViewPage({
   const [openingLocalComputer, setOpeningLocalComputer] = useState(false);
   const [localComputerError, setLocalComputerError] = useState('');
   const documentRetryBlocked = useRef(false);
-  const interruptedHandoff = useRef(false);
-  const retryCurrentDocument = () => {
-    if (!interruptedHandoff.current) { onRetry(); return; }
+  const interruptedHandoff = useRef<string | null>(null);
+  const retryCurrentDocument = (): void => {
+    const failedUrl = interruptedHandoff.current;
+    if (!failedUrl) { onRetry(); return; }
     // A failed POST may have reached the server. Ask native auth for current
     // transfer material before constructing another document request.
-    const canRenew = () => isCurrentRenderer() && activeRef.current && AppState.currentState === 'active';
+    const stillFailed = () => isCurrentRenderer() && documentUrlRef.current === failedUrl &&
+      !recoveryInputs.current.ready && !recoveryInputs.current.shellVisible && !retainedDocumentReady.current;
+    const canRenew = () => stillFailed() && activeRef.current && AppState.currentState === 'active';
     if (!canRenew()) return;
     void onRetrySessionHandoff(canRenew).then(replaced => {
-      if (!replaced && isCurrentRenderer()) setWebViewFailed(true);
+      if (!replaced && stillFailed()) setWebViewFailed(true);
     });
   };
-  const recoveryInputs = useRef({ onRetry: retryCurrentDocument, ready, source });
-  recoveryInputs.current = { onRetry: retryCurrentDocument, ready, source };
+  const recoveryInputs = useRef({ onRetry: retryCurrentDocument, ready, shellVisible, source });
+  recoveryInputs.current = { onRetry: retryCurrentDocument, ready, shellVisible, source };
   const recoveryRef = useRef<ReturnType<typeof createMobileWebViewLivenessRecovery> | null>(null);
   useEffect(() => {
     const recovery = createMobileWebViewLivenessRecovery({
@@ -261,7 +264,7 @@ export function MobileAuthenticatedWebViewPage({
     // Only a new native document resets liveness/presentation. Employee, auth
     // and source updates rebind the existing document in place.
     recoveryRef.current?.documentChanged();
-    interruptedHandoff.current = false;
+    interruptedHandoff.current = null;
     documentBridgeInjectionPendingRef.current = true;
     documentRetryBlocked.current = false;
     setWebViewFailed(false);
@@ -332,7 +335,7 @@ export function MobileAuthenticatedWebViewPage({
         if (!transientHttp || !documentSource || !('method' in documentSource) ||
             documentSource.method !== 'POST' || documentSource.uri !== url ||
             new URL(url).pathname !== ACCOUNT_SESSION_SYNC_PATH) return false;
-        interruptedHandoff.current = true;
+        interruptedHandoff.current = url;
       }
       return recoveryRef.current?.startupFailed() ?? false;
     }
