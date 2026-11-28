@@ -167,26 +167,6 @@ export const isWebRtcTailnetAddress = (address: string): boolean => {
   }
 };
 
-const demoteWebRtcTailnetCandidateLine = (line: string): string =>
-  line.replace(
-    /^((?:a=)?candidate:\S+[ \t]+)(\d+)([ \t]+\S+[ \t]+)(\d+)([ \t]+)(\S+)/i,
-    (prefix, foundation: string, component: string, protocol: string, priority: string,
-      separator: string, address: string) => {
-      if (!isWebRtcTailnetAddress(address)) return prefix;
-      const fallbackPriority = Math.max(1, 256 - Number(component));
-      return `${foundation}${component}${protocol}${Math.min(Number(priority), fallbackPriority)}${separator}${address}`;
-    }
-  );
-
-export const demoteWebRtcTailnetCandidate = (candidate: RTCIceCandidateInit): RTCIceCandidateInit => {
-  if (!candidate.candidate) return candidate;
-  const line = demoteWebRtcTailnetCandidateLine(candidate.candidate);
-  return line === candidate.candidate ? candidate : { ...candidate, candidate: line };
-};
-
-export const demoteWebRtcTailnetSdp = (sdp: string): string =>
-  sdp.replace(/^a=candidate:[^\r\n]+/gim, line => demoteWebRtcTailnetCandidateLine(line));
-
 const isWebRtcTailnetHostCandidateLine = (line: string): boolean => {
   const fields = line.trim().split(/[ \t]+/);
   return /^(?:a=)?candidate:/i.test(fields[0] ?? '') &&
@@ -212,7 +192,7 @@ export const getWebRtcDesktopIceAttempts = (turnServers: RTCIceServer[]): WebRtc
   for (const transport of ['udp', 'tcp'] as const) {
     if (getWebRtcTurnServersForTransport(turnServers, transport).length) attempts.push(`turn-${transport}`);
   }
-  return [...attempts, 'tailnet'];
+  return attempts;
 };
 
 export const getWebRtcTurnServersForTransport = (
@@ -234,8 +214,7 @@ export const filterWebRtcDesktopIceCandidate = (
   if (!line) return true;
   if (attempt === 'tailnet') return isWebRtcTailnetHostCandidateLine(line);
   const fields = line.trim().split(/[ \t]+/);
-  if (fields[2]?.toLowerCase() !== 'udp' || fields[6]?.toLowerCase() !== 'typ' ||
-      isWebRtcTailnetAddress(fields[4] ?? '')) return false;
+  if (fields[2]?.toLowerCase() !== 'udp' || fields[6]?.toLowerCase() !== 'typ') return false;
   const type = fields[7]?.toLowerCase();
   return attempt !== 'direct-udp' && side === 'viewer'
     ? type === 'relay'
