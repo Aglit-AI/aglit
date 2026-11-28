@@ -18,6 +18,7 @@ import {
 } from '../utils/xOauth';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
 import { GOOGLE_LOGIN_WEB_CLIENT_ID } from '../config/mobileRuntimeConfig';
+import { saveDevSignInIntent } from '../auth/devSignInIntent';
 import { resolveRuntimeGoogleLoginPolicy } from '../auth/googleLoginRuntimePolicy';
 
 const isLocalApiBaseUrl = (value: string): boolean => {
@@ -207,10 +208,12 @@ export function useMobileAuthSignIn(props: any) {
     createNativeFacebookOAuthState,
     buildNativeFacebookOAuthAuthorizeUrl,
   } = props;
-  const [emailAddress, setEmailAddress] = useState('');
+  const restored = props.restoredSignInIntent;
+  const [emailAddress, setEmailAddress] = useState<string>(restored?.stage === 'code' ? restored.email : '');
   const [verificationCode, setVerificationCode] = useState('');
-  const [isEmailLoginVisible, setIsEmailLoginVisible] = useState(false);
-  const [isEmailCodeSent, setIsEmailCodeSent] = useState(false);
+  const [isEmailLoginVisible, setIsEmailLoginVisible] = useState(restored?.stage === 'email' || restored?.stage === 'code');
+  const [isEmailCodeSent, setIsEmailCodeSent] = useState(restored?.stage === 'code');
+  const emailRequestRevision = useRef(0);
   const [isEmailIneligible, setIsEmailIneligible] = useState(false);
   const [hasRequestedDemoAccess, setHasRequestedDemoAccess] = useState(false);
   const [emailDebugCodeHint, setEmailDebugCodeHint] = useState<string | null>(null);
@@ -246,12 +249,15 @@ export function useMobileAuthSignIn(props: any) {
   }, [refreshTokenRef, refreshTokenStorageKey]);
 
   const handleEmailLoginStart = useCallback(() => {
+    saveDevSignInIntent({ stage: 'email' });
     setAuthError(null);
     setIsSigningIn(false);
     setIsEmailLoginVisible(true);
   }, [setAuthError, setIsSigningIn]);
 
   const handleEmailLoginDismiss = useCallback(() => {
+    emailRequestRevision.current++;
+    saveDevSignInIntent({ stage: 'account' });
     setIsEmailLoginVisible(false);
     setIsEmailCodeSent(false);
     setIsEmailIneligible(false);
@@ -263,6 +269,8 @@ export function useMobileAuthSignIn(props: any) {
 
   const handleEmailAddressChange = useCallback(
     (value: string) => {
+      emailRequestRevision.current++;
+      if (isEmailCodeSent) saveDevSignInIntent({ stage: 'email' });
       setEmailAddress(value);
       setIsEmailCodeSent(false);
       setIsEmailIneligible(false);
@@ -271,7 +279,7 @@ export function useMobileAuthSignIn(props: any) {
       setVerificationCode('');
       setAuthError(null);
     },
-    [setAuthError]
+    [isEmailCodeSent, setAuthError]
   );
 
   const fetchEmailAuth = useCallback(
@@ -303,6 +311,7 @@ export function useMobileAuthSignIn(props: any) {
   );
 
   const handleRequestEmailCode = useCallback(async () => {
+    const revision = ++emailRequestRevision.current;
     const normalizedEmail = emailAddress.trim().toLowerCase();
     if (!normalizedEmail) {
       setAuthError('Email is required.');
@@ -317,6 +326,7 @@ export function useMobileAuthSignIn(props: any) {
       const eligibilityPayload = await fetchEmailAuth('/auth/email/demo-eligibility', {
         email: normalizedEmail,
       });
+      if (revision !== emailRequestRevision.current) return;
       if (eligibilityPayload.eligible !== true) {
         setEmailAddress(normalizedEmail);
         setIsEmailCodeSent(false);
@@ -329,7 +339,9 @@ export function useMobileAuthSignIn(props: any) {
 
       const requestPayload = (await fetchEmailAuth('/auth/email/request-code', {
         email: normalizedEmail,
-      })) as { debugCode?: string } | undefined;
+      })) as { debugCode?: string; expiresInSeconds?: number } | undefined;
+      if (revision !== emailRequestRevision.current) return;
+      saveDevSignInIntent({ stage: 'code', email: normalizedEmail }, requestPayload?.expiresInSeconds);
 
       setEmailAddress(normalizedEmail);
       setIsEmailIneligible(false);
@@ -343,6 +355,7 @@ export function useMobileAuthSignIn(props: any) {
       setVerificationCode('');
       logAppEvent('signin_email_code_requested', {});
     } catch (error) {
+      if (revision !== emailRequestRevision.current) return;
       const displayError = getEmailAuthDisplayError(
         error,
         apiBaseUrl,
@@ -420,6 +433,7 @@ export function useMobileAuthSignIn(props: any) {
       await clearStoredRefreshToken();
       await SecureStore.setItemAsync(oauthProviderStorageKey, 'email');
       await applyAuthPayload(payload);
+      saveDevSignInIntent(null);
       setHasSession(true);
       setIsRestoringSession(false);
       setUserEmail(normalizedEmail);

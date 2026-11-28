@@ -34,6 +34,7 @@ import { setMobileTelemetryAccessToken } from '../../datadog';
 import { useMobileAccountDrawerStore } from '../../stores/mobile-account-drawer-store';
 import { useMobileMainSectionStore } from '../../stores/mobile-main-section-store';
 import { useMobileNavDrawerStore } from '../../stores/mobile-nav-drawer-store';
+import { saveDevSignInIntent } from '../../auth/devSignInIntent';
 import { useMobileAuthSignIn } from '../useMobileAuthSignIn';
 import { useMobileBootstrapAndWebViewRuntime } from '../useMobileBootstrapAndWebViewRuntime';
 import { createMobilePublicApiClient } from '../../lib/publicApiClient';
@@ -207,6 +208,7 @@ export function useAuthSession(props: any) {
   const clearAuthState = useCallback(
     async (message?: string, options?: { explicitSignOut?: boolean }) => {
       const explicitSignOut = options?.explicitSignOut === true;
+      if (explicitSignOut) saveDevSignInIntent(null);
       if (typeof beforeClearAuthState === 'function') {
         await beforeClearAuthState(explicitSignOut);
       }
@@ -824,6 +826,7 @@ export function useAuthSession(props: any) {
     isEmailLoginVisible,
     verificationCode,
   } = useMobileAuthSignIn({
+    restoredSignInIntent: props.restoredSignInIntent,
     apiBaseUrl: API_BASE_URL,
     buildAuthHeaders,
     fetchWithRetry,
