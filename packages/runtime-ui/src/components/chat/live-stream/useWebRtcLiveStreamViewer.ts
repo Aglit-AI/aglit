@@ -747,7 +747,8 @@ export const useWebRtcLiveStreamViewer = ({
   const webRtcStaleSessionStoppedRef = useRef(false);
   const viewerMicrophoneStreamRef = useRef<MediaStream | null>(null);
   const viewerAuthPrimedSessionRef = useRef<string | null>(null);
-  const viewerAuthRequestRef = useRef<AbortController | null>(null);
+  const viewerStartupRequestRef = useRef<AbortController | null>(null);
+  const viewerSignalPollRef = useRef<AbortController | null>(null);
   const webRtcResolvedEmployeeIdRef = useRef<string | null>(null);
   const webRtcResolvedChatSessionIdRef = useRef<string | null>(null);
   const webRtcWasBackgroundedRef = useRef(false);
@@ -971,8 +972,10 @@ export const useWebRtcLiveStreamViewer = ({
         });
       }
       webRtcInstanceTokenRef.current += 1;
-      viewerAuthRequestRef.current?.abort();
-      viewerAuthRequestRef.current = null;
+      viewerStartupRequestRef.current?.abort();
+      viewerStartupRequestRef.current = null;
+      viewerSignalPollRef.current?.abort();
+      viewerSignalPollRef.current = null;
       webRtcStartingRef.current = false;
       if (webRtcPollTimerRef.current != null) {
         window.clearTimeout(webRtcPollTimerRef.current);
@@ -1269,7 +1272,7 @@ export const useWebRtcLiveStreamViewer = ({
         })
       ) {
         const authController = new AbortController();
-        viewerAuthRequestRef.current = authController;
+        viewerStartupRequestRef.current = authController;
         try {
           recordViewerDebugStep('before-auth-check');
           const auth = await withWebRtcTimeout(
@@ -1299,7 +1302,7 @@ export const useWebRtcLiveStreamViewer = ({
           viewerAuthPrimedSessionRef.current = null;
           throw error;
         } finally {
-          if (viewerAuthRequestRef.current === authController) viewerAuthRequestRef.current = null;
+          if (viewerStartupRequestRef.current === authController) viewerStartupRequestRef.current = null;
         }
       }
       if (instanceToken !== webRtcInstanceTokenRef.current) return;
@@ -2621,106 +2624,64 @@ export const useWebRtcLiveStreamViewer = ({
         throw new Error('Failed to create WebRTC offer SDP');
       }
 
-      logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Submitting local WebRTC offer', {
-        sessionId,
-        streamId,
-        webrtcSessionId,
-        hasLocalDescription: Boolean(offerSdp),
-      });
-      recordViewerDebugStep('before-offer-submit', {
-        webrtcSessionId,
-        hasLocalDescription: Boolean(offerSdp),
-      });
-      try {
-        await withWebRtcTimeout(
-          signal =>
-            getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.SET_REMOTE_DESKTOP_WEB_RTC_OFFER, {
-              input: {
-                sessionId: resolvedWebRtcChatSessionId,
-                webrtcSessionId,
-                employeeId: resolvedWebRtcEmployeeId,
-                from: 'viewer',
-                sdp: offerSdp,
-              },
-              query: signalingQuery,
-              signal,
-            }),
-          getWebRtcOfferSubmitTimeoutMs()
-        );
-        recordViewerDebugStep('after-offer-submit', { webrtcSessionId });
-      } catch (error) {
-        if (!isMobileRecoverableOfferSubmitTimeout(error)) {
-          throw error;
-        }
-        console.warn(
-          '[WebRTCLiveStreamWindow] Mobile WebRTC offer submit timed out; continuing to poll existing session',
-          {
-            sessionId: resolvedWebRtcChatSessionId,
-            streamId,
-            webrtcSessionId,
-            timeoutMs: getWebRtcOfferSubmitTimeoutMs(),
-          }
-        );
-        recordViewerDebugStep('offer-submit-timeout-continuing', {
+      const submitOffer = async () => {
+        const offerController = new AbortController();
+        viewerStartupRequestRef.current = offerController;
+        logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Submitting local WebRTC offer', {
+          sessionId,
+          streamId,
           webrtcSessionId,
-          timeoutMs: getWebRtcOfferSubmitTimeoutMs(),
+          hasLocalDescription: Boolean(offerSdp),
         });
-      }
-      offerSubmitted = true;
-      pendingViewerIceCandidates.splice(0).forEach(submitViewerIceCandidate);
-      if (!isUsablePeerConnection(peer)) {
-        clearStaleStartupLock();
-        return;
-      }
-      logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Starting WebRTC answer poll loop', {
-        sessionId,
-        streamId,
-        webrtcSessionId,
-      });
-
-      const handshakeTimeoutMs = getWebRtcHandshakeTimeoutMs();
-      webRtcConnectTimeoutRef.current = window.setTimeout(() => {
-        if (instanceToken !== webRtcInstanceTokenRef.current) {
-          return;
-        }
-        if (peer.connectionState === 'connected' && (!tailnetGuard || tailnetGuard.refresh()) && hasEstablishedRemoteVideo()) {
-          markInteractiveConnectionReady();
-          return;
-        }
-        if (advanceDesktopIceAttempt('ice-attempt-timeout')) return;
-        if (!webRtcConnectedRef.current) {
-          webRtcStartingRef.current = false;
-          setWebRtcBootstrapping(false);
+        recordViewerDebugStep('before-offer-submit', {
+          webrtcSessionId,
+          hasLocalDescription: Boolean(offerSdp),
+        });
+        try {
+          await withWebRtcTimeout(
+            signal =>
+              getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.SET_REMOTE_DESKTOP_WEB_RTC_OFFER, {
+                input: {
+                  sessionId: resolvedWebRtcChatSessionId,
+                  webrtcSessionId,
+                  employeeId: resolvedWebRtcEmployeeId,
+                  from: 'viewer',
+                  sdp: offerSdp,
+                },
+                query: signalingQuery,
+                signal,
+              }),
+            getWebRtcOfferSubmitTimeoutMs(),
+            offerController
+          );
+          if (!isCurrentWebRtcInstance(instanceToken, peer)) return;
+          recordViewerDebugStep('after-offer-submit', { webrtcSessionId });
+        } catch (error) {
+          if (!isCurrentWebRtcInstance(instanceToken, peer)) return;
+          if (!isMobileRecoverableOfferSubmitTimeout(error) &&
+              !(webRtcConnectedRef.current && isWebRtcRequestTimeoutError(error))) {
+            throw error;
+          }
           console.warn(
-            '[WebRTCLiveStreamWindow] WebRTC handshake timed out waiting for remote track',
+            '[WebRTCLiveStreamWindow] WebRTC offer acknowledgement timed out; continuing with existing session',
             {
-              sessionId,
+              sessionId: resolvedWebRtcChatSessionId,
               streamId,
-              webrtcSessionId: webRtcSessionIdRef.current,
-              signalingState: peer.signalingState,
-              iceGatheringState: peer.iceGatheringState,
-              iceConnectionState: peer.iceConnectionState,
-              connectionState: peer.connectionState,
-              handshakeTimeoutMs,
+              webrtcSessionId,
+              timeoutMs: getWebRtcOfferSubmitTimeoutMs(),
             }
           );
-          recordViewerDebugStep('handshake-timeout', {
-            webrtcSessionId: webRtcSessionIdRef.current,
-            signalingState: peer.signalingState,
-            iceGatheringState: peer.iceGatheringState,
-            iceConnectionState: peer.iceConnectionState,
-            connectionState: peer.connectionState,
-            handshakeTimeoutMs,
+          recordViewerDebugStep('offer-submit-timeout-continuing', {
+            webrtcSessionId,
+            timeoutMs: getWebRtcOfferSubmitTimeoutMs(),
           });
-          setWebRtcUnavailableMessage('Could not connect to the live stream. Retrying shortly.');
-          stopWebRtcViewer({
-            reason: 'handshake-timeout',
-            terminateRemoteSession: false,
-            preserveRemoteStream: true,
-          });
-          scheduleSoftReconnect('handshake-timeout', WEBRTC_TRANSIENT_STARTUP_RETRY_MS);
+        } finally {
+          if (viewerStartupRequestRef.current === offerController) viewerStartupRequestRef.current = null;
         }
-      }, handshakeTimeoutMs);
+        if (!isCurrentWebRtcInstance(instanceToken, peer)) return;
+        offerSubmitted = true;
+        pendingViewerIceCandidates.splice(0).forEach(submitViewerIceCandidate);
+      };
 
       webRtcSinceRef.current = 0;
       const pollEvents = async (): Promise<void> => {
@@ -2736,6 +2697,8 @@ export const useWebRtcLiveStreamViewer = ({
         let shouldScheduleNextPoll = true;
         let nextPollDelayMs = getWebRtcSignalingPollMs();
         const pollStartedAt = Date.now();
+        const pollController = new AbortController();
+        viewerSignalPollRef.current = pollController;
         try {
           const payload = await withWebRtcTimeout(
             signal =>
@@ -2758,7 +2721,8 @@ export const useWebRtcLiveStreamViewer = ({
                   signal,
                     }
               ),
-            WEBRTC_SIGNALING_REQUEST_TIMEOUT_MS
+            WEBRTC_SIGNALING_REQUEST_TIMEOUT_MS,
+            pollController
           );
           if (!isCurrentWebRtcInstance(instanceToken, peer)) {
             return;
@@ -3072,6 +3036,7 @@ export const useWebRtcLiveStreamViewer = ({
           }
           console.warn('[WebRTCLiveStreamWindow] WebRTC event polling failed:', error);
         } finally {
+          if (viewerSignalPollRef.current === pollController) viewerSignalPollRef.current = null;
           if (
             shouldScheduleNextPoll &&
             instanceToken === webRtcInstanceTokenRef.current &&
@@ -3084,7 +3049,55 @@ export const useWebRtcLiveStreamViewer = ({
           }
         }
       };
+      // The session already exists. Listen for its answer while the signed
+      // offer is in flight, so a delayed acknowledgement cannot hold up media.
+      const offerSubmission = submitOffer();
       void pollEvents();
+      await offerSubmission;
+      if (!isCurrentWebRtcInstance(instanceToken, peer) || webRtcConnectedRef.current) return;
+      const handshakeTimeoutMs = getWebRtcHandshakeTimeoutMs();
+      webRtcConnectTimeoutRef.current = window.setTimeout(() => {
+        if (instanceToken !== webRtcInstanceTokenRef.current) {
+          return;
+        }
+        if (peer.connectionState === 'connected' && (!tailnetGuard || tailnetGuard.refresh()) && hasEstablishedRemoteVideo()) {
+          markInteractiveConnectionReady();
+          return;
+        }
+        if (advanceDesktopIceAttempt('ice-attempt-timeout')) return;
+        if (!webRtcConnectedRef.current) {
+          webRtcStartingRef.current = false;
+          setWebRtcBootstrapping(false);
+          console.warn(
+            '[WebRTCLiveStreamWindow] WebRTC handshake timed out waiting for remote track',
+            {
+              sessionId,
+              streamId,
+              webrtcSessionId: webRtcSessionIdRef.current,
+              signalingState: peer.signalingState,
+              iceGatheringState: peer.iceGatheringState,
+              iceConnectionState: peer.iceConnectionState,
+              connectionState: peer.connectionState,
+              handshakeTimeoutMs,
+            }
+          );
+          recordViewerDebugStep('handshake-timeout', {
+            webrtcSessionId: webRtcSessionIdRef.current,
+            signalingState: peer.signalingState,
+            iceGatheringState: peer.iceGatheringState,
+            iceConnectionState: peer.iceConnectionState,
+            connectionState: peer.connectionState,
+            handshakeTimeoutMs,
+          });
+          setWebRtcUnavailableMessage('Could not connect to the live stream. Retrying shortly.');
+          stopWebRtcViewer({
+            reason: 'handshake-timeout',
+            terminateRemoteSession: false,
+            preserveRemoteStream: true,
+          });
+          scheduleSoftReconnect('handshake-timeout', WEBRTC_TRANSIENT_STARTUP_RETRY_MS);
+        }
+      }, handshakeTimeoutMs);
     } catch (error) {
       if (instanceToken !== webRtcInstanceTokenRef.current) {
         return;
