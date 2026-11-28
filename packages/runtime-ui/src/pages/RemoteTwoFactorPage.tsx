@@ -37,6 +37,7 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
   const generation = useRef(0);
+  const verificationInFlight = useRef<number | null>(null);
   const account = useRef<string | null>(null);
   const completed = useRef(onComplete); completed.current = onComplete;
   const cancelled = useRef(onCancel); cancelled.current = onCancel;
@@ -136,13 +137,16 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
     return () => { controller.abort(); generation.current++; };
   }, [scope, destination, finish, retry]);
 
-  const submit = async () => {
-    if (busy || code.length !== 6 || !account.current || (replacingIdentity && !fingerprintReady)) return;
+  const submit = async (submittedCode = code) => {
+    const email = account.current;
     const epoch = generation.current; const current = () => generation.current === epoch;
+    if (!email || stage !== 'entry' || busy || verificationInFlight.current === epoch ||
+        submittedCode.length !== 6 || (replacingIdentity && !fingerprintReady)) return;
+    verificationInFlight.current = epoch;
     setBusy(true); setError('');
     try {
       const candidates = replacingIdentity ? challenges.filter(challenge => challenge.deviceId === destination) : challenges;
-      const accepted = await findAcceptedDevice(account.current, candidates, code, current);
+      const accepted = await findAcceptedDevice(email, candidates, submittedCode, current);
       if (!current()) return;
       setStage('connecting');
       if (accepted.deviceId !== destination) { routeToAcceptedDevice(accepted); return; }
@@ -158,7 +162,10 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
           setError(failure instanceof Error ? failure.message : 'Unable to verify the code.');
         }
       }
-    } finally { if (current()) setBusy(false); }
+    } finally {
+      if (verificationInFlight.current === epoch) verificationInFlight.current = null;
+      if (current()) setBusy(false);
+    }
   };
 
   const teams = [...new Set(challenges.flatMap(challenge => challenge.teamLabel ? [challenge.teamLabel] : []))];
@@ -181,11 +188,16 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
         </ul>
       </section>}
       {stage === 'entry' && <OneTimeCodeField inputId="device-approval-code" label="Security code" value={code}
-        onChange={value => { setCode(value.replace(/\D/g, '').slice(0, 6)); setError(''); }}
+        onChange={value => {
+          const nextCode = value.replace(/\D/g, '').slice(0, 6);
+          if (nextCode === code) return;
+          setCode(nextCode); setError('');
+          if (nextCode.length === 6 && isNativeRemoteSessionContext() && !replacingIdentity) void submit(nextCode);
+        }}
         disabled={busy} resendDisabled={busy} resending={busy}
         resendLabel="Send new code" resendPendingLabel="Sending…"
         onResend={() => {
-          if (!account.current || busy) return;
+          if (!account.current || busy || verificationInFlight.current === generation.current) return;
           const epoch = generation.current; const current = () => generation.current === epoch;
           setBusy(true); setCode('');
           void requestAccountDeviceApprovals(account.current, destination, current, true,
@@ -369,7 +381,7 @@ function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFa
           const nextCode = value.replace(/\D/g, '').slice(0, 6);
           if (nextCode === code) return;
           setCode(nextCode); setError('');
-          if (nextCode.length === 6 && !isNativeRemoteSessionContext()) void verify(nextCode);
+          if (nextCode.length === 6) void verify(nextCode);
         }}
         disabled={verifying || !prompt.challenges.length} resendDisabled={verifying}
         resendLabel={prompt.challenges.length ? 'Send new code' : 'Request code'}
