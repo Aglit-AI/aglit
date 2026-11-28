@@ -25,7 +25,10 @@ export function createMobileAgentSetup(computer: OnDeviceComputer, options: {
     version: 1, kind: 'mobile',
     async getState(input) {
       const request = parseMobileAgentSetupStateInput(input); current();
-      if (request) chooseLocal(request.provider);
+      if (request) {
+        if (operation) throw new Error('A provider operation is already running');
+        chooseLocal(request.provider);
+      }
       const provider = selected;
       const supported = computer.providerSupported(provider);
       const accounts = supported ? await computer.providerAccounts() : [];
@@ -71,16 +74,31 @@ export function createMobileAgentSetup(computer: OnDeviceComputer, options: {
     async saveConfiguration(input) {
       const value = parseMobileAgentSetupConfiguration(input); current();
       if (operation) throw new Error('A provider operation is already running');
-      abandoned = false; choose(value.provider);
       const configuration = { provider: value.provider, name: value.employeeName, assistant_name: value.employeeName, model: value.model, system_prompt: value.systemPrompt };
       validateNativeInput(RUNTIME_API_ROUTE_DEFS.configureOnDeviceComputer.requestBodySchema!, configuration);
-      if (!await computer.providerStatus() || !(await computer.providerModels()).some(model => model.id === value.model)) throw new Error('Connect your provider and choose an available model');
-      current();
+      abandoned = false;
       const controller = operation = new AbortController();
       try {
-        await computer.connectChatGPT(value.model, controller.signal, () => {}); current();
-        await computer.client.execute('configureOnDeviceComputer', configuration); current();
-        await options.saved(value.employeeName);
+        choose(value.provider);
+        const connected = await computer.providerStatus().catch(() => {
+          throw new Error('SETUP_MOBILE_ACCOUNT_CHECK_FAILED');
+        });
+        if (!connected) throw new Error('SETUP_PROVIDER_SIGN_IN_INCOMPLETE');
+        const models = await computer.providerModels().catch(() => {
+          throw new Error('SETUP_MOBILE_ACCOUNT_CHECK_FAILED');
+        });
+        if (!models.some(model => model.id === value.model)) throw new Error('SETUP_MOBILE_MODEL_UNAVAILABLE');
+        current();
+        if (controller.signal.aborted) throw new Error('Computer setup closed');
+        // Saving local settings requires an admitted model, not a synthetic
+        // inference turn. The first actual chat runs through the normal checks.
+        await computer.client.execute('configureOnDeviceComputer', configuration).catch(() => {
+          throw new Error('SETUP_MOBILE_SAVE_FAILED');
+        });
+        current();
+        await options.saved(value.employeeName).catch(() => {
+          throw new Error('SETUP_MOBILE_OPEN_FAILED');
+        });
       } finally { finish(controller); }
     },
     async resetProviderSelection() { current(); abandoned = true; operation?.abort(); if (!operation) reset(); },
