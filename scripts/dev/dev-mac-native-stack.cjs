@@ -121,7 +121,7 @@ async function main(){
   while(!await ready(service)){if(stopping)return;if(Date.now()>deadline)throw Error(`${service.name} readiness timed out`);await delay(500)}
  }
  if(stopping)return;
- if(!guest&&process.env.AGLIT_DEV_WITH_ELECTRON!=='0')host=start({name:'Native Aglit Host',cwd:'.',args:[path.join(root,'packages/host-app/scripts/start-mac-host.cjs')]});
+ if(!guest&&process.env.AGLIT_DEV_WITH_ELECTRON!=='0')host=start({name:'Native Aglit Host',cwd:'.',args:[path.join(root,'packages/desktop-app/controller-dev/start-mac-host.cjs')]});
  console.info(guest
   ?'[dev] Desktop development application and renderer HMR are ready in this existing VM; console: http://localhost:8788/. Employee data stays in its original profile; native product actions retain their existing admission.'
   :'[dev] Local services are ready at http://localhost:8788/; native Host source admission and guest readiness are reported by Host.');

@@ -421,7 +421,7 @@ async function main() {
     }
   }
   const sourceId=require('node:crypto').randomUUID(),proofs=new Map();let admittedPid;
-  sourceTransport=await require('../../packages/host-app/scripts/host-source-transport.cjs').createHostSourceTransport({hostSource:false,id:sourceId,onStarted:async()=>{},onRestartRequested:async()=>{throw Error('Windows controller restart requires its native owner')},validateHostPid:async pid=>{
+  sourceTransport=await require('../../packages/desktop-app/controller-dev/host-source-transport.cjs').createHostSourceTransport({hostSource:false,id:sourceId,onStarted:async()=>{},onRestartRequested:async()=>{throw Error('Windows controller restart requires its native owner')},validateHostPid:async pid=>{
    if(pid!==admittedPid||!nativeHost?.connected)throw Error('Original native Dev Host required');const id=require('node:crypto').randomUUID();await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{proofs.delete(id);reject(Error('Native Host proof timed out'))},20000);proofs.set(id,{resolve:()=>{clearTimeout(timer);resolve()},reject:()=>{clearTimeout(timer);reject(Error('Original native Host changed'))}});nativeHost.send({kind:'aglit-source-pid-check-v1',id,pid})});
   }});
   console.log('[dev] Starting the native registered Host; it owns the original mini computer.');

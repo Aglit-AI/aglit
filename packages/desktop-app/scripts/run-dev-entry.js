@@ -7,7 +7,7 @@ if (process.platform === 'darwin' && process.env.AGLIT_DEV_WITH_ELECTRON !== '0'
   const hostArguments = process.argv.slice(2).filter(value => !/^--preset=(?:default|all|lean)$/.test(value));
   if (process.env.AGLIT_MAC_STORE_DEVELOPMENT_PROFILE_ID && !hostArguments.includes('--profile-id'))
     hostArguments.push('--profile-id', process.env.AGLIT_MAC_STORE_DEVELOPMENT_PROFILE_ID);
-  require('../../host-app/scripts/start-mac-host.cjs').main(hostArguments).catch(error => {
+  require('../controller-dev/start-mac-host.cjs').main(hostArguments).catch(error => {
     console.error(error.message);
     process.exitCode = 1;
   });

@@ -101,7 +101,7 @@ pnpm 12.6.0, pinned YAML parser and canonical Host-only dependency projection:
 
 ```sh
 node packages/host-app/scripts/prepare-mac-host.cjs
-node packages/host-app/scripts/start-mac-host.cjs --compile-only
+node packages/desktop-app/controller-dev/start-mac-host.cjs --compile-only
 ```
 
 It preserves the original manifests and lockfile, projects only the Host's
@@ -120,7 +120,7 @@ If global Corepack is unavailable, run the direct Node source entry instead of
 repairing shared tool state:
 
 ```sh
-node packages/host-app/scripts/start-mac-host.cjs
+node packages/desktop-app/controller-dev/start-mac-host.cjs
 ```
 
 Run the source launcher from the existing authorized Terminal or SSH session.

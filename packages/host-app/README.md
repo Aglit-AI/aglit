@@ -97,7 +97,7 @@ encoding. Administrative restore/factory callers retain their DPAPI-only policy.
 Use the signed source entry described in
 [native Mac development](../../docs/agent-guidance/native-mac-development.md).
 Prepare tools once with `node packages/host-app/scripts/prepare-mac-host.cjs`,
-then start `pnpm dev` or `node packages/host-app/scripts/start-mac-host.cjs`.
+then start `pnpm dev` or `node packages/desktop-app/controller-dev/start-mac-host.cjs`.
 Use `--desktop-source-root /absolute/existing/checkout` to compile Desktop from
 a separate owned checkout while retaining this Host checkout's original native
 shell and VM. The selected checkout owns its watcher, source manifest and actual
