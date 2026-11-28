@@ -103,14 +103,15 @@ export function MobileAuthenticatedWebViewPage({
   }, []);
   const retainedDocumentReady = useRef(false);
   const retainedSource = useRef(source);
-  if (!retainedSource.current && source && 'uri' in source && isTrustedMobileWebUrl(source.uri, TRUSTED_MOBILE_WEB_ORIGIN)) retainedSource.current = source;
+  const documentUrlRef = useRef(source && 'uri' in source ? source.uri : undefined);
+  if (!retainedSource.current && source && 'uri' in source && isTrustedMobileWebUrl(source.uri, TRUSTED_MOBILE_WEB_ORIGIN)) {
+    retainedSource.current = source;
+    documentUrlRef.current = source.uri;
+  }
   const documentSource = retainedSource.current;
 
   const openLegalDocument = useMobileLegalDocuments();
   const openSubscriptionPlans = useMobileSubscriptionPlans();
-  const documentUrlRef = useRef<string | undefined>(
-    source && 'uri' in source ? source.uri : undefined
-  );
   const documentBridgeInjectionPendingRef = useRef(true);
   const renderer = useRef({ generation: 0, terminated: false, phase: 'created', startedAt: Date.now() });
   const [reopening, setReopening] = useState(false);
