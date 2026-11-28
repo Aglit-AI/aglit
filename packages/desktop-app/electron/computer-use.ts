@@ -29,7 +29,7 @@ import { COMPUTER_ACCOUNT_ACTIONS, createComputerAccountControl } from './comput
 import { detectComputerUseProviders } from './computer-use-providers';
 import { setComputerUseStartup } from './computer-use-startup';
 import { configureBundledComputerUseHelper } from './computer-use-bundled-helper';
-import { setupComputerUseBrowser, getComputerUseBrowserStatus, refreshComputerUseBrowserRegistration, refreshManagedComputerUseExtension, chromeProfileAccessSettingsUrl } from './computer-use-browser-setup';
+import { setupComputerUseBrowser, getComputerUseBrowserStatus, refreshComputerUseBrowserRegistration, refreshManagedComputerUseExtension } from './computer-use-browser-setup';
 import type { ComputerUseTrayState } from './computer-use-tray';
 import { createComputerUseUpdateControl, recordRuntimeLiveness } from './computer-use-update';
 import { createComputerUseUpdateChatRecovery, readInterruptedComputerUseInvocations } from './computer-use-update-chats';
@@ -550,14 +550,6 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
         return { jpeg: frame.toString('base64') };
       }
       case 'permissions': {
-        if (input.permission === 'chrome-profile-access') {
-          const browser = await getComputerUseBrowserStatus();
-          if (process.platform !== 'darwin' || browser.permissionRequired !== 'chrome-profile-access')
-            return { browser, openedSettings: false };
-          permissionSignal?.throwIfAborted();
-          await shell.openExternal(chromeProfileAccessSettingsUrl);
-          return { browser, openedSettings: true };
-        }
         if (input.permission !== undefined && !['screen-recording', 'accessibility'].includes(input.permission))
           throw Error('Unknown permission setup step');
         return setup.requestPermissions({ permission: input.permission as 'screen-recording' | 'accessibility' | undefined, signal: permissionSignal });

@@ -110,8 +110,15 @@ function nativeManifest(browser = 'chrome') {
   return path.join(os.homedir(),process.platform === 'darwin' ? 'Library/Application Support' : '.config',family,'NativeMessagingHosts',HOST+'.json');
 }
 // Installation is invoked only by the existing authorized extension installer.
-function register(userData, file = process.platform === 'win32' ? path.join(userData,'open-browser-use',HOST+'.json') : nativeManifest('chrome'), node = process.execPath) {
-  const candidate = inspect(userData), extension = candidate.installed ? candidate : prepared(userData);
+function register(userData, file = process.platform === 'win32' ? path.join(userData,'open-browser-use',HOST+'.json') : nativeManifest('chrome'), node = process.execPath, channel) {
+  let extension;
+  if (channel === 'managed' || channel === 'store') {
+    extension = prepared(userData);
+    if (channel === 'store') extension = {...extension, id: store.extensionId};
+  } else {
+    const candidate = inspect(userData);
+    extension = candidate.installed ? candidate : prepared(userData);
+  }
   return writeRegistration(userData, file, node, extension);
 }
 // An installed generation may be retired while Chrome retains this wrapper.

@@ -26,10 +26,10 @@ function configuration(state) {
   return value;
 }
 function browserIssues(browser) {
-  if (browser.permissionRequired === 'chrome-profile-access')
-    return [issue('browser','chrome-profile-access','Allow the named app/helper to access Google Chrome in Files & Folders, then retry repair.')];
+  if (browser.permissionRequired === 'chrome-profile-access' || browser.errorCode === 'BROWSER_PROFILE_ACCESS_DENIED')
+    return [issue('browser','browser-native-disconnected','Open the Aglit AI extension in its original Chrome profile. If it still cannot connect, update Aglit Desktop and retry repair.')];
   if (browser.detectionAvailable === false || typeof browser.installed !== 'boolean')
-    return [issue('browser','browser-detection-unavailable','Browser installation could not be inspected. Update the existing runtime or resolve its reported access restriction.')];
+    return [issue('browser','browser-native-disconnected','Install or enable the Aglit AI extension if needed, then open it in its original Chrome profile to connect.')];
   if (!browser.installed) return [issue('browser','browser-extension-missing','Install the bundled extension in the original Chrome profile with interactive aglit init --repair.')];
   if (!browser.enabled) return [issue('browser','browser-extension-disabled','Enable the existing Aglit extension in its original Chrome profile.')];
   if (!browser.connected) return [issue('browser','browser-native-disconnected','Open the existing Aglit extension in its original Chrome profile to connect its native transport.')];
