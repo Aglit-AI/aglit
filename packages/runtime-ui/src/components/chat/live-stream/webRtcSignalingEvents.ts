@@ -32,7 +32,7 @@ export async function* subscribeWebRtcSignaling({
       ?.runtimeStreams?.webRtcViewerEvents === true;
   const response = localNativeViewer
     ? await fetchNativeRuntimeStream({
-        routeKind: 'webrtc_viewer_events', sessionId, webRtcSessionId, employeeId, since,
+        routeKind: 'webrtc_viewer_events', sessionId, webrtcSessionId: webRtcSessionId, employeeId, since,
       }, signal)
     : await api.fetchRaw('GET', `${pathname}?${query}`, undefined, {
         sessionId,
