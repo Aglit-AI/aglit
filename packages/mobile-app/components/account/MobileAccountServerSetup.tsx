@@ -1,33 +1,102 @@
-import {useDevicePalette} from '../../styles/devicePalette';
-import {useEffect,useState} from 'react';
-import {Modal,Pressable,ScrollView,Text,TextInput,View} from 'react-native';
-import {mobileAccountServerController} from '../../on-device-computer/accountServer';
-import {readMobileAccountServer} from '../../config/accountServerSelection';
-import type {AccountServerProvider} from '../../../host-setup-shared/src/account-server/controller';
-export function MobileAccountServerSetup(){
- const palette=useDevicePalette();
- const [open,setOpen]=useState(Boolean(readMobileAccountServer().origin)),[draft,setDraft]=useState(readMobileAccountServer().origin??''),[state,setState]=useState<any>(null),[found,setFound]=useState<any>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
- useEffect(()=>{if(!open)return;let live=true;void mobileAccountServerController.run({action:'get_account_server'}).then(value=>{if(live)setState(value);}).catch(()=>{if(live)setError('Account server settings are unavailable.');});return()=>{live=false;};},[open]);
- useEffect(()=>{if(!state?.pending)return;const timer=setInterval(()=>{void mobileAccountServerController.run({action:'get_account_server'}).then(value=>{setState(value);if((value as any).error)setError((value as any).error);});},1500);return()=>clearInterval(timer);},[state?.pending]);
- const check=async()=>{setBusy(true);setError('');try{setFound(await mobileAccountServerController.run({action:'inspect_account_server',server_url:draft}));}catch(e){setError(e instanceof Error?e.message:'Could not verify server.');}finally{setBusy(false);}};
- const select=async()=>{setBusy(true);setError('');try{const saved=await mobileAccountServerController.run({action:'set_account_server',server_url:found.origin});setState(saved);setNotice((saved as any).restartRequired?'Server saved. Close and reopen Aglit to apply it.':'Server saved. Choose your company sign-in.');}catch(e){setError(e instanceof Error?e.message:'Could not save server.');}finally{setBusy(false);}};
- const login=async(provider:AccountServerProvider)=>{setBusy(true);setError('');try{await mobileAccountServerController.run({action:'sign_in_account_server',provider_id:provider.id});setState((s:any)=>({...s,pending:true}));setNotice('Complete sign-in in your browser, then return to Aglit.');}catch(e){setError(e instanceof Error?e.message:'Could not sign in.');}finally{setBusy(false);}};
- const reset=async()=>{setBusy(true);setError('');try{const saved=await mobileAccountServerController.run({action:'set_account_server',server_url:''});setState(saved);setDraft('');setFound(null);setNotice((saved as any).restartRequired?'Aglit hosted selected. Close and reopen Aglit to apply it.':'Using Aglit hosted.');}catch(e){setError(e instanceof Error?e.message:'Could not change server.');}finally{setBusy(false);}};
- const buttonText={fontSize:13,fontWeight:'600' as const,textAlign:'center' as const};
- return <><Pressable accessibilityRole="button" onPress={()=>setOpen(true)} style={{padding:14,alignSelf:'center'}}><Text style={{fontSize:13,fontWeight:'600',color:palette.link}}>Use a company server</Text></Pressable>
- <Modal visible={open} animationType="slide" presentationStyle="pageSheet" onRequestClose={()=>setOpen(false)}><ScrollView keyboardShouldPersistTaps="handled" style={{backgroundColor:palette.canvas}} contentContainerStyle={{padding:24,paddingTop:32,paddingBottom:44,gap:22,flexGrow:1}}>
-  <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between'}}><Text style={{fontSize:15,fontWeight:'700',color:palette.text}}>Aglit</Text><Pressable accessibilityRole="button" accessibilityLabel="Close account server setup" onPress={()=>setOpen(false)} style={{paddingHorizontal:14,paddingVertical:10,borderWidth:1,borderColor:palette.border,borderRadius:20,backgroundColor:palette.surface}}><Text style={{fontSize:12,fontWeight:'500',color:palette.secondary}}>Close</Text></Pressable></View>
-  <View style={{gap:12,paddingTop:10}}><Text style={{fontSize:10,fontWeight:'700',letterSpacing:1,color:palette.link}}>AGLIT FOR YOUR COMPANY</Text><Text style={{fontSize:29,lineHeight:35,fontWeight:'700',letterSpacing:-.7,color:palette.text}}>A workspace on your terms.</Text><Text style={{fontSize:14,lineHeight:22,color:palette.secondary}}>Connect to your company’s Aglit server and use the identity provider you already know.</Text></View>
-  <View style={{borderWidth:1,borderColor:palette.border,borderRadius:20,backgroundColor:palette.surface,overflow:'hidden'}}>
-   <View style={{padding:20,gap:6,borderBottomWidth:1,borderBottomColor:palette.border}}><Text style={{fontWeight:'700',fontSize:15,color:palette.text}}>Account server</Text><Text style={{fontSize:12,color:palette.secondary}}>Your endpoint. Your identity provider.</Text></View>
-   <View style={{padding:20,gap:14}}><Text style={{fontWeight:'600',fontSize:12,color:palette.text}}>Company server URL</Text><TextInput accessibilityLabel="Company server URL" value={draft} onChangeText={text=>{setDraft(text);setFound(null);setError('');}} placeholder="https://aglit.company.com" placeholderTextColor={palette.secondary} autoCapitalize="none" autoCorrect={false} keyboardType="url" style={{borderWidth:1,borderColor:palette.border,borderRadius:12,padding:14,backgroundColor:palette.raised,color:palette.text,fontSize:13}}/><Pressable accessibilityRole="button" disabled={busy||!draft||state?.pending} onPress={()=>void check()} style={{padding:14,borderRadius:12,borderWidth:1,borderColor:palette.border,backgroundColor:palette.surface,opacity:busy?.5:1}}><Text style={{...buttonText,color:palette.text}}>{busy?'Working…':'Check server'}</Text></Pressable><Text style={{fontSize:11,color:palette.secondary,lineHeight:18}}>Enter the address provided by your administrator. Checking sends no existing credentials.</Text>
-    {found?<View style={{padding:14,borderRadius:12,borderWidth:1,borderColor:palette.border,backgroundColor:palette.raised,gap:12}}><Text style={{fontSize:11,fontWeight:'600',color:palette.success}}>✓ Aglit server verified</Text><Text style={{fontSize:12,fontWeight:'600',color:palette.text}}>{found.origin}</Text><Text style={{fontSize:12,lineHeight:19,color:palette.secondary}}>Company sign-in: {found.providers?.map((provider:AccountServerProvider)=>provider.displayName).join(', ')}</Text>{found.origin!==state?.origin?<Pressable accessibilityRole="button" disabled={busy} onPress={()=>void select()} style={{padding:14,borderRadius:10,backgroundColor:palette.action}}><Text style={{...buttonText,color:palette.onAction}}>Use this server →</Text></Pressable>:null}</View>:null}
-    {found?.origin===state?.origin&&!state?.user?found?.providers?.map((provider:AccountServerProvider)=><Pressable accessibilityRole="button" key={provider.id} disabled={busy||state?.pending||state?.restartRequired} onPress={()=>void login(provider)} style={{padding:15,backgroundColor:palette.action,borderRadius:12,opacity:(state?.restartRequired||state?.pending)?0.5:1}}><Text style={{...buttonText,color:palette.onAction}}>Continue with {provider.displayName}</Text></Pressable>):null}
-    {state?.custom&&!found?<Pressable accessibilityRole="button" onPress={()=>void check()}><Text style={{fontSize:12,fontWeight:'600',color:palette.link}}>Load company sign-in options →</Text></Pressable>:null}
-    {state?.user?<View style={{padding:14,borderRadius:12,backgroundColor:palette.successSurface,gap:5}}><Text style={{fontSize:12,fontWeight:'600',color:palette.success}}>Connected to your company</Text><Text style={{fontSize:12,color:palette.success}}>Signed in as {state.user.email}</Text></View>:null}
-    {notice?<Text accessibilityRole="text" style={{fontSize:12,lineHeight:20,color:palette.link,padding:12,borderRadius:12,backgroundColor:palette.accentSurface}}>{notice}</Text>:null}{error?<Text accessibilityRole="alert" style={{fontSize:12,lineHeight:20,color:palette.danger,padding:12,borderRadius:12,backgroundColor:palette.raised}}>{error}</Text>:null}
-   </View>
-   {state?.custom?<Pressable accessibilityRole="button" disabled={busy||state?.pending} onPress={()=>void reset()} style={{padding:16,borderTopWidth:1,borderTopColor:palette.border}}><Text style={{...buttonText,fontSize:11,color:palette.secondary}}>Use Aglit hosted instead</Text></Pressable>:null}
-  </View><Text style={{fontSize:10,color:palette.secondary,textAlign:'center'}}>Your company manages your server and sign-in.</Text>
- </ScrollView></Modal></>;
+import { reloadAppAsync } from 'expo';
+import * as SecureStore from 'expo-secure-store';
+import { useState } from 'react';
+import { Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { accountServerOrigin } from '../../../host-setup-shared/src/account-server/controller';
+import { MOBILE_ACCOUNT_SERVER_RETURN_TO_LOGIN_KEY, mobileAccountServerAllowsLoopback, readMobileAccountServer } from '../../config/accountServerSelection';
+import { DEFAULT_ACCOUNT_SERVER_ORIGIN } from '../../config/mobileRuntimeConfig';
+import { mobileAccountServerController } from '../../on-device-computer/accountServer';
+import { useDevicePalette } from '../../styles/devicePalette';
+
+export function MobileAccountServerSetup({ onSaved }: { onSaved: () => void }) {
+  const palette = useDevicePalette();
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const show = () => {
+    setDraft(readMobileAccountServer().origin ?? '');
+    setError('');
+    setOpen(true);
+  };
+
+  const close = () => {
+    if (!busy) setOpen(false);
+  };
+
+  const save = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const origin = draft.trim() ? accountServerOrigin(draft, mobileAccountServerAllowsLoopback) : '';
+      const result = await mobileAccountServerController.run({
+        action: 'set_account_server',
+        server_url: origin === DEFAULT_ACCOUNT_SERVER_ORIGIN ? '' : origin,
+      });
+      if (result.restartRequired) {
+        try {
+          // API origins and storage keys are initialized from the saved selection.
+          await SecureStore.setItemAsync(MOBILE_ACCOUNT_SERVER_RETURN_TO_LOGIN_KEY, '1');
+          await reloadAppAsync('Apply account server');
+        } catch {
+          setError('Server saved. Reopen Aglit to apply it.');
+          return;
+        }
+      }
+      setOpen(false);
+      onSaved();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not save the account server.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <Pressable accessibilityRole="button" onPress={show} style={{ padding: 14, alignSelf: 'center' }}>
+        <Text style={{ fontSize: 13, fontWeight: '600', color: palette.link }}>Account server</Text>
+      </Pressable>
+      <Modal visible={open} animationType="slide" presentationStyle="pageSheet" onRequestClose={close}>
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          style={{ backgroundColor: palette.canvas }}
+          contentContainerStyle={{ padding: 24, paddingTop: 48, gap: 22 }}
+        >
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Pressable accessibilityRole="button" disabled={busy} onPress={close} style={{ minHeight: 44, justifyContent: 'center' }}>
+              <Text style={{ color: palette.link }}>Cancel</Text>
+            </Pressable>
+            <Text accessibilityRole="header" style={{ fontSize: 17, fontWeight: '700', color: palette.text }}>
+              Account server
+            </Text>
+            <Pressable accessibilityRole="button" disabled={busy} onPress={() => void save()} style={{ minHeight: 44, justifyContent: 'center' }}>
+              <Text style={{ color: palette.link, opacity: busy ? 0.5 : 1 }}>{busy ? 'Saving…' : 'Save'}</Text>
+            </Pressable>
+          </View>
+          <TextInput
+            accessibilityLabel="Account server URL"
+            value={draft}
+            onChangeText={text => { setDraft(text); setError(''); }}
+            onSubmitEditing={() => void save()}
+            editable={!busy}
+            placeholder="https://aglit.company.com"
+            placeholderTextColor={palette.secondary}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            returnKeyType="done"
+            style={{
+              borderWidth: 1, borderColor: palette.border, borderRadius: 12, padding: 14,
+              backgroundColor: palette.surface, color: palette.text, fontSize: 15,
+            }}
+          />
+          {error ? <Text accessibilityRole="alert" style={{ color: palette.danger }}>{error}</Text> : null}
+          <Text style={{ color: palette.secondary, fontSize: 12 }}>Leave blank to use Aglit hosted.</Text>
+        </ScrollView>
+      </Modal>
+    </>
+  );
 }

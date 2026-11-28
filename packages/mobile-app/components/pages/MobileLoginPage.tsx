@@ -6,7 +6,7 @@ import productIntro from '../../../host-setup-shared/src/ui/product-intro-copy.j
 import releasePolicy from '../../../host-setup-shared/src/billing/release-policy.json';
 
 import { useTypedTranslation } from '../../i18n';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useDevicePalette } from '../../styles/devicePalette';
 import { useMobileLoginPageStore } from '../../stores/mobile-login-page-store';
 import { APP_SURFACE_BACKGROUND, mobileAppStyles as styles } from '../../styles/mobileAppStyles';
@@ -396,13 +396,16 @@ export function MobileLoginPage({ onViewPlans }: { onViewPlans?: () => void }) {
   const newChatLoginStyles = useMemo(() => createLoginStyles(palette), [palette]);
   const { t } = useTypedTranslation();
   const state = useMobileLoginPageStore(store => store.pageState);
+  const [serverSelectionVersion, setServerSelectionVersion] = useState(0);
+  const companyOrigin = readMobileAccountServer().origin;
   if (!state) {
     return null;
   }
 
   return (
     <>
-      {readMobileAccountServer().origin?<View style={{padding:24,paddingTop:56}}><Text style={{fontSize:28,fontWeight:'700',color:palette.text}}>Company sign-in</Text><Text style={{marginTop:12,color:palette.secondary}}>Your account is hosted at {readMobileAccountServer().origin}</Text></View>:<MobileUnauthenticatedHero
+      <MobileUnauthenticatedHero
+        key={serverSelectionVersion}
         styles={newChatLoginStyles}
         titleFirstAccent=""
         titleFirstRest={productIntro.marketingHeadline}
@@ -410,9 +413,9 @@ export function MobileLoginPage({ onViewPlans }: { onViewPlans?: () => void }) {
         titleSecondRest=""
         titleThirdAccent=""
         titleThirdRest=""
-        subtitle={subscriptionCopy.remoteLoginDescription}
-        requirementNote={releasePolicy.paidAccessEnabled ? subscriptionCopy.remoteLoginRequirement : productIntro.freeReleaseNotice}
-        onViewPlans={releasePolicy.purchasesEnabled ? onViewPlans : undefined}
+        subtitle={companyOrigin ? `Sign in to ${companyOrigin}.` : subscriptionCopy.remoteLoginDescription}
+        requirementNote={companyOrigin ? undefined : releasePolicy.paidAccessEnabled ? subscriptionCopy.remoteLoginRequirement : productIntro.freeReleaseNotice}
+        onViewPlans={!companyOrigin && releasePolicy.purchasesEnabled ? onViewPlans : undefined}
         termsLabel={t('settings.terms')}
         privacyLabel={t('settings.privacy')}
         googleLabel={t('common.auth.signInWithGoogle')}
@@ -423,8 +426,8 @@ export function MobileLoginPage({ onViewPlans }: { onViewPlans?: () => void }) {
         })}
         logoBadge={<NewChatLoginWordmark />}
         {...state}
-      />}
-      <MobileAccountServerSetup/>
+      />
+      <MobileAccountServerSetup onSaved={() => setServerSelectionVersion(version => version + 1)} />
       <MobileEmailAuthDialog
         visible={state.isEmailLoginVisible}
         styles={newChatLoginStyles}

@@ -4,6 +4,7 @@ import * as SecureStore from 'expo-secure-store';
 import {Platform} from 'react-native';
 import {accountServerOrigin,type AccountServerSelection} from '../../host-setup-shared/src/account-server/controller';
 const KEY='aglit_account_server_selection_v1';
+export const MOBILE_ACCOUNT_SERVER_RETURN_TO_LOGIN_KEY = 'aglit_account_server_return_to_login_v1';
 export const mobileAccountServerAllowsLoopback=
  (typeof __DEV__!=='undefined'&&__DEV__)||Platform.OS==='ios'&&isDevice===false;
 export function readMobileAccountServer():AccountServerSelection{

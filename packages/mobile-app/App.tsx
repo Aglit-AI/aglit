@@ -1,6 +1,6 @@
 import { recordNativeComputerGates } from './on-device-computer/nativeComputerDiagnostics';
 import { DEVICE_LOCAL_NAMESPACE } from './on-device-computer/nativeGuestAdmission';
-import { readMobileAccountServer } from './config/accountServerSelection';
+import { MOBILE_ACCOUNT_SERVER_RETURN_TO_LOGIN_KEY, readMobileAccountServer } from './config/accountServerSelection';
 import { MOBILE_TERMS_URL, MOBILE_PRIVACY_URL, NATIVE_RUNTIME_UI_HOST_URL, QA_NATIVE_RUNTIME_UI_ORIGIN } from './config/mobileRuntimeConfig';
 import { MobileRuntimeBootstrap } from './components/MobileRuntimeBootstrap';
 import { MobileStartupBoundary, MobileStartupStatus } from './components/MobileStartupStatus';
@@ -545,7 +545,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const openInvitationConversationRef = useRef<((target: ScopedMobileChatTarget) => Promise<void>) | null>(null);
   const [isPublicLoginRequired, setIsPublicLoginRequired] = useState(false);
   const shouldShowNativeLogin = shouldShowNativeLoginScreen(hasSession, isPublicLoginRequired);
-  const [nativeAccountRequested, setNativeAccountRequested] = useState(false);
+  const [nativeAccountRequested, setNativeAccountRequested] = useState(() =>
+    SecureStore.getItem(MOBILE_ACCOUNT_SERVER_RETURN_TO_LOGIN_KEY) === '1');
+  useEffect(() => {
+    if (nativeAccountRequested) void SecureStore.deleteItemAsync(MOBILE_ACCOUNT_SERVER_RETURN_TO_LOGIN_KEY).catch(() => {});
+  }, [nativeAccountRequested]);
   useEffect(() => { if (!shouldShowNativeLogin) setNativeAccountRequested(false); }, [shouldShowNativeLogin]);
   useEffect(() => {
     let current = true;
