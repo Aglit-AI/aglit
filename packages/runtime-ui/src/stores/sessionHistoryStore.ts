@@ -1317,7 +1317,28 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         return { success: true };
       } catch (error) {
         const scopeWasCurrent = isScopeCurrent();
-        if (isGlobal) cacheEntry.page = undefined;
+        if (isGlobal) {
+          const failure = (error ?? {}) as { status?: number; unavailableTargets?: RecentChatTarget[] };
+          const page = cacheEntry.page;
+          const retained = page?.summaries.filter(summary =>
+            Array.isArray(failure.unavailableTargets)
+              ? failure.unavailableTargets.some(target => target.deviceId === summary.sessionContext?.deviceId)
+              : failure.status !== 401 && failure.status !== 403
+          ) ?? [];
+          // A failed refresh must not erase the display cache for still-authorized
+          // unavailable devices. Reopening shows these rows while retrying the read.
+          cacheEntry.invalidated = true;
+          cacheEntry.page = scopeWasCurrent && page && retained.length ? {
+            ...page,
+            summaries: retained,
+            defaultSummaries: page.defaultSummaries?.filter(summary =>
+              retained.some(row => row.sessionContext?.deviceId === summary.sessionContext?.deviceId)
+            ),
+            totalCount: Math.max(retained.length, page.totalCount),
+            partialHistory: true,
+            unavailableTargets: failure.unavailableTargets,
+          } : undefined;
+        }
         if (recentConversationPages.get(cacheKey) === cacheEntry && !cacheEntry.page) {
           recentConversationPages.delete(cacheKey);
         }
