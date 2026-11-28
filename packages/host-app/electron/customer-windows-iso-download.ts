@@ -1,7 +1,7 @@
 import {session,WebContentsView,type BrowserWindow} from 'electron';
 import {randomUUID} from 'node:crypto';
 import {windowsInstallerMedia as media} from '../../host-setup-shared/src/contracts/customer-computer-setup';
-import type {CustomerWindowsIsoDownload} from './customer-windows-iso';
+import type {CustomerWindowsIsoDownload} from '../../desktop-app/electron/customer-windows-iso';
 
 const page='https://www.microsoft.com/en-us/software-download/windows11';
 const pageAllowed=(value:string)=>{try{const u=new URL(value);return u.protocol==='https:'&&u.hostname==='www.microsoft.com'&&!u.username&&!u.password&&(!u.port||u.port==='443')&&u.pathname.toLowerCase()==='/en-us/software-download/windows11';}catch{return false;}};

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { computerSetupTerms, parseComputerSetupInput, type ComputerSetupPlatform } from '../../host-setup-shared/src/contracts/customer-computer-setup';
-import { isPrivateCustomerProfile } from './customer-host-package';
+import { isPrivateCustomerProfile } from '../../desktop-app/electron/customer-host-package';
 
 /** The sender/frame check runs before this main-only acceptance receipt. Each
  * mini computer retains its own receipt; creating another never borrows it. */

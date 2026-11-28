@@ -7,7 +7,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
-import { customerWindowsExecutionEngine, customerWindowsPowerShell, customerWindowsPowerShellEnvironment, readCustomerWindowsNativeFacts, type CustomerWindowsNativeFacts } from './customer-windows-native';
+import { customerWindowsExecutionEngine, customerWindowsPowerShell, customerWindowsPowerShellEnvironment, readCustomerWindowsNativeFacts, type CustomerWindowsNativeFacts } from '../../desktop-app/electron/customer-windows-native';
 import { customerMiniComputerRoot } from './customer-mini-computers';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;

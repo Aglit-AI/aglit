@@ -19,7 +19,7 @@ import { randomUUID } from 'node:crypto';
 import { backgroundDevelopment, boundBackgroundDevelopment, inspectDevelopmentPlatformAdapter } from './background';
 import fs from 'node:fs';
 import {hostDevelopmentRoot} from './profile';
-import {isPrivateCustomerProfile} from '../electron/customer-host-package';
+import {isPrivateCustomerProfile} from '../../desktop-app/electron/customer-host-package';
 import path from 'node:path';
 import http from 'node:http';
 import { configureWindowsDevelopment, isCustomerHostRuntime } from './windows-runtime';

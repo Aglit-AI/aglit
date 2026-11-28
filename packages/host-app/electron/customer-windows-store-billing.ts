@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process';
 import { ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { parseWindowsStoreBillingRequest, WINDOWS_STORE_PRODUCTS, type WindowsStoreBillingResult } from '../../host-setup-shared/src/contracts/windows-store-billing';
-import { customerWindowsStoreMode } from './customer-host-package';
+import { customerWindowsStoreMode } from '../../desktop-app/electron/customer-host-package';
 
 /** Store billing is a separate normal-user package application. Hyper-V elevation never enters checkout. */
 export function mountCustomerWindowsStoreBilling(options: { window: () => BrowserWindow | null; assertOwner: () => Promise<unknown> }) {

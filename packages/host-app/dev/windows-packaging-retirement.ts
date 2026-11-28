@@ -4,7 +4,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {app} from 'electron';
 import {hostDevelopmentRoot} from './profile';
-import {isPrivateCustomerProfile} from '../electron/customer-host-package';
+import {isPrivateCustomerProfile} from '../../desktop-app/electron/customer-host-package';
 import {parseCustomerWindowsDevelopmentGuestBaseline} from '../../host-setup-shared/src/contracts/customer-windows-guest-baseline-contract';
 
 /** Main-only retirement of this task's reproducible unselected packaging copy.

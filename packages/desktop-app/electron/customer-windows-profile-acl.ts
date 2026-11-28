@@ -3,7 +3,7 @@ import {app} from 'electron';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {customerWindowsPowerShellEnvironment} from '../../host-app/electron/customer-windows-native';
+import {customerWindowsPowerShellEnvironment} from './customer-windows-native';
 import {isAdmittedDesktopWindowsVm,type AdmittedDesktopWindowsVm} from './desktop-windows-vm-runtime';
 
 declare const __AGLIT_WINDOWS_PROFILE_ACL_NATIVE__:Readonly<{path:string;bytes:number;sha256:string}>|undefined;

@@ -3,7 +3,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts/customer-native-public-assets';
 import {isCustomerHostRuntime} from './customer-host-runtime';
-import {isNativeCustomerWindowsPackageResources} from './customer-host-package';
+import {isNativeCustomerWindowsPackageResources} from '../../desktop-app/electron/customer-host-package';
 
 /** Public vendor bytes only. A packaged file grants no account or guest access. */
 export async function openCustomerWindowsCodexResource(signal?:AbortSignal) {

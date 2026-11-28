@@ -1,5 +1,5 @@
 import { app } from 'electron';
-import { customerHostConfiguredProfile, customerHostNamespace, assertFreshCustomerProfileEnvironment, hasManagedCustomerEnvironment, isCustomerHostPackage, isPrivateCustomerProfile, customerMacStoreMode } from './customer-host-package';
+import { customerHostConfiguredProfile, customerHostNamespace, assertFreshCustomerProfileEnvironment, hasManagedCustomerEnvironment, isCustomerHostPackage, isPrivateCustomerProfile, customerMacStoreMode } from '../../desktop-app/electron/customer-host-package';
 
 let macStorePackage: Readonly<{ executable: string; resourcesPath: string; profile: string }> | undefined;
 

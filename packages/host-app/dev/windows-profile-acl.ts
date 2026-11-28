@@ -8,7 +8,7 @@ import {app} from 'electron';
 import {windowsProfileAcl as original} from '../../desktop-app/electron/customer-windows-profile-acl';
 export {prepareWindowsProfileAclBinding} from '../../desktop-app/electron/customer-windows-profile-acl';
 import {ensureCustomerWindowsPrivateDirectory} from '../../desktop-app/electron/customer-windows-private-custody';
-import {customerWindowsPowerShell,customerWindowsPowerShellEnvironment} from '../electron/customer-windows-native';
+import {customerWindowsPowerShell,customerWindowsPowerShellEnvironment} from '../../desktop-app/electron/customer-windows-native';
 import source from './windows-profile-acl.ps1';
 let helper:{pipe:number;child:ChildProcess;root:string}|undefined;
 const close=()=>{const held=helper;helper=undefined;if(held){try{fs.closeSync(held.pipe);}catch{}held.child.kill();}};

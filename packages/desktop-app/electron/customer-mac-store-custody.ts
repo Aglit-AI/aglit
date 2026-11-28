@@ -22,7 +22,7 @@ import {customerGuestArchiveIdentity} from '../../host-app/electron/customer-gue
 import {getMacDevelopmentSourceCapability} from '../../host-app/electron/customer-mac-development-capability';
 import {installCustomerGuestLocalOwner} from '../../host-app/electron/customer-guest-local-owner';
 import {customerMacHostTransportCommand} from '../../host-app/electron/customer-mac-cli-bootstrap';
-import {customerCliBootstrapResource} from '../../host-app/electron/customer-cli-bootstrap';
+import {customerCliBootstrapResource} from './customer-cli-bootstrap';
 import {parseCustomerCliBootstrap,type CustomerCliBootstrap} from '../../host-setup-shared/src/contracts/customer-cli-bootstrap.cjs';
 import type {OriginalDesktopSourceGuest} from '../../host-app/electron/customer-desktop-source-receiver';
 const denied=()=>Error('Original sandboxed mini computer custody required');

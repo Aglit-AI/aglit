@@ -5,10 +5,10 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { windowsInstallerMedia as media } from '../../host-setup-shared/src/contracts/customer-computer-setup';
 import { isPrivateCustomerProfile } from './customer-host-package';
-import { ensureCustomerWindowsPrivateDirectory } from './customer-windows-guest-custody';
-import { customerMiniComputerRoot } from './customer-mini-computers';
-import {verifyWindowsIso,readRememberedWindowsIso,rememberWindowsIso,readOwnedWindowsIsoMedia} from './customer-windows-iso-cache.cjs';
-import {assertCustomerWindowsIsoOwner} from './customer-windows-iso-owner';
+import { ensureCustomerWindowsPrivateDirectory } from '../../host-app/electron/customer-windows-guest-custody';
+import { customerMiniComputerRoot } from '../../host-app/electron/customer-mini-computers';
+import {verifyWindowsIso,readRememberedWindowsIso,rememberWindowsIso,readOwnedWindowsIsoMedia} from '../../host-app/electron/customer-windows-iso-cache.cjs';
+import {assertCustomerWindowsIsoOwner} from '../../host-app/electron/customer-windows-iso-owner';
 
 const isoPin=Object.freeze({sha256:media.sha256,bytes:media.bytes});
 export interface CustomerWindowsIsoDownload {

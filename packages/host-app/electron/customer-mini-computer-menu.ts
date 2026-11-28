@@ -1,5 +1,5 @@
 import path from 'node:path';
-import {customerWindowsStoreMode} from './customer-host-package';
+import {customerWindowsStoreMode} from '../../desktop-app/electron/customer-host-package';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { app, dialog, Menu, MenuItem } from 'electron';

@@ -4,7 +4,7 @@ import {configureDevelopmentWindowsAcl} from './windows-profile-acl';
 import { app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import { isPrivateCustomerProfile } from '../electron/customer-host-package';
+import { isPrivateCustomerProfile } from '../../desktop-app/electron/customer-host-package';
 import { ensureCustomerWindowsPrivateDirectory } from '../electron/customer-windows-guest-custody';
 import { customerMiniComputerArgument } from '../../host-setup-shared/src/contracts/customer-mini-computers';
 import { customerMiniComputers } from '../electron/customer-mini-computers';

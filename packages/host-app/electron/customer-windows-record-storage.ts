@@ -1,5 +1,5 @@
 import { customerWindowsStorageRecord, parseCustomerWindowsStorageRecord } from '../../host-setup-shared/src/contracts/customer-windows-storage-record';
-import { isPrivateCustomerProfile } from './customer-host-package';
+import { isPrivateCustomerProfile } from '../../desktop-app/electron/customer-host-package';
 
 export interface CustomerWindowsEncryptionStorage {
   isEncryptionAvailable(): boolean;

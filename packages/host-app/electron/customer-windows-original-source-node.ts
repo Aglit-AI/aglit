@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { customerHostConfiguredProfile, isPrivateCustomerProfile } from './customer-host-package';
+import { customerHostConfiguredProfile, isPrivateCustomerProfile } from '../../desktop-app/electron/customer-host-package';
 import { installedCustomerWindowsGuestBaseline, customerWindowsGuestArchivePath } from './customer-windows-guest-baseline-install';
 import { ensureCustomerWindowsPrivateDirectory, runCustomerWindowsVerification } from '../../desktop-app/electron/customer-windows-private-custody';
 import { customerWindowsHostTransport, customerWindowsHostTransportFile } from '../../desktop-app/electron/customer-windows-host-transport';

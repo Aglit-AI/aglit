@@ -2,7 +2,7 @@ import {createCustomerWindowsOAuthAccounts} from '../../host-app/electron/custom
 import {customerOAuthProviders,customerOAuthUnsupportedProviders,parseCustomerOAuthAccountRequest,parseCustomerOAuthCodeRequest} from '../../host-setup-shared/src/contracts/customer-oauth-account';
 import type {CustomerLocalDetection,CustomerLocalProvider} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import type {WindowsSourceDependencies} from '../../host-app/electron/customer-windows-development-contract';
-import {customerWindowsStoreMode} from '../../host-app/electron/customer-host-package';
+import {customerWindowsStoreMode} from './customer-host-package';
 import type { CustomerModelAccountView } from '../../host-setup-shared/src/contracts/customer-oauth-account';
 import { admitComputerSetupResources, readComputerSetupResources, readHostFreeGB } from '../../host-app/electron/customer-computer-resources';
 import {customerMiniComputerLauncher} from '../../host-app/electron/customer-mini-computer-menu';

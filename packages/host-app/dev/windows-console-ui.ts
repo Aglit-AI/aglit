@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {app,net,type WebContents} from 'electron';
 import {hostDevelopmentRoot} from './profile';
-import {isPrivateCustomerProfile} from '../electron/customer-host-package';
+import {isPrivateCustomerProfile} from '../../desktop-app/electron/customer-host-package';
 import {CUSTOMER_HOST_CONSOLE_ORIGIN,CUSTOMER_HOST_SETUP_PATH} from '../../host-setup-shared/src/contracts/customer-host-console';
 import {matchRemoteBrowserRoute} from '../../types/src/generated/runtime-api-types';
 

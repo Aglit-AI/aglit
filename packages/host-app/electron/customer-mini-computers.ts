@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { customerMiniComputerSchema, parseCustomerMiniComputerRecord } from '../../host-setup-shared/src/contracts/customer-mini-computers';
-import { isPrivateCustomerProfile } from './customer-host-package';
+import { isPrivateCustomerProfile } from '../../desktop-app/electron/customer-host-package';
 import { ensureCustomerWindowsPrivateDirectory } from './customer-windows-guest-custody';
 
 const directoryName = 'mini-computers-v1';

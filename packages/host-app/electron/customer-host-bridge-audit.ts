@@ -4,7 +4,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {parseCustomerHostDiagnosticBinding} from '../../host-setup-shared/src/contracts/customer-host-diagnostic-binding';
 import type {CustomerHostRequest} from '../../host-setup-shared/src/contracts/customer-host-sdk';
 import type {CustomerHostBridgeAudit,CustomerHostBridgeIdentity} from '../../host-setup-shared/src/contracts/customer-host-bridge-audit';
-import {isPrivateCustomerProfile} from './customer-host-package';
+import {isPrivateCustomerProfile} from '../../desktop-app/electron/customer-host-package';
 import {ensureCustomerWindowsPrivateDirectory} from './customer-windows-guest-custody';
 
 const hash=(value:string|Buffer)=>createHash('sha256').update(value).digest('hex');

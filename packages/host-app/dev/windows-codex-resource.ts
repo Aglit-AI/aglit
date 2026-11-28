@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {app} from 'electron';
 import {isCustomerHostRuntime} from './windows-runtime';
-import {customerWindowsPowerShell,customerWindowsPowerShellEnvironment} from '../electron/customer-windows-native';
+import {customerWindowsPowerShell,customerWindowsPowerShellEnvironment} from '../../desktop-app/electron/customer-windows-native';
 import {customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts/customer-native-public-assets';
 
 declare const __AGLIT_WINDOWS_SOURCE_STORE_PACKAGE__:string;

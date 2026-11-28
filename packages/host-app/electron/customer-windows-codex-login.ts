@@ -5,7 +5,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {app,shell} from 'electron';
 import {customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts/customer-native-public-assets';
 import {customerWindowsCodexDependencyProgram} from './customer-windows-codex-dependency-program';
-import {customerWindowsPowerShell,customerWindowsPowerShellEnvironment} from './customer-windows-native';
+import {customerWindowsPowerShell,customerWindowsPowerShellEnvironment} from '../../desktop-app/electron/customer-windows-native';
 import {ensureCustomerWindowsPrivateDirectory} from '../../desktop-app/electron/customer-windows-private-custody';
 import {openCustomerWindowsCodexResource} from './customer-windows-codex-resource';
 

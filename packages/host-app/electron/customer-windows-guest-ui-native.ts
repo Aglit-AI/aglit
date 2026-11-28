@@ -3,7 +3,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import { customerWindowsGuestUiProgram } from './customer-windows-guest-ui-program';
-import { readCustomerWindowsNativeFacts } from './customer-windows-native';
+import { readCustomerWindowsNativeFacts } from '../../desktop-app/electron/customer-windows-native';
 import { runCustomerWindowsVerification, type CustomerWindowsCustody } from './customer-windows-guest-custody';
 import type { CustomerWindowsGuestUiLease } from './customer-windows-guest-ui';
 

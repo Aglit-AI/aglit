@@ -4,7 +4,7 @@ import {randomBytes} from 'node:crypto';
 import {LocalAccountVault} from '../../host-setup-shared/src/native/local-account-vault';
 import {assertDirectory,assertFile,createPrivateDirectory} from '../../host-setup-shared/src/native/oauth-proxy-filesystem.cjs';
 import {customerOAuthAccount} from './customer-oauth-account';
-import {readCustomerWindowsNativeOwner} from './customer-windows-native';
+import {readCustomerWindowsNativeOwner} from '../../desktop-app/electron/customer-windows-native';
 import {windowsRecordStorage,type CustomerWindowsStorage} from './customer-windows-record-storage';
 import type {CustomerOAuthProvider} from '../../host-setup-shared/src/contracts/customer-oauth-account';
 import {parseCustomerOAuthCodeRequest} from '../../host-setup-shared/src/contracts/customer-oauth-account';

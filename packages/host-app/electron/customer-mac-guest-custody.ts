@@ -23,8 +23,8 @@ import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession,
 import { readNativePhysicalHostBinding } from '../../host-setup-shared/src/native/local-host-hardware';
 import { CustomerGuestRestoreJournal } from './customer-guest-restore-journal';
 import { installCustomerTartRuntime, customerTartRelease, customerVendorTartRelease, type CustomerTartRelease } from './customer-tart-runtime';
-import { isCustomerControllerPackage } from './customer-host-package';
-import {acquireCustomerCliBootstrap} from './customer-cli-bootstrap';
+import { isCustomerControllerPackage } from '../../desktop-app/electron/customer-host-package';
+import {acquireCustomerCliBootstrap} from '../../desktop-app/electron/customer-cli-bootstrap';
 import {parseCustomerCliBootstrap} from '../../host-setup-shared/src/contracts/customer-cli-bootstrap.cjs';
 import {installCustomerGuestLocalOwner} from './customer-guest-local-owner';
 import {customerMacHostTransportCommand} from './customer-mac-cli-bootstrap';

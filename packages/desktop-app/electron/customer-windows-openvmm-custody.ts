@@ -9,7 +9,7 @@ import net from 'node:net';
 import {randomUUID,createHash} from 'node:crypto';
 import {spawn,type ChildProcess,type ChildProcessWithoutNullStreams} from 'node:child_process';
 import type {Writable} from 'node:stream';
-import {readCustomerWindowsNativeFacts} from '../../host-app/electron/customer-windows-native';
+import {readCustomerWindowsNativeFacts} from './customer-windows-native';
 import {runCustomerWindowsVerification} from './customer-windows-private-custody';
 import {customerWindowsVhdxGrowth} from '../../host-app/electron/customer-windows-vhdx-growth';
 import {ensureCustomerWindowsPrivateDirectory,type CustomerWindowsGuestDependencies,type CustomerWindowsGuestRecord,type CustomerWindowsCustody,type CustomerWindowsInstallerConsoleContext} from '../../host-app/electron/customer-windows-guest-custody';
@@ -17,7 +17,7 @@ import type {CustomerWindowsGuestUser} from '../../host-app/electron/customer-wi
 import {customerWindowsGuestProgram} from '../../host-app/electron/customer-windows-guest-program';
 import {openVmmGuestUiProgram} from '../../host-app/electron/customer-windows-openvmm-ui-program';
 import {openCustomerWindowsOpenVmmAssets} from './customer-windows-openvmm-assets';
-import {isPrivateCustomerProfile} from '../../host-app/electron/customer-host-package';
+import {isPrivateCustomerProfile} from './customer-host-package';
 import {isAdmittedDesktopWindowsVm,type AdmittedDesktopWindowsVm} from './desktop-windows-vm-runtime';
 import {bootCustomerWindowsOpenVmmBlankDisk} from '../../host-app/electron/customer-windows-openvmm-first-boot';
 import {customerVmResourceLimits,parseCustomerVmResources,type CustomerVmResourceState,type CustomerVmResources} from '../../host-setup-shared/src/contracts/customer-vm-resources';

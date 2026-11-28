@@ -2,7 +2,7 @@ import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { shell } from 'electron';
 import path from 'node:path';
-import {createCustomerWindowsReadVerifier} from './customer-windows-read-verifier';
+import {createCustomerWindowsReadVerifier} from '../../host-app/electron/customer-windows-read-verifier';
 
 export const customerWindowsNativeProbe = String.raw`
 $ErrorActionPreference='Stop'

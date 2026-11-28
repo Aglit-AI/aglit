@@ -1,7 +1,7 @@
 import { app, type BrowserWindow } from 'electron';
 import { randomUUID } from 'node:crypto';
 import type { CustomerHostProductConnection } from './customer-host-product-connection';
-import { customerHostConfiguredProfile, customerWindowsStoreMode, isNativeCustomerWindowsPackageResources, isPrivateCustomerProfile } from './customer-host-package';
+import { customerHostConfiguredProfile, customerWindowsStoreMode, isNativeCustomerWindowsPackageResources, isPrivateCustomerProfile } from '../../desktop-app/electron/customer-host-package';
 import { parseCustomerHostVmControlOwner } from '../../host-setup-shared/src/contracts/customer-host-vm-control';
 
 /** Main-only custody gate for the original LOCAL-TEST Store process. This lease

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { customerWindowsPowerShell, customerWindowsPowerShellEnvironment } from '../../host-app/electron/customer-windows-native';
+import { customerWindowsPowerShell, customerWindowsPowerShellEnvironment } from './customer-windows-native';
 import { app } from 'electron';
 
 const { unsignedImageSha256, signatureSize } = require('../scripts/utils/pe-authenticode.cjs') as {

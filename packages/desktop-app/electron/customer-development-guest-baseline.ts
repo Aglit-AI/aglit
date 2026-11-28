@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {app} from 'electron';
-import {customerMacStoreMode,customerHostConfiguredProfile} from '../../host-app/electron/customer-host-package';
+import {customerMacStoreMode,customerHostConfiguredProfile} from './customer-host-package';
 import {isCustomerHostRuntime} from '../../host-app/electron/customer-host-runtime';
 import {parseCustomerGuestBaseline,type NativeCustomerGuestBaseline} from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
 import {parseCustomerDevelopmentGuestBaseline,type CustomerDevelopmentGuestBaseline} from '../../host-setup-shared/src/contracts/customer-development-guest-baseline';

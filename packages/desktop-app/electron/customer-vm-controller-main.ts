@@ -19,7 +19,7 @@ import {closeCustomerHostVm,type CustomerHostVmCloseIntent } from '../../host-se
 import {createPublicReleaseSelection} from '../../../scripts/deploy/public-release-selection.cjs';
 import { customerMiniComputerArgument } from '../../host-setup-shared/src/contracts/customer-mini-computers';
 import { customerMiniComputerMenu } from '../../host-app/electron/customer-mini-computer-menu';
-import { CUSTOMER_HOST_PROFILE_NAME } from '../../host-app/electron/customer-host-package';
+import { CUSTOMER_HOST_PROFILE_NAME } from './customer-host-package';
 import {vendorWarmCanonical} from '../../host-app/electron/customer-vendor-host-warm';
 import { startCustomerHostVmControl } from '../../host-app/electron/customer-host-vm-control';
 import { createCustomerHostVmControlJournal } from '../../host-app/electron/customer-host-vm-control-journal';
@@ -31,8 +31,8 @@ import {CUSTOMER_HOST_WINDOW_CSS,customerHostWindowOptions,followCustomerHostApp
 import { isCustomerVendorPackage } from '../../host-app/electron/customer-mac-vendor-contract';
 import {randomUUID} from 'node:crypto';
 import { mountCustomerHostSdk, type CustomerHostProductConnection } from '../../host-app/electron/customer-host-sdk';
-import { readCustomerWindowsNativeFacts, readCustomerWindowsNativeOwner, closeCustomerWindowsNativeOwnerVerifier } from '../../host-app/electron/customer-windows-native';
-import { isPrivateCustomerProfile } from '../../host-app/electron/customer-host-package';
+import { readCustomerWindowsNativeFacts, readCustomerWindowsNativeOwner, closeCustomerWindowsNativeOwnerVerifier } from './customer-windows-native';
+import { isPrivateCustomerProfile } from './customer-host-package';
 import { createCustomerLocalOsOwner } from './customer-local-os-owner';
 import { CUSTOMER_HOST_CONSOLE_ORIGIN, CUSTOMER_HOST_CONSOLE_SETUP, customerHostLocalVmSettingsEntry, isCustomerHostLocalVmSettingsEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { isCustomerConsoleSignInNavigation } from '../../host-app/electron/customer-console-navigation';
@@ -44,7 +44,7 @@ import { createCustomerHostComputers } from '../../host-app/electron/customer-ho
 import { openCustomerMacComputerContext, type CustomerMacComputerContext } from '../../host-app/electron/customer-mac-computer-context';
 import { openCustomerWindowsComputerContext, type CustomerWindowsComputerContext } from '../../host-app/electron/customer-windows-computer-context';
 import { parseCustomerHostComputersRequest } from '../../host-setup-shared/src/contracts/customer-host-computers';
-import { configureCustomerHostProfile, customerHostNamespace, isCustomerControllerPackage, customerWindowsStoreMode, prepareWindowsCustomerProfileVerifier } from '../../host-app/electron/customer-host-package';
+import { configureCustomerHostProfile, customerHostNamespace, isCustomerControllerPackage, customerWindowsStoreMode, prepareWindowsCustomerProfileVerifier } from './customer-host-package';
 import { isCustomerHostRuntime } from '../../host-app/electron/customer-host-runtime';
 import { createCustomerControllerStorage } from './customer-controller-storage';
 import { prepareCustomerControllerStorage } from './customer-controller-storage-preparation';

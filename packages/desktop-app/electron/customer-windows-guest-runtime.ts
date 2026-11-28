@@ -16,7 +16,7 @@ import {customerWindowsDevelopmentSoftwareRetirement} from '../../host-app/elect
 import {customerWindowsPrivateFilePrelude} from '../../host-app/electron/customer-windows-private-file';
 import {customerWindowsGuestChatIdentity} from '../../host-app/electron/customer-windows-guest-chat-identity';
 import {customerWindowsHostTransport,customerWindowsHostTransportFile,customerWindowsHostTransportPlan} from './customer-windows-host-transport';
-import {customerCliBootstrapResource} from '../../host-app/electron/customer-cli-bootstrap';
+import {customerCliBootstrapResource} from './customer-cli-bootstrap';
 import {customerWindowsCliBootstrapPlan,customerWindowsCliBootstrapInstall} from '../../host-app/electron/customer-windows-cli-bootstrap';
 import {recordCustomerWindowsReconnectFailure} from '../../host-app/electron/customer-windows-reconnect-diagnostics';
 import {customerWindowsDiskHeadroom} from '../../host-app/electron/customer-windows-disk-headroom';

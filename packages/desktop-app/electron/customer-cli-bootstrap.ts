@@ -2,13 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createHash,createPublicKey,verify,randomUUID} from 'node:crypto';
 import {app} from 'electron';
-import {getMacDevelopmentSourceCapability} from './customer-mac-development-capability';
-import {getWindowsDevelopmentSourceCapability} from './customer-windows-development-capability';
+import {getMacDevelopmentSourceCapability} from '../../host-app/electron/customer-mac-development-capability';
+import {getWindowsDevelopmentSourceCapability} from '../../host-app/electron/customer-windows-development-capability';
 import {archiveName,descriptorName,parseCustomerCliBootstrap,type CustomerCliBootstrap} from '../../host-setup-shared/src/contracts/customer-cli-bootstrap.cjs';
-import {isCustomerHostRuntime} from './customer-host-runtime';
-import {isAdmittedMacVmRuntime,type AdmittedMacStoreRuntime} from '../../desktop-app/electron/customer-mac-store-runtime';
+import {isCustomerHostRuntime} from '../../host-app/electron/customer-host-runtime';
+import {isAdmittedMacVmRuntime,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
 
-import {isAdmittedDesktopWindowsVm,type AdmittedDesktopWindowsVm} from '../../desktop-app/electron/desktop-windows-vm-runtime';
+import {isAdmittedDesktopWindowsVm,type AdmittedDesktopWindowsVm} from './desktop-windows-vm-runtime';
 
 export type CustomerCliBootstrapArtifact = Readonly<{file:string;sha256:string;cliBootstrap:CustomerCliBootstrap}>;
 const stamp=(s:fs.Stats)=>[s.dev,s.ino,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');

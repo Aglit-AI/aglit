@@ -5,9 +5,9 @@ import { resolveCustomerWindowsCodexLoginCommand } from './customer-windows-code
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {readCustomerWindowsNativeOwner} from './customer-windows-native';
+import {readCustomerWindowsNativeOwner} from '../../desktop-app/electron/customer-windows-native';
 import {ensureCustomerWindowsPrivateDirectory,runCustomerWindowsVerification} from './customer-windows-guest-custody';
-import {isPrivateCustomerProfile} from './customer-host-package';
+import {isPrivateCustomerProfile} from '../../desktop-app/electron/customer-host-package';
 import {loginCustomerCodex} from './customer-codex-login';
 import {windowsRecordStorage,type CustomerWindowsStorage} from './customer-windows-record-storage';
 

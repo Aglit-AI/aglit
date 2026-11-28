@@ -3,7 +3,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { isPrivateCustomerProfile, customerHostConfiguredProfile } from './customer-host-package';
+import { isPrivateCustomerProfile, customerHostConfiguredProfile } from '../../desktop-app/electron/customer-host-package';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const rejected = () => new Error('Native adopted host update handoff unavailable');

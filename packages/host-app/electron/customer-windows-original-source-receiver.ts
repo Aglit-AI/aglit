@@ -1,13 +1,13 @@
 import path from 'node:path';
 import {createCustomerWindowsReadVerifier} from './customer-windows-read-verifier';
-import {customerWindowsPowerShell,customerWindowsPowerShellEnvironment} from './customer-windows-native';
+import {customerWindowsPowerShell,customerWindowsPowerShellEnvironment} from '../../desktop-app/electron/customer-windows-native';
 import type { admitCustomerWindowsOriginalSourceLease } from './customer-windows-original-source-lease';
 import { admitCustomerWindowsOriginalSourceLease as admitLease } from './customer-windows-original-source-lease';
 import { prepareCustomerWindowsOriginalSourceNode } from './customer-windows-original-source-node';
 import { startCustomerWindowsOriginalSourceProducer } from './customer-windows-original-source-producer';
 import { mountCustomerWindowsOriginalSourceRenderer } from './customer-windows-original-source-renderer';
 import { installedCustomerWindowsGuestBaseline } from './customer-windows-guest-baseline-install';
-import { isPrivateCustomerProfile } from './customer-host-package';
+import { isPrivateCustomerProfile } from '../../desktop-app/electron/customer-host-package';
 import { runCustomerWindowsVerification } from '../../desktop-app/electron/customer-windows-private-custody';
 import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { customerWindowsSourceLocalPath, customerWindowsSourceRequestUuid,

@@ -6,7 +6,7 @@ import {spawn,type ChildProcessWithoutNullStreams} from 'node:child_process';
 import type {App,Session} from 'electron';
 import {parseFactoryJson} from './customer-mac-factory-contract';
 import {restoreHostConsoleSession} from './customer-host-generation-session';
-import {isPrivateCustomerProfile,customerHostNamespace} from './customer-host-package';
+import {isPrivateCustomerProfile,customerHostNamespace} from '../../desktop-app/electron/customer-host-package';
 import {CUSTOMER_PUBLIC_RELEASE_CHECK_FLAG,parseCustomerPublicReleaseCheck,type CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
 import {hostGenerationDenied,parseHostGenerationSession,parseHostGenerationSessionRequest,parseHostGenerationTicket,parseHostGenerationReady,parseHostGenerationDecision,type HostGenerationTicket,type HostGenerationReady,type HostGenerationSession,type HostConsoleAccount} from './customer-host-generation-contract';
 import {admitGeneration,commitGeneration,currentGeneration,generationCanonical,generationDirectoryFor,generationExecutable,generationProcess,generationPrivateRead,generationRead,generationResources} from './customer-host-generation-native';
