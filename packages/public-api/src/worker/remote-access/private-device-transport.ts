@@ -173,7 +173,11 @@ export const fetchDeviceRequest = async (
     const headers=new Headers(upstream.headers);headers.delete('host');headers.set('x-aglit-relay-device-id',deviceId);
     return env.AGLIT_REVERSE_RELAY.fetch(new Request(url,new Request(upstream,{headers,redirect:'manual'})));
   }
-  if (isConfiguredLocalDevelopmentRequest(env, deviceId, request)) return fetch(request, options);
+  if (isConfiguredLocalDevelopmentRequest(env, deviceId, request)) {
+    if (env.AGLIT_DEPLOYMENT_MODE === 'self-hosted' && (options?.headers ? new Headers(options.headers) : request.headers)
+      .get('upgrade')?.toLowerCase() === 'websocket') return fetchSelfHostedWebSocket(new Request(request, options));
+    return fetch(request, options);
+  }
   const developmentOrigin = await registeredTailscaleOrigin(env, deviceId) ?? developmentTailscaleOrigin(env, deviceId);
   if (developmentOrigin) {
     const original = new URL(request.url);
