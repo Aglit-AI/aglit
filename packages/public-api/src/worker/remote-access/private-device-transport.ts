@@ -131,19 +131,12 @@ async function fetchSelfHostedWebSocket(request: Request): Promise<Response> {
   const protocols = (request.headers.get('sec-websocket-protocol') ?? '').split(',').map(value => value.trim()).filter(Boolean);
   const url = new URL(request.url);
   url.protocol = url.protocol === 'http:' ? 'ws:' : 'wss:';
-  const upstream = new runtime.WebSocket(url.toString(), {protocols, headers});
-  upstream.binaryType = 'arraybuffer';
-  const opened = await new Promise<boolean>(resolve => {
-    const timer = setTimeout(() => { resolve(false); try { upstream.close(); } catch { /* already closed */ } }, 15_000);
-    const settle = (value: boolean) => { clearTimeout(timer); resolve(value); };
-    upstream.addEventListener('open', () => settle(true));
-    upstream.addEventListener('error', () => settle(false));
-    upstream.addEventListener('close', () => settle(false));
-  });
-  if (!opened) return new Response('Device WebSocket upgrade failed', {status: 502});
   const pair = new runtime.WebSocketPair();
   const client = pair[0], server = pair[1];
+  server.binaryType = 'arraybuffer';
   server.accept?.();
+  const upstream = new runtime.WebSocket(url.toString(), {protocols, headers});
+  upstream.binaryType = 'arraybuffer';
   const closeCode = (code?: number) => code && code >= 1000 && code < 5000 && code !== 1005 && code !== 1006 ? code : 1011;
   const closeBoth = (code?: number, reason?: string) => {
     for (const socket of [server, upstream]) if (socket.readyState < 2) try { socket.close(closeCode(code), reason?.slice(0, 120)); } catch { /* closed */ }
@@ -154,6 +147,16 @@ async function fetchSelfHostedWebSocket(request: Request): Promise<Response> {
   upstream.addEventListener('close', event => closeBoth(event.code, event.reason));
   server.addEventListener('error', () => closeBoth(1011));
   upstream.addEventListener('error', () => closeBoth(1011));
+  // SSH can send its identification in the same read as the upgrade response.
+  // Attach the frame handlers before waiting for the upstream open event.
+  const opened = await new Promise<boolean>(resolve => {
+    const timer = setTimeout(() => { resolve(false); closeBoth(1011); }, 15_000);
+    const settle = (value: boolean) => { clearTimeout(timer); resolve(value); };
+    upstream.addEventListener('open', () => settle(true));
+    upstream.addEventListener('error', () => settle(false));
+    upstream.addEventListener('close', () => settle(false));
+  });
+  if (!opened) return new Response('Device WebSocket upgrade failed', {status: 502});
   const responseHeaders = new Headers();
   if (upstream.protocol) responseHeaders.set('sec-websocket-protocol', upstream.protocol);
   return new Response(null, {status: 101, webSocket: client, headers: responseHeaders} as ResponseInit);
