@@ -17,6 +17,11 @@ const stagingAssetQueueLimit = 32;
 const stagingAssetWaitMs = 10_000;
 const stagingRendererAsset = /^\/remote-access\/assets\/[A-Za-z0-9_-]{8}\.(?:js|css|woff2)$/;
 const stagingWriteStallMs = 30_000;
+const safeDevApiReads = new Set([
+  '/health', '/api/users/me', '/api/users/me/devices', '/api/users/me/chat-stars',
+  '/api/users/me/push/devices', '/api/companies/me/team-invitations',
+  '/api/team/access', '/api/team/account-pool',
+]);
 
 function pipeStagingResponse(body, response, cancel) {
   let timer;
@@ -330,6 +335,7 @@ function start(filename) {
     let upstreamMs = null, sentBytes = 0, logged = false;
     let errorBody = '';
     let socketMs = null, connectedMs = null, reusedSocket = false, upstreamError;
+    let retriedDevApiRead = false;
     const phone = /iphone|aglit-mobile/i.test(request.headers['user-agent'] || '');
     const client = phone ? 'phone' : metroBundle || metroManifest ? 'metro' : 'other';
     // Only retain the numeric native build, never the full User-Agent or headers.
@@ -364,7 +370,7 @@ function start(filename) {
       const ms = Math.round(performance.now() - started);
       if (!stagingRequest && destination.port === config.apiPort && !events &&
           !String(response.getHeader('content-type') || '').includes('event-stream') &&
-          (upstreamError || response.statusCode >= 500 || ms >= 1000 || nativeStartupDocument && response.statusCode >= 400 ||
+          (retriedDevApiRead || upstreamError || response.statusCode >= 500 || ms >= 1000 || nativeStartupDocument && response.statusCode >= 400 ||
             [401, 402, 403].includes(response.statusCode))) {
         // Throttle per route and status class so a steady 401 can't hide a 503.
         const route = (nativeStartupDocument ? 'mobile_startup' : health ? 'health' : requestPath.startsWith('/remote-access/') ? 'remote_access' : 'other') +
@@ -374,7 +380,8 @@ function start(filename) {
           lastDevApiIssueByRoute.set(route, now);
           console.warn(JSON.stringify({event: 'private-dev-api-proxy-issue', at: new Date().toISOString(),
             gatewayPid: process.pid, route, client, complete, ms, socketMs, connectedMs, reusedSocket, upstreamMs,
-            upstreamError, status: response.headersSent ? response.statusCode : null, sentBytes,
+            upstreamError, retriedDevApiRead: retriedDevApiRead || undefined,
+            status: response.headersSent ? response.statusCode : null, sentBytes,
             // Which route and which error code: ids are masked, only a JSON `error` code is kept.
             method: request.method, path: requestPath.replace(/[0-9a-f]{8,}(?:-[0-9a-f]{4,})*/gi, ':id').slice(0, 120),
             error: (() => { try { return String(JSON.parse(errorBody).error ?? '').slice(0, 80) || undefined; } catch { return undefined; } })(),
@@ -407,6 +414,11 @@ function start(filename) {
     const health = ['GET', 'HEAD'].includes(request.method) && requestPath === '/health';
     const rendererAsset = request.method === 'GET' && stagingRendererAsset.test(requestPath);
     const events = /(?:^|,)\s*text\/event-stream(?:\s*[;,]|$)/i.test(String(request.headers.accept || ''));
+    const devApiRequest = isConsoleHost(requestedHost) && destination.port === config.apiPort;
+    const replayableDevApiRead = devApiRequest && safeDevApiReads.has(requestPath) &&
+      ['GET', 'HEAD'].includes(request.method) && !events &&
+      !request.headers['transfer-encoding'] &&
+      (request.headers['content-length'] === undefined || request.headers['content-length'] === '0');
     const devSourceRead = !stagingRequest && !events && ['GET', 'HEAD'].includes(request.method) &&
       [config.appPort, config.desktopPort, config.webPort].includes(destination.port);
     const stagingKind = health ? 'health' : rendererAsset ? 'assets' : events ? 'events' : 'finite';
@@ -424,7 +436,8 @@ function start(filename) {
     const signalingWrite = destination.port === config.apiPort && request.method === 'POST' &&
       requestPath.includes('/remote-desktop/webrtc/') && /\/(?:connect|sessions|offer|answer|ice)\/?$/.test(requestPath);
     const forward = (retry = 0) => {
-    const freshConnection = stagingRequest || retry || browserHandoff || providerDiscovery || signalingWrite;
+    const freshConnection = stagingRequest || retry || browserHandoff || providerDiscovery || signalingWrite ||
+      (devApiRequest && !replayableDevApiRead);
     const current = http.request({...destination, agent: devSourceRead ? devSourceAgent : freshConnection ? false : undefined, method: request.method, path: browserRoute?.upstreamPath || destination.path || request.url,
       headers: {...forwardedHeaders, host: upstreamHost, 'x-forwarded-proto': 'https', 'x-forwarded-host': upstreamHost}}, result => {
       upstreamMs = Math.round(performance.now() - started);
@@ -568,6 +581,14 @@ function start(filename) {
     if (release) current.once('close', release);
     current.on('error', error => {
       if (request.aborted || response.destroyed) return;
+      // A reused Dev API socket can close before the Worker acknowledges a
+      // request. Retry one bodyless, allowlisted read on a new connection.
+      if (retry === 0 && replayableDevApiRead && current.reusedSocket &&
+          error.code === 'ECONNRESET' && !response.headersSent) {
+        retriedDevApiRead = true;
+        forward(retry + 1);
+        return;
+      }
       // Vite can drop or refuse connections while it restarts, swaps backends or
       // Agle is overloaded. An unanswered module GET/HEAD is safe to repeat, so
       // retry on a fresh connection for up to ~8s instead of a 503 that leaves
