@@ -2615,7 +2615,11 @@ export const useWebRtcLiveStreamViewer = ({
         Boolean(registeredDeviceId && registeredDeviceId !== deviceId)
       );
       const filteredOfferSdp = applyIceSdpPolicy(localOfferSdp, 'viewer');
-      const offerSdp = iceAttempt ? addWebRtcDesktopIceAttemptToOffer(filteredOfferSdp, iceAttempt) : filteredOfferSdp;
+      // Plain direct ICE works with older hosts without requesting their
+      // legacy direct-UDP filter that removed VPN candidates altogether.
+      const offerSdp = iceAttempt && iceAttempt !== 'direct-udp'
+        ? addWebRtcDesktopIceAttemptToOffer(filteredOfferSdp, iceAttempt)
+        : filteredOfferSdp;
       if (!offerSdp) {
         throw new Error('Failed to create WebRTC offer SDP');
       }

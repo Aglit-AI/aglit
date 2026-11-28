@@ -21,8 +21,6 @@ import {
   type WebRtcInputMessage,
   classifyWebRtcCandidatePair,
   createWebRtcPeerConnectionConfiguration,
-  demoteWebRtcTailnetCandidate,
-  demoteWebRtcTailnetSdp,
   filterWebRtcDesktopIceCandidate,
   filterWebRtcDesktopIceSdp,
   readWebRtcDesktopIceAttemptFromOffer,
@@ -4151,10 +4149,10 @@ export function RemoteDesktopWebRtcHostProvider({
         let iceAttempt: WebRtcDesktopIceAttempt | null = tailnetOnly ? 'tailnet' : null;
         const applyIceCandidatePolicy = (candidate: RTCIceCandidateInit, side: 'viewer' | 'host') => {
           if (iceAttempt) return filterWebRtcDesktopIceCandidate(candidate.candidate ?? '', iceAttempt, side) ? candidate : null;
-          return preferDirectDesktop ? demoteWebRtcTailnetCandidate(candidate) : candidate;
+          return candidate;
         };
         const applyIceSdpPolicy = (sdp: string, side: 'viewer' | 'host') => iceAttempt
-          ? filterWebRtcDesktopIceSdp(sdp, iceAttempt, side) : preferDirectDesktop ? demoteWebRtcTailnetSdp(sdp) : sdp;
+          ? filterWebRtcDesktopIceSdp(sdp, iceAttempt, side) : sdp;
         if (preferDirectDesktop) {
           let backedOff = false;
           let stableSamples = 0;
