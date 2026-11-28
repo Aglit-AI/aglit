@@ -131,9 +131,8 @@ stages:
         - id: production
           manualApproval: true
           name: Production (Mac App Store)
-          # Keep the original package/script identity for the signed review admission.
-          workingDirectory: packages/host-app
-          command: pnpm run deploy
+          workingDirectory: packages/desktop-app
+          command: pnpm run store:mac:release
           metadata:
             - label: App Store Connect upload
               url: https://appstoreconnect.apple.com/apps/6754395814/distribution

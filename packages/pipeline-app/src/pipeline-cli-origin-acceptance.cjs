@@ -6,7 +6,7 @@ const same=(a,b)=>a&&b&&Object.keys(a).sort().join(',')===Object.keys(b).sort().
 function selector(value){lifecycle.validate(value,schema.$defs.request);return value;}
 function isPublicationCommand(packagePath, command) {
  if (packagePath === 'packages/host-app' && command === 'deploy') return true;
- if (packagePath === 'packages/desktop-app' && command === 'deploy') return true;
+ if (packagePath === 'packages/desktop-app' && ['deploy','store:mac:release'].includes(command)) return true;
  return ['packages/desktop-app','packages/cli'].includes(packagePath) &&
    ['deploy:staging','deploy:staging-check','deploy:staging-verify'].includes(command);
 }
@@ -23,8 +23,9 @@ function project({run,pipeline,repository,node,attempt,request,verified,binding,
  const packagePath=node?.packageSource??run?.packagePath;
  const pairedDesktop=isPairedDesktopRun(run);
  const publication=isPublicationCommand(packagePath,node?.command);
- const desktopPromotion=publication && node.command==='deploy';
- const hostReview=packagePath==='packages/host-app'&&publication;
+ const hostReview=publication&&(packagePath==='packages/host-app'||node.command==='store:mac:release');
+ const desktopPromotion=publication&&(node.command==='deploy'||hostReview);
+ if(node?.command==='store:mac:release')need(packagePath==='packages/desktop-app'&&run?.packagePath==='packages/cli'&&pipeline?.configPath==='packages/cli/.aglit/pipelines.yaml'&&node.key==='mac-store/production');
  const feature=!!(node?.agent&&node.acceptance&&node.acceptance.target!=='cli');
  need(run&&!run.imported&&run.status==='running'&&run.id===request.runId&&run.pipelineId===request.pipelineId&&run.sourceCommit===request.sourceCommit&&run.configRevision===request.configRevision&&(feature||publication||packagePath==='packages/cli'));
  need((Array.isArray(pipeline?.openRunIds)?pipeline.openRunIds:pipeline?.activeRunId?[pipeline.activeRunId]:[]).includes(run.id)&&!pipeline.configurationError&&pipeline.status!=='configuration-error'&&!repository?.admissionHold );

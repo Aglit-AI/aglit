@@ -385,6 +385,8 @@ function releaseInputs(packageName,platform,readManifest){
   for(const relative of ['packages/host-setup-shared','packages/types','scripts/vm/'+(platform==='mac'?'mac':'windows'),'scripts/sync','scripts/dev','scripts/install','packages/desktop-app/scripts/utils/build-info-fingerprint.js','packages/desktop-app/scripts/utils/customer-oauth-proxy-resources.cjs','packages/desktop-app/scripts/utils/pe-authenticode.cjs','packages/desktop-app/scripts/utils/windows-artifact-signing.cjs','packages/desktop-app/scripts/utils/windows-artifact-signing.ps1'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS]:['scripts/deploy'])paths.add(relative);
   paths.add('packages/desktop-app/scripts/store-package-commands.cjs');
+  for(const name of ['store-mac-review.cjs','store-package-mac.cjs','store-package-windows.cjs'])
+   paths.add('packages/desktop-app/scripts/'+name);
   paths.add('packages/desktop-app/scripts/prepare-windows-store-submission.cjs');
   // The VM implementation is shared with the existing thin Store controller.
   for(const name of ['customer-vm-controller-main.ts','customer-mac-store-consumer.ts','customer-mac-store-custody.ts','customer-windows-setup.ts','customer-windows-guest-runtime.ts','customer-mac-store-runtime.ts','customer-windows-custody.ts','customer-windows-openvmm-custody.ts','desktop-windows-vm-runtime.ts'])paths.add('packages/desktop-app/electron/'+name);

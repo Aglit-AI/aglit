@@ -85,6 +85,7 @@
     "build": "node scripts/package-commands.cjs build",
     "store:mac:build": "node scripts/store-package-commands.cjs mac-app-store-build",
     "store:mac:upload": "node scripts/store-package-commands.cjs mac-app-store",
+    "store:mac:release": "node scripts/store-package-commands.cjs desktop-mac-app-store-release",
     "store:windows:build": "node scripts/store-package-commands.cjs build",
     "store:windows:prepare": "node scripts/prepare-windows-store-submission.cjs",
     "build:skip": "echo \"Reusing existing dist artifacts (pnpm run build if out of date)\"",

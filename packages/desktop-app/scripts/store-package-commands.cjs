@@ -63,21 +63,24 @@ async function main(){
   console.log('Store-only Host: build (Mac App Store or native Windows AppX), mac-app-store-build, deploy (Mac: upload then submit the exact upload for review), mac-app-store (upload only), mac-app-store-review (submit exact upload; existing review/release holds remain). GitHub Host publication is retired.');
   return;
  }
- if(args.length!==1||!['build','deploy','mac-app-store-build','mac-app-store','mac-app-store-review'].includes(args[0]))throw Error('Host GitHub publication retired; use the app store build and upload commands.');
+ if(args.length!==1||!['build','deploy','mac-app-store-build','mac-app-store','mac-app-store-review','desktop-mac-app-store-release','desktop-mac-app-store-review'].includes(args[0]))throw Error('Host GitHub publication retired; use the app store build and upload commands.');
  if(!platform)throw Error('Original Mac arm64 or Windows x64 store runner required');
  const macStore=platform==='mac';
  if(!macStore&&args[0]==='deploy')throw Error('Windows Store deploy is not scripted yet; the Pipeline Windows Store workflows submit it');
  if(!macStore&&args[0]!=='build')throw Error('Mac App Store command requires the original Mac runner');
  const source=git('rev-parse','HEAD');
- if(macStore&&args[0]==='mac-app-store-review'){await require(path.join(host,'scripts/mac-store-review.cjs')).main({source});return;}
+ const desktopReview=args[0]==='desktop-mac-app-store-review';
+ if(macStore&&(desktopReview||args[0]==='mac-app-store-review')){
+  await require('./store-mac-review.cjs').main({source,packageName:desktopReview?'desktop-app':'host-app'});return;
+ }
  // Native input preparation rewrites this process environment; review runs with the original one.
  const originalEnvironment={...process.env};
  if(macStore){
   const nativeAdmission=await prepareNativeBuild(source,true);
   try{
    if(!nativeAdmission)throw Error('Original Mac App Store native inputs required');
-   const store=require(path.join(host,'scripts/package-mac-store.cjs'));
-   await store[['mac-app-store','deploy'].includes(args[0])?'publishMacAppStore':'buildMacAppStore']({source,nativeAdmission});
+   const store=require('./store-package-mac.cjs');
+   await store[['mac-app-store','deploy','desktop-mac-app-store-release'].includes(args[0])?'publishMacAppStore':'buildMacAppStore']({source,nativeAdmission});
   }catch(error){
    if(error.code!=='MAC_STORE_VERSION_PENDING')throw error;
    const env=originalEnvironment,file=env.AGLIT_PIPELINE_RESULT_FILE;
@@ -92,7 +95,11 @@ async function main(){
    return;
   }finally{await nativeAdmission?.close();}
   // deploy submits the exact upload for review in the same Pipeline stage.
-  if(args[0]==='deploy')execFileSync(process.execPath,[__filename,'mac-app-store-review'],{cwd:host,env:originalEnvironment,stdio:'inherit'});
+  if(args[0]==='deploy'||args[0]==='desktop-mac-app-store-release'){
+   const direct=args[0]==='desktop-mac-app-store-release';
+   execFileSync(process.execPath,[__filename,direct?'desktop-mac-app-store-review':'mac-app-store-review'],
+    {cwd:direct?path.join(root,'packages/desktop-app'):host,env:originalEnvironment,stdio:'inherit'});
+  }
   return;
  }
  if(args[0]==='build'){
@@ -112,7 +119,7 @@ async function main(){
    console.log('Built host-app '+version+': '+directory);
   }catch(error){try{await operation.finish(false);}catch{/* Preserve original capsule and failure. */}throw error;}
   if(platform==='win'&&nativeAdmission?.policy==='unsigned-build-only'){
-   const store=spawnSync(process.execPath,[path.join(host,'scripts/package-windows-store.cjs')],{cwd:root,env:process.env,stdio:'inherit',windowsHide:true});
+   const store=spawnSync(process.execPath,[path.join(__dirname,'store-package-windows.cjs')],{cwd:root,env:process.env,stdio:'inherit',windowsHide:true});
    if(store.error)throw store.error;
    if(store.status!==0||store.signal)throw Error('Windows Store package did not finish; preserve the original Host build and Store output');
   }
