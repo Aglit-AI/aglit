@@ -12,7 +12,7 @@ import http from 'node:http';
 import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import { customerHostOperation } from '../src/managed-viewer-route-policy';
 import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
-import { installedCustomerDevelopmentGuestBaseline } from './customer-development-guest-baseline';
+import { installedCustomerDevelopmentGuestBaseline } from '../../desktop-app/electron/customer-development-guest-baseline';
 import {getMacDevelopmentSourceCapability} from './customer-mac-development-capability';
 import type { CustomerHostRequest, CustomerHostStreamEvent } from '../../host-setup-shared/src/contracts/customer-host-sdk';
 

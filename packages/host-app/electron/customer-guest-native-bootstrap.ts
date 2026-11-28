@@ -10,7 +10,7 @@ import { gzipSync } from 'node:zlib';
 import type { NativeCustomerGuestEnrollment } from '../../desktop-app/electron/customer-mac-guest-authority';
 import { customerGuestSshOptions, runCustomerGuestCommand, shellQuote } from './customer-mac-guest-provisioning';
 import { validateLocalMacGuestOptions } from '../../desktop-app/electron/local-mac-guest';
-import {admittedCustomerGuestBaseline} from './customer-development-guest-baseline';
+import {admittedCustomerGuestBaseline} from '../../desktop-app/electron/customer-development-guest-baseline';
 import {parseCustomerCliBootstrap} from '../../host-setup-shared/src/contracts/customer-cli-bootstrap.cjs';
 import macHostTransport from '../../host-setup-shared/src/contracts/customer-mac-host-transport.json';
 import { customerMacCodexRelease, customerNativePublicAssetsSource } from '../../host-setup-shared/src/contracts/customer-native-public-assets';

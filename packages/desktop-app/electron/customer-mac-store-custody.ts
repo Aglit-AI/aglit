@@ -17,7 +17,7 @@ import {acquireCustomerGuestBaseline,recoverCustomerGuestBaseline,installedCusto
 import {installCustomerGuestApp,resumeCustomerGuestApp,repairUnconfiguredCustomerGuestApp,customerGuestExistingAppCommand,customerGuestSshOptions,runCustomerGuestCommand,type CustomerGuestArtifact} from '../../host-app/electron/customer-mac-guest-provisioning';
 import {customerMacGuestAwakeCommand} from '../../host-app/electron/customer-mac-guest-awake';
 import {readCustomerMacStoreEnrollment,stableCustomerMacStoreEnrollment} from './customer-mac-store-enrollment';
-import {admittedCustomerGuestBaseline} from '../../host-app/electron/customer-development-guest-baseline';
+import {admittedCustomerGuestBaseline} from './customer-development-guest-baseline';
 import {customerGuestArchiveIdentity} from '../../host-app/electron/customer-guest-archive-identity';
 import {getMacDevelopmentSourceCapability} from '../../host-app/electron/customer-mac-development-capability';
 import {installCustomerGuestLocalOwner} from '../../host-app/electron/customer-guest-local-owner';

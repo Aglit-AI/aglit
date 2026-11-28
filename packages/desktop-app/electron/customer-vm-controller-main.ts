@@ -11,7 +11,7 @@ import { customerWindowsOriginalSourceSelector, createCustomerWindowsOriginalSou
 import {customerHostVmResourceAssets} from '../../host-app/electron/customer-host-vm-resources-page';
 import {captureCustomerHostStreamDiagnostics} from '../../host-app/electron/customer-host-stream-diagnostics';
 import {customerHostWindowArguments} from '../../host-setup-shared/src/contracts/customer-host-window-actions';
-import { installedCustomerDevelopmentGuestBaseline } from '../../host-app/electron/customer-development-guest-baseline';
+import { installedCustomerDevelopmentGuestBaseline } from './customer-development-guest-baseline';
 import { admitCustomerMacStoreRuntime, isCustomerMacStoreRuntime, type AdmittedMacStoreRuntime } from './customer-mac-store-runtime';
 import { mountCustomerWindowsStoreBilling } from '../../host-app/electron/customer-windows-store-billing';
 import {customerMiniComputerRoot} from '../../host-app/electron/customer-mini-computers';

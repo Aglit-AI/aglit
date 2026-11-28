@@ -119,4 +119,4 @@ module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',executableName:'
   await measure('app-notarize',()=>notary.notarize({appPath,tool:'notarytool',keychainProfile:profile}));command('/usr/bin/xcrun',['stapler','validate',appPath]);command('/usr/sbin/spctl',['--assess','--type','execute',appPath],120000);verifyCopied(root);},
  extraResources:[...cliResources.map(({from,to})=>({from,to})),...(oauthDirectory?['cli-proxy-api','LICENSE'].map(name=>({from:path.join(oauthDirectory,name),to:'cli-proxy-api/'+name})):[]),...updateResources.map(({from,to})=>({from,to})),...(factory?.resources??[]),...(vendorBootstrap?.resources??[]),...(guestArchive?[{from:guestArchive.file,to:guestArchiveResource}]:[]),...trustResources,{from:entryPath,to:'customer-host-entry.json'},...(!managed?[{from:baselinePath,to:'customer-guest-baseline.json'},
   {from:restorePath,to:'customer-restore-image'}]:[]),
-  {from:path.join(__dirname,'resources/PrivacyInfo.xcprivacy'),to:'PrivacyInfo.xcprivacy'}]};
+  {from:path.join(__dirname,'../desktop-app/resources/PrivacyInfo.mac-store.xcprivacy'),to:'PrivacyInfo.xcprivacy'}]};

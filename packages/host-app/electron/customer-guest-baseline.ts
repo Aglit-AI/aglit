@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import {selectedCustomerGuestRelease,openSelectedCustomerGuestArchive} from './customer-guest-release';
 import { isCustomerHostRuntime } from './customer-host-runtime';
 import type { CustomerGuestArtifact } from './customer-mac-guest-provisioning';
-import {installedCustomerDevelopmentGuestBaseline,openCustomerDevelopmentGuestArchive} from './customer-development-guest-baseline';
+import {installedCustomerDevelopmentGuestBaseline,openCustomerDevelopmentGuestArchive} from '../../desktop-app/electron/customer-development-guest-baseline';
 
 export { parseCustomerGuestBaseline } from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
 import { parseCustomerGuestBaseline, type NativeCustomerGuestBaseline as CustomerGuestBaseline } from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';

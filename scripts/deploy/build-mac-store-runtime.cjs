@@ -5,7 +5,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const {execFileSync}=require('node:child_process'),{createRequire,Module}=require('node:module');
 const {performance}=require('node:perf_hooks');
-const repo=path.resolve(__dirname,'../..'),host=path.join(repo,'packages/host-app');
+const repo=path.resolve(__dirname,'../..');
 const {read,hash}=require('./customer-controller-package.cjs');
 const guest=require('./customer-mac-store-guest-archive.cjs');
 const {admitCustomerMacVendorBootstrap}=require('./customer-mac-vendor-bootstrap.cjs');
@@ -23,7 +23,7 @@ const sourcePaths=[
   'scripts/deploy/package-customer-mac.cjs','scripts/deploy/customer-host-entry.schema.json',
   'scripts/deploy/customer-installer-manifest.schema.json','scripts/deploy/customer-controller-entry.schema.json',
   'packages/desktop-app/electron-builder.mac-store.config.cjs',
-  ...['','-inherit','-engine'].map(s=>'packages/host-app/resources/entitlements.mac-store'+s+'.plist'),
+  ...['','-inherit','-engine'].map(s=>'packages/desktop-app/resources/entitlements.mac-store'+s+'.plist'),
   engineSourcePath,contractPath,
   'packages/host-setup-shared/src/contracts/customer-mac-store-engine.schema.json',baselineContractPath,catalogPath,
   'packages/host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.cjs',
@@ -31,7 +31,8 @@ const sourcePaths=[
   'packages/host-setup-shared/src/contracts/customer-mac-store-guest-archive.cjs','scripts/deploy/customer-mac-store-guest-archive.cjs',
   'packages/host-setup-shared/src/contracts/customer-development-guest-baseline.ts',
   'packages/host-setup-shared/src/contracts/customer-development-guest-baseline.schema.json',
-  'packages/host-app/electron/customer-development-guest-baseline.ts',
+  'packages/desktop-app/electron/customer-development-guest-baseline.ts',
+  'packages/desktop-app/resources/PrivacyInfo.mac-store.xcprivacy',
   'scripts/deploy/customer-mac-store-development-guest.cjs',
 ];
 const imageCatalogPaths=['json','cjs','d.cts'].map(ext=>'packages/host-setup-shared/src/contracts/customer-mac-vendor-image-catalog.'+ext);
@@ -57,8 +58,9 @@ function pins(source){return sourcePaths.map(relative=>{
   const bytes=read(path.join(repo,relative)),frozen=execFileSync('/usr/bin/git',['-C',repo,'show',source+':'+relative],{stdio:['ignore','pipe','pipe'],maxBuffer:33554432});
   if(!bytes.equals(frozen))failure();return {path:relative,sha256:hash(bytes)};
 });}
-function contract(){
-  const own=createRequire(path.join(host,'package.json'));
+function contract(desktop){
+  const packageName=desktop?'desktop-app':'host-app';
+  const own=createRequire(path.join(repo,'packages',packageName,'package.json'));
   const relative=path.relative(repo,fs.realpathSync(own.resolve('esbuild')));
   if(process.env.NODE_PATH||relative.startsWith('..')||path.isAbsolute(relative)||!relative.split(path.sep).includes('node_modules')||own('esbuild/package.json').version!=='0.23.1')failure();
   const result=own('esbuild').buildSync({stdin:{contents:'export * from '+JSON.stringify(path.join(repo,contractPath))+';export {parseCustomerGuestBaseline} from '+JSON.stringify(path.join(repo,baselineContractPath))+';',resolveDir:repo,loader:'ts'},bundle:true,platform:'node',format:'cjs',write:false,logLevel:'silent'});
@@ -112,7 +114,7 @@ async function build(options,desktop=false){
   const {output,nodeHeaders,version,guestManifestPath}=options;
   for(const file of [output,nodeHeaders,guestManifestPath])if(typeof file!=='string'||!path.isAbsolute(file)||path.resolve(file)!==file||/[\x00-\x1f\x7f]/.test(file))failure();
   if(fs.existsSync(output))failure();privateDirectory(path.dirname(output));
-  const sourceCommit=git(['rev-parse','HEAD']);clean(sourceCommit);const sourceInputs=pins(sourceCommit),parser=contract();
+  const sourceCommit=git(['rev-parse','HEAD']);clean(sourceCommit);const sourceInputs=pins(sourceCommit),parser=contract(desktop);
   const dataNames=desktop?resourceNames:[...resourceNames,entryName];assertCatalogHistory(sourceCommit,parser.parseCustomerGuestBaseline);assertImageCatalogHistory(sourceCommit);
   // Admit the original signed guest source before creating outputs or compiling.
   // Sparse/missing or changed source must fail before spending native build work.
@@ -147,7 +149,7 @@ function admit(manifestPath,sourceCommit,desktop=false){
   const bytes=read(manifestPath,65536),value=JSON.parse(bytes),root=path.dirname(manifestPath);privateDirectory(root);
   if(!value||Object.keys(value).sort().join(',')!=='dataFiles,guestManifestPath,kind,nativeFiles,sourceCommit,sourceInputs,version'||value.kind!==(desktop?desktopBuildKind:'aglit-mac-store-runtime-build-v1')||value.sourceCommit!==sourceCommit||
     !Array.isArray(value.nativeFiles)||value.nativeFiles.length!==nativeNames.length||!Array.isArray(value.dataFiles)||value.dataFiles.length!==dataNames.length||JSON.stringify(value.sourceInputs)!==JSON.stringify(pins(sourceCommit)))failure();
-  const parser=contract();assertCatalogHistory(sourceCommit,parser.parseCustomerGuestBaseline);assertImageCatalogHistory(sourceCommit);
+  const parser=contract(desktop);assertCatalogHistory(sourceCommit,parser.parseCustomerGuestBaseline);assertImageCatalogHistory(sourceCommit);
   const source=admitCustomerMacVendorBootstrap(value.guestManifestPath);
   const verifyCopied=directory=>{
     for(const [index,name] of nativeNames.entries())if(value.nativeFiles[index]?.path!==name||JSON.stringify(value.nativeFiles[index])!==JSON.stringify({path:name,...prefix(read(path.join(directory,name),8*1024**2),parser)}))failure();

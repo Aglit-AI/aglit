@@ -13,7 +13,7 @@ import { Transform } from 'node:stream';
 import type { LocalMacGuestOptions } from '../../desktop-app/electron/local-mac-guest';
 import type { CustomerGuestRestoreJournal } from './customer-guest-restore-journal';
 import type { NativeCustomerGuestBaseline as CustomerGuestBaseline } from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
-import {admittedCustomerGuestBaseline} from './customer-development-guest-baseline';
+import {admittedCustomerGuestBaseline} from '../../desktop-app/electron/customer-development-guest-baseline';
 import {customerGuestArchiveIdentity,type CustomerGuestArchiveIdentity} from './customer-guest-archive-identity';
 import {stageStreamedCustomerGuestRepair} from './customer-guest-streamed-repair';
 import {customerMacCliBootstrapCommand,customerMacCliStopCommand} from './customer-mac-cli-bootstrap';
