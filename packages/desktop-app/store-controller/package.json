@@ -26,8 +26,8 @@
   },
   "main": "main.ts",
   "scripts": {
-    "prepare:windows-application": "node ../../host-app/scripts/prepare-windows-development-application.cjs",
-    "dev": "node ../../host-app/scripts/dev.cjs",
+    "prepare:windows-application": "node ../controller-dev/prepare-windows-development-application.cjs",
+    "dev": "node ../controller-dev/dev.cjs",
     "build:controller": "node ../scripts/build-store-controller.cjs",
     "check:managed-viewer-policy": "node ../scripts/check-managed-viewer-policy.cjs",
     "build": "node ../scripts/store-package-commands.cjs build",

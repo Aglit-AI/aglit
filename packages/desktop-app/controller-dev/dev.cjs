@@ -4,14 +4,14 @@
 // Mac development starts the actual signed Host, which owns VM setup and lifecycle.
 // Windows development has its own composition; Mac never selects a Tart fallback.
 if (process.platform === 'darwin') {
-  require('../../desktop-app/controller-dev/start-mac-host.cjs').main().catch(error => {
+  require('./start-mac-host.cjs').main().catch(error => {
     console.error(error.message);
     process.exitCode = 1;
   });
 } else {
 const {randomUUID,createHash}=require('node:crypto');
 const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process');
-const root=path.resolve(__dirname,'..'),output=path.join(root,'.dev');
+const root=path.resolve(__dirname,'../../host-app'),output=path.join(root,'.dev');
 let developmentCompiler;
 let ownerStopRequested=false;const ownerStop=message=>{if(message&&Object.keys(message).join(',')==='kind'&&message.kind==='aglit-development-stop-v1')ownerStopRequested=true;};process.on('message',ownerStop);
 if(process.platform!=='win32')throw Error('Windows development required');
@@ -124,7 +124,7 @@ const resolve=name=>require.resolve(name,{paths:[path.resolve(root,'../..',packa
   }
   for(const name of ['customer-windows-unattended.xml','customer-windows-postinstall.cmd'])fs.copyFileSync(path.join(root,'../desktop-app/resources',name),path.join(resources,name));
  }
- const nativeCompiler={entryPoints:[path.join(root,'../desktop-app/controller-dev/windows-main.ts')],outfile:path.join(output,'main.cjs'),bundle:true,define:sourceUiDefine,loader:{'.ps1':'text','.cs':'text','.py':'text','.sh':'text'},platform:'node',format:'cjs',target:'node22',external:['electron','original-fs'],alias,sourcemap:true,nodePaths:[tooling],...(process.platform==='win32'?{define:{...sourceUiDefine,'process.resourcesPath':JSON.stringify(resources)},plugins:[{name:'unpackaged-native-runtime',setup(build){build.onResolve({filter:/customer-windows-codex-resource$/},()=>({path:path.join(root,'dev/windows-codex-resource.ts')}));build.onResolve({filter:/customer-windows-openvmm-assets$/},args=>args.importer===path.join(root,'dev/windows-openvmm-assets.ts')?undefined:{path:path.join(root,'dev/windows-openvmm-assets.ts')});if(openVmm)build.onResolve({filter:/customer-windows-custody$/},()=>({path:path.join(root,'dev/openvmm-custody.ts')}));build.onResolve({filter:/customer-windows-profile-acl$/},args=>args.importer===path.join(root,'dev/windows-profile-acl.ts')?undefined:{path:path.join(root,'dev/windows-profile-acl.ts')});build.onResolve({filter:/customer-host-runtime$/},()=>({path:path.join(root,'dev/windows-runtime.ts')}));}}]}:{})};
+ const nativeCompiler={entryPoints:[path.join(__dirname,'windows-main.ts')],outfile:path.join(output,'main.cjs'),bundle:true,define:sourceUiDefine,loader:{'.ps1':'text','.cs':'text','.py':'text','.sh':'text'},platform:'node',format:'cjs',target:'node22',external:['electron','original-fs'],alias,sourcemap:true,nodePaths:[tooling],...(process.platform==='win32'?{define:{...sourceUiDefine,'process.resourcesPath':JSON.stringify(resources)},plugins:[{name:'unpackaged-native-runtime',setup(build){build.onResolve({filter:/customer-windows-codex-resource$/},()=>({path:path.join(__dirname,'windows-codex-resource.ts')}));build.onResolve({filter:/customer-windows-openvmm-assets$/},args=>args.importer===path.join(__dirname,'windows-openvmm-assets.ts')?undefined:{path:path.join(__dirname,'windows-openvmm-assets.ts')});if(openVmm)build.onResolve({filter:/customer-windows-custody$/},()=>({path:path.join(__dirname,'openvmm-custody.ts')}));build.onResolve({filter:/customer-windows-profile-acl$/},args=>args.importer===path.join(__dirname,'windows-profile-acl.ts')?undefined:{path:path.join(__dirname,'windows-profile-acl.ts')});build.onResolve({filter:/customer-host-runtime$/},()=>({path:path.join(__dirname,'windows-runtime.ts')}));}}]}:{})};
  await esbuild.build(nativeCompiler);
 
  const browserAlias={...alias};
@@ -134,7 +134,7 @@ const resolve=name=>require.resolve(name,{paths:[path.resolve(root,'../..',packa
  const content=Object.keys(browser.metafile.inputs).filter(file=>!file.includes('node_modules/')).map(file=>({raw:fs.readFileSync(file,'utf8'),extension:'tsx'}));
  const css=await postcss([tailwind({content,theme:{extend:{}},plugins:[]})]).process(fs.readFileSync(path.join(root,'../desktop-app/store-controller/setup.css'),'utf8'),{from:path.join(root,'../desktop-app/store-controller/setup.css')});
  fs.writeFileSync(path.join(output,'setup.css'),css.css);
- await esbuild.build({entryPoints:[path.join(root,'electron/customer-controller-preload.ts')],outfile:path.join(output,'preload.cjs'),bundle:true,platform:'node',format:'cjs',external:['electron']});
+ await esbuild.build({entryPoints:[path.resolve(__dirname,'../controller-support/customer-controller-preload.ts')],outfile:path.join(output,'preload.cjs'),bundle:true,platform:'node',format:'cjs',external:['electron']});
  await esbuild.build({entryPoints:[path.join(root,'../desktop-app/store-controller/preload.ts')],outfile:path.join(output,'setup-preload.cjs'),bundle:true,define:sourceUiDefine,platform:'node',format:'cjs',external:['electron']});
 
  if(compileOnly){esbuild.stop();console.log('Host development compilation passed');return;}
@@ -145,7 +145,7 @@ const resolve=name=>require.resolve(name,{paths:[path.resolve(root,'../..',packa
  if(process.platform==='win32')for(const key of Object.keys(env))if(key.startsWith('AGLIT_')||['NODE_OPTIONS','NODE_EXTRA_CA_CERTS','ELECTRON_OVERRIDE_DIST_PATH'].includes(key))delete env[key];
  // The source-only NAT guest receives authenticated direct ICE candidates.
  const nativeArgs=[path.join(output,'main.cjs'),...(openVmm?['--disable-features=WebRtcHideLocalIpsWithMdns']:[]),...(inspectSetup?['--remote-debugging-port=0','--remote-debugging-address=127.0.0.1']:[]),'--resources',resources,...(fresh?[]:['--managed']),...(paused?['--paused']:[]),...(profileId?['--profile-id',profileId]:[]),...(sharedDesktop?['--shared-desktop-development',...sourceArgs]:[]),...(cliSetup?['--cli-setup']:[]),...(accountsOnly?['--accounts-only']:[]),...(existingVmCpus?['--existing-vm-cpus',existingVmCpus]:[]),...(miniComputer?[miniComputer]:[]),...(newComputer?['--new-mini-computer']:[]),...(background?['--background','--duration-ms',String(duration)]:[]),...(capture?['--capture-setup']:[]),...(resume?['--resume-mini-computer']:[]),...(inspectEngineControl?['--inspect-openvmm-control']:[]),...(inspectNativeTabs?['--inspect-native-tabs']:[]),...(inspectProduct?['--inspect-product']:[]),...(inspectReply?['--inspect-chat-reply']:[]),...(inspectToolReply?['--inspect-tool-reply']:[]),...(inspectDesktopUi?['--inspect-desktop-ui']:[]),...(refreshApplication?['--refresh-development-application']:[]),...(inspectStability?['--inspect-connection-stability']:[]),...(inspectReconnect?['--inspect-reconnect']:[]),...((showHost||process.platform==='win32')?['--show-host']:[]),...(setupArgument?[setupArgument]:[]),...(accountCopyArgument?[accountCopyArgument]:[])]
- if(process.platform==='win32'&&!openVmm){try{await require('./windows-store-development.cjs').launchWindowsStoreDevelopment(electron,root,nativeArgs,{shouldStop:()=>ownerStopRequested});}finally{process.removeListener('message',ownerStop);esbuild.stop();}return;}
+ if(process.platform==='win32'&&!openVmm){try{await require('../../host-app/scripts/windows-store-development.cjs').launchWindowsStoreDevelopment(electron,root,nativeArgs,{shouldStop:()=>ownerStopRequested});}finally{process.removeListener('message',ownerStop);esbuild.stop();}return;}
  const child=spawn(electron,nativeArgs,{stdio:['inherit','inherit','inherit','ipc'],env,windowsHide:background});
  const stopFile=path.join(output,'openvmm-stop.json');
  const stopTimer=openVmm?setInterval(()=>{if(!fs.existsSync(stopFile))return;try{const st=fs.lstatSync(stopFile);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>256)return;const v=JSON.parse(fs.readFileSync(stopFile,'utf8'));if(Object.keys(v).join(',')!=='kind'||v.kind!=='aglit-openvmm-development-quit-v1')return;fs.unlinkSync(stopFile);if(child.connected)child.send({kind:'aglit-host-development-quit-v1'},()=>{});}catch{}},500):undefined;

@@ -2,7 +2,7 @@
 'use strict';
 const path=require('node:path'),{createRequire}=require('node:module'),{pathToFileURL}=require('node:url');
 async function prepareDevelopmentConsole(){
- const host=path.resolve(__dirname,'..'),desktop=path.resolve(host,'../desktop-app'),resolve=createRequire(path.join(desktop,'package.json'));
+ const host=path.resolve(__dirname,'../../host-app'),desktop=path.resolve(host,'../desktop-app'),resolve=createRequire(path.join(desktop,'package.json'));
  const env={NODE_ENV:'development',AGLIT_LOCAL_DEV_BUILD:'1',AGLIT_VITE_MINIFY:'0',AGLIT_VITE_MAIN_ENTRY_ONLY:'1',AGLIT_VITE_ENABLE_CHECKER:'0',AGLIT_VITE_BUILD_OUT_DIR:path.join(host,'.dev','console-ui')};
  const cwd=process.cwd();process.chdir(desktop);
  const saved=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));Object.assign(process.env,env);

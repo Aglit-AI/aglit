@@ -100,7 +100,7 @@ The explicit preparation command uses the repository's public checksum-pinned
 pnpm 12.6.0, pinned YAML parser and canonical Host-only dependency projection:
 
 ```sh
-node packages/host-app/scripts/prepare-mac-host.cjs
+node packages/desktop-app/controller-dev/prepare-mac-host.cjs
 node packages/desktop-app/controller-dev/start-mac-host.cjs --compile-only
 ```
 
