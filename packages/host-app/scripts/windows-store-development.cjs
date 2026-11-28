@@ -30,8 +30,8 @@ async function prepareWindowsStoreDevelopment(electron,host){
  const {ICON_SCRIPT}=require('./package-windows-store.cjs');
  const iconBytes=execFileSync('git',['-c','maintenance.auto=false','-c','gc.auto=0','show','HEAD:assets/icons/windows-icon-256x256.png'],{cwd:root,windowsHide:true,maxBuffer:1048576});
  const storeManifest=path.join(desktop,'resources/windows-store-manifest.xml');
- const envelopeInputs=['resources/windows-store-development-priconfig.xml','native/windows-store-billing.cpp','native/windows-store-billing.manifest','scripts/windows-host-execution.cjs'];
- const runtimeKey=sha(Buffer.concat([fs.readFileSync(electron),Buffer.from('native-package-v6|'+JSON.stringify(selected)+'|'+fs.realpathSync(host)),Buffer.from(ICON_SCRIPT),iconBytes,fs.readFileSync(storeManifest),...envelopeInputs.map(file=>fs.readFileSync(path.join(host,file)))])).slice(0,20);
+ const envelopeInputs=['resources/windows-store-development-priconfig.xml','native/windows-store-billing.cpp','native/windows-store-billing.manifest'];
+ const runtimeKey=sha(Buffer.concat([fs.readFileSync(electron),Buffer.from('native-package-v6|'+JSON.stringify(selected)+'|'+fs.realpathSync(host)),Buffer.from(ICON_SCRIPT),iconBytes,fs.readFileSync(storeManifest),...envelopeInputs.map(file=>fs.readFileSync(path.join(host,file))),fs.readFileSync(path.join(desktop,'scripts/windows-host-execution.cjs'))])).slice(0,20);
  // A new layout needs a distinct AppX full name; re-registering the same version
  // can leave Windows pointing at the previous layout and its cached icon assets.
  const developmentVersion=[1,...[0,4,8].map(offset=>parseInt(runtimeKey.slice(offset,offset+4),16))].join('.');
@@ -44,7 +44,7 @@ async function prepareWindowsStoreDevelopment(electron,host){
   const version=fs.readdirSync(kit).filter(value=>/^10\.0\.[0-9]+\.0$/.test(value)).sort((a,b)=>b.localeCompare(a,undefined,{numeric:true}))[0];
   const mt=path.join(kit,version,'x64/mt.exe'),image=path.join(target,path.basename(electron)),nativeManifest=path.join(layout,'electron-execution.manifest');
   execFileSync(mt,['-nologo','-inputresource:'+image+';#1','-out:'+nativeManifest],{windowsHide:true,timeout:30000,stdio:['ignore','pipe','pipe']});
-  const original=fs.readFileSync(nativeManifest,'utf8'),level=require('./windows-host-execution.cjs').requestedExecutionLevel;
+  const original=fs.readFileSync(nativeManifest,'utf8'),level=require('../../desktop-app/scripts/windows-host-execution.cjs').requestedExecutionLevel;
   if(level!=='asInvoker'||!original.includes('level="asInvoker"')||!original.includes('uiAccess="false"'))throw Error('Standard-user source execution manifest required');
 
  }
@@ -111,7 +111,7 @@ if(!$p.Count -or $p[0].InstallLocation -ine $r.layout){
 if($p.Count -ne 1 -or $p[0].InstallLocation -ine $r.layout -or !$p[0].IsDevelopmentMode -or $p[0].Publisher -cne $r.publisher -or ($r.familyName -and $p[0].PackageFamilyName -cne $r.familyName)){throw 'Native development registration unavailable'}
 @{name=$p[0].Name;fullName=$p[0].PackageFullName;familyName=$p[0].PackageFamilyName;layout=$p[0].InstallLocation;development=$p[0].IsDevelopmentMode}|ConvertTo-Json -Compress
 `,{name:selected.identityName,publisher:selected.publisher,work,layout:registeredLayout,manifest:path.join(registeredLayout,'AppxManifest.xml'),familyName:selection.identity?.familyName}));
- const receipt={kind:'aglit-windows-store-source-registration-v1',...registration,electronSha256:sha(fs.readFileSync(path.join(registeredLayout,'app',path.basename(electron)))),originalElectronSha256:sha(fs.readFileSync(electron)),executionLevel:require('./windows-host-execution.cjs').requestedExecutionLevel,manifestSha256:sha(Buffer.from(manifest))};
+ const receipt={kind:'aglit-windows-store-source-registration-v1',...registration,electronSha256:sha(fs.readFileSync(path.join(registeredLayout,'app',path.basename(electron)))),originalElectronSha256:sha(fs.readFileSync(electron)),executionLevel:require('../../desktop-app/scripts/windows-host-execution.cjs').requestedExecutionLevel,manifestSha256:sha(Buffer.from(manifest))};
  fs.writeFileSync(path.join(work,'registration.json'),JSON.stringify(receipt)+'\n');
  selection.identity??={kind:identityHelper.kind,name:receipt.name,publisher:selected.publisher,familyName:receipt.familyName,...selection.owner};
  identityHelper.storeIdentity(selection,custody);

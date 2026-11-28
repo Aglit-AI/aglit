@@ -1,6 +1,6 @@
 'use strict';
 const {execFileSync}=require('node:child_process');
-const {toolchainPath}=require('./store-controller-toolchain.cjs');
+const {frozenToolchainPath}=require('./store-controller-toolchain.cjs');
 function continuousVersion(base,count){
  const parts=/^(\d+)\.(\d+)\.(\d+)$/.exec(base||'')?.slice(1).map(Number);
  if(!parts||!Number.isSafeInteger(count)||count<1)throw Error('release-version-history');
@@ -11,7 +11,7 @@ function continuousVersion(base,count){
 function packageVersion(root,packageName,source,continuous=false){
  if(!['desktop-app','host-app','mobile-app','cli','sdk'].includes(packageName)||!/^([a-f0-9]{40})$/.test(source))throw Error('release-version-source');
  const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:60000,maxBuffer:65536,env:{...process.env,GIT_NO_REPLACE_OBJECTS:'1',GIT_NO_LAZY_FETCH:'1',GIT_OPTIONAL_LOCKS:'0'}}).trim();
- const owner=packageName==='host-app'?toolchainPath():'packages/'+packageName;
+ const owner=packageName==='host-app'?frozenToolchainPath(root,source):'packages/'+packageName;
  const manifest=JSON.parse(git(['show',`${source}:${owner}/package.json`]));
  if(!/^\d+\.\d+\.\d+$/.test(manifest.version))throw Error('release-version-source');
  if(!continuous)return manifest.version;

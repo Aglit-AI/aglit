@@ -4,7 +4,7 @@ const {assertPublicHostBytes}=require('../../scripts/deploy/host-release-privacy
 // Thin Windows controller; independently admitted guest archives stay outside the host.
 const fs=require('node:fs'),path=require('node:path'),{createPublicKey}=require('node:crypto');
 const {desktopPath,toolchainPath,toolchainRequire}=require('../../scripts/deploy/store-controller-toolchain.cjs');
-const repo=path.resolve(__dirname,'../..'),host=path.join(repo,'packages/host-app'),own=toolchainRequire(repo);
+const repo=path.resolve(__dirname,'../..'),own=toolchainRequire(repo);
 const {admit,read,hash,verifyAsar}=require('../../scripts/deploy/customer-controller-windows-package.cjs');
 const {admitWindowsDirectory,createPrivateWindowsChild}=require('../../scripts/deploy/customer-controller-windows-custody.cjs');
 const {validate}=require('../../scripts/deploy/package-customer-mac.cjs'),entrySchema=require('../../scripts/deploy/customer-controller-entry.schema.json');
@@ -51,7 +51,7 @@ if(trustBytes)require(path.join(controller.app,'controller/baseline-admission.cj
 // Guest release bytes are acquired separately under private native custody; never bundled in the host.
 if(!managed){
 }
-const templates=managed?[]:[['customer-windows-unattended.xml','bdef4f93602f321f73d8b956663ce124d6f2cd19b20cc524f01569d654a187aa'],['customer-windows-postinstall.cmd','6d0a0fd90aa6582d63ecc6a3549ce595a44c125ebef1b2e32348ba6fd90553c9']].map(([name,sha256])=>{const from=path.join(host,'electron',name),bytes=read(from,65536);if(hash(bytes)!==sha256)throw Error('Reviewed Windows guest template changed');return{name,from,bytes};});
+const templates=managed?[]:[['customer-windows-unattended.xml','bdef4f93602f321f73d8b956663ce124d6f2cd19b20cc524f01569d654a187aa'],['customer-windows-postinstall.cmd','6d0a0fd90aa6582d63ecc6a3549ce595a44c125ebef1b2e32348ba6fd90553c9']].map(([name,sha256])=>{const from=path.join(__dirname,'resources',name),bytes=read(from,65536);if(hash(bytes)!==sha256)throw Error('Reviewed Windows guest template changed');return{name,from,bytes};});
 const output=input('AGLIT_CUSTOMER_OUTPUT_DIR'),relative=path.relative(repo,output);
 if(!relative.startsWith('release'+path.sep+'customer-')||relative.startsWith('..')||fs.existsSync(output))throw Error('New task-owned Windows controller output required');
 const releaseRoot=path.join(repo,'release');if(path.dirname(output)!==releaseRoot)throw Error('Exact Windows controller release root required');
@@ -62,7 +62,7 @@ assertReleaseInputCoverage(releaseInputs('host-app','win',relative=>JSON.parse(f
  'scripts/tools/aglit-codex-signed-proxy.js',
  ...(!managed?['scripts/deploy/customer-windows-codex-resource.cjs','packages/host-setup-shared/src/contracts/customer-windows-codex-release.json','packages/host-setup-shared/src/contracts/customer-windows-codex-release.schema.json']:[]),
  ...(!managed?['packages/desktop-app/scripts/build-windows-openvmm-assets.cjs','packages/desktop-app/scripts/windows-openvmm-pins.cjs','packages/desktop-app/scripts/windows-native-build-require.cjs','packages/desktop-app/native/openvmm-vsock-proxy.cs','packages/desktop-app/native/openvmm-vsock-relay.cs','packages/desktop-app/schema/windows-openvmm-assets.schema.json']:[]),
- ...templates.map(row=>'packages/host-app/electron/'+row.name),
+ ...templates.map(row=>'packages/desktop-app/resources/'+row.name),
 ]);
 const updateResources=updateNames.map(name=>{const from=path.join(repo,'scripts/deploy',name),bytes=read(from,262144);if(!bytes.equals(require('node:child_process').execFileSync('git',['-C',repo,'show',entry.sourceCommit+':scripts/deploy/'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:262144})))throw Error('Native update installer differs from frozen source');assertPublicHostBytes(bytes);return['host-update/'+name,from,bytes];});
 // Only full setup artifacts can prepare/restore a native VBox employee. The descriptor
@@ -72,7 +72,7 @@ if(!managed){
  const signerPath=path.join(repo,'scripts/tools/aglit-codex-signed-proxy.js'),signerBytes=read(signerPath,4*1024**2);
  if(!signerBytes.equals(require('node:child_process').execFileSync('git',['-C',repo,'show',entry.sourceCommit+':scripts/tools/aglit-codex-signed-proxy.js'],{stdio:['ignore','pipe','ignore'],maxBuffer:4*1024**2})))throw Error('Managed signer differs from frozen public source');
  assertPublicHostBytes(signerBytes);
- const descriptor=validate(require('../host-app/schema/managed-windows-assets.schema.json'),{kind:'aglit-managed-windows-vbox-assets-v1',sourceCommit:entry.sourceCommit,restoreSelectorVersion:1,prepareSelectorVersion:1,signer:{path:'managed-windows/aglit-codex-signed-proxy.js',sha256:hash(signerBytes),bytes:signerBytes.length}});
+ const descriptor=validate(require('./schema/managed-windows-assets.schema.json'),{kind:'aglit-managed-windows-vbox-assets-v1',sourceCommit:entry.sourceCommit,restoreSelectorVersion:1,prepareSelectorVersion:1,signer:{path:'managed-windows/aglit-codex-signed-proxy.js',sha256:hash(signerBytes),bytes:signerBytes.length}});
  const descriptorBytes=Buffer.from(JSON.stringify(descriptor)+'\n'),compileRoot=path.dirname(controller.app);
  admitWindowsDirectory(compileRoot,false);
  const descriptorPath=path.join(compileRoot,'managed-windows-assets-'+hash(descriptorBytes)+'.json');
@@ -172,8 +172,8 @@ module.exports={appId:'ai.aglit.desktop',productName:'Aglit Mini Computer',execu
  // Copy managed archives without compression's per-worker memory allocation.
  ...(managed?{compression:'store'}:{}),
  extraMetadata:{version:entry.version},directories:{app:controller.app,output},files:['!node_modules{,/**/*}',{from:controller.app,to:'.',filter:controller.manifest.files.map(v=>v.path)}],
- win:{icon:defaults.win.icon,signAndEditExecutable:true,signExecutable:signed,requestedExecutionLevel:require('../host-app/scripts/windows-host-execution.cjs').requestedExecutionLevel,signtoolOptions,target:[{target:'nsis',arch:['x64']},{target:'zip',arch:['x64']}],artifactName:managed?'Aglit.Managed-${version}-windows-x64.${ext}':'Aglit.Customer-${version}-windows-x64.${ext}'},
- nsis:{shortcutName:'Aglit Mini Computer',uninstallDisplayName:'Aglit Mini Computer',include:path.join(host,'resources/installer.nsh'),oneClick:true,perMachine:false,allowElevation:false,allowToChangeInstallationDirectory:false,runAfterFinish:true},
+ win:{icon:defaults.win.icon,signAndEditExecutable:true,signExecutable:signed,requestedExecutionLevel:require('./scripts/windows-host-execution.cjs').requestedExecutionLevel,signtoolOptions,target:[{target:'nsis',arch:['x64']},{target:'zip',arch:['x64']}],artifactName:managed?'Aglit.Managed-${version}-windows-x64.${ext}':'Aglit.Customer-${version}-windows-x64.${ext}'},
+ nsis:{shortcutName:'Aglit Mini Computer',uninstallDisplayName:'Aglit Mini Computer',include:path.join(__dirname,'resources/installer.nsh'),oneClick:true,perMachine:false,allowElevation:false,allowToChangeInstallationDirectory:false,runAfterFinish:true},
  beforePack:async context=>{if(context.packager.appInfo.version!==entry.version||context.packager.appInfo.productName!=='Aglit Mini Computer'||context.packager.appInfo.productFilename!=='Aglit AI')throw Error('Packaged Host version differs');verifyInputs();},afterPack:async context=>{if(context.electronPlatformName!=='win32'||context.arch!==1)throw Error('Windows x64 controller target required');verifyInputs();await require('../../scripts/deploy/windows-app-branding.cjs').brandUnsignedWindowsApp(context,own);await prepareElevateHelper(context);verifyCopied(path.join(context.appOutDir,'resources'));},
  afterSign:async context=>{verifyCopied(path.join(context.appOutDir,'resources'));if(signed){const file=path.join(context.appOutDir,'Aglit AI.exe');admitWindowsSignature(file,publisher);signedAppExecutable=file;}},
  afterAllArtifactBuild:async()=>{verifyInputs();if(signed&&!signedAppExecutable)throw Error('Actual host signature proof required before installer manifest');if(storeMode)return [];return [await require('../../scripts/deploy/write-customer-windows-manifest.cjs').writeCustomerWindowsInstallerManifest({output,sourceCommit:entry.sourceCommit,version:entry.version,publisher,...(managed?{buildFlavor:'managed-existing-vm',allowUnsignedWindows:allowUnsignedManaged}:{}),...(signed?{appExecutable:signedAppExecutable}:{})})];},
