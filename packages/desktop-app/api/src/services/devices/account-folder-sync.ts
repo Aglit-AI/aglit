@@ -355,8 +355,11 @@ export class AccountFolderSync {
         registry=await this.snapshot();
         continue;
       }
-      if(knownGroup && registry.groups.some(group=>group.id===knownGroup&&(group.team_id||group.deleted||!group.enabled)))continue;
-      const matching=registry.groups.filter(group=>!group.deleted&&!group.team_id&&projectFolderName(group.name).toLowerCase()===name.toLowerCase());
+      // A retained folder is evidence of an earlier binding, not a new copy.
+      // Its source must still advertise the group before discovery can join it.
+      const retained=knownGroup ? registry.groups.find(group=>group.id===knownGroup) : undefined;
+      if(knownGroup&&(!retained||retained.team_id||retained.deleted||!retained.enabled||retained.source.device_id===scope.deviceId))continue;
+      const matching=retained?[retained]:registry.groups.filter(group=>!group.deleted&&!group.team_id&&projectFolderName(group.name).toLowerCase()===name.toLowerCase());
       if(matching.length>1)throw Error('Two shared projects use the drive folder '+name);
       const group=matching[0];
       // Concurrent first copies select one account identity. The account service

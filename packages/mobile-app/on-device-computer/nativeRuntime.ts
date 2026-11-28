@@ -20,7 +20,7 @@ type RuntimeOptions = {
   accountNamespace?: string;
   tasks?: NativeTaskStore;
   employeeTool?: import('./employeeTool').MobileEmployeeTool;
-  computer?: { pendingProjects(): Promise<Array<{name:string;path:string}>>; promotePendingProject(path:string,groupId:string,assertCurrent?:()=>void): Promise<void>; prepareProjectImport(source: string): Promise<(target: string, assertCurrent?: () => void) => Promise<void>>; projectDirectories(teamId?: string): Promise<Array<{id:string;name:string;path:string;enabled:boolean}>>; state(): unknown; desktopState(): unknown; executeTool(input: { action: 'files_list'; path: string }): Promise<import('@aglit-ai/types/generated/runtime-api-types').OnDeviceComputerToolResult> };
+  computer?: { pendingProjects(): Promise<Array<{name:string;path:string}>>; promotePendingProject(path:string,groupId:string,assertCurrent?:()=>void): Promise<void>; prepareProjectImport(source: string): Promise<(target: string, assertCurrent?: () => void) => Promise<void>>; projectDirectories(teamId?: string, includeHidden?: boolean): Promise<Array<{id:string;name:string;path:string;enabled:boolean}>>; state(): unknown; desktopState(): unknown; executeTool(input: { action: 'files_list'; path: string }): Promise<import('@aglit-ai/types/generated/runtime-api-types').OnDeviceComputerToolResult> };
   projectsChanged?(): void;
   updateMemory?(input: { name: string; text: string; expectedText: string }): Promise<void>;
   memories?(): Promise<import('@aglit-ai/types').RuntimeApi.GetAgentCodexMemoriesOutput>;
@@ -502,7 +502,9 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
                   const sync=options.employeeTool?.projectSync;
                   if(!sync||!options.accountNamespace)throw Error('Link this computer to the native account first');
                   const assertProjectOwner=await sync.acquireOwner(options.accountNamespace);admit(input);assertProjectOwner();
-                  const target=folders.find(folder=>values.project_id!==undefined?folder.id===values.project_id:folder.path===values.path);
+                  const matchesTarget = (folder: {id:string;path:string}) => values.project_id!==undefined ? folder.id===values.project_id : folder.path===values.path;
+                  const target=folders.find(matchesTarget) ?? (await options.computer.projectDirectories(values.team_id as string | undefined, true)).find(matchesTarget);
+                  admit(input);assertProjectOwner();
                   if(!target||values.path!==undefined&&values.path!==target.path)throw Error('Choose an exact registered project in this team');
                   const controller=new AbortController(),cancel=()=>controller.abort();invalidationListeners.add(cancel);
                   try{

@@ -6,7 +6,7 @@ export const projectName = (path: string) => path.split(/[\\/]/).filter(Boolean)
 
 const isSystemProjectName = (value: string) => {
   const name = value.trim();
-  return name.startsWith('_') || /^provider accounts(?: \([0-9a-f]+\))?$/i.test(name) || /\bcredentials$/i.test(name);
+  return name.startsWith('.') || name.startsWith('_') || /^provider accounts(?: \([0-9a-f]+\))?$/i.test(name) || /\bcredentials$/i.test(name);
 };
 
 export const isVisibleProjectDirectory = (path: string, name = projectName(path)) =>

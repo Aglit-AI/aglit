@@ -9,7 +9,7 @@ import type {ToolExecutionContext} from '../tool/tool-provider-types';
 import { listProjectChats } from '../chat/project-chat-index';
 import { listChatIncidents } from '../chat/chat-incidents';
 import { startMergeCoordinator } from './dev-swarm-merge-coordinator';
-import { stat, lstat, realpath, mkdir, readFile } from 'node:fs/promises';
+import { stat, lstat, realpath, mkdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { isAbsolute, join, resolve } from 'node:path';
 import { AglitProjectDrive, projectFolderName } from '../devices/aglit-project-drive.cjs';
@@ -21,18 +21,6 @@ import { EmployeeManagementService } from '../agent/employee-management-service'
 import { SystemSettingsService } from '../system-settings-service';
 import { folderSync } from '../devices/folder-sync-service';
 import { currentModelOwner } from './user-model-connections';
-
-// `.aglit-config` `{"project":{"kind":"credentials"}}` (or `"hidden": true`) keeps a project
-// registered and synced (deploy tooling reads it) while hiding it from project pickers.
-async function hiddenProjectKind(directory: string) {
-  try {
-    const file = join(directory, '.aglit-config');
-    const info = await lstat(file);
-    if (!info.isFile() || info.size > 65536) return false;
-    const project = (JSON.parse(await readFile(file, 'utf8')) as {project?: {kind?: unknown; hidden?: unknown}} | null)?.project;
-    return project?.kind === 'credentials' || project?.hidden === true;
-  } catch { return false; }
-}
 
 export async function projectPreferences(storage: FileStorageManager, args: Record<string,any>, context?: ToolExecutionContext) {
   const {action,employee_id:employeeId,team_id:teamId = ''} = args;
@@ -115,11 +103,8 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       const source = local ? await realpath(folder.local_path).catch(() => undefined) : folder.local_path;
       // A local source that no longer resolves (archived, deleted, broken temp alias) is not pickable.
       if (!source) { hiddenGroups.add(folder.account_group_id); continue; }
-      // Preserve the legacy underscore convention alongside explicit .aglit-config markers.
-      const legacyInternal = folder.name.startsWith('_') || source.split(/[\\/]/).filter(Boolean).at(-1)?.startsWith('_');
-      const hidden = legacyInternal || (local ? await hiddenProjectKind(source) :
-        // Followers cannot read the source's .aglit-config without mounting it.
-        /\bcredentials\b/i.test(folder.name));
+      // Followers cannot read the source's .aglit-config without mounting it.
+      const hidden = folder.picker_hidden || !local && /\bcredentials\b/i.test(folder.name);
       if (hidden || /^(?:\/private)?\/(?:tmp|var\/folders)\//.test(source) || local && seenSources.has(source)) hiddenGroups.add(folder.account_group_id);
       else if (local) seenSources.add(source);
     }

@@ -4,7 +4,7 @@ import { MOBILE_PROJECT_DRIVE } from './mobileProjectDrive';
 import { resolveWorkspacePath, type ComputerWorkspace } from './workspace';
 
 type Operation = Parameters<MobileEmployeeTool['projectSync']['file']>[2];
-type Project = {id:string; name:string; path:string; enabled:boolean; team?:string};
+type Project = {id:string; name:string; path:string; enabled:boolean; team?:string; pickerHidden:boolean};
 
 export class ProjectSmbWorkspace implements ComputerWorkspace {
   private projects = new Map<string, Project>();
@@ -12,7 +12,7 @@ export class ProjectSmbWorkspace implements ComputerWorkspace {
   close() { this.lifetime.abort(); }
   constructor(private sync: MobileEmployeeTool['projectSync'], private namespace:string, private employee:string, private device:string) {}
 
-  async catalog(team?:string) {
+  async catalog(team?:string, includeHidden = false) {
     const current = await this.sync.acquireOwner(this.namespace);
     const inventory = await this.sync.list(this.employee,undefined,team);
     current();
@@ -22,7 +22,7 @@ export class ProjectSmbWorkspace implements ComputerWorkspace {
       if (!id || folder.team_id !== team || folder.role !== 'share' ||
           !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) continue;
       // The ID keeps duplicate display names and renamed projects addressable.
-      rows.push({id,name:folder.name,path:MOBILE_PROJECT_DRIVE+'/'+id,enabled:folder.enabled,team});
+      rows.push({id,name:folder.name,path:MOBILE_PROJECT_DRIVE+'/'+id,enabled:folder.enabled,team,pickerHidden:folder.picker_hidden === true});
     }
     const names = new Map<string,number>();
     for (const row of rows) names.set(row.name,(names.get(row.name) ?? 0)+1);
@@ -34,7 +34,7 @@ export class ProjectSmbWorkspace implements ComputerWorkspace {
     for (const [key,value] of this.projects) if (value.team === team) this.projects.delete(key);
     for (const row of rows) this.projects.set(row.id,row);
     if (!rows.length && inventory.account_error) throw Error('Project source unavailable');
-    return rows;
+    return includeHidden ? rows : rows.filter(row=>!row.pickerHidden);
   }
   private async operation(path:string, action:Operation['Action'], content?:string, expected?:string, binary?:Pick<Operation,'Data'|'Previous'|'Exclusive'>) {
     const normalized = resolveWorkspacePath(path);

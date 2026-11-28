@@ -13,6 +13,7 @@ import { currentModelOwner } from '../provider/user-model-connections';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
 import { SystemSettingsService } from '../system-settings-service';
+import { hasHiddenProjectMarker, isHiddenProjectName, nativeHiddenProjectPaths } from '../chat/project-visibility';
 
 // Keep one supervisor per original runtime profile across API/HMR reloads.
 const registryKey = Symbol.for('aglit.folder-sync.supervisors.v1');
@@ -73,7 +74,15 @@ export class FolderSyncService {
         }} : {})});
       }
     }
-    return {employee_id:scope.employeeId, folders,
+    const sources = folders.filter(folder => folder.role === 'share').map(folder => folder.local_path);
+    const hiddenPaths = await nativeHiddenProjectPaths(sources);
+    const projectViews = await Promise.all(folders.map(async folder => {
+      const name = folder.local_path.split(/[\\/]/).filter(Boolean).at(-1) ?? '';
+      const hidden = isHiddenProjectName(folder.name) || isHiddenProjectName(name) ||
+        folder.role === 'share' && (hiddenPaths.has(folder.local_path) || await hasHiddenProjectMarker(folder.local_path));
+      return hidden ? { ...folder, picker_hidden: true } : folder;
+    }));
+    return {employee_id:scope.employeeId, folders:projectViews,
       ...(this.account.error ? {account_error:this.account.error.slice(0,512)} : {})};
   }
 }

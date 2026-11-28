@@ -96,9 +96,9 @@ export class OnDeviceComputer {
     if (input && typeof input === 'object' && 'method' in input && ['rename','unlink','mkdir'].includes(String(input.method)) && 'path' in input && typeof input.path === 'string' && input.path.includes('/source/')) this.workspaceListeners.forEach(listener => listener());
     return result;
   }
-  async projectDirectories(teamId?: string) {
+  async projectDirectories(teamId?: string, includeHidden = false) {
     recordNativeProjectCatalog('runtime',{linuxActive:Boolean(this.linux),hasSyncedStorage:Boolean(this.storage.syncedFiles)});
-    if (this.projectShare) return this.projectShare.catalog(teamId);
+    if (this.projectShare) return this.projectShare.catalog(teamId, includeHidden);
     if (!this.linux) return this.storage.syncedFiles?.projects(teamId) ?? [];
     return linuxProjectDirectories(this.linux, teamId);
   }
