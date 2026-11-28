@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEq
 import fs from 'node:fs';
 import path from 'node:path';
 import { LocalAccountKeyStore, type MacProtectedStorage } from './local-account-key-store';
-import { parseCustomerLocalOsPrincipal, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
+import { parseCustomerLocalOsPrincipal, type CustomerLocalOsPrincipal } from '../../desktop-app/electron/customer-local-os-owner';
 import { parseFactoryJson, parseCustomerMacFactoryProof, type CustomerMacFactoryMaterial } from './customer-mac-factory-contract';
 import schema from './customer-mac-desktop-continuation.schema.json';
 import sharedAdminSchema from './customer-mac-desktop-continuation-v3.schema.json';

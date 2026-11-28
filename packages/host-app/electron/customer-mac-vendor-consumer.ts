@@ -10,7 +10,7 @@ import { isIP } from 'node:net';
 import type { CustomerHostVmLifecycleState } from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
 import { customerVmResourceLimits, parseCustomerVmResources, type CustomerVmResourceState } from '../../host-setup-shared/src/contracts/customer-vm-resources';
-import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
+import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession, type CustomerLocalOsPrincipal } from '../../desktop-app/electron/customer-local-os-owner';
 import { customerMacVendorImage, customerMacVendorImageForDigest, customerMacVendorReferenceForImage, customerVendorBootstrapGuestPath, customerVendorMarkerPath,
   customerVendorPublisher, vendorDigest, admitCustomerVendorManifest, parseCustomerVendorProvenance,
   type CustomerMacVendorProvenance } from './customer-mac-vendor-contract';

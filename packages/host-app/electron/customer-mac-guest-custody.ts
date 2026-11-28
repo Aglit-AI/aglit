@@ -19,7 +19,7 @@ import { isIP } from 'node:net';
 import { promisify } from 'node:util';
 import { dialog, shell, safeStorage, type BrowserWindow } from 'electron';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
-import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
+import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession, type CustomerLocalOsPrincipal } from '../../desktop-app/electron/customer-local-os-owner';
 import { readNativePhysicalHostBinding } from '../../host-setup-shared/src/native/local-host-hardware';
 import { CustomerGuestRestoreJournal } from './customer-guest-restore-journal';
 import { installCustomerTartRuntime, customerTartRelease, customerVendorTartRelease, type CustomerTartRelease } from './customer-tart-runtime';

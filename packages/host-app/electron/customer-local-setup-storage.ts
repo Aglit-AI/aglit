@@ -2,7 +2,7 @@ import { createCustomerEmployeeName } from '../../host-setup-shared/src/contract
 import { PROVIDER_MODELS, getDefaultModel } from '@aglit-ai/types';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
 import { customerDefaultEmployeeName, customerLocalProviders, customerMacLocalProviders, type CustomerLocalDraft, type CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
-import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
+import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, type CustomerLocalOsPrincipal } from '../../desktop-app/electron/customer-local-os-owner';
 
 const namespace = 'customer-local-os-setup-v1';
 const currentKind = 'customer-local-os-setup-v2';

@@ -390,7 +390,7 @@ function releaseInputs(packageName,platform,readManifest){
    paths.add('packages/desktop-app/scripts/'+name);
   paths.add('packages/desktop-app/scripts/prepare-windows-store-submission.cjs');
   // The VM implementation is shared with the existing thin Store controller.
-  for(const name of ['customer-vm-controller-main.ts','customer-mac-store-consumer.ts','customer-mac-store-custody.ts','customer-windows-setup.ts','customer-windows-guest-runtime.ts','customer-mac-store-runtime.ts','customer-windows-custody.ts','customer-windows-openvmm-custody.ts','desktop-windows-vm-runtime.ts'])paths.add('packages/desktop-app/electron/'+name);
+  for(const name of ['customer-vm-controller-main.ts','customer-controller-storage.ts','customer-controller-storage-preparation.ts','customer-local-os-owner.ts','customer-mac-store-consumer.ts','customer-mac-store-custody.ts','customer-windows-setup.ts','customer-windows-guest-runtime.ts','customer-mac-store-runtime.ts','customer-windows-custody.ts','customer-windows-openvmm-custody.ts','desktop-windows-vm-runtime.ts'])paths.add('packages/desktop-app/electron/'+name);
   if(platform==='mac')paths.add('packages/desktop-app/native/mac-store-vm-engine.swift');
   if(platform==='win'){
    // Host bundles the same fixed clone source even when the Windows branch never executes it.

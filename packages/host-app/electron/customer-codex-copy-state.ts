@@ -1,5 +1,5 @@
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
-import type { CustomerLocalOsPrincipal } from './customer-local-os-owner';
+import type { CustomerLocalOsPrincipal } from '../../desktop-app/electron/customer-local-os-owner';
 
 const namespace = 'customer-local-codex-copy-v1';
 type CopyRecord = { kind: typeof namespace; installationId: string; hostBinding: string; vmId: string;

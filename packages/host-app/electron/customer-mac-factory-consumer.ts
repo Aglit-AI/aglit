@@ -8,7 +8,7 @@ import os from 'node:os';
 import { pipeline } from 'node:stream/promises';
 import { Readable, Transform } from 'node:stream';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
-import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
+import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession, type CustomerLocalOsPrincipal } from '../../desktop-app/electron/customer-local-os-owner';
 import { parseCustomerMacFactoryCatalog, parseCustomerMacFactoryProof, parseFactoryJson,
   validateCustomerMacFactorySourceValue, type CustomerMacFactoryMaterial, type FactoryRequestBinding } from './customer-mac-factory-contract';
 import lifetimeSchema from './customer-tart-lifetime.schema.json';

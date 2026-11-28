@@ -1,6 +1,6 @@
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
 import { customerMacLocalProviders, type CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
-import type { CustomerLocalOsPrincipal } from './customer-local-os-owner';
+import type { CustomerLocalOsPrincipal } from '../../desktop-app/electron/customer-local-os-owner';
 import { customerCodexCopyState } from './customer-codex-copy-state';
 
 const namespace = 'customer-local-provider-copy-v1';

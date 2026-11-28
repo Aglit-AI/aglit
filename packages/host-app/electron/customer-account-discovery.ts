@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { app } from 'electron';
-import type { CustomerLocalOsPrincipal } from './customer-local-os-owner';
+import type { CustomerLocalOsPrincipal } from '../../desktop-app/electron/customer-local-os-owner';
 import { customerLocalProviders, type CustomerLocalProvider, type CustomerLocalDetection } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 
 export type { CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';

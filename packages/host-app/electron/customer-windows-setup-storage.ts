@@ -6,7 +6,7 @@ import { readCustomerWindowsNativeOwner } from './customer-windows-native';
 import { ensureCustomerWindowsPrivateDirectory } from './customer-windows-guest-custody';
 import { isPrivateCustomerProfile } from './customer-host-package';
 import { parseCustomerHostComputerCatalog } from '../../host-setup-shared/src/contracts/customer-host-computers';
-import type { CustomerControllerStorage } from './customer-controller-storage';
+import type { CustomerControllerStorage } from '../../desktop-app/electron/customer-controller-storage';
 import type { CustomerLocalDraft } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import { windowsRecordStorage, type CustomerWindowsStorage } from './customer-windows-record-storage';
 

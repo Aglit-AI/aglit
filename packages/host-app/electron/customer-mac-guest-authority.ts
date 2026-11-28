@@ -1,6 +1,6 @@
 import { isIP } from 'node:net';
 import { isAbsolute } from 'node:path';
-import { parseCustomerLocalOsPrincipal, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
+import { parseCustomerLocalOsPrincipal, type CustomerLocalOsPrincipal } from '../../desktop-app/electron/customer-local-os-owner';
 import { validateLocalMacGuestOptions, type LocalMacGuestOptions } from './local-mac-guest';
 import { validateCustomerMacFactoryRuntimeProvenance, type CustomerMacFactoryRuntimeProvenance } from './customer-mac-factory-runtime-handoff';
 import { parseCustomerVendorProvenance, type CustomerMacVendorProvenance } from './customer-mac-vendor-contract';

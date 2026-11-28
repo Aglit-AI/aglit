@@ -24,7 +24,7 @@ import { CustomerMacGuestCustody,type CustomerMacGuestCustodyDependencies } from
 import { CustomerMacStoreCustody } from './customer-mac-store-custody';
 import { NativeCustomerMacGuestAuthority } from './customer-mac-guest-authority';
 import type { LocalMacGuestOptions, LocalMacGuestStatus } from './local-mac-guest';
-import { createCustomerLocalOsOwner, sameLocalOsSession, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
+import { createCustomerLocalOsOwner, sameLocalOsSession, type CustomerLocalOsPrincipal } from '../../desktop-app/electron/customer-local-os-owner';
 import { customerLocalSetupStorage, parseCustomerLocalDraft } from './customer-local-setup-storage';
 import type { CustomerAccountDetection } from './customer-account-discovery';
 import { copyCustomerGuestAccounts } from './customer-guest-account-copy';

@@ -9,7 +9,7 @@ import {validateCustomerMacFactorySourceValue} from '../../host-app/electron/cus
 import {CustomerMacStoreConsumer,type MacStoreGuestRecord} from './customer-mac-store-consumer';
 import {customerMacVendorImage} from '../../host-app/electron/customer-mac-vendor-contract';
 import {isAdmittedMacVmRuntime,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
-import {sameLocalOsIdentity,sameLocalOsSession,type CustomerLocalOsPrincipal} from '../../host-app/electron/customer-local-os-owner';
+import {sameLocalOsIdentity,sameLocalOsSession,type CustomerLocalOsPrincipal} from './customer-local-os-owner';
 import {approvedBaseline,parseCatalog} from '../../host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.cjs';
 import baselineCatalog from '../../host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.json';
 import {parseCustomerGuestBaseline,type NativeCustomerGuestBaseline as CustomerGuestBaseline} from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';

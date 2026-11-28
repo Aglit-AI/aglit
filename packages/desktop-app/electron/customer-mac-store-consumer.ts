@@ -13,7 +13,7 @@ import {customerVmResourceLimits,parseCustomerVmResources} from '../../host-setu
 import recordSchema from '../../host-setup-shared/src/contracts/customer-mac-store-guest.schema.json';
 import bootstrapSchema from '../../../scripts/vm/mac/customer-vendor-consumer.schema.json';
 import {parseFactoryJson,validateCustomerMacFactorySourceValue} from '../../host-app/electron/customer-mac-factory-contract';
-import {parseCustomerLocalOsPrincipal,sameLocalOsIdentity,sameLocalOsSession,type CustomerLocalOsPrincipal} from '../../host-app/electron/customer-local-os-owner';
+import {parseCustomerLocalOsPrincipal,sameLocalOsIdentity,sameLocalOsSession,type CustomerLocalOsPrincipal} from './customer-local-os-owner';
 import {isAdmittedMacVmRuntime,assertCustomerMacStoreImageCapacity,CustomerMacStoreVm,completedCustomerMacStoreImage,importCustomerMacStoreImage,recoverCustomerMacStoreImage,inspectStoppedDesktopMacVm,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
 import {acquireCustomerMacStoreImage,verifyCustomerMacStoreImageCache,releaseCustomerMacStoreImageVerification,retireCustomerMacStoreImageSource} from '../../host-app/electron/customer-mac-store-image';
 import {customerMacVendorImage,customerMacVendorLegacyImage,customerMacVendorImageForDigest,parseCustomerVendorProvenance,type CustomerMacVendorProvenance} from '../../host-app/electron/customer-mac-vendor-contract';

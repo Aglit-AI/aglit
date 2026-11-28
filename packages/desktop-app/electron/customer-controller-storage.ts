@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
 import { customerControllerRecordNamespaces, hasLegacyControllerProfile, assertControllerLegacyAdmission } from './customer-controller-storage-preparation';
-import { isAdmittedMacVmRuntime, type AdmittedMacStoreRuntime } from '../../desktop-app/electron/customer-mac-store-runtime';
+import { isAdmittedMacVmRuntime, type AdmittedMacStoreRuntime } from './customer-mac-store-runtime';
 
 export type CustomerControllerStorage = Pick<FileStorageManager, 'get' | 'put'>;
 const namespaces = new Set(customerControllerRecordNamespaces);

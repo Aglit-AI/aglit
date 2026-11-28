@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseCustomerHostComputerCatalog, parseCustomerHostComputerSelection } from '../../host-setup-shared/src/contracts/customer-host-computers';
 import type { CustomerHostComputerOption } from '../../host-setup-shared/src/contracts/customer-host-computers';
-import type { CustomerControllerStorage } from './customer-controller-storage';
+import type { CustomerControllerStorage } from '../../desktop-app/electron/customer-controller-storage';
 
 export interface CustomerHostComputerContext {
   assertSelectionIdle?(): void | Promise<void>;

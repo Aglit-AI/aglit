@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
-import { customerLocalOsPrincipalSchema, parseCustomerLocalOsPrincipal, sameLocalOsSession, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
+import { customerLocalOsPrincipalSchema, parseCustomerLocalOsPrincipal, sameLocalOsSession, type CustomerLocalOsPrincipal } from '../../desktop-app/electron/customer-local-os-owner';
 
 /** Internal persisted contract. This is an operation receipt, never an activation attestation. */
 export const customerRestoreRecordSchema = {

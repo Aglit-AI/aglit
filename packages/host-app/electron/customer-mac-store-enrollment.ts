@@ -1,7 +1,7 @@
 import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {isIP} from 'node:net';
-import type {CustomerControllerStorage} from './customer-controller-storage';
+import type {CustomerControllerStorage} from '../../desktop-app/electron/customer-controller-storage';
 import type {MacStoreGuestRecord} from './customer-mac-store-consumer';
 import type {LocalMacGuestOptions} from './local-mac-guest';
 import {customerGuestSshOptions,shellQuote} from './customer-mac-guest-provisioning';

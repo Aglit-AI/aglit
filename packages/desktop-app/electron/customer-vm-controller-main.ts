@@ -33,7 +33,7 @@ import {randomUUID} from 'node:crypto';
 import { mountCustomerHostSdk, type CustomerHostProductConnection } from '../../host-app/electron/customer-host-sdk';
 import { readCustomerWindowsNativeFacts, readCustomerWindowsNativeOwner, closeCustomerWindowsNativeOwnerVerifier } from '../../host-app/electron/customer-windows-native';
 import { isPrivateCustomerProfile } from '../../host-app/electron/customer-host-package';
-import { createCustomerLocalOsOwner } from '../../host-app/electron/customer-local-os-owner';
+import { createCustomerLocalOsOwner } from './customer-local-os-owner';
 import { CUSTOMER_HOST_CONSOLE_ORIGIN, CUSTOMER_HOST_CONSOLE_SETUP, customerHostLocalVmSettingsEntry, isCustomerHostLocalVmSettingsEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { isCustomerConsoleSignInNavigation } from '../../host-app/electron/customer-console-navigation';
 import fs from 'node:fs';
@@ -46,8 +46,8 @@ import { openCustomerWindowsComputerContext, type CustomerWindowsComputerContext
 import { parseCustomerHostComputersRequest } from '../../host-setup-shared/src/contracts/customer-host-computers';
 import { configureCustomerHostProfile, customerHostNamespace, isCustomerControllerPackage, customerWindowsStoreMode, prepareWindowsCustomerProfileVerifier } from '../../host-app/electron/customer-host-package';
 import { isCustomerHostRuntime } from '../../host-app/electron/customer-host-runtime';
-import { createCustomerControllerStorage } from '../../host-app/electron/customer-controller-storage';
-import { prepareCustomerControllerStorage } from '../../host-app/electron/customer-controller-storage-preparation';
+import { createCustomerControllerStorage } from './customer-controller-storage';
+import { prepareCustomerControllerStorage } from './customer-controller-storage-preparation';
 import { mountCustomerControllerAccounts } from '../../host-app/electron/customer-controller-accounts';
 import { mountCustomerSetup, isCustomerMacSetup } from '../../host-app/electron/customer-setup-main';
 

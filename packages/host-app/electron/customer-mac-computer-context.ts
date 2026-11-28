@@ -1,5 +1,5 @@
 import type { BrowserWindow } from 'electron';
-import { createCustomerControllerStorage } from './customer-controller-storage';
+import { createCustomerControllerStorage } from '../../desktop-app/electron/customer-controller-storage';
 import { mountCustomerSetup, isCustomerMacSetup } from './customer-setup-main';
 import { LocalMacGuestController } from './local-mac-guest';
 import { startCustomerGuestModelSelection } from './customer-guest-model-selection';

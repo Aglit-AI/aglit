@@ -10,7 +10,7 @@ import { LocalAccountVault, type LocalAccountProvider } from '../../host-setup-s
 import { LocalAccountKeyStore, ProtectedLocalAccountStorageError, protectedLocalAccountStoragePhases } from './local-account-key-store';
 import { loginCustomerCodex } from './customer-codex-login';
 import { resolveCustomerCodexLoginCommand } from './customer-codex-command';
-import { createCustomerLocalOsOwner, sameLocalOsIdentity, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
+import { createCustomerLocalOsOwner, sameLocalOsIdentity, type CustomerLocalOsPrincipal } from '../../desktop-app/electron/customer-local-os-owner';
 import { customerOAuthAccount,customerMacStoreCodexOAuthAccount } from './customer-oauth-account';
 import {projectCustomerCodexOAuthCredential} from './customer-codex-oauth-projection';
 import type { CustomerOAuthProvider } from '../../host-setup-shared/src/contracts/customer-oauth-account';
