@@ -4,7 +4,10 @@ export const shouldRenderLocalCursorOverlay = (
   cursorOverlay: LocalCursorOverlayState | undefined,
   isInteractive: boolean
 ): boolean => {
-  if (!isInteractive || !cursorOverlay?.visible || cursorOverlay.source === 'host') {
+  if (
+    !isInteractive || !cursorOverlay?.visible ||
+    cursorOverlay.source === 'host' || cursorOverlay.nativeCursor
+  ) {
     return false;
   }
   const hasSyntheticCursorPosition =
@@ -27,7 +30,7 @@ export const resolveLocalCursorCss = (
   if (!isInteractive || !cursorOverlay?.visible || cursorOverlay.source === 'host') {
     return 'default';
   }
-  if (cursorOverlay.cursorShape === 'text' && !cursorOverlay.pressed) {
+  if (!cursorOverlay.nativeCursor && cursorOverlay.cursorShape === 'text' && !cursorOverlay.pressed) {
     return 'default';
   }
   return cursorOverlay.cursorShape ?? 'default';

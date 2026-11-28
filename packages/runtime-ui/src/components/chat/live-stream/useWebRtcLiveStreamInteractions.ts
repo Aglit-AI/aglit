@@ -68,6 +68,7 @@ export type LocalCursorOverlayState = {
   pulseKey: number;
   cursorShape: WebRtcHostCursorShape;
   source: 'mouse' | 'touch' | 'trackpad' | 'host';
+  nativeCursor?: boolean;
 };
 
 // Cloudflare Realtime exposes one ordered input DataChannel for both volatile pointer samples and
@@ -469,6 +470,7 @@ export const useWebRtcLiveStreamInteractions = ({
     (type: unknown) => supportsDeviceControlInput(supportedInputsRef.current, type),
     []
   );
+  const nativeDesktopCursor = streamType === 'desktop' && !registeredDeviceId;
   const nativeMobileInput = Boolean(mobileNativeRuntimeBridge());
   const preferFallbackInputTransport = !nativeMobileInput && (detectMobileEmbed() ||
     (Boolean(registeredDeviceId) && isCustomerHostGuestView()));
@@ -492,6 +494,7 @@ export const useWebRtcLiveStreamInteractions = ({
     source: 'mouse',
   });
 
+  const nativeCursorPointRef = useRef<{ x: number; y: number } | null>(null);
   const zoomRef = useRef(1);
   const panOffsetRef = useRef({ x: 0, y: 0 });
   const interactiveContainerRef = useRef<HTMLDivElement | null>(null);
@@ -1478,6 +1481,19 @@ export const useWebRtcLiveStreamInteractions = ({
         source?: LocalCursorOverlayState['source'];
       }
     ) => {
+      const source = options?.source ?? 'mouse';
+      if (nativeDesktopCursor && source === 'mouse' &&
+          options?.visible !== false && !options?.pressed && !options?.pulse) {
+        // The system draws desktop hover independently of the viewer's React render.
+        // Retain the latest point for a transition to the touch trackpad.
+        const wasNativeHover = nativeCursorPointRef.current !== null;
+        nativeCursorPointRef.current = { x: clientX, y: clientY };
+        if (!wasNativeHover) {
+          setLocalCursorOverlay(prev => ({ ...prev, visible: true, pressed: false, source, nativeCursor: true }));
+        }
+        return;
+      }
+      nativeCursorPointRef.current = null;
       const containerRect = interactiveContainerRef.current?.getBoundingClientRect();
       const video = webRtcVideoRef.current;
       const fallbackMedia = interactiveContainerRef.current?.querySelector(
@@ -1507,13 +1523,14 @@ export const useWebRtcLiveStreamInteractions = ({
         pressed: options?.pressed ?? prev.pressed,
         pulseKey: options?.pulse ? prev.pulseKey + 1 : prev.pulseKey,
         cursorShape: prev.cursorShape,
-        source: options?.source ?? 'mouse',
+        source,
       }));
     },
-    [getMediaContentRect, webRtcVideoRef]
+    [getMediaContentRect, nativeDesktopCursor, webRtcVideoRef]
   );
 
   const hideLocalCursorOverlay = useCallback(() => {
+    nativeCursorPointRef.current = null;
     setLocalCursorOverlay(prev =>
       prev.visible || prev.pressed ? { ...prev, visible: false, pressed: false } : prev
     );
@@ -1989,9 +2006,15 @@ export const useWebRtcLiveStreamInteractions = ({
       return;
     }
 
+    const nativeCursorPoint = nativeCursorPointRef.current;
+    nativeCursorPointRef.current = null;
     setLocalCursorOverlay(prev => {
-      const originX = prev.visible ? prev.x : containerRect.width / 2;
-      const originY = prev.visible ? prev.y : containerRect.height / 2;
+      let originX = prev.visible ? prev.x : containerRect.width / 2;
+      let originY = prev.visible ? prev.y : containerRect.height / 2;
+      if (nativeCursorPoint) {
+        originX = nativeCursorPoint.x - containerRect.left;
+        originY = nativeCursorPoint.y - containerRect.top;
+      }
       const nextX = Math.min(Math.max(originX + delta.x, 0), containerRect.width);
       const nextY = Math.min(Math.max(originY + delta.y, 0), containerRect.height);
       const { target, coordinateSystem } = convertContainerPointToTarget(nextX, nextY);
@@ -2189,7 +2212,7 @@ export const useWebRtcLiveStreamInteractions = ({
       updateLocalCursorOverlay(event.clientX, event.clientY, {
         visible: true,
         pressed: event.buttons === 1,
-        source: 'mouse',
+        source: event.pointerType === 'touch' ? 'touch' : 'mouse',
       });
       updateHoverFocus(true);
     },
@@ -2262,11 +2285,6 @@ export const useWebRtcLiveStreamInteractions = ({
       }
       lastPointerActivityRef.current = Date.now();
       updateHoverFocus(true);
-      updateLocalCursorOverlay(event.clientX, event.clientY, {
-        visible: true,
-        pressed: event.buttons === 1 || mouseFallbackButtonDownRef.current,
-        source: 'mouse',
-      });
       if (mouseFallbackButtonDownRef.current && (event.buttons & 1) === 0) {
         const releasePoint = remoteButtonDownPointRef.current;
         flushPendingMouseDragReliably();
@@ -2288,6 +2306,7 @@ export const useWebRtcLiveStreamInteractions = ({
           });
         }
         pointerDragLastTargetRef.current = null;
+        updateLocalCursorOverlay(event.clientX, event.clientY, { visible: true, pressed: false });
         return;
       }
       // Chrome emits a mousemove for the same physical motion after pointermove.
@@ -2300,6 +2319,11 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
       if (event.buttons !== 0 && !mouseDragStartRef.current) return;
+      updateLocalCursorOverlay(event.clientX, event.clientY, {
+        visible: true,
+        pressed: event.buttons === 1 || mouseFallbackButtonDownRef.current,
+        source: 'mouse',
+      });
       if (!mouseDragStartRef.current || (event.buttons & 1) === 0) {
         if (shouldSuppressHoverAfterRecentKeyboard(lastKeyboardInputForwardedAtRef.current)) {
           return;
@@ -3301,7 +3325,10 @@ export const useWebRtcLiveStreamInteractions = ({
         y: target.y,
         coordinateSystem,
       };
-      updateLocalCursorOverlay(event.clientX, event.clientY, { visible: true });
+      updateLocalCursorOverlay(event.clientX, event.clientY, {
+        visible: true,
+        pressed: nativeDesktopCursor ? (event.buttons & 1) !== 0 : undefined,
+      });
       if ((event.buttons & 1) === 0 && pointerCaptureRef.current != null) {
         releaseActiveRemoteMouseButton('pointer move after missed release');
         pointerCaptureRef.current = null;
@@ -3391,6 +3418,7 @@ export const useWebRtcLiveStreamInteractions = ({
       flushPendingPointerMove,
       interaction,
       isInteractive,
+      nativeDesktopCursor,
       queueMouseDrag,
       releaseActiveRemoteMouseButton,
       resolveInteractionPoints,

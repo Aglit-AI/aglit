@@ -3927,10 +3927,9 @@ export function RemoteDesktopWebRtcHostProvider({
                 sessionId: currentSessionId,
                 receivedAt,
               };
-              if (parsed.type === 'mouseDrag') {
-                // Send the first available position immediately (desktop and app
-                // streams). While native dispatch is busy, later positions replace
-                // the pending one.
+              if (nativeDesktop || parsed.type === 'mouseDrag') {
+                // Start the first native pointer sample immediately. The one
+                // in-flight dispatch still coalesces later positions.
                 flushPendingMoveInput(connection);
               } else {
                 scheduleMoveDispatch(connection);
