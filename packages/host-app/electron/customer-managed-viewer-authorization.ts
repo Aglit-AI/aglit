@@ -1,4 +1,4 @@
-import {isNativeCustomerFactoryActivation} from './customer-mac-guest-authority';
+import {isNativeCustomerFactoryActivation} from '../../desktop-app/electron/customer-mac-guest-authority';
 import { spawn } from 'node:child_process';
 import { app } from 'electron';
 import type { IncomingHttpHeaders } from 'node:http';

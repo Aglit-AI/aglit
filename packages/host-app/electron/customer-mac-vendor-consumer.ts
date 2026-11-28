@@ -17,7 +17,7 @@ import { customerMacVendorImage, customerMacVendorImageForDigest, customerMacVen
 import { parseFactoryJson, validateCustomerMacFactorySourceValue } from './customer-mac-factory-contract';
 import bootstrapSchema from '../../../scripts/vm/mac/customer-vendor-consumer.schema.json';
 import { customerGuestSshOptions, shellQuote } from './customer-mac-guest-provisioning';
-import type { LocalMacGuestOptions } from './local-mac-guest';
+import type { LocalMacGuestOptions } from '../../desktop-app/electron/local-mac-guest';
 import { openCustomerVendorConsole } from './customer-mac-vendor-console';
 
 const namespace = 'customer-mac-vendor-guests-v1';

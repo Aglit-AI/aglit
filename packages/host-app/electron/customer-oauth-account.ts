@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import {isCustomerMacStoreRuntime} from './customer-mac-store-runtime';
+import {isCustomerMacStoreRuntime} from '../../desktop-app/electron/customer-mac-store-runtime';
 import {projectCustomerCodexOAuthCredential} from './customer-codex-oauth-projection';
 import {OAuthProxyCredentialProjectionError} from '../../model-proxy-service/src/oauth-proxy-library';
 import type { LocalAccountVault } from '../../host-setup-shared/src/native/local-account-vault';

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { readCustomerCliGuestBuildInfo } from './customer-cli-guest-build-info';
 import { control } from '../../cli/src/control.cjs';
-import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
+import type { NativeCustomerGuestEnrollment } from '../../desktop-app/electron/customer-mac-guest-authority';
 import { configureCustomerGuest, customerGuestConfigurationFailure, type CustomerGuestConfigurationFailure, guestProgram, guestPrelude, guestEnd } from './customer-guest-configuration';
 import {customerGuestAccountRotationIntentMaxBytes,parseCustomerGuestAccountRotationIntent} from '../../host-setup-shared/src/contracts/customer-guest-account-rotation-intent.cjs';
 

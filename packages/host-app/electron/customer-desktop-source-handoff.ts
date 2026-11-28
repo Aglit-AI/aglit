@@ -3,7 +3,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { inflateRawSync } from 'node:zlib';
-import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
+import type { NativeCustomerGuestEnrollment } from '../../desktop-app/electron/customer-mac-guest-authority';
 import { guestProgram } from './customer-guest-configuration';
 const { parseDevelopmentGeneration } = require('../../host-setup-shared/src/contracts/customer-desktop-development.cjs');
 

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
+import type { NativeCustomerGuestEnrollment } from '../../desktop-app/electron/customer-mac-guest-authority';
 import { guestProgram, guestPrelude, guestEnd } from './customer-guest-configuration';
 
 /** Read-only migration of a completed guest, never an authorization or configure request. */

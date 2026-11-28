@@ -1,7 +1,7 @@
 import {networkInterfaces} from 'node:os';
 import {spawn} from 'node:child_process';
 import {parseHostPhoneBridge, type HostPhoneBridge} from '../../types/src/device-registration';
-import type {NativeCustomerGuestEnrollment} from './customer-mac-guest-authority';
+import type {NativeCustomerGuestEnrollment} from '../../desktop-app/electron/customer-mac-guest-authority';
 import {guestPrelude, guestEnd, guestProgram} from './customer-guest-configuration';
 import schema from '../../types/schema/host-phone-bridge.schema.json';
 import {validateCustomerMacFactorySourceValue} from './customer-mac-factory-contract';

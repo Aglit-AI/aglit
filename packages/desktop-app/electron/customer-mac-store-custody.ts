@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import type {ComputerSetupResources} from '../../host-setup-shared/src/contracts/customer-computer-resources';
-import type {NativeCustomerGuestCustody,NativeCustomerGuestEnrollment} from '../../host-app/electron/customer-mac-guest-authority';
+import type {NativeCustomerGuestCustody,NativeCustomerGuestEnrollment} from './customer-mac-guest-authority';
 import type {CustomerMacGuestCustodyDependencies,CustomerMacGuestCustody} from '../../host-app/electron/customer-mac-guest-custody';
 import recordSchema from '../../host-setup-shared/src/contracts/customer-mac-store-guest.schema.json';
 import {validateCustomerMacFactorySourceValue} from '../../host-app/electron/customer-mac-factory-contract';
@@ -16,7 +16,7 @@ import {parseCustomerGuestBaseline,type NativeCustomerGuestBaseline as CustomerG
 import {acquireCustomerGuestBaseline,recoverCustomerGuestBaseline,installedCustomerGuestBaseline} from '../../host-app/electron/customer-guest-baseline';
 import {installCustomerGuestApp,resumeCustomerGuestApp,repairUnconfiguredCustomerGuestApp,customerGuestExistingAppCommand,customerGuestSshOptions,runCustomerGuestCommand,type CustomerGuestArtifact} from '../../host-app/electron/customer-mac-guest-provisioning';
 import {customerMacGuestAwakeCommand} from '../../host-app/electron/customer-mac-guest-awake';
-import {readCustomerMacStoreEnrollment,stableCustomerMacStoreEnrollment} from '../../host-app/electron/customer-mac-store-enrollment';
+import {readCustomerMacStoreEnrollment,stableCustomerMacStoreEnrollment} from './customer-mac-store-enrollment';
 import {admittedCustomerGuestBaseline} from '../../host-app/electron/customer-development-guest-baseline';
 import {customerGuestArchiveIdentity} from '../../host-app/electron/customer-guest-archive-identity';
 import {getMacDevelopmentSourceCapability} from '../../host-app/electron/customer-mac-development-capability';

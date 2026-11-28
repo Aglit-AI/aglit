@@ -1,6 +1,6 @@
 import type { CustomerTartLifetimeContext } from './customer-tart-lifetime';
 import type { CustomerLocalOsPrincipal } from '../../desktop-app/electron/customer-local-os-owner';
-import type { LocalMacGuestOptions } from './local-mac-guest';
+import type { LocalMacGuestOptions } from '../../desktop-app/electron/local-mac-guest';
 import { validateCustomerMacFactorySourceValue } from './customer-mac-factory-contract';
 import schema from './customer-mac-factory-runtime-handoff.schema.json';
 

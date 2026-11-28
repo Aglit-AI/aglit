@@ -1,5 +1,5 @@
 import {parseCustomerMacHostPlatform,type CustomerMacHostPlatform} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
-import {isCustomerMacStoreRuntime,isAdmittedCustomerMacStoreRuntime,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
+import {isCustomerMacStoreRuntime,isAdmittedCustomerMacStoreRuntime,type AdmittedMacStoreRuntime} from '../../desktop-app/electron/customer-mac-store-runtime';
 import { readCustomerWindowsNativeFacts,type CustomerWindowsNativeFacts } from './customer-windows-native';
 import type {CustomerWindowsVmEngine} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 

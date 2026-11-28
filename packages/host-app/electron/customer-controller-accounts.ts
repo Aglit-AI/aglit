@@ -1,4 +1,4 @@
-import {isCustomerMacStoreRuntime} from './customer-mac-store-runtime';
+import {isCustomerMacStoreRuntime} from '../../desktop-app/electron/customer-mac-store-runtime';
 import { readCodexAccountModels, CodexAccountCatalogError } from '../../model-proxy-service/src/codex-account-models';
 import { OAuthProxyLibraryError, OAuthProxyCredentialProjectionError } from '../../model-proxy-service/src/oauth-proxy-library';
 import { randomUUID } from 'node:crypto';

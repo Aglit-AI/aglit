@@ -1,16 +1,16 @@
 import { isIP } from 'node:net';
 import { isAbsolute } from 'node:path';
-import { parseCustomerLocalOsPrincipal, type CustomerLocalOsPrincipal } from '../../desktop-app/electron/customer-local-os-owner';
+import { parseCustomerLocalOsPrincipal, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
 import { validateLocalMacGuestOptions, type LocalMacGuestOptions } from './local-mac-guest';
-import { validateCustomerMacFactoryRuntimeProvenance, type CustomerMacFactoryRuntimeProvenance } from './customer-mac-factory-runtime-handoff';
-import { parseCustomerVendorProvenance, type CustomerMacVendorProvenance } from './customer-mac-vendor-contract';
+import { validateCustomerMacFactoryRuntimeProvenance, type CustomerMacFactoryRuntimeProvenance } from '../../host-app/electron/customer-mac-factory-runtime-handoff';
+import { parseCustomerVendorProvenance, type CustomerMacVendorProvenance } from '../../host-app/electron/customer-mac-vendor-contract';
 import {
   customerGuestSshOptions,
   type CustomerGuestActivation,
   type CustomerGuestArtifact,
   type CustomerGuestAuthority,
   type CustomerGuestOwnedVm,
-} from './customer-mac-guest-provisioning';
+} from '../../host-app/electron/customer-mac-guest-provisioning';
 
 /** Native custody supplies this only after owner, restore, SSH enrollment and publisher verification.
  * No renderer request, setup inspection lease, or claimed role can supply these bindings.

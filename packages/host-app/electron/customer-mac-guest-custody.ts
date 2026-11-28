@@ -28,8 +28,8 @@ import {acquireCustomerCliBootstrap} from './customer-cli-bootstrap';
 import {parseCustomerCliBootstrap} from '../../host-setup-shared/src/contracts/customer-cli-bootstrap.cjs';
 import {installCustomerGuestLocalOwner} from './customer-guest-local-owner';
 import {customerMacHostTransportCommand} from './customer-mac-cli-bootstrap';
-import type { NativeCustomerGuestCustody, NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
-import { validateLocalMacGuestOptions, type LocalMacGuestOptions } from './local-mac-guest';
+import type { NativeCustomerGuestCustody, NativeCustomerGuestEnrollment } from '../../desktop-app/electron/customer-mac-guest-authority';
+import { validateLocalMacGuestOptions, type LocalMacGuestOptions } from '../../desktop-app/electron/local-mac-guest';
 import {
   customerGuestSshOptions, customerGuestStopCommand, installCustomerGuestApp,
   shellQuote,runCustomerGuestCommand,type CustomerGuestArtifact,

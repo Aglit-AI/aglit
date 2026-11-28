@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { createHash,createPublicKey,verify } from 'node:crypto';
 import { getMacDevelopmentSourceCapability } from './customer-mac-development-capability';
-import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
+import type { NativeCustomerGuestEnrollment } from '../../desktop-app/electron/customer-mac-guest-authority';
 import { stageCustomerDesktopDevelopmentGeneration,requestCustomerDesktopDevelopmentGeneration } from './customer-desktop-source-handoff';
 const {parseDevelopmentGeneration}=require('../../host-setup-shared/src/contracts/customer-desktop-development.cjs');
 export type OriginalDesktopSourceGuest=Readonly<{

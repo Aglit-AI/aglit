@@ -1,6 +1,6 @@
 import {customerGuestSshOptions,shellQuote} from './customer-guest-ssh-options';
 export {customerGuestSshOptions,shellQuote} from './customer-guest-ssh-options';
-import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
+import type { NativeCustomerGuestEnrollment } from '../../desktop-app/electron/customer-mac-guest-authority';
 import type { CustomerHostVmCloseIntent } from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import { customerMacGuestAwakeCommand } from './customer-mac-guest-awake';
 import { spawn } from 'node:child_process';
@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
-import type { LocalMacGuestOptions } from './local-mac-guest';
+import type { LocalMacGuestOptions } from '../../desktop-app/electron/local-mac-guest';
 import type { CustomerGuestRestoreJournal } from './customer-guest-restore-journal';
 import type { NativeCustomerGuestBaseline as CustomerGuestBaseline } from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
 import {admittedCustomerGuestBaseline} from './customer-development-guest-baseline';

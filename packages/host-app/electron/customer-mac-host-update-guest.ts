@@ -1,6 +1,6 @@
 import {spawn} from 'node:child_process';
 import {guestProgram,guestPrelude,guestEnd} from './customer-guest-configuration';
-import type {NativeCustomerGuestEnrollment} from './customer-mac-guest-authority';
+import type {NativeCustomerGuestEnrollment} from '../../desktop-app/electron/customer-mac-guest-authority';
 import {canonicalDesktopJson,desktopPublicDigest} from './customer-mac-desktop-credential-store';
 import {shellQuote} from './customer-mac-guest-provisioning';
 

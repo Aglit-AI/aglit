@@ -1,12 +1,12 @@
 import type { BrowserWindow } from 'electron';
 import { createCustomerControllerStorage } from '../../desktop-app/electron/customer-controller-storage';
 import { mountCustomerSetup, isCustomerMacSetup } from './customer-setup-main';
-import { LocalMacGuestController } from './local-mac-guest';
+import { LocalMacGuestController } from '../../desktop-app/electron/local-mac-guest';
 import { startCustomerGuestModelSelection } from './customer-guest-model-selection';
 import type { mountCustomerControllerAccounts } from './customer-controller-accounts';
 import type { CustomerHostProductConnection } from './customer-host-product-connection';
 import type { CustomerHostComputerContext } from './customer-host-computers';
-import type { AdmittedMacStoreRuntime } from './customer-mac-store-runtime';
+import type { AdmittedMacStoreRuntime } from '../../desktop-app/electron/customer-mac-store-runtime';
 
 type MacSetup = Extract<ReturnType<typeof mountCustomerSetup>, { custody: unknown }>;
 export interface CustomerMacComputerContext extends CustomerHostComputerContext {

@@ -3,7 +3,7 @@ import { isIP } from 'node:net';
 import { spawn } from 'node:child_process';
 import type { CustomerLocalOsPrincipal } from '../../desktop-app/electron/customer-local-os-owner';
 import { customerMacLocalProviders, type CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
-import type { LocalMacGuestOptions } from './local-mac-guest';
+import type { LocalMacGuestOptions } from '../../desktop-app/electron/local-mac-guest';
 import { customerGuestSshOptions } from './customer-mac-guest-provisioning';
 import { guestProgram } from './customer-guest-configuration';
 

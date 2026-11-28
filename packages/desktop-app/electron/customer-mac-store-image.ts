@@ -5,8 +5,8 @@ import os from 'node:os';
 import {createHash} from 'node:crypto';
 import {Readable,Transform,Writable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
-import {parseFactoryJson} from './customer-mac-factory-contract';
-import {admitCustomerVendorManifest,customerMacVendorImageForDigest} from './customer-mac-vendor-contract';
+import {parseFactoryJson} from '../../host-app/electron/customer-mac-factory-contract';
+import {admitCustomerVendorManifest,customerMacVendorImageForDigest} from '../../host-app/electron/customer-mac-vendor-contract';
 import {isCustomerMacStoreRuntime} from './customer-mac-store-runtime';
 
 const registry='https://ghcr.io';

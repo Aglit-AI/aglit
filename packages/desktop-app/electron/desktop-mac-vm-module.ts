@@ -3,9 +3,9 @@ import path from 'node:path';
 import { computerIdPattern, type VmComputer } from '../api/src/services/computers/model';
 import { unavailableVm, type VmModule, type VmResult, type VmObservation } from '../api/src/services/computers/vm';
 import { createCustomerControllerStorage } from './customer-controller-storage';
-import { NativeCustomerMacGuestAuthority } from '../../host-app/electron/customer-mac-guest-authority';
+import { NativeCustomerMacGuestAuthority } from './customer-mac-guest-authority';
 import { createCustomerLocalOsOwner } from './customer-local-os-owner';
-import { LocalMacGuestController } from '../../host-app/electron/local-mac-guest';
+import { LocalMacGuestController } from './local-mac-guest';
 import { CustomerMacStoreCustody } from './customer-mac-store-custody';
 import { admitDesktopMacVmRuntime } from './customer-mac-store-runtime';
 

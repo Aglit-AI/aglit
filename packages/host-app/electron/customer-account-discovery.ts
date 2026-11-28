@@ -1,4 +1,4 @@
-import {isCustomerMacStoreRuntime} from './customer-mac-store-runtime';
+import {isCustomerMacStoreRuntime} from '../../desktop-app/electron/customer-mac-store-runtime';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';

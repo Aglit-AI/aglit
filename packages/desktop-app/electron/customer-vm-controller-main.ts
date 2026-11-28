@@ -54,7 +54,7 @@ import { mountCustomerSetup, isCustomerMacSetup } from '../../host-app/electron/
 import { mountCustomerWindowsFirstPartySetup } from './customer-windows-setup-main';
 import { assertCustomerWindowsGuestUiRelaysClosed } from '../../host-app/electron/customer-windows-guest-ui-native';
 import { startCustomerGuestModelSelection } from '../../host-app/electron/customer-guest-model-selection';
-import { LocalMacGuestController } from '../../host-app/electron/local-mac-guest';
+import { LocalMacGuestController } from './local-mac-guest';
 import {safeStorage} from 'electron';
 import { mountCustomerHostUpdateCustody } from '../../host-app/electron/customer-host-update-custody';
 import type { CustomerGuestAuthority } from '../../host-app/electron/customer-mac-guest-provisioning';
