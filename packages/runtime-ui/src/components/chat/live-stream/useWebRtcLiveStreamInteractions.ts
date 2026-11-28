@@ -1190,6 +1190,12 @@ export const useWebRtcLiveStreamInteractions = ({
         pendingKeyboardBatchGenerationRef.current += 1;
       }
       pendingKeyboardTextRef.current += text;
+      // The open reliable channel and host already serialize input. Batch only
+      // when the viewer may need to send text through the HTTP fallback.
+      if (!preferFallbackInputTransport && webRtcInputReliableChannelRef.current?.readyState === 'open') {
+        flushPendingKeyboardType();
+        return;
+      }
       if (pendingKeyboardTypeTimerRef.current != null) {
         window.clearTimeout(pendingKeyboardTypeTimerRef.current);
       }
@@ -1211,7 +1217,7 @@ export const useWebRtcLiveStreamInteractions = ({
         flushPendingKeyboardType(batchGeneration);
       }, delayMs);
     },
-    [flushPendingKeyboardType]
+    [flushPendingKeyboardType, preferFallbackInputTransport, webRtcInputReliableChannelRef]
   );
 
   useEffect(() => {
@@ -5453,10 +5459,8 @@ export const useWebRtcLiveStreamInteractions = ({
   const handleKeyboardCaptureInput = useCallback(
     (text: string) => {
       if (!text || !interaction.isReady) return;
-      // Mobile WebViews usually emit one input event per character. Feed those events through
-      // the same bounded batching/serialization lane used by hardware keydown input. Sending
-      // every character directly lets async native HID calls overlap at the publisher, which
-      // drops/reorders fast text and races Backspace/Return behind printable characters.
+      // Mobile virtual keyboards usually emit input events instead of printable keydowns.
+      // Use the hardware keyboard's dispatch lane to keep text and editing keys ordered.
       queueKeyboardType(text);
     },
     [interaction.isReady, queueKeyboardType]
