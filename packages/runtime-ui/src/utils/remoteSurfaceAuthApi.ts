@@ -247,17 +247,18 @@ export const authenticateRemoteSurface = (
   requestRemoteSurfaceAuthEndpoint(RuntimeApiEndpoint.AUTHENTICATE, options);
 
 export async function authenticateRemoteSurfaceSession({
-  deviceId, authenticatedEmail, isCurrent, teamApprovalOnly,
+  deviceId, authenticatedEmail, isCurrent, teamApprovalOnly, verifyPublicAccount,
 }: {
   deviceId?: string | null;
   authenticatedEmail?: string | null;
   isCurrent: () => boolean;
   teamApprovalOnly?: boolean;
+  verifyPublicAccount?: () => Promise<string | null>;
 }) {
   let clientInstanceId: string | undefined;
   if (teamApprovalOnly) {
     if (!deviceId || isNativeRemoteSessionContext()) return null;
-    authenticatedEmail = await fetchRemoteAuthenticatedAccountEmail({ isCurrent });
+    authenticatedEmail = await (verifyPublicAccount?.() ?? fetchRemoteAuthenticatedAccountEmail({ isCurrent }));
     if (!authenticatedEmail || !isCurrent()) return null;
   }
   // Key-enrollment repair must use the same verified browser identity as pairing,

@@ -1883,12 +1883,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       }
     }
 
-    // Mount the account shell (chat dock, computer list, notifications) from the
-    // public account while the selected computer answers. Its device check can
-    // take the full proxy timeout when that computer is offline or overloaded;
-    // that must degrade only its own surface, never the whole Console. This is
-    // UI scope only: runtime readiness still requires the verified device session.
-    if (effectiveDeviceId && !dockAccountEmailRef.current) void verifyAccount();
+    // Start the independent account check while the selected device answers.
+    // Bootstrap awaits the same check before using account-scoped device keys.
+    if (effectiveDeviceId &&
+        (!dockAccountEmailRef.current || lastAuthenticatedScopeRef.current?.deviceId !== effectiveDeviceId)) {
+      void verifyAccount();
+    }
 
     authCheckInFlightScopeRef.current = authScopeKey;
     setAuthResponseDiagnostic(null);
@@ -2023,6 +2023,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       const restored = ok && payload?.requiresTwoFactor === true && effectiveDeviceId
         ? await authenticateRemoteSurfaceSession({
             deviceId: effectiveDeviceId, isCurrent: isCurrentAuthCheck, teamApprovalOnly: true,
+            verifyPublicAccount: verifyAccount,
           })
         : null;
       if (!isCurrentAuthCheck()) return;
