@@ -3,6 +3,7 @@
 // native closure and fresh canonical failed-job retention authority.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {pipelineRoot}=require('./pipeline-build-lane.cjs');
+const {hostOutputPaths}=require('./controller-output-layout.cjs');
 const {parseHostControllerUpdate}=require('./pipeline-host-controller-update.cjs');
 const sha=value=>crypto.createHash('sha256').update(value).digest('hex');
 function fileDigest(file){const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW),before=fs.fstatSync(fd),hash=crypto.createHash('sha256'),buffer=Buffer.alloc(1024*1024);try{let size=0;for(;;){const n=fs.readSync(fd,buffer,0,buffer.length,null);if(!n)break;size+=n;if(size>32*1024**3)throw Error('Sealed host size exceeded');hash.update(buffer.subarray(0,n));}const after=fs.fstatSync(fd),named=fs.lstatSync(file);for(const st of [after,named])if(['dev','ino','size','mtimeMs','ctimeMs','nlink','mode'].some(k=>before[k]!==st[k]))throw Error('Sealed payload changed');return hash.digest('hex');}finally{fs.closeSync(fd);}}
@@ -20,7 +21,7 @@ function sourceOwner(config,source,revision){
 }
 function recordOutputs(config,job,source){
  sourceOwner(config,source,job.sha);const paths=[];
- for(const target of [path.join(source,'packages/host-app/.build/customer-controller-'+job.id),path.join(source,'release/customer-'+job.id)]){
+ for(const target of hostOutputPaths(source,job.sha,job.id)){
   if(!fs.existsSync(target))continue;const s=fs.lstatSync(target);
   if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(target)!==target||(process.getuid&&s.uid!==process.getuid()))throw Error('Exact generated host output required');
   paths.push({path:target,dev:s.dev,ino:s.ino});
@@ -30,14 +31,14 @@ function recordOutputs(config,job,source){
 function planOutputs(config,job,source){
  if(!ID.test(job.id)||!/^[a-f0-9]{40}$/.test(job.sha))throw Error('Exact host build output owner required');
  sourceOwner(config,source,job.sha);
- const paths=[path.join(source,'packages/host-app/.build/customer-controller-'+job.id),path.join(source,'release/customer-'+job.id)];
+ const paths=hostOutputPaths(source,job.sha,job.id);
  for(const target of paths){for(let parent=path.dirname(target);parent!==source;parent=path.dirname(parent)){if(fs.existsSync(parent)&&(fs.lstatSync(parent).isSymbolicLink()||fs.realpathSync(parent)!==parent))throw Error('Canonical host output parents required');}try{fs.lstatSync(target);throw Error('Original host output already exists; preserve without adoption');}catch(error){if(error.code!=='ENOENT')throw error;}}
  return {version:1,jobId:job.id,source:job.sha,sourceRoot:source,createdAt:Date.now(),paths};
 }
 function plannedOutputs(config,manifest){
  const p=manifest.hostOutputPlan;
  if(!p||Object.keys(p).sort().join(',')!=='createdAt,jobId,paths,source,sourceRoot,version'||p.version!==1||p.jobId!==manifest.jobId||p.source!==manifest.source||!Number.isSafeInteger(manifest.createdAt)||manifest.createdAt<1||!Number.isSafeInteger(p.createdAt)||p.createdAt<manifest.createdAt||p.createdAt>Date.now())throw Error('Original early host output plan required');
- const expected=[path.join(p.sourceRoot,'packages/host-app/.build/customer-controller-'+manifest.jobId),path.join(p.sourceRoot,'release/customer-'+manifest.jobId)];
+ const expected=hostOutputPaths(p.sourceRoot,manifest.source,manifest.jobId);
  if(JSON.stringify(p.paths)!==JSON.stringify(expected))throw Error('Original host output plan paths changed');
  return recordOutputs(config,{id:manifest.jobId,sha:manifest.source},p.sourceRoot);
 }
@@ -95,7 +96,7 @@ function retireIntermediates(config,manifest){
    const bytes=metadata(installer.manifestPath,16384),value=JSON.parse(bytes),s=fs.lstatSync(installer.installerPath);
    if(sha(bytes)!==installer.manifestSha256||!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size!==value.size||fileDigest(installer.installerPath)!==value.sha256||value.sourceCommit!==(installer.artifactSourceCommit??sealed.sourceCommit))throw Error('Sealed installer custody changed');
   }
-  const expected=new Set([path.join(owned.sourceRoot,'packages/host-app/.build/customer-controller-'+manifest.jobId),path.join(owned.sourceRoot,'release/customer-'+manifest.jobId)]);
+  const expected=new Set(hostOutputPaths(owned.sourceRoot,manifest.source,manifest.jobId));
   for(const item of owned.paths){
    if(!item||Object.keys(item).sort().join(',')!=='dev,ino,path'||!expected.delete(item.path)||!Number.isSafeInteger(item.dev)||!Number.isSafeInteger(item.ino))throw Error('Exact generated output identity required');
    if(!fs.existsSync(item.path))continue;const s=fs.lstatSync(item.path);

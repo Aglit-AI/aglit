@@ -1,4 +1,4 @@
-import { admitComputerSetupResources } from './customer-computer-resources';
+import { admitComputerSetupResources } from '../../desktop-app/controller-support/customer-computer-resources';
 import type { ComputerSetupResources } from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,15 +10,15 @@ import { isIP } from 'node:net';
 import type { CustomerHostVmLifecycleState } from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
 import { customerVmResourceLimits, parseCustomerVmResources, type CustomerVmResourceState } from '../../host-setup-shared/src/contracts/customer-vm-resources';
-import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
+import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession, type CustomerLocalOsPrincipal } from '../../desktop-app/electron/customer-local-os-owner';
 import { customerMacVendorImage, customerMacVendorImageForDigest, customerMacVendorReferenceForImage, customerVendorBootstrapGuestPath, customerVendorMarkerPath,
   customerVendorPublisher, vendorDigest, admitCustomerVendorManifest, parseCustomerVendorProvenance,
-  type CustomerMacVendorProvenance } from './customer-mac-vendor-contract';
-import { parseFactoryJson, validateCustomerMacFactorySourceValue } from './customer-mac-factory-contract';
+  type CustomerMacVendorProvenance } from '../../desktop-app/controller-support/customer-mac-vendor-contract';
+import { parseFactoryJson, validateCustomerMacFactorySourceValue } from '../../desktop-app/controller-support/customer-mac-factory-contract';
 import bootstrapSchema from '../../../scripts/vm/mac/customer-vendor-consumer.schema.json';
-import { customerGuestSshOptions, shellQuote } from './customer-mac-guest-provisioning';
-import type { LocalMacGuestOptions } from './local-mac-guest';
-import { openCustomerVendorConsole } from './customer-mac-vendor-console';
+import { customerGuestSshOptions, shellQuote } from '../../desktop-app/controller-support/customer-mac-guest-provisioning';
+import type { LocalMacGuestOptions } from '../../desktop-app/electron/local-mac-guest';
+import { openCustomerVendorConsole } from '../../desktop-app/controller-support/customer-mac-vendor-console';
 
 const namespace = 'customer-mac-vendor-guests-v1';
 const uid = () => process.getuid!();

@@ -6,39 +6,37 @@ export type VmResult<Value = void> = { ok: true; value: Value } | {
   reason: string;
 };
 
-export type VmTransport = {
-  origin: string;
-  close(): Promise<void>;
-};
+export type VmObservation = 'unallocated' | 'setup-stopped' | 'stopped' | 'running' | 'unresolved';
 
 export interface VmModule {
-  /** Allocate owned VM files from the verified base image without starting the VM. Fails on unsupported hosts, conflicting custody, image verification or allocation errors. */
-  create(computer: VmComputer): Promise<VmResult>;
-  /** Start an existing VM after admission; success means the engine is running, not that guest setup completed. Fails for missing files, invalid state, capacity or engine startup errors. */
+  /** Inspect verified native custody without mutating it. Report stopped/running only for an owned, bootstrapped VM. Report setup-stopped for an owned VM which can resume setup. Report unallocated only if allocation and guest setup never took effect. */
+  inspect(computer: VmComputer): Promise<VmResult<VmObservation>>;
+  /** Allocate an owned VM, boot it and verify that its guest runtime is ready. */
+  provision(computer: VmComputer): Promise<VmResult>;
+  /** Start an existing VM and reconnect to its installed guest runtime. */
   start(computer: VmComputer): Promise<VmResult>;
   /** Shut down and confirm exit before releasing capacity. Fails if ownership cannot be verified, shutdown times out or the engine remains active. */
   stop(computer: VmComputer): Promise<VmResult>;
-  /** Grow a stopped VM's disk to the requested GB and arrange guest volume growth where needed. Fails on shrink, active VM, insufficient space or disk/volume errors. */
-  resizeDisk(computer: VmComputer, diskGB: number): Promise<VmResult>;
   /** Delete a stopped VM's owned assets only. Fails if active, custody is uncertain or cleanup cannot be confirmed. */
   delete(computer: VmComputer): Promise<VmResult>;
-  /** Idempotently install and verify the runtime inside the owned running guest. Fails on guest readiness, artifact verification, install or runtime verification errors; does not sign in for the guest. */
-  firstBootBootstrap(computer: VmComputer): Promise<VmResult>;
-  /** Return a closeable authenticated loopback route bound to the install and VM, without exposing guest tokens. Fails if the guest is down, custody or authentication fails, or the relay cannot bind. */
-  openLocalTransport(computer: VmComputer): Promise<VmResult<VmTransport>>;
 }
 
-function unavailableModule(platform: string): VmModule {
-  const unavailable = async (): Promise<Extract<VmResult, { ok: false }>> => ({
-    ok: false, code: 'not-available', reason: `${platform} VM engine is not available on this build.`,
-  });
+export function unavailableVm(platform: VmPlatform): Extract<VmResult, { ok: false }> {
+  const engine = platform === 'darwin' ? 'macOS Virtualization' : 'Windows OpenVMM';
   return {
-    create: unavailable, start: unavailable, stop: unavailable, resizeDisk: unavailable,
-    delete: unavailable, firstBootBootstrap: unavailable, openLocalTransport: unavailable,
+    ok: false, code: 'not-available', reason: `${engine} VM engine is not available on this build.`,
   };
 }
 
-export const vmModules: Readonly<Record<VmPlatform, VmModule>> = {
-  darwin: unavailableModule('macOS Virtualization'),
-  win32: unavailableModule('Windows OpenVMM'),
-};
+// The embedded API and the Electron main process can be bundled independently.
+const native = globalThis as typeof globalThis & { __aglitDesktopVmEngine?: { profile:string; platform:VmPlatform; module:VmModule } };
+
+export function registerDesktopVmModule(profile:string,platform:VmPlatform,module:VmModule):void {
+  if(platform!==process.platform||native.__aglitDesktopVmEngine)throw Error('Original Desktop VM engine owner required');
+  native.__aglitDesktopVmEngine=Object.freeze({profile,platform,module:Object.freeze(module)});
+}
+
+export function desktopVmModule(profile:string,platform:VmPlatform):VmModule|undefined {
+  const installed=native.__aglitDesktopVmEngine;
+  return installed?.profile===profile&&installed.platform===platform?installed.module:undefined;
+}

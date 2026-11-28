@@ -1,2 +1,2 @@
 // Compatibility only; native controller ownership lives outside the guest package.
-export * from '../../host-app/electron/local-account-key-store';
+export * from '../controller-support/local-account-key-store';

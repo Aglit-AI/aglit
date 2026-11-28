@@ -13,7 +13,7 @@ local-ISO fallback if Microsoft requires a browser download. Mac uses its
 admitted native restore/import flow. An installer download supplies no Windows license.
 
 For local development, use `pnpm dev` from the owned checkout for the shared
-Console/Public API and native Host stack, or `pnpm --filter @aglit-ai/host-app dev`
+Console/Public API and native Host stack, or `pnpm --filter @aglit-ai/desktop-store-controller dev`
 for the Host entry. Prepare the platform's dependencies explicitly first.
 `--compile-only` compiles without starting an app or VM. Mac source development
 runs the signed Apple Development Host; Windows uses its registered native
@@ -45,7 +45,7 @@ verification and custody. Its desktop appears through the visible Host stream. S
 [Release privacy](RELEASE-PRIVACY.md) defines the host-only payload, distribution
 checks and compatibility with the established installers.
 
-`@aglit-ai/host-app` owns the native controller entry points and VM maintenance tooling. The controller sets up and displays the local mini computer; AI and browser execution run inside the VM. Native setup, controller lifecycle and host packaging live in `packages/host-app/electron` and this package’s build scripts/configs. `@aglit-ai/host-setup-shared` contains only setup UI, native protocols and the small shared account/hardware primitives. The guest desktop retains compatibility re-exports; the host compiler rejects desktop-package source. Product chat, tasks and controllable-stream UI remain the existing guest/Console product, rather than a second host dashboard.
+Desktop owns the native controller entry points and VM maintenance tooling. The controller sets up and displays the local mini computer; AI and browser execution run inside the VM. Native setup, controller lifecycle and host packaging live in `packages/host-app/electron` and this package’s build scripts/configs. `@aglit-ai/host-setup-shared` contains only setup UI, native protocols and the small shared account/hardware primitives. The guest desktop retains compatibility re-exports; the host compiler rejects desktop-package source. Product chat, tasks and controllable-stream UI remain the existing guest/Console product, rather than a second host dashboard.
 
 Model choices in native setup come from the connected account rather than the
 bundled provider list. Codex reads the authenticated ChatGPT model catalog;
@@ -75,7 +75,7 @@ For a Windows secure-storage failure, run this bounded native diagnostic under
 the same Windows user and session as Host:
 
 ```powershell
-powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File packages/host-app/scripts/diagnose-windows-encryption.ps1
+powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File packages/desktop-app/controller-dev/diagnose-windows-encryption.ps1
 ```
 
 It reports whether a fresh user-scoped DPAPI encryption/decryption round trip
@@ -96,8 +96,8 @@ encoding. Administrative restore/factory callers retain their DPAPI-only policy.
 
 Use the signed source entry described in
 [native Mac development](../../docs/agent-guidance/native-mac-development.md).
-Prepare tools once with `node packages/host-app/scripts/prepare-mac-host.cjs`,
-then start `pnpm dev` or `node packages/host-app/scripts/start-mac-host.cjs`.
+Prepare tools once with `node packages/desktop-app/controller-dev/prepare-mac-host.cjs`,
+then start `pnpm dev` or `node packages/desktop-app/controller-dev/start-mac-host.cjs`.
 Use `--desktop-source-root /absolute/existing/checkout` to compile Desktop from
 a separate owned checkout while retaining this Host checkout's original native
 shell and VM. The selected checkout owns its watcher, source manifest and actual
@@ -121,7 +121,7 @@ Desktop reinstall nor VM recreation. Signed loader, native or bundle metadata
 changes use the normal signed-resource workflow and guarded inactive-shell
 migration; see [lifecycle and recovery](docs/source-development-lifecycle.md).
 
-Build with `pnpm --filter @aglit-ai/host-app run build` (optionally append an absolute output directory). The entry point selects production compilation and native priority 19; the frozen compiler verifies actual invocation ownership and source. Package Mac releases with `package:mac` through the required signing gates. The packaged application contains only the explicit compiled host closure.
+Build with `pnpm --filter @aglit-ai/desktop-store-controller run build:controller` (optionally append an absolute output directory). The entry point selects production compilation and native priority 19; the frozen compiler verifies actual invocation ownership and source. Package Mac releases with `package:mac` through the required signing gates. The packaged application contains only the explicit compiled host closure.
 
 Fresh setup opens the app's bundled copy of the same `CustomerSetupEntry` used by
 Console. Its separate browser bundle contains React, React DOM and the shared

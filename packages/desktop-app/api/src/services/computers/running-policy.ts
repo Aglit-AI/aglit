@@ -1,6 +1,6 @@
 import type { Computer, VmComputer } from './model';
 
-export type AvailableVmResources = { cpuCount: number; memoryMiB: number; diskGB: number };
+export type AvailableVmResources = { cpuCount: number; memoryMiB: number; diskGB?: number };
 export type VmAdmission = { ok: true } | { ok: false; code: 'running-limit' | 'insufficient-resources'; reason: string };
 
 export function occupiesVmCapacity(computer: Computer): boolean {
@@ -23,10 +23,14 @@ export function admitVmStart(
     return { ok: true };
   }
   if (!windowsAvailable) return { ok: false, code: 'insufficient-resources', reason: 'Windows host capacity could not be measured.' };
+  const requiresAllocation = computer.state.status !== 'stopped';
+  if (requiresAllocation && windowsAvailable.diskGB === undefined) return {
+    ok: false, code: 'insufficient-resources', reason: 'Windows host disk capacity could not be measured.',
+  };
   const limits = [
     ['CPU', 'cores', computer.resources.cpuCount, windowsAvailable.cpuCount],
     ['memory', 'MiB', computer.resources.memoryMiB, windowsAvailable.memoryMiB],
-    ['disk', 'GB', computer.resources.diskGB, windowsAvailable.diskGB],
+    ...(requiresAllocation ? [['disk', 'GB', computer.resources.diskGB, windowsAvailable.diskGB ?? 0] as const] : []),
   ] as const;
   const shortages = limits.filter(([, , needed, available]) => needed > available)
     .map(([name, unit, needed, available]) => `${name}: needs ${needed} ${unit}, ${available} ${unit} available`);

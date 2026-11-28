@@ -7,7 +7,6 @@ if (require.main === module) {
 // Pipeline uses the native host compiler/signing pipeline with an explicit artifact flavor.
 // No inferred factory qualification receipt or installation/publication here.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const {createRequire}=require('node:module');
 const schema=require('./pipeline-host-producer.schema.json');
 const {parseWindowsPublisher}=require('./customer-windows-signature.cjs');
 const inputs={
@@ -90,13 +89,15 @@ async function produce({producer,job,source,workspace,run,authorize,log,allowUns
  const recipeSha256=job.hostProducerAdmission?require('./pipeline-host-producer-admission.cjs').parseReference(job.hostProducerAdmission).recipeSha256:undefined;
  const hostIdentity=cache?await cache.identity({source,producer,recipeSha256,dependencyRoot}):null;
  if(cache){const reused=await cache.load({workspace,identity:hostIdentity,producer,job,source});if(reused){await admitInputs(producer,{scope:inputScope});await authorize();if(git(['rev-parse','HEAD'])!==job.sha||git(['status','--porcelain','--untracked-files=no']))throw Error('Frozen host source changed during cache admission');log(JSON.stringify({hostProducerCache:{jobId:job.id,state:'verified-signed-hit',requestedSourceCommit:job.sha,artifactSourceCommit:reused.receipt.artifactSourceCommit,hostInputSha256:hostIdentity.sha256,finishedAt:Date.now()}}));return reused.binding;}}
- const controller=path.join(source,'packages/host-app/.build/customer-controller-'+job.id),output=path.join(source,'release/customer-'+job.id);
+ const [controller,output]=require('./controller-output-layout.cjs').hostOutputPaths(source,job.sha,job.id);
  const managed=producer.buildFlavor==='managed-existing-vm';
- const entrySchema=require(managed?'./managed-controller-entry.schema.json':producer.setupSource?'./customer-controller-entry-v2.schema.json':'./customer-controller-entry.schema.json'),version=JSON.parse(fs.readFileSync(path.join(source,'packages/host-app/package.json'))).version;
+ const {desktopPath,frozenToolchainPath,toolchainRequire}=require('./store-controller-toolchain.cjs');
+ const packagePath=frozenToolchainPath(source,job.sha);
+ const entrySchema=require(managed?'./managed-controller-entry.schema.json':producer.setupSource?'./customer-controller-entry-v2.schema.json':'./customer-controller-entry.schema.json'),version=require('./package-release-version.cjs').packageVersion(source,'host-app',job.sha);
  const entry=Object.fromEntries(Object.entries(entrySchema.properties).map(([key,rule])=>[key,key==='sourceCommit'?job.sha:key==='version'?version:rule.const]));
  require('./package-customer-mac.cjs').validate(entrySchema,entry);
  const entryPath=path.join(workspace.root,'customer-controller-entry.json');fs.writeFileSync(entryPath,JSON.stringify(entry),{flag:'wx',mode:0o600});
- const env={NODE_ENV:'production',AGLIT_LOW_RESOURCE_SERIALIZE:'1',AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT:'0',AGLIT_LOW_RESOURCE_NICE:'19',AGLIT_CUSTOMER_ENTRY_MANIFEST:entryPath,AGLIT_CUSTOMER_CONTROLLER_BUILD:path.join(controller,'customer-controller-build.json'),AGLIT_CUSTOMER_OUTPUT_DIR:output,AGLIT_CUSTOMER_WINDOWS_ALLOW_UNSIGNED_MANAGED:managed&&producer.platform==='win'&&!producer.windowsPublisher&&allowUnsignedWindows===true?'1':'0',...Object.fromEntries(Object.entries(producer.inputs).map(([key,value])=>[key,value.path]))};
+ const env={NODE_ENV:'production',AGLIT_STORE_CONTROLLER_TOOLCHAIN:packagePath===desktopPath?'desktop':'legacy',AGLIT_LOW_RESOURCE_SERIALIZE:'1',AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT:'0',AGLIT_LOW_RESOURCE_NICE:'19',AGLIT_CUSTOMER_ENTRY_MANIFEST:entryPath,AGLIT_CUSTOMER_CONTROLLER_BUILD:path.join(controller,'customer-controller-build.json'),AGLIT_CUSTOMER_OUTPUT_DIR:output,AGLIT_CUSTOMER_WINDOWS_ALLOW_UNSIGNED_MANAGED:managed&&producer.platform==='win'&&!producer.windowsPublisher&&allowUnsignedWindows===true?'1':'0',...Object.fromEntries(Object.entries(producer.inputs).map(([key,value])=>[key,value.path]))};
  if(producer.setupSource)env.AGLIT_CUSTOMER_SETUP_SOURCE=producer.setupSource;
  // The ordinary builder itself rejects signing bypasses inherited by a runner.
  if(producer.platform==='mac'){env.CSC_NAME=producer.publisherIdentity.slice('Developer ID Application: '.length);env.APPLE_NOTARY_PROFILE=producer.notaryProfile;}
@@ -106,13 +107,14 @@ async function produce({producer,job,source,workspace,run,authorize,log,allowUns
   await authorize();
   await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-host-'+job.id,'--wait-ms','7200000','--',process.execPath,'scripts/dev/low-resource-run.js','--',process.execPath,...args],{cwd:source,env});
  };
- await queued(['packages/host-app/scripts/build.cjs',controller]);
+ const controllerBuild='packages/desktop-app/scripts/build-store-controller.cjs';
+ await queued([fs.existsSync(path.join(source,controllerBuild))?controllerBuild:'packages/host-app/scripts/build.cjs',controller]);
  if(!managed){
   env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY=path.join(workspace.root,'oauth-proxy');
   await queued(['scripts/dev/stage-oauth-proxy.mjs',env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY]);
  }
  const compiledAt=Date.now();await admitInputs(producer,{scope:inputScope});
- const own=createRequire(path.join(source,'packages/host-app/package.json'));
+ const own=toolchainRequire(source,packagePath);
  const builder=own.resolve('electron-builder/cli.js');
  // Parallel Windows packages must not share extraction/signing scratch files.
  if(producer.platform==='win'){
@@ -129,7 +131,10 @@ async function produce({producer,job,source,workspace,run,authorize,log,allowUns
   const keychain=require(path.join(source,'packages/desktop-app/scripts/utils/managed-macos-signing-keychain.js')).prepareManagedMacSigningKeychain({log,warn:log});
   if(keychain)env.CSC_KEYCHAIN=keychain;
  }
- await queued([builder,'--publish','never','--projectDir',path.join(source,'packages/host-app'),'--config',path.join(source,'packages/host-app',producer.platform==='mac'?'electron-builder.customer.config.cjs':'electron-builder.windows-controller.config.cjs'),...(producer.platform==='mac'?['--mac','--arm64','--dir']:['--win','--x64'])]);
+ const config=producer.platform==='mac'?'electron-builder.customer.config.cjs':'electron-builder.windows-controller.config.cjs';
+ const desktopConfig=path.join(source,'packages/desktop-app',config);
+ const builderConfig=fs.existsSync(desktopConfig)?desktopConfig:path.join(source,'packages/host-app',config);
+ await queued([builder,'--publish','never','--projectDir',path.join(source,packagePath),'--config',builderConfig,...(producer.platform==='mac'?['--mac','--arm64','--dir']:['--win','--x64'])]);
  const packagedAt=Date.now();
  if(producer.platform==='mac'){
   await queued(['scripts/deploy/package-customer-mac.cjs','--app',path.join(output,'mac-arm64/Aglit AI.app'),'--output',path.join(workspace.outputs,'customer-mac'),'--version',version,'--source',job.sha,'--identity',producer.publisherIdentity,'--notary-profile',producer.notaryProfile]);

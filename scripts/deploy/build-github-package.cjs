@@ -3,7 +3,6 @@
 // Native packaging only. Never uploads source, artifacts, logs or credentials.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawn,spawnSync,execFileSync}=require('node:child_process');
-const {createRequire}=require('node:module');
 const receiptCustody=require('./package-build-receipt.cjs');
 const {parseWaitingFrame}=require('./heavy-deploy-lease-disk-admission.cjs');
 const runningCapacity=require('./package-output-build-capacity.cjs');
@@ -45,7 +44,7 @@ function buildInside(packageName,platform,policy,reservation){
  const reserved=reservation?receiptCustody.assertBuildReservation(reservation,packageName,platform,root,source,operation):null;
  const suffix=operation??(reserved?reserved.outputSuffix:crypto.randomUUID());
  need(platform!=='mac'||reserved,'A Mac package build needs its reserved output');
- const outputs=reserved?reserved.outputs:receiptCustody.plannedOutputs(root,packageName,platform,suffix);
+ const outputs=reserved?reserved.outputs:receiptCustody.plannedOutputs(root,packageName,platform,suffix,undefined,source);
  const workspace=outputs.workspace;
  if(reserved?.allocation){require('./package-output-lifecycle.cjs').assertAllocation(reservation);require('./package-output-allocation.cjs').allocate(reserved.allocation);}
  else{fs.mkdirSync(path.dirname(workspace),{recursive:true,mode:0o700});fs.mkdirSync(workspace,{mode:0o700});}
@@ -78,10 +77,28 @@ function buildInside(packageName,platform,policy,reservation){
     // Prepare the full frozen graph before the SDK prebuild can replace it.
     run(['-e',"require('./scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies('packages/desktop-app')"],env,'dependencies');
     env.AGLIT_MAC_DESKTOP_DEPENDENCIES_ROOT=root;
+    const vmGuestManifest=process.env.AGLIT_DESKTOP_MAC_VM_GUEST_MANIFEST;
+    if(vmGuestManifest){
+     const output=path.join(workspace,'desktop-mac-vm-runtime');
+     run(['scripts/deploy/build-mac-store-runtime.cjs','--desktop','--output',output,'--node-headers',workspace,
+       '--version',version,'--guest-manifest',vmGuestManifest],env,'desktop-native-vm');
+     env.AGLIT_DESKTOP_MAC_VM_RUNTIME_BUILD=path.join(output,'runtime-build.json');
+    }
    }
    if(['mac','win'].includes(platform)){
     env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY=path.join(workspace,'oauth-proxy');
     run(['scripts/dev/stage-oauth-proxy.mjs',env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY],env);
+   }
+   if(platform==='win'&&process.env.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT){
+    need(!unsigned&&require('../../packages/desktop-app/scripts/utils/windows-artifact-signing.cjs').settings(env),
+      'Windows Desktop VM builds require the existing Windows Artifact Signing configuration');
+    run(['-e',"require('./scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies('packages/desktop-app')"],env,'desktop-native-dependencies');
+    const nativeOutput=path.join(workspace,'desktop-openvmm');
+    const pin=env.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT_SHA256;
+    need(/^[a-f0-9]{64}$/.test(pin||''),'Windows Desktop VM native input must be pinned in the Desktop runner descriptor');
+    run(['scripts/deploy/build-desktop-windows-vm.cjs',source,nativeOutput,env.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT,pin],
+      env,'desktop-native-vm');
+    env.AGLIT_DESKTOP_WINDOWS_VM_BUILD=nativeOutput;
    }
    if(platform==='win'&&(process.env.AGLIT_BUNDLE_RUNTIME_TOOLS||'').trim()!=='0')require('../../packages/desktop-app/scripts/utils/windows-claude-package.cjs').prepareWindowsClaude({projectRoot:root,packageNodeModules:path.join(root,'packages/desktop-app/node_modules')});
    // The normal deploy command requires production configuration. Public builds
@@ -127,13 +144,14 @@ function buildInside(packageName,platform,policy,reservation){
   Object.assign(env,{AGLIT_CUSTOMER_ENTRY_MANIFEST:entryPath,AGLIT_CUSTOMER_CONTROLLER_BUILD:path.join(controller,'customer-controller-build.json'),AGLIT_CUSTOMER_OUTPUT_DIR:outputs.customerOutput});
   if(platform==='win')Object.assign(env,{AGLIT_CUSTOMER_WINDOWS_SIGNED:unsigned?'0':'1',CSC_IDENTITY_AUTO_DISCOVERY:'false'});
   else env.CSC_NAME='Aglit AI, Inc. (8DVJD3J343)';
-  run(['packages/host-app/scripts/build.cjs',controller],env);
+  run(['packages/desktop-app/scripts/build-store-controller.cjs',controller],env);
   if(['mac','win'].includes(platform)){
    env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY=path.join(workspace,'oauth-proxy');
    run(['scripts/dev/stage-oauth-proxy.mjs',env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY],env);
   }
-  const own=createRequire(path.join(root,'packages/host-app/package.json'));
-  run([own.resolve('electron-builder/cli.js'),'--publish','never','--projectDir',path.join(root,'packages/host-app'),'--config',path.join(root,'packages/host-app',platform==='mac'?'electron-builder.customer.config.cjs':'electron-builder.windows-controller.config.cjs'),...(platform==='mac'?['--mac','--arm64','--dir']:['--win','--x64'])],env);
+  const {toolchainPath,toolchainRequire}=require('./store-controller-toolchain.cjs');
+  const own=toolchainRequire(root);
+  run([own.resolve('electron-builder/cli.js'),'--publish','never','--projectDir',path.join(root,toolchainPath()),'--config',path.join(root,platform==='mac'?'packages/desktop-app/electron-builder.customer.config.cjs':'packages/desktop-app/electron-builder.windows-controller.config.cjs'),...(platform==='mac'?['--mac','--arm64','--dir']:['--win','--x64'])],env);
   if(platform==='win')return env.AGLIT_CUSTOMER_OUTPUT_DIR;
   const output=outputs.outputDirectory;
   run(['scripts/deploy/package-customer-mac.cjs','--app',path.join(env.AGLIT_CUSTOMER_OUTPUT_DIR,'mac-arm64/Aglit AI.app'),'--output',output,'--version',version,'--source',source,'--identity','Developer ID Application: Aglit AI, Inc. (8DVJD3J343)','--notary-profile',env.APPLE_NOTARY_PROFILE],env);

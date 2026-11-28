@@ -15,14 +15,14 @@ const rows = Object.freeze([
 // These authored wire/checkpoint contracts are the compatibility boundary, not
 // the unrelated host UI/backend revision. No generated/native proof is inferred.
 const protocolFiles=Object.freeze([
-  'packages/host-app/electron/customer-mac-factory-consumer.schema.json',
-  'packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json',
-  'packages/host-app/electron/customer-mac-desktop-continuation.schema.json',
-  'packages/host-app/electron/customer-mac-desktop-continuation-v3.schema.json',
-  'packages/host-app/electron/customer-tart-bootstrap-transport.schema.json',
-  'packages/host-app/electron/customer-tart-lifetime.schema.json',
-  'packages/host-app/electron/customer-mac-factory-recovery.schema.json',
-  'packages/host-app/electron/customer-mac-factory-runtime-handoff.schema.json',
+  ['customer-mac-factory-consumer.schema.json', 'electron'],
+  ['customer-mac-factory-runtime-handoff.schema.json', 'electron'],
+  ['customer-tart-bootstrap-transport.schema.json', 'electron'],
+  ['customer-tart-lifetime.schema.json', 'electron'],
+  ['customer-mac-desktop-continuation.schema.json', 'controller-support'],
+  ['customer-mac-desktop-continuation-v3.schema.json', 'controller-support'],
+  ['customer-mac-factory-consumer-v3.schema.json', 'controller-support'],
+  ['customer-mac-factory-recovery.schema.json', 'controller-support'],
 ]);
 const denied = () => new Error('Qualified Mac factory catalog and signed native package resources required');
 const stamp = s => [s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
@@ -78,8 +78,20 @@ function admitFactoryHostCompatibility(factorySourceCommit,hostSourceCommit){
   };
   if(git(['rev-parse','HEAD']).toString('utf8').trim()!==hostSourceCommit||git(['cat-file','-t',factorySourceCommit]).toString('utf8').trim()!=='commit')throw denied();
   git(['merge-base','--is-ancestor',factorySourceCommit,hostSourceCommit]);
-  const contracts=protocolFiles.map(relative=>{
-    const current=git(['show',hostSourceCommit+':'+relative]),original=git(['show',factorySourceCommit+':'+relative]);
+  const desktopLayout=commit=>{
+    const marker='packages/desktop-app/controller-support/mac-factory-contract-layout.json';
+    const row=git(['ls-tree',commit,'--',marker]).toString('utf8').trim();
+    if(!row)return false;
+    if(!/^100644 blob [a-f0-9]{40}\t/.test(row))throw denied();
+    return true;
+  };
+  const currentDesktop=desktopLayout(hostSourceCommit),originalDesktop=desktopLayout(factorySourceCommit);
+  const contracts=protocolFiles.map(([name,directory])=>{
+    const desktopPath='packages/desktop-app/'+directory+'/'+name;
+    const archivedPath='packages/host-app/electron/'+name;
+    const relative=currentDesktop?desktopPath:archivedPath;
+    const originalPath=originalDesktop?desktopPath:archivedPath;
+    const current=git(['show',hostSourceCommit+':'+relative]),original=git(['show',factorySourceCommit+':'+originalPath]);
     if(current.length<1||current.length>262144||!current.equals(original))throw denied();
     return{file:path.join(root,relative),bytes:current.length,sha256:createHash('sha256').update(current).digest('hex')};
   });

@@ -1,4 +1,4 @@
-import { mountCustomerControllerAccounts } from '../../host-app/electron/customer-controller-accounts';
+import { mountCustomerControllerAccounts } from '../controller-support/customer-controller-accounts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { app, safeStorage } from 'electron';

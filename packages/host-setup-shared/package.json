@@ -8,7 +8,7 @@
     "react": "^19.2.8"
   },
   "scripts": {
-    "build": "pnpm --filter @aglit-ai/host-app run build",
+    "build": "pnpm --filter @aglit-ai/desktop-store-controller run build:controller",
     "build:native": "tsc -p tsconfig.native.json"
   },
   "exports": {

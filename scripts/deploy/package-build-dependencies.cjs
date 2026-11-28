@@ -21,7 +21,8 @@ function ensurePackageDependencies(directory,{nativeIos=false}={}){
  const mobile=process.platform==='darwin'&&manifest.name==='@aglit-ai/mobile-app'&&relative==='packages/mobile-app'&&/^[a-f0-9]{40}$/.test(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT||'');
  const desktop=manifest.name==='@aglit-ai/desktop-app'&&relative===path.join('packages','desktop-app');
  const windowsDesktop=process.platform==='win32'&&desktop;
- const windowsHost=process.platform==='win32'&&manifest.name==='@aglit-ai/host-app'&&relative===path.join('packages','host-app');
+ const windowsHost=process.platform==='win32'&&((manifest.name==='@aglit-ai/host-app'&&relative===path.join('packages','host-app'))||
+  (manifest.name==='@aglit-ai/desktop-store-controller'&&relative===path.join('packages','desktop-app','store-controller')));
   const cli=manifest.name==='@aglit-ai/cli'&&relative===path.join('packages','cli');
  const directories=cli?[pkg]:[root];
  if(cli)for(const section of ['dependencies','devDependencies','optionalDependencies','peerDependencies'])for(const version of Object.values(manifest[section]||{})){

@@ -1,5 +1,6 @@
 packages:
   - packages/*
+  - packages/desktop-app/store-controller
   - packages/sdk/typescript
 
 allowBuilds:

@@ -139,6 +139,8 @@
   "api/src/utils/base-router.ts",
   "api/src/utils/path-manager.ts",
   "api/src/utils/permission-manager.ts",
+  "controller-support/customer-mac-factory-consumer.ts",
+  "controller-support/customer-mac-guest-custody.ts",
   "electron/main.ts",
   "electron/session-overlay.ts",
   "src/analytics.ts",
@@ -231,5 +233,6 @@
   "src/stores/voiceSessionStore.ts",
   "src/utils/ipc.ts",
   "src/utils/requestSigning.ts",
-  "src/utils/sessionConversationStore.ts"
+  "src/utils/sessionConversationStore.ts",
+  "store-controller/managed-viewer-route-policy.ts"
 ]

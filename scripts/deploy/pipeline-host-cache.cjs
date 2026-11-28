@@ -57,21 +57,29 @@ async function frozenBatch(source, commit, names) {
  if(offset!==output.length)throw Error('Unexpected frozen host batch output');
  return files;
 }
-function dependencyIdentity(lock, yaml) {
+function dependencyIdentity(lock, yaml, packagePath='packages/host-app') {
  const documents=yaml.parseAllDocuments(lock,{uniqueKeys:true});
  if(!documents.length||documents.length>2||documents.some(document=>document.errors.length))throw Error('Known frozen host lock documents required');
  const value=documents.at(-1).toJS({maxAliasCount:0}),environment=documents.length===2?documents[0].toJS({maxAliasCount:0}):null;
  if(environment&&(environment.lockfileVersion!=='9.0'||!environment.importers||!environment.packages||!environment.snapshots))throw Error('Known frozen package-manager environment required');
  if(value?.lockfileVersion!=='9.0'||!value.importers||!value.packages||!value.snapshots)throw Error('Known frozen host dependency lock required');
  const selected={...(environment?{environment}:{}),lockfileVersion:value.lockfileVersion,settings:value.settings??{},overrides:value.overrides??{},patchedDependencies:{},importers:{},packages:{},snapshots:{}};
- const pending=['packages/host-app','packages/host-setup-shared'],queue=[];
+ const pending=[packagePath,'packages/host-setup-shared'],queue=[];
+ const admittedWorkspaces={'@aglit-ai/host-setup-shared':'packages/host-setup-shared','@aglit-ai/cli':'packages/cli'};
  const add=(name,version)=>{
   if(typeof version!=='string'||version.startsWith('link:')||version.startsWith('file:')||version.startsWith('workspace:'))throw Error('Unresolved host dependency denied');
   if(version.startsWith('npm:')){const split=version.lastIndexOf('@');name=version.slice(4,split);version=version.slice(split+1);}
   queue.push(name+'@'+version);
  };
- for(const name of pending){const importer=value.importers[name];if(!importer)throw Error('Host importer missing');selected.importers[name]=importer;
-  for(const section of ['dependencies','devDependencies','optionalDependencies'])for(const [key,row]of Object.entries(importer[section]??{}))add(key,row.version);
+ for(const name of pending){
+  const importer=value.importers[name];if(!importer)throw Error('Host importer missing');selected.importers[name]=importer;
+  for(const section of ['dependencies','devDependencies','optionalDependencies'])for(const [key,row]of Object.entries(importer[section]??{})){
+   if(typeof row.version==='string'&&row.version.startsWith('link:')){
+    const directory=admittedWorkspaces[key];
+    if(!directory||row.specifier!=='workspace:*'||row.version!=='link:'+path.posix.relative(name,directory))throw Error('Unresolved host workspace link denied');
+    if(!pending.includes(directory))pending.push(directory);
+   }else add(key,row.version);
+  }
  }
  while(queue.length){const key=queue.shift();if(Object.hasOwn(selected.snapshots,key))continue;if(Object.keys(selected.snapshots).length>=3000)throw Error('Host dependency closure exceeds bound');
   const snapshot=value.snapshots[key],base=key.split('(')[0],pkg=value.packages[base];if(!snapshot||!pkg)throw Error('Complete host dependency closure required');selected.snapshots[key]=snapshot;selected.packages[base]=pkg;for(const [name,pin]of Object.entries(value.patchedDependencies??{}))if(base===name||base.startsWith(name+'('))selected.patchedDependencies[name]=pin;
@@ -83,11 +91,39 @@ function dependencyIdentity(lock, yaml) {
 async function identity({source,producer,recipeSha256,dependencyRoot}) {
  if(recipeSha256!==undefined&&(typeof recipeSha256!=='string'||!/^[a-f0-9]{64}$/.test(recipeSha256)))throw Error('Stable frozen host recipe policy digest required');
  const commit=producer.sourceCommit;
+ const {desktopPath,frozenToolchainPath}=require('./store-controller-toolchain.cjs');
+ const packagePath=frozenToolchainPath(source,commit),desktop=packagePath===desktopPath;
  // Public Worker OpenAPI declarations are erased and are not host compiler or
  // managed viewer-policy inputs. Keep the three actual runtime/viewer schemas,
  // remaining types source and native/package/signing inputs in this identity.
  const roots=['packages/desktop-app/scripts/utils/build-info-fingerprint.js','packages/pipeline-app/scripts/package-cd-build-current.cjs','packages/pipeline-app/scripts/package-cd-capacity-status.cjs','packages/pipeline-app/scripts/package-cd-dispatcher.cjs','packages/pipeline-app/scripts/package-cd-storage.cjs','packages/pipeline-app/src/package-cd-report.cjs','packages/host-app','packages/host-setup-shared','packages/types/schema','packages/types/src','scripts/deploy','scripts/vm/mac/customer-factory-qualification',...(producer.setupSource?['scripts/vm/mac/customer-vendor-bootstrap.schema.json','scripts/vm/mac/customer-vendor-bootstrap-native.swift','scripts/vm/mac/customer-vendor-bootstrap.swift']:[]),'scripts/sync/sync-runtime-api.js','scripts/sync/boolean-schema-type.js','scripts/sync/write-file-if-changed.js','scripts/dev/low-resource-run.js','scripts/dev/cpu-work-capacity.js','scripts/dev/task-worktree-profile.json','assets/icons/icon.icns','assets/icons/icon.ico','package.json','pnpm-workspace.yaml','.npmrc','patches'];
- const names=(await executeFile('git',['-C',source,'ls-tree','-r','--name-only',commit,'--',...roots],{encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:30000,maxBuffer:2*1024**2})).stdout.trim().split('\n').filter(Boolean).filter(name=>!name.startsWith('scripts/deploy/')||/^(?:customer-|managed-controller|managed-host|package-customer|package-output-|package-(?:build-receipt|receipt-files)\.cjs$|pipeline-(?:build-workspace|build-lane|output-volume)\.(?:cjs|py)$|pipeline-runner-endpoint\.cjs$|write-customer|pipeline-host-(?:producer|cache)|with-heavy-deploy-lease|heavy-deploy-lease)/.test(path.basename(name))).filter(name=>!name.startsWith('patches/')||/app-builder-lib/.test(name)).filter(name=>!/^packages\/types\/(?:schema\/public-api\.openapi\.yaml|src\/generated\/public-api-types\.ts)$/.test(name)).sort();
+ if(desktop)roots.push(
+  'packages/desktop-app/store-controller',
+  'packages/desktop-app/controller-support',
+  'packages/desktop-app/electron',
+  'packages/desktop-app/native',
+  'packages/desktop-app/schema',
+  'packages/desktop-app/electron-builder.customer.config.cjs',
+  'packages/desktop-app/electron-builder.windows-controller.config.cjs',
+  'packages/desktop-app/scripts/build-store-controller.cjs',
+  'packages/desktop-app/scripts/compile-store-controller.cjs',
+  'packages/desktop-app/scripts/generate-managed-viewer-policy.mjs',
+  'packages/desktop-app/scripts/windows-native-build-require.cjs',
+  'packages/desktop-app/scripts/windows-host-execution.cjs',
+  'packages/desktop-app/scripts/build-windows-profile-acl.cjs',
+  'packages/desktop-app/scripts/build-windows-openvmm-assets.cjs',
+  'packages/desktop-app/scripts/windows-openvmm-pins.cjs',
+  'packages/desktop-app/scripts/run-windows-native-compiler.cjs',
+  'packages/desktop-app/scripts/run-windows-native-compiler.ps1',
+  'packages/desktop-app/scripts/utils/customer-oauth-proxy-resources.cjs',
+  'packages/desktop-app/windows-store-identity.json',
+  'packages/desktop-app/resources/entitlements.customer-controller.plist',
+  'packages/desktop-app/resources/PrivacyInfo.mac-store.xcprivacy',
+  'packages/desktop-app/resources/customer-windows-unattended.xml',
+  'packages/desktop-app/resources/customer-windows-postinstall.cmd',
+  'packages/desktop-app/resources/installer.nsh',
+ );
+ const names=(await executeFile('git',['-C',source,'ls-tree','-r','--name-only',commit,'--',...roots],{encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:30000,maxBuffer:2*1024**2})).stdout.trim().split('\n').filter(Boolean).filter(name=>!name.startsWith('scripts/deploy/')||desktop&&['store-controller-toolchain.cjs','prepare-mini-computer-cli.cjs','pipeline-host-dependencies.cjs','controller-output-layout.cjs'].includes(path.basename(name))||/^(?:customer-|managed-controller|managed-host|package-customer|package-output-|package-(?:build-receipt|receipt-files)\.cjs$|pipeline-(?:build-workspace|build-lane|output-volume)\.(?:cjs|py)$|pipeline-runner-endpoint\.cjs$|write-customer|pipeline-host-(?:producer|cache)|with-heavy-deploy-lease|heavy-deploy-lease)/.test(path.basename(name))).filter(name=>!name.startsWith('patches/')||/app-builder-lib/.test(name)).filter(name=>!/^packages\/types\/(?:schema\/public-api\.openapi\.yaml|src\/generated\/public-api-types\.ts)$/.test(name)).sort();
  if(!names.length||names.length>4096)throw Error('Bounded frozen host source closure required');
  const frozen=await frozenBatch(source,commit,[...names,'pnpm-lock.yaml']);
  const files=[];for(const name of names){files.push([name,digest(frozen.get(name))]);if(files.length%32===0)await new Promise(resolve=>setImmediate(resolve));}
@@ -103,7 +139,7 @@ async function identity({source,producer,recipeSha256,dependencyRoot}) {
  if(process.platform==='darwin')toolchain.osBuild=(await executeFile('/usr/bin/sw_vers',['-buildVersion'],{encoding:'utf8',timeout:10000,maxBuffer:4096})).stdout.trim();
  if(process.platform==='darwin')toolchain.xcode=(await executeFile('/usr/bin/xcodebuild',['-version'],{encoding:'utf8',timeout:15000,maxBuffer:65536})).stdout.trim();
  const sourceIdentity=producer.setupSource?{files,...(recipeSha256?{recipeSha256}:{}),setupSource:producer.setupSource}:recipeSha256===undefined?files:{files,recipeSha256};
- const value={sourceSha256:digest(JSON.stringify(sourceIdentity)),dependencySha256:dependencyIdentity(lock,yaml),toolchainSha256:digest(JSON.stringify(toolchain)),platform:producer.platform,arch:process.arch,buildFlavor:producer.buildFlavor??'customer-full',inputs:Object.entries(producer.inputs).map(([key,input])=>[key,input.sha256]).sort((a,b)=>a[0].localeCompare(b[0])),publisher:producer.platform==='mac'?producer.publisherIdentity:producer.windowsPublisher?JSON.stringify(producer.windowsPublisher):'unsigned'};
+ const value={sourceSha256:digest(JSON.stringify(sourceIdentity)),dependencySha256:dependencyIdentity(lock,yaml,packagePath),toolchainSha256:digest(JSON.stringify(toolchain)),platform:producer.platform,arch:process.arch,buildFlavor:producer.buildFlavor??'customer-full',inputs:Object.entries(producer.inputs).map(([key,input])=>[key,input.sha256]).sort((a,b)=>a[0].localeCompare(b[0])),publisher:producer.platform==='mac'?producer.publisherIdentity:producer.windowsPublisher?JSON.stringify(producer.windowsPublisher):'unsigned'};
  return {value,sha256:digest(JSON.stringify(value))};
 }
 function parse(value) {

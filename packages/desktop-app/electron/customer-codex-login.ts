@@ -1,2 +1,2 @@
 // Compatibility only; native controller ownership lives outside the guest package.
-export * from '../../host-app/electron/customer-codex-login';
+export * from '../controller-support/customer-codex-login';

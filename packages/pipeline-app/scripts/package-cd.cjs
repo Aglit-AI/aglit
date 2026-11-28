@@ -123,9 +123,12 @@ async function run(directory, args, sourceCommit, stateDirectory, onCommand, nat
     if(artifactImport.builder!==undefined)require('../../../scripts/deploy/public-api-artifact-handoff.cjs').builderSelector(artifactImport.builder);
     if(stepId!=='build'||args.length!==4||args[0]!=='--dir'||args[1]!=='packages/public-api'||args[2]!=='run'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(artifactImport.builderRunId||'')||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(artifactImport.targetId||'')||nativeBuildInput!==undefined||employeeId!==undefined)throw Error('Closed PublicAPI build artifact import required');
   }
+  const toolchain=require('../../../scripts/deploy/store-controller-toolchain.cjs');
+  const executionArgs=args[0]==='--dir'&&args[1]===toolchain.legacyPath?
+    [args[0],toolchain.frozenPackageCommandPath(directory,sourceCommit),...args.slice(2)]:args;
   const execute=async(begin,onOutput)=>{
     const executable=artifactImport?process.execPath:command.executable;
-    const selected=artifactImport?[path.join(directory,'scripts/deploy/public-api-artifact-handoff.cjs'),'--import','--target',artifactImport.targetId,'--source',sourceCommit,'--run',artifactImport.builderRunId,...(artifactImport.builder!==undefined?['--builder',artifactImport.builder]:[])]:[...command.args,...args];
+    const selected=artifactImport?[path.join(directory,'scripts/deploy/public-api-artifact-handoff.cjs'),'--import','--target',artifactImport.targetId,'--source',sourceCommit,'--run',artifactImport.builderRunId,...(artifactImport.builder!==undefined?['--builder',artifactImport.builder]:[])]:[...command.args,...executionArgs];
     const result=await storage.run(executable,selected,{cwd:directory,stdio:'inherit',shell:false,env},storage.configuration(directory,stateDirectory),()=>{onCommand?.();begin?.();sourceAdmission?.(env);},onOutput);
     if(artifactImport){
       const state=JSON.parse(fs.readFileSync(path.join(stateDirectory,artifactImport.targetId+'.json'),'utf8')),attempt=state.execution?.attempts.at(-1);
@@ -186,10 +189,12 @@ function targetForRecovery(config,target,state){
 }
 
 function manifest(directory, packagePath, buildScript) {
-  const pkg = JSON.parse(fs.readFileSync(path.join(directory, packagePath, 'package.json'), 'utf8'));
+  const toolchain=require('../../../scripts/deploy/store-controller-toolchain.cjs');
+  const manifestPath=packagePath===toolchain.legacyPath?toolchain.frozenPackageCommandPath(directory,git(directory,['rev-parse','HEAD'])):packagePath;
+  const pkg = JSON.parse(fs.readFileSync(path.join(directory,manifestPath,'package.json'), 'utf8'));
   if (typeof pkg.name !== 'string' || !/^(?:@[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*\/)?[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*$/.test(pkg.name)) throw Error(`${packagePath} requires a valid package name`);
   if (typeof pkg.scripts?.[buildScript] !== 'string' || !pkg.scripts[buildScript].trim()) throw Error(`${packagePath} has no build script ${buildScript}`);
-  return pkg;
+  return packagePath===toolchain.legacyPath?{...pkg,name:'@aglit-ai/host-app'}:pkg;
 }
 function releaseDocumentation(file) {
   // Package Markdown may be a shipped prompt or skill. Only established
@@ -257,7 +262,7 @@ function reportPackageName(target, state) {
   if (state.package !== undefined && state.package !== target.package) throw Error('Report state belongs to another package');
   // Retired/quarantined release checkouts may be absent. Keep display metadata
   // from release admission; legacy states use the controller's committed manifest.
-  const name = state.packageName ?? JSON.parse(fs.readFileSync(path.join(__dirname, '../../..', target.package, 'package.json'), 'utf8')).name;
+  const name = state.packageName ?? (target.package==='packages/host-app'?'@aglit-ai/host-app':JSON.parse(fs.readFileSync(path.join(__dirname, '../../..', target.package, 'package.json'), 'utf8')).name);
   if (typeof name !== 'string' || name.length > 128 || !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name)) throw Error('Invalid report package name');
   return name;
 }

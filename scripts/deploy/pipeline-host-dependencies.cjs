@@ -4,6 +4,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
 const {createRequire}=require('node:module');
+const {legacyPath,desktopPath}=require('./store-controller-toolchain.cjs');
 const shortWindows=process.platform==='win32'&&process.arch==='x64'&&process.versions.node.split('.')[0]==='24';
 const PREVIOUS_PROTOCOL=shortWindows?'aglit-host-dependencies-v5-win-short32-copy':'aglit-host-dependencies-v3-copy';
 const PROTOCOL=shortWindows?'aglit-host-dependencies-v6-win-source-workspaces-copy':'aglit-host-dependencies-v4-source-workspaces-copy';
@@ -30,11 +31,11 @@ function sourceWorkspaces(host,frozen){
  }
  return workspaces;
 }
-function projectSourceWorkspaces(host,hostImporter,sharedRows,lock,workspaces){
+function projectSourceWorkspaces(host,hostImporter,sharedRows,lock,workspaces,packagePath){
  const importer={...hostImporter,dependencies:{...hostImporter.dependencies,...sharedRows}};
  for(const section of ['devDependencies','optionalDependencies'])if(importer[section])importer[section]={...importer[section]};
  for(const workspace of workspaces){
-  const linked=hostImporter[workspace.section]?.[workspace.name],expected='link:'+path.posix.relative('packages/host-app',workspace.directory);
+  const linked=hostImporter[workspace.section]?.[workspace.name],expected='link:'+path.posix.relative(packagePath,workspace.directory);
   if(!linked||Object.keys(linked).sort().join(',')!=='specifier,version'||linked.specifier!==workspace.pin||linked.version!==expected)throw Error('Exact frozen Host workspace link required');
   const original=lock.importers[workspace.directory];if(!original)throw Error('Frozen source workspace importer unavailable');
   for(const section of ['dependencies','devDependencies','optionalDependencies'])for(const [name,row]of Object.entries(original[section]??{})){
@@ -71,7 +72,8 @@ function assertRegistryWorkspaces(host,source,frozen){
  manifests.push('packages/sdk/typescript/package.json');
  for(const name of manifests){if(name==='packages/host-app/package.json'||!fs.existsSync(path.join(source,name)))continue;const pkg=JSON.parse(frozen(name,1024**2));if(names.has(pkg.name))throw Error('Host dependency on a local workspace requires explicit projection support');}
 }
-function planHostDependencies(source,revision,dependencyRoot,lane){
+function planHostDependencies(source,revision,dependencyRoot,lane,{desktopStore=false}={}){
+ const packagePath=desktopStore?desktopPath:legacyPath;
  if(!/^[a-f0-9]{40}$/.test(revision)||!path.isAbsolute(source)||fs.realpathSync(source)!==source)throw Error('Canonical frozen host source required');
  const files=new Map();
  const frozen=(name,maximum=32*1024**2)=>{
@@ -80,7 +82,7 @@ function planHostDependencies(source,revision,dependencyRoot,lane){
   const bytes=fs.readFileSync(file),expected=execFileSync('git',['-C',source,'show',revision+':'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:maximum,timeout:30000});
   if(!bytes.equals(expected))throw Error('Host dependency input differs from frozen Git');return bytes;
  };
- const root=JSON.parse(frozen('package.json',1024**2)),originalHost=JSON.parse(frozen('packages/host-app/package.json',1024**2)),shared=JSON.parse(frozen('packages/host-setup-shared/package.json',1024**2));
+ const root=JSON.parse(frozen('package.json',1024**2)),originalHost=JSON.parse(frozen(packagePath+'/package.json',1024**2)),shared=JSON.parse(frozen('packages/host-setup-shared/package.json',1024**2));
  if(shared.name!=='@aglit-ai/host-setup-shared')throw Error('Exact shared Host setup package required');
  const sharedDependencies=shared.dependencies??{};
  for(const [name,pin]of Object.entries(sharedDependencies)){if(typeof pin!=='string'||/^(?:workspace:|link:|file:)/.test(pin)||originalHost.dependencies?.[name]!==undefined&&originalHost.dependencies[name]!==pin)throw Error('Compatible locked shared Host dependencies required');}
@@ -91,7 +93,7 @@ function planHostDependencies(source,revision,dependencyRoot,lane){
  if(!realParser.startsWith(dependencyRoot+path.sep)||JSON.parse(fs.readFileSync(realParser)).version!==root.devDependencies?.yaml||!/^\d+\.\d+\.\d+$/.test(root.devDependencies?.yaml??''))throw Error('Exact frozen YAML parser must be provisioned in the runner runtime');
  const yaml=own('yaml');
  const docs=bytes=>{const values=yaml.parseAllDocuments(bytes.toString('utf8'),{uniqueKeys:true});if(!values.length||values.some(d=>d.errors.length))throw Error('Valid unique-key host dependency YAML required');return values.map(d=>d.toJS({maxAliasCount:0}));};
- if(host.name!=='@aglit-ai/host-app'||!root.packageManager||!/^pnpm@\d+\.\d+\.\d+(?:\+sha(?:224|256|384|512)\.[a-f0-9]+)?$/.test(root.packageManager))throw Error('Exact host package and package-manager pin required');
+ if(host.name!==(desktopStore?'@aglit-ai/desktop-store-controller':'@aglit-ai/host-app')||!root.packageManager||!/^pnpm@\d+\.\d+\.\d+(?:\+sha(?:224|256|384|512)\.[a-f0-9]+)?$/.test(root.packageManager))throw Error('Exact host package and package-manager pin required');
  for(const section of sections)for(const pin of Object.values(host[section]??{}))
   if(typeof pin!=='string'||/^(?:workspace:|link:|file:)/.test(pin))throw Error('Host-only installer requires independently locked registry dependencies');
  for(const name of ['preinstall','install','postinstall','prepare','prepublish','pnpm:devPreinstall'])if(host.scripts?.[name]||root.scripts?.[name])throw Error('Host lifecycle script requires explicit projection support');
@@ -102,10 +104,10 @@ function planHostDependencies(source,revision,dependencyRoot,lane){
  if(policy.pnpmfile||policy.globalPnpmfile||policy.configDependencies)throw Error('Host dependency policy hook requires explicit projection support');
  const locks=docs(frozen('pnpm-lock.yaml'));
  if(locks.length<1||locks.length>2||locks.some(l=>!l||l.lockfileVersion!=='9.0'||!l.importers||!l.packages||!l.snapshots))throw Error('Known frozen lockfile documents required');
- const lock=locks.at(-1),hostImporter=lock.importers['packages/host-app'],sharedImporter=lock.importers['packages/host-setup-shared'];
+ const lock=locks.at(-1),hostImporter=lock.importers[packagePath],sharedImporter=lock.importers['packages/host-setup-shared'];
  if(!hostImporter||!sharedImporter)throw Error('Frozen host and shared setup importers required');
  const sharedRows={};for(const [name,pin]of Object.entries(sharedDependencies)){const row=sharedImporter.dependencies?.[name];if(!row||row.specifier!==pin||hostImporter.dependencies?.[name]&&JSON.stringify(hostImporter.dependencies[name])!==JSON.stringify(row))throw Error('Exact shared setup lock row required');sharedRows[name]=row;}
- const importer=projectSourceWorkspaces(host,hostImporter,sharedRows,lock,workspaces);
+ const importer=projectSourceWorkspaces(host,hostImporter,sharedRows,lock,workspaces,packagePath);
  if(workspaces.length)files.set('source-workspaces.json',Buffer.from(JSON.stringify({kind:'aglit-host-source-workspaces-v1',packages:workspaces})+'\n'));
  assertRegistryWorkspaces(host,source,frozen);
  for(const section of ['dependencies','devDependencies','optionalDependencies'])for(const row of Object.values(importer[section]??{}))
@@ -209,10 +211,10 @@ function planHostDependencies(source,revision,dependencyRoot,lane){
   for(const [name,bytes]of files){const file=path.join(directory,name);let parent=directory;for(const dir of name.split('/').slice(0,-1)){parent=path.join(parent,dir);ownedDirectory(parent);}if(fs.existsSync(file))same(file,bytes);else fs.writeFileSync(file,bytes,{flag:'wx',mode:0o600});}
   verify();
  };
- const verifyLink=()=>{const file=path.join(source,'packages/host-app/node_modules');if(!fs.lstatSync(file).isSymbolicLink()||fs.realpathSync(file)!==path.join(directory,'node_modules'))throw Error('Canonical host dependency link required');};
+ const verifyLink=()=>{const file=path.join(source,packagePath,'node_modules');if(!fs.lstatSync(file).isSymbolicLink()||fs.realpathSync(file)!==path.join(directory,'node_modules'))throw Error('Canonical host dependency link required');};
  const link=()=>require('./pipeline-host-projection-lifecycle.cjs').withSelection(source,directory,()=>{
   if(projectionOwner)require('./pipeline-host-projection-lifecycle.cjs').markSelected(projectionOwner);
-  verify();const target=path.join(directory,'node_modules'),file=path.join(source,'packages/host-app/node_modules');
+  verify();const target=path.join(directory,'node_modules'),file=path.join(source,packagePath,'node_modules');
   if(!fs.statSync(target).isDirectory()||fs.realpathSync(target)!==target)throw Error('Canonical projected host modules required');
   try{const s=fs.lstatSync(file);if(!s.isSymbolicLink())throw Error('Original host modules preserved');
    const previous=fs.realpathSync(file);

@@ -21,6 +21,7 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/asar-closed-inventory.py',
  'scripts/deploy/bootstrap-host-mac-pnpm.cjs',
  'scripts/deploy/build-github-package.cjs',
+ 'scripts/deploy/build-desktop-windows-vm.cjs',
  'scripts/deploy/build-stage.cjs',
  'scripts/deploy/clone-package-publication-asset.py',
  'scripts/deploy/cloudflare-deploy-auth.cjs',
@@ -103,6 +104,8 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/package-build-receipt.cjs',
  'scripts/deploy/package-cd-windows-native-input-contract.cjs',
  'scripts/deploy/package-cd-windows-native-input.cjs',
+ 'scripts/deploy/store-controller-toolchain.cjs',
+ 'scripts/deploy/controller-output-layout.cjs',
  'scripts/deploy/package-cd-windows-native-input.schema.json',
  'scripts/deploy/package-customer-mac.cjs',
  'scripts/deploy/package-native-build-receipt.schema.json',
@@ -322,7 +325,7 @@ function releaseInputs(packageName,platform,readManifest){
  if(!['host-app','desktop-app'].includes(packageName)||!['mac','win'].includes(platform)||typeof readManifest!=='function')throw Error('release-input-scope');
  const paths=new Set(),seen=new Set();
  const include=(folder,expected)=>{
-  if(!/^[a-z0-9][a-z0-9-]*$/.test(folder)||seen.size>=32&&!seen.has(folder))throw Error('release-input-scope');
+  if((folder!=='desktop-app/store-controller'&&!/^[a-z0-9][a-z0-9-]*$/.test(folder))||seen.size>=32&&!seen.has(folder))throw Error('release-input-scope');
   if(seen.has(folder))return;seen.add(folder);
   const relative='packages/'+folder,manifest=readManifest(relative+'/package.json');
   if(!manifest||typeof manifest!=='object'||Array.isArray(manifest)||manifest.name!==expected)throw Error('release-input-scope');
@@ -341,7 +344,14 @@ function releaseInputs(packageName,platform,readManifest){
    }
   }
  };
- include(packageName,'@aglit-ai/'+packageName);
+ if(packageName==='host-app'){
+  let store;
+  try{store=readManifest('packages/desktop-app/store-controller/package.json');}catch{/* Historical sources used the original Host importer. */}
+  if(store){
+   include('desktop-app/store-controller','@aglit-ai/desktop-store-controller');
+   paths.add('packages/host-app');
+  }else include('host-app','@aglit-ai/host-app');
+ }else include(packageName,'@aglit-ai/'+packageName);
  if(packageName==='desktop-app')include('runtime-ui','@aglit-ai/runtime-ui');
  for(const relative of ['assets/icons','patches'])paths.add(relative);
  if(packageName==='desktop-app'){
@@ -349,13 +359,35 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/cli/src/control.cjs');
   paths.add('packages/cli/src/mini-computer-installation.cjs');
   // Native runtime/workspace inputs already watched by normal package CD.
-  for(const relative of ['packages/public-api/src/worker','packages/public-api/src/auth/deployment.ts','packages/public-api/src/core/services/user-information-service.ts','packages/public-api/src/core/services/public-user-profile.ts','packages/public-api/src/core/services/account-trial-policy.ts','packages/public-api/src/services/passkey-service.ts','packages/public-api/src/services/session-authority.ts','packages/host-app/electron','packages/host-app/scripts/compile.cjs','packages/public-api/infra/scripts/verify-remote-ui.cjs','packages/host-app/src/managed-viewer-route-policy.ts','packages/host-app/schema/customer-windows-guest-credential-policy.schema.json','packages/host-app/schema/host-generation.schema.json','packages/model-proxy-service/src','packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs','packages/host-setup-shared/src/contracts/oauth-proxy-release.d.cts'])paths.add(relative);
+  for(const relative of ['packages/public-api/src/worker','packages/public-api/src/auth/deployment.ts','packages/public-api/src/core/services/user-information-service.ts','packages/public-api/src/core/services/public-user-profile.ts','packages/public-api/src/core/services/account-trial-policy.ts','packages/public-api/src/services/passkey-service.ts','packages/public-api/src/services/session-authority.ts','packages/host-app/electron','packages/desktop-app/scripts/compile-store-controller.cjs','packages/public-api/infra/scripts/verify-remote-ui.cjs','packages/desktop-app/store-controller/managed-viewer-route-policy.ts','packages/host-app/schema/customer-windows-guest-credential-policy.schema.json','packages/host-app/schema/host-generation.schema.json','packages/model-proxy-service/src','packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs','packages/host-setup-shared/src/contracts/oauth-proxy-release.d.cts'])paths.add(relative);
+  if(platform==='win')for(const relative of [
+   'scripts/deploy/app-store-connect-credential.cjs',
+   'scripts/deploy/apple-subscription-review.cjs',
+   'scripts/deploy/build-mac-store-runtime.cjs',
+   'scripts/deploy/clone-controller-app.py',
+   'scripts/deploy/customer-controller-mac-store-entry.schema.json',
+   'scripts/deploy/customer-mac-store-development-desktop.cjs',
+   'scripts/deploy/customer-mac-store-development-guest.cjs',
+   'scripts/deploy/customer-macos-app-icon.cjs',
+   'scripts/deploy/mac-app-store-artifact.cjs',
+   'scripts/deploy/mac-app-store-upload.cjs',
+   'scripts/deploy/mac-store-signing-keychain.cjs',
+   'scripts/deploy/mac-store-unlock-existing.cjs',
+   'scripts/deploy/macos-app-display-name.cjs',
+   'scripts/deploy/package-customer-mac-native-guest.cjs',
+   'scripts/deploy/pipeline-mobile-stores.cjs',
+   'scripts/vm/mac/customer-factory-qualification/build-supervision.cjs',
+  ])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS,'scripts/build','scripts/dev','scripts/install','scripts/sync','scripts/tools','scripts/vm/mac/customer-vendor-consumer.schema.json','packages/chrome-extension',
-   'packages/host-app/src/managed-viewer-route-policy.ts',
-   'packages/host-app/windows-store-identity.json',
+   'packages/desktop-app/store-controller/managed-viewer-route-policy.ts',
+   'packages/cli/bin',
+   'packages/cli/src',
+   'packages/cli/package.json',
+   'packages/cli/README.md',
+   'packages/host-app/package.json',
    'packages/host-app/schema/customer-windows-guest-credential-policy.schema.json',
    'packages/host-app/schema/host-generation.schema.json',
-  ]:['scripts','packages/chrome-extension','packages/host-app/windows-store-identity.json'])paths.add(relative);
+  ]:['scripts','packages/chrome-extension'])paths.add(relative);
  }else{
   // These relative/native imports are outside host-app's npm dependency graph.
   paths.add('packages/model-proxy-service/src/oauth-proxy-library.ts');
@@ -370,6 +402,95 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/pipeline-app/src/windows-process-native.cjs');
   for(const relative of ['packages/host-setup-shared','packages/types','scripts/vm/'+(platform==='mac'?'mac':'windows'),'scripts/sync','scripts/dev','scripts/install','packages/desktop-app/scripts/utils/build-info-fingerprint.js','packages/desktop-app/scripts/utils/customer-oauth-proxy-resources.cjs','packages/desktop-app/scripts/utils/pe-authenticode.cjs','packages/desktop-app/scripts/utils/windows-artifact-signing.cjs','packages/desktop-app/scripts/utils/windows-artifact-signing.ps1'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS]:['scripts/deploy'])paths.add(relative);
+  paths.add('packages/desktop-app/electron-builder.'+(platform==='mac'?'mac':'windows')+'-store.config.cjs');
+  paths.add('packages/desktop-app/scripts/store-package-commands.cjs');
+  paths.add('packages/desktop-app/scripts/compile-store-controller.cjs');
+  paths.add('packages/desktop-app/scripts/build-store-controller.cjs');
+  paths.add('packages/desktop-app/scripts/generate-managed-viewer-policy.mjs');
+  paths.add('packages/desktop-app/store-controller');
+  paths.add('packages/desktop-app/controller-support');
+  // The retained native release entry points also load platform-specific tooling
+  // that lives outside the controller package's workspace.
+  for(const relative of [
+   'packages/desktop-app/controller-dev/host-source-transport.cjs',
+   'packages/desktop-app/controller-dev/start-mac-host.cjs',
+   'packages/desktop-app/controller-dev/watch-mac-host.cjs',
+   'packages/pipeline-app/src/pipeline-agent-candidate.cjs',
+   ...(platform==='win'?[
+   'packages/desktop-app/api/src/services/computers/vm.ts',
+   'packages/desktop-app/api/src/services/computers/model.ts',
+   'packages/desktop-app/electron/desktop-mac-vm-module.ts',
+   'packages/desktop-app/electron/desktop-windows-vm-module.ts',
+   'packages/desktop-app/scripts/cd-native-inputs-mac-store.schema.json',
+   'packages/desktop-app/scripts/cd-native-inputs.cjs',
+   'packages/desktop-app/scripts/cd-native-source.cjs',
+   'packages/desktop-app/scripts/cd-native-inputs.schema.json',
+   'packages/desktop-app/scripts/cd-native-inputs-v2.schema.json',
+   'packages/desktop-app/scripts/cd-native-yaml.cjs',
+   'packages/desktop-app/scripts/mac-store-release-allocation.cjs',
+   'packages/desktop-app/scripts/mac-store-release-inputs.cjs',
+   'packages/desktop-app/schema/mac-app-store-release.schema.json',
+   'scripts/deploy/app-store-connect-credential.cjs',
+   'packages/desktop-app/scripts/store-mac-build-dependencies.cjs',
+   'scripts/deploy/apple-subscription-review.cjs',
+   'scripts/deploy/mac-app-store-artifact.cjs',
+   'scripts/deploy/mac-app-store-upload.cjs',
+   'scripts/deploy/mac-store-signing-keychain.cjs',
+   'scripts/deploy/pipeline-mobile-stores.cjs',
+   'scripts/vm/mac/customer-factory-qualification/build-supervision.cjs',
+   ]:[
+   'packages/desktop-app/scripts/build-windows-profile-acl.cjs',
+   'packages/desktop-app/schema/windows-store-identity.schema.json',
+   'packages/desktop-app/schema/windows-store-selection.schema.json',
+   'packages/desktop-app/scripts/bundled-windows-guest.cjs',
+   'packages/desktop-app/scripts/run-windows-native-compiler.cjs',
+   'packages/desktop-app/scripts/windows-native-build-require.cjs',
+   'packages/desktop-app/scripts/windows-store-options.cjs',
+   'packages/desktop-app/scripts/windows-store-selection.cjs',
+   ]),
+  ])paths.add(relative);
+  for(const name of ['customer-mac-factory-consumer.schema.json','customer-mac-factory-runtime-handoff.schema.json','customer-tart-bootstrap-transport.schema.json','customer-tart-lifetime.schema.json'])
+   paths.add('packages/desktop-app/electron/'+name);
+  for(const name of ['customer-windows-guest-credential-policy.schema.json','host-generation.schema.json'])
+   paths.add('packages/desktop-app/schema/'+name);
+  paths.add('scripts/deploy/store-controller-toolchain.cjs');
+  for(const name of ['store-mac-review.cjs','store-package-mac.cjs','store-package-windows.cjs'])
+   paths.add('packages/desktop-app/scripts/'+name);
+  paths.add('packages/desktop-app/scripts/prepare-windows-store-submission.cjs');
+  paths.add('packages/desktop-app/windows-store-identity.json');
+  if(platform==='win'){
+   for(const input of [
+    'native/windows-profile-acl.cpp',
+    'schema/windows-native-compiler.schema.json','schema/windows-openvmm-assets.schema.json',
+    'scripts/build-windows-profile-acl.cjs','scripts/build-windows-openvmm-assets.cjs',
+    'scripts/run-windows-native-compiler.cjs','scripts/run-windows-native-compiler.ps1',
+    'scripts/windows-openvmm-pins.cjs','scripts/windows-native-build-require.cjs',
+    'schema/windows-store-identity.schema.json','schema/windows-store-selection.schema.json',
+    'scripts/windows-store-options.cjs','scripts/windows-store-selection.cjs',
+    'scripts/inspect-windows-store-package.py','scripts/create-windows-store-upload.py',
+    'resources/windows-store-manifest.xml','resources/installer.nsh',
+    'resources/customer-windows-unattended.xml','resources/customer-windows-postinstall.cmd',
+    'electron-builder.windows-controller.config.cjs',
+    'schema/managed-windows-assets.schema.json','scripts/windows-host-execution.cjs',
+   ])paths.add('packages/desktop-app/'+input);
+  }
+  // The VM implementation is shared with the existing thin Store controller.
+  for(const name of ['customer-vm-controller-main.ts','customer-controller-storage.ts','customer-controller-storage-preparation.ts','customer-local-os-owner.ts','customer-mac-store-consumer.ts','customer-mac-store-custody.ts','customer-windows-setup.ts','customer-windows-guest-runtime.ts','customer-mac-store-runtime.ts','customer-development-guest-baseline.ts','customer-mac-store-enrollment.ts','customer-mac-guest-authority.ts','local-mac-guest.ts','customer-mac-store-image.ts','customer-windows-custody.ts','customer-windows-openvmm-custody.ts','desktop-windows-vm-runtime.ts','customer-host-package.ts','customer-cli-bootstrap.ts','customer-windows-native.ts','customer-windows-acquisition.ts','customer-windows-iso.ts','customer-windows-setup-main.ts','customer-windows-setup-storage.ts','customer-windows-host-transport.ts','customer-windows-openvmm-assets.ts','customer-windows-profile-acl.ts','customer-windows-private-custody.ts'])paths.add('packages/desktop-app/electron/'+name);
+  if(platform==='mac'){
+   paths.add('packages/desktop-app/native/mac-store-vm-engine.swift');
+   paths.add('packages/desktop-app/electron-builder.customer.config.cjs');
+   paths.add('packages/desktop-app/resources/entitlements.customer-controller.plist');
+   for(const name of ['entitlements.mac-store.plist','entitlements.mac-store-inherit.plist','entitlements.mac-store-engine.plist','PrivacyInfo.mac-store.xcprivacy'])
+    paths.add('packages/desktop-app/resources/'+name);
+   for(const name of [
+    'cd-native-source.cjs','mac-store-release-inputs.cjs','mac-store-release-allocation.cjs',
+    'mac-store-public-payload.cjs','store-mac-build-dependencies.cjs','cd-native-yaml.cjs',
+    'host-yaml-package.json','host-yaml-pnpm-lock.yaml','cd-native-inputs.cjs',
+    'cd-native-inputs.schema.json','cd-native-inputs-v2.schema.json','cd-native-inputs-mac-store.schema.json',
+   ])
+    paths.add('packages/desktop-app/scripts/'+name);
+   paths.add('packages/desktop-app/schema/mac-app-store-release.schema.json');
+  }
   if(platform==='win'){
    // Host bundles the same fixed clone source even when the Windows branch never executes it.
    paths.add('scripts/deploy/clone-controller-app.py');

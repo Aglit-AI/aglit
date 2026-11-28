@@ -1,5 +1,5 @@
 'use strict';
-const {validateRepositoryUrl:repositoryUrl,repositoryIdentity}=require('./device-pipeline-repository.cjs');
+const {validateRepositoryUrl:repositoryUrl,repositoryIdentity,pipelineDefinitionIdentity}=require('./device-pipeline-repository.cjs');
 const {sessionCommandEnvironment}=require('../../../scripts/deploy/pipeline-session-environment.cjs');
 const {pipelineGitEnvironment}=require('../../../scripts/deploy/pipeline-git-environment.cjs');
 const {refreshGitRepository}=require('../../../scripts/deploy/pipeline-git-refresh.cjs');
@@ -268,13 +268,16 @@ function createDevicePipelineService(options = {}) {
     if (configs.length > 64) throw Error('Repository exceeds pipeline limit');
     const errors=[], found=[];
     for (const configPath of configs) {
-      const fileId = 'pipeline-' + digest(record.id + '\0' + configPath).slice(0,32);
+      const identityPath = pipelineDefinitionIdentity(record.repositoryUrl, configPath);
+      // Until the old definition is removed, run it as the sole Store pipeline.
+      if (identityPath !== configPath && configs.includes(identityPath)) continue;
+      const fileId = 'pipeline-' + digest(record.id + '\0' + identityPath).slice(0,32);
       let id = fileId;
       try {
         const raw = await source(record,configPath,commit);
         // A listed pipeline's identity includes its list id; a single-pipeline file keeps its original identity.
         for (const plan of compilePipelineFile(yaml(raw))) {
-        id = plan.id === null ? fileId : 'pipeline-' + digest(record.id + '\0' + configPath + '\0' + plan.id).slice(0,32);
+        id = plan.id === null ? fileId : 'pipeline-' + digest(record.id + '\0' + identityPath + '\0' + plan.id).slice(0,32);
         const packagePath = path.posix.dirname(path.posix.dirname(configPath));
         const manifestFile = packagePath === '.' ? 'package.json' : packagePath + '/package.json';
         const manifest = files.includes(manifestFile) ? JSON.parse(await source(record,manifestFile,commit)) : {};
@@ -351,7 +354,9 @@ function createDevicePipelineService(options = {}) {
     const unclassifiedRemoval=Object.values(state.pipelines).some(value=>value.repositoryId===record.id &&
       value.status==='configuration-error' && !value.removedSourceCommit && !record.pipelineIds.includes(value.id));
     if (!force && record.sourceCommit===commit && !record.configurationErrors.length && !unclassifiedRemoval) { delete record.lastError; save(); return; }
-    const definitions=(await discover(record,commit)).filter(value=>!record.selectedConfigPaths||record.selectedConfigPaths.includes(value.configPath));
+    const definitions=(await discover(record,commit)).filter(value=>!record.selectedConfigPaths||
+      record.selectedConfigPaths.some(configPath=>pipelineDefinitionIdentity(record.repositoryUrl,configPath)===
+        pipelineDefinitionIdentity(record.repositoryUrl,value.configPath)));
     for (const current of definitions) {
       const previous=state.pipelines[current.id];
       const changed=await affected(record,previous,current);
@@ -446,7 +451,9 @@ function createDevicePipelineService(options = {}) {
     });
   }
   function cacheRoot(value) {
-    const configured=path.posix.join('~/.aglit-ai/pipelines',value.packagePath==='.'?'repository':path.posix.basename(value.packagePath));
+    const identityPath=value.configPath&&value.repositoryId&&pipelineDefinitionIdentity(repo(value.repositoryId).repositoryUrl,value.configPath);
+    const cachePackage=identityPath&&identityPath!==value.configPath?path.posix.dirname(path.posix.dirname(identityPath)):value.packagePath;
+    const configured=path.posix.join('~/.aglit-ai/pipelines',cachePackage==='.'?'repository':path.posix.basename(cachePackage));
     const expanded=configured==='~'?os.homedir():configured.startsWith('~/')?path.join(os.homedir(),configured.slice(2)):configured;
     const base=path.isAbsolute(expanded)?path.resolve(expanded):path.resolve(stateRoot,'cache',expanded);
     const home=path.resolve(os.homedir());

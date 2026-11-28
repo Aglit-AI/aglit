@@ -17,7 +17,7 @@ function selectDevCommands({ platform = process.platform, args = [], macGuest = 
     return {
       command: process.execPath,
       args: [
-        path.join('packages', 'host-app', 'scripts', 'start-mac-host.cjs'),
+        path.join('packages', 'desktop-app', 'controller-dev', 'start-mac-host.cjs'),
         ...args.filter(argument => !argument.startsWith('--preset=') && argument !== '--print-command-selection' && argument !== '--headless' && argument !== '--'),
       ],
     };
@@ -110,7 +110,7 @@ function main() {
   if (!computerUse && process.platform === 'darwin' && !macGuest && (selection.command === 'bash' || selection.args[0] === path.join('scripts', 'dev', 'dev-mac-native-stack.cjs'))) {
     const hostArguments = process.argv.slice(2).filter(value => !value.startsWith('--preset=') &&
       value !== '--print-command-selection' && value !== '--headless' && value !== '--');
-    const selected = require('../../packages/host-app/scripts/start-mac-host.cjs').options(hostArguments);
+    const selected = require('../../packages/desktop-app/controller-dev/start-mac-host.cjs').options(hostArguments);
     process.env.AGLIT_MAC_STORE_DEVELOPMENT_APP = selected.app;
     process.env.AGLIT_MAC_STORE_DESKTOP_SOURCE_ROOT = selected.desktopSourceRoot;
     if (selected.profileId) process.env.AGLIT_MAC_STORE_DEVELOPMENT_PROFILE_ID = selected.profileId;
