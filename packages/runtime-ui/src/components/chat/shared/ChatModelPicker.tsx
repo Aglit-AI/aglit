@@ -102,6 +102,7 @@ type ChatModelCatalogSnapshot = { scope: string; local?: RuntimeApi.GetAgentMode
 // Display-only cache. Account, device and authorization epoch remain part of its identity;
 // the backend still validates every model selection and inference request.
 const chatModelCatalogCache = new Map<string, ChatModelCatalogSnapshot>();
+const chatModelCatalogRequests = new Map<string, Promise<RuntimeApi.GetAgentModelCatalogOutput>>();
 
 function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatModelPickerProps, open = true) {
   const epoch = useRemoteScopeStore(state => state.cacheEpoch);
@@ -119,23 +120,36 @@ function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatMo
     let active = true;
     const nativeMobile = isMobileNativeRuntimeView() && employeeId === mobileNativeRuntimeEmployeeId() &&
       (!deviceId || deviceId === mobileNativeRuntimeDeviceId());
-    const read = (localOnly: boolean) => modelProxyAction({ model_action: 'catalog', employee_id: employeeId,
-      ...(localOnly ? { local_only: true } : {}),
-      ...(nativeMobile ? { use_model_proxy: false } : {}) }, deviceId ?? undefined).then(({ catalog_result: data }) => {
-      if (!data?.success) throw new Error('Model catalog unavailable');
-      if (active) {
+    const read = (localOnly: boolean) => {
+      const key = JSON.stringify([scope, localOnly, nativeMobile]);
+      let request = chatModelCatalogRequests.get(key);
+      if (!request) {
+        request = modelProxyAction({ model_action: 'catalog', employee_id: employeeId,
+          ...(localOnly ? { local_only: true } : {}),
+          ...(nativeMobile ? { use_model_proxy: false } : {}) }, deviceId ?? undefined).then(({ catalog_result: data }) => {
+          if (!data?.success) throw new Error('Model catalog unavailable');
+          return data;
+        });
+        chatModelCatalogRequests.set(key, request);
+        const release = () => {
+          if (chatModelCatalogRequests.get(key) === request) chatModelCatalogRequests.delete(key);
+        };
+        void request.then(release, release);
+      }
+      return request.then(data => {
         const snapshot = {
           ...chatModelCatalogCache.get(scope), scope,
           ...(localOnly ? { local: data } : { full: data, failed: false }),
         };
+        // Preserve completed reads across navigation; only the mounted picker updates state.
         chatModelCatalogCache.delete(scope);
         chatModelCatalogCache.set(scope, snapshot);
         while (chatModelCatalogCache.size > 32)
           chatModelCatalogCache.delete(chatModelCatalogCache.keys().next().value!);
-        setCatalog(snapshot);
-      }
-    });
-    const readLocal = () => isMobileNativeRuntimeView() ? Promise.resolve(true) : read(true).then(() => true, () => false);
+        if (active) setCatalog(snapshot);
+      });
+    };
+    const readLocal = () => read(true).then(() => true, () => false);
     const load = async () => {
       const local = readLocal();
       if (connectionPending) await connectForCatalog?.();
