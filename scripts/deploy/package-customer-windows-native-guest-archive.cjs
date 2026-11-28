@@ -257,7 +257,7 @@ async function packageReleaseArchive(input){
  acceptance?.verify();
  const descriptor={kind:'aglit-customer-windows-native-archive-v2',platform:'win32',arch:'x64',sourceCommit:built.source,version:built.version,url:'https://github.com/'+repository+'/releases/download/'+tag+'/'+asset.name,bytes:asset.size,sha256:asset.sha256,baselineFingerprint:info.fingerprint,launcher:'Aglit AI.exe',supervisor:desktop+'electron/runtime-supervisor.js',codexBinary:codex[0].path,codexSha256:codex[0].sha256,signingPolicy,fastGitUpdates:false,files:actual.files};
  need(Buffer.byteLength(JSON.stringify(descriptor,null,2)+'\n')<=3*1024**2);consumer(value.toolingSourceCommit).parseCustomerWindowsGuestBaseline(descriptor);
- require('../../packages/host-app/scripts/bundled-windows-guest.cjs').admitBundledWindowsGuestArchive(archive,descriptor,directory=>custody.admitWindowsDirectory(directory,false));
+ require('../../packages/desktop-app/scripts/bundled-windows-guest.cjs').admitBundledWindowsGuestArchive(archive,descriptor,directory=>custody.admitWindowsDirectory(directory,false));
  const recheck=()=>{assertArtifacts();need(custody.heldBytes(value.buildReceipt,32768).equals(saved));assertProducer();frozen(value.toolingSourceCommit);require('./customer-windows-portable-git.cjs').admitOriginalWindowsBuilder();};
  recheck();
  const home=canonical(os.userInfo().homedir),central=artifactParent(artifactParent(artifactParent(home,'.aglit-ai'),'pipelines'),'artifacts'),output=path.join(central,'customer-package-windows-guest-archive-'+value.outputId);need(!fs.existsSync(output));custody.createPrivateWindowsChild(central,output);
@@ -278,7 +278,7 @@ async function packageArchive(input){
  const descriptor={kind:'aglit-customer-windows-native-archive-v2',platform:'win32',arch:'x64',sourceCommit:value.sourceCommit,version:admitted.info.version,url:value.url,bytes:proof.bytes,sha256:proof.sha256,baselineFingerprint:admitted.info.fingerprint,launcher:'Aglit AI.exe',supervisor:desktop+'electron/runtime-supervisor.js',codexBinary:admitted.codex.path,codexSha256:admitted.codex.sha256,signingPolicy:value.signingPolicy,fastGitUpdates:false,files:before};
  need(Buffer.byteLength(JSON.stringify(descriptor,null,2)+'\n')<=3*1024**2,'Descriptor exceeds the existing host input budget');
  stage='zip-contract';contract.parseCustomerWindowsGuestBaseline(descriptor);
- require('../../packages/host-app/scripts/bundled-windows-guest.cjs').admitBundledWindowsGuestArchive(archive,descriptor,custody.admitWindowsDirectory);
+ require('../../packages/desktop-app/scripts/bundled-windows-guest.cjs').admitBundledWindowsGuestArchive(archive,descriptor,custody.admitWindowsDirectory);
  stage='privacy';let privacy;
  try{privacy=JSON.parse(require('./windows-release-inspector.cjs').inspectSync('scan-public-native-guest.py',[archive,'win',value.sourceCommit]));}
  catch(error){const failure=require('./windows-release-inspector.cjs').parseInspectionFailure(error?.stderr,'Native guest privacy rejected');if(failure?.diagnostic)process.stderr.write(failure.diagnostic);const category=failure?.category??'inspection-incomplete';writeJson(output,'privacy-rejection.json',{kind:'aglit-native-guest-private-privacy-rejection-v1',category});throw Error('Native Windows archive privacy was not admitted');}
