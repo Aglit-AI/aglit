@@ -1,7 +1,7 @@
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
 import { parseSessionAssetReference } from '../../types/src/session-asset-reference';
 import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
-import type { PrivateNativeRuntimeRequest } from '../../host-setup-shared/src/contracts/private-native-runtime';
+import type { PrivateNativeRuntimeRequest, PrivateNativeRuntimeStreamEvent } from '../../host-setup-shared/src/contracts/private-native-runtime';
 import type { createMobileForegroundPublisher, MobileIceCandidate, MobilePublisherOptions, MobileStreamTarget } from './mobileLiveStream';
 
 type Publisher = Pick<Awaited<ReturnType<typeof createMobileForegroundPublisher>>, 'acceptOffer' | 'addIceCandidate' | 'stop'>;
@@ -13,6 +13,7 @@ export type NativeStreamRuntimeOptions = {
   employeeId: string;
   deviceId: string;
   uuid(): string;
+  encode(text: string): string;
   savePreviews?(snapshot: unknown): void;
   /** Resolve a real owned chat, or an explicitly native-owned stream-only binding. */
   assertSession(sessionId: string): void;
@@ -426,6 +427,64 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
       options.publish({ type: 'live_stream_event', sessionId, employeeId: options.employeeId, event: stream });
     },
     handles(operationId: string) { return operations.has(operationId); },
+    openSignaling(input: PrivateNativeRuntimeRequest, listener: (event: PrivateNativeRuntimeStreamEvent) => void) {
+      let peer: Peer;
+      let cursor: number;
+      try {
+        const body = admit(input);
+        if (input.operationId !== 'getRemoteDesktopWebRtcEvents') failure(400, 'Signaling event operation required');
+        const sessionId = session(input, body);
+        cursor = integer(input.query.since, 0, Number.MAX_SAFE_INTEGER);
+        peer = ownedPeer(sessionId, input.pathParams.webrtcSessionId);
+        if (peer.wake.size >= 2) failure(429, 'Too many signaling subscriptions');
+      } catch (error) {
+        const status = object(error) && Number.isInteger(error.status) ? Number(error.status) : 400;
+        listener({ type: 'open', status, headers: { 'content-type': 'application/json' } });
+        listener({ type: 'data', bytesBase64: options.encode(JSON.stringify({
+          error: error instanceof Error ? error.message : 'Native signaling unavailable',
+        })) });
+        listener({ type: 'end' });
+        return () => {};
+      }
+
+      // One subscription both replays events from the viewer's cursor and wakes
+      // immediately for future ICE and answers. Cancellation releases its lease.
+      const disconnect = () => {
+        clearInterval(heartbeat);
+        peer.wake.delete(publish);
+      };
+      const publish = () => {
+        try {
+          if (peer.closed || invalidated) {
+            disconnect();
+            listener({ type: 'end' });
+            return;
+          }
+          const events = peer.events.filter(event => event.timestamp > cursor);
+          if (events.length) cursor = events[events.length - 1].timestamp;
+          const data = 'data: ' + JSON.stringify({ events }) + '\n\n';
+          listener({ type: 'data', bytesBase64: options.encode(data) });
+        } catch {
+          // A disconnected viewer must not interrupt the publisher callback.
+          disconnect();
+        }
+      };
+      const heartbeat = setInterval(() => {
+        renew(peer);
+        publish();
+      }, 15_000);
+      peer.wake.add(publish);
+      try {
+        listener({ type: 'open', status: 200, headers: {
+          'content-type': 'text/event-stream', 'cache-control': 'no-store',
+        } });
+        publish();
+      } catch (error) {
+        disconnect();
+        throw error;
+      }
+      return disconnect;
+    },
     async request(input: PrivateNativeRuntimeRequest): Promise<NativeStreamReply> {
       try {
         const body = admit(input), sessionId = session(input, body);

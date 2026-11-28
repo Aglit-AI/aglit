@@ -49,7 +49,10 @@ export function recordNativeComputerSelection(value: Selection) {
   latest.selection = {phase:value.phase,deviceLocalScope:value.deviceLocalScope,owned:value.owned,verifiedOwner:value.verifiedOwner,at:Date.now()}; persist();
 }
 
-const observedOperations = new Set(['executeAgentTool','getAgentFolderSync','exchangeFolderSync','listAgents','getAgent','getAgentChatConfig','getOnDeviceComputer']);
+const observedOperations = new Set([
+  'executeAgentTool','getAgentFolderSync','exchangeFolderSync','listAgents','getAgent','getAgentChatConfig','getOnDeviceComputer',
+  'getRemoteDesktopWebRtcEvents', 'setRemoteDesktopWebRtcOffer',
+]);
 export function recordNativeComputerOperation(event: {operationId:string;status:number;error?:string}) {
   if (Application.applicationId !== 'ai.aglit.mobile.dev' || !observedOperations.has(event.operationId) || !Number.isInteger(event.status) || event.status < 0 || event.status > 599) return;
   const error = !event.error ? 'none' : /verification|pairing|fingerprint|session key/i.test(event.error) ? 'verification'

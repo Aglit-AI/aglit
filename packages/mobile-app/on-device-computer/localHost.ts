@@ -188,6 +188,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   let savingPreviews = false;
   let queuedPreviewSave: unknown;
   const streams = createMobileNativeStreamRuntime({
+    encode: nativeRuntimeBase64,
     employeeId: store.employeeId, deviceId: store.deviceId, uuid: Crypto.randomUUID, validate: validateNativeInput,
     savePreviews(snapshot) {
       queuedPreviewSave = snapshot;
@@ -613,6 +614,13 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   }
   const bridge = { ...base, voice: voice.gateway,
     async openStream(input: Parameters<typeof base.openStream>[0], listener: Parameters<typeof base.openStream>[1]) {
+      if (alive && runtime.state().configured && input.operationId === 'getRemoteDesktopWebRtcEvents') {
+        return streams.openSignaling(input, event => {
+          if (event.type === 'open') recordNativeComputerOperation({ operationId: input.operationId, status: event.status });
+          listener(event);
+        });
+      }
+
       try { return await base.openStream(input, listener); }
       catch (error) { report?.({ operationId: input.operationId, status: 400, error: error instanceof Error ? error.message : 'Native stream failed' }); throw error; }
     },
