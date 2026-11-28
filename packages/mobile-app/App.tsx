@@ -69,7 +69,8 @@ import {
   type PendingGoogleBrowserOAuthState,
   type PendingXOAuthRequest,
 } from './auth/mobileOAuth';
-import { buildWebSessionSyncFormSource } from './auth/webSessionSyncSource';
+import { buildWebSessionSyncFormSource, buildWebSessionSyncPostSource } from './auth/webSessionSyncSource';
+import { MOBILE_PINNED_APP_ORIGIN } from './config/mobileAppIdentity';
 import { MobileAuthenticatedWebViewPage } from './components/pages/MobileAuthenticatedWebViewPage';
 import { MobileAdaptiveViewport } from './components/common/MobileAdaptiveViewport';
 import { MobileAppModal } from './components/common/MobileAppModal';
@@ -290,7 +291,7 @@ function buildMobileWebSessionSyncSource(params: {
   accessToken?: string | null;
   refreshToken?: string | null;
   accessTokenExpiresAt?: number | string | null;
-}): ReturnType<typeof buildWebSessionSyncFormSource> | null {
+}): ReturnType<typeof buildWebSessionSyncFormSource> | ReturnType<typeof buildWebSessionSyncPostSource> | null {
   const sessionId = typeof params.publicSessionId === 'string' ? params.publicSessionId.trim() : '';
   const csrfToken = typeof params.csrfToken === 'string' ? params.csrfToken.trim() : '';
   if (!sessionId || !csrfToken) {
@@ -319,10 +320,10 @@ function buildMobileWebSessionSyncSource(params: {
     body.set('accessTokenExpiresAt', accessTokenExpiresAt);
   }
 
-  return buildWebSessionSyncFormSource(
-    `${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}${ACCOUNT_SESSION_SYNC_PATH}`,
-    body
-  );
+  const handoffUrl = `${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}${ACCOUNT_SESSION_SYNC_PATH}`;
+  return Platform.OS === 'ios' && new URL(handoffUrl).origin === MOBILE_PINNED_APP_ORIGIN
+    ? buildWebSessionSyncPostSource(handoffUrl, body)
+    : buildWebSessionSyncFormSource(handoffUrl, body);
 }
 
 function haveSameOrigin(left: string, right: string): boolean {
@@ -3612,8 +3613,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
             (nativeEvent?.statusCode === 401 || nativeEvent?.statusCode === 403) &&
             nativeEvent.url === mobileWebChatSource?.uri &&
             mobileWebChatSource &&
-            'html' in mobileWebChatSource &&
-            mobileWebChatSource.html
+            (('method' in mobileWebChatSource && mobileWebChatSource.method === 'POST') ||
+              ('html' in mobileWebChatSource && mobileWebChatSource.html))
           ) {
             void recoverWebSessionSync();
           }

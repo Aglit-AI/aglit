@@ -236,6 +236,7 @@ export function MobileAuthenticatedWebViewPage({
     // Retaining a rejected POST here replays expired credentials indefinitely.
     appliedReloadKey.current = reloadKey;
     retainedSource.current = source;
+    documentUrlRef.current = source.uri;
     const generation = renderer.current.generation + 1;
     renderer.current = { generation, terminated: false, phase: 'created', startedAt: Date.now() };
     reportRenderer('replacement-source-ready');

@@ -24,3 +24,17 @@ export function buildWebSessionSyncFormSource(uri: string, fields: URLSearchPara
     html: `<!doctype html><html><head><meta charset="utf-8"></head><body><form method="post" action="${escapeAttribute(uri)}">${inputs}</form><script>document.forms[0].submit()</script></body></html>`,
   };
 }
+
+/** iOS WebView supports a native POST with both an encoded body and headers. */
+export function buildWebSessionSyncPostSource(uri: string, fields: URLSearchParams) {
+  return {
+    uri,
+    method: 'POST' as const,
+    body: fields.toString(),
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      Origin: new URL(uri).origin,
+      'X-Aglit-Mobile-Client': '1',
+    },
+  };
+}
