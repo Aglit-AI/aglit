@@ -59,6 +59,17 @@ const validTimestamp = (value: unknown) => {
   const date = value instanceof Date ? value : new Date(value);
   return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
 };
+/**
+ * A pause the runtime made, leaving work unfinished: stopped after a to-do reminder, or a
+ * reassignment that has not reached its destination. A completed reassignment continues
+ * on the destination, which shows it there.
+ */
+function isSystemStop(task: { waitingReason?: string | null; reassignment?: unknown }): boolean {
+  const reason = task.waitingReason ?? '';
+  if (reason.startsWith(STALLED_TODO_REASON_PREFIX)) return true;
+  if (!reason.startsWith('Reassigning task: ') && reason !== 'Task reassignment recovery') return false;
+  return (task.reassignment as { status?: unknown } | null | undefined)?.status !== 'completed';
+}
 // Clients reject frames over 2 MiB; details stop well before that.
 const DETAIL_BUDGET_CHARS = 900_000;
 const replyKey = (employeeId: string, sessionId: string, review = false) =>
@@ -341,11 +352,13 @@ export class TodoAttentionProjection {
             waitingOn: typeof wait.label === 'string' && wait.label ? wait.label : task.waitingReason || 'a condition',
             since: iso(wait.started_at), deadlineAt: iso(wait.deadline_at) });
         }
-        const stalledAt = task.status === 'paused' && !wait && !task.nextRunAt &&
-            task.waitingReason?.startsWith(STALLED_TODO_REASON_PREFIX)
+        // Only the runtime's own stops stay in Stopped work; a person's stop, pause, wait
+        // or question does not. A later message must not hide work that is still stopped.
+        const systemStopped = task.status === 'paused' && !wait && !task.nextRunAt && isSystemStop(task);
+        const stalledAt = systemStopped
           ? readCurrentTodoEscalation(todos.getSessionPath(employeeId, sessionId))
           : undefined;
-        if (task.status === 'completed' || (task.status === 'paused' && stalledAt === undefined)
+        if (task.status === 'completed' || task.status === 'cancelled' || (task.status === 'paused' && !systemStopped)
           || (sessionId === task.latestRunChatSessionId && task.latestRunStatus === 'cancelled')) {
           excludedSessions.add(sessionId);
           continue;
@@ -353,6 +366,7 @@ export class TodoAttentionProjection {
         candidates.set(sessionId, {
           sessionId, employeeId, taskId: task.id, taskName: task.name, ticketId: task.ticketId,
           raisedAt: (stalledAt === undefined ? undefined : new Date(stalledAt).toISOString()) ??
+            (systemStopped ? validTimestamp(task.updatedAt) : undefined) ??
             (sessionId === task.latestRunChatSessionId ? latestRunFinishedAt : undefined) ??
             candidates.get(sessionId)?.raisedAt ?? validTimestamp(task.updatedAt) ?? validTimestamp(task.createdAt),
         });
