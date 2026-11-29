@@ -1,6 +1,8 @@
 import { type ContextType, useContext, useId, useRef, useState } from 'react';
 import type { NativeUserInputAnswers, NativeUserInputRequest } from '@aglit-ai/types';
 
+import { MessageCircle } from 'lucide-react';
+
 import { canReplyToNativeInput } from './nativeUserInputReply';
 import { NativeUserInputQuestion, NativeUserInputResourceContext, NativeUserInputTakeover } from './NativeUserInputResource';
 
@@ -49,16 +51,20 @@ export function NativeUserInputCard({ request, onAnswer, answerInPlace = false, 
   if (answered) return null;
   return (
     <section data-testid="native-user-input-card" aria-label="Your input"
-      className="my-2 min-w-0 max-w-[720px] space-y-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-neutral-900">
+      className="my-2 min-w-0 max-w-[720px] space-y-2 rounded-2xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] p-2.5 text-[var(--aglit-color-text)]">
+      <p className="flex items-center gap-1.5 text-xs font-semibold text-[var(--aglit-color-secondary)]">
+        <MessageCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+        Needs input
+      </p>
       {request.questions.map((question, index) => (
         <div key={question.id} role="group" aria-labelledby={`${questionId}-${index}`} className="min-w-0 space-y-1.5">
-          <p id={`${questionId}-${index}`} className="whitespace-pre-wrap break-words text-xs leading-4"><NativeUserInputQuestion text={question.question} scope={resourceContext?.scope} /></p>
+          <p id={`${questionId}-${index}`} className="whitespace-pre-wrap break-words text-sm font-semibold leading-snug"><NativeUserInputQuestion text={question.question} scope={resourceContext?.scope} /></p>
           {question.options?.length ? (
             <div className="flex flex-wrap gap-1.5">
               {question.options.map(option => (
                 <button key={option.label} type="button" disabled={sending} title={option.description}
                   aria-pressed={answers[question.id] === option.label}
-                  className={`min-h-7 max-w-full whitespace-normal break-words rounded-lg border px-2 py-1 text-left text-xs font-medium text-neutral-800 transition-colors hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 disabled:opacity-50 ${answers[question.id] === option.label ? 'border-neutral-700 bg-neutral-200' : 'border-neutral-300 bg-white'}`}
+                  className={`min-h-9 max-w-full whitespace-normal break-words rounded-lg border px-3 py-2 text-left text-xs font-semibold text-[var(--aglit-color-text)] transition-colors hover:enabled:bg-[var(--aglit-color-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--aglit-color-secondary)] disabled:opacity-50 ${answers[question.id] === option.label ? 'border-current bg-[var(--aglit-composer-fill)]' : 'border-[var(--aglit-line-soft)] bg-[var(--aglit-composer-fill)]'}`}
                   onClick={() => choose(question.id, option.label)}>
                   {option.label.replace(/\s*\(recommended\)\s*$/i, '')}
                 </button>

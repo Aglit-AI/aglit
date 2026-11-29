@@ -7375,9 +7375,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           followUpMessage={message}
           awaitingSuggestedReply={canReplyToNativeInput}
           suggestedFollowUpsContainer={suggestionContainer}
-          suggestedFollowUps={nativeHistoryReadOnly ? undefined : canReplyToNativeInput
-            ? (suggestionContainer ? nativeReplyQuestion?.options?.map(option => option.label) : undefined)
-            : canShowStoredSuggestions
+          suggestedFollowUps={nativeHistoryReadOnly || canReplyToNativeInput ? undefined : canShowStoredSuggestions
             ? (storedSuggestions?.length ? storedSuggestions :
               displayedSuggestions?.sessionId === suggestionSessionId ? displayedSuggestions.phrases : undefined)
             : undefined}

@@ -45,7 +45,7 @@ import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
 import { Dialog } from '../../Dialog';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
-import { ChatInputNeededNotice, UserActionChatDialogArea } from '../UserActionChatDialogCard';
+import { UserActionChatDialogArea } from '../UserActionChatDialogCard';
 import { NativeUserInputCard } from '../NativeUserInputCard';
 import { canReplyToNativeInput, getPendingNativeInput, submitNativeInputAnswer } from '../nativeUserInputReply';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
@@ -4480,15 +4480,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
   const userActionCardElement = (
     <>
-    {pendingNativeInput && pendingNativeRequest && !canReplyToNativeInput(pendingNativeRequest) ? (
-        <div className={timelineMessagePaddingClass}>
+    {pendingNativeInput && pendingNativeRequest ? (
+        <div className={`mt-2 w-full max-w-md ${timelineMessagePaddingClass}`}>
           <NativeUserInputCard key={pendingNativeInput.id}
             request={pendingNativeRequest}
-            answerInPlace
+            answerInPlace={!canReplyToNativeInput(pendingNativeRequest)}
             onAnswer={answers => submitNativeInputAnswer(pendingNativeInput, answers, deviceId ?? null)} />
         </div>
-      ) : pendingNativeRequest ? (
-        <div className={`mt-2 ${timelineMessagePaddingClass}`}><ChatInputNeededNotice /></div>
       ) : null}
     {pendingApprovalCard && isNativeApprovalPausedAction(pendingApproval) ? (
       <div className={`mt-2 w-full max-w-md ${timelineMessagePaddingClass}`} data-testid="tool-approval-card">
