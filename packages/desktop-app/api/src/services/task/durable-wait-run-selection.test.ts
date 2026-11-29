@@ -10,6 +10,7 @@ const { join } = require('node:path');
 const {
   NO_TASK_RUN_FOR_DURABLE_WAIT_MESSAGE,
   selectDurableWaitRun,
+  isDurableWaitPause,
 } = require('./durable-wait-run-selection.ts');
 
 type DurableWaitRunCandidate = {
@@ -60,4 +61,40 @@ test('wait-tool no longer refuses on a missing running task before trying to rea
   assert.doesNotMatch(source, /getActiveTaskForSession\(sessionId\)/);
   assert.match(source, /attachDurableWaitRun\(sessionId\)/);
   assert.match(source, /NO_TASK_RUN_FOR_DURABLE_WAIT_MESSAGE/);
+});
+
+// EFTO-379, 22:31 UTC: a teammate follow-up into a chat waiting on a durable wake-up resumed
+// the paused run, which cleared the wake-up registered at 22:23.
+test('a run paused on a durable wake-up is recognised as a wait pause', () => {
+  const waiting = { state: 'paused', waitCondition: { type: 'time', at: '2026-11-29T22:33:00Z' } };
+  assert.equal(isDurableWaitPause({ status: 'paused' }, waiting), true);
+  assert.equal(isDurableWaitPause({ status: 'paused' }, { state: 'paused', waitCondition: null }), false);
+  assert.equal(isDurableWaitPause({ status: 'active' }, waiting), false);
+  assert.equal(isDurableWaitPause({ status: 'paused' }, { ...waiting, state: 'running' }), false);
+  assert.equal(isDurableWaitPause(null, waiting), false);
+});
+
+const executionSource = () => readFileSync(join(__dirname, 'task-execution-service.ts'), 'utf8');
+
+test('a follow-up into a durable wait keeps the wake-up instead of resuming the run', () => {
+  const source = executionSource();
+  const branch = source.indexOf('} else if (isDurableWaitPause(task, run)) {');
+  const resumeElse = source.indexOf('activeRun = await this.resumeTaskRun(task, run.id', branch);
+  assert.ok(branch > 0, 'continueTaskRun has a durable-wait branch');
+  assert.ok(resumeElse > branch, 'the durable-wait branch comes before the resuming else branch');
+  assert.match(source, /resume_inactive_session: \(!queuedForCapacity && !livePausedDelivery\) \|\| durableWaitDelivery/);
+});
+
+test('the dispatcher launches follow-ups for a task paused only by a durable wait', () => {
+  const source = readFileSync(join(__dirname, '../chat/follow-up-dispatch-runtime.ts'), 'utf8');
+  assert.match(source, /if \(!isDurableWaitPause\(task, pausedRun\)\) \{/);
+});
+
+test('a task chat with no run gets a parked run created for its wake-up', () => {
+  const source = executionSource();
+  const start = source.indexOf('public async attachDurableWaitRun(');
+  const body = source.slice(start, source.indexOf('public async resumeTaskRun(', start));
+  assert.match(body, /resolveTaskBySessionId\(sessionId\)/);
+  assert.match(body, /taskRunEnqueue\.enqueue\(\{[\s\S]*availableAt: parkedUntil/);
+  assert.doesNotMatch(body, /if \(selection\.kind === 'none'\) return null;/);
 });

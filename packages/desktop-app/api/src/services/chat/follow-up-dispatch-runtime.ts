@@ -7,6 +7,7 @@ import { ChatHistoryService, readSessionConfig } from './chat-history-service';
 import { queueProviderFollowUp } from '../provider/queue-provider-follow-up';
 import { clearCompletedSessionTerminalState } from '../../runtime/desktop-conversation-lifecycle';
 import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
+import { isDurableWaitPause } from '../task/durable-wait-run-selection';
 import { hasProviderSessionLaunchClaim } from '../provider/provider-session-launch-claim';
 import { assertSessionNotReassigning } from '../devices/task-reassignment-state';
 import fs from 'node:fs';
@@ -65,15 +66,24 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
       const tasks = container.resolve(TaskService);
       const task = await tasks.resolveTaskBySessionId(intent.sessionId);
       if (task?.status === 'paused') {
-        if (!tasks.isTodoReminderPaused(task, intent.sessionId)) return false;
-        const resumed = await tasks.resumeTaskForTodoFollowUp(task, intent.sessionId, async () => {
-          const runId = readSessionConfig(intent.sessionPath)?.taskRunId;
-          const run = typeof runId === 'string' ? await container.resolve(DurableTaskRuntimeStore).get(runId) : null;
-          const current = readSessionConfig(intent.sessionPath);
-          return run?.state !== 'paused' && current?.pausedByUser !== true &&
-            current?.taskRunId === runId && isStillAdmitted();
-        });
-        if (!resumed) return false;
+        // A task paused only on its own durable wake-up still reads follow-ups: they run as
+        // ordinary chat turns and the paused run keeps its wake-up (EFTO-406).
+        const pausedRunId = readSessionConfig(intent.sessionPath)?.taskRunId;
+        const pausedRun = typeof pausedRunId === 'string'
+          ? await container.resolve(DurableTaskRuntimeStore).get(pausedRunId) : null;
+        if (!isDurableWaitPause(task, pausedRun)) {
+          if (!tasks.isTodoReminderPaused(task, intent.sessionId)) return false;
+          const resumed = await tasks.resumeTaskForTodoFollowUp(task, intent.sessionId, async () => {
+            const runId = readSessionConfig(intent.sessionPath)?.taskRunId;
+            const run = typeof runId === 'string' ? await container.resolve(DurableTaskRuntimeStore).get(runId) : null;
+            const current = readSessionConfig(intent.sessionPath);
+            return run?.state !== 'paused' && current?.pausedByUser !== true &&
+              current?.taskRunId === runId && isStillAdmitted();
+          });
+          if (!resumed) return false;
+        } else if (readSessionConfig(intent.sessionPath)?.pausedByUser === true) {
+          return false;
+        }
       }
       if (!isStillAdmitted()) return false;
       // Canonical request handling resolves provider/model and enforces native writer ownership.

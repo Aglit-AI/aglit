@@ -66,3 +66,17 @@ export const NO_TASK_RUN_FOR_DURABLE_WAIT_MESSAGE =
   'This chat has no task run, so no wake-up was scheduled. To make it durable, call ' +
   'p1_system action="set_chat_title" with createTask=true, then call p1_system wait with until again. ' +
   'For a wait under 5 minutes, call p1_system wait with seconds (up to 300) instead.';
+
+/**
+ * True when a task is paused only because its run is waiting on a registered durable wake-up.
+ * A follow-up (teammate message, user message, todo reminder) delivered then must run as an
+ * ordinary chat turn and leave the wake-up in place: resuming the row would clear it, which is
+ * how a teammate message silently cancelled an agent's wake-up (EFTO-406, EFTO-379 22:31 UTC).
+ */
+export function isDurableWaitPause(
+  task: { status?: string | null } | null | undefined,
+  run: { state?: string | null; waitCondition?: unknown } | null | undefined
+): boolean {
+  return task?.status === 'paused' && run?.state === 'paused' &&
+    run.waitCondition !== null && run.waitCondition !== undefined;
+}

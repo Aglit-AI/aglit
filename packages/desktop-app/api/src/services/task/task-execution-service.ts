@@ -12,6 +12,7 @@ import {
 import { adaptNativeControl, unwrapNativeControlResult } from '@aglit-ai/sdk';
 import { cancelOrphanedDurableTaskRun } from './orphaned-task-run-cancellation';
 import { createHash, randomUUID } from 'crypto';
+import { isDurableWaitPause } from './durable-wait-run-selection';
 import { getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import { execFile } from 'child_process';
 import { isDeepStrictEqual, promisify } from 'util';
@@ -4262,6 +4263,8 @@ export class TaskExecutionService {
     let activeRun: DurableTaskRun | null = run;
     let providerAlive = false;
     let livePausedDelivery = false;
+    // EFTO-406: set when the follow-up runs as a chat turn beside a registered durable wake-up.
+    let durableWaitDelivery = false;
     if (run.state === 'waiting') {
       // The continuation owns this exact queued row below.
     } else if (run.state === 'starting' || run.state === 'running') {
@@ -4309,6 +4312,18 @@ export class TaskExecutionService {
       // Message delivery does not reopen that row or acquire another provider lease.
       providerAlive = true;
       livePausedDelivery = true;
+    } else if (isDurableWaitPause(task, run)) {
+      // The run is paused on a registered wake-up (p1_system wait until). Resuming it would
+      // clear that wake-up, so a teammate or user follow-up runs as an ordinary chat turn and the
+      // paused row keeps its condition; resumeSatisfiedWaits still wakes it on time (EFTO-406).
+      providerAlive = true;
+      livePausedDelivery = true;
+      durableWaitDelivery = true;
+      appendTaskSchedulerDebugLog('task.continuation.durable_wait_preserved', {
+        taskId: task.id,
+        runId: run.id,
+        sessionId,
+      });
     } else {
       activeRun = await this.resumeTaskRun(task, run.id, {
         deferTick: true,
@@ -4363,7 +4378,8 @@ export class TaskExecutionService {
           session_id: sessionId,
           message: input.message,
           // Persist the follow-up even when saturated, without claiming or launching a provider.
-          resume_inactive_session: !queuedForCapacity && !livePausedDelivery,
+          // A follow-up beside a durable wait still needs its own chat turn launched.
+          resume_inactive_session: (!queuedForCapacity && !livePausedDelivery) || durableWaitDelivery,
           focus: input.focus === true,
         },
         withTaskContinuationAuthor(
@@ -4598,11 +4614,48 @@ export class TaskExecutionService {
       const task = tasks.get(taskId);
       return Boolean(task) && !isTaskTerminalForAutomaticScheduling(task!);
     });
-    if (selection.kind === 'none') return null;
+    const parkedUntil = Date.now() + 365 * 24 * 60 * 60 * 1000;
+    if (selection.kind === 'none') {
+      // A chat bound to an open task but with no run of its own (for example a follow-up turn
+      // after the run was removed): create a parked run, available far in the future so no
+      // scheduler launches it, for the wake-up to pause on.
+      const boundTask = await this.taskService.resolveTaskBySessionId(sessionId).catch(() => null);
+      if (!boundTask || isTaskTerminalForAutomaticScheduling(boundTask)) return null;
+      const runId = randomUUID();
+      const startedAt = new Date().toISOString();
+      await this.taskService.recordTaskRun(boundTask.id, {
+        id: runId,
+        status: 'running',
+        chatSessionId: sessionId,
+        startedAt,
+        summary: `Task "${boundTask.name || boundTask.id}" is waiting on a durable wake-up.`,
+      });
+      const created = await this.taskRunEnqueue.enqueue({
+        taskId: boundTask.id,
+        runId,
+        sessionId,
+        priority: boundTask.priority === 'p0' || boundTask.priority === 'p1' ? boundTask.priority : 'p2',
+        availableAt: parkedUntil,
+        trigger: {
+          kind: 'manual',
+          key: `durable-wait:${sessionId}:${runId}`,
+          occurredAt: Date.parse(startedAt),
+          payload: { durableWaitRunCreated: true },
+        },
+      });
+      appendTaskSchedulerDebugLog('durable_wait.run_created', {
+        taskId: boundTask.id,
+        runId: created.run.id,
+        sessionId,
+        deduplicated: created.deduplicated,
+      });
+      return created.run.id === runId
+        ? { task: boundTask, runId, reattachedFrom: null }
+        : null;
+    }
     const { run } = selection;
     const task = tasks.get(run.taskId)!;
     if (selection.kind !== 'parked') return { task, runId: run.id, reattachedFrom: null };
-    const parkedUntil = Date.now() + 365 * 24 * 60 * 60 * 1000;
     const reopened =
       run.state === 'succeeded'
         ? await this.durableRuntime.reopenSucceededContinuation(run.id, parkedUntil)
