@@ -24,6 +24,10 @@ function terminalCapacityObserver() {
       if (footerExit !== undefined && footerExit !== exit || ++footers > 2) invalid = true;
       footerExit = exit; return;
     }
+    // The heavy lease reports releasing its own lease after refusing admission
+    // (scripts/deploy/with-heavy-deploy-lease.js). That exact line follows every
+    // real waiting frame, so it must not disqualify the wait.
+    if (frame && /^\[HeavyDeployLease\] Released [A-Za-z0-9._-]{1,80}\.$/.test(text)) return;
     if (frame || text.includes('heavy-deploy-disk-capacity-v1') && text.includes('"waiting"')) invalid = true;
   };
   const feed = (stream, bytes) => {
@@ -236,4 +240,4 @@ async function run(command, args, options, config, beforeStart, onOutput, forwar
   }
   return result;
 }
-module.exports = { configuration, assertCapacity, run };
+module.exports = { configuration, assertCapacity, run, terminalCapacityObserver };

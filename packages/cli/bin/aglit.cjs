@@ -484,8 +484,12 @@ async function main() {
 }
 
 function run() { return main().catch(error => {
-  if (!error.cancelled) process.stderr.write(`aglit: ${error.message}\n`);
-  process.exitCode = error.cancelled ? 130 : 1;
+  // A capacity wait (75) already printed its waiting frame; adding a line after
+  // it would hide the wait from Pipelines, which requires the frame to be last.
+  if (!error.cancelled && error.exitCode !== 75) process.stderr.write(`aglit: ${error.message}\n`);
+  // 75 (EX_TEMPFAIL) is a capacity wait from a release recipe; Pipelines
+  // treats it as waiting and retries. Every other failure stays 1.
+  process.exitCode = error.cancelled ? 130 : error.exitCode === 75 ? 75 : 1;
 }); }
 module.exports = {assertSetupRuntime, run};
 if (require.main === module) run();

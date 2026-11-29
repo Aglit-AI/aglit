@@ -76,7 +76,11 @@ function runRecipe(directory, recipe, routingConfigFile) {
       env: routingConfigFile ? { ...process.env, AGLIT_PUBLIC_API_ROUTING_CONFIG: routingConfigFile } : process.env,
     });
     child.once('error', () => reject(Error('Could not start the existing Public API release recipe.')));
-    child.once('close', code => code === 0 ? resolve() :
+    // Exit 75 is the release recipe's capacity wait (for example low disk
+    // headroom before heavy work): nothing ran, so the caller must wait and
+    // retry rather than record a failure. Pass it through unchanged.
+    child.once('close', code => code === 0 ? resolve() : code === 75 ?
+      reject(Object.assign(Error('The existing Public API release recipe is waiting for capacity (exit 75); nothing was deployed. It retries when capacity returns.'), { exitCode: 75 })) :
       reject(Error('The existing Public API release recipe did not complete. Inspect its output and receipts.')));
   });
 }
