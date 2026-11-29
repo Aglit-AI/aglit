@@ -4480,7 +4480,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
   const userActionCardElement = (
     <>
-    {pendingNativeInput && pendingNativeRequest ? (
+    {pendingNativeInput && pendingNativeRequest && !canReplyToNativeInput(pendingNativeRequest) ? (
         <div className={`mt-2 w-full max-w-md ${timelineMessagePaddingClass}`}>
           <NativeUserInputCard key={pendingNativeInput.id}
             request={pendingNativeRequest}
@@ -4513,8 +4513,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     </>
   );
 
-  const showFollowUpHelper = followUpHelperText &&
-    !(pendingNativeRequest && displayItems.some(item => isNativeInputQuestionMessage(item, pendingNativeRequest)));
+  const showFollowUpHelper = Boolean(followUpHelperText);
   const taskReviewSlot = taskReviewCard && (
     <>
       {taskCompletionItem ? renderTimelineItem(taskCompletionItem, displayItems.length) : null}

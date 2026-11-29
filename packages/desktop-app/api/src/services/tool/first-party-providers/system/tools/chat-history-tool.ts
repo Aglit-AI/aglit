@@ -99,6 +99,10 @@ const normalizePausedAction = (action?: SessionPausedAction | null) => {
         }
       : {}),
     ...(action.message ? { message: action.message } : {}),
+    // History hydration must preserve the original pending question and choices,
+    // just like the live paused-action event used by suggested replies.
+    ...(action.userInputRequest ? { userInputRequest: action.userInputRequest } : {}),
+    ...(action.approvalResource ? { approvalResource: action.approvalResource } : {}),
   };
 };
 

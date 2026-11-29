@@ -18,6 +18,7 @@ import { createPortal, flushSync } from 'react-dom';
 
 import type { Provider, SessionTodoItem } from '@aglit-ai/types';
 import { ChatComposerSendIcon } from './ChatComposerSendIcon';
+import { HorizontalScrollbar } from '../../shared/HorizontalScrollbar';
 
 import analyticsService from '../../../analytics';
 import { useToast } from '../../../hooks/useToast';
@@ -686,7 +687,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               }
             />);
   const suggestionsRow = showSuggestedFollowUps ? (
-    <div ref={suggestionsRef} className="-mx-1 overflow-x-auto overscroll-x-contain bg-transparent pb-1" aria-label="Suggested follow-ups" role="region" tabIndex={0}>
+    <div className="min-w-0 [&:hover>.aglit-horizontal-scrollbar]:opacity-100 [&>.aglit-horizontal-scrollbar:disabled]:hidden">
+      <div ref={suggestionsRef} className="-mx-1 overflow-x-auto overscroll-x-contain bg-transparent pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Suggested follow-ups" role="region" tabIndex={0}>
       <div className="flex w-max flex-nowrap items-center gap-2 px-1">
         {suggestedFollowUps?.map(suggestion => (
           <SuggestedReplyChip
@@ -696,6 +698,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
           />
         ))}
       </div>
+      </div>
+      <HorizontalScrollbar target={suggestionsRef} label="Scroll suggested replies" />
     </div>
   ) : null;
   return (
