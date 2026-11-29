@@ -71,9 +71,11 @@ module.exports = function createStorageRevisions(
         notify({ namespace, revision: next });
       }
       failed = false;
+      return true;
     } catch (error) {
       if (!failed) console.error('[StorageRevisions] Revision read failed; retrying:', error);
       failed = true;
+      return false;
     }
   };
   // Same-worker writes are checked after every request (see the worker loop). Commits by
@@ -85,62 +87,91 @@ module.exports = function createStorageRevisions(
     let closed = false;
     let fileWatch = null;
     let dirWatch = null;
-    let fallback = null;
-    const schedule = () => {
+    let reattach = null;
+    let reattachDelay = 1000;
+    const wal = databasePath + '-wal';
+    const schedule = (delay = 25) => {
       if (pending || closed) return;
       pending = setTimeout(() => {
         pending = null;
-        check();
-      }, 25);
+        if (!check()) schedule(5000);
+      }, delay);
       pending.unref?.();
     };
-    const useFallback = error => {
-      if (fallback || closed) return;
-      console.warn('[StorageRevisions] Commit watch unavailable; using slow fallback:', error);
-      fallback = setInterval(check, 5000);
-      fallback.unref?.();
+    const resetReattach = () => {
+      clearTimeout(reattach);
+      reattach = null;
+      reattachDelay = 1000;
     };
-    const wal = databasePath ? databasePath + "-wal" : null;
+    const retryAttach = error => {
+      if (reattach || closed) return;
+      if (reattachDelay === 1000) {
+        console.warn('[StorageRevisions] Commit watch unavailable; retrying attachment:', error);
+      }
+      reattach = setTimeout(() => {
+        reattach = null;
+        arm();
+      }, reattachDelay);
+      reattach.unref?.();
+      reattachDelay = Math.min(reattachDelay * 2, 30000);
+    };
     const arm = () => {
-      if (closed || !wal) return;
+      if (closed) return;
       fileWatch?.close();
       fileWatch = null;
       try {
-        fileWatch = fs.watch(wal, { persistent: false }, event => {
+        const watcher = fs.watch(wal, { persistent: false }, event => {
           schedule();
           // Checkpoint truncation keeps the inode; a replaced file needs a new watch.
           if (event === 'rename') setImmediate(arm);
         });
-        fileWatch.on('error', () => setImmediate(arm));
+        fileWatch = watcher;
+        watcher.on('error', error => {
+          if (fileWatch !== watcher || closed) return;
+          watcher.close();
+          fileWatch = null;
+          retryAttach(error);
+        });
         dirWatch?.close();
         dirWatch = null;
+        resetReattach();
+        schedule();
       } catch (error) {
-        if (error?.code !== 'ENOENT') return useFallback(error);
+        if (error?.code !== 'ENOENT') return retryAttach(error);
         // No -wal yet: wait for the first writer to create it.
         if (!dirWatch) {
           try {
             const base = path.basename(wal);
-            dirWatch = fs.watch(path.dirname(wal), { persistent: false }, (_event, file) => {
-              if (String(file || '') === base) {
+            const watcher = fs.watch(path.dirname(wal), { persistent: false }, (_event, file) => {
+              if (!file || String(file) === base) {
                 schedule();
                 setImmediate(arm);
               }
             });
+            dirWatch = watcher;
+            watcher.on('error', dirError => {
+              if (dirWatch !== watcher || closed) return;
+              watcher.close();
+              dirWatch = null;
+              retryAttach(dirError);
+            });
+            setImmediate(arm);
           } catch (dirError) {
-            useFallback(dirError);
+            return retryAttach(dirError);
           }
         }
+        resetReattach();
+        schedule();
       }
     };
-    if (wal) arm();
-    else useFallback(new Error('no database file'));
+    arm();
     return {
       close() {
         closed = true;
         clearTimeout(pending);
         fileWatch?.close();
         dirWatch?.close();
-        if (fallback) clearInterval(fallback);
+        resetReattach();
       },
     };
   };
@@ -152,7 +183,7 @@ module.exports = function createStorageRevisions(
         if (!watched.has(namespace) && watched.size >= 64)
           throw new Error('Storage subscription limit reached');
         if (!watched.has(namespace)) watched.set(namespace, revision(namespace));
-        if (!timer) timer = startCommitWatch();
+        if (!timer && databasePath) timer = startCommitWatch();
       } else {
         watched.delete(namespace);
         if (!watched.size && timer) {
