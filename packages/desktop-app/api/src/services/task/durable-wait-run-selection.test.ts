@@ -11,6 +11,7 @@ const {
   NO_TASK_RUN_FOR_DURABLE_WAIT_MESSAGE,
   selectDurableWaitRun,
   isDurableWaitPause,
+  isDurableWaitTaskPause,
 } = require('./durable-wait-run-selection.ts');
 
 type DurableWaitRunCandidate = {
@@ -87,7 +88,19 @@ test('a follow-up into a durable wait keeps the wake-up instead of resuming the 
 
 test('the dispatcher launches follow-ups for a task paused only by a durable wait', () => {
   const source = readFileSync(join(__dirname, '../chat/follow-up-dispatch-runtime.ts'), 'utf8');
-  assert.match(source, /if \(!isDurableWaitPause\(task, pausedRun\)\) \{/);
+  assert.match(source,
+    /if \(!isDurableWaitPause\(task, pausedRun\) && !isDurableWaitTaskPause\(task, intent\.sessionId\)\) \{/);
+});
+
+// Dev repro AGLI-85 (22:58 UTC): the wake-up survived the teammate message, but the dispatcher
+// refused the turn because a run created for the wake-up is not the chat's session-config taskRunId.
+test('a durable-wait pause is recognised from the task when the chat has no recorded run id', () => {
+  const waitingCondition = { type: 'wait_until', session_id: 'chat-1', until: { type: 'time' } };
+  assert.equal(isDurableWaitTaskPause({ status: 'paused', waitingCondition }, 'chat-1'), true);
+  assert.equal(isDurableWaitTaskPause({ status: 'paused', waitingCondition }, 'other-chat'), false);
+  assert.equal(isDurableWaitTaskPause({ status: 'active', waitingCondition }, 'chat-1'), false);
+  assert.equal(isDurableWaitTaskPause({ status: 'paused', waitingCondition: null }, 'chat-1'), false);
+  assert.equal(isDurableWaitTaskPause({ status: 'paused', waitingCondition: { type: 'task_completed', session_id: 'chat-1' } }, 'chat-1'), false);
 });
 
 test('a task chat with no run gets a parked run created for its wake-up', () => {

@@ -80,3 +80,18 @@ export function isDurableWaitPause(
   return task?.status === 'paused' && run?.state === 'paused' &&
     run.waitCondition !== null && run.waitCondition !== undefined;
 }
+
+/**
+ * Same question answered from the task alone. A run created for a wake-up by
+ * attachDurableWaitRun is not recorded as the chat's session-config taskRunId, so the follow-up
+ * dispatcher cannot always find the paused run; pauseTaskUntil still records the wait on the
+ * task with the chat's session id (EFTO-406 Dev repro, AGLI-85: "No provider turn could be
+ * started for the chat").
+ */
+export function isDurableWaitTaskPause(
+  task: { status?: string | null; waitingCondition?: unknown } | null | undefined,
+  sessionId: string
+): boolean {
+  const condition = task?.waitingCondition as { type?: unknown; session_id?: unknown } | null | undefined;
+  return task?.status === 'paused' && condition?.type === 'wait_until' && condition.session_id === sessionId;
+}

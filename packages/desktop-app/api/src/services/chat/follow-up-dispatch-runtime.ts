@@ -7,7 +7,7 @@ import { ChatHistoryService, readSessionConfig } from './chat-history-service';
 import { queueProviderFollowUp } from '../provider/queue-provider-follow-up';
 import { clearCompletedSessionTerminalState } from '../../runtime/desktop-conversation-lifecycle';
 import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
-import { isDurableWaitPause } from '../task/durable-wait-run-selection';
+import { isDurableWaitPause, isDurableWaitTaskPause } from '../task/durable-wait-run-selection';
 import { hasProviderSessionLaunchClaim } from '../provider/provider-session-launch-claim';
 import { assertSessionNotReassigning } from '../devices/task-reassignment-state';
 import fs from 'node:fs';
@@ -71,7 +71,7 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
         const pausedRunId = readSessionConfig(intent.sessionPath)?.taskRunId;
         const pausedRun = typeof pausedRunId === 'string'
           ? await container.resolve(DurableTaskRuntimeStore).get(pausedRunId) : null;
-        if (!isDurableWaitPause(task, pausedRun)) {
+        if (!isDurableWaitPause(task, pausedRun) && !isDurableWaitTaskPause(task, intent.sessionId)) {
           if (!tasks.isTodoReminderPaused(task, intent.sessionId)) return false;
           const resumed = await tasks.resumeTaskForTodoFollowUp(task, intent.sessionId, async () => {
             const runId = readSessionConfig(intent.sessionPath)?.taskRunId;
