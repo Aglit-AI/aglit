@@ -24,15 +24,19 @@ export async function waitForTrigger(
   let wake: (() => void) | undefined;
   let release: (() => void) | undefined;
   try {
-    release = await trigger.subscribe?.(() => {
-      changed = true;
-      wake?.();
-    });
-  } catch (error) {
-    console.warn('[waitForTrigger] Change feed unavailable; re-checking on an interval:', error);
-  }
+    if (options.signal?.aborted) return { kind: 'aborted' };
+    if (trigger.subscribe) {
+      try {
+        release = await trigger.subscribe(() => {
+          changed = true;
+          wake?.();
+        });
+      } catch (error) {
+        if (options.signal?.aborted) return { kind: 'aborted' };
+        throw new Error('Task change feed is unavailable; the wait could not start.', { cause: error });
+      }
+    }
 
-  try {
     while (Date.now() < deadline) {
       if (options.signal?.aborted) return { kind: 'aborted' };
       changed = false;
