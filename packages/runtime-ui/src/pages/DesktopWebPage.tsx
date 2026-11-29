@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { buildRemoteBrowserRoutePath, isChatRoutePath, isHostedEnvironmentAppHostname, REMOTE_ROUTE_PATTERNS } from '@aglit-ai/types';
+import { browserAccountServerOrigin, saveBrowserAccountServerSession } from '../config/browserAccountServer';
 type Handoff = { version: 1; origin: string; expiresAt: number; deviceId: string; account: string;
   clientInstanceId: string; challengeId: string; code: string; identityFingerprint: string;
   sessionId?: string; csrfToken?: string; destination?: string };
@@ -88,6 +89,9 @@ export function DesktopWebPage() {
       if (destination.origin !== location.origin || destination.username || destination.password || !allowedPath)
         throw Error('Invalid Console destination.');
       step = 'restore the account session';
+      const selectedOrigin = browserAccountServerOrigin();
+      if (selectedOrigin && selectedOrigin !== handoff.origin && selectedOrigin !== location.origin)
+        throw Error('The selected account server does not match this desktop sign-in.');
       // This endpoint sets cookies for the same session on each call. Retry a
       // transient transport failure without redeeming the one-use ticket again.
       const syncSession = () => fetch('/auth/session/sync', { method: 'POST', credentials: 'include',
@@ -99,6 +103,21 @@ export function DesktopWebPage() {
         sync = await syncSession();
       if (!sync?.ok) throw Error('Your desktop account session could not be restored.');
       delete handoff.sessionId; delete handoff.csrfToken;
+      step = 'verify the restored account';
+      const expectedEmail = handoff.account.trim().toLowerCase();
+      if (selectedOrigin) {
+        const response = await fetch('/auth/native/browser-session', {
+          method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!response.ok) throw Error('The selected account session could not be restored.');
+        const session = await response.json();
+        if (typeof session?.user?.email !== 'string' || session.user.email.trim().toLowerCase() !== expectedEmail)
+          throw Error('The browser account does not match the authorized desktop account.');
+        saveBrowserAccountServerSession(selectedOrigin, session);
+      } else if (await readBrowserAccountEmail() !== expectedEmail) {
+        throw Error('The browser account does not match the authorized desktop account.');
+      }
       // Set the device route for the runtime client without reloading the app
       // while the short-lived browser approval is still being redeemed.
       const localDeviceUrl = new URL(localDevicePath, location.origin);
@@ -108,13 +127,10 @@ export function DesktopWebPage() {
         import('../api/runtime-api'), import('../config/api-auth-storage'),
         import('../utils/remoteSurfaceAuthApi'), import('@aglit-ai/public-api-client/browser-device-identity'),
       ]);
-      auth.setRemoteUserEmail(handoff.account);
+      auth.setRemoteUserEmail(expectedEmail);
       sessionStorage.setItem('aglit.desktopWeb.client.v1', JSON.stringify({
-        account: handoff.account, clientInstanceId: handoff.clientInstanceId,
+        account: expectedEmail, clientInstanceId: handoff.clientInstanceId,
       }));
-      step = 'verify the restored account';
-      if (await readBrowserAccountEmail() !== handoff.account.trim().toLowerCase())
-        throw Error('The browser account does not match the authorized desktop account.');
       step = 'verify this browser';
       setMessage('Verifying this browser and establishing encryption…');
       const result = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
