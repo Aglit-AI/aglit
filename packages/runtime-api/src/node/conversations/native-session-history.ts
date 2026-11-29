@@ -913,16 +913,20 @@ async function prepareNativeResume(scope: NativeSessionHistoryScope, threadId: s
     if (result?.thread?.id !== threadId || typeof result.thread.modelProvider !== 'string' ||
         !/^[A-Za-z0-9_-]{1,64}$/.test(result.thread.modelProvider))
       throw scopeDenied('Original native model provider required');
-    if (binding?.rolloutPath && (typeof result.thread.path !== 'string' ||
-        normalizeNativeRolloutPath(result.thread.path) !== normalizeNativeRolloutPath(binding.rolloutPath)))
-      throw scopeDenied('Original native rollout changed');
+    if (binding) assertBoundNativeRollout(binding, result.thread.path);
     return { scope: Object.freeze({ ...scope, nativeModelProvider: result.thread.modelProvider }),
       binding: binding ?? nativeThreadBinding(scope, threadId, typeof result.thread.path === 'string' ? result.thread.path : undefined) };
   }, read);
 }
 
+function assertBoundNativeRollout(binding: CodexHistoryBinding, rolloutPath: unknown): void {
+  if (binding.rolloutPath && (typeof rolloutPath !== 'string' ||
+      normalizeNativeRolloutPath(rolloutPath) !== normalizeNativeRolloutPath(binding.rolloutPath)))
+    throw scopeDenied('Original native rollout changed');
+}
+
 /** The existing dispatch path calls this before choosing resume/start. */
-async function prepareNativeSessionHistory(storage: FileStorageManager, employeeId: string, sessionId: string, selectedThreadId?: string | null, read: ColdReadOptions = {}): Promise<{ scope: NativeSessionHistoryScope; binding: CodexHistoryBinding | null }> {
+async function prepareNativeSessionHistory(storage: FileStorageManager, employeeId: string, sessionId: string, selectedThreadId?: string | null, read: ColdReadOptions = {}, purpose: 'resume' | 'display' = 'resume'): Promise<{ scope: NativeSessionHistoryScope; binding: CodexHistoryBinding | null }> {
   const scope = await admitNativeSessionHistory(storage, employeeId, sessionId);
   if (scope.deviceNative) throw scopeDenied('Device-native chats are read-only');
   const config = readConfig(path.join(scope.sessionPath, 'session-config.json'))!;
@@ -940,6 +944,7 @@ async function prepareNativeSessionHistory(storage: FileStorageManager, employee
   }
   if (config.nativeCodexHistory) {
     const binding = validateCodexHistoryBinding(config.nativeCodexHistory, scope);
+    if (purpose === 'display') return { scope, binding };
     return prepareNativeResume(scope, binding.threadId, binding, read);
   }
   if (fs.existsSync(path.join(scope.originalCodexHome, 'sessions')) || fs.existsSync(path.join(scope.originalCodexHome, 'state_5.sqlite'))) {
@@ -1279,7 +1284,7 @@ async function rememberNativePage(key: string, home: string, startedAt: number, 
 
 async function hydrateNativeConversation(storage: FileStorageManager, conversation: any, selected: { scope: NativeSessionHistoryScope; binding: CodexHistoryBinding } | undefined,
   options: { includeMessages: boolean; messageLimit: number; messageOffset?: number; messageCursor?: string; compactHistory?: boolean }): Promise<any> {
-  const prepared = selected ?? await prepareNativeSessionHistory(storage, conversation.employeeId, conversation.id);
+  const prepared = selected ?? await prepareNativeSessionHistory(storage, conversation.employeeId, conversation.id, undefined, {}, 'display');
   if (!prepared.binding) return conversation;
   const { scope, binding } = prepared;
   const ownsDelivery = isNativeHistoryDeliveryTarget(scope, binding);
@@ -1313,10 +1318,11 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
   const pageLimit = Math.min(50, options.messageLimit);
   // Title-only reads (star buttons, starred and dock lists, approval links) share
   // the same reuse: each one used to start its own cold reader.
-  const pageKey = options.includeMessages ? JSON.stringify([scope.profileRoot, scope.originalCodexHome, scope.accountNamespace,
-    scope.employeeId, binding.threadId, pageLimit, options.messageCursor ?? '',
+  const pageScope = [scope.profileRoot, scope.originalDeviceId, scope.originalCodexHome, scope.accountNamespace,
+    scope.employeeId, binding.threadId, binding.rolloutPath];
+  const pageKey = options.includeMessages ? JSON.stringify([...pageScope, pageLimit, options.messageCursor ?? '',
     createHash('sha256').update(JSON.stringify(nativeInputReceipts)).digest('hex')])
-    : JSON.stringify(['thread', scope.profileRoot, scope.originalCodexHome, scope.accountNamespace, scope.employeeId, binding.threadId]);
+    : JSON.stringify(['thread', ...pageScope]);
   // A running chat has a live owner; always read it fresh.
   const reused = pageKey && !bindings.hasLiveHistoryOwner(scope.sourceSessionId, scope.employeeId, scope.originalCodexHome)
     ? await reusableNativePage(pageKey) : undefined;
@@ -1327,8 +1333,9 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
         const startedAt = Date.now();
         const result = await owner!.request('thread/read', { threadId: binding.threadId, includeTurns: false });
         if (result?.thread?.id !== binding.threadId) throw Error('Native chat identity changed');
+        assertBoundNativeRollout(binding, result.thread.path);
         thread = { id: result.thread.id, name: result.thread.name, preview: result.thread.preview };
-        await rememberNativePage(pageKey, scope.originalCodexHome, startedAt, thread, binding.rolloutPath);
+        await rememberNativePage(pageKey, scope.originalCodexHome, startedAt, thread, result.thread.path);
       }
       if (thread.id !== binding.threadId) throw Error('Native chat identity changed');
       return { ...conversation, messages: [],
@@ -1342,7 +1349,8 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
     if (!read) {
       const startedAt = Date.now();
       read = await history!.read(binding.threadId, { limit: pageLimit, ...(options.messageCursor ? { cursor: options.messageCursor } : {}) }, nativeInputReceipts);
-      if (pageKey) await rememberNativePage(pageKey, scope.originalCodexHome, startedAt, read);
+      assertBoundNativeRollout(binding, read.binding?.rolloutPath);
+      await rememberNativePage(pageKey, scope.originalCodexHome, startedAt, read);
     }
     const all = read.conversation.messages as any[];
     const rollout: unknown = read.binding?.rolloutPath ?? binding.rolloutPath;
@@ -1452,9 +1460,14 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
       nextMessageCursor: read.nextCursor,
     } };
   };
-  const hydrated = reused
-    ? await scope.assertCurrent().then(() => hydrate(undefined, undefined))
-    : await withNativeSessionHistory(scope, hydrate);
+  let hydrated;
+  if (reused) {
+    await scope.assertCurrent();
+    hydrated = await hydrate(undefined, undefined);
+    await scope.assertCurrent();
+  } else {
+    hydrated = await withNativeSessionHistory(scope, hydrate);
+  }
   return withLinkedTaskTitle(hydrated);
 }
 
