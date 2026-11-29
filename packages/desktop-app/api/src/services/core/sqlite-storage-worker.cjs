@@ -689,6 +689,33 @@ const deleteEntry = database.prepare(`
     updated_at = excluded.updated_at
 `);
 
+// Check and write under the same SQLite writer transaction across API generations.
+// Existing duplicates remain editable by UUID without renumbering or rewriting
+// history. Only a new/reassigned label is rejected; legacy import stays intact.
+const putTaskEntry = runTransaction((namespace, key, value, updatedAt, onlyIfAbsent) => {
+  const previous = selectEntry.get(namespace, key);
+  if (onlyIfAbsent && previous) return null;
+  const record = JSON.parse(value);
+  const ticket = typeof record?.ticketId === 'string' ? record.ticketId.trim().toUpperCase() : '';
+  const oldRecord = previous && !previous.deleted ? JSON.parse(previous.value) : null;
+  const oldTicket = typeof oldRecord?.ticketId === 'string' ? oldRecord.ticketId.trim().toUpperCase() : '';
+  if (ticket && ticket !== oldTicket) {
+    const conflict = database.prepare(`
+      SELECT candidate.key FROM storage_entries AS candidate
+      WHERE candidate.namespace = ? AND candidate.key <> ? AND substr(candidate.key, 1, 5) = 'task:' AND candidate.deleted = 0
+        AND (upper(trim(json_extract(candidate.value, '$.ticketId'))) = ?
+          OR EXISTS (SELECT 1 FROM json_each(
+            CASE WHEN json_type(candidate.value, '$.previousTicketIds') = 'array'
+              THEN json_extract(candidate.value, '$.previousTicketIds') ELSE '[]' END
+          ) AS historical WHERE historical.type = 'text' AND upper(trim(historical.value)) = ?))
+      LIMIT 1
+    `).get(namespace, key, ticket, ticket);
+    if (conflict) throw new Error(`Task ticket "${ticket}" already belongs to ${conflict.key.slice(5)}; use a unique ticket ID`);
+  }
+  putEntry.run(namespace, key, value, updatedAt);
+  return null;
+});
+
 function escapeLike(value) {
   return value.replace(/[\\%_]/g, match => `\\${match}`);
 }
@@ -2058,6 +2085,11 @@ function execute(message) {
   if (operation === 'get') {
     const row = selectEntry.get(namespace, message.key);
     return !row || row.deleted ? null : row.value;
+  }
+  if ((operation === 'put' || operation === 'put-if-absent') &&
+      namespace === 'tasks' && message.key.startsWith('task:')) {
+    return putTaskEntry(namespace, message.key, message.value, message.updatedAt,
+      operation === 'put-if-absent');
   }
   if (operation === 'put-if-absent') {
     database.prepare(`INSERT INTO storage_entries(namespace, key, value, deleted, updated_at)

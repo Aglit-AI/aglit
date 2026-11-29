@@ -1460,15 +1460,21 @@ export class TaskService {
       const teamId = await getConfiguredTeamId(this.storageManager);
       if (!teamId) throw Error('Current enrolled team unavailable');
       const reserved = await teamTaskIds(this.storageManager, teamId, { action: 'reserve', taskId: task.id });
+      const localTasks = await this.listLocalTasks();
+      if (localTasks.some(candidate => candidate.id !== task.id &&
+          (getTaskTicketId(candidate)?.toUpperCase() === reserved.ticketId!.toUpperCase() ||
+           hasPreviousTaskTicketId(candidate, reserved.ticketId!.toUpperCase())))) {
+        throw new Error('Reserved team ticket conflicts with an existing task');
+      }
       return { ...task, ticketId: reserved.ticketId!, ticketNumber: reserved.ticketNumber!, updatedAt: options?.now ?? task.updatedAt };
     } catch {
-      // A remote ID service outage must not prevent device-owned work. Keep the
-      // original task identity and use this device's serialized local sequence.
-      console.warn('[TaskService] Team ticket allocation unavailable; using local agent ticket ID.');
+      // Offline work keeps its UUID in a disjoint label namespace. A device-local
+      // counter cannot safely allocate team labels, including after reconnecting.
+      console.warn('[TaskService] Team ticket allocation unavailable; using UUID-backed local ticket ID.');
       const employeeId = getTaskDefinitionEmployeeId(task);
       const prefix = await this.resolveAgentTicketPrefix(employeeId ?? undefined);
       const ticketNumber = await this.getNextTicketNumber(employeeId ?? undefined, prefix);
-      return { ...task, ticketId: `${prefix}-${ticketNumber}`, ticketNumber, updatedAt: options?.now ?? task.updatedAt };
+      return { ...task, ticketId: `LOCAL-${task.id}`, ticketNumber, updatedAt: options?.now ?? task.updatedAt };
     }
   }
 
@@ -1617,7 +1623,7 @@ export class TaskService {
     }
 
     const normalizedTicketId = normalizedTaskId.toUpperCase();
-    let previousTicketTaskId: string | null = null;
+    const matchingTaskIds = new Set<string>();
     // Agents often pass a ticket (EFTO-123) or chat id. Read every task record in one
     // query: a get per key (588 on Agle) took 5-30 s per p1_task get under load.
     const taskEntries = await this.storageManager.entries<Task>(TASK_DATABASE, TASK_KEY_PREFIX);
@@ -1633,23 +1639,27 @@ export class TaskService {
         getTaskTicketId(localTask)?.toUpperCase() === normalizedTicketId ||
         getTaskChatSessionId(localTask) === normalizedTaskId
       ) {
-        return localTaskId ?? normalizedTaskId;
+        if (localTaskId) matchingTaskIds.add(localTaskId);
       }
       const managedSource = asRecord(localRecord.managedSource);
       if (toTrimmedString(managedSource?.resourceId) === normalizedTaskId) {
-        return localTaskId ?? normalizedTaskId;
+        if (localTaskId) matchingTaskIds.add(localTaskId);
       }
       const importSource = asRecord(localRecord.importSource);
       if (toTrimmedString(importSource?.taskId) === normalizedTaskId) {
-        return localTaskId ?? normalizedTaskId;
+        if (localTaskId) matchingTaskIds.add(localTaskId);
       }
-      // A previous label is a fallback after all current identities have been checked.
-      if (!previousTicketTaskId && hasPreviousTaskTicketId(localTask, normalizedTicketId)) {
-        previousTicketTaskId = localTaskId;
+      // Current and historical labels share one ambiguity boundary. Renaming a
+      // ticket must never make its old label silently route to another UUID.
+      if (localTaskId && hasPreviousTaskTicketId(localTask, normalizedTicketId)) {
+        matchingTaskIds.add(localTaskId);
       }
     }
 
-    return previousTicketTaskId ?? normalizedTaskId;
+    if (matchingTaskIds.size > 1) {
+      throw new Error(`Ambiguous task reference "${normalizedTaskId}". Use the exact task UUID: ${[...matchingTaskIds].sort().join(', ')}`);
+    }
+    return matchingTaskIds.values().next().value ?? normalizedTaskId;
   }
 
   async resolveTaskBySessionId(sessionId: string): Promise<Task | null> {
@@ -1963,11 +1973,14 @@ export class TaskService {
       return null;
     }
     const localTasks = await this.listLocalTasks();
-    return (
-      localTasks.find(task => getTaskTicketId(task)?.toUpperCase() === normalizedTicketId) ??
-      localTasks.find(task => hasPreviousTaskTicketId(task, normalizedTicketId)) ??
-      null
-    );
+    const matches = localTasks.filter(task =>
+      getTaskTicketId(task)?.toUpperCase() === normalizedTicketId ||
+      hasPreviousTaskTicketId(task, normalizedTicketId));
+    const matchingTaskIds = new Set(matches.map(task => task.id));
+    if (matchingTaskIds.size > 1) {
+      throw new Error(`Ambiguous task reference "${ticketId}". Use the exact task UUID: ${[...matchingTaskIds].sort().join(', ')}`);
+    }
+    return matches[0] ?? null;
   }
 
   private shouldAttachLatestRun(task: Task): boolean {
