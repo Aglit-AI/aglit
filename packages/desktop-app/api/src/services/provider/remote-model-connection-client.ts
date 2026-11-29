@@ -183,8 +183,8 @@ export async function requestPrivateDevice(deps: {
           if ((raw?.enrollmentRevoked === true ||
               options?.foreground && raw?.reason === 'enrollment_pairing_required') &&
               verification?.enrollment && deps.startRecovery) {
-            clients.delete(cacheKey);
             await deps.startRecovery(owner.ownerId, held.clientId);
+            if (clients.get(cacheKey) === held) clients.delete(cacheKey);
             throw new RemoteModelAuthenticationRequired(undefined, consoleUrl);
           }
           const reason = raw?.reason ?? raw?.code ?? raw?.error;
