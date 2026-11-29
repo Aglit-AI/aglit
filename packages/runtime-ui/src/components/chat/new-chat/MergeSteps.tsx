@@ -174,7 +174,7 @@ export function MergeSteps({ employeeId, deviceId, path, review, active, onStart
       </li>
       <li className="space-y-3">
         {step(2, 'Review and verify', 'Read each feature here and leave feedback on any line. Use Demonstrate in a feature to start a chat that shows it working.')}
-        {review && <div className="min-w-0">{review}</div>}
+        {active && review && <div className="min-w-0">{review}</div>}
       </li>
       <li className="flex flex-wrap items-center gap-3">
         {step(3, 'Merge and resume', 'When the review looks right, this tells the same chat to merge and to let the other chats continue.')}

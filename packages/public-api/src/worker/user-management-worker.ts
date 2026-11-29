@@ -6212,7 +6212,9 @@ userManagementApiOnlyApp.get('/me/project-devices/:deviceId', requireAuth, async
   const user = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
   if (!owner || !user?.id) return c.json({ error: 'Verified owner account required' }, 403);
   const deviceId = c.req.param('deviceId');
-  if (!isProjectPhoneDeviceId(deviceId)) return c.json({ error: 'Invalid phone project identity' }, 400);
+  if (typeof deviceId !== 'string' || !isProjectPhoneDeviceId(deviceId)) {
+    return c.json({ error: 'Invalid phone project identity' }, 400);
+  }
   const record = await c.env.USER_TUNNELS.get<UserTunnelRecord>(user.id, { type: 'json', cacheTtlBypass: true } as any);
   const device = record?.devices?.find(item => item.deviceId === deviceId && item.enabled);
   if (!device?.publicKey || !device.publicKeyFingerprint) return c.json({ error: 'Phone project key unavailable' }, 404);

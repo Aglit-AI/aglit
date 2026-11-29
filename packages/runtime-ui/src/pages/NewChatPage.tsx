@@ -1561,11 +1561,13 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     sessionLaunchEmployeeId,
     currentVoiceSettings?.chatEndpointId
   );
+  const isProjectsPage = /^\/projects\/*$/.test(window.location.pathname);
   React.useEffect(() => {
     // Load the existing chat and card renderer while the user is on the composer,
     // instead of starting its module waterfall after text or Voice navigation.
+    if (isProjectsPage) return;
     void Promise.all([loadChatDialog(), loadRemoteChatPage()]).catch(() => {});
-  }, []);
+  }, [isProjectsPage]);
   const installedLaunchEmployeeId = React.useMemo(() => {
     const candidates = [sessionLaunchEmployeeId, primaryAssistantId];
     for (const candidate of candidates) {
@@ -2162,7 +2164,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const composerAttachmentKey = useAttachmentStorageKey(composerAttachmentSessionId, effectiveRemoteDeviceId);
   const pendingDraftAttachmentKey = useAttachmentStorageKey(PENDING_NEW_CHAT_SESSION_KEY, effectiveRemoteDeviceId);
   const requestedProjectEmployeeId = installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId;
-  const isProjectsPage = /^\/projects\/*$/.test(window.location.pathname);
   // Project arguments must use the same admitted device owner as their transport,
   // not the template that can be present while New Chat is bootstrapping.
   const projectEmployeeId = isRemoteScopedRoute && !remoteScopeAuthReady ? null
