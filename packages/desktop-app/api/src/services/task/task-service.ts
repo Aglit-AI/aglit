@@ -1468,13 +1468,13 @@ export class TaskService {
       }
       return { ...task, ticketId: reserved.ticketId!, ticketNumber: reserved.ticketNumber!, updatedAt: options?.now ?? task.updatedAt };
     } catch {
-      // Offline work keeps its UUID in a disjoint label namespace. A device-local
-      // counter cannot safely allocate team labels, including after reconnecting.
-      console.warn('[TaskService] Team ticket allocation unavailable; using UUID-backed local ticket ID.');
+      // Offline allocation uses the employee's name and local counter, never the
+      // team prefix: only the team's atomic allocator may issue team ticket IDs.
+      console.warn('[TaskService] Team ticket allocation unavailable; using employee ticket ID.');
       const employeeId = getTaskDefinitionEmployeeId(task);
       const prefix = await this.resolveAgentTicketPrefix(employeeId ?? undefined);
       const ticketNumber = await this.getNextTicketNumber(employeeId ?? undefined, prefix);
-      return { ...task, ticketId: `LOCAL-${task.id}`, ticketNumber, updatedAt: options?.now ?? task.updatedAt };
+      return { ...task, ticketId: `${prefix}-${ticketNumber}`, ticketNumber, updatedAt: options?.now ?? task.updatedAt };
     }
   }
 
