@@ -6,6 +6,7 @@ import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { useRecentChatFilters } from './useRecentChatFilters';
+import { readLegacyStarChoices } from './useChatStars';
 import { RECENT_CONVERSATIONS_PAGE_SIZE } from './useRecentConversationsScroll';
 
 /** Warm the same request the header's unopened Recent Chats panel uses. */
@@ -19,6 +20,11 @@ export function useRecentConversationsPreload(enabled: boolean, selectedEmployee
   const deviceId = remote && filters.employee === 'selected'
     ? selectedEmployeeDeviceId?.trim() || scopeDeviceId || routeDeviceId
     : null;
+
+  useEffect(() => {
+    const viewerEmail = account?.trim().toLowerCase();
+    if (enabled && remote && viewerEmail?.includes('@')) void readLegacyStarChoices(viewerEmail);
+  }, [account, enabled, remote]);
 
   useEffect(() => {
     if (!enabled || (remote && (!account || (filters.employee === 'selected' && !deviceId)))) return;

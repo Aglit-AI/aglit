@@ -61,12 +61,14 @@ const ACKNOWLEDGED_CHOICE_GRACE_MS = 10_000;
 // focus and visibility change used to read the list again. Share one read per
 // account and reuse it briefly; local star changes clear it via STARS_CHANGED.
 const SHARED_READ_REUSE_MS = 30_000;
-const sharedReads = new Map<string, { at: number; promise: Promise<StarRead> }>();
+type SharedStarRead = { at: number; promise: Promise<StarRead>; snapshot?: StarRead };
+const sharedReads = new Map<string, SharedStarRead>();
+const STAR_SNAPSHOT_REUSE_MS = 5 * 60_000;
 const legacyReads = new Map<string, { at: number; promise: Promise<Choice[]> }>();
 // A failed read keeps the stars already shown and retries on this schedule.
 const STAR_READ_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000];
 
-function readLegacyStarChoices(viewerEmail: string): Promise<Choice[]> {
+export function readLegacyStarChoices(viewerEmail: string): Promise<Choice[]> {
   if (!viewerEmail) return Promise.resolve([]);
   const now = Date.now();
   for (const [email, entry] of legacyReads) {
@@ -87,10 +89,10 @@ function readLegacyStarChoices(viewerEmail: string): Promise<Choice[]> {
 function readRemoteStarChoices(accountKey: string, targetKey: string, viewerEmail: string, chatId?: string): Promise<StarRead> {
   const cacheKey = JSON.stringify([accountKey, targetKey, chatId]);
   for (const [key, entry] of sharedReads) {
-    if (Date.now() - entry.at >= SHARED_READ_REUSE_MS) sharedReads.delete(key);
+    if (Date.now() - entry.at >= STAR_SNAPSHOT_REUSE_MS) sharedReads.delete(key);
   }
   const cached = sharedReads.get(cacheKey);
-  if (cached) return cached.promise;
+  if (cached && Date.now() - cached.at < SHARED_READ_REUSE_MS) return cached.promise;
   const promise = (async () => {
     const targets = JSON.parse(targetKey) as DeviceScope[];
     const legacy = targets.length ? readLegacyStarChoices(viewerEmail) : Promise.resolve([]);
@@ -139,11 +141,14 @@ function readRemoteStarChoices(accountKey: string, targetKey: string, viewerEmai
     }));
     return { choices: [...merged.values()], partial };
   })();
-  const entry = { at: Date.now(), promise };
+  const entry: SharedStarRead = { at: Date.now(), promise, snapshot: cached?.snapshot };
   sharedReads.set(cacheKey, entry);
   // A device that timed out or was briefly unreachable must not pin the
   // partial result for the whole reuse window; the hook retries it.
-  promise.then(read => read.partial, () => true).then(drop => {
+  promise.then(read => {
+    if (!read.partial) entry.snapshot = read;
+    return read.partial;
+  }, () => true).then(drop => {
     if (drop && sharedReads.get(cacheKey) === entry) sharedReads.delete(cacheKey);
   });
   return promise;
@@ -182,6 +187,9 @@ export function useChatStars(
     return JSON.stringify([...targets.entries()].sort(([left], [right]) => left.localeCompare(right))
       .map(([, target]) => target));
   }, [scope.deviceId, scope.employeeId, summaries]);
+  const entry = enabled && accountKey && !localDeviceId
+    ? sharedReads.get(JSON.stringify([accountKey, targetKey, scope.sessionId ?? undefined])) : undefined;
+  const snapshot = entry && Date.now() - entry.at < STAR_SNAPSHOT_REUSE_MS ? entry.snapshot : undefined;
   const [state, setState] = useState<{ accountKey: string; choices: Choice[]; ready: boolean }>({
     accountKey: '',
     choices: [],
@@ -267,6 +275,8 @@ export function useChatStars(
     const resume = () => {
       if (document.visibilityState === 'visible') void refresh();
     };
+    const timer = enabled && accountKey && hydrateMissing && !scope.sessionId
+      ? window.setInterval(resume, SHARED_READ_REUSE_MS) : undefined;
     const changed = (event: Event) => {
       const detail = (event as CustomEvent<{ accountKey: string; choice: Choice }>).detail;
       if (!detail || detail.accountKey !== accountKey) return;
@@ -293,13 +303,15 @@ export function useChatStars(
     return () => {
       ++generation.current;
       window.clearTimeout(retryTimer.current);
+      window.clearInterval(timer);
       window.removeEventListener('focus', resume);
       document.removeEventListener('visibilitychange', resume);
       window.removeEventListener(STARS_CHANGED, changed);
     };
-  }, [accountKey, refresh]);
-  const choices = state.accountKey === accountKey ? state.choices : [];
-  const ready = enabled && Boolean(accountKey) && state.accountKey === accountKey && state.ready;
+  }, [accountKey, enabled, hydrateMissing, scope.sessionId, refresh]);
+  const currentReady = state.accountKey === accountKey && state.ready;
+  const choices = currentReady ? state.choices : snapshot?.choices ?? [];
+  const ready = enabled && Boolean(accountKey) && (currentReady || Boolean(snapshot));
   const deviceId = scope.deviceId;
   const summaryIds = useMemo(
     () =>
