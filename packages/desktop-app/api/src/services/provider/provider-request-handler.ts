@@ -3365,6 +3365,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let sessionConfigWorkingDirectory: string | undefined;
       let sessionWorkingDirectoryIsExplicit = false;
       let boundSyncedProject = false;
+      // The configured directory before the existence filter: a followed project's SMB mount
+      // point can be deleted outright, and the remount below must still see where it was.
+      let sessionConfiguredWorkingDirectory: string | undefined;
       let syncedProjectBinding: unknown;
       let projectGitBinding: unknown;
       let sessionAglitReferenceId: string | undefined;
@@ -3442,6 +3445,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             '';
           if (configuredWorkingDirectory) {
             const resolvedWorkingDirectory = path.resolve(configuredWorkingDirectory);
+            sessionConfiguredWorkingDirectory = resolvedWorkingDirectory;
             if (isAppBundleExecutableDirectory(resolvedWorkingDirectory)) {
               console.warn(
                 `[ProviderInvocationRouter] Ignoring app bundle executable directory from session-config workingDirectory: ${resolvedWorkingDirectory}`
@@ -3469,7 +3473,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // the empty mount point stays behind, so later turns would start Codex in a
       // dead folder (it timed out at initialize on Mike). Open the project again.
       const syncedBinding = syncedProjectBinding as { groupId?: unknown; teamId?: unknown; directory?: unknown } | undefined;
-      const savedDirectory = sessionConfigWorkingDirectory;
+      const savedDirectory = sessionConfigWorkingDirectory ?? sessionConfiguredWorkingDirectory;
       if (process.platform === 'darwin' && typeof syncedBinding?.groupId === 'string' &&
           savedDirectory && /(^|\/)aglit-smb-[^/]+(\/|$)/.test(savedDirectory)) {
         const mountRoot = savedDirectory.match(/^.*?aglit-smb-[^/]+/)?.[0] ?? savedDirectory;

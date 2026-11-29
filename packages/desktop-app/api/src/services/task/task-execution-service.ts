@@ -4232,6 +4232,32 @@ export class TaskExecutionService {
         ? directlySelectedRun
         : null;
     if (!run) return null;
+    // A continuation into a paused task is a resume. A paused durable row goes through
+    // resumeTaskRun below; any other row (including one just restored above) must reactivate
+    // the task the same way, or the follow-up dispatcher refuses to launch a paused task's
+    // chat and the message is never read.
+    if (task.status === 'paused' && run.state !== 'paused') {
+      this.pendingUserMessageService.discardMatching(sessionId, {
+        messagePrefix: LEGACY_TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX,
+      });
+      await clearReleasedProviderInvocationsForSession(sessionId);
+      clearUserCancelledFlag(sessionId);
+      resumePausedSession(sessionId);
+      await clearSessionTerminalState(sessionId, employeeId);
+      await this.taskService.updateTask(task.id, {
+        status: 'active',
+        nextRunAt: null,
+        waitingReason: null,
+        waitingResourceKey: null,
+        waitingCondition: null,
+      });
+      appendTaskSchedulerDebugLog('task.continuation.reactivated_paused_task', {
+        taskId: task.id,
+        runId: run.id,
+        sessionId,
+        runState: run.state,
+      });
+    }
 
     let activeRun: DurableTaskRun | null = run;
     let providerAlive = false;
