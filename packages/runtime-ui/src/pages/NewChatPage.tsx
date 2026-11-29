@@ -2069,6 +2069,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const chatDrawerElementRef = React.useRef<HTMLElement | null>(null);
   const [chatPanelWidth, setChatPanelWidth] = React.useState(NEW_CHAT_PANEL_DEFAULT_WIDTH_PX);
   const lastStreamEmployeeKeyRef = React.useRef<string | null>(null);
+  const desktopFullscreenLaunchRef = React.useRef<{ scope: string; streamId: string | null } | null>(null);
   const [chatsDrawerOpen, setChatsDrawerOpen] = React.useState(false);
   const openMiniChat = useWebChatDockStore(state => state.openChat);
   const draftSessionPromiseRef = React.useRef<Promise<string | null> | null>(null);
@@ -2382,6 +2383,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     const previousEmployeeKey = lastStreamEmployeeKeyRef.current;
     lastStreamEmployeeKeyRef.current = employeeKey;
     if (previousEmployeeKey === null) return;
+    desktopFullscreenLaunchRef.current = null;
     setPreservedStreamSessionId(null);
     setFocusedLiveStreamId(null);
     setFullscreenLiveStreamId(null);
@@ -4839,7 +4841,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     window.addEventListener(EXPAND_DEVICE_DESKTOP_EVENT, expand);
     return () => window.removeEventListener(EXPAND_DEVICE_DESKTOP_EVENT, expand);
   }, [compactDesktopStream, activeChatEmployeeId, runtimeDeviceId, participantDesktopScope]);
-  const desktopFullscreenLaunchRef = React.useRef<{ scope: string; streamId: string | null } | null>(null);
   React.useEffect(() => {
     if (!isChatPageActive) return;
     const deviceScope = { employeeId: activeChatEmployeeId, deviceId: runtimeDeviceId };
@@ -4847,8 +4848,11 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     const launchRequested = readDeviceViewLaunchIntent(deviceScope).fullscreen;
     const previous = desktopFullscreenLaunchRef.current;
     if (launchRequested && previous?.scope !== launchScope) {
-      if (!compactDesktopStream) return;
-      if (fullscreenLiveStreamId !== compactDesktopStream.streamId) {
+      // Employee routing settles before its desktop inventory. Do not consume the
+      // destination's fullscreen request with the previous employee's stream.
+      if (!compactDesktopStream || compactDesktopStream.employeeId !== activeChatEmployeeId) return;
+      if (fullscreenLiveStreamId !== compactDesktopStream.streamId ||
+          fullscreenDesktopStream?.employeeId !== activeChatEmployeeId) {
         if (openNativeMobileDesktop(compactDesktopStream)) {
           desktopFullscreenLaunchRef.current = { scope: launchScope, streamId: compactDesktopStream.streamId };
           return;
