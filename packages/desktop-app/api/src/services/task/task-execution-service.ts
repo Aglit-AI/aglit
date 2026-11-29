@@ -4432,7 +4432,9 @@ export class TaskExecutionService {
       .filter(
         candidate =>
           candidate.taskId === input.task.id &&
-          ['starting', 'running', 'paused'].includes(candidate.state) &&
+          // An exact runId may name a queued run, e.g. one attachDurableWaitRun reopened parked.
+          (['starting', 'running', 'paused'].includes(candidate.state) ||
+            (Boolean(input.runId) && candidate.state === 'waiting')) &&
           (!input.runId || candidate.id === input.runId) &&
           (!input.sessionId || candidate.sessionId === input.sessionId)
       )
@@ -4510,6 +4512,45 @@ export class TaskExecutionService {
       )
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
     return run ? this.taskService.getTask(run.taskId) : null;
+  }
+
+  /**
+   * Find or reattach the durable run that a chat's `p1_system wait until` pauses (EFTO-406).
+   * A task chat's run is often not `running` when its agent asks for a wake-up: an earlier
+   * durable wait leaves it `paused` while user follow-ups execute as ordinary chat turns, and
+   * a finished turn leaves it `succeeded`. Such runs are reopened parked (available far in the
+   * future, so no scheduler can claim and launch them) and then paused on the new condition.
+   */
+  public async attachDurableWaitRun(
+    sessionId: string
+  ): Promise<{ task: Task; runId: string; reattachedFrom: DurableTaskRun['state'] | null } | null> {
+    const { selectDurableWaitRun } = await import('./durable-wait-run-selection');
+    const runs = (await this.durableRuntime.list(500)).filter(run => run.sessionId === sessionId);
+    const tasks = new Map<string, Task | null>();
+    for (const taskId of new Set(runs.map(run => run.taskId))) {
+      tasks.set(taskId, await this.taskService.getTask(taskId).catch(() => null));
+    }
+    const selection = selectDurableWaitRun(runs, sessionId, taskId => {
+      const task = tasks.get(taskId);
+      return Boolean(task) && !isTaskTerminalForAutomaticScheduling(task!);
+    });
+    if (selection.kind === 'none') return null;
+    const { run } = selection;
+    const task = tasks.get(run.taskId)!;
+    if (selection.kind !== 'parked') return { task, runId: run.id, reattachedFrom: null };
+    const parkedUntil = Date.now() + 365 * 24 * 60 * 60 * 1000;
+    const reopened =
+      run.state === 'succeeded'
+        ? await this.durableRuntime.reopenSucceededContinuation(run.id, parkedUntil)
+        : await this.durableRuntime.resume(run.id, parkedUntil);
+    appendTaskSchedulerDebugLog('durable_wait.run_reattached', {
+      taskId: task.id,
+      runId: run.id,
+      sessionId,
+      priorState: run.state,
+      reopened,
+    });
+    return reopened ? { task, runId: run.id, reattachedFrom: run.state } : null;
   }
 
   public async resumeTaskRun(

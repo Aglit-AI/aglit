@@ -152,11 +152,6 @@ export class WaitTool extends BaseTool {
     if ('error' in parsed) return this.createErrorResult(parsed.error, { windowId: 'system' });
     const { TaskExecutionService } = await import('../../../../task/task-execution-service');
     const scheduler = container.resolve(TaskExecutionService);
-    const task = await scheduler.getActiveTaskForSession(sessionId);
-    if (!task)
-      return this.createErrorResult(
-        'No running task is attached to this chat, so no wake-up was scheduled. For a short wait, call p1_system wait again with seconds (up to 300) and omit until. If a durable wake-up is required, use a running task; otherwise tell the user what is still pending.',
-        { windowId: 'system' });
     const sessionPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId);
     const prepared = durableWait.prepareDurableWait({
       employeeId, sessionId, sessionPath, until: parsed.until, label: parsed.label,
@@ -165,11 +160,25 @@ export class WaitTool extends BaseTool {
     if ('refused' in prepared)
       return this.createErrorResult(prepared.refused, { windowId: 'system', mode: 'durable', refused: true });
     const { condition } = prepared;
-    await scheduler.pauseTaskUntil({
-      task, sessionId, callerSessionId: sessionId,
-      reason: `Waiting on ${condition.label}`,
-      condition: condition as unknown as Record<string, unknown>,
-    });
+    // A task chat's run may be paused by an earlier wait or finished by its last turn while the
+    // user keeps chatting; reattach it rather than refusing (EFTO-406).
+    const attached = await scheduler.attachDurableWaitRun(sessionId);
+    if (!attached) {
+      const { NO_TASK_RUN_FOR_DURABLE_WAIT_MESSAGE } = await import('../../../../task/durable-wait-run-selection');
+      return this.createErrorResult(NO_TASK_RUN_FOR_DURABLE_WAIT_MESSAGE, { windowId: 'system', mode: 'durable' });
+    }
+    try {
+      await scheduler.pauseTaskUntil({
+        task: attached.task, runId: attached.runId, sessionId, callerSessionId: sessionId,
+        reason: `Waiting on ${condition.label}`,
+        condition: condition as unknown as Record<string, unknown>,
+      });
+    } catch (error) {
+      return this.createErrorResult(
+        `The wake-up could not be scheduled: ${error instanceof Error ? error.message : String(error)} ` +
+          'Call p1_system wait with until again; for a wait under 5 minutes use seconds (up to 300) instead.',
+        { windowId: 'system', mode: 'durable', taskId: attached.task.id, runId: attached.runId });
+    }
     durableWait.recordDurableWaitStarted(sessionPath, condition);
     const deadline = new Date(condition.deadline_at).toISOString();
     return this.createSuccessResult({
