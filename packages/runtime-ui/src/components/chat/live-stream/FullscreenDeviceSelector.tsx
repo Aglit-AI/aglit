@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { navigateWithinApp } from '../../../utils/appNavigation';
 import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registration';
 import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
 import { useEmployeeDeviceInventory } from '../../aglit/useEmployeeDeviceInventory';
@@ -22,7 +22,6 @@ export function FullscreenDeviceSelector({ deviceId, employeeId, devices, select
   selectedId?: string | null;
   onSelect: (deviceId: string) => void;
 }) {
-  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const inventory = useEmployeeDeviceInventory(open, deviceId);
   const computers = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
@@ -57,7 +56,7 @@ export function FullscreenDeviceSelector({ deviceId, employeeId, devices, select
         employeeId: owner.employee_id, deviceId: owner.device_id,
       }, nextId), window.location.origin);
       url.searchParams.set('desktopFullscreen', '1');
-      navigate(url.pathname + url.search);
+      if (!navigateWithinApp(url.href)) window.location.assign(url.href);
     }}>
     <AssignedDeviceIcon src={selected?.icon} className="h-3.5 w-3.5" />
     <span className="flex min-w-0 flex-col">
