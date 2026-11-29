@@ -115,20 +115,22 @@ function poolPolicy(owner: Owner, id: string) {
 }
 
 async function projectedTeamPool(storage: FileStorageManager, owner: Owner, deviceId: string, connectionId: string | undefined,
-  requestedModel: string, assertOwner: () => Promise<void>, dispatchCredential: CredentialDispatch): Promise<LocalModelConnection | undefined> {
+  requestedModel: string, assertOwner: () => Promise<void>, dispatchCredential: CredentialDispatch,
+  note?: (reason: string) => void): Promise<LocalModelConnection | undefined> {
   const approved = await approvedEnrollmentTeam(storage);
-  if (approved && !approved.computers.some(computer => computer.deviceId === deviceId)) return;
+  if (approved && !approved.computers.some(computer => computer.deviceId === deviceId)) { note?.('projection-device-not-enrolled'); return; }
   const teamId = (await readProviderProjectionPolicy(storage, owner))?.teamId;
-  if (!teamId || (approved && approved.teamId !== teamId)) return;
+  if (!teamId || (approved && approved.teamId !== teamId)) { note?.('projection-policy-missing-or-mismatched'); return; }
   const id = teamPoolId(teamId);
-  if (connectionId && connectionId !== id) return;
+  if (connectionId && connectionId !== id) { note?.('projection-pool-id-mismatch'); return; }
   const folder = providerCatalogFolder(storage.userDataPath, owner.ownerId, owner.sessionId, teamId);
   const sources = await folder.peers();
+  if (!sources.length) note?.('projection-no-peers');
   const accounts = (await Promise.all(sources.map(async peer => {
     try {
-      return (await localTeamGrantAccounts(storage, owner, peer, teamId))
+      return (await localTeamGrantAccounts(storage, owner, peer, teamId, note))
         .map(account => ({ ...account, peer, key: JSON.stringify([peer.device_id, account.id]) }));
-    } catch { await assertOwner(); return []; }
+    } catch { await assertOwner(); note?.('grant-read-failed'); return []; }
   }))).flat();
   const catalog = new Map<string, RuntimeApi.ModelEndpointCatalog['data'][number]>();
   const conflicts = new Set<string>();
@@ -138,7 +140,11 @@ async function projectedTeamPool(storage: FileStorageManager, owner: Owner, devi
     catalog.set(model.id, model);
   }
   for (const conflict of conflicts) catalog.delete(conflict);
-  if (!catalog.size || catalog.size > 512 || accounts.length > 128 || (requestedModel && !catalog.has(requestedModel))) return;
+  if (!catalog.size || catalog.size > 512 || accounts.length > 128 || (requestedModel && !catalog.has(requestedModel))) {
+    note?.(catalog.size > 512 || accounts.length > 128 ? 'projection-catalog-limit' : conflicts.has(requestedModel)
+      ? 'projection-model-provider-conflict' : catalog.size ? 'projection-model-missing' : 'projection-catalog-empty');
+    return;
+  }
   await assertOwner();
   const byKey = new Map(accounts.map(account => [account.key, account]));
   const policyState = poolPolicy(owner, id);
@@ -186,7 +192,7 @@ function transientPoolFailure(error: unknown): boolean {
 }
 
 
-export async function createTeamPoolConnection(deps: {
+type TeamPoolConnectionDependencies = {
   storage: FileStorageManager;
   owner: Owner;
   assertOwner(): Promise<void>;
@@ -197,14 +203,40 @@ export async function createTeamPoolConnection(deps: {
   connectionId?: string;
   requestedModel?: string;
   dispatchCredential?: CredentialDispatch;
-}): Promise<LocalModelConnection | undefined> {
+};
+
+export async function createTeamPoolConnection(deps: TeamPoolConnectionDependencies): Promise<LocalModelConnection | undefined> {
+  if (deps.syncCatalogs || deps.requestedModel === undefined || !deps.connectionId?.startsWith('local:team-pool:')) {
+    return resolveTeamPoolConnection(deps);
+  }
+  const reasons = new Set<string>();
+  const note = (reason: string) => { reasons.add(reason); };
+  const report = () => console.error('[TeamModelAccountPool] Scoped route unavailable before inference', { reasons: [...reasons].sort() });
+  let connection: LocalModelConnection | undefined;
+  try {
+    connection = await resolveTeamPoolConnection(deps, note);
+  } catch (error) {
+    const status = (error as { status?: number } | null)?.status;
+    note(Number.isInteger(status) && status! >= 400 && status! <= 599 ? `pool-resolution-http-${status}` :
+      transientPoolFailure(error) ? 'pool-resolution-timeout-or-transport' : 'pool-resolution-failed');
+    report();
+    throw error;
+  }
+  if (!connection?.available || !connection.models.some(model => model.id === deps.requestedModel)) {
+    note(!connection ? 'pool-candidate-missing' : !connection.available ? 'pool-catalog-unavailable' : 'pool-model-missing');
+    report();
+  }
+  return connection;
+}
+
+async function resolveTeamPoolConnection(deps: TeamPoolConnectionDependencies, note?: (reason: string) => void): Promise<LocalModelConnection | undefined> {
   const { storage, owner, assertOwner } = deps;
   const deviceId = getLocalSessionDeviceId();
   if (!deps.syncCatalogs && deps.requestedModel !== undefined && deps.dispatchCredential) {
     try {
-      const projection = await projectedTeamPool(storage, owner, deviceId, deps.connectionId, deps.requestedModel, assertOwner, deps.dispatchCredential);
+      const projection = await projectedTeamPool(storage, owner, deviceId, deps.connectionId, deps.requestedModel, assertOwner, deps.dispatchCredential, note);
       if (projection) return projection;
-    } catch { await assertOwner(); }
+    } catch { await assertOwner(); note?.('projection-read-failed'); }
   }
   const cacheScope = JSON.stringify([owner.ownerId, owner.sessionId, deviceId]);
   const previous = confirmedPools.get(storage);
@@ -213,6 +245,7 @@ export async function createTeamPoolConnection(deps: {
   try {
     enrollment = await currentEnrollmentTeam(storage, deviceId);
   } catch (error) {
+    note?.('enrollment-directory-read-failed');
     if (!transientPoolFailure(error)) {
       confirmedPools.delete(storage);
       throw error;
@@ -224,6 +257,7 @@ export async function createTeamPoolConnection(deps: {
     enrollment = { teamId: previous.teamId, computers: [] };
   }
   if (!enrollment) {
+    note?.('pool-device-not-enrolled');
     confirmedPools.delete(storage);
     if (deps.syncCatalogs) { await assertOwner(); await setProviderProjectionPolicy(storage, owner, null); }
     return;
@@ -232,6 +266,7 @@ export async function createTeamPoolConnection(deps: {
   const id = teamPoolId(teamId);
   const cache = previous?.scope === cacheScope && previous.teamId === teamId ? previous : { scope: cacheScope, teamId };
   if (deps.connectionId && deps.connectionId !== id) {
+    note?.('pool-id-mismatch');
     if (cache !== previous) confirmedPools.delete(storage);
     return;
   }
@@ -263,9 +298,10 @@ export async function createTeamPoolConnection(deps: {
     if (confirmedPools.get(storage) !== cache) throw Error('Model Account Pool enrollment changed');
     const retry = cache.retry && cache.retry.at > Date.now() ? cache.retry : undefined;
     if (directoryUnavailable || retry) {
+      if (retry) note?.('pool-membership-retry-backoff');
       if (allowCachedLocal && cache.confirmed) {
         const cached = await cachedLocal();
-        if (cached) return cached;
+        if (cached) { note?.('pool-membership-local-only-fallback'); return cached; }
       }
       if (retry) throw retry.error;
     } else if (allowFresh && cache.confirmed && Date.now() - cache.confirmed.confirmedAt < LOCAL_POOL_FRESH_MS) {
@@ -282,11 +318,12 @@ export async function createTeamPoolConnection(deps: {
     try {
       return (await pending).snapshot;
     } catch (error) {
+      note?.('pool-membership-read-failed');
       if (transientPoolFailure(error)) {
         cache.retry = { at: Date.now() + LOCAL_POOL_FRESH_MS, error };
         if (allowCachedLocal && cache.confirmed) {
           const cached = await cachedLocal();
-          if (cached) return cached;
+          if (cached) { note?.('pool-membership-local-only-fallback'); return cached; }
         }
       } else {
         cache.confirmed = undefined;
@@ -401,6 +438,7 @@ export async function createTeamPoolConnection(deps: {
     const ids = new Set(refs.map(ref => ref.connectionId));
     if (target === deviceId) {
       const accounts = await deps.local([...ids]);
+      if (!accounts.some(account => ids.has(account.id))) note?.('local-pool-account-missing');
       return accounts.filter(account => ids.has(account.id)).map(account => ({
         key: refKey({ deviceId: target, connectionId: account.id }), models: account.models, available: account.available,
         expiresAt: account.expiresAt, revision: account.accountRevision ?? account.id, run: account.dispatch,
@@ -408,9 +446,11 @@ export async function createTeamPoolConnection(deps: {
       }));
     }
     try {
+      if (!computers.some(computer => computer.deviceId === target)) note?.('pool-member-device-not-in-directory');
       const { endpoint } = channel(target);
       const catalog = await catalogFolder.read({ ...endpoint, id: 'remote:' + target, name: target });
-      if (!catalog) return [];
+      if (!catalog) { note?.('member-catalog-missing'); return []; }
+      if (!catalog.accounts?.some(account => ids.has(account.id))) note?.('member-catalog-account-missing');
       return (catalog.accounts ?? []).filter(account => ids.has(account.id)).map(account => ({
         key: refKey({ deviceId: target, connectionId: account.id }), models: account.models, available: account.available, expiresAt: undefined,
         revision: account.id, nativeVoice: false, async run(request: RuntimeApi.ModelResponseRequest, signal: AbortSignal) {
@@ -421,6 +461,7 @@ export async function createTeamPoolConnection(deps: {
         },
       }));
     } catch {
+      note?.('member-catalog-or-peer-read-failed');
       return [];
     }
   }));
@@ -428,7 +469,8 @@ export async function createTeamPoolConnection(deps: {
   const catalog = new Map<string, RuntimeApi.ModelEndpointCatalog['data'][number]>();
   const conflicts = new Set<string>();
   for (const account of accounts.values()) {
-    if (!account.available || (account.expiresAt ?? Infinity) <= Date.now()) continue;
+    if (!account.available) { note?.('pool-member-unavailable'); continue; }
+    if ((account.expiresAt ?? Infinity) <= Date.now()) { note?.('pool-member-expired'); continue; }
     for (const model of account.models) {
       const previous = catalog.get(model.id);
       if (previous && previous.provider !== model.provider) conflicts.add(model.id);
@@ -436,6 +478,9 @@ export async function createTeamPoolConnection(deps: {
     }
   }
   for (const id of conflicts) catalog.delete(id);
+  if (!snapshot.accounts.length) note?.('pool-membership-empty');
+  if (!accounts.size) note?.('pool-no-members-with-catalogs');
+  if (deps.requestedModel && conflicts.has(deps.requestedModel)) note?.('pool-model-provider-conflict');
   const models = [...catalog.values()];
   const policy = poolPolicy(owner, id);
   return {

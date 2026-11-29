@@ -174,25 +174,26 @@ export async function syncProviderGrants(storage: FileStorageManager, owner: Own
   return adopted ? catalog : undefined;
 }
 
-async function projectionFor(storage: FileStorageManager, owner: Owner, peer: RegisteredModelEndpoint, teamId?: string) {
+async function projectionFor(storage: FileStorageManager, owner: Owner, peer: RegisteredModelEndpoint, teamId?: string, note?: (reason: string) => void) {
   const allowedAccounts = async () => {
     const policy = await readProviderProjectionPolicy(storage, owner);
     return new Set(policy && policy.teamId === teamId ? policy.accounts.filter(ref => ref.deviceId === peer.device_id)
       .map(ref => ref.connectionId) : []);
   };
   const allowed = teamId ? await allowedAccounts() : undefined;
-  if (allowed && !allowed.size) return;
+  if (allowed && !allowed.size) { note?.('grant-not-in-pool-policy'); return; }
   const approved = teamId ? await approvedEnrollmentTeam(storage) : undefined;
   if (approved && (approved.teamId !== teamId || !approved.computers.some(item => item.deviceId === localDevice()) ||
-    !approved.computers.some(item => item.deviceId === peer.device_id && createHash('sha256').update(Buffer.from(item.publicKey,'base64')).digest('hex') === peer.identity_fingerprint))) return;
+    !approved.computers.some(item => item.deviceId === peer.device_id && createHash('sha256').update(Buffer.from(item.publicKey,'base64')).digest('hex') === peer.identity_fingerprint))) { note?.('grant-peer-enrollment-mismatch'); return; }
   const identity = await readRemoteDeviceIdentity(storage.userDataPath);
   const scope = replicaScope(owner,peer.device_id,peer.identity_fingerprint,identity.fingerprint,teamId);
   const receipt = () => storage.modelConnections<Receipt|null>('provider-current-revision',{scope});
   const current = await receipt();
-  if(!current?.digest || !/^[a-f0-9]{64}$/.test(current.digest))return;
+  if(!current?.digest || !/^[a-f0-9]{64}$/.test(current.digest)){ note?.('grant-receipt-missing-or-invalid'); return; }
   const copy = await readPrivateDriveRecord(file(storage,scope,current.digest)) as LocalProjection | null;
-  if(!copy || digest(copy)!==current.digest || copy.packet.revision!==current.revision || copy.packet.expiresAt<=Date.now())return;
-  if (teamId && copy.enrollment !== (approved?.requestId ?? null)) return;
+  if(!copy || digest(copy)!==current.digest || copy.packet.revision!==current.revision){ note?.('grant-copy-missing-or-revision-mismatch'); return; }
+  if(copy.packet.expiresAt<=Date.now()){ note?.('grant-lease-expired'); return; }
+  if (teamId && copy.enrollment !== (approved?.requestId ?? null)) { note?.('grant-enrollment-changed'); return; }
   return {copy,identity,allowed,current:async (account: string) => (await receipt())?.digest===current.digest &&
     (!teamId || (await allowedAccounts()).has(account))};
 }
@@ -201,13 +202,15 @@ export async function localGrantModels(storage: FileStorageManager, owner: Owner
   return new Map(grant?.copy.accounts.filter(row=>row.expiresAt>Date.now() && (!grant.allowed || grant.allowed.has(row.id)))
     .map(row=>[row.id,row.models]));
 }
-export async function localTeamGrantAccounts(storage: FileStorageManager, owner: Owner, peer: RegisteredModelEndpoint, teamId: string) {
-  const grant = await projectionFor(storage,owner,peer,teamId);
+export async function localTeamGrantAccounts(storage: FileStorageManager, owner: Owner, peer: RegisteredModelEndpoint, teamId: string, note?: (reason: string) => void) {
+  const grant = await projectionFor(storage,owner,peer,teamId,note);
   if (!grant) return [];
   return grant.copy.accounts.flatMap(account => {
     const view = grant.copy.catalog?.accounts?.find(item => item.id === account.id && item.available);
     const models = view?.models.filter(model => account.models.includes(model.id));
-    if (!grant.allowed?.has(account.id) || account.expiresAt <= Date.now() || !models?.length) return [];
+    if (!grant.allowed?.has(account.id)) { note?.('grant-account-not-allowed'); return []; }
+    if (account.expiresAt <= Date.now()) { note?.('grant-account-expired'); return []; }
+    if (!models?.length) { note?.('grant-account-catalog-unavailable'); return []; }
     return [{ id: account.id, models, expiresAt: account.expiresAt, revision: String(grant.copy.packet.revision) }];
   });
 }
