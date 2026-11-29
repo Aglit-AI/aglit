@@ -64,7 +64,7 @@ export function NativeUserInputCard({ request, onAnswer, answerInPlace = false, 
               {question.options.map(option => (
                 <button key={option.label} type="button" disabled={sending} title={option.description}
                   aria-pressed={answers[question.id] === option.label}
-                  className={`min-h-9 max-w-full whitespace-normal break-words rounded-lg border px-3 py-2 text-left text-xs font-semibold text-[var(--aglit-color-text)] transition-colors hover:enabled:bg-[var(--aglit-color-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--aglit-color-secondary)] disabled:opacity-50 ${answers[question.id] === option.label ? 'border-current bg-[var(--aglit-composer-fill)]' : 'border-[var(--aglit-line-soft)] bg-[var(--aglit-composer-fill)]'}`}
+                  className={`min-h-9 max-w-full whitespace-normal break-words rounded-lg border px-3 py-2 text-left text-xs font-semibold text-[var(--aglit-color-text)] transition-colors hover:enabled:bg-[var(--aglit-color-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--aglit-color-secondary)] disabled:opacity-50 ${answers[question.id] === option.label ? 'border-current [background:var(--aglit-composer-fill)]' : 'border-[var(--aglit-line-soft)] [background:var(--aglit-composer-fill)]'}`}
                   onClick={() => choose(question.id, option.label)}>
                   {option.label.replace(/\s*\(recommended\)\s*$/i, '')}
                 </button>
