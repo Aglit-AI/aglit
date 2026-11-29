@@ -35,16 +35,29 @@ type Props = {
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--aglit-color-border)] px-3 py-2 text-sm text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500';
 const projectViews = ['Setup', 'Review', 'Pipelines', 'Wiki', 'Incidents'] as const;
 
+function readProjectView(): typeof projectViews[number] {
+  const view = new URLSearchParams(window.location.search).get('view');
+  if (view === 'pipelines') return 'Pipelines';
+  if (view === 'wiki') return 'Wiki';
+  if (view === 'incidents') return 'Incidents';
+  if (view === 'setup' || view === 'credentials') return 'Setup';
+  return 'Review';
+}
+
 export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectLabel, projects = [], preferenceError, supported = true, standalone = false, employeeSelector, onSelect, onCommitLocalChanges, onStartProjectChat, onClose }: Props) {
-  const [projectView, setProjectView] = useState<typeof projectViews[number]>(() => {
-    const view = new URLSearchParams(window.location.search).get('view');
-    if (view === 'pipelines') return 'Pipelines';
-    if (view === 'wiki') return 'Wiki';
-    if (view === 'incidents') return 'Incidents';
-    if (view === 'setup' || view === 'credentials') return 'Setup';
-    return 'Review';
-  });
+  const [projectView, setProjectView] = useState(readProjectView);
   const [projectPicker, setProjectPicker] = useState<'select' | 'add' | null>(null);
+  useEffect(() => {
+    if (!standalone) return;
+    // Notification taps and Back can change tabs while this page stays mounted.
+    const syncProjectView = () => {
+      if (/^\/projects\/*$/.test(window.location.pathname)) {
+        setProjectView(readProjectView());
+      }
+    };
+    window.addEventListener('popstate', syncProjectView);
+    return () => window.removeEventListener('popstate', syncProjectView);
+  }, [standalone]);
   useEffect(() => {
     if (standalone && employeeId && deviceId && path && !preferenceError) rememberProjectsHost(deviceId);
   }, [standalone, employeeId, deviceId, path, preferenceError]);
