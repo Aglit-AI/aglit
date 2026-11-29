@@ -4682,6 +4682,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               ...(!internalDispatch && !hiddenInvocation && !isPrewarmInvocation &&
                   suppressUserMessageLog !== true ? { clientUserMessageId: userTurnId } : {}),
               isSubInvocation: isSubInvocation === true,
+              isRecoverySession: isRecoverySession === true,
               retainCodexProcess: effectiveProviderForAgent === 'codex' && residentOwnerAllowed && !hiddenInvocation && isSubInvocation !== true && !isPrewarmInvocation,
               codexAmbientContext: effectiveProviderForAgent === 'codex' ? codexAmbientContext : undefined,
               codexColdDeveloperInstructions: effectiveProviderForAgent === 'codex' ? systemPromptForSession : undefined,

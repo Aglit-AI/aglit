@@ -212,6 +212,8 @@ export interface ProviderInvocationRequest {
    * the provider to respond with text, not execute tools.
    */
   disableTools?: boolean;
+  /** Durable task recovery: an internal sub-invocation that still runs real task work. */
+  isRecoverySession?: boolean;
   /**
    * When true, this is a sub-invocation (e.g., image analysis using a different provider).
    * Sub-invocations should NOT emit session_stop events when they exit, since they share
@@ -4790,7 +4792,11 @@ export class ChatOrchestratorService {
           prompt: request.prompt,
           appendSystemPrompt: request.developerInstructions,
           model: request.model,
-          mcpServer: request.disableTools || request.isSubInvocation ? undefined : await this.prepareClaudeCodeMcp(request),
+          // Durable task recovery is a sub-invocation too, but it resumes real work and must
+          // keep the Aglit tools: without them a resumed Claude turn can only reply in text.
+          mcpServer: request.disableTools ||
+            (request.isSubInvocation && !request.isRecoverySession && !request.taskRunId)
+            ? undefined : await this.prepareClaudeCodeMcp(request),
         });
         appendProviderStartupStage(sessionPath, 'start_invocation_finished', { hasPid: typeof handle.pid === 'number' });
         endTotalTiming();
