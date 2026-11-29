@@ -32,6 +32,7 @@ public static class AglitStorageBudget {
  [DllImport("rstrtmgr.dll")] static extern int RmGetList(uint handle,out uint needed,ref uint count,IntPtr info,ref uint reasons);
  [DllImport("rstrtmgr.dll")] static extern int RmEndSession(uint handle);
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern uint GetCompressedFileSizeW(string path,out uint high);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string path,uint access,uint share,IntPtr security,uint disposition,uint flags,IntPtr template);
  static long Allocated(string path) {
   string full=System.IO.Path.GetFullPath(path), root=System.IO.Path.GetPathRoot(full);
   if(root.Length!=3 || root[1]!=':' || root[2]!='\\') throw new IOException("Allocation requires a local drive");
@@ -57,6 +58,60 @@ public static class AglitStorageBudget {
   DateTime changed=File.GetLastWriteTimeUtc(path); if(changed>scan.Latest) scan.Latest=changed;
   if((File.GetAttributes(path)&FileAttributes.Directory)!=0) foreach(string child in Directory.EnumerateFileSystemEntries(path)) Walk(child,scan);
   else { scan.Files.Add(path); scan.Bytes+=Allocated(path); }
+ }
+ static string BoundCheckout(string supplied) {
+  string path=System.IO.Path.GetFullPath(supplied);
+  string root=System.IO.Path.Combine(Home,".aglit-ai","pipelines");
+  if(!string.Equals(path,supplied,StringComparison.Ordinal) || !Inside(path,root)) throw new IOException("Unbound Pipeline checkout");
+  string relative=path.Substring(root.Length+1);
+  if(!System.Text.RegularExpressions.Regex.IsMatch(relative, @"\A[^\\]+\\pipeline-[a-f0-9]{32}(?:\\source-[a-f0-9-]{36})?(?:\\branches\\[^\\]+(?:\\[^\\]+)*?)?\\builds\\win32-[a-z0-9_]+-node[1-9][0-9]*\\reusable-v1\\source\z")) throw new IOException("Unexpected Pipeline checkout layout");
+  foreach(string part in relative.Split('\\')) if(part.EndsWith(".",StringComparison.Ordinal) || part.EndsWith(" ",StringComparison.Ordinal) || part.IndexOf(':')>=0) throw new IOException("Aliased Pipeline checkout path");
+  Validate(path);
+  if((File.GetAttributes(path)&FileAttributes.Directory)==0) throw new IOException("Original Pipeline checkout directory required");
+  Validate(System.IO.Path.GetDirectoryName(path));
+  return path;
+ }
+ static void HashCheckoutEntry(System.Security.Cryptography.HashAlgorithm hash, object value) {
+  byte[] bytes=Encoding.UTF8.GetBytes(Json.Serialize(value)+"\n");
+  hash.TransformBlock(bytes,0,bytes.Length,bytes,0);
+ }
+ static void CheckCheckoutDeleteAccess(string path) {
+  const uint deleteAccess=0x00010000, shareAll=7, openExisting=3, openReparsePoint=0x00200000, backupSemantics=0x02000000;
+  using(var handle=CreateFileW(@"\\?\"+path,deleteAccess,shareAll,IntPtr.Zero,openExisting,openReparsePoint|backupSemantics,IntPtr.Zero)) {
+   if(handle.IsInvalid) throw new IOException("Checkout entry denies deletion or is in use",new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()));
+  }
+ }
+ static void WalkCheckout(string root,string path,Scan scan,System.Security.Cryptography.HashAlgorithm hash,int depth) {
+  if(++scan.Entries>250000 || depth>128 || Clock.Elapsed.TotalSeconds>90) throw new IOException("Bounded checkout scan limit");
+  Validate(path);
+  string name=System.IO.Path.GetFileName(path);
+  FileAttributes attributes=File.GetAttributes(path);
+  bool directory=(attributes&FileAttributes.Directory)!=0;
+  long length=directory?0:new FileInfo(path).Length;
+  bool privateGitDirectory=directory && string.Equals(path,System.IO.Path.Combine(root,".git"),StringComparison.Ordinal);
+  if((Protected.Contains(name) && !privateGitDirectory && !string.Equals(name,"node_modules",StringComparison.OrdinalIgnoreCase)) || name.EndsWith(".vhdx",StringComparison.OrdinalIgnoreCase) || name.EndsWith(".vmdk",StringComparison.OrdinalIgnoreCase) || name.EndsWith(".pfx",StringComparison.OrdinalIgnoreCase) || name.EndsWith(".pem",StringComparison.OrdinalIgnoreCase) || name.EndsWith(".key",StringComparison.OrdinalIgnoreCase)) throw new IOException("Protected checkout content");
+  CheckCheckoutDeleteAccess(path);
+  HashCheckoutEntry(hash,new object[]{path.Substring(root.Length),(int)attributes,length,File.GetCreationTimeUtc(path).Ticks,File.GetLastWriteTimeUtc(path).Ticks});
+  if(directory) {
+   string[] children=Directory.EnumerateFileSystemEntries(path).Take(250001-scan.Entries).ToArray();
+   if(children.Length+scan.Entries>250000) throw new IOException("Bounded checkout directory limit");
+   Array.Sort(children,StringComparer.Ordinal);
+   foreach(string child in children) WalkCheckout(root,child,scan,hash,depth+1);
+  } else scan.Bytes=checked(scan.Bytes+Allocated(path));
+ }
+ static int InspectCheckout(string supplied) {
+  string directory=BoundCheckout(supplied);
+  string receipt=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(directory),"source-owner.json");
+  Validate(receipt);
+  if((File.GetAttributes(receipt)&FileAttributes.Directory)!=0 || new FileInfo(receipt).Length>65536) throw new IOException("Original Pipeline checkout receipt required");
+  var scan=new Scan();
+  using(var hash=System.Security.Cryptography.SHA256.Create()) {
+   HashCheckoutEntry(hash,File.ReadAllText(receipt,Encoding.UTF8));
+   WalkCheckout(directory,directory,scan,hash,0);
+   hash.TransformFinalBlock(new byte[0],0,0);
+   Console.WriteLine(Json.Serialize(new{kind="pipeline-checkout-inspection-v1",entries=scan.Entries,allocatedBytesUpperBound=scan.Bytes,fingerprint=BitConverter.ToString(hash.Hash).Replace("-","").ToLowerInvariant()}));
+  }
+  return 0;
  }
  static bool Locked(List<string> files) {
   if(files.Count==0) return false;
@@ -231,6 +286,11 @@ public static class AglitStorageBudget {
   if(Environment.OSVersion.Platform!=PlatformID.Win32NT) return 2;
   AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling",false);
   AppContext.SetSwitch("Switch.System.IO.BlockLongPaths",false);
+  if(args.Contains("--inspect-pipeline-checkout")) {
+   if(args.Length!=2 || args[0]!="--inspect-pipeline-checkout" || !System.IO.Path.IsPathRooted(args[1])) return 2;
+   try { return InspectCheckout(args[1]); }
+   catch(Exception error) { Console.Error.WriteLine(error.Message); return 1; }
+  }
   bool created; using(var mutex=new Mutex(false,"Local\\AglitStorageBudget-"+Sid,out created)) {
    if(!mutex.WaitOne(0)) return 0;
    FileStream sharedLock=null;
