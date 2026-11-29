@@ -307,6 +307,7 @@ function createDevicePipelineService(options = {}) {
         // A valid file that no longer lists this pipeline removed it, as does a deleted file.
         if (!configs.includes(old.configPath) || !errors.some(error=>error.configPath===old.configPath)) {
           old.removedSourceCommit=commit;
+          old.retiredSourceNamespace=true;
           old.configurationError='Pipeline configuration removed from repository';
         } else {
           delete old.removedSourceCommit;
@@ -367,6 +368,7 @@ function createDevicePipelineService(options = {}) {
       const changed=await affected(record,previous,current);
       if (!previous && Object.keys(state.pipelines).length>=MAX_PIPELINES) throw Error('Device pipeline limit reached');
       state.pipelines[current.id]={...previous,...current,
+        ...(previous?.retiredSourceNamespace || previous?.removedSourceCommit ? {sourceCacheEpoch:crypto.randomUUID()} : {}),
         ...(previous?.activeRunId ? {activeRunId:previous.activeRunId,status:previous.status==='configuration-error'?'running':previous.status} : {}),
         ...((changed||previous?.pendingSourceCommit) ? {pendingSourceCommit:commit} : {}),
         runIds:previous?.runIds || [],gates:{...Object.fromEntries(current.nodes.filter(node=>node.enabledByDefault===false).map(node=>[node.key,false])),...previous?.gates,
@@ -377,6 +379,7 @@ function createDevicePipelineService(options = {}) {
         state.pipelines[current.id].gateRevision=(previous?.gateRevision??0)+1;
       delete state.pipelines[current.id].configurationError;
       delete state.pipelines[current.id].removedSourceCommit;
+      delete state.pipelines[current.id].retiredSourceNamespace;
     }
     record.sourceCommit=commit; record.pipelineIds=definitions.map(value=>value.id); record.updatedAt=now(); record.lastError=undefined;
     save();
@@ -455,7 +458,7 @@ function createDevicePipelineService(options = {}) {
       return clone(record);
     });
   }
-  function cacheRoot(value) {
+  function sourceNamespace(value) {
     const identityPath=value.configPath&&value.repositoryId&&pipelineDefinitionIdentity(repo(value.repositoryId).repositoryUrl,value.configPath);
     const cachePackage=identityPath&&identityPath!==value.configPath?path.posix.dirname(path.posix.dirname(identityPath)):value.packagePath;
     const configured=path.posix.join('~/.aglit-ai/pipelines',cachePackage==='.'?'repository':path.posix.basename(cachePackage));
@@ -466,9 +469,13 @@ function createDevicePipelineService(options = {}) {
     // Only an identity-specific child is ever populated; existing user paths
     // and other pipelines' build directories are never removed or reset.
     if(value.sourceCacheEpoch&&!/^[a-f0-9-]{36}$/.test(value.sourceCacheEpoch))throw Error('Invalid Pipeline source namespace');
-    const root=path.join(base,value.id,...(value.sourceCacheEpoch?['source-'+value.sourceCacheEpoch]:[]));
+    return path.join(base,value.id,...(value.sourceCacheEpoch?['source-'+value.sourceCacheEpoch]:[]));
+  }
+  function cacheRoot(value) {
+    const root=sourceNamespace(value);
     privateMkdir(root);
     const real=fs.realpathSync(root);
+    const home=path.resolve(os.homedir());
     if (!(real.startsWith(home+path.sep)||real.startsWith(fs.realpathSync(stateRoot)+path.sep))) throw Error('Cache directory escapes permitted roots through a symlink');
     return real;
   }
@@ -1474,6 +1481,65 @@ function createDevicePipelineService(options = {}) {
     }
     }
   }
+  let nextCheckoutReclaimAt=0;
+  function reclaimSettledCheckouts() {
+    if(process.env.AGLIT_STORAGE_RECLAIM==='0'||!['darwin','win32'].includes(process.platform)||
+        closed||!lease||state.controllerDrain||Date.now()<nextCheckoutReclaimAt)return;
+    nextCheckoutReclaimAt=Date.now()+300000;
+    const deadline=Date.now()+15000;
+    const pipelinesRoot=path.join(os.homedir(),'.aglit-ai','pipelines');
+    const {collectCheckoutRecords,resolveDetachedCheckoutNamespace,runCheckoutReclaim}=require('./pipeline-checkout-inventory.cjs');
+    const {recordedRunSourceDirectories}=require('./pipeline-build-source.cjs');
+    const {inspectCheckoutPayload,removeCheckoutPayload}=require('./pipeline-checkout-payload.cjs');
+    const originalLease=lease;
+    const assertWriterExclusion=()=>!closed&&lease===originalLease&&!state.controllerDrain&&!controllerTransfer;
+    function readInventory(){
+      if(!assertWriterExclusion())throw Error('Original Pipeline controller no longer owns its state');
+      const pipelines=state.pipelines;
+      const currentPaths=[],additionalPins=[];
+      const repositories=new Map();
+      const runs=new Map();
+      const readRun=(pipelineId,runId)=>{
+        const key=pipelineId+'\0'+runId;
+        if(!runs.has(key))runs.set(key,getRunRecord(pipelineId,runId));
+        return runs.get(key);
+      };
+      for(const value of Object.values(pipelines)){
+        if(Date.now()>=deadline)throw Error('Pipeline checkout inventory deadline exceeded');
+        if(!(value.retiredSourceNamespace===true&&commitId(value.removedSourceCommit)))currentPaths.push(sourceNamespace(value));
+        if(value.preparationHold)additionalPins.push(sourceNamespace({...value,sourceCacheEpoch:undefined}));
+        for(const runId of value.runIds){
+          if(Date.now()>=deadline)throw Error('Pipeline checkout inventory deadline exceeded');
+          const run=readRun(value.id,runId);
+          if(run.imported||run.historicalOnly)continue;
+          if(run.retainedOwners||!terminal.has(run.status)||!Array.isArray(run.commands)||run.commands.some(command=>
+            command.repair||command.resourceRepair||!Array.isArray(command.attempts)||command.attempts.some(attempt=>attempt.closureConfirmed!==true)))
+            additionalPins.push(...recordedRunSourceDirectories(run));
+        }
+      }
+      const checkoutRecords=collectCheckoutRecords({pipelines,readRun,deadline,resolveDetachedNamespace:(value,run)=>{
+        const record=Object.hasOwn(state.repositories,value.repositoryId)?state.repositories[value.repositoryId]:null;
+        if(!record||record.directory||record.id!==run.repositoryId)return null;
+        if(!repositories.has(record.id)){
+          const directory=repositoryPath(record);
+          let privateRepository=null;
+          try{if(fs.realpathSync(directory)===directory&&fs.lstatSync(directory).isDirectory())privateRepository={id:record.id,directory};}
+          catch(error){if(error.code!=='ENOENT')throw error;}
+          repositories.set(record.id,privateRepository);
+        }
+        return resolveDetachedCheckoutNamespace({pipeline:value,run,namespaceRoot:sourceNamespace({...value,sourceCacheEpoch:undefined}),
+          currentNamespace:sourceNamespace(value),repository:repositories.get(record.id)});
+      }});
+      return {pipelinesRoot,pipelines,readRun,currentPaths,additionalPins,checkoutRecords};
+    }
+    try{
+      const result=runCheckoutReclaim({readInventory,assertWriterExclusion,deadline,
+        inspect:(directory,settings)=>inspectCheckoutPayload(directory,{...settings,requirePrivateOwner:true}),
+        remove:removeCheckoutPayload,onDeferred:(_candidate,error)=>options.onError?.(error)});
+      if(result)atomic(path.join(stateRoot,'last-checkout-reclaim.json'),{at:now(),...result.candidate,
+        measuredBytes:String(result.payload.allocatedBytes??result.payload.allocatedBytesUpperBound)});
+    }catch(error){options.onError?.(error);}
+  }
   async function tick() {
     if(ticking)return ticking;
     ticking=(async()=>{
@@ -1498,6 +1564,7 @@ function createDevicePipelineService(options = {}) {
           try{await backfillCandidates(value);await admit(value);}finally{await advance(value);}
         }catch(error){value.lastError=String(error.message||error).slice(0,1000);value.status='attention';save();}
       }
+      reclaimSettledCheckouts();
       return {checkedAt:now(),pipelines:Object.keys(state.pipelines).length};
       });
     })();
@@ -1542,15 +1609,18 @@ function createDevicePipelineService(options = {}) {
     }
     owners.push(...resourceRepair.owners(state.resourceBlockages),...external().controllerOwnerReferences());return owners;
   }
-  // An interrupted attempt whose closure cannot be confirmed (its supervisor
-  // vanished, or its remote runner restarted) used to own the controller
-  // forever, so every installed update waited behind it (Mike, 2026-11-29:
-  // 4 such owners held Desktop 5.0.23526 from 18:11 UTC on). Running attempts
-  // always stay owners. An interrupted one is released only after
-  // UNCONFIRMED_CLOSURE_MS without step activity and, for a local command,
-  // only when no supervisor process is alive. The release is durable and
-  // visible on the pipeline (unconfirmedClosures) and in the run.
-  const UNCONFIRMED_CLOSURE_MS=2*60*60*1000;
+  // A hold is based on the building step (Allen, 2026-11-29): only attempts
+  // that are actually running may hold the controller, including an
+  // installed-update drain. An interrupted attempt whose closure cannot be
+  // confirmed (its supervisor vanished, or its remote runner restarted) used
+  // to own the controller forever, so every installed update waited behind it
+  // (Mike, 2026-11-29: stale Windows attempts held Desktop 5.0.23526 from
+  // 18:11 UTC on). Running attempts always stay owners. An interrupted local
+  // command whose supervisor process is still alive is still building and
+  // keeps owning. Any other interrupted attempt is released at the next tick.
+  // The release is durable and shown on the pipeline (unconfirmedClosures)
+  // and in the run as needing attention.
+  const UNCONFIRMED_CLOSURE_MS=0;
   function unconfirmedClosureLocalSupervisorAlive(run,attempt){
     if(attempt.kind!=='command')return false;
     let receipt=null;try{receipt=read(path.join(attemptDirectory(run,attempt),'receipt.json'),null);}catch{}
@@ -1567,7 +1637,7 @@ function createDevicePipelineService(options = {}) {
         const last=unconfirmedClosureLastActivity(attempt);
         if(!last||Date.now()-last<UNCONFIRMED_CLOSURE_MS||unconfirmedClosureLocalSupervisorAlive(run,attempt))continue;
         attempt.closureReleased={at,lastActivityAt:new Date(last).toISOString(),
-          reason:'Closure of this '+(attempt.kind||'step')+' attempt could not be confirmed for '+Math.round(UNCONFIRMED_CLOSURE_MS/3600000)+' h; it no longer blocks controller updates. Check that '+command.id+' is not still running on its runner.'};
+          reason:'Needs attention: closure of this '+(attempt.kind||'step')+' attempt could not be confirmed and it is not running, so it no longer blocks controller updates. Check that '+command.id+' is not still running on its runner.'};
         changed=true;
         options.onError?.(Error('Released unconfirmed closure of '+command.id+' in run '+run.id+' ('+String(value.name||value.id).slice(0,80)+'); it no longer blocks controller updates'));
       }
@@ -1585,8 +1655,9 @@ function createDevicePipelineService(options = {}) {
         const last=unconfirmedClosureLastActivity(attempt);
         items.push({runId:run.id,step:command.id,attemptId:attempt.id,kind:attempt.kind,
           ...(attempt.closureReleased?{blocksUpdates:false,releasedAt:attempt.closureReleased.at,reason:attempt.closureReleased.reason}
-            :{blocksUpdates:true,...(last?{blocksUpdatesUntil:new Date(last+UNCONFIRMED_CLOSURE_MS).toISOString()}:{}),
-              reason:'Closure of this attempt could not be confirmed; controller updates wait'+(last?' until '+new Date(last+UNCONFIRMED_CLOSURE_MS).toISOString():'')+(attempt.kind==='command'?' and until its supervisor has exited':'')})});
+            :{blocksUpdates:true,
+              reason:unconfirmedClosureLocalSupervisorAlive(run,attempt)?'Interrupted, but its supervisor process is still running, so it is still building and holds the controller until it exits'
+                :'Closure of this attempt could not be confirmed; it is released at the next controller tick'})});
       }
     }
     return items;

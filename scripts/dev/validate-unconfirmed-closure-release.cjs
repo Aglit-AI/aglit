@@ -34,43 +34,49 @@ async function main(){
   const pipeline=(await service.listPipelines()).pipelines.find(item=>item.name==='Closure fixture');
   assert(pipeline,'fixture pipeline listed');
   await service.close();service=undefined;
-  // Seed one open run: an old interrupted remote attempt (to be released), an old
-  // running attempt and a recent interrupted attempt (both must stay owners).
+  // Seed one open run. Only actually building attempts may hold (Allen,
+  // 2026-11-29): interrupted remote attempts, old or recent, are released at
+  // the next tick; a running attempt and an interrupted local command whose
+  // supervisor process is still alive keep holding.
   const catalog=path.join(stateRoot,'state.json'),state=JSON.parse(fs.readFileSync(catalog,'utf8')),value=state.pipelines[pipeline.id];
   const runId=crypto.randomUUID(),hoursAgo=hours=>new Date(Date.now()-hours*3600000).toISOString();
   const attempt=(status,started,ended)=>({id:crypto.randomUUID(),status,kind:'remote',startedAt:started,...(ended?{completedAt:ended}:{}),execution:{id:'fixture-'+crypto.randomUUID()}});
-  const stale=attempt('interrupted',hoursAgo(3),hoursAgo(2.9)),running=attempt('running',hoursAgo(3)),recent=attempt('interrupted',hoursAgo(0.6),hoursAgo(0.5));
-  const nodes=['build','verify','ship'].map((key,index)=>({key,branch:'',stageId:key,name:key,command:'exec',shellCommand:'node --version',needs:index?[['build','verify'][index-1]]:[]}));
+  const stale=attempt('interrupted',hoursAgo(3),hoursAgo(2.9)),running=attempt('running',hoursAgo(3)),recent=attempt('interrupted',hoursAgo(0.05),hoursAgo(0.02));
+  // This validator process stands in for a still-running local supervisor.
+  const live={id:crypto.randomUUID(),status:'interrupted',kind:'command',startedAt:hoursAgo(3),completedAt:hoursAgo(2.9),token:crypto.randomUUID(),supervisorPid:process.pid};
+  const keys=['build','verify','ship','hold'];
+  const nodes=keys.map((key,index)=>({key,branch:'',stageId:key,name:key,command:'exec',shellCommand:'node --version',needs:index?[keys[index-1]]:[]}));
   const run={id:runId,pipelineId:value.id,repositoryId:value.repositoryId,sourceCommit:value.pendingSourceCommit||value.sourceCommit,configRevision:value.configRevision,config:value.config,nodes,
    packagePath:value.packagePath,packageName:value.packageName,status:'running',createdAt:hoursAgo(3),startedAt:hoursAgo(3),
-   commands:[{id:'build',key:'build',status:'interrupted',attempts:[stale]},{id:'verify',key:'verify',status:'running',attempts:[running]},{id:'ship',key:'ship',status:'interrupted',attempts:[recent]}]};
+   commands:[{id:'build',key:'build',status:'interrupted',attempts:[stale]},{id:'verify',key:'verify',status:'running',attempts:[running]},{id:'ship',key:'ship',status:'interrupted',attempts:[recent]},{id:'hold',key:'hold',status:'interrupted',attempts:[live]}]};
   fs.mkdirSync(path.join(stateRoot,'runs',value.id),{recursive:true,mode:0o700});
   fs.writeFileSync(path.join(stateRoot,'runs',value.id,runId+'.json'),JSON.stringify(run),{mode:0o600});
   value.openRunIds=[runId];value.runIds=[runId,...(value.runIds||[])];value.activeRunId=runId;
   fs.writeFileSync(catalog,JSON.stringify(state),{mode:0o600});
   service=createDevicePipelineService({stateRoot,...adapters});
   const owners=async()=>(await service.inspectControllerDrain()).owners.filter(owner=>owner.runId===runId).map(owner=>owner.attemptId).sort();
-  assert.deepEqual(await owners(),[stale.id,running.id,recent.id].sort(),'all three attempts own the controller before the bounded wait is applied');
+  assert.deepEqual(await owners(),[stale.id,running.id,recent.id,live.id].sort(),'all four attempts own the controller before the first tick');
   let listed=(await service.getPipeline(value.id)).unconfirmedClosures;
-  assert.equal(listed.length,2);assert(listed.every(item=>item.blocksUpdates===true&&item.blocksUpdatesUntil));
+  assert.equal(listed.length,3);assert(listed.every(item=>item.blocksUpdates===true));
   await service.tick();
-  assert.deepEqual(await owners(),[running.id,recent.id].sort(),'only the old interrupted attempt is released; running and recent ones stay owners');
+  assert.deepEqual(await owners(),[running.id,live.id].sort(),'interrupted remote attempts are released at once; running and live-supervisor attempts keep holding');
   listed=(await service.getPipeline(value.id)).unconfirmedClosures;
-  const released=listed.find(item=>item.attemptId===stale.id),held=listed.find(item=>item.attemptId===recent.id);
+  const released=listed.find(item=>item.attemptId===stale.id),releasedRecent=listed.find(item=>item.attemptId===recent.id),held=listed.find(item=>item.attemptId===live.id);
   assert.equal(released.blocksUpdates,false);assert.match(released.reason,/no longer blocks controller updates/);assert(released.releasedAt);
-  assert.equal(held.blocksUpdates,true);assert(Date.parse(held.blocksUpdatesUntil)>Date.now());
+  assert.equal(releasedRecent.blocksUpdates,false,'a recent interruption with no running supervisor does not hold');
+  assert.equal(held.blocksUpdates,true);assert.match(held.reason,/supervisor process is still running/);
   assert(!listed.some(item=>item.attemptId===running.id),'a running attempt is never reported as an unconfirmed closure');
   // Durable across a restart (a later controller generation).
   await service.close();service=createDevicePipelineService({stateRoot,...adapters});
-  assert.deepEqual(await owners(),[running.id,recent.id].sort());
+  assert.deepEqual(await owners(),[running.id,live.id].sort());
   // Fail-closed: a released attempt observed running again owns the controller.
   await service.close();service=undefined;
   const runFile=path.join(stateRoot,'runs',value.id,runId+'.json'),stored=JSON.parse(fs.readFileSync(runFile,'utf8'));
   const revived=stored.commands[0].attempts[0];assert(revived.closureReleased);revived.status='running';stored.commands[0].status='running';
   fs.writeFileSync(runFile,JSON.stringify(stored),{mode:0o600});
   service=createDevicePipelineService({stateRoot,...adapters});
-  assert.deepEqual(await owners(),[stale.id,running.id,recent.id].sort(),'a released attempt that runs again owns the controller');
-  console.log(JSON.stringify({releasedStaleInterrupted:true,runningStillOwner:true,recentInterruptedStillOwner:true,durableAcrossRestart:true,revivedAttemptOwnsAgain:true,released:released.reason,held:held.reason}));
+  assert.deepEqual(await owners(),[stale.id,running.id,live.id].sort(),'a released attempt that runs again owns the controller');
+  console.log(JSON.stringify({releasedStaleInterrupted:true,releasedRecentInterrupted:true,runningStillOwner:true,liveSupervisorStillOwner:true,durableAcrossRestart:true,revivedAttemptOwnsAgain:true,released:released.reason,held:held.reason}));
  }finally{await service?.close();process.env.PATH=priorPath;fs.rmSync(root,{recursive:true,force:true});}
 }
 if(require.main===module)main().catch(error=>{console.error(error.stack);process.exitCode=1;});
