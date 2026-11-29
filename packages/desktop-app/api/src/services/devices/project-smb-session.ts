@@ -15,7 +15,10 @@ function phoneProjectEnrollment(storage: FileStorageManager, deviceId: string, o
     const owner = await currentModelOwner(storage);
     if (owner.ownerId !== ownerId) throw Error('Project account changed');
     if (cached?.sessionId === owner.sessionId && cached.until > Date.now()) return cached.identity;
-    const url = new URL('/api/users/me/project-devices/' + encodeURIComponent(deviceId), getPublicApiBaseUrl());
+    // Keep the complete authored OpenAPI route as one literal: the release
+    // privacy scan admits only whole declared /users/ routes, never prefixes.
+    const route = '/api/users/me/project-devices/:deviceId'.replace(':deviceId', () => encodeURIComponent(deviceId));
+    const url = new URL(route, getPublicApiBaseUrl());
     const response = await fetch(url, {
       headers: createBearerAuthHeaders(owner.token), cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15_000),
     });
