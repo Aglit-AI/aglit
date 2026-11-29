@@ -14,9 +14,13 @@
 #
 # --restart is for a runtime that cannot admit an in-place reload (for example its
 # storage is failing, so native admission cannot read settings). It quits the
-# original Dev app with SIGTERM, waits for its listeners to close, and starts the
-# prepared generation with AGLIT_DEV_LAUNCH_PREPARED_ONCE=1. In-flight Dev work is
-# interrupted, so use it only after a plain reload was refused.
+# original Dev app with SIGTERM, waits for its listeners to close, then compiles
+# and launches the current checkout through the normal one-shot reload (with no
+# app running there is nothing to retire). The selected generation at rest is the
+# one that was serving, so launching it would only restart stale code. If that
+# build or launch fails and nothing is listening, it starts the previously
+# prepared generation (AGLIT_DEV_LAUNCH_PREPARED_ONCE=1) so Dev is not left down.
+# In-flight Dev work is interrupted, so use it only after a plain reload was refused.
 #
 # Usage: scripts/dev/reload-private-dev-runtime.sh [--restart]
 # Output: ~/.aglit-ai/development/private-dev-runtime-reload.log (also printed).
@@ -69,7 +73,7 @@ cd "$root" || exit 5
 profile_root="$HOME/.aglit-ai/pipeline/pdev/Aglit Computer Use"
 request=AGLIT_DEV_RELOAD_NATIVE_ONCE=1
 if [ "$mode" = restart ]; then
-  request=AGLIT_DEV_LAUNCH_PREPARED_ONCE=1
+  # After the quit below, the one-shot reload compiles and launches the current checkout.
   # The original app runs an app-bundle executable with the profile's source-app.
   app_pids=$(pgrep -f -- "/Contents/MacOS/[^/]+ $profile_root/source-app --computer-use\$" || true)
   if [ "$(printf '%s\n' "$app_pids" | grep -c .)" -gt 1 ]; then
@@ -88,6 +92,12 @@ env -i HOME="$HOME" USER="$USER" PATH="/usr/bin:/bin:/usr/sbin:/sbin:$HOME/.loca
   "${envargs[@]}" "$request" "$node" scripts/dev/start-private-dev-runtime.cjs
 status=$?
 echo "native $mode rc=$status $(date -u +%FT%TZ)"
+if [ "$mode" = restart ] && [ "$status" != 0 ] && ! lsof -nP -iTCP:58818 -sTCP:LISTEN -t >/dev/null 2>&1; then
+  echo "Current checkout did not start; launching the previously prepared generation so Dev stays available."
+  env -i HOME="$HOME" USER="$USER" PATH="/usr/bin:/bin:/usr/sbin:/sbin:$HOME/.local/bin" \
+    "${envargs[@]}" AGLIT_DEV_LAUNCH_PREPARED_ONCE=1 "$node" scripts/dev/start-private-dev-runtime.cjs
+  echo "native prepared fallback rc=$? $(date -u +%FT%TZ)"
+fi
 if [ "$mode" = reload ] && [ "$status" != 0 ]; then
   echo "In-place reload did not complete; see the reason above. Do not use --restart while Dev work is active."
 fi
