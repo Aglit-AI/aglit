@@ -73,7 +73,7 @@ export class StreamStateRepository {
   private static readonly REMOTE_SNAPSHOT_MIN_INTERVAL_MS = 1500;
 
   // In-memory state storage - single source of truth
-  // State is held in memory and dirty streams are periodically flushed to disk
+  // State is held in memory and dirty streams are batched for disk writes.
   private readonly inMemoryState = new Map<string, Record<string, any>>();
   // Least recently used first. Idle sessions beyond this bound are dropped and later
   // reloaded from their stream records through the same path a cold start uses.
@@ -112,8 +112,6 @@ export class StreamStateRepository {
     options: StreamStateRepositoryOptions = {}
   ) {
     this.processStartedAt = options.processStartedAt ?? Date.now();
-    // Start periodic flush timer
-    this.startPeriodicFlush();
   }
 
   private resolvePersistedStreamType(entry: Record<string, any>): LiveStreamType | null {
@@ -883,23 +881,14 @@ export class StreamStateRepository {
     return true;
   }
 
-  /**
-   * Start periodic flush timer to write dirty state to disk
-   */
-  private startPeriodicFlush(): void {
-    if (this.flushTimer) {
-      return; // Already started
-    }
-
-    this.flushTimer = setInterval(() => {
+  private scheduleFlush(): void {
+    if (this.flushTimer) return;
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = null;
       this.flushDirtyState().catch(error => {
-        console.warn('⚠️ [StreamStateRepository] Periodic flush failed:', error);
+        console.warn('⚠️ [StreamStateRepository] Scheduled flush failed:', error);
       });
     }, StreamStateRepository.STATE_WRITE_DEBOUNCE_MS);
-
-    verboseLog(
-      `🔄 [StreamStateRepository] Started periodic flush timer (every ${StreamStateRepository.STATE_WRITE_DEBOUNCE_MS}ms)`
-    );
   }
 
   /**
@@ -917,6 +906,7 @@ export class StreamStateRepository {
     const dirty = this.dirtyStreams.get(cacheKey) ?? new Set<string>();
     dirty.add(streamId);
     this.dirtyStreams.set(cacheKey, dirty);
+    this.scheduleFlush();
   }
 
   private markStreamRemoved(cacheKey: string, streamId: string): void {
@@ -924,6 +914,7 @@ export class StreamStateRepository {
     const removed = this.removedStreams.get(cacheKey) ?? new Set<string>();
     removed.add(streamId);
     this.removedStreams.set(cacheKey, removed);
+    this.scheduleFlush();
   }
 
   /**
@@ -935,6 +926,10 @@ export class StreamStateRepository {
     const removed = this.removedStreams.get(cacheKey) ?? new Set<string>();
     this.dirtyStreams.delete(cacheKey);
     this.removedStreams.delete(cacheKey);
+    if (this.flushTimer && !this.dirtyStreams.size && !this.removedStreams.size) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
     if (!dirty?.size && !removed.size) return;
 
     const { agent, session } = this.splitCacheKey(cacheKey);
@@ -981,7 +976,7 @@ export class StreamStateRepository {
       const remaining = (this.inFlightWrites.get(cacheKey) ?? 1) - 1;
       if (remaining > 0) this.inFlightWrites.set(cacheKey, remaining);
       else this.inFlightWrites.delete(cacheKey);
-      // Retry with the next periodic flush; the session stays cached until then.
+      // Schedule a retry; the session stays cached until then.
       if (failed && this.inMemoryState.has(cacheKey)) {
         if (this.inMemoryState.get(cacheKey)?.[streamId]) this.markStreamDirty(cacheKey, streamId);
         else this.markStreamRemoved(cacheKey, streamId);
