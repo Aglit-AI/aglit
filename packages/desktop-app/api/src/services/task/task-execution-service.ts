@@ -1666,6 +1666,11 @@ export class TaskExecutionService {
   private taskProgressInFlight: Promise<void> | null = null;
   private readonly compactedLegacyTodoScaffoldSessions = new Set<string>();
   private readonly repairedRecoveredSessionScopes = new Set<string>();
+  /** Recent provider restarts per durable run, used to back off repeated recovery prompts. */
+  private readonly recoveryRestartHistory = new Map<string, number[]>();
+  private readonly recoveryRestartBaseBackoffMs = 60_000;
+  private readonly recoveryRestartMaxBackoffMs = 30 * 60_000;
+  private readonly recoveryRestartHistoryWindowMs = 6 * 60 * 60_000;
 
   constructor(
     @inject(TaskService) private readonly taskService: TaskService,
@@ -2214,6 +2219,32 @@ export class TaskExecutionService {
     }
     await this.prepareRecoveredTaskProviderSession(task, run.sessionId, employeeId);
 
+    // A recovery turn that ends without closing the run releases its provider, and lease recovery
+    // moves run.updatedAt, so the event key below is new every time. Without spacing, the scheduler
+    // re-prompts the same session back to back and the agent answers "nothing changed" in a loop.
+    // Space consecutive restarts of one run: 1, 2, 4, 8... minutes, capped at 30.
+    const now = Date.now();
+    const recentRestarts = (this.recoveryRestartHistory.get(run.id) ?? []).filter(
+      at => at <= now && now - at < this.recoveryRestartHistoryWindowMs
+    );
+    if (recentRestarts.length) {
+      const backoffMs = Math.min(
+        this.recoveryRestartMaxBackoffMs,
+        this.recoveryRestartBaseBackoffMs * 2 ** (recentRestarts.length - 1)
+      );
+      const sinceLast = now - recentRestarts[recentRestarts.length - 1];
+      if (sinceLast < backoffMs) {
+        appendTaskSchedulerDebugLog('durable_runtime.provider_restart_backoff', {
+          taskId: run.taskId,
+          runId: run.id,
+          sessionId: run.sessionId,
+          recentRestarts: recentRestarts.length,
+          retryInMs: backoffMs - sinceLast,
+        });
+        return { providerPid: null, dispatched: false };
+      }
+    }
+
     const eventKey = this.getRecoveredTaskProviderRestartEventKey(task, run);
     if (await this.durableRuntime.getEvent(eventKey)) {
       return { providerPid: null, dispatched: false };
@@ -2224,6 +2255,7 @@ export class TaskExecutionService {
       idempotencyKey: eventKey,
       payload: { taskId: run.taskId, sessionId: run.sessionId },
     });
+    this.recoveryRestartHistory.set(run.id, [...recentRestarts, now]);
 
     let dispatchFailure: string | null = null;
     try {
@@ -2240,7 +2272,7 @@ export class TaskExecutionService {
       void invokeSession({
         employeeId,
         sessionId: run.sessionId,
-        query: `Resume durable task ${JSON.stringify(taskLabel)} from its persisted timeline and todos. First reconcile the current task board and recent manager/employee updates: status, owner, unfinished acceptance criteria, blockers, and any work another agent already completed, merged, deployed, or proved. For coding, fetch and compare upstream Git state with the shared checkout before making changes; coordinate integration without overwriting dirty edits or rebasing shared history. Keep the check bounded and skip it on rapid repeated retries when nothing changed. Complete only the remaining acceptance criteria in this same task and session; do not create a replacement task or session.`,
+        query: `Resume durable task ${JSON.stringify(taskLabel)} from its persisted timeline and todos. First reconcile the current task board and recent manager/employee updates: status, owner, unfinished acceptance criteria, blockers, and any work another agent already completed, merged, deployed, or proved. For coding, fetch and compare upstream Git state with the shared checkout before making changes; coordinate integration without overwriting dirty edits or rebasing shared history. Keep the check bounded, then take at least one concrete step on the remaining acceptance criteria this turn; if a real blocker remains, record it on the task and schedule a durable wait instead of replying that nothing changed. Complete only the remaining acceptance criteria in this same task and session; do not create a replacement task or session.`,
         suppressUserMessageLog: true,
         recordUserMessage: false,
         isSubInvocation: true,
