@@ -14,6 +14,7 @@ import { readReassignmentProject } from './task-reassignment-project';
 import { REQUIRED_SYNCED_PROJECT_ARGUMENT } from './employee-task-project-binding';
 import { readTaskReassignment } from './task-reassignment-state';
 import { reassignedTaskCancelId } from '../agent/delegated-task-cancel';
+import { PRIVATE_EMPLOYEE_TASK_APPROVAL_META, TEAMMATE_APPROVAL_ACTIONS } from '../task/teammate-approval-authority';
 
 export type PrivateEmployee = {
   employeeId: string; name: string; deviceId: string; fingerprint?: string; local: boolean;
@@ -146,6 +147,12 @@ export async function executePrivateEmployeeTool(storage: FileStorageManager, em
     handedOver.destination.employeeId === employee.employeeId && handedOver.destination.deviceId === employee.deviceId
     ? { privateEmployeeTaskCancel: true, privateEmployeeTaskCancelSource: { employeeId: handedOver.sourceEmployeeId } }
     : undefined;
+  // A teammate resolving this employee's task approvals names its own agent and chat;
+  // the receiver trusts them only after verifying this computer's signature.
+  const delegatedApproval = name === 'p1_task' && TEAMMATE_APPROVAL_ACTIONS.has(String(args.action)) &&
+    context.employeeId && context.sessionId
+    ? { [PRIVATE_EMPLOYEE_TASK_APPROVAL_META]: { employeeId: context.employeeId, sessionId: context.sessionId } }
+    : undefined;
   // Older receivers reject the unknown argument rather than silently ignore
   // the required project in the signed metadata and launch from a fallback.
   if (scopedProject) forwarded[REQUIRED_SYNCED_PROJECT_ARGUMENT] = true;
@@ -157,6 +164,7 @@ export async function executePrivateEmployeeTool(storage: FileStorageManager, em
         privateEmployeeTaskAudience: audience,
         ...(scopedProject ? { privateEmployeeTaskProject: scopedProject } : {}),
       } } : delegatedCancel ? { _meta: delegatedCancel } : {}),
+      ...(delegatedApproval ? { _meta: delegatedApproval } : {}),
       params: { name, arguments: forwarded },
     }, context.abortSignal, team, employee.name);
   if (reply.error) throw Error(typeof reply.error.message === 'string' ? reply.error.message : 'Private employee tool failed');

@@ -1,5 +1,4 @@
 import type { Task } from '@aglit-ai/types';
-import { isHighRiskScore } from '@aglit-ai/runtime-api/provider/approval-policy';
 import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
 import type { PendingApprovalEntry, ApprovalDecisionActor } from '../../runtime/desktop-approvals';
 import { isSavedCredentialApproval, SAVED_CREDENTIAL_APPROVAL_REFUSAL } from '../agent/saved-credential-approval';
@@ -18,9 +17,17 @@ export type ApprovalScope = {
   employeeId: string;
   deviceId: string;
 
-  delegation?: EmployeeTaskDelegation;
-  /** Resolved by the backend feature flag, never a tool input. */
-  peerApprovalsEnabled?: boolean;
+  /** Installed only for a teammate verified over the signed private employee tunnel. */
+  delegation?: Pick<
+    EmployeeTaskDelegation,
+    | 'managerEmployeeId'
+    | 'employeeId'
+    | 'sourceDeviceId'
+    | 'targetDeviceId'
+    | 'originSessionId'
+    | 'requestId'
+    | 'requestedByEmail'
+  >;
 };
 export type ApprovalSession = { id: string; held: boolean };
 export type ApprovalDependencies = {
@@ -40,16 +47,10 @@ export type ApprovalDependencies = {
   ) => Promise<unknown>;
 };
 
-// Only explicit reversible file actions are delegated initially. Shell/custom/browser mutations
-// have no authoritative release/effect classification and therefore remain user approvals.
-const ROUTINE_FILE_ACTIONS = new Set([
-  'view',
-  'search_paths',
-  'search_content',
-  'patch',
-  'update',
-  'session_write',
-]);
+// A verified teammate agent in the same owner account may resolve any tool approval of
+// another employee's task (terminal, browser and high-risk calls included; Allen,
+// 2026-11-29, AGLE-319). Only these stay with the user: an agent's own calls, native
+// questions (pausedType 'manual'), held or stopped work, and saved-credential fills.
 export function managerApprovalDenial(
   scope: ApprovalScope,
   session: ApprovalSession,
@@ -59,7 +60,10 @@ export function managerApprovalDenial(
     return 'Agents cannot resolve their own approvals; a different authorized agent is required.';
   if (
     scope.delegation.sourceDeviceId === scope.delegation.targetDeviceId ||
-    scope.delegation.managerEmployeeId === scope.delegation.employeeId
+    scope.delegation.targetDeviceId !== scope.deviceId ||
+    scope.delegation.employeeId !== scope.employeeId ||
+    scope.delegation.managerEmployeeId === scope.delegation.employeeId ||
+    scope.delegation.managerEmployeeId === entry.employeeId
   )
     return 'Agents cannot resolve their own approvals; a different authorized agent is required.';
   if (!scope.delegation.requestedByEmail)
@@ -67,18 +71,13 @@ export function managerApprovalDenial(
   if (scope.task.status === 'paused' || scope.task.status === 'completed' || session.held)
     return 'The task or session is held or stopped; preserve the user decision.';
   if (entry.status !== 'pending') return 'This approval is already resolved.';
-  if (entry.pausedType === 'manual') return 'User input requires the original user.';
+  if (entry.pausedType === 'manual' || entry.userInputRequest) return 'User input requires the original user.';
   if (entry.employeeId !== scope.employeeId || entry.sessionId !== session.id)
     return 'Pending approval ownership does not match the authorized task session.';
   if (!Number.isFinite(entry.riskScore) || entry.riskScore! < 0 || entry.riskScore! > 100)
     return 'Unknown risk requires user approval.';
-  // Not delegated to a manager agent, even with peer approvals on.
+  // Saved-credential fills are never resolved by another agent.
   if (isSavedCredentialApproval(entry)) return SAVED_CREDENTIAL_APPROVAL_REFUSAL;
-  if (scope.peerApprovalsEnabled) return '';
-  if (isHighRiskScore(entry.riskScore)) return 'High risk requires user approval in manager-only mode.';
-  const tool = entry.presentation.resolvedToolId || entry.toolName;
-  if (tool !== 'p1_file' || !ROUTINE_FILE_ACTIONS.has(String(entry.arguments.action)))
-    return 'This action requires user approval; release and consequential effects are not delegated.';
   return '';
 }
 
@@ -106,6 +105,7 @@ export async function executeTaskApprovalAction(
       if (
         entry.status === 'pending' &&
         entry.pausedType !== 'manual' &&
+        !entry.userInputRequest &&
         entry.employeeId === scope.employeeId &&
         entry.sessionId === session.id
       )

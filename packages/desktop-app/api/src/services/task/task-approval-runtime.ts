@@ -18,8 +18,13 @@ import {
   managerApprovalDenial,
   type ApprovalScope,
 } from './task-approval-oversight';
+import { readTeammateApprovalAuthority, teammateApprovalDelegation } from './teammate-approval-authority';
 
-/** Receives only backend-installed execution context, never caller role/identity fields. */
+/** Receives only backend-installed execution context, never caller role/identity fields.
+ * Two callers are admitted: the agent session that owns the task (inventory only), and a
+ * teammate agent whose computer signed the request over the private employee tunnel. The
+ * receiver installs `enrolledEmployeeTaskApproval` only after verifying that signature
+ * against its enrolled team and owner account; such a request carries no local session. */
 export async function handleTaskApprovalAction(
   args: Record<string, unknown>,
   context: ToolExecutionContext | undefined,
@@ -27,10 +32,14 @@ export async function handleTaskApprovalAction(
 ) {
   const validation = validateGeneratedToolInput('p1_task', args);
   if (!validation.ok) throw new Error('Invalid scoped approval input.');
+  const teammate = readTeammateApprovalAuthority(context?.metadata?.enrolledEmployeeTaskApproval);
   if (
     !context?.id ||
     !isEmployeeDelegationId(context.employeeId) ||
-    context.employeeTaskDelegation || !isEmployeeDelegationId(context.sessionId)
+    context.employeeTaskDelegation ||
+    (teammate
+      ? context.sessionId !== undefined || context.isRemoteSession !== true
+      : !isEmployeeDelegationId(context.sessionId))
   )
     throw new Error('Use this action from the authenticated agent session that owns the original task. If human approval is required, the original requester should use the pending approval card in the original chat.');
   const storage = container.resolve(FileStorageManager);
@@ -44,7 +53,14 @@ export async function handleTaskApprovalAction(
     const employeeId = getTaskDefinitionEmployeeId(task);
     if (!employeeId || employeeId !== context.employeeId || task.delegatedExecution?.role === 'manager')
       throw new Error('Only the saved local task owner can inspect these approvals.');
-    return { task, employeeId, deviceId };
+    if (!teammate) return { task, employeeId, deviceId };
+    if (!deviceId) throw new Error('This computer has no registered device identity.');
+    return {
+      task,
+      employeeId,
+      deviceId,
+      delegation: teammateApprovalDelegation(teammate, task, employeeId, deviceId, context.id!),
+    };
   };
   const sessions = async (scope: ApprovalScope, requested?: string) => {
     const runs = await tasks.listTaskRuns(scope.task.id);

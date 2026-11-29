@@ -39,6 +39,7 @@ import {
   resolveSessionPath,
 } from './employee-tool-execution-support';
 import { admitReassignedTaskCancel, reassignedTaskCancelId, recordReassignedTaskCancel } from './delegated-task-cancel';
+import { parseTeammateApprovalClaim, type TeammateApprovalAuthority } from '../task/teammate-approval-authority';
 
 export type ToolExecutionRequestContext = {
   extractToolContext: EmployeeToolExecution['extractToolContext'];
@@ -463,6 +464,32 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
         if (admission.outcome === 'refused') {
           return res.status(admission.status).json({ error: admission.message });
         }
+      }
+      // A teammate agent on another enrolled computer of this owner account may resolve
+      // this computer's task approvals. Its claim is used only after the request signature
+      // is verified against the enrolled team; the task, session and approval binding is
+      // then checked by task-approval-runtime.
+      const teammateApprovalClaim = parseTeammateApprovalClaim(
+        _meta as Record<string, unknown>, stableId, args,
+        Boolean(requestSessionId || requestSessionPathHint),
+      );
+      if (teammateApprovalClaim === 'invalid' || (teammateApprovalClaim && (delegatedCreate || delegatedCancel))) {
+        return res.status(400).json({ error: 'Invalid private employee approval request' });
+      }
+      let delegatedApproval: TeammateApprovalAuthority | undefined;
+      if (teammateApprovalClaim) {
+        const sourceDeviceId = await enrolledEmployeeTaskSourceDeviceId(req as RemoteAccessRequest, this.ports.storageManager)
+          .catch(() => null);
+        const accountEmail = (req as RemoteAccessRequest).remoteUser?.email?.trim().toLowerCase();
+        if (!sourceDeviceId || !accountEmail) {
+          return res.status(403).json({ error: 'Enrolled employee computer required' });
+        }
+        delegatedApproval = {
+          sourceDeviceId,
+          managerEmployeeId: teammateApprovalClaim.employeeId,
+          originSessionId: teammateApprovalClaim.sessionId,
+          accountEmail,
+        };
       }
       const generatedInputValidation = stableId.startsWith('p1_')
         ? validateGeneratedToolInput(stableId, args, {
@@ -999,6 +1026,7 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
         isStoppedSessionResumeControl,
         delegatedCreate,
         delegatedProject,
+        delegatedApproval,
         requestedChatTitle,
         state,
       });

@@ -20,6 +20,7 @@ import { withoutSecretFields } from '../tool/sensitive-tool-result';
 import { TaskService } from '../task/task-service';
 import { parseTaskCreationAudience } from '../task/task-creation-audience';
 import type { ReassignmentProject } from '../devices/task-reassignment-project';
+import type { TeammateApprovalAuthority } from '../task/teammate-approval-authority';
 import { verboseLog, normalizeOptionalString, resolveWebsiteFaviconUrl } from './employee-tool-support';
 import type { EmployeeToolExecution } from './employee-tool-execution';
 import {
@@ -92,6 +93,7 @@ export async function dispatchEmployeeTool(
     isStoppedSessionResumeControl,
     delegatedCreate,
     delegatedProject,
+    delegatedApproval,
     requestedChatTitle,
     state,
   }: {
@@ -126,6 +128,7 @@ export async function dispatchEmployeeTool(
     isStoppedSessionResumeControl: boolean;
     delegatedCreate: boolean;
     delegatedProject: ReassignmentProject | undefined;
+    delegatedApproval?: TeammateApprovalAuthority;
     requestedChatTitle: string | null;
     state: NonStreamingToolExecutionState;
   },
@@ -514,6 +517,9 @@ export async function dispatchEmployeeTool(
         enrolledEmployeeTaskAudience: delegatedCreate
           ? parseTaskCreationAudience(_meta.privateEmployeeTaskAudience) : undefined,
         enrolledEmployeeTaskProject: delegatedProject,
+        // Set only after the receiver verified the signed teammate computer; always
+        // overwrites any caller-supplied metadata of the same name.
+        enrolledEmployeeTaskApproval: delegatedApproval,
         localSdkOperator: isAuthenticatedLocalSdkRequest(req),
         remoteAuth: authenticatedSenderEmail
           ? { userEmail: authenticatedSenderEmail }
