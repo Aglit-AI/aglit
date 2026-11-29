@@ -4,6 +4,8 @@
 // because the waiting frame was followed by the lease's own release line and
 // the CLI's error line, and the CLI turned exit 75 into 1. A capacity wait must
 // reach Pipelines as a wait; unrelated trailing output must still fail closed.
+// Developer validation only: scripts/dev ships with Host, but nothing there runs
+// this file, so the package-cd storage module it imports stays out of the release inputs.
 const assert=require('node:assert/strict');
 const {terminalCapacityObserver}=require('../../packages/pipeline-app/scripts/package-cd-storage.cjs');
 const frame=JSON.stringify({kind:'heavy-deploy-disk-capacity-v1',state:'waiting',mode:'allocating',reserveBytes:10000000000,allowanceBytes:2000000000,requiredBytes:12000000000,
