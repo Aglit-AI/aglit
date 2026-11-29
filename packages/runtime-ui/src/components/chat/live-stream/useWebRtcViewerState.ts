@@ -14,7 +14,7 @@ type UseWebRtcViewerStateOptions = {
   sessionId?: string | null;
   streamId?: string | null;
   registeredDeviceId?: string | null;
-  requiresFocusedWindow?: boolean;
+  releaseWhenHidden?: boolean;
 };
 
 // A hidden browser tab (another tab, a minimized window, or a window macOS reports
@@ -31,7 +31,7 @@ export const useWebRtcViewerState = ({
   sessionId,
   streamId,
   registeredDeviceId,
-  requiresFocusedWindow = false,
+  releaseWhenHidden = false,
 }: UseWebRtcViewerStateOptions) => {
   const surfaceVisible = useContext(LiveStreamSurfaceActivity);
   const [webRtcRemoteStream, setWebRtcRemoteStream] = useState<MediaStream | null>(null);
@@ -45,9 +45,7 @@ export const useWebRtcViewerState = ({
     // A viewer first mounted in a background tab or concealed layout slot has
     // no established peer to keep warm. Avoid creating one just to tear it
     // down after the hidden-viewer grace period.
-    return surfaceVisible && (requiresFocusedWindow
-      ? document.visibilityState === 'visible' && document.hasFocus()
-      : readDocumentVisibility());
+    return surfaceVisible && readDocumentVisibility();
   });
   const [restartNonce, setRestartNonce] = useState(0);
 
@@ -129,8 +127,11 @@ export const useWebRtcViewerState = ({
     const updateActiveState = () => {
       const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
       const visible = readDocumentVisibility();
-      if (requiresFocusedWindow) {
-        const foreground = surfaceVisible && document.visibilityState === 'visible' && document.hasFocus();
+      if (releaseWhenHidden) {
+        // A visible desktop stays live while the address bar, DevTools, or another
+        // application has keyboard focus. Explicit automation visibility also
+        // keeps a background verification surface active without stealing focus.
+        const foreground = surfaceVisible && visible;
         if (foreground) {
           clearTimeout(hiddenTimer);
           hiddenTimer = undefined;
@@ -190,7 +191,7 @@ export const useWebRtcViewerState = ({
         updateActiveState as unknown as EventListener
       );
     };
-  }, [requiresFocusedWindow, surfaceVisible]);
+  }, [releaseWhenHidden, surfaceVisible]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
