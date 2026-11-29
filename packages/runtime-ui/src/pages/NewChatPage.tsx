@@ -2471,14 +2471,11 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     };
   }, [focusedLiveStream, focusedLiveStreamRequest]);
   const isMobileEmbeddedNewChat = detectMobileEmbed();
-  // An open (expanded) chat shows its employee's desktop beside it; only the empty
-  // new-chat composer skips the automatic desktop feed on the web chat route.
-  const allowAutomaticDesktopPreview =
-    Boolean(concreteRouteSessionId) || chatPanelPending ||
-    isElectronDesktopContext() || isMobileEmbeddedNewChat ||
-    matchRemoteRoute(window.location.pathname).routeId !== 'employeeChat' ||
-    isRemoteLaunchedDesktopView ||
-    new URLSearchParams(window.location.search).get('desktopFullscreen') === '1';
+  // The new-chat composer shows the employee's desktop behind it on every route,
+  // including the web employee chat route (/chats?employeeId=...). 6ca3b89bb3 had
+  // skipped that feed on the empty composer, which left New Chat with no desktop
+  // at all; Allen asked for it back (2026-11-29).
+  const allowAutomaticDesktopPreview = true;
   const embeddedLiveStream = React.useMemo(
     () =>
       (isRemoteScopedRoute ? desktopLiveStream : null) ??
