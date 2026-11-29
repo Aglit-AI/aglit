@@ -120,7 +120,8 @@ export class FileWriteTool {
             '(session working directory unknown)';
           throw new Error(
             `File already exists: ${absolutePath}\n\n` +
-              `Pass \`overwrite: true\` to replace it (a backup will be saved automatically), or use \`p1_file\` with \`action="update"\` / \`action="patch"\` for targeted edits.\n` +
+              `Use \`p1_file\` with \`action="update"\` (old_string/new_string) or \`action="patch"\` for targeted edits. ` +
+              `To replace the whole file, use \`action="update"\` with \`allow_full_file_replacement: true\`, \`expected_current_sha256\` and \`expected_current_line_count\` (a backup is saved automatically).\n` +
               `Paths are resolved relative to the terminal working directory: ${cwdHint}`
           );
         }
