@@ -14,7 +14,6 @@ type UseWebRtcViewerStateOptions = {
   sessionId?: string | null;
   streamId?: string | null;
   registeredDeviceId?: string | null;
-  releaseWhenHidden?: boolean;
 };
 
 // A hidden browser tab (another tab, a minimized window, or a window macOS reports
@@ -31,7 +30,6 @@ export const useWebRtcViewerState = ({
   sessionId,
   streamId,
   registeredDeviceId,
-  releaseWhenHidden = false,
 }: UseWebRtcViewerStateOptions) => {
   const surfaceVisible = useContext(LiveStreamSurfaceActivity);
   const [webRtcRemoteStream, setWebRtcRemoteStream] = useState<MediaStream | null>(null);
@@ -127,20 +125,6 @@ export const useWebRtcViewerState = ({
     const updateActiveState = () => {
       const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
       const visible = readDocumentVisibility();
-      if (releaseWhenHidden) {
-        // A visible desktop stays live while the address bar, DevTools, or another
-        // application has keyboard focus. Explicit automation visibility also
-        // keeps a background verification surface active without stealing focus.
-        const foreground = surfaceVisible && visible;
-        if (foreground) {
-          clearTimeout(hiddenTimer);
-          hiddenTimer = undefined;
-          setWebRtcClientActive(true);
-        } else if (hiddenTimer === undefined) {
-          hiddenTimer = setTimeout(() => setWebRtcClientActive(false), CONCEALED_SURFACE_GRACE_MS);
-        }
-        return;
-      }
       if (
         surfaceVisible && (typeof mobileState === 'string' || visible)
       ) {
@@ -172,7 +156,6 @@ export const useWebRtcViewerState = ({
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('pageshow', updateActiveState);
     window.addEventListener('focus', updateActiveState);
-    window.addEventListener('blur', updateActiveState);
     window.addEventListener(
       'aglitMobileAppStateChange',
       updateActiveState as unknown as EventListener
@@ -185,13 +168,12 @@ export const useWebRtcViewerState = ({
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('pageshow', updateActiveState);
       window.removeEventListener('focus', updateActiveState);
-      window.removeEventListener('blur', updateActiveState);
       window.removeEventListener(
         'aglitMobileAppStateChange',
         updateActiveState as unknown as EventListener
       );
     };
-  }, [releaseWhenHidden, surfaceVisible]);
+  }, [surfaceVisible]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {

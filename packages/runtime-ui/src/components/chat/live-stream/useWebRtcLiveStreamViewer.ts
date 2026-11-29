@@ -682,7 +682,6 @@ export const useWebRtcLiveStreamViewer = ({
   streamType,
   webRtcConnectTimeoutRef,
   webRtcClientActive,
-  releaseInactiveDesktopViewer = false,
   webRtcConnected,
   webRtcConnectedRef,
   webRtcInputReliableChannelRef,
@@ -912,10 +911,8 @@ export const useWebRtcLiveStreamViewer = ({
       const isCloudflareRealtimeViewer = Boolean(cloudflareRealtimeViewer);
       const stopReason = options?.reason === 'viewer-unmount' && !isVmDisplayVisible()
         ? 'viewer-inactive' : options?.reason ?? 'unspecified';
-      const releaseInactiveMedia = releaseInactiveDesktopViewer && stopReason === 'viewer-inactive';
       const handoffKey = cloudflareRealtimeViewerHandoffKeyRef.current;
       const shouldParkHealthyViewer =
-        !releaseInactiveMedia &&
         (stopReason === 'viewer-unmount' || stopReason === 'viewer-target-cleared' || stopReason === 'viewer-inactive') &&
         options?.terminateRemoteSession !== true &&
         (streamType === 'desktop' || webRtcResolvedChatSessionIdRef.current?.startsWith('stream-only-') === true) &&
@@ -1078,11 +1075,6 @@ export const useWebRtcLiveStreamViewer = ({
       }
       if (!shouldHandoffCloudflareRealtimeViewer && !shouldParkHealthyViewer) {
         try {
-          if (releaseInactiveMedia) {
-            for (const receiver of webRtcPeerRef.current?.getReceivers() ?? []) {
-              receiver.track.stop();
-            }
-          }
           webRtcPeerRef.current?.close();
         } catch {
           // ignore
@@ -1092,7 +1084,7 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcConnectedRef.current = false;
       setWebRtcBootstrapping(false);
       setWebRtcConnected(false);
-      if (releaseInactiveMedia || !shouldPreserveRemoteStream) {
+      if (!shouldPreserveRemoteStream) {
         setWebRtcRemoteStream(null);
       }
       // Retain failed cleanup for the next reconnect; never discard an old lease.
@@ -1104,7 +1096,6 @@ export const useWebRtcLiveStreamViewer = ({
       setDesktopInputControl,
       onInputSessionBinding,
       isVmDisplayVisible,
-      releaseInactiveDesktopViewer,
       captureSpeakerAudio,
       setWebRtcBootstrapping,
       setWebRtcConnected,

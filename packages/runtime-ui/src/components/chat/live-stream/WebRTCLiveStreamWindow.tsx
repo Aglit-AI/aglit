@@ -563,8 +563,6 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     frameToActionMap.size,
     visualFrames.length,
   ]);
-  const releaseWhenHidden = streamType === 'desktop' && remoteRuntimeState.enabled &&
-    !isPrivateNativeRuntimeView() && !isMobileNativeRuntimeView() && !isElectronDesktopContext();
   const {
     restartNonce,
     setRestartNonce,
@@ -594,7 +592,6 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     webRtcVideoRef,
   } = useWebRtcViewerState({
     registeredDeviceId,
-    releaseWhenHidden,
     sessionId,
     streamId: webrtcStreamId,
   });
@@ -1000,7 +997,6 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     streamType,
     webRtcConnectTimeoutRef,
     webRtcClientActive,
-    releaseInactiveDesktopViewer: releaseWhenHidden,
     webRtcConnected,
     webRtcConnectedRef,
     webRtcInputReliableChannelRef,

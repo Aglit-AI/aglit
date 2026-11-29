@@ -80,7 +80,6 @@ export type UseWebRtcLiveStreamViewerOptions = {
   streamType: VisualStreamType;
   webRtcConnectTimeoutRef: React.MutableRefObject<number | null>;
   webRtcClientActive: boolean;
-  releaseInactiveDesktopViewer?: boolean;
   webRtcConnected: boolean;
   webRtcConnectedRef: React.MutableRefObject<boolean>;
   webRtcInputReliableChannelRef: React.MutableRefObject<RemoteDesktopInputTransport | null>;

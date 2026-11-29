@@ -1896,7 +1896,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     isFullscreen || isFullscreenOverride
       ? 'rounded-none'
       : streamType === 'desktop'
-        ? 'rounded-none'
+        ? 'rounded-[10px]'
         : hideWindowChrome || isFullscreen || isFullscreenOverride
           ? 'rounded-none'
           : 'rounded-[24px]';
