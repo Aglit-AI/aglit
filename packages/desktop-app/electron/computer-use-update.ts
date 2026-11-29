@@ -16,6 +16,14 @@ function loadedSourceEntry(): string | undefined {
 }
 
 const PROVIDER_UPDATE_RETIREMENT = Symbol.for('aglit.provider-update-retirement.v1');
+const PIPELINE_PREPARATION_TIMEOUT_MS = 7000;
+
+type PipelinePromotion = { resume: () => Promise<void> } | null;
+type PipelinePreparationProgress = { detail: string; custodyUncertain: boolean };
+type PipelinePreparation = {
+  signal: AbortSignal;
+  report: (detail: string, custodyUncertain: boolean) => void;
+};
 
 // Read by packages/cli/src/update-worker.cjs. Best effort: a missing record only
 // leaves the relaunch to the CLI that requested the restart, as before.
@@ -58,14 +66,15 @@ export function createComputerUseUpdateControl(deps: {
   drain: () => Promise<{ activeProviderInvocations: number; activeWebRtcSessions: number }>;
   checkpointChats?: () => void;
   stopProviders?: (checkpoint: () => void) => Promise<void>;
-  preparePipelinePromotion: (updateKey?: string) => Promise<{ resume: () => Promise<void> } | null>;
+  preparePipelinePromotion: (updateKey: string | undefined, attempt: PipelinePreparation) => Promise<PipelinePromotion>;
   forceInstalledRestart?: () => boolean;
   quit: () => void;
   retirementFailed?: () => void;
 }) {
   let accepted: Record<string, unknown> | null = null;
   let restartScheduled = false;
-  let pipelinePreparationPending = false;
+  let pipelinePreparation: PipelinePreparationProgress | null = null;
+  let latePipelinePreparation: PipelinePreparationProgress | null = null;
   let retirementHeld = false;
   // Name every deferred restart. The CLI stages the update and shows this
   // reason; runtime.log (stderr) records each change of reason once.
@@ -81,6 +90,42 @@ export function createComputerUseUpdateControl(deps: {
     const busyDetail = cause instanceof Error ? cause.message.slice(0, 2000) : undefined;
     return { ...state, busy: true, quitting: false, busyReason: current.reason, busySince: current.since, ...(busyDetail ? { busyDetail } : {}) };
   };
+  const preparationTimeout = Symbol('pipeline preparation timeout');
+  async function preparePipeline(updateKey: string | undefined, progress: PipelinePreparationProgress): Promise<PipelinePromotion | typeof preparationTimeout> {
+    const cancellation = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<typeof preparationTimeout>(resolve => {
+      timer = setTimeout(() => resolve(preparationTimeout), PIPELINE_PREPARATION_TIMEOUT_MS);
+    });
+    const preparation = Promise.resolve().then(() => deps.preparePipelinePromotion(updateKey, {
+      signal: cancellation.signal,
+      report(detail, custodyUncertain) {
+        progress.detail = detail;
+        progress.custodyUncertain = custodyUncertain;
+      },
+    }));
+    try {
+      const result = await Promise.race([preparation, deadline]);
+      if (result !== preparationTimeout) return result;
+      if (progress.custodyUncertain) latePipelinePreparation = progress;
+      cancellation.abort();
+      void preparation.then(async promotion => {
+        await promotion?.resume();
+        if (latePipelinePreparation === progress) latePipelinePreparation = null;
+      }, error => {
+        if (latePipelinePreparation !== progress) return;
+        if (!progress.custodyUncertain) latePipelinePreparation = null;
+        else progress.detail += `; ${error instanceof Error ? error.message : 'pipeline custody is unconfirmed'}`;
+      }).catch(error => {
+        retirementHeld = true;
+        progress.detail += `; ${error instanceof Error ? error.message : 'pipeline restoration failed'}`;
+        console.warn('[ComputerUseUpdate] Late pipeline restoration failed; retirement remains held', error);
+      });
+      return preparationTimeout;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   const readiness = async () => {
     const drain = await deps.drain();
     const syncing = process.env.NODE_ENV === 'development' && Boolean(deps.installation.sourceRoot)
@@ -107,14 +152,16 @@ export function createComputerUseUpdateControl(deps: {
       const { checkpointChats, stopProviders } = deps;
       if (!checkpointChats || !stopProviders)
         return { ...state, quitting: false, activation: 'next-launch' };
-      if (retirementHeld) return deferred(state, 'pipeline restoration after a failed retirement');
-      if (pipelinePreparationPending) return deferred(state, 'pipeline owners to close');
+      if (retirementHeld) return deferred(state, 'pipeline restoration after a failed retirement',
+        latePipelinePreparation ? new Error(latePipelinePreparation.detail) : undefined);
+      if (latePipelinePreparation) return deferred(state, 'pipeline custody confirmation after preparation timed out', new Error(latePipelinePreparation.detail));
+      if (pipelinePreparation) return deferred(state, 'in-flight pipeline preparation', new Error(pipelinePreparation.detail));
       if (!restartScheduled) {
         // Close admission and positively release pipeline owners before retiring
         // this API parent. An unstarted/unavailable controller is not an empty one.
-        if (pipelinePreparationPending) return deferred(state, 'pipeline owners to close');
-        pipelinePreparationPending = true;
-        let pipelinePromotion: { resume: () => Promise<void> } | null;
+        const progress = { detail: `native pipeline retirement coordinator (app PID ${deps.pid})`, custodyUncertain: true };
+        pipelinePreparation = progress;
+        let pipelinePromotion: PipelinePromotion;
         try {
           let updateKey: string | undefined;
           let forceInstalledRestart = false;
@@ -130,9 +177,14 @@ export function createComputerUseUpdateControl(deps: {
           // Windows Staging installs the staged Desktop even if Pipeline must
           // recover its interrupted custody on startup. Chat checkpointing and
           // provider retirement below still gate the restart.
-          pipelinePromotion = forceInstalledRestart ? null : await deps.preparePipelinePromotion(updateKey);
+          const result = forceInstalledRestart ? null : await preparePipeline(updateKey, progress);
+          if (result === preparationTimeout) {
+            pipelinePreparation = null;
+            return deferred(state, 'pipeline preparation timed out', new Error(progress.detail));
+          }
+          pipelinePromotion = result;
         } catch (error) {
-          pipelinePreparationPending = false;
+          pipelinePreparation = null;
           // The controller names how long new steps have been held; keep that in the
           // reason the updater shows (it stays stable while the same hold lasts).
           const message = error instanceof Error ? error.message : '';
@@ -142,18 +194,18 @@ export function createComputerUseUpdateControl(deps: {
           const releasing = /deferred while \d+ pipeline run\(s\) are working; installs when idle \(deferred since (\S+?),/.exec(message)?.[1];
           if (releasing) return deferred(state, `a running release to finish (update deferred since ${releasing}; installs when idle)`, error);
           return deferred(state, held && !retry ? `pipeline owners to close (new steps held since ${held})`
-            : retry ? `queued pipeline work before the next attempt at ${retry}` : 'pipeline owners to close', error);
+            : retry ? `queued pipeline work before the next attempt at ${retry}` : 'pipeline retirement readiness', error);
         }
         try { checkpointChats(); } catch (error) {
           try { await pipelinePromotion?.resume(); } catch (restoreError) {
             retirementHeld = true;
             console.warn('[ComputerUseUpdate] Pipeline restoration outcome is unknown; retirement remains held', restoreError);
             return deferred(state, 'pipeline restoration after a failed retirement', restoreError);
-          } finally { pipelinePreparationPending = false; }
+          } finally { pipelinePreparation = null; }
           throw error;
         }
         restartScheduled = true;
-        pipelinePreparationPending = false;
+        pipelinePreparation = null;
         if (waiting) process.stderr.write('[ComputerUseUpdate] Restarting for the staged update; waited since ' + waiting.since + '\n');
         waiting = null;
         // Give the CLI time to receive the acknowledgement. Take the final

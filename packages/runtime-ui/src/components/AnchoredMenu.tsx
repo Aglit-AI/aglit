@@ -47,6 +47,7 @@ interface AnchoredMenuProps {
 interface MenuPosition {
   left: number;
   top: number;
+  side: AnchoredMenuSide;
 }
 
 const clamp = (value: number, min: number, max: number): number =>
@@ -165,9 +166,9 @@ export function AnchoredMenu({
       const fitsPreferred =
         preferredTop >= minTop &&
         preferredTop + panelHeight <= viewportTop + viewportHeight - viewportPadding;
+      const resolvedSide = fitsPreferred ? side : side === 'top' ? 'bottom' : 'top';
       const top = clamp(fitsPreferred ? preferredTop : fallbackTop, minTop, maxTop);
-
-      setPosition({ left, top });
+      setPosition({ left, top, side: resolvedSide });
     };
 
     updatePosition();
@@ -283,8 +284,8 @@ export function AnchoredMenu({
                   maxWidth: `calc(100vw - ${viewportPadding * 2}px)`,
                   maxHeight: 'inherit',
                   // Grow out of the button that opened the menu.
-                  transformOrigin: `${side === 'top' ? 'bottom' : 'top'} ${align === 'start' ? 'left' : 'right'}`,
-                  ['--aglit-pop-y' as string]: side === 'top' ? '4px' : '-4px',
+                  transformOrigin: `${(position?.side ?? side) === 'top' ? 'bottom' : 'top'} ${align === 'start' ? 'left' : 'right'}`,
+                  ['--aglit-pop-y' as string]: (position?.side ?? side) === 'top' ? '4px' : '-4px',
                 }
           }
         >
@@ -294,6 +295,6 @@ export function AnchoredMenu({
         </div>
       </div>
     </div>,
-    document.body
+    document.fullscreenElement ?? document.body
   );
 }

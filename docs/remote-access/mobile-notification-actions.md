@@ -54,10 +54,28 @@ snapshot so the user never remains behind an indefinite “Opening chat” overl
 and persisted history recover. The snapshot is replaced by the real timeline through the normal
 device-scoped runtime path.
 
-Input-needed notifications expose only the native `Reply` text action. Tapping the notification
-body opens the exact scoped chat, so a redundant `View Session` action is intentionally omitted.
-This keeps the compact iOS action presentation readable and lets the operating system render its
-native monochrome controls without an oversized two-action sheet.
+### Clarification notification specification (version 1)
+
+The desktop sender adds `notificationSpec` inside the existing signed, encrypted payload
+for a single non-secret native question with eligible choices. Version 1 for clarification
+uses `destination: "chat"`, one ordered action descriptor (`kind: "reply"`, `label: "Reply"`),
+and `suggestedReplies`, a list of one to four distinct, single-line choices of at most 48
+UTF-8 bytes each. Choices are copied without rewriting and cannot substitute for the exact
+question ID or pending request ID. The typed response still uses the current reply handler
+and the normal authorization checks. An optionless question adds no spec; secret and
+multi-question prompts still require the chat.
+
+The verified iOS extension and Android receiver can display the choices in the notification
+body. They do not install push-defined tray buttons: iOS selects an app-registered category,
+and this Android path also maps the verified alert to an app-registered category. The native
+`Reply` control remains typed, with its app-owned label. Tapping the body opens the existing
+scoped chat; the spec contains no URL, endpoint, tool name, or executable code.
+
+An older receiver ignores the new field and keeps the existing open and typed Reply behavior.
+A newer receiver treats a present but unsupported or malformed clarification spec as open-only.
+If the spec cannot fit the provider payload limit after compaction, the sender omits it and
+uses the legacy payload. A failed verification is not a legacy notification and must not
+expose the decrypted presentation or actions.
 
 Approval notifications attach a session-scoped PNG rendered from the pending request's backend
 presentation metadata, request text, safe argument summary, and reason. The renderer uses a React

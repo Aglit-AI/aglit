@@ -14,6 +14,7 @@ type UseWebRtcViewerStateOptions = {
   sessionId?: string | null;
   streamId?: string | null;
   registeredDeviceId?: string | null;
+  requiresFocusedWindow?: boolean;
 };
 
 // A hidden browser tab (another tab, a minimized window, or a window macOS reports
@@ -30,6 +31,7 @@ export const useWebRtcViewerState = ({
   sessionId,
   streamId,
   registeredDeviceId,
+  requiresFocusedWindow = false,
 }: UseWebRtcViewerStateOptions) => {
   const surfaceVisible = useContext(LiveStreamSurfaceActivity);
   const [webRtcRemoteStream, setWebRtcRemoteStream] = useState<MediaStream | null>(null);
@@ -43,7 +45,9 @@ export const useWebRtcViewerState = ({
     // A viewer first mounted in a background tab or concealed layout slot has
     // no established peer to keep warm. Avoid creating one just to tear it
     // down after the hidden-viewer grace period.
-    return surfaceVisible && readDocumentVisibility();
+    return surfaceVisible && (requiresFocusedWindow
+      ? document.visibilityState === 'visible' && document.hasFocus()
+      : readDocumentVisibility());
   });
   const [restartNonce, setRestartNonce] = useState(0);
 
@@ -125,6 +129,17 @@ export const useWebRtcViewerState = ({
     const updateActiveState = () => {
       const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
       const visible = readDocumentVisibility();
+      if (requiresFocusedWindow) {
+        const foreground = surfaceVisible && document.visibilityState === 'visible' && document.hasFocus();
+        if (foreground) {
+          clearTimeout(hiddenTimer);
+          hiddenTimer = undefined;
+          setWebRtcClientActive(true);
+        } else if (hiddenTimer === undefined) {
+          hiddenTimer = setTimeout(() => setWebRtcClientActive(false), CONCEALED_SURFACE_GRACE_MS);
+        }
+        return;
+      }
       if (
         surfaceVisible && (typeof mobileState === 'string' || visible)
       ) {
@@ -156,6 +171,7 @@ export const useWebRtcViewerState = ({
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('pageshow', updateActiveState);
     window.addEventListener('focus', updateActiveState);
+    window.addEventListener('blur', updateActiveState);
     window.addEventListener(
       'aglitMobileAppStateChange',
       updateActiveState as unknown as EventListener
@@ -168,12 +184,13 @@ export const useWebRtcViewerState = ({
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('pageshow', updateActiveState);
       window.removeEventListener('focus', updateActiveState);
+      window.removeEventListener('blur', updateActiveState);
       window.removeEventListener(
         'aglitMobileAppStateChange',
         updateActiveState as unknown as EventListener
       );
     };
-  }, [surfaceVisible]);
+  }, [requiresFocusedWindow, surfaceVisible]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {

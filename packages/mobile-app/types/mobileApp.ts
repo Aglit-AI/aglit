@@ -158,7 +158,10 @@ export type MobileChatLaunchIntent = 'attachments' | 'voice_record';
 
 export type PipelineNavigationTarget = { pipelineId: string; runId: string; attemptId: string };
 
-export type TaskNavigationTarget = { taskId: string };
+export type TaskNavigationTarget = {
+  taskId: string;
+  action?: 'cancel_task' | 'reassign_task' | 'complete_task';
+};
 
 export type ActiveChatTarget = {
   pipeline?: PipelineNavigationTarget;

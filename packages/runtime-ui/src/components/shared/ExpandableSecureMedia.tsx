@@ -164,7 +164,7 @@ export interface ExpandableSecureImageProps extends SecureImageProps {
   dialogTitle?: string;
   containerClassName?: string;
   /** Terminal output remains readable; its bounded thumbnail clips excess rows. */
-  thumbnailMode?: 'contain' | 'terminal' | 'card';
+  thumbnailMode?: 'contain' | 'terminal' | 'card' | 'card-contain';
   /** Return true when a live target owner handled the thumbnail click. */
   onOpen?: () => boolean;
   /** Optional focus action in the enlarged preview dialog. */
@@ -181,13 +181,14 @@ export const ExpandableSecureImage = memo(function ExpandableSecureImage({
   onOpen,
   onActivate,
   loading = 'lazy',
-  fallback = <span className={thumbnailMode === 'card' ? 'block h-full w-full bg-slate-950' : 'block min-h-[160px] w-full bg-slate-950'} aria-hidden="true" />,
+  fallback = <span className={thumbnailMode === 'card' || thumbnailMode === 'card-contain' ? 'block h-full w-full bg-slate-950' : 'block min-h-[160px] w-full bg-slate-950'} aria-hidden="true" />,
   ...props
 }: ExpandableSecureImageProps) {
   const title = dialogTitle || alt || 'Image';
-  const compact = thumbnailMode === 'card';
+  const compact = thumbnailMode === 'card' || thumbnailMode === 'card-contain';
   const thumbnailClassName = compact ? compactImageCardClassName : thumbnailMode === 'terminal' ? 'max-h-[120px]' : '';
-  const imageClassName = compact ? compactImageCropClassName : thumbnailMode === 'terminal' ? 'block h-auto w-full max-w-full' : className;
+  const imageClassName = thumbnailMode === 'card-contain' ? 'block h-full w-full object-contain'
+    : compact ? compactImageCropClassName : thumbnailMode === 'terminal' ? 'block h-auto w-full max-w-full' : className;
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [nearViewport, setNearViewport] = useState(() => typeof IntersectionObserver === 'undefined');
   const shouldLoad = loading === 'eager' || nearViewport;

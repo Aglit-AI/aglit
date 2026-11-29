@@ -1551,6 +1551,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         notificationChatTarget.pipeline?.runId,
         notificationChatTarget.pipeline?.attemptId,
         notificationChatTarget.task?.taskId,
+        notificationChatTarget.task?.action,
       ].join('|')
     : null;
   const scopedLaunchRouteKey = launchScopedChatTarget
@@ -2548,13 +2549,14 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       }
 
       if (action.kind === 'open_task') {
+        const { deviceId, ...task } = action.target;
         leaveLocalComputer();
-        activeRemoteDeviceIdRef.current = action.target.deviceId;
-        setActiveRemoteDeviceId(action.target.deviceId);
+        activeRemoteDeviceIdRef.current = deviceId;
+        setActiveRemoteDeviceId(deviceId);
         setExternalLaunchRevision(value => value + 1);
         setNotificationChatTarget({
-          deviceId: action.target.deviceId, employeeId: '', title: 'Task', surface: 'chat',
-          task: { taskId: action.target.taskId }, openLoadingImmediately: true,
+          deviceId, employeeId: '', title: 'Task', surface: 'chat',
+          task, openLoadingImmediately: true,
         });
         return false;
       }

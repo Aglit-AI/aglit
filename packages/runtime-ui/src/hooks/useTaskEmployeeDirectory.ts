@@ -107,6 +107,8 @@ export function useTaskEmployeeDirectory(scope: TaskCollectionScope, enabled: bo
     sourceEmployee: source.data?.self,
     ready: !enabled || Boolean(ready && directory && !error),
     mutationsReady: !enabled || Boolean(ready && directory && !source.error && !(manager && managerDirectory.error)),
+    // The failure that keeps mutationsReady false, so actions can report it instead of "loading".
+    mutationsError: enabled ? (source.error || (manager ? managerDirectory.error : null) || null) : null,
     tasksReady: !enabled || ready,
     sourceScope: scope,
     error,

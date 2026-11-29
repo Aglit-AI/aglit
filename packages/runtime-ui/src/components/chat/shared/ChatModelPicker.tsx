@@ -95,8 +95,15 @@ export async function saveChatModelSelection(employeeId: string, deviceId: strin
 }
 
 const effortLabel = (effort: string) => effort === 'xhigh' ? 'Extra high' : effort.charAt(0).toUpperCase() + effort.slice(1);
-const effectiveEffort = (value?: ProviderModelSettings | null, defaults?: ProviderModelSettings | null) =>
-  value?.reasoningEffort ?? defaults?.reasoningEffort;
+function composerEffort(provider: string, props: Pick<ChatModelPickerProps, 'value' | 'defaults'>, data?: RuntimeApi.GetAgentModelCatalogOutput) {
+  const supported = provider === 'codex' || props.value?.useModelProxy === true || (
+    data?.proxyingEnabled === true && data.accounts?.some(account => account.available && account.models.some(model => model.provider === provider))
+  );
+  const effort = supported ? normalizeProviderReasoningEffort(props.value?.reasoningEffort)
+    ?? normalizeProviderReasoningEffort(data?.settings?.defaultCodexReasoningEffort)
+    ?? normalizeProviderReasoningEffort(props.defaults?.reasoningEffort) : null;
+  return { supported, effort };
+}
 
 type ChatModelCatalogSnapshot = { scope: string; local?: RuntimeApi.GetAgentModelCatalogOutput; full?: RuntimeApi.GetAgentModelCatalogOutput; failed?: boolean };
 // Display-only cache. Account, device and authorization epoch remain part of its identity;
@@ -236,6 +243,7 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
   const options = [...accountOptions, ...directOptions].filter(option => forReassignment ? option.provider === 'codex' : option.provider && !['mock', 'aglit'].includes(option.provider));
   const key = modelKey(value?.chatProvider, value?.chatModel, value?.chatEndpointId);
   const { provider, model: defaultModel } = composerModel({ value, defaults, forReassignment }, data);
+  const { supported: showReasoning, effort: currentEffort } = composerEffort(provider, { value, defaults }, data);
   const currentModelKey = modelKey(provider, defaultModel);
   useEffect(() => {
     modelList.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
@@ -318,7 +326,19 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
         </div>
         {status ? <div className={`px-2 py-1.5 text-xs ${secondaryText}`}>{status}</div> : !models.size ? <p role="status" className={`px-2 py-1.5 text-xs ${secondaryText}`}>No available models.</p> : null}
       </div>
-      {accounts?.length || provider === 'codex' ? <details className="px-3 py-2 text-xs">
+      {showReasoning ? <div className="border-t border-[var(--aglit-line-soft)] px-3 py-2" role="group" aria-label="Reasoning effort">
+        <p className={`mb-1 text-xs ${secondaryText}`}>Reasoning effort</p>
+        <div className="flex gap-0.5 overflow-x-auto whitespace-nowrap">
+          {PROVIDER_REASONING_EFFORTS.map(effort => {
+            const selected = currentEffort === effort;
+            return <button type="button" key={effort} aria-pressed={selected} disabled={disabled || saving} onClick={() => selectEffort(effort)}
+              className={`min-h-8 shrink-0 rounded-md px-1.5 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 disabled:opacity-50 ${selected ? 'bg-[var(--aglit-color-raised)] font-medium' : `${secondaryText} hover:bg-[var(--aglit-color-raised)]`}`}>
+              {effortLabel(effort)}
+            </button>;
+          })}
+        </div>
+      </div> : null}
+      {!forReassignment && accounts?.length ? <details className="px-3 py-2 text-xs">
         <summary className="cursor-pointer text-[var(--aglit-color-secondary)]">Advanced</summary>
         {!forReassignment && accounts && accounts.length > 0 ? <label className="mt-2 flex items-center gap-2">
           <span className={secondaryText}>Account</span>
@@ -328,19 +348,6 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
             {accounts.map(option => <option key={option.key} value={option.key}>{option.pool && poolCount === 1 ? 'Account Pool' : option.accountName}</option>)}
           </select>
         </label> : null}
-        {provider === 'codex' ? <div className="mt-2" role="group" aria-label="Reasoning effort">
-          <p className={`mb-1 text-xs ${secondaryText}`}>Reasoning effort</p>
-          <div className="flex flex-wrap gap-0.5">
-            {PROVIDER_REASONING_EFFORTS.map(effort => {
-              const selected = effectiveEffort(value, defaults) === effort;
-              return <button type="button" key={effort} aria-pressed={selected} disabled={disabled || saving} onClick={() => selectEffort(effort)}
-                className={`min-h-8 rounded-md px-1.5 text-xs focus-visible:outline focus-visible:outline-2 disabled:opacity-50 ${selected ? 'bg-[var(--aglit-color-raised)] font-medium' : `${secondaryText} hover:bg-[var(--aglit-color-raised)]`}`}>
-                {effortLabel(effort)}
-              </button>;
-            })}
-          </div>
-          {value?.reasoningEffort ? <button type="button" className={`mt-1 text-xs ${secondaryText}`} disabled={disabled || saving} onClick={() => selectEffort('')}>Reset effort</button> : null}
-        </div> : null}
       </details> : null}
       {error ? <p role="alert" className="px-3 pb-2 text-xs text-red-600">{error}</p> : null}
       <div className="border-t border-[var(--aglit-line-soft)] p-1.5">
@@ -362,11 +369,11 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
         </option>)}
       </select>
     </label>
-    {provider === 'codex' ? <label className="block space-y-1 text-xs font-medium">Reasoning effort
-      <select className={selectClass} value={value?.reasoningEffort ?? ''} disabled={disabled || saving}
+    {showReasoning ? <label className="block space-y-1 text-xs font-medium">Reasoning effort
+      <select className={selectClass} value={currentEffort ?? ''} disabled={disabled || saving}
         onChange={event => selectEffort(event.target.value)}>
-        <option value="">{defaults?.reasoningEffort ? `${effortLabel(defaults.reasoningEffort)} (configured)` : 'Use configured effort'}</option>
-        {PROVIDER_REASONING_EFFORTS.map(effort => <option key={effort} value={effort}>{effort}</option>)}
+        {!currentEffort && <option value="" disabled hidden>Select effort</option>}
+        {PROVIDER_REASONING_EFFORTS.map(effort => <option key={effort} value={effort}>{effortLabel(effort)}</option>)}
       </select>
     </label> : null}
     {status ? <div className="text-xs text-neutral-600">{status}</div> : null}
@@ -374,7 +381,7 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
   </div>;
 }
 
-export function ChatModelPicker(props: ChatModelPickerProps) {
+export function ChatModelPicker({ compact = false, leadingControl, ...props }: ChatModelPickerProps & { compact?: boolean; leadingControl?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [setupTarget, setSetupTarget] = useState<string | null>(null);
   const routeDeviceId = useRemoteScopeStore(state => state.deviceId);
@@ -387,8 +394,9 @@ export function ChatModelPicker(props: ChatModelPickerProps) {
   const catalog = useChatModelCatalog(props, open);
   const { provider, model } = composerModel(props, catalog.data);
   const modelLabel = model || (catalog.loading ? 'Loading…' : 'Choose model');
-  const effort = provider === 'codex' ? effectiveEffort(props.value, props.defaults) : undefined;
+  const { effort } = composerEffort(provider, props, catalog.data);
   const effortText = effort ? effortLabel(effort) : undefined;
+  const label = effortText ? `${modelLabel} · Reasoning: ${effortText}` : modelLabel;
   const trigger = useRef<HTMLButtonElement>(null);
   // After a remote sign-in hand-off, keep re-reading until that computer reports a
   // new account (or 10 minutes pass), so its models appear without reopening anything.
@@ -402,10 +410,14 @@ export function ChatModelPicker(props: ChatModelPickerProps) {
     return () => window.clearTimeout(timer);
   }, [awaitingAccount, newAccount, catalog.data]);
   const close = () => { setOpen(false); trigger.current?.focus({ preventScroll: true }); };
-  return <div className="relative min-w-0">
-    <button ref={trigger} type="button" disabled={props.disabled} aria-expanded={open} aria-label={props.forReassignment ? 'Reassignment model and reasoning effort' : 'Chat model and reasoning effort'}
-      title={effortText ? `${modelLabel} · ${effortText}` : modelLabel}
-      className={`flex h-10 items-center gap-1 whitespace-nowrap rounded-md px-1 text-xs font-medium text-current hover:bg-neutral-500/10 focus-visible:outline focus-visible:outline-2 aria-expanded:bg-neutral-500/10 max-w-36`}
+  return <div className={compact
+    ? `absolute bottom-full right-0 z-40 flex max-w-full items-center gap-1 pb-1 ${open || setupTarget !== null ? '' : 'invisible group-focus-within/model-shortcut:visible'}`
+    : 'relative min-w-0'}>
+    {compact ? leadingControl : null}
+    <button ref={trigger} type="button" disabled={props.disabled} aria-expanded={open}
+      aria-label={`${props.forReassignment ? 'Reassignment' : 'Chat'} model and reasoning effort: ${label}`} title={label}
+      className={`flex items-center gap-1 whitespace-nowrap rounded-md text-xs font-medium text-current focus-visible:outline focus-visible:outline-2 ${compact ? 'h-8 min-w-0 max-w-52 border border-[var(--aglit-line-soft)] bg-white px-2 shadow-sm hover:bg-neutral-100 aria-expanded:bg-neutral-100 dark:bg-neutral-900 dark:hover:bg-neutral-800 dark:aria-expanded:bg-neutral-800' : 'h-10 max-w-36 px-1 hover:bg-neutral-500/10 aria-expanded:bg-neutral-500/10'}`}
+      onPointerDown={compact ? event => { if (event.button === 0) event.preventDefault(); } : undefined}
       onClick={() => {
         // Accounts signed in on that computer since the last read (e.g. after the
         // desktop hand-off) appear when the picker reopens.
@@ -413,10 +425,10 @@ export function ChatModelPicker(props: ChatModelPickerProps) {
         setOpen(!open);
       }}>
       <span className="min-w-0 truncate">{modelLabel}</span>
-      {effortText ? <span className="shrink-0 opacity-65">{effortText}</span> : null}
+      {effortText && <span className="shrink-0 opacity-65">{effortText}</span>}
       <ChevronDown size={14} className="shrink-0" aria-hidden="true" />
     </button>
-    <AnchoredMenu isOpen={open} onClose={close} anchorRef={trigger} side="top" align="start"
+    <AnchoredMenu isOpen={open} onClose={close} anchorRef={trigger} side="top" align={compact ? 'end' : 'start'}
       mobilePresentation="popover" widthClassName="w-[min(18rem,calc(100vw-3rem))]" className="aglit-model-menu" bodyClassName="p-0">
       <ChatModelFieldsContent {...props} catalog={catalog} onSelectionComplete={close} onAddModels={() => { setOpen(false); setSetupTarget(setupScope); }} />
     </AnchoredMenu>

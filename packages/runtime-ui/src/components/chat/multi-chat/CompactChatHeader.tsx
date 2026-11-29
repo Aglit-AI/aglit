@@ -59,7 +59,7 @@ export function CompactChatHeader({
     persistedTaskMetadata?.title?.trim() || chat.title.trim()
   ) || employeeName || 'Assistant';
   const ticketLabel =
-    persistedTaskMetadata?.ticketLabel || chat.ticketLabel?.trim() || chat.taskId?.trim() || '';
+    persistedTaskMetadata?.ticketLabel || chat.ticketLabel?.trim() || '';
   const requesterEmail =
     persistedTaskMetadata?.requestedByEmail || chat.requestedByEmail?.trim().toLowerCase() || '';
   const fixedMetaLabel = [ticketLabel, employeeName].filter(Boolean).join(' • ');
@@ -169,7 +169,7 @@ export function CompactChatHeader({
         <ChatStatusBadge status={attention} inverted={showDarkAttention} />
       ) : null}
       {showActivity ? <ActiveChatIndicator label={`${title} is active`} /> : null}
-      <div className={isMini ? 'aglit-mini-chat-actions' : 'contents'}>
+      <div className={isMini ? 'aglit-mini-chat-controls' : 'contents'}>
       {!isMinimizedBar && chat.sessionId ? (
         <ChatHeaderStar
           inverted={showDarkAttention}
@@ -179,6 +179,7 @@ export function CompactChatHeader({
           sessionId={chat.sessionId}
         />
       ) : null}
+      <div className={isMini ? 'aglit-mini-chat-actions' : 'contents'}>
       {onExpand ? (
         <button
           type="button"
@@ -221,6 +222,7 @@ export function CompactChatHeader({
           <X className={iconClassName} aria-hidden="true" />
         </button>
       ) : null}
+      </div>
       </div>
     </header>
   );

@@ -88,8 +88,9 @@ env -i HOME="$HOME" USER="$USER" PATH="/usr/bin:/bin:/usr/sbin:/sbin:$HOME/.loca
   "${envargs[@]}" "$request" "$node" scripts/dev/start-private-dev-runtime.cjs
 status=$?
 echo "native $mode rc=$status $(date -u +%FT%TZ)"
-[ "$mode" = reload ] && [ "$status" != 0 ] &&
-  echo "In-place reload was refused. If the runtime is wedged, run this again with --restart."
+if [ "$mode" = reload ] && [ "$status" != 0 ]; then
+  echo "In-place reload did not complete; see the reason above. Do not use --restart while Dev work is active."
+fi
 launchctl bootstrap "$domain" "$plist"; echo "bootstrap rc=$?"
 for _ in $(seq 1 60); do
   code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' http://127.0.0.1:58818/remote-access/api/health || true)

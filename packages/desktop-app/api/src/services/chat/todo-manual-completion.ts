@@ -20,16 +20,18 @@ export async function createManualTodoProof(
     PathManager.getUserDataPath(), employeeId, 'sessions', sessionId, ...segments
   );
   const assetUri = `/session-assets/${[employeeId, sessionId, ...segments].map(encodeURIComponent).join('/')}`;
-  const emailLines = actorEmail.match(/.{1,30}/gu) ?? [];
-  const height = 102 + emailLines.length * 36;
+  const width = 320;
+  const emailLines = actorEmail.match(/.{1,14}/gu) ?? [];
+  const height = Math.max(216, 126 + emailLines.length * 40);
   const textLines = emailLines.map((line, index) => {
     const escaped = line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    return `<text x="36" y="${52 + index * 36}" fill="#16332a" font-family="monospace" font-size="28">${escaped}</text>`;
+    return `<text x="16" y="${50 + index * 40}" fill="#16332a" font-family="monospace" font-size="32">${escaped}</text>`;
   }).join('');
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="${height}">
-    <rect width="640" height="${height}" fill="#edf8f2"/>
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
+  <rect width="${width}" height="${height}" fill="#edf8f2"/>
     ${textLines}
-    <text x="36" y="${height - 37}" fill="#29624f" font-family="sans-serif" font-size="30">marked task as complete</text>
+  <text x="16" y="${height - 60}" fill="#29624f" font-family="sans-serif" font-size="30">marked task as</text>
+  <text x="16" y="${height - 24}" fill="#29624f" font-family="sans-serif" font-size="30">complete</text>
   </svg>`;
   const { default: sharp } = await import('sharp');
   const png = await sharp(Buffer.from(svg)).png().toBuffer();

@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'crypto';
 import {
   appendSessionTimelineEntry,
   readLatestSessionUserSequence,
+  readRecentSessionTimelineEntries,
 } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { container } from 'tsyringe';
 import type { FileStorageManager } from '../core/file-storage-manager';
@@ -39,20 +40,20 @@ export function buildPendingTodoFollowUp(input: {
     blocker
       ? `Recorded blocker: ${clip(blocker, 500)}`
       : 'No blocker is recorded on this task.',
-    'End your next turn with exactly one of these:',
+    'Continue with the first applicable step:',
     '1. Do the next concrete step on one of these todos now, then mark it done or update it with what changed. ' +
       'Unblock yourself first: resolve credentials and sign-ins through the managed-device credential lookup in the standing policies, ' +
-      'and restore Dev or other runtimes yourself through their supported launcher or reload, keeping the original profile and active work.',
+      'and restore Dev or other runtimes through their supported launcher or reload, keeping the original profile and active work.',
     input.hasRunningTask
       ? '2. If the blocker will clear on its own (Dev or a URL becoming healthy, a release or Pipeline commit landing, a time), ' +
         'call p1_system action="wait" with until and end the turn after it confirms the wait. ' +
         'For another task, action or device finishing, p1_task action="pause_until" also works.'
       : '2. If the blocker will clear shortly, call p1_system action="wait" with seconds (up to 300) and omit until. ' +
-        'For a longer blocker, tell the user what is pending and what would let you resume; no automatic wake-up is scheduled.',
+        'For a longer blocker, take the next available recovery step or continue independent work. If neither is possible, record the exact dependency and the condition that would let work resume.',
     '3. Only as a last resort, for a step that truly needs a human (a physical approval, a device only they hold), ' +
       'call request_user_input once with every such step batched into one concrete ask. ' +
       'Never ask the user for work you are allowed to do yourself.',
-    'If the last reply only narrated what you would do and you still cannot continue, replace it before ending this turn with one status paragraph: Done: [verified work]. Left: [remaining work and blocker]. Needed from you: [one human-only action, or None].',
+    'Before ending, report Done (actual checks and evidence), Left (remaining work and the observed blocker), and Needed from you (one human-only action, or None). Do not present planned or unverified work as done.',
     'Do not re-check a blocker that has not changed. Never weaken end-to-end encryption, pairing or revocation checks to get unblocked. ' +
       'Keep blocked todos open; cancel one only if it was abandoned or is impossible. Ending with only a description of the blocker counts as stuck.',
   ].join('\n');
@@ -72,11 +73,18 @@ export const TODO_AUTOMATION_SOURCE = 'pending_todo_automation';
 const MAX_REMINDERS_PER_INPUT = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CONTINUATION_FILE = 'pending-todo-continuation.json';
+const RECENT_PROGRESS_ENTRIES = 128;
+const PROGRESS_ACTIONS: Readonly<Record<string, readonly string[]>> = {
+  p1_file: ['patch', 'update', 'write', 'session_write'],
+  p1_todo: ['mark_done'],
+  p1_task: ['attention', 'record_task_progress'],
+};
 
 type TodoContinuation = {
   hintSequence: number;
   reminderCount: number;
   unresolvedIds: string[];
+  todoStatuses?: Record<string, string>;
   sentAt?: number[];
   /** Set once the turn a hint started ended with no todo progress and the task was escalated. */
   escalatedAt?: number;
@@ -94,6 +102,24 @@ function readContinuation(sessionPath: string): TodoContinuation | null {
       (value.escalatedAt !== undefined && !Number.isFinite(value.escalatedAt)))
     throw new Error('Cannot inspect pending todo continuation');
   return value;
+}
+
+function madeProgress(sessionPath: string, previous: TodoContinuation, todos: PendingTodo[]): boolean {
+  const currentIds = new Set(todos.map(todo => todo.id));
+  if (previous.unresolvedIds.some(id => !currentIds.has(id)) ||
+      todos.some(todo => previous.todoStatuses?.[todo.id] === 'pending' &&
+        (todo.status === 'in_progress' || todo.status === 'processing'))) return true;
+
+  return readRecentSessionTimelineEntries(sessionPath, {
+    limit: RECENT_PROGRESS_ENTRIES, newestFirst: true, roles: ['tool'],
+  }).some(entry => {
+    const metadata = entry.metadata as (typeof entry.metadata & { status?: string });
+    if (entry.sequence <= previous.hintSequence ||
+        (entry.isError ?? entry.is_error) !== false || metadata?.status !== 'completed') return false;
+    const toolName = (entry.toolName ?? entry.tool_name ?? '').split('__').at(-1) ?? '';
+    const action = entry.arguments?.action;
+    return typeof action === 'string' && PROGRESS_ACTIONS[toolName]?.includes(action) === true;
+  });
 }
 
 function saveContinuation(sessionPath: string, value: TodoContinuation): void {
@@ -175,13 +201,12 @@ export function readPendingTodoFollowUpState(sessionPath: string, options: { aft
   if (latestInputSequence === null) return null;
 
   // Hints remain ordinary input, but cannot earn another turn by advancing the
-  // user sequence themselves. Persist only the last reminder, never scan history.
+  // user sequence themselves. Only inspect a bounded tail after the last reminder.
   const previous = readContinuation(sessionPath);
   const continuing = previous?.hintSequence === latestInputSequence;
   const reminderCount = continuing ? previous.reminderCount : 0;
-  if (continuing && (reminderCount >= MAX_REMINDERS_PER_INPUT ||
-      unresolvedIds.length >= previous.unresolvedIds.length ||
-      !unresolvedIds.every(id => previous.unresolvedIds.includes(id)))) return null;
+  if (continuing && (previous.escalatedAt !== undefined || reminderCount >= MAX_REMINDERS_PER_INPUT ||
+      !madeProgress(sessionPath, previous, todos))) return null;
   // Read the clock only for the persisted window; equal state must compare equal on recheck.
   const now = Date.now();
   const sentAt = (previous?.sentAt ?? []).filter(at => at <= now && at > now - DAY_MS);
@@ -196,9 +221,7 @@ function readStalledAfterHint(sessionPath: string): PendingTodo[] | null {
   if (previous.hintSequence !== readLatestSessionUserSequence(sessionPath)) return null;
   const todos = readOpenTodos(sessionPath);
   if (!todos?.length) return null;
-  const ids = todos.map(todo => todo.id);
-  const progressed = ids.length < previous.unresolvedIds.length && ids.every(id => previous.unresolvedIds.includes(id));
-  return progressed ? null : todos;
+  return madeProgress(sessionPath, previous, todos) ? null : todos;
 }
 
 async function escalateStalledTodos(options: Parameters<typeof queuePendingTodoFollowUp>[0]): Promise<void> {
@@ -300,6 +323,7 @@ export async function queuePendingTodoFollowUp(options: {
     hintSequence: hint.sequence,
     reminderCount: state.reminderCount + 1,
     unresolvedIds,
+    todoStatuses: Object.fromEntries(state.todos.map(todo => [todo.id, todo.status])),
     sentAt: [...state.sentAt, Date.now()],
   });
   // An ordinary turn ended with todos still open: the model stopped before finishing.

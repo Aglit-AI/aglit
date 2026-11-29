@@ -6,6 +6,7 @@ import { FollowUpDispatcher } from './follow-up-dispatcher';
 import { ChatHistoryService, readSessionConfig } from './chat-history-service';
 import { queueProviderFollowUp } from '../provider/queue-provider-follow-up';
 import { clearCompletedSessionTerminalState } from '../../runtime/desktop-conversation-lifecycle';
+import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { hasProviderSessionLaunchClaim } from '../provider/provider-session-launch-claim';
 import { assertSessionNotReassigning } from '../devices/task-reassignment-state';
 import fs from 'node:fs';
@@ -38,7 +39,7 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
         config?.terminalReason === 'cancelled'
       );
     },
-    launch: async intent => {
+    launch: async (intent, isStillAdmitted) => {
       if (!(await isCurrentManagedGenerationProcess())) return false;
       // Two answers are known without building a whole provider request: the chat is
       // already starting, or its task moved to another computer and cannot start here.
@@ -60,6 +61,21 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
         } catch { /* diagnostics only */ }
         return false;
       }
+      const { TaskService } = await import('../task/task-service');
+      const tasks = container.resolve(TaskService);
+      const task = await tasks.resolveTaskBySessionId(intent.sessionId);
+      if (task?.status === 'paused') {
+        if (!tasks.isTodoReminderPaused(task, intent.sessionId)) return false;
+        const resumed = await tasks.resumeTaskForTodoFollowUp(task, intent.sessionId, async () => {
+          const runId = readSessionConfig(intent.sessionPath)?.taskRunId;
+          const run = typeof runId === 'string' ? await container.resolve(DurableTaskRuntimeStore).get(runId) : null;
+          const current = readSessionConfig(intent.sessionPath);
+          return run?.state !== 'paused' && current?.pausedByUser !== true &&
+            current?.taskRunId === runId && isStillAdmitted();
+        });
+        if (!resumed) return false;
+      }
+      if (!isStillAdmitted()) return false;
       // Canonical request handling resolves provider/model and enforces native writer ownership.
       // No mailbox consumption or copied provider-selection ladder at the sending boundary.
       // This continuation is deliberately unlogged, so the request handler does not classify
@@ -69,6 +85,7 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
         intent.employeeId,
         intent.sessionPath
       );
+      if (!isStillAdmitted()) return false;
       return invokeSession({
         employeeId: intent.employeeId,
         sessionId: intent.sessionId,

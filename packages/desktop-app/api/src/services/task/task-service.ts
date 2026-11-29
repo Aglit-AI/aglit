@@ -3586,6 +3586,42 @@ export class TaskService {
     });
   }
 
+  async pauseTaskForTodoReminder(
+    task: Task,
+    sessionId: string,
+    reason: string,
+    claim: () => Promise<boolean>
+  ): Promise<boolean> {
+    const taskId = await this.resolveCanonicalTaskId(task.id);
+    return this.serializeTaskWrite(taskId, async () => {
+      const current = await this.getTaskForLifecycle(taskId);
+      if (!current || current.status !== 'active' || current.updatedAt !== task.updatedAt ||
+          current.delegatedExecution?.role === 'manager' || !(await claim())) return false;
+      await this.updateCanonicalTask(taskId, { status: 'paused', nextRunAt: null, waitingReason: reason },
+        undefined, undefined, { todoReminderPauseSessionId: sessionId });
+      return true;
+    });
+  }
+
+  isTodoReminderPaused(task: Task | null, sessionId: string): boolean {
+    return task?.status === 'paused' && !task.nextRunAt && task.delegatedExecution?.role !== 'manager' &&
+      (task as Task & { todoReminderPauseSessionId?: string }).todoReminderPauseSessionId === sessionId;
+  }
+
+  async resumeTaskForTodoFollowUp(
+    task: Task,
+    sessionId: string,
+    canResume: () => Promise<boolean>
+  ): Promise<boolean> {
+    const taskId = await this.resolveCanonicalTaskId(task.id);
+    return this.serializeTaskWrite(taskId, async () => {
+      const current = await this.getTaskForLifecycle(taskId);
+      if (!this.isTodoReminderPaused(current, sessionId) || !(await canResume())) return false;
+      await this.updateCanonicalTask(taskId, { status: 'active', waitingReason: null }, undefined);
+      return true;
+    });
+  }
+
   async updateTask(
     taskId: string,
     updates: UpdateTaskRequest,
@@ -3613,7 +3649,7 @@ export class TaskService {
     updates: UpdateTaskRequest,
     completionArtifacts: ReturnType<typeof parseTaskCompletionArtifacts> | undefined,
     verifiedExternalProject?: { id: string },
-    options?: { preserveCompleted?: boolean }
+    options?: { preserveCompleted?: boolean; todoReminderPauseSessionId?: string }
   ): Promise<Task> {
     const existing = await this.getTaskForLifecycle(canonicalTaskId);
 
@@ -3788,6 +3824,12 @@ export class TaskService {
           : existing.attentionReason,
       updatedAt: now,
     };
+    const internalTask = mergedWithoutTicket as Task & { todoReminderPauseSessionId?: string };
+    internalTask.todoReminderPauseSessionId = options?.todoReminderPauseSessionId ?? (
+      resolvedStatus === 'paused' && updates.status === undefined && updates.waitingReason === undefined &&
+      updates.nextRunAt === undefined && updates.trigger === undefined && updateRecord.chatSessionId === undefined
+        ? (existing as typeof internalTask).todoReminderPauseSessionId : undefined
+    );
     if (!priority) {
       delete (mergedWithoutTicket as Record<string, unknown>).priority;
     }

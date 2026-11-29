@@ -93,8 +93,8 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
   const selectedKey = explicitSelection?.key ?? (preferred && `${preferred.deviceId}:${preferred.path}`);
   const selectedComputerId = explicitSelection?.deviceId ?? preferred?.deviceId;
   const selectedCatalogFailed = failedCatalogs.some(({ computer }) => computer.deviceId === selectedComputerId);
-  const selected = selectedCatalogFailed ? undefined
-    : projects.find(project => project.key === selectedKey) ?? (loadingProjects || (!selectedKey && failedCatalogs.length) ? undefined : projects[0]);
+  const selected = projects.find(project => project.key === selectedKey)
+    ?? (explicitSelection && (selectedCatalogFailed || loadingProjects) ? undefined : projects[0]);
 
   const history = useQuery({
     queryKey: ['deploys-steps', identity.key, account, selected?.deviceId, selected?.employeeId],

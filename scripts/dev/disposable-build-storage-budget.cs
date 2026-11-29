@@ -20,6 +20,7 @@ public static class AglitStorageBudget {
  static JavaScriptSerializer Json=new JavaScriptSerializer();
  static Stopwatch Clock=Stopwatch.StartNew();
  static List<string> References=new List<string>();
+ static string[] SourcePins=new string[0];
  static HashSet<string> Protected=new HashSet<string>(new[]{".git",".ssh",".claude","node_modules","profile","profiles","user-data","keychains","signing",".env",".env.local","auth.json","credentials.json","native-pnpm-store","pnpm","store"},StringComparer.OrdinalIgnoreCase);
  static List<object> Results=new List<object>();
  static bool Busy=false;
@@ -31,7 +32,13 @@ public static class AglitStorageBudget {
  [DllImport("rstrtmgr.dll")] static extern int RmGetList(uint handle,out uint needed,ref uint count,IntPtr info,ref uint reasons);
  [DllImport("rstrtmgr.dll")] static extern int RmEndSession(uint handle);
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern uint GetCompressedFileSizeW(string path,out uint high);
- static long Allocated(string path) { uint high; uint low=GetCompressedFileSizeW(path,out high); if(low==uint.MaxValue && Marshal.GetLastWin32Error()!=0) throw new IOException("Allocation lookup failed"); return ((long)high<<32)|low; }
+ static long Allocated(string path) {
+  string full=System.IO.Path.GetFullPath(path), root=System.IO.Path.GetPathRoot(full);
+  if(root.Length!=3 || root[1]!=':' || root[2]!='\\') throw new IOException("Allocation requires a local drive");
+  uint high; uint low=GetCompressedFileSizeW(@"\\?\"+full,out high);
+  if(low==uint.MaxValue && Marshal.GetLastWin32Error()!=0) throw new IOException("Allocation lookup failed");
+  return ((long)high<<32)|low;
+ }
  static bool Inside(string path,string parent) { return path.StartsWith(parent.TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase); }
  static void Validate(string path,bool ownership=true) {
   path=System.IO.Path.GetFullPath(path);
@@ -92,6 +99,7 @@ public static class AglitStorageBudget {
   foreach(dynamic child in folder.GetFolders(0)) ReadTasks(child);
  }
  static bool Referenced(string path) {
+  if(SourcePins.Any(pin => string.Equals(path,pin,StringComparison.OrdinalIgnoreCase) || Inside(path,pin) || Inside(pin,path))) return true;
   string pipelines=System.IO.Path.Combine(Home,".aglit-ai","pipelines");
   string scope=path;
   if(Inside(path,pipelines)) { string rel=path.Substring(pipelines.Length+1); scope=System.IO.Path.Combine(pipelines,rel.Split('\\')[0]); }
@@ -143,6 +151,13 @@ public static class AglitStorageBudget {
   if(File.Exists(dest)) File.Replace(pending,dest,null); else File.Move(pending,dest);
  }
  static int Collect(bool apply) {
+  string rawPins=Environment.GetEnvironmentVariable("AGLIT_STORAGE_PROTECTED_SOURCE_ROOTS");
+  if(rawPins!=null) {
+   if(rawPins.Length>16000) throw new IOException("Source pin size limit");
+   SourcePins=Json.Deserialize<string[]>(rawPins);
+   if(SourcePins==null || SourcePins.Length>128 || SourcePins.Any(pin => pin==null || pin.Length<3 || pin[1]!=':' || pin[2]!='\\')) throw new IOException("Invalid source pin");
+   SourcePins=SourcePins.Select(pin => System.IO.Path.GetFullPath(pin).TrimEnd('\\')).ToArray();
+  }
   long before=Free(), total=new DriveInfo(System.IO.Path.GetPathRoot(Home)).TotalSize;
   long reserve=Math.Min(50*GiB,total/5), poolLimit=total/25, pool=0; int attempts=0; Results.Clear();
   var eligible=new List<Tuple<Candidate,Scan>>(); NativeReferences();
@@ -214,6 +229,8 @@ public static class AglitStorageBudget {
  }
  public static int Main(string[] args) {
   if(Environment.OSVersion.Platform!=PlatformID.Win32NT) return 2;
+  AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling",false);
+  AppContext.SetSwitch("Switch.System.IO.BlockLongPaths",false);
   bool created; using(var mutex=new Mutex(false,"Local\\AglitStorageBudget-"+Sid,out created)) {
    if(!mutex.WaitOne(0)) return 0;
    FileStream sharedLock=null;

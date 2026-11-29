@@ -5,6 +5,7 @@ import { memo, type ReactNode } from 'react';
 import { SquareCheck, SquareX } from 'lucide-react';
 
 import { ExpandableText } from '../../../../shared/ExpandableText';
+import { isManualTodoProofImage } from '../../../shared/todoActions';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 const IMAGE_PROOF_EXTENSION_PATTERN =
@@ -103,7 +104,12 @@ export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta, proofP
             <ExpandableText
               text={todoLabel || t(isCancelled ? 'toolResponse.todoCancelled' : 'toolResponse.todoCompleted')}
               title={isCancelled ? 'To-do cancellation' : 'To-do completion'}
-              image={proofImageAssetUri ? { src: proofImageAssetUri, alt: 'To-do proof', previewOnly: showSourcePreview } : undefined}
+              image={proofImageAssetUri ? {
+                src: proofImageAssetUri,
+                alt: 'To-do proof',
+                previewOnly: showSourcePreview,
+                containThumbnail: isManualTodoProofImage(proofImageAssetUri),
+              } : undefined}
             >
               {showSourcePreview ? <div className="mt-4 min-w-0 overflow-hidden rounded-md border border-border">{proofPreview}</div> : null}
             </ExpandableText>

@@ -21,9 +21,14 @@ import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/ses
 type NativeTaskRunContext = Readonly<{
   employeeId:string;sessionId:string;taskId:string;taskRunId:string;taskRunOwnerId:string;
 }>;
+type NativeToolCaller = Readonly<Pick<NativeTaskRunContext, 'employeeId' | 'sessionId'>>;
 // Private, in-process execution provenance. Request metadata cannot install it.
-const nativeTaskExecutions = new AsyncLocalStorage<NativeTaskRunContext | undefined>();
-export const getNativeTaskRunContext = () => nativeTaskExecutions.getStore();
+const nativeToolExecutions = new AsyncLocalStorage<Readonly<{
+  caller: NativeToolCaller;
+  taskRun?: NativeTaskRunContext;
+}>>();
+export const getNativeToolCaller = () => nativeToolExecutions.getStore()?.caller;
+export const getNativeTaskRunContext = () => nativeToolExecutions.getStore()?.taskRun;
 
 /** Platform tools stay in the owning runtime. Codex calls never leave this process. */
 // Native read mode serves these with Codex's own read-only shell and view_image.
@@ -53,6 +58,10 @@ export async function createCodexRuntimeTools(employeeId: string, sessionId: str
   const taskBinding = admitted?.ownerId ? Object.freeze({taskId:admitted.taskId,
     taskRunId:admitted.id,taskRunOwnerId:admitted.ownerId}) : undefined;
   const nativeTaskContext = taskBinding ? Object.freeze({employeeId,sessionId,...taskBinding}) : undefined;
+  const nativeToolContext = Object.freeze({
+    caller: Object.freeze({ employeeId, sessionId }),
+    taskRun: nativeTaskContext,
+  });
 
   const agent = await container.resolve(EmployeeManagementService).getAgent(employeeId);
   if (!agent) throw new Error('Configured runtime agent required');
@@ -110,7 +119,7 @@ export async function createCodexRuntimeTools(employeeId: string, sessionId: str
               current.ownerId !== taskBinding.taskRunOwnerId || !['starting','running'].includes(current.state))
             throw Error('Current native task invocation required');
         }
-        const response = await nativeTaskExecutions.run(nativeTaskContext, () => BaseRouter.handleApiRequest({
+        const response = await nativeToolExecutions.run(nativeToolContext, () => BaseRouter.handleApiRequest({
           method: 'POST', path: `/agents/${encodeURIComponent(employeeId)}/tools/execute`,
           body: { jsonrpc: '2.0', id: callId, method: 'tools/call', params: { name, arguments: args },
             _meta: { sessionId, conversationSessionId: sessionId, sessionPath,

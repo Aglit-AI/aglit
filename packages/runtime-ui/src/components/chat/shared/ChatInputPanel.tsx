@@ -4,6 +4,7 @@ import {
   type CSSProperties,
   type DragEvent,
   type KeyboardEvent,
+  type ReactNode,
   memo,
   useCallback,
   useEffect,
@@ -30,6 +31,7 @@ import { SKETCH_APP_ID } from '../sketch/sketchConstants';
 import { VoiceWaveButton } from '../voice/VoiceWaveButton';
 import { AttachmentPill } from './AttachmentPill';
 import { type AttachmentProps, ChatAttachmentControls } from './ChatAttachmentControls';
+import { ChatModelPicker, type ChatModelPickerProps } from './ChatModelPicker';
 import { ProviderSelectorChips, type ProviderSelectorOption } from './ProviderSelectorChips';
 import type { TodoListDialogProps } from './TodoListDialog';
 import { TodoChecklistButton } from './TodoChecklistButton';
@@ -46,6 +48,7 @@ import { resolveChatInputPrimaryActionMode, shouldShowComposerVoiceAction } from
 import { notifyChatSendFailure, subscribeChatSendFailure } from './chatSendFailure';
 import { useMobileChatViewport } from './useMobileChatViewport';
 import { useMobileVoiceComposerFocus } from './useMobileVoiceComposerFocus';
+import { ResponsiveOverlaySurface } from '../../ResponsiveOverlay';
 
 type MobileChatLaunchIntentPayload = {
   type?: unknown;
@@ -110,6 +113,8 @@ export interface ChatInputPanelProps {
   allowVideoCapture?: boolean;
   allowSketchCapture?: boolean;
   todo?: TodoProps;
+  modelPicker?: ChatModelPickerProps;
+  taskReassignment?: ReactNode;
   quotaNotice?: QuotaNoticeProps;
   provider?: ProviderSelectorProps;
 }
@@ -140,6 +145,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   allowVideoCapture = true,
   allowSketchCapture = true,
   todo,
+  modelPicker,
+  taskReassignment,
   quotaNotice,
   provider,
 }: ChatInputPanelProps) {
@@ -210,6 +217,13 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     [placeholder]
   );
   const [queueDialogOpen, setQueueDialogOpen] = useState(false);
+  const [quickActionsSession, setQuickActionsSession] = useState<string>();
+  const quickActionsOpen = quickActionsSession === sessionId && !queueDialogOpen && Boolean(todo?.dialogProps?.quickActions);
+  const openChecklist = () => {
+    setQuickActionsSession(undefined);
+    setQueueDialogOpen(true);
+    void todo?.onOpenDialogRequest?.();
+  };
   const [queueDialogMounted, setQueueDialogMounted] = useState(false);
   useEffect(() => { if (queueDialogOpen) setQueueDialogMounted(true); }, [queueDialogOpen]);
   const lastHandledTodoDialogRequestRef = useRef<{ sessionId: string; nonce: number } | null>(null);
@@ -780,7 +794,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             />
           </div>
           {/* Input */}
-          <div className="chat-input-mobile-field flex-1">
+          <div className="chat-input-mobile-field group/model-shortcut relative flex-1">
             <PastedContentInput
               inputRef={composerRef}
               value={followUpMessage}
@@ -793,29 +807,41 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               placeholder={resolvedPlaceholder}
               className={`${textareaBaseClasses} ${textareaSizeClasses}`}
             />
+            {modelPicker ? <ChatModelPicker key={sessionId} {...modelPicker} compact leadingControl={taskReassignment} /> : null}
           </div>
           {/* Right buttons */}
           <div className="chat-input-mobile-actions flex items-center gap-1">
             {todo?.dialogProps && (
-              <div className="group/checklist relative inline-flex">
-              <TodoChecklistButton
-                todos={todo.queuedMessages}
-                sessionId={sessionId}
-                dialogOpen={queueDialogOpen}
-                sizeClass={actionButtonSizeClass}
-                iconSize={actionIconSize + 2}
-                onClick={() => {
-                  setQueueDialogOpen(true);
-                  void todo.onOpenDialogRequest?.();
+              <div
+                className="relative inline-flex items-center"
+                onPointerEnter={event => {
+                  if (event.pointerType === 'mouse' && !queueDialogOpen && todo.dialogProps?.quickActions) {
+                    setQuickActionsSession(sessionId);
+                  }
                 }}
-              />
-              {!queueDialogOpen && todo.dialogProps.quickActions && (
-                <div className="invisible absolute bottom-full right-0 z-50 w-max max-w-[85vw] pb-1 group-hover/checklist:visible group-focus-within/checklist:visible">
-                  <div className="rounded-lg border border-neutral-300 bg-white p-2 text-neutral-900 shadow-lg dark:border-neutral-700 dark:bg-neutral-900 dark:text-white">
-                    {todo.dialogProps.quickActions}
+                onPointerLeave={() => setQuickActionsSession(undefined)}
+                onKeyDown={event => {
+                  if (event.key === 'Escape' && quickActionsOpen) {
+                    setQuickActionsSession(undefined);
+                    event.stopPropagation();
+                  }
+                }}
+              >
+                <TodoChecklistButton
+                  todos={todo.queuedMessages}
+                  sessionId={sessionId}
+                  dialogOpen={queueDialogOpen}
+                  sizeClass={actionButtonSizeClass}
+                  iconSize={actionIconSize + 2}
+                  onClick={openChecklist}
+                />
+                {quickActionsOpen && (
+                  <div className="absolute right-0 bottom-full z-20 w-max max-w-[min(24rem,calc(100vw-8rem))] pb-2">
+                    <ResponsiveOverlaySurface className="flex !rounded-2xl flex-wrap items-center gap-2 p-2">
+                      {todo.dialogProps.quickActions}
+                    </ResponsiveOverlaySurface>
                   </div>
-                </div>
-              )}
+                )}
               </div>
             )}
             {(isVoiceActive || shouldShowSpeakAction) && voiceModeButton}

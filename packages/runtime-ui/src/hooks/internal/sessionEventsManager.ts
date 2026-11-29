@@ -1,3 +1,4 @@
+import type { LiveStream } from '@aglit-ai/types';
 import { deviceFetch } from '../../api/device-channel';
 import {isCustomerHostGuestView} from '../../api/customer-host-transport';
 import { mobileNativeRuntimeBridge } from '../../api/private-native-runtime';
@@ -147,6 +148,7 @@ interface SessionEventsStore {
   sessionId: string;
   employeeId: string;
   events: SessionEvent[];
+  liveStreamSnapshot?: { connectionId: number; streams: Record<string, LiveStream> };
   eventCursor: number;
   transportCursor?: string;
   /** The live stream resumed from transportCursor, so the device replays what was missed. */
@@ -242,6 +244,7 @@ const isRemoteSessionEventsContext = (): boolean => {
  */
 class SessionEventsManager {
   private sessions: Map<string, SessionEventsStore> = new Map();
+  private liveSnapshotConnectionId = 0;
   private subscriptions: Map<string, AbortController> = new Map();
   private pendingSubscriptions = new AsyncSubscriptionClaims();
   private electronUnsubscribes: Map<string, () => void> = new Map();
@@ -351,6 +354,13 @@ class SessionEventsManager {
     return this.sessions.get(sessionId)?.events ?? [];
   }
 
+  getScopedLiveStreamSnapshot(sessionId: string, employeeId: string, deviceId: string) {
+    const store = this.sessions.get(sessionId);
+    return store?.scope?.deviceId === deviceId && store.employeeId === employeeId
+      ? store.liveStreamSnapshot
+      : undefined;
+  }
+
   /**
    * Get the monotonic event cursor for a session.
    * This continues increasing even when the in-memory event buffer is trimmed.
@@ -446,6 +456,10 @@ class SessionEventsManager {
       const employeeId = store.employeeId?.trim();
       if (!employeeId) {
         continue;
+      }
+      if (accountChanged && store.liveStreamSnapshot) {
+        store.liveStreamSnapshot = undefined;
+        this.notifyListenersImmediate(sessionId);
       }
       void this.forceReconnect(sessionId, employeeId).catch(error => {
         sessionEventsDebugWarn(
@@ -936,6 +950,7 @@ class SessionEventsManager {
         const decoder = new TextDecoder();
         let buffer = '';
         let eventCount = 0;
+        let snapshotConnectionId: number | undefined;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -1000,6 +1015,14 @@ class SessionEventsManager {
               } else if (ENABLE_TERMINAL_EVENT_LOGS && isTerminalEvent(event)) {
                 logTerminalEventSummary(sessionId, eventCount, event);
               }
+              if (
+                store?.scope && event.type === 'live_stream_snapshot' &&
+                event.sessionId === sessionId && event.employeeId === resolvedEmployeeId &&
+                event.snapshots && typeof event.snapshots === 'object' && !Array.isArray(event.snapshots)
+              ) {
+                snapshotConnectionId ??= ++this.liveSnapshotConnectionId;
+                store.liveStreamSnapshot = { connectionId: snapshotConnectionId, streams: event.snapshots };
+              }
               this.handleEvent(sessionId, event);
             } catch (error) {
               sessionEventsDebugWarn('⚠️ [SessionEventsManager] Failed to parse SSE event:', error);
@@ -1027,6 +1050,10 @@ class SessionEventsManager {
           // These are terminal for the current binding. Network backoff cannot
           // authorize a session or create a missing chat, and fans out repair spam.
           this.blockedHttpSessions.add(sessionId);
+          if (store?.liveStreamSnapshot) {
+            store.liveStreamSnapshot = undefined;
+            this.notifyListenersImmediate(sessionId);
+          }
           this.updateConnectionState(sessionId, 'disconnected');
           return;
         }
@@ -1742,9 +1769,11 @@ class SessionEventsManager {
 
     // Remove store
     this.blockedHttpSessions.delete(sessionId);
+    const hadSnapshot = Boolean(this.sessions.get(sessionId)?.liveStreamSnapshot);
     this.sessions.delete(sessionId);
     this.recentEventSignatures.delete(sessionId);
     this.stopStreamWatchdog(sessionId);
+    if (hadSnapshot) this.notifyListenersImmediate(sessionId);
   }
 
   private startStreamWatchdog(sessionId: string, employeeId: string): void {

@@ -171,6 +171,7 @@ export const buildMobileRemoteChatPath = (
     const taskUrl = new URL(buildRemoteBrowserRoutePath('tasks', {}), getRemoteSurfaceHostUrl());
     taskUrl.searchParams.set('deviceId', deviceId);
     taskUrl.searchParams.set('taskId', taskId);
+    if (options.task?.action) taskUrl.searchParams.set('taskAction', options.task.action);
     const taskCacheBust = trimNonEmpty(String(options.cacheBust ?? ''));
     if (taskCacheBust) taskUrl.searchParams.set('_mobileSurface', taskCacheBust);
     taskUrl.searchParams.set('client', 'mobile');

@@ -2471,7 +2471,10 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     };
   }, [focusedLiveStream, focusedLiveStreamRequest]);
   const isMobileEmbeddedNewChat = detectMobileEmbed();
+  // An open (expanded) chat shows its employee's desktop beside it; only the empty
+  // new-chat composer skips the automatic desktop feed on the web chat route.
   const allowAutomaticDesktopPreview =
+    Boolean(concreteRouteSessionId) || chatPanelPending ||
     isElectronDesktopContext() || isMobileEmbeddedNewChat ||
     matchRemoteRoute(window.location.pathname).routeId !== 'employeeChat' ||
     isRemoteLaunchedDesktopView ||
@@ -4954,7 +4957,9 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const showNewChatComposer =
     !isRemoteLaunchedDesktopView &&
     !fullscreenLiveStreamId &&
-    (!(activeChatSessionId || chatPanelPending) || (!isCompactStreamViewport && hasVisibleStreamSurface));
+    // On wide viewports an open chat (expanded beside a stream or filling the frame) keeps the
+    // new-chat composer so another chat can be started without collapsing it.
+    (!(activeChatSessionId || chatPanelPending) || !isCompactStreamViewport);
   React.useEffect(() => {
     if (!activeChatSessionId || routeView !== 'chat' || isMobileEmbeddedNewChat) return;
     const frame = window.requestAnimationFrame(() => {

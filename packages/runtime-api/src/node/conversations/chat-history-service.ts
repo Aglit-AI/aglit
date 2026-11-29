@@ -6387,7 +6387,7 @@ export interface SessionProviderSettingsPayload {
 export async function updateSessionProviderSettings(
   sessionPath: string,
   providerSettings: SessionProviderSettingsPayload,
-  options: { requireSaved?: boolean } = {}
+  options: { requireSaved?: boolean; modelConnectionSource?: 'device' } = {}
 ): Promise<SessionProviderSettingsPayload> {
   if (!sessionPath) {
     if (options.requireSaved) throw new Error('Chat session is missing.');
@@ -6446,7 +6446,10 @@ export async function updateSessionProviderSettings(
     }
 
     await fs.promises.mkdir(sessionPath, { recursive: true });
-    await writeSessionConfigFile(configPath, config);
+    await writeSessionConfigFile(configPath, {
+      ...config,
+      ...(options.modelConnectionSource ? { modelConnectionSource: options.modelConnectionSource } : {}),
+    });
     console.log(`✅ [SessionConfig] Updated provider settings for ${sessionPath}`);
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to update session provider settings:', error);

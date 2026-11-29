@@ -1,7 +1,9 @@
-import type { RuntimeApi } from '@aglit-ai/types';
+import { normalizeProviderReasoningEffort, type RuntimeApi } from '@aglit-ai/types';
+import { resolveCodexDefaultSettings } from '@aglit-ai/runtime-api/provider/codex-config';
 import { container } from 'tsyringe';
 import type { EmployeeManagementService } from '../agent/employee-management-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
+import { SystemSettingsService } from '../system-settings-service';
 import { prepareSelectedUserModelConnection, hasUserModelConnectionBroker, resolveUserModelConnectionId } from './model-connection-broker';
 import { currentModelOwner, userModelConnections } from './user-model-connections';
 import { selectedConsumerVoiceConnection } from './consumer-voice-connections';
@@ -43,7 +45,12 @@ export async function readAgentModelCatalog(storageManager: FileStorageManager,e
   }
   const provider=settings?.chatProvider??null;
   await assertCurrent();
-  return ({success:true,catalog,proxyingEnabled,...(accounts ? {accounts} : {}),settings:{provider,model:settings?.chatModel??null,useModelProxy,connectionId:selectedConnectionId,voiceConnectionId}});
+  const systemSettings = await container.resolve(SystemSettingsService).getSettings();
+  await assertCurrent();
+  const defaultCodexReasoningEffort = normalizeProviderReasoningEffort(settings?.reasoningEffort)
+    ?? normalizeProviderReasoningEffort(systemSettings.providerSettings?.reasoningEffort)
+    ?? resolveCodexDefaultSettings(process.env).reasoningEffort;
+  return ({success:true,catalog,proxyingEnabled,...(accounts ? {accounts} : {}),settings:{provider,model:settings?.chatModel??null,useModelProxy,connectionId:selectedConnectionId,voiceConnectionId,defaultCodexReasoningEffort}});
 }
 export async function saveAgentModelSelection(storageManager:FileStorageManager,employeeId:string,input:any,assertCurrent:()=>Promise<unknown>,nativeScope:boolean) {
   validateModelOperation('updateAgentModelSelection',input);

@@ -8,7 +8,7 @@ import type { ReassignmentProject } from './task-reassignment-project';
 export type ReassignmentTarget = { employeeId: string; deviceId: string; sessionId: string };
 export type ReassignmentModel = { chatModel?: string; reasoningEffort?: 'low' | 'medium' | 'high' | 'xhigh' };
 export type TaskReassignment = {
-  version: 1; requestId: string; taskId: string; sourceEmployeeId: string;
+  version: 1; requestId: string; taskId: string; ticketId?: string; sourceEmployeeId: string;
   sourceDeviceId: string; sourceSessionId: string; ownerId: string; ownerSessionId?: string;
   destination: ReassignmentTarget; fingerprint: string; reason: string;
   status: 'pending' | 'staged' | 'committed' | 'completed';

@@ -12,6 +12,7 @@ import UserNotifications
 import CryptoKit
 import Security
 import ImageIO
+import CoreFoundation
 import CoreGraphics
 import os.log
 
@@ -169,9 +170,15 @@ class NotificationService: UNNotificationServiceExtension {
                 let hasQuestionTarget = nonEmptyString(decryptedData["nativeQuestionId"]) != nil &&
                     nonEmptyString(decryptedData["id"]) != nil
                 let isStalled = decryptedData["clarificationReason"] as? String == "stalled"
+                let suggestions = clarificationSuggestions(from: decryptedData["notificationSpec"])
                 if decryptedData["nativeQuestionRequiresChat"] as? Bool != true &&
-                    nonEmptyString(decryptedData["sessionId"]) != nil && (hasQuestionTarget || isStalled) {
+                    nonEmptyString(decryptedData["sessionId"]) != nil &&
+                    (decryptedData["notificationSpec"] == nil ? (hasQuestionTarget || isStalled) :
+                        (hasQuestionTarget && !isStalled && suggestions != nil)) {
                     bestAttemptContent.categoryIdentifier = "session_reply"
+                    if let suggestions, !bestAttemptContent.body.isEmpty {
+                        bestAttemptContent.body += "\n\nSuggested replies: " + suggestions.joined(separator: " · ")
+                    }
                 }
             case "task_created", "task_updated",
                  "session_completed", "session_error", "agent_message":
@@ -202,6 +209,24 @@ class NotificationService: UNNotificationServiceExtension {
         } else {
             deliver(bestAttemptContent)
         }
+    }
+
+    private func clarificationSuggestions(from value: Any?) -> [String]? {
+        guard let spec = value as? [String: Any],
+              Set(spec.keys) == ["version", "destination", "actions", "suggestedReplies"],
+              let version = spec["version"] as? NSNumber,
+              CFGetTypeID(version) != CFBooleanGetTypeID(), version == 1,
+              spec["destination"] as? String == "chat",
+              let actions = spec["actions"] as? [[String: String]],
+              actions.count == 1, actions[0] == ["kind": "reply", "label": "Reply"],
+              let suggestions = spec["suggestedReplies"] as? [String],
+              (1...4).contains(suggestions.count), Set(suggestions).count == suggestions.count,
+              suggestions.allSatisfy({ suggestion in
+                  !suggestion.isEmpty && suggestion.utf8.count <= 48 &&
+                  suggestion.trimmingCharacters(in: .whitespacesAndNewlines) == suggestion &&
+                  suggestion.range(of: #"[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]"#, options: .regularExpression) == nil
+              }) else { return nil }
+        return suggestions
     }
 
     override func serviceExtensionTimeWillExpire() {

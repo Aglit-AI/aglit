@@ -2,6 +2,7 @@ import { executeToolCall } from '@aglit-ai/runtime-api/provider/tools';
 import { manualTodoActor } from '../chat/todo-manual-completion';
 import { readTodoEditFollowUp } from '../chat/todo-edit-follow-up';
 import { resolveAuthenticatedMessageAuthor } from '../chat/authenticated-message-author';
+import { withTaskContinuationAuthor } from '../chat/task-continuation-author';
 import { customerGuestConsoleReceipt } from '../sdk/customer-guest-console-principal';
 import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
 import { getAuthenticatedRemoteChannel } from '../../middleware/remote-channel-principal';
@@ -26,6 +27,7 @@ import {
   appendToolPerformanceLog,
   ToolExecutionCancelledError,
   appendAglitProxyDebugLog,
+  enrolledEmployeeTaskSourceDeviceId,
   resolveSessionPath,
 } from './employee-tool-execution-support';
 
@@ -544,11 +546,18 @@ export async function dispatchEmployeeTool(
     delete cleanedArgs.__customToolInvokeReadOnly;
     delete cleanedArgs.x_aglit_ai_set_chat_title;
     delete cleanedArgs.x_aglit_ai_tool_approval_image;
+    const continuationSourceDevice = toolName === 'p1_task' && args.action === 'continue' && !requestSessionId
+      ? await enrolledEmployeeTaskSourceDeviceId(req as RemoteAccessRequest, this.ports.storageManager).catch(() => null)
+      : null;
     if (abortSignal?.aborted) throw abortSignal.reason ?? new ToolExecutionCancelledError('Tool execution cancelled');
     const executionPromise = toolsProviderService.executeTool(
       toolName, // Use toolName which is the full tool ID
       cleanedArgs,
-      executionContext
+      withTaskContinuationAuthor(executionContext, continuationSourceDevice ? {
+        kind: 'agent',
+        id: `device:${continuationSourceDevice}`,
+        displayName: `Teammate on device ${continuationSourceDevice}`,
+      } : undefined)
     );
     const executionResult = await executionPromise;
     const execMs = Date.now() - state.toolStartTimeMs;

@@ -329,6 +329,10 @@ function createDevicePipelineService(options = {}) {
     const {dependencyPaths,sourcePaths,publisherInputs,nodes,runIds,controlReceipts,legacyAdoption,legacyCompanionAdoption,candidateAudit,admissionWaitReason,...result}=value;
     const repository=repo(value.repositoryId);
     const resultValue={...result,repositoryUrl:repository.repositoryUrl,branch:repository.branch,targetMetadata:pipelineTargetMetadata({config:value.config,repositoryUrl:repository.repositoryUrl,packagePath:value.packagePath,sourceCommit:value.sourceCommit})};
+    // A held repository is not run by this computer (for example after the
+    // controller moved to another device). Say so on every pipeline, so a list
+    // of this frozen catalog is never mistaken for live fleet progress.
+    if(repository.admissionHold)resultValue.admissionHold=repository.admissionHold;
     const latest=value.activeRunId||value.lastRunId||value.runIds?.[0];
     if(latest){try{resultValue.currentRun=publicRun(getRunRecord(value.id,latest));for(const command of resultValue.currentRun.commands)command.attempts=command.attempts.slice(-1);}catch{resultValue.currentRunUnavailable=true;}}
     return clone(resultValue);
@@ -665,6 +669,10 @@ function createDevicePipelineService(options = {}) {
     const conflict=message=>Object.assign(Error(message),{code:'PIPELINE_CONFLICT'});
     if(state.controllerDrain)throw conflict('Pipeline controller is updating; retry after it finishes');
     const value=pipeline(id);
+    // launch() never starts a step under a repository admission hold, so a run
+    // accepted here would wait forever. Refuse visibly instead.
+    const held=repo(value.repositoryId).admissionHold;
+    if(held)throw conflict('This computer does not run '+value.name+' ('+held+'). Deploy from the computer that runs it.');
     if(value.status==='configuration-error'||value.removedSourceCommit)throw conflict('Fix the pipeline configuration before deploying');
     const binding={stage:input.stage,sourceCommit:input.sourceCommit,expectedRevision:input.expectedRevision,bypass:input.bypass===true,rebuild:input.rebuild===true};
     const retained=(value.candidateAudit||[]).find(item=>item.requestId===input.requestId);
@@ -1763,6 +1771,8 @@ function createDevicePipelineService(options = {}) {
       return repository.pipelineIds.includes(value.id) ||
         repository.configurationErrors.some(error=>error.configPath===value.configPath);
     }).map(safePublicPipeline),
+      ...(()=>{const holds=Object.values(state.repositories).filter(record=>record.admissionHold).map(record=>({repositoryId:record.id,name:record.name,reason:record.admissionHold}));
+        return holds.length?{admissionHolds:holds,notice:'This computer is not running '+holds.map(hold=>hold.name).join(', ')+': '+holds.map(hold=>hold.reason).join('; ')+'. These pipelines show its last local state, not live progress.'}:{};})(),
       ...(scope?{runnerActivity:external().listRunnerActivity(scope)}:{})})),
     getPipeline:id=>readOnly(()=>safePublicPipeline(pipeline(id))),
     listRuns:(id,{limit=50,before}={})=>readOnly(()=>{pipeline(id);if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('Invalid run limit');const {ids,hasMore}=historyIndex.list(id,{limit,before});return {runs:ids.map(runId=>publicRun(getRunRecord(id,runId))),hasMore,...(ids.length?{nextCursor:ids.at(-1)}:{})};}),

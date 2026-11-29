@@ -128,12 +128,12 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
           onChange={value => { if (projectViews.includes(value as typeof projectView)) setProjectView(value as typeof projectView); }}
           items={projectViews.map(label => ({ id: label, label }))}>
       {error}{review}
-      {!employeeId && <p role="status" className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Connecting to your projects…</p>}
-      {employeeId && !path && !preferenceError && <p className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Select a project to see its views.</p>}
+      {projectView !== 'Pipelines' && !employeeId && <p role="status" className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Connecting to your projects…</p>}
+      {projectView !== 'Pipelines' && employeeId && !path && !preferenceError && <p className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Select a project to see its views.</p>}
       {employeeId && path && projectView === 'Setup' && <DevSwarmSetup key={`setup:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path}
         onStartProjectChat={onStartProjectChat} onOpenView={setProjectView} />}
       {employeeId && path && projectView === 'Setup' && <ProjectRemoval key={`remove:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} name={projectLabel || projectName(path)} />}
-      {employeeId && path && projectView === 'Pipelines' && <div className="py-4"><ManagementSettings view="pipelines" /></div>}
+      {projectView === 'Pipelines' && <div className="py-4"><ManagementSettings view="pipelines" /></div>}
       {employeeId && path && projectView === 'Wiki' && <ProjectWiki key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} />}
       {employeeId && path && projectView === 'Incidents' && <ProjectIncidents key={`${employeeId}:${deviceId ?? ''}:${teamId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} />}
         </DialogTabs>

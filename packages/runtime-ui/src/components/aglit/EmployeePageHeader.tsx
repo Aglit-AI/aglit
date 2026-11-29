@@ -280,9 +280,9 @@ export function EmployeePageHeader({
   ) : null;
 
   const notifications = (
-    <ApprovalOversightLauncher devices={previewDevices.length
-      ? previewDevices
-      : recentChatDeviceId ? [{ deviceId: recentChatDeviceId }] : []} />
+    <ApprovalOversightLauncher devices={recentChatDeviceId && !previewDevices.some(device => device.deviceId === recentChatDeviceId)
+      ? [...previewDevices, { deviceId: recentChatDeviceId }]
+      : previewDevices} />
   );
 
   const more = moreItems.length ? (

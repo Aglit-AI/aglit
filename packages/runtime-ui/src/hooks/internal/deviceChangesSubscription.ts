@@ -1,6 +1,6 @@
 import { deviceFetch } from '../../api/device-channel';
-import { isMobileNativeRuntimeView } from '../../api/private-native-runtime';
-import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../api/runtime-api';
+import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView } from '../../api/private-native-runtime';
+import { createPublicRemoteRuntimeAPI, runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../api/runtime-api';
 import { isMobileAppBackgrounded, subscribeMobileAppBackground } from '../../utils/mobileAppLifecycle';
 
 /** Coarse surfaces a device announces changes for (see device-change-bus.ts). */
@@ -30,16 +30,20 @@ const STREAM_PATH = '/chats/active?changes=true';
 const transport: DeviceChangesTransport = {
   async open(scope, signal, after) {
     const cursorQuery = after ? '&after=' + encodeURIComponent(after) : '';
-    const url = runtimeAPI.getTaskChangesStreamUrl(scope).replace('tasksOnly=true', 'changes=true') + cursorQuery;
+    const context = runtimeAPI.getContext();
+    const desktopIpc = context === 'desktop' && typeof window.electronAPI?.invoke === 'function';
+    const scopedRemote = desktopIpc && Boolean(scope) && !isPrivateNativeRuntimeView();
+    const api = scopedRemote ? createPublicRemoteRuntimeAPI() : runtimeAPI;
+    const url = api.getTaskChangesStreamUrl(scope).replace('tasksOnly=true', 'changes=true') + cursorQuery;
     const parsed = new URL(url, window.location.origin);
-    if (runtimeAPI.getContext() === 'desktop' && typeof window.electronAPI?.invoke === 'function') {
+    if (desktopIpc && !scopedRemote) {
       return runtimeAPI.fetchRaw('GET', STREAM_PATH + cursorQuery, undefined, {
         headers: { Accept: 'text/event-stream' },
         signal,
       });
     }
-    if (runtimeAPI.getContext() === 'remote' || isMobileNativeRuntimeView()) {
-      return runtimeAPI.fetchRaw('GET', parsed.pathname + parsed.search, undefined, {
+    if (scopedRemote || context === 'remote' || isMobileNativeRuntimeView()) {
+      return api.fetchRaw('GET', parsed.pathname + parsed.search, undefined, {
         headers: { Accept: 'text/event-stream' },
         signal,
         skipRemoteContext: true,
@@ -70,7 +74,7 @@ const transport: DeviceChangesTransport = {
   },
 };
 
-type Listener = () => void;
+type Listener = (unchangedReconcile: boolean) => void;
 
 /**
  * One authenticated, encrypted change stream per principal/device, shared by every
@@ -114,13 +118,14 @@ export function createDeviceChangeSubscriptions(io: DeviceChangesTransport = tra
   const size = (entry: Entry) => [...entry.listeners.values()].reduce((n, set) => n + set.size, 0);
   const notify = (entry: Entry, topics: readonly string[]) => {
     for (const topic of topics)
-      for (const callback of [...(entry.listeners.get(topic) ?? [])]) callback();
+      for (const callback of [...(entry.listeners.get(topic) ?? [])]) callback(false);
   };
   return function subscribe(
     identity: string,
     scope: Scope | undefined,
     topic: DeviceChangeTopic,
-    listener: Listener
+    listener: () => void,
+    reconcileUnchanged?: () => void
   ) {
     const key = JSON.stringify([identity, scope?.deviceId ?? null]);
     let entry = entries.get(key);
@@ -132,7 +137,11 @@ export function createDeviceChangeSubscriptions(io: DeviceChangesTransport = tra
     const own = entry;
     let set = own.listeners.get(topic);
     if (!set) own.listeners.set(topic, (set = new Set()));
-    set.add(listener);
+    const onNotice: Listener = unchanged => {
+      if (unchanged) reconcileUnchanged?.();
+      else listener();
+    };
+    set.add(onNotice);
     const connect = async () => {
       const controller = own.controller;
       let watchdog: ReturnType<typeof setTimeout> | undefined;
@@ -171,6 +180,7 @@ export function createDeviceChangeSubscriptions(io: DeviceChangesTransport = tra
               type?: string;
               topics?: unknown;
               cursor?: unknown;
+              supportedTopics?: unknown;
             };
             if (controller.signal.aborted) return;
             const reconcile = first;
@@ -178,7 +188,14 @@ export function createDeviceChangeSubscriptions(io: DeviceChangesTransport = tra
             if (event?.type === 'changed' && Array.isArray(event.topics)) {
               // A reconcile-only connection that keeps dropping must still back off.
               if (!reconcile) own.attempt = 0;
-              notify(own, event.topics.filter((t): t is string => typeof t === 'string'));
+              const changed = event.topics.filter((t): t is string => typeof t === 'string');
+              notify(own, changed);
+              if (reconcile && Array.isArray(event.supportedTopics)) {
+                for (const topic of event.supportedTopics) {
+                  if (typeof topic !== 'string' || changed.includes(topic)) continue;
+                  for (const callback of [...(own.listeners.get(topic as DeviceChangeTopic) ?? [])]) callback(true);
+                }
+              }
               own.cursor = typeof event.cursor === 'string' && event.cursor.length <= 64 ? event.cursor : undefined;
             }
           }
@@ -211,7 +228,7 @@ export function createDeviceChangeSubscriptions(io: DeviceChangesTransport = tra
     return () => {
       if (released) return;
       released = true;
-      own.listeners.get(topic)?.delete(listener);
+      own.listeners.get(topic)?.delete(onNotice);
       if (!own.listeners.get(topic)?.size) own.listeners.delete(topic);
       if (size(own)) return;
       entries.delete(key);

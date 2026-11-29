@@ -14,6 +14,7 @@ type ToolCall = { name: string; namespace?: string; arguments: string };
 
 const agent = 'aglit-responses';
 const modelPattern = /^gemini-[a-z0-9.-]{1,100}$/i;
+const quotaNotice = /^\n⚠ Individual quota reached\. Please upgrade your subscription to increase your limits\. Resets in (?:\d+[dhms]){1,4}\.\n$/;
 
 async function inAcpSession<T>(command: string, signal: AbortSignal, work: (call: (
   method: string, params: Json
@@ -237,6 +238,11 @@ export function antigravityConnection(options: {
         }, { onText: value => { text += value; } });
         await options.assertOwner();
         signal.throwIfAborted();
+        if (quotaNotice.test(text)) {
+          return { response: Response.json({ error: {
+            message: text.trim(), type: 'rate_limit_error', code: 'rate_limit_exceeded',
+          } }, { status: 429 }), release: async () => {} };
+        }
         const reply = readReply(text, tools, toolRequired);
         if (!reply.tool && !reply.text.trim()) throw Error('Antigravity returned no reply');
         return { response: response(body, reply.text, reply.tool), release: async () => {} };

@@ -696,8 +696,9 @@ html.dark [data-message-sender-row] .aglit-participant-avatar {
   padding-top: 80px;
   scroll-padding-top: 80px;
 }
-/* User messages read at regular weight; only the sender name is semibold. */
-:root .chat-message-user-text:not(.font-semibold, .font-bold) { font-weight: 400; }
+:root :is(.chat-message-user-text, .chat-message-assistant-text):not(.font-semibold, .font-bold, .assistant-text-glow) {
+  font-weight: 400;
+}
 /* Chat search: matched words are marked in the ink colour, not yellow. */
 .aglit-search-highlight { background-color: rgb(0 0 0 / 0.08); font-weight: 600; }
 html.dark .aglit-search-highlight { background-color: rgb(255 255 255 / 0.14); color: rgb(245 245 245); }

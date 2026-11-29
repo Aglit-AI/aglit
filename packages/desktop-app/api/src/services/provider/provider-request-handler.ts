@@ -2871,6 +2871,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (invocationProvider === 'codex' && modelConnectionEnv) {
           Object.assign(additionalEnv, modelConnectionEnv);
         }
+        if (invocationProvider === 'gemini' && modelConnectionEnv) {
+          Object.assign(additionalEnv, modelConnectionEnv);
+          additionalEnv.AGLIT_GEMINI_MODEL_CONNECTION = '1';
+        }
         return Object.keys(additionalEnv).length > 0 ? additionalEnv : undefined;
       };
 
@@ -3283,6 +3287,19 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           }
         }
 
+        if (
+          status === 'failed' &&
+          terminalProviderFailureObserved &&
+          !isPrewarmInvocation &&
+          !hiddenInvocation &&
+          isSubInvocation !== true &&
+          !wasSessionClarificationRequested(actualSessionId) &&
+          !wasSessionUserCancelled(actualSessionId) &&
+          !isDesktopAppQuitting()
+        ) {
+          safeWrite({ type: 'session_stop', status: 'stopped', reason: 'provider_failed' });
+        }
+
         // Always broadcast queue state and trigger processing of any pending queued messages
         verboseLog(
           `ðŸ”„ [ChatQueue] Broadcasting queue state and triggering queue processing for session ${actualSessionId}`
@@ -3630,6 +3647,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const configuredAccountModel = sourceModel &&
         /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(sourceModel) && !isProviderDefaultModelSelection(sourceModel)
         ? sourceModel : undefined;
+      const geminiModelRequested = /^gemini-/i.test(configuredAccountModel ?? '');
+      if (geminiModelRequested) selectedAccountProvider = 'gemini';
       const configuredCodexModel = selectedAccountProvider === 'codex' ? configuredAccountModel : undefined;
       let selectedConnection: Awaited<ReturnType<typeof resolveUserModelConnection>> | undefined;
       try {
@@ -3672,7 +3691,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         ? { provider: 'codex' as const, accountProvider: 'codex', model: configuredCodexModel }
         : undefined;
       const catalogSelection = localCodexSelection ?? await resolveCustomerHarnessSelection({
-        provider: effectiveProviderForAgent,
+        provider: geminiModelRequested ? 'gemini' : effectiveProviderForAgent,
         model: sourceModel,
         connectionId: directCodexConnectionId,
       });

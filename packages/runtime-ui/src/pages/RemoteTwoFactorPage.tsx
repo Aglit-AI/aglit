@@ -1,4 +1,5 @@
 import { TeamApprovalRecovery } from '../components/settings/TeamApprovalRecovery';
+import { CompanyEmailLoginDialog } from '../components/CompanyEmailLoginDialog';
 import { noApprovalDevicesMessage } from '@aglit-ai/runtime-api/provider/teams';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, CheckCircle2 } from 'lucide-react';
@@ -7,9 +8,9 @@ import { getNativeRemoteBootstrapKeys, isNativeRemoteSessionContext } from '@agl
 import { runtimeAPI } from '../api/runtime-api';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
-import { MobilePairingComputerSelector } from '../components/aglit/MobileComputerEmployees';
 import { TwoFactorHeader } from '../components/shared/TwoFactorHeader';
-import { getRemoteDeviceId, getRemoteSessionClientId, getRemoteUserEmail } from '../config/api';
+import { getPublicChatAuthSessionId, getRemoteDeviceId, getRemoteSessionClientId, getRemoteUserEmail, getRemoteUserToken } from '../config/api';
+import { browserAccountServerHeaders, browserAccountServerOrigin } from '../config/browserAccountServer';
 import { fetchRemoteAuthenticatedAccountEmail } from '../utils/remoteAuthenticatedAccount';
 import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
 import { requestAccountDeviceApprovals, findAcceptedDevice, routeToAcceptedDevice,
@@ -27,9 +28,31 @@ const postToMobile = (message: Record<string, unknown>) => {
   if (typeof bridge?.postMessage === 'function') bridge.postMessage(JSON.stringify(message));
 };
 
+async function lookupVerificationAccount(current: () => boolean) {
+  let signedOut = false;
+  const email = await fetchRemoteAuthenticatedAccountEmail({
+    isCurrent: current,
+    onUnauthenticated: () => { signedOut = true; },
+  });
+  const accountOrigin = browserAccountServerOrigin();
+  const hasSession = accountOrigin
+    ? Object.keys(browserAccountServerHeaders(accountOrigin)).length > 0
+    : Boolean(getPublicChatAuthSessionId() || getRemoteUserToken());
+  return { email, signedOut: !email && (signedOut || !hasSession) };
+}
+
+function VerificationSignIn({ embedded, onSuccess, onCancel }: {
+  embedded?: boolean; onSuccess(): void; onCancel(): void;
+}) {
+  return <div className={`flex ${embedded ? 'w-full' : 'safe-area-container min-h-screen'} flex-col items-center justify-center gap-4 bg-[var(--aglit-color-canvas)] p-4`}>
+    <CompanyEmailLoginDialog isOpen userGlobal onSuccess={onSuccess} />
+    <button type="button" onClick={onCancel} className="rounded-full border border-[var(--aglit-line-soft)] px-5 py-3 text-sm">Cancel</button>
+  </div>;
+}
+
 /** The entered code identifies the accepting device; the old route cannot choose its issuer. */
 function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, embedded }: RemoteTwoFactorPageProps) {
-  const [stage, setStage] = useState<'loading' | 'entry' | 'connecting' | 'complete' | 'error' | 'cancelled'>('loading');
+  const [stage, setStage] = useState<'loading' | 'sign-in' | 'entry' | 'connecting' | 'complete' | 'error' | 'cancelled'>('loading');
   const [challenges, setChallenges] = useState<DeviceApprovalChallenge[]>([]);
   const [code, setCode] = useState('');
   const [replacementScope, setReplacementScope] = useState<string | null>(null);
@@ -122,9 +145,10 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
     setStage('loading'); setChallenges([]); setError('');
     setReplacementScope(null); setFingerprint('');
     void (async () => {
-      const email = await fetchRemoteAuthenticatedAccountEmail({ isCurrent: current });
+      const { email, signedOut } = await lookupVerificationAccount(current);
       if (!current()) return;
-      if (!email) throw Error('Sign in to Aglit before approving this device.');
+      if (signedOut) { setStage('sign-in'); return; }
+      if (!email) throw Error('Could not check your Aglit sign-in. Try again.');
       account.current = email;
       const accepted = destination ? takePendingDeviceApproval(email, destination) : null;
       if (accepted) {
@@ -172,13 +196,14 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
   const teams = [...new Set(challenges.flatMap(challenge => challenge.teamLabel ? [challenge.teamLabel] : []))];
   const hasUnlabeledDevices = challenges.some(challenge => !challenge.teamLabel);
 
+  if (stage === 'sign-in') return <VerificationSignIn embedded={embedded} onSuccess={() => setRetry(value => value + 1)} onCancel={cancel} />;
+
   return <div className={`flex ${embedded ? 'w-full' : 'safe-area-container min-h-screen'} items-center justify-center bg-[var(--aglit-color-canvas)] px-4 py-8 text-[var(--aglit-color-text)]`}>
     <form data-aglit-auth-challenge={stage === 'entry' ? 'true' : undefined}
       className="w-full max-w-md space-y-6 rounded-3xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] p-8"
       onSubmit={event => { event.preventDefault(); void submit(); }}>
       <TwoFactorHeader title={stage === 'complete' ? 'Device verified' : 'Verify this device'}
         description="Approve sign-in on an available computer, then enter its security code. Aglit connects to the computer that approved." />
-      {['loading', 'entry', 'error'].includes(stage) && !busy && <MobilePairingComputerSelector />}
       {window.location.hostname === 'console.dev.aglit.ai' && stage !== 'complete' && <p className="text-sm text-[var(--aglit-color-secondary)]">
         Using local Dev? Run <code>aglit-dev console</code> on your enrolled Dev computer to open Console with its Desktop sign-in in the agent Chrome profile.
       </p>}
@@ -240,7 +265,7 @@ type TeamPrompt = { team: PendingTeam; challenges: DeviceApprovalChallenge[] };
 
 function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFactorPageProps) {
   const [prompt, setPrompt] = useState<TeamPrompt | null>(null);
-  const [stage, setStage] = useState<'loading' | 'requesting' | 'entry' | 'opening' | 'error' | 'cancelled'>('loading');
+  const [stage, setStage] = useState<'loading' | 'sign-in' | 'requesting' | 'entry' | 'opening' | 'error' | 'cancelled'>('loading');
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [verifying, setVerifying] = useState(false);
@@ -288,9 +313,10 @@ function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFa
     account.current = null; approvals.current = []; remaining.current = []; verifyingNow.current = false;
     setPrompt(null); setStage('loading'); setCode(''); setError(''); setVerifying(false);
     void (async () => {
-      const email = await fetchRemoteAuthenticatedAccountEmail({ isCurrent: current });
+      const { email, signedOut } = await lookupVerificationAccount(current);
       if (!current()) return;
-      if (!email) throw Error('Sign in to Aglit before approving this device.');
+      if (signedOut) { setStage('sign-in'); return; }
+      if (!email) throw Error('Could not check your Aglit sign-in. Try again.');
       account.current = email;
       const teams = await listAccountApprovalTeams(email, destination, current);
       if (!current()) return;
@@ -370,6 +396,8 @@ function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFa
     else window.location.replace('/');
   };
 
+  if (stage === 'sign-in') return <VerificationSignIn embedded={embedded} onSuccess={() => setRetry(value => value + 1)} onCancel={cancel} />;
+
   const waiting = stage === 'loading' || stage === 'requesting' || stage === 'opening';
   return <div className={`flex ${embedded ? 'w-full' : 'safe-area-container min-h-screen'} items-center justify-center bg-[var(--aglit-color-canvas)] px-4 py-8 text-[var(--aglit-color-text)]`}>
     <form data-aglit-auth-challenge={stage === 'entry' ? 'true' : undefined}
@@ -377,7 +405,6 @@ function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFa
       onSubmit={event => { event.preventDefault(); void verify(); }}>
       <TwoFactorHeader title="Verify this device"
         description="Approve sign-in on a computer from this team, then enter its security code." />
-      {stage !== 'opening' && stage !== 'cancelled' && !verifying && <MobilePairingComputerSelector />}
       {prompt && <p className="break-words text-sm text-[var(--aglit-color-secondary)]">Team: <strong className="font-medium text-[var(--aglit-color-text)]">{prompt.team.label}</strong></p>}
       {stage === 'entry' && prompt && <OneTimeCodeField inputId="team-approval-code" label="Security code" value={code}
         onChange={value => {

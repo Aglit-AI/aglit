@@ -338,28 +338,36 @@ export class OnDeviceComputer {
   private availablePools() {
     return mobilePoolAvailable && this.storage.providerNamespace && this.sharedModels ? this.sharedModels.poolConnections() : Promise.resolve([]);
   }
-  async modelCatalog(useModelProxy = this.modelSettings().useModelProxy, connectionId = this.modelSettings().connectionId) {
-    if (!useModelProxy) {
-      if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current provider operation');
-      this.providerBusy = true;
-      try {
-        const selectedProvider = this.selectedProvider;
-        const specificProvider = mobileOAuthProviders.find(provider => readMobileLocalAccountId(provider, connectionId ?? undefined));
-        const [local, pools, shared] = await Promise.allSettled([
-          this.localModelAccounts(specificProvider ? [specificProvider] : [selectedProvider, ...mobileOAuthProviders.filter(provider => provider !== selectedProvider)]),
-          specificProvider ? [] : this.availablePools(),
-          specificProvider ? [] : this.sharedModels?.connections() ?? [],
-        ]);
-        const accounts = [...(pools.status === 'fulfilled' ? pools.value : []),
-          ...(local.status === 'fulfilled' ? local.value.accounts : []), ...(shared.status === 'fulfilled' ? shared.value : [])];
-        if (this.selectedProvider !== selectedProvider) throw Error('Phone account changed during model discovery');
-        if (!accounts.some(account => account.available && account.models.length > 0)) {
-          const failure = [local, pools, shared].find(result => result.status === 'rejected');
-          if (failure?.status === 'rejected') throw failure.reason;
-          if (local.status === 'fulfilled' && local.value.failure) throw local.value.failure;
-        }
-        return { models: local.status === 'fulfilled' ? local.value.models : [], accounts, proxyingEnabled: accounts.length > 0 };
-      } finally { this.providerBusy = false; }
+  private localCatalogRead?: { key: string; result: ReturnType<OnDeviceComputer['localModelAccounts']> };
+  private async readLocalCatalog(providers: readonly MobileOAuthProvider[]) {
+    const key = providers.join(',');
+    if (this.localCatalogRead?.key === key) return this.localCatalogRead.result;
+    if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current provider operation');
+    this.providerBusy = true;
+    const result = this.localModelAccounts(providers);
+    this.localCatalogRead = { key, result };
+    try { return await result; }
+    finally { this.localCatalogRead = undefined; this.providerBusy = false; }
+  }
+  async modelCatalog(useModelProxy = this.modelSettings().useModelProxy, connectionId = this.modelSettings().connectionId, localOnly = false) {
+    if (!useModelProxy || localOnly) {
+      const selectedProvider = this.selectedProvider;
+      const specificProvider = mobileOAuthProviders.find(provider => readMobileLocalAccountId(provider, connectionId ?? undefined));
+      const sharedModels = this.sharedModels;
+      const [local, pools, shared] = await Promise.allSettled([
+        this.readLocalCatalog(specificProvider ? [specificProvider] : [selectedProvider, ...mobileOAuthProviders.filter(provider => provider !== selectedProvider)]),
+        localOnly || specificProvider ? [] : this.availablePools(),
+        localOnly || specificProvider ? [] : sharedModels?.connections() ?? [],
+      ]);
+      const accounts = [...(pools.status === 'fulfilled' ? pools.value : []),
+        ...(local.status === 'fulfilled' ? local.value.accounts : []), ...(shared.status === 'fulfilled' ? shared.value : [])];
+      if (this.selectedProvider !== selectedProvider || (!localOnly && this.sharedModels !== sharedModels)) throw Error('Phone account changed during model discovery');
+      if (!accounts.some(account => account.available && account.models.length > 0)) {
+        const failure = [local, pools, shared].find(result => result.status === 'rejected');
+        if (failure?.status === 'rejected') throw failure.reason;
+        if (local.status === 'fulfilled' && local.value.failure) throw local.value.failure;
+      }
+      return { models: local.status === 'fulfilled' ? local.value.models : [], accounts, proxyingEnabled: accounts.length > 0 };
     }
     if (!this.sharedModels) throw new Error('Sign in to Aglit to use shared models');
     if (isMobileTeamPoolId(connectionId)) {

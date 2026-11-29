@@ -4,6 +4,11 @@ const SESSION_STATE_KEY = "OPEN_BROWSER_USE_SESSION_STATE";
 const WEBMCP_ENABLED_KEY = "OPEN_BROWSER_USE_WEBMCP_ENABLED";
 const RECONNECT_ALARM_NAME = "open-browser-use-native-reconnect";
 const HEARTBEAT_ALARM_NAME = "open-browser-use-heartbeat";
+// Kept in chrome.storage.session: Chrome reuses tab and group IDs after a
+// restart, so cleanup must never act on ownership from an earlier browser run.
+const AGENT_TAB_CLEANUP_KEY = "AGLIT_AGENT_TAB_CLEANUP";
+const ABANDONED_TAB_GRACE_MS = 10 * 60_000;
+const TAB_LIFECYCLE_STEP_TIMEOUT_MS = 2_000;
 const DEFAULT_CDP_TIMEOUT_MS = 10_000;
 const DEFAULT_WEBMCP_TIMEOUT_MS = 10_000;
 const DEFAULT_WEBMCP_LIST_TIMEOUT_MS = 5_000;
@@ -83,6 +88,7 @@ class NativeTransport {
     this.hostName = hostName;
     this.port = null;
     this.messageCallback = null;
+    this.disconnectCallback = null;
     this.reconnectAttempt = 0;
     this.reconnectTimer = null;
     this.status = {
@@ -103,6 +109,10 @@ class NativeTransport {
     this.messageCallback = callback;
   }
 
+  setDisconnectCallback(callback) {
+    this.disconnectCallback = callback;
+  }
+
   sendMessage(message) {
     if (!this.port) {
       this.scheduleReconnect("native host disconnected");
@@ -114,7 +124,10 @@ class NativeTransport {
     } catch (error) {
       // A failed write may precede onDisconnect. Release the dead port so the
       // next retry can reconnect, but never replay an uncertain request.
-      if (this.port === port) this.port = null;
+      if (this.port === port) {
+        this.port = null;
+        this.disconnectCallback?.();
+      }
       try { port.disconnect(); } catch {}
       this.scheduleReconnect(error instanceof Error ? error.message : String(error));
       throw error;
@@ -139,6 +152,7 @@ class NativeTransport {
       port.onDisconnect.addListener(() => {
         if (this.port !== port) return;
         this.port = null;
+        this.disconnectCallback?.();
         this.scheduleReconnect(chrome.runtime.lastError?.message ?? "native host disconnected");
       });
     } catch (error) {
@@ -334,6 +348,10 @@ class BrowserBackend {
     this.fileChoosersById = new Map();
     this.fileChooserWaitersByTabId = new Map();
     this.nextCursorMoveSequence = 1;
+    this.tabLifecycleQueue = Promise.resolve();
+    // A new service worker starts with a new native host, so no earlier
+    // session has a live connection until its owner sends another request.
+    void this.markSessionsDisconnected();
     chrome.debugger.onDetach.addListener((source) => {
       if (typeof source.tabId === "number") {
         this.attachedTabs.delete(source.tabId);
@@ -448,6 +466,14 @@ class BrowserBackend {
   }
 
   async claimUserTab(params) {
+    const { sessionId, tab } = await this.withTabLifecycle(() => this.claimTab(params));
+    // Drawing the cursor waits on the page. Keep it outside the shared queue,
+    // or one unresponsive page would block every session's claims.
+    await this.setSessionActiveTab(sessionId, tab.id);
+    return { ...toBrowserTab(tab), active: true };
+  }
+
+  async claimTab(params) {
     const session = await this.requireSession(params);
     const tabId = requireTabId(params, "claimUserTab");
     const tab = await chrome.tabs.get(tabId);
@@ -463,9 +489,20 @@ class BrowserBackend {
         throw new Error(`Tab ${tabId} is already part of browser session ${owner.sessionId}`);
       }
     }
-    await this.ensureSessionGroup(session.sessionId, tab, "user");
-    await this.setSessionActiveTab(session.sessionId, tab.id);
-    return { ...toBrowserTab(tab), active: true };
+    // Selecting a tab an agent opened must not turn it into a user's tab, or
+    // cleanup would keep it forever.
+    const sessionState = await this.store.getSession(session.sessionId);
+    const cleanup = await this.readAgentTabCleanup();
+    const key = String(tabId);
+    const agentOwned = Object.hasOwn(cleanup.abandoned, key) ||
+      (sessionState.aglitBrowserRun === cleanup.browserRun && sessionState.tabOrigins[key] === "agent" &&
+        !(sessionState.aglitHandoffTabs || []).includes(tabId));
+    await this.ensureSessionGroup(session.sessionId, tab, agentOwned ? "agent" : "user");
+    if (Object.hasOwn(cleanup.abandoned, key)) {
+      delete cleanup.abandoned[key];
+      await this.saveAgentTabCleanup(cleanup);
+    }
+    return { sessionId: session.sessionId, tab };
   }
 
   async finalizeTabs(params) {
@@ -564,26 +601,120 @@ class BrowserBackend {
     }
   }
 
-  // Transport lifecycle cleanup only: release owned debugger/group claims
-  // without closing any browser tab or modifying accounts and site storage.
+  // Transport lifecycle cleanup: release owned debugger/group claims. A dropped
+  // connection can resume, so agent-opened tabs close only after a grace period
+  // without being claimed again. User and handed-off tabs are never scheduled.
   async releaseSession(params) {
+    return await this.withTabLifecycle(() => this.releaseSessionTabs(params));
+  }
+
+  async releaseSessionTabs(params, releasedAt = Date.now()) {
     const session = await this.requireSession(params);
     const tabs = await this.getSessionTabs(session.sessionId);
     const ids = tabs.filter(hasTabId).map(tab => tab.id);
-    for (const id of ids) {
+    const state = await this.store.getSession(session.sessionId);
+    const cleanup = await this.readAgentTabCleanup();
+    if (state.aglitBrowserRun === cleanup.browserRun) {
+      const handedOff = new Set(state.aglitHandoffTabs || []);
+      for (const id of ids)
+        if (state.tabOrigins[String(id)] === "agent" && !handedOff.has(id))
+          cleanup.abandoned[String(id)] = releasedAt;
+      await this.saveAgentTabCleanup(cleanup);
+    }
+    // A frozen page may never answer. Bound this step so it cannot block its
+    // own cleanup or another session's claim.
+    await settleWithin(Promise.allSettled(ids.map(async (id) => {
       const input = this.aglitPressedInputs?.get(id);
       if (input?.mouse) await chrome.debugger.sendCommand({tabId:id},"Input.dispatchMouseEvent",
         {type:"mouseReleased",...input.mouse,buttons:0,clickCount:1}).catch(()=>{});
       for (const key of input?.keys.values() || [])
         await chrome.debugger.sendCommand({tabId:id},"Input.dispatchKeyEvent",{type:"keyUp",...key}).catch(()=>{});
-      this.aglitPressedInputs?.delete(id);
-    }
-    await this.detachMany(ids);
+    })), TAB_LIFECYCLE_STEP_TIMEOUT_MS);
+    for (const id of ids) this.aglitPressedInputs?.delete(id);
+    await settleWithin(this.detachMany(ids), TAB_LIFECYCLE_STEP_TIMEOUT_MS);
     if (ids.length && chrome.tabs.ungroup) await chrome.tabs.ungroup(ids);
     for (const id of ids) this.cursorByTabId.delete(id);
     this.activeTabsBySession.delete(session.sessionId);
     await this.store.removeSession(session.sessionId);
     return {released:true};
+  }
+
+  // Claim, release and cleanup change the same ownership records. Running them
+  // one at a time prevents closing a tab while a session is reclaiming it.
+  withTabLifecycle(operation) {
+    const run = this.tabLifecycleQueue.then(operation);
+    this.tabLifecycleQueue = run.catch(() => {});
+    return run;
+  }
+
+  async readAgentTabCleanup() {
+    const stored = (await chrome.storage.session.get(AGENT_TAB_CLEANUP_KEY))[AGENT_TAB_CLEANUP_KEY];
+    if (stored && typeof stored.browserRun === "string" && stored.abandoned && typeof stored.abandoned === "object")
+      return stored;
+    // Concurrent first readers must agree on one browser-run identity.
+    this.cleanupInitialization ??= (async () => {
+      const created = { browserRun: crypto.randomUUID(), abandoned: {} };
+      await this.saveAgentTabCleanup(created);
+    })().finally(() => { this.cleanupInitialization = undefined; });
+    await this.cleanupInitialization;
+    return (await chrome.storage.session.get(AGENT_TAB_CLEANUP_KEY))[AGENT_TAB_CLEANUP_KEY];
+  }
+
+  async saveAgentTabCleanup(cleanup) {
+    await chrome.storage.session.set({ [AGENT_TAB_CLEANUP_KEY]: cleanup });
+  }
+
+  async markSessionsDisconnected() {
+    // A request on a new connection can arrive while stored state loads. Keep
+    // the disconnect time so that newer request still counts as reconnected.
+    const disconnectedAt = Date.now();
+    await this.store.ready;
+    for (const session of Object.values(this.store.state.sessions))
+      if (!(session.aglitLastRequestAt > disconnectedAt)) session.aglitDisconnectedAt ??= disconnectedAt;
+    await this.store.save();
+  }
+
+  async cleanUpAbandonedTabs() {
+    await this.withTabLifecycle(async () => {
+      const now = Date.now();
+      await this.store.ready;
+      // Covers an app, native host or service worker that exited before it
+      // could send releaseSession.
+      for (const [sessionId, session] of Object.entries(this.store.state.sessions))
+        if (typeof session.aglitDisconnectedAt === "number" && now - session.aglitDisconnectedAt >= ABANDONED_TAB_GRACE_MS) {
+          const { browserRun } = await this.readAgentTabCleanup();
+          if (session.aglitBrowserRun !== browserRun || typeof session.aglitDisconnectedAt !== "number") continue;
+          // Count from the lost connection instead of starting a second wait.
+          await this.releaseSessionTabs({ session_id: sessionId, turn_id: sessionId }, session.aglitDisconnectedAt);
+        }
+
+      const cleanup = await this.readAgentTabCleanup();
+      const closing = [];
+      for (const [key, releasedAt] of Object.entries(cleanup.abandoned)) {
+        const tab = await chrome.tabs.get(Number(key)).catch(() => null);
+        // Pinning or grouping a released tab means a person chose to keep it.
+        if (!tab || tab.pinned || (typeof tab.groupId === "number" && tab.groupId !== -1)) {
+          delete cleanup.abandoned[key];
+          continue;
+        }
+        const lastUsed = Math.max(releasedAt, tab.lastAccessed ?? 0);
+        if (now - lastUsed < ABANDONED_TAB_GRACE_MS) continue;
+        if (tab.active && (await chrome.windows.get(tab.windowId).catch(() => null))?.focused) continue;
+        closing.push(tab.id);
+      }
+      if (closing.length > 0) {
+        // Closing the final tab quits Chrome on Windows and disconnects agents.
+        const remaining = (await chrome.tabs.query({ windowType: "normal" })).some((tab) => !closing.includes(tab.id));
+        if (!remaining) await chrome.tabs.create({ active: false });
+        // An unsaved-changes prompt can delay closing; retry on a later pass.
+        await Promise.all(closing.map(async (id) => {
+          const closed = await settleWithin(
+            chrome.tabs.remove(id).then(() => true, () => false), TAB_LIFECYCLE_STEP_TIMEOUT_MS);
+          if (closed === true) delete cleanup.abandoned[String(id)];
+        }));
+      }
+      await this.saveAgentTabCleanup(cleanup);
+    });
   }
 
   // Aglit exact-target adapters preserve the SDK session authorization boundary.
@@ -1219,6 +1350,7 @@ class BrowserBackend {
       session.chromeGroupId = groupId;
     }
     session.tabOrigins[String(tabId)] = origin;
+    session.aglitBrowserRun = (await this.readAgentTabCleanup()).browserRun;
     await this.store.save();
     await chrome.tabGroups.update(groupId, {
       title: session.title,
@@ -1260,7 +1392,12 @@ class BrowserBackend {
     if (typeof params.turn_id !== "string") {
       throw new Error("Missing required browser turn_id");
     }
-    await this.store.getSession(params.session_id);
+    const session = await this.store.getSession(params.session_id);
+    session.aglitLastRequestAt = Date.now();
+    if (session.aglitDisconnectedAt !== undefined) {
+      delete session.aglitDisconnectedAt;
+      await this.store.save();
+    }
     return { sessionId: params.session_id, turnId: params.turn_id };
   }
 
@@ -1655,12 +1792,25 @@ async function withWebMcpTimeout(timeoutMs, fn) {
   }
 }
 
+async function settleWithin(operation, timeoutMs) {
+  let timeout;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise((resolve) => { timeout = setTimeout(() => resolve(undefined), timeoutMs); })
+    ]);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 function startHeartbeat(peer, backend) {
   chrome.alarms.create(HEARTBEAT_ALARM_NAME, { periodInMinutes: 0.5 }).catch(() => {});
   chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === HEARTBEAT_ALARM_NAME) {
       safeSendNotification(peer, "heartbeat", { at: new Date().toISOString() });
       void backend.getInfo().catch(() => {});
+      void backend.cleanUpAbandonedTabs().catch((error) => console.error("Agent tab cleanup failed", error));
     }
   });
 }
@@ -1675,6 +1825,7 @@ chrome.runtime.onInstalled.addListener(async () => {
 const webMcpGate = new WebMcpGate();
 const backend = new BrowserBackend({ webMcpGate });
 const transport = new NativeTransport(NATIVE_HOST_NAME);
+transport.setDisconnectCallback(() => void backend.markSessionsDisconnected());
 const peer = new JsonRpcPeer(transport, backend);
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "GET_NATIVE_HOST_STATUS") {

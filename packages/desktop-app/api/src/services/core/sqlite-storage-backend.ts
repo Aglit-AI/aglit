@@ -622,20 +622,27 @@ export class SqliteStorageBackend {
       return;
     }
     this.failure = null;
-    // Watches were registered in the failed worker. Register them again, and wake
-    // subscribers once because changes during the outage were not delivered.
+    // Restore the watch before reconciling writes that landed during the outage.
     this.changeWatches.clear();
     for (const [namespace, listeners] of this.changeListeners) {
       const watch = this.request('watch', namespace, { enabled: true });
-      void watch.catch(() => undefined);
       this.changeWatches.set(namespace, watch);
-      for (const listener of listeners) {
-        try {
-          listener();
-        } catch (listenerError) {
-          console.warn('[SqliteStorageBackend] Change subscriber failed:', listenerError);
+      void watch.then(
+        () => {
+          if (this.closed || this.changeWatches.get(namespace) !== watch) return;
+          for (const listener of listeners) {
+            try {
+              listener();
+            } catch (listenerError) {
+              console.warn('[SqliteStorageBackend] Change subscriber failed:', listenerError);
+            }
+          }
+        },
+        watchError => {
+          if (this.closed || this.changeWatches.get(namespace) !== watch) return;
+          console.warn('[SqliteStorageBackend] Could not restore change watch:', watchError);
         }
-      }
+      );
     }
   }
 }

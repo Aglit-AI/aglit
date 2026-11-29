@@ -386,10 +386,25 @@ export const isOnDemandTaskSummary = (summary: P1ChatConversationSummary): boole
   return hasOnDemandCategory(context.categories) || hasOnDemandCategory(taskRecord?.categories);
 };
 
+const getTaskResolution = (summary: P1ChatConversationSummary): string =>
+  normalizeText(getTaskRecord(summary)?.resolution ?? getSummaryContext(summary)?.resolution);
+
+export const taskCancellationReasons = [
+  { resolution: 'duplicate', label: 'Duplicate' },
+  { resolution: 'wont_do', label: 'Not Needed' },
+] as const;
+
+export type TaskCancellationResolution = 'cancelled' | (typeof taskCancellationReasons)[number]['resolution'];
+
+export const getTaskCancellationTag = (summary: P1ChatConversationSummary): string | null => {
+  const resolution = getTaskResolution(summary);
+  return taskCancellationReasons.find(reason => reason.resolution === resolution)?.label ?? null;
+};
+
 const isCancelledTaskSummary = (summary: P1ChatConversationSummary): boolean => {
   const task = getTaskRecord(summary);
   return normalizeText(task?.status ?? getSummaryContext(summary)?.status) === 'cancelled' ||
-    normalizeText(task?.resolution ?? getSummaryContext(summary)?.resolution) === 'cancelled';
+    getTaskResolution(summary) === 'cancelled' || getTaskCancellationTag(summary) !== null;
 };
 
 export const isNotStartedTaskSummary = (summary: P1ChatConversationSummary): boolean => {

@@ -4251,6 +4251,10 @@ paths:
                         type: [string, 'null']
                         maxLength: 200
                         description: The original-device voice account explicitly selected by the owner. Availability is reported on that account.
+                      defaultCodexReasoningEffort:
+                        type: string
+                        enum: [low, medium, high, xhigh]
+                        description: The inherited effort for Codex-backed chats without a chat override.
                   catalog:
                     oneOf:
                       - type: 'null'

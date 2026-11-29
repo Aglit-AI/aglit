@@ -16,7 +16,11 @@ $defs:
       complete_session_id:
         type: string
         minLength: 1
-        description: With explicit termination intent, stop this exact owning chat, cancel its remaining to-dos, and mark the task completed.
+        description: With explicit termination intent, stop this exact owning chat, cancel its remaining to-dos, and close the task as cancelled.
+      resolution:
+        type: string
+        enum: [cancelled, duplicate, wont_do]
+        description: Reason to persist when closing the task with complete_session_id. Defaults to cancelled.
   P1TaskCancelOutput:
     type: object
     required:

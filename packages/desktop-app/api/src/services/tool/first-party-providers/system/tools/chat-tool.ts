@@ -402,6 +402,22 @@ export class ChatTool extends ChatInvocationTool {
         },
       };
     }
+    const { getNativeToolCaller } = await import('../../../../provider/codex-runtime-tools');
+    const native = getNativeToolCaller();
+    if (native) {
+      const [agent, origin] = await Promise.all([
+        this.agentService.getAgent(native.employeeId).catch(() => null),
+        resolveMessageOrigin(native),
+      ]);
+      return {
+        author: {
+          kind: 'agent',
+          id: native.employeeId,
+          displayName: agent?.name?.trim() || native.employeeId,
+          ...(origin ? { origin } : {}),
+        },
+      };
+    }
     // The execution boundary installs these verified principals independently of
     // delivery flags. Signed continuation/employee/reviewer provenance above wins.
     if (context?.metadata?.localSdkOperator === true) {
@@ -829,8 +845,11 @@ export class ChatTool extends ChatInvocationTool {
 
       const dispatcher = getFollowUpDispatcher();
       const messageId = clientMessageId ?? randomUUID();
+      const canReleaseNativeQuestion = executionMetadata?.explicitTaskContinuation === true &&
+        Boolean(continuationAuthor && continuationAuthor.id !== 'task-runtime');
       const shouldWake =
-        (explicitInactiveResume ?? true) &&
+        ((explicitInactiveResume ?? true) ||
+          (canReleaseNativeQuestion && executionMetadata?.livePausedTaskContinuation === true)) &&
         (!isEmployeeReportContext(context) || shouldWakeForEmployeeReport(context)) &&
         (context?.metadata?.completionProofFollowUp !== true || explicitInactiveResume === true) &&
         !acceptedEmployeeReport &&
@@ -924,6 +943,23 @@ export class ChatTool extends ChatInvocationTool {
             await dispatcher.forget(dispatchRecord);
           } else {
             await dispatcher.ready(dispatchRecord);
+            if (canReleaseNativeQuestion && !context?.abortSignal?.aborted) {
+              try {
+                const { releaseNativeQuestionForTaskContinuation } = await import('../../../../provider/codex-native-user-input');
+                await releaseNativeQuestionForTaskContinuation({
+                  employeeId,
+                  sessionId,
+                  sessionPath,
+                  canDeliver: () => {
+                    const config = readSessionConfig(sessionPath);
+                    return !context?.abortSignal?.aborted && !wasSessionUserCancelled(sessionId) &&
+                      config?.pausedByUser !== true && !['stopped', 'cancelled'].includes(config?.terminalReason ?? '');
+                  },
+                });
+              } catch (questionError) {
+                console.warn('[ChatTool] Could not release the native question for a queued continuation', questionError);
+              }
+            }
             // One attempt for prompt response; lifecycle release and the bounded recovery
             // sweep own subsequent attempts. No sleeps or restart ladder in ingress.
             if (passiveCoordination) {
@@ -4389,13 +4425,13 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     try {
-      await updateSessionProviderSettings(sessionPath, cleanedSettings, { requireSaved: true });
-      if (admittedDeviceRoute) {
-        // Execution then prefers the connection that serves this model over the saved default.
-        await patchSessionConfigFile(path.join(sessionPath, 'session-config.json'), () => ({
-          modelConnectionSource: 'device',
-        }));
+      if (isSessionActive(sessionId)) {
+        return this.createErrorResult('A new turn started while checking the model. Provider settings were not changed.');
       }
+      await updateSessionProviderSettings(sessionPath, cleanedSettings, {
+        requireSaved: true,
+        modelConnectionSource: admittedDeviceRoute ? 'device' : undefined,
+      });
 
       return {
         content: [

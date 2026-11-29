@@ -50,7 +50,7 @@ export function deviceChangeCheckpoint(topics: DeviceChangeTopic[], after?: stri
 
 const listeners = new Map<DeviceChangeTopic, Set<Listener>>();
 const sources = new Map<DeviceChangeTopic, Source[]>();
-const running = new Map<DeviceChangeTopic, Array<Promise<Release | undefined>>>();
+const running = new Map<DeviceChangeTopic, Release[]>();
 
 export function publishDeviceChange(topic: DeviceChangeTopic): void {
   revisions.set(topic, (revisions.get(topic) ?? 0) + 1);
@@ -63,24 +63,45 @@ export function publishDeviceChange(topic: DeviceChangeTopic): void {
   }
 }
 
-const startSource = (topic: DeviceChangeTopic, source: Source) =>
-  Promise.resolve()
-    .then(async () => {
-      const release = await source(() => publishDeviceChange(topic));
-      // Cover the interval between the connection snapshot and watcher registration.
-      publishDeviceChange(topic);
-      return release;
-    })
-    .catch(error => {
-      console.warn(`[DeviceChanges] ${topic} source unavailable:`, error);
-      return undefined;
-    });
+const startSource = (topic: DeviceChangeTopic, source: Source): Release => {
+  let stopped = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let delay = 1_000;
+  let release: Release | undefined;
+  const emit = () => {
+    if (!stopped) publishDeviceChange(topic);
+  };
+  const attach = () => {
+    if (stopped) return;
+    void Promise.resolve()
+      .then(() => source(emit))
+      .then(detach => {
+        if (stopped) {
+          detach();
+          return;
+        }
+        release = detach;
+        emit();
+      }, error => {
+        if (stopped) return;
+        if (!retry) console.warn(`[DeviceChanges] ${topic} source unavailable:`, error);
+        retry = setTimeout(attach, delay);
+        retry.unref();
+        delay = Math.min(30_000, delay * 2);
+      });
+  };
+  attach();
+  return () => {
+    stopped = true;
+    clearTimeout(retry);
+    release?.();
+  };
+};
 
 const stopSources = (topic: DeviceChangeTopic) => {
   // A detached external watcher cannot attest to writes during the gap.
   if (running.get(topic)?.length) revisions.set(topic, (revisions.get(topic) ?? 0) + 1);
-  for (const pending of running.get(topic)?.splice(0) ?? [])
-    void pending.then(release => release?.());
+  for (const release of running.get(topic)?.splice(0) ?? []) release();
   running.delete(topic);
 };
 

@@ -1296,14 +1296,18 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
     }
   }, [resolution, key, props.onLocalSubmissionResolved]);
 
+  const currentHistory = authorizedHistory.current?.key === key ? authorizedHistory.current.snapshot : null;
+  const retainedHistory = accountScopeKey && currentHistory &&
+    currentHistory.conversation.id === identifier &&
+    currentHistory.conversation.employeeId === employeeId &&
+    currentHistory.conversation.sessionContext?.deviceId === deviceId &&
+    currentHistory.conversation.messages.length > 0
+    ? currentHistory : warmHistory;
+
   if (identifier) {
-    // Transport readiness can drop on foreground. The scoped receipt itself
-    // checks the account, device, owner and revocation before history can paint.
-    if (resolution === 'loading' && warmHistory)
-      return <ResolvedRemoteChatPage key={mobilePresentationKey} {...props} routeHistory={warmHistory} />;
-    if (resolution === 'loading' && scope.authReady && props.localSubmissionPreview)
+    if (resolution === 'loading' && !retainedHistory && scope.authReady && props.localSubmissionPreview)
       return <>{props.localSubmissionPreview}</>;
-    if (resolution === 'loading') return (
+    if (resolution === 'loading' && !retainedHistory) return (
       <RemoteChatLoadingState key={key} onRetry={() => setRetryRevision(value => value + 1)} />
     );
     if (resolution === 'unavailable')
@@ -1315,7 +1319,7 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
     <ResolvedRemoteChatPage
       key={mobilePresentationKey}
       {...props}
-      routeHistory={authorizedHistory.current?.key === key ? authorizedHistory.current.snapshot : null}
+      routeHistory={resolution === 'loading' ? retainedHistory : currentHistory}
     />
   );
 }
@@ -3071,7 +3075,8 @@ function ResolvedRemoteChatPage({
           return true;
         }
 
-        const maxAttempts = isPublicChat
+        const enrollmentUnavailable = reason === REMOTE_ENROLLMENT_UNAVAILABLE;
+        const maxAttempts = enrollmentUnavailable ? 2 : isPublicChat
           ? PUBLIC_MODE_MAX_AUTO_RETRIES
           : USER_MODE_MAX_AUTO_RETRIES;
         const nextAttempt = validationRetryAttemptRef.current + 1;
@@ -3080,7 +3085,9 @@ function ResolvedRemoteChatPage({
         }
 
         validationRetryAttemptRef.current = nextAttempt;
-        const delayMs = Math.min(1200 * Math.pow(1.6, nextAttempt - 1), 10000);
+        const delayMs = enrollmentUnavailable
+          ? 5_000 * 3 ** (nextAttempt - 1)
+          : Math.min(1200 * Math.pow(1.6, nextAttempt - 1), 10000);
         console.warn('[RemoteChat] Session validation retry scheduled', {
           reason,
           responseStatus,
@@ -3129,6 +3136,7 @@ function ResolvedRemoteChatPage({
 
         const didScheduleRetry = scheduleValidationRetry({ reason, responseStatus });
         if (!didScheduleRetry) {
+          if (reason === REMOTE_ENROLLMENT_UNAVAILABLE) return false;
           // Keep trying in the background for already-connected chats.
           validationRetryAttemptRef.current = 0;
           scheduleValidationRetry({

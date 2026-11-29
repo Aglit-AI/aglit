@@ -494,8 +494,12 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
   onError(Error('Released the installed-update pipeline drain held since '+new Date(held.since).toISOString()+'; pipeline admission reopened'));
  }).catch(()=>{});},60_000);
  promotionSweep.unref?.();
- async function prepareInstalledPromotion(updateKey){
+ async function prepareInstalledPromotion(updateKey,attempt){
+  const controllerName=()=>`pipeline controller (PID ${active?.child?.pid??resident?.child?.pid??process.pid})`;
+  const report=(step,custodyUncertain)=>attempt?.report(controllerName()+': '+step,custodyUncertain);
+  report(`waiting for transition queue (${phase})`,false);
   return serialize(async()=>{
+   attempt?.signal.throwIfAborted();
    if(!active||stopped||phase!=='active')throw error();
    const held=readPromotionHold();
    const key=held?.updateKey??updateKey;
@@ -508,7 +512,9 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    if(!held){
     // Read-only: without a drain the inspection changes nothing. A worker that
     // does not report workingRuns keeps the earlier behaviour.
+    report('inspecting working runs and owners',false);
     let activity=null;try{activity=await active.peer.call('inspectControllerDrain');}catch{}
+    attempt?.signal.throwIfAborted();
     if(budget?.reservedMs===PROMOTION_HOLD_MS&&
       (!activity||activity.drainId||activity.operationInFlight||activity.workingRuns!==0||
        !Array.isArray(activity.owners)||activity.owners.length!==0))
@@ -530,6 +536,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
      }
     }else if(Number.isSafeInteger(working))promotionDeferredSince=null;
    }
+   attempt?.signal.throwIfAborted();
    phase='draining';
    if(inFlight&&!held){phase='active';throw Error('Waiting for bounded pipeline operations before installed activation');}
    if(!held&&budget){
@@ -539,12 +546,14 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
     catch(error){phase='active';throw error;}
    }
    let requested=held;
+   report(held?'checking existing drain '+held.drainId:'opening a drain',true);
    if(!requested)try{requested=await active.peer.call('beginControllerDrain');}catch(cause){phase='active';throw cause;}
    const since=held?.since??Date.now();
    // A hold keeps the limit it started with across attempts and restarts.
    if(held&&Number.isFinite(held.limitMs)&&held.limitMs>=0)holdLimit=Math.min(held.limitMs,PROMOTION_HOLD_MS);
    // Recorded before inspecting, so a crash right after it is still bounded.
    writePromotionHold({drainId:requested.drainId,since,askedAt:Date.now(),limitMs:holdLimit,updateKey:key});
+   report('checking owners for drain '+requested.drainId,true);
    let proof;
    try{proof=await active.peer.call('inspectControllerDrain');}
    catch(error){
@@ -569,21 +578,28 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    // native leases. Wait for positive closure under the held drain.
    if(inFlight||!proof?.ready||proof.operationInFlight||!Array.isArray(proof.owners)||proof.owners.length){
     const owners=(proof?.operationInFlight||inFlight?'operation in flight, ':'')+(Number.isSafeInteger(proof?.ownerCount)?proof.ownerCount:Array.isArray(proof?.owners)?proof.owners.length:'unknown')+' owners';
+    const named=Array.isArray(proof?.owners)?proof.owners.slice(0,8).map(owner=>
+     [owner.kind,owner.pipelineId&&'pipeline '+owner.pipelineId,owner.runId&&'run '+owner.runId,'attempt '+owner.attemptId].filter(Boolean).join(' ')).join('; '):'';
+    const holder=controllerName()+': '+owners+(named?'; '+named:'');
     if(Date.now()-since>=holdLimit){
      const failedAt=Date.now();
      promotionBackoffUntil=failedAt+(key?UPDATE_BACKOFF_MS:PROMOTION_BACKOFF_MS);
+     report('releasing drain '+requested.drainId+'; '+holder,true);
      try{
       backOffPromotionBudget(key,failedAt);
       await active.peer.call('cancelControllerDrain',[requested.drainId]);
       clearPromotionHold(requested.drainId);
      }finally{phase='active';}
-     throw Error('Installed bootstrap update released its pipeline drain held since '+new Date(since).toISOString()+' ('+owners+'); retrying at '+new Date(promotionBackoffUntil).toISOString());
+     report('released drain '+requested.drainId,false);
+     throw Error('Installed bootstrap update released its pipeline drain held since '+new Date(since).toISOString()+' ('+holder+'); retrying at '+new Date(promotionBackoffUntil).toISOString());
     }
     phase='active';
-    throw Error('Installed bootstrap update is waiting for pipeline owners to close; new steps held since '+new Date(since).toISOString()+' ('+owners+', limit '+holdLimit/60_000+' min)');
+    report('waiting for '+holder,false);
+    throw Error('Installed bootstrap update is waiting for pipeline owners to close; new steps held since '+new Date(since).toISOString()+' ('+holder+', limit '+holdLimit/60_000+' min)');
    }
    promotionBackoffUntil=0;
    phase='closing';
+   report('closing and releasing custody for drain '+requested.drainId,true);
    const receipt=await active.peer.call('closeControllerForHandoff'),old=active;active=undefined;clearPromotionHold(requested.drainId);
    await persist({version:1,phase:'installing',candidate:{root:old.verified.root,manifest:old.verified.manifest},handoff:receipt});
    await old.peer.call('shutdown');await old.exit;old.peer.close();await old.custody?.close();resident=undefined;await retention.close();retainedOwners=false;phase='installing';

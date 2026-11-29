@@ -206,7 +206,7 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
     // this throws before the destination is contacted or the source is paused.
     const project = await requireReassignmentProject(storage, context.employeeId, sourcePath);
     const owner = await currentModelOwner(storage);
-    const value: TaskReassignment = { version: 1, requestId: args.request_id as string, taskId: task.id,
+    const value: TaskReassignment = { version: 1, requestId: args.request_id as string, taskId: task.id, ticketId: task.ticketId,
       sourceEmployeeId: context.employeeId, sourceDeviceId: getLocalSessionDeviceId(), sourceSessionId,
       ownerId: owner.ownerId, ownerSessionId: owner.sessionId,
       destination: { employeeId: matches[0].employeeId, deviceId: matches[0].deviceId, sessionId: args.request_id as string },

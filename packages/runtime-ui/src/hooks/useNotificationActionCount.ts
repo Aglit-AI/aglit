@@ -216,9 +216,10 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     if (deviceId) deviceOwners.set(deviceId, employeeId || deviceOwners.get(deviceId) || null);
   }
   const deviceIds = [...deviceOwners.keys()].sort();
-  const deviceScopes = deviceIds.map(deviceId => ({ deviceId, employeeId: deviceOwners.get(deviceId) }));
+  const deviceScopes = deviceIds.map(deviceId => ({ deviceId, employeeId: deviceOwners.get(deviceId) ?? null }));
   const enabled = Boolean(account && deviceIds.length);
-  const scope = JSON.stringify([account, deviceScopes]);
+  const scope = JSON.stringify(account);
+  const inventoryScope = JSON.stringify([account, deviceScopes]);
   const lifecycleKey = useSessionStreamingStore(state => JSON.stringify(
     Object.entries(state.activeSessions)
       .filter(([, row]) => row.deviceId ? deviceIds.includes(row.deviceId) : deviceIds.length === 1)
@@ -244,8 +245,8 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   // Rows no unverified read may bring back; filled in below, read when a read falls back.
   const settledRef = useRef<(row: OversightItem) => boolean>(() => false);
   const queries = useQueries({
-    queries: deviceScopes.map(({ deviceId }) => ({
-      queryKey: ['notification-action-count', account, deviceId, deviceOwners.get(deviceId) ?? null],
+    queries: deviceScopes.map(({ deviceId, employeeId }) => ({
+      queryKey: ['notification-action-count', account, deviceId, employeeId],
       // Discover requests even when the local stream missed the first pending flag.
       enabled,
       retry: false,
@@ -296,7 +297,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     // While live, computers push lifecycle changes themselves.
     if (live && !pendingChanged) return;
     scheduleRefresh(pendingChanged ? PENDING_REFRESH_MS : LIFECYCLE_REFRESH_MS);
-  }, [enabled, live, scope, targetsKey, lifecycleKey, scheduleRefresh]);
+  }, [enabled, live, inventoryScope, targetsKey, lifecycleKey, scheduleRefresh]);
   useEffect(() => () => {
     if (refreshTimer.current !== null) clearTimeout(refreshTimer.current);
     refreshTimer.current = null;
@@ -326,11 +327,22 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   useApprovalDecisionsVersion();
   settledRef.current = row => isApprovalDecided(row.id) || cleared.has(oversightKey(row));
   // Pushed per-computer inventories; each replaces that computer's snapshot rows.
-  const [liveAttention, setLiveAttention] = useState<Readonly<Record<string, DeviceAttention>>>({});
+  const [liveAttention, setLiveAttention] = useState<{
+    scope: string; devices: Record<string, { employeeId: string | null; attention: DeviceAttention }>;
+  }>();
   const dataRef = useRef(data);
   dataRef.current = data;
   useEffect(() => {
-    if (!live || !enabled) return;
+    if (!live || !enabled) {
+      setLiveAttention(undefined);
+      return;
+    }
+    setLiveAttention(previous => {
+      if (previous?.scope !== scope) return undefined;
+      const devices = Object.fromEntries(Object.entries(previous.devices)
+        .filter(([id, entry]) => deviceOwners.get(id) === entry.employeeId));
+      return Object.keys(devices).length === Object.keys(previous.devices).length ? previous : { scope, devices };
+    });
     const controller = new AbortController();
     const { signal } = controller;
     // Only old peers without the projection need periodic inventory reconciliation.
@@ -338,7 +350,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     const reconcile = setInterval(() => {
       if (legacyDevices.size) scheduleRefresh(0);
     }, LEGACY_ATTENTION_RECONCILE_MS);
-    for (const { deviceId } of deviceScopes) void (async () => {
+    for (const { deviceId, employeeId } of deviceScopes) void (async () => {
       // A computer without the follow stream answers once and closes; use its plain
       // active-chat stream from then on instead of reconnecting for snapshots.
       let follows = true;
@@ -363,7 +375,10 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
             sawFrame = true;
             if (follows) {
               const attention = parseAttention(frame, deviceId);
-              setLiveAttention(previous => ({ ...previous, [deviceId]: attention }));
+              if (signal.aborted) return;
+              setLiveAttention(previous => ({ scope, devices: {
+                ...(previous?.scope === scope ? previous.devices : {}), [deviceId]: { employeeId, attention },
+              } }));
               // A pushed inventory is current; no earlier local clearing applies to its to-dos.
               const prefix = JSON.stringify(['todo', deviceId]).slice(0, -1) + ',';
               setCleared(previous => [...previous].some(key => key.startsWith(prefix))
@@ -405,14 +420,17 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     return () => {
       controller.abort();
       clearInterval(reconcile);
-      setLiveAttention({});
     };
-    // deviceScopes is derived from scope.
-  }, [live, enabled, scope, scheduleRefresh]);
+  }, [live, enabled, inventoryScope, scope, scheduleRefresh]);
 
   const items = (data?.items ?? []).filter(row => !cleared.has(oversightKey(row)) && !isApprovalDecided(row.id));
-  const pushed = Object.values(liveAttention);
-  const isPushed = (row: { deviceId: string }) => Object.prototype.hasOwnProperty.call(liveAttention, row.deviceId);
+  const pushedByDevice = new Map(live && liveAttention?.scope === scope
+    ? deviceScopes.flatMap(({ deviceId, employeeId }) => {
+      const entry = liveAttention.devices[deviceId];
+      return entry?.employeeId === employeeId ? [[deviceId, entry.attention] as const] : [];
+    }) : []);
+  const pushed = [...pushedByDevice.values()];
+  const isPushed = (row: { deviceId: string }) => pushedByDevice.has(row.deviceId);
   const chatsWithInput = new Set(items.filter(row => row.kind !== 'approval')
     .map(row => JSON.stringify([row.deviceId, row.employeeId, row.sessionId])));
   const todoChats = [

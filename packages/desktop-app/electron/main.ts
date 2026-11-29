@@ -1729,7 +1729,7 @@ try {
 
   const fileLevel = (process.env.AGLIT_LOG_FILE_LEVEL ||
     process.env.AGLIT_LOG_LEVEL ||
-    'error') as any;
+    'warn') as any;
   const consoleLevel = resolveConsoleLogLevel() as any;
 
   log.transports.file.level = fileLevel;
@@ -1744,26 +1744,9 @@ try {
       maxSizeBytes: log.transports.file.maxSize,
     });
 
-  // Mirror packaged builds: always write logs to ~/Library/Logs/@aglit-ai/desktop-app/main.log on macOS
-  // Use @aglit-ai-dev for development builds to separate from production logs
-  if (process.platform === 'darwin') {
-    const isDevMode = isDevModeEarly();
-    const logOrgDir = desktopEnvironment
-      ? `@aglit-ai-${desktopEnvironment.environment}`
-      : isDevMode ? '@aglit-ai-dev' : '@aglit-ai';
-    const logDir = isCustomerVmOnlyHost()
-      ? path.join(app.getPath('userData'), 'logs')
-      : path.join(os.homedir(), 'Library', 'Logs', logOrgDir, 'desktop-app');
-    try {
-      fs.mkdirSync(logDir, { recursive: true });
-      log.transports.file.resolvePath = () => path.join(logDir, 'main.log');
-    } catch (logPathError) {
-      console.warn(
-        '⚠️ [Logging] Failed to ensure desktop log directory, falling back to default path:',
-        logPathError instanceof Error ? logPathError.message : logPathError
-      );
-    }
-  }
+  const logDir = path.join(getUserDataPathEarly(), 'logs');
+  fs.mkdirSync(logDir, { recursive: true });
+  log.transports.file.resolvePathFn = () => path.join(logDir, 'main.log');
 
   // Disable IPC transport to prevent feedback loops (main -> renderer -> main)
   // Renderer logs are only forwarded if AGLIT_RENDERER_CONSOLE_FORWARDING is set

@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { subscribeTaskChanges } from './internal/taskChangesSubscription';
 import { useLiveTaskChanges } from './internal/useLiveTaskChanges';
 import { taskKeys, toTimestamp, sortTasksByActivity, isTransientTaskLoadError, taskLoadError, taskLoadRecovery } from './taskQueryHelpers';
 import {
@@ -47,12 +48,27 @@ export type TaskActionScope = {
   employeeId?: string;
 };
 
-function useTaskMutationScope(scope: TaskActionScope | undefined, ready: boolean) {
-  const current = useRef({ scope, ready });
-  current.current = { scope, ready };
+const taskDirectoryFailureMessage = (error: unknown): string | null => {
+  if (!error) return null;
+  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  return message.trim() || 'The task directory request failed.';
+};
+
+function useTaskMutationScope(
+  scope: TaskActionScope | undefined,
+  ready: boolean,
+  directoryError?: unknown
+) {
+  const current = useRef({ scope, ready, directoryError });
+  current.current = { scope, ready, directoryError };
   return () => {
     const latest = current.current;
     if (!latest.ready || (latest.scope && !latest.scope.deviceId)) {
+      // A failed directory load is not "still loading": report the actual failure.
+      const failure = taskDirectoryFailureMessage(latest.directoryError);
+      if (failure) {
+        throw new Error(`Could not load this computer's task employees: ${failure}`);
+      }
       throw new Error('Task employees must finish loading before changing tasks.');
     }
     // Reject stale dialogs and actions resumed after an authentication prompt.
@@ -226,6 +242,7 @@ const resolveTaskRunLaunchContext = async (
     data?: unknown;
     raw?: unknown;
   },
+  identity: string,
   scope?: TaskActionScope
 ): Promise<{
   sessionId?: string;
@@ -248,56 +265,62 @@ const resolveTaskRunLaunchContext = async (
       ? (initialResult.data as { run?: ApiTaskRunDetail }).run
       : undefined;
 
-  if (initialSessionId || initialEmployeeId || initialRunRecord) {
-    return {
-      ...(initialSessionId ? { sessionId: initialSessionId } : {}),
-      ...(initialEmployeeId ? { employeeId: initialEmployeeId } : {}),
-      ...(initialRunRecord ? { run: normalizeTaskRunDetail(initialRunRecord) } : {}),
-    };
-  }
+  let latest = {
+    sessionId: initialSessionId,
+    employeeId: initialEmployeeId,
+    run: initialRunRecord ? normalizeTaskRunDetail(initialRunRecord) : undefined,
+  };
+  if (latest.sessionId || latest.run?.finishedAt) return latest;
 
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    if (attempt > 0) {
-      await new Promise(resolve => {
-        globalThis.setTimeout(resolve, 500);
+  const controller = new AbortController();
+  const { signal } = controller;
+  let changed = true;
+  let wake: (() => void) | undefined;
+  const onChange = () => {
+    changed = true;
+    wake?.();
+  };
+  const release = subscribeTaskChanges(identity, scope, onChange, onChange);
+  signal.addEventListener('abort', onChange, { once: true });
+  const deadline = globalThis.setTimeout(() => controller.abort(), 10_000);
+  try {
+    while (!signal.aborted) {
+      if (!changed) await new Promise<void>(resolve => { wake = resolve; });
+      wake = undefined;
+      if (signal.aborted) break;
+      changed = false;
+
+      const runResult = await executeTool({
+        toolName: 'p1_task',
+        args: { action: 'get_run', taskId, runId },
+        ...scope,
+        signal,
+        persistExecution: false,
+        x_aglit_ai_tool_reason: 'Resolve launched task chat session from Console',
       });
+      if (signal.aborted || !runResult.success || !runResult.data?.run) continue;
+
+      const run = normalizeTaskRunDetail(runResult.data.run as ApiTaskRunDetail);
+      const sessionId =
+        getTaskRunSessionIdFromRunResponse(runResult.data) ??
+        getTaskRunSessionIdFromRunResponse(runResult.raw) ??
+        getTaskRunSessionIdFromRunResponse(run);
+      const employeeId =
+        getTaskRunEmployeeIdFromRunResponse(runResult.data) ??
+        getTaskRunEmployeeIdFromRunResponse(runResult.raw) ??
+        getTaskRunEmployeeIdFromRunResponse(run);
+      latest = { sessionId, employeeId: employeeId ?? latest.employeeId, run };
+      if (sessionId || run.finishedAt) return latest;
     }
-
-    const runResult = await executeTool({
-      toolName: 'p1_task',
-      args: {
-        action: 'get_run',
-        taskId,
-        runId,
-      },
-      ...scope,
-      x_aglit_ai_tool_reason: 'Resolve launched task chat session from Console',
-    });
-
-    if (!runResult.success || !runResult.data?.run) {
-      continue;
-    }
-
-    const run = normalizeTaskRunDetail(runResult.data.run as ApiTaskRunDetail);
-    const sessionId =
-      getTaskRunSessionIdFromRunResponse(runResult.data) ??
-      getTaskRunSessionIdFromRunResponse(runResult.raw) ??
-      getTaskRunSessionIdFromRunResponse(run);
-    const employeeId =
-      getTaskRunEmployeeIdFromRunResponse(runResult.data) ??
-      getTaskRunEmployeeIdFromRunResponse(runResult.raw) ??
-      getTaskRunEmployeeIdFromRunResponse(run);
-
-    if (sessionId || employeeId || run) {
-      return {
-        ...(sessionId ? { sessionId } : {}),
-        ...(employeeId ? { employeeId } : {}),
-        run,
-      };
-    }
+  } catch (error) {
+    if (!signal.aborted) console.warn('[useRunTask] Could not resolve the launched task session:', error);
+  } finally {
+    globalThis.clearTimeout(deadline);
+    signal.removeEventListener('abort', onChange);
+    release();
   }
 
-  return {};
+  return latest;
 };
 
 // Query observers publish each scope as it arrives and structurally share unchanged
@@ -684,6 +707,7 @@ export function useTasks(options?: {
       // Task lists are read-only. Recover brief tunnel failures instead of leaving
       // every employee in an error state until the user presses Retry.
       ...taskLoadRecovery,
+      refetchInterval: false as const,
       staleTime: Infinity,
       ...(!search ? { gcTime: Infinity } : {}),
       refetchOnMount: 'always' as const,
@@ -702,13 +726,13 @@ export function useTasks(options?: {
     })),
     combine: combineTaskQueries,
   });
+  const failedScopes = new Set(result.errors.map(error => error.scopeIndex));
   useLiveTaskChanges(
-    live && isVisible && remoteWorkspaceAuthReady && options?.enabled !== false,
+    isVisible && remoteWorkspaceAuthReady && options?.enabled !== false,
     identity.key,
-    scopesToLoad.map(scope => ({
-      deviceId: scope.deviceId,
-      queryKey: scopeQueryKey(scope),
-    })),
+    scopesToLoad.flatMap((scope, index) => live || failedScopes.has(index)
+      ? [{ deviceId: scope.deviceId, queryKey: scopeQueryKey(scope) }]
+      : []),
     queryClient
   );
   const hasNextPage = Boolean(options?.paginate && scopesToLoad.some(scope =>
@@ -769,9 +793,9 @@ export function useTasks(options?: {
     : { ...scopedResult, data: [], errors: [], error: null };
 }
 
-export function useCreateTask(scope?: TaskActionScope, ready = true) {
+export function useCreateTask(scope?: TaskActionScope, ready = true, directoryError?: unknown) {
   const queryClient = useQueryClient();
-  const requireMutationScope = useTaskMutationScope(scope, ready);
+  const requireMutationScope = useTaskMutationScope(scope, ready, directoryError);
 
   return useMutation({
     mutationFn: async (payload: CreateTaskMutationPayload): Promise<Task> => {
@@ -805,9 +829,9 @@ export function useCreateTask(scope?: TaskActionScope, ready = true) {
   });
 }
 
-export function useUpdateTask(scope?: TaskActionScope, ready = true) {
+export function useUpdateTask(scope?: TaskActionScope, ready = true, directoryError?: unknown) {
   const queryClient = useQueryClient();
-  const requireMutationScope = useTaskMutationScope(scope, ready);
+  const requireMutationScope = useTaskMutationScope(scope, ready, directoryError);
 
   return useMutation({
     mutationFn: async ({
@@ -930,9 +954,10 @@ export function useCancelTask(scope?: TaskActionScope, ready = true) {
   });
 }
 
-export function useRunTask(scope?: TaskActionScope, ready = true) {
+export function useRunTask(scope?: TaskActionScope, ready = true, directoryError?: unknown) {
   const queryClient = useQueryClient();
-  const requireMutationScope = useTaskMutationScope(scope, ready);
+  const identity = useTaskQueryIdentity(scope?.deviceId);
+  const requireMutationScope = useTaskMutationScope(scope, ready, directoryError);
 
   return useMutation({
     mutationFn: async (input: {
@@ -969,7 +994,8 @@ export function useRunTask(scope?: TaskActionScope, ready = true) {
           data: result.data,
           raw: result.raw,
         },
-        scope
+        identity.key,
+        mutationScope
       );
 
       if (launchContext.sessionId && isPublicWorkspaceLaunchContext()) {

@@ -58,9 +58,12 @@ export function subscribeTaskQueryChanges(
         if (active && dirty) timer = setTimeout(() => void refresh(), nextDelay());
       }
     };
-    const release = subscribeTaskChanges(identity, scope.deviceId ? scope : undefined, () => {
+    const invalidate = () => {
       dirty = true;
       if (!running && !timer) timer = setTimeout(() => void refresh(), nextDelay());
+    };
+    const release = subscribeTaskChanges(identity, scope.deviceId ? scope : undefined, invalidate, () => {
+      if (queryClient.getQueryState(scope.queryKey)?.status === 'error') invalidate();
     });
     entry = {
       users: 0,

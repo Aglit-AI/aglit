@@ -625,17 +625,30 @@ function extractEmailApprovalReplyText(message: string): string {
   return normalized.slice(0, end).trim() || normalized;
 }
 
+// Building an Intl.DateTimeFormat costs far more than formatting with one, and the scheduler
+// formats for every task on every tick. Reuse one formatter per time zone.
+const zonedFormatters = new Map<string, Intl.DateTimeFormat>();
+function zonedFormatter(timeZone: string): Intl.DateTimeFormat {
+  let dtf = zonedFormatters.get(timeZone);
+  if (!dtf) {
+    dtf = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      weekday: 'short',
+    });
+    zonedFormatters.set(timeZone, dtf);
+  }
+  return dtf;
+}
+
 function getTimezoneOffset(date: Date, timeZone: string): number {
-  const dtf = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hour12: false,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+  const dtf = zonedFormatter(timeZone);
   const parts = dtf.formatToParts(date);
   const data: Record<string, number> = {};
   for (const part of parts) {
@@ -679,17 +692,7 @@ interface ZonedDateParts {
 }
 
 function getZonedDateParts(date: Date, timeZone: string): ZonedDateParts {
-  const dtf = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hour12: false,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    weekday: 'short',
-  });
+  const dtf = zonedFormatter(timeZone);
   const parts = dtf.formatToParts(date);
   const data: Partial<Record<string, number | string>> = {};
   for (const part of parts) {
@@ -4336,8 +4339,9 @@ export class TaskExecutionService {
               taskId: task.id,
               taskRunId: activeRun.id,
               ...(queuedForCapacity || livePausedDelivery ? {} : { taskRunOwnerId: activeRun.ownerId }),
-              explicitTaskContinuation: true,
               ...(input.userMetadata ?? {}),
+              explicitTaskContinuation: true,
+              livePausedTaskContinuation: livePausedDelivery,
             },
           },
           input.author
@@ -6239,25 +6243,27 @@ export class TaskExecutionService {
   }
 
   private sortTasksForScheduling(tasks: Task[], now: Date): Task[] {
-    return [...tasks].sort((a, b) => {
-      const priorityDelta = getTaskPriorityRank(a) - getTaskPriorityRank(b);
-      if (priorityDelta !== 0) {
-        return priorityDelta;
+    // Compute each key once: next-run times involve time-zone math, and a comparator would
+    // repeat it O(n log n) times on the main thread every tick.
+    const keyed = tasks.map(task => ({
+      task,
+      rank: getTaskPriorityRank(task),
+      next: this.getSchedulingSortTime(task, now),
+      createdAt: Date.parse(task.createdAt ?? ''),
+    }));
+    keyed.sort((a, b) => {
+      if (a.rank !== b.rank) {
+        return a.rank - b.rank;
       }
-      const aNext = this.getSchedulingSortTime(a, now);
-      const bNext = this.getSchedulingSortTime(b, now);
-      if (aNext !== bNext) {
-        return aNext - bNext;
+      if (a.next !== b.next) {
+        return a.next - b.next;
       }
-
-      const aCreatedAt = Date.parse(a.createdAt ?? '');
-      const bCreatedAt = Date.parse(b.createdAt ?? '');
-      if (Number.isFinite(aCreatedAt) && Number.isFinite(bCreatedAt) && aCreatedAt !== bCreatedAt) {
-        return aCreatedAt - bCreatedAt;
+      if (Number.isFinite(a.createdAt) && Number.isFinite(b.createdAt) && a.createdAt !== b.createdAt) {
+        return a.createdAt - b.createdAt;
       }
-
-      return a.id.localeCompare(b.id);
+      return a.task.id.localeCompare(b.task.id);
     });
+    return keyed.map(entry => entry.task);
   }
 
   private getSchedulingSortTime(task: Task, now: Date): number {

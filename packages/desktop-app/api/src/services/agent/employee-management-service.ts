@@ -1102,9 +1102,10 @@ export class EmployeeManagementService {
     imageUrl?: string,
     sourceEventId?: string,
     reason: 'question' | 'stalled' = 'question',
-    nativeQuestionId?: string | null
+    nativeQuestionId?: string | null,
+    nativeQuestionChoices?: readonly string[]
   ): Promise<'manager' | 'manager_failed' | undefined> {
-    return this.notifications.sendTaskClarificationRequiredPushNotification(employeeId, agentName, sessionId, summary, imageUrl, sourceEventId, reason, nativeQuestionId);
+    return this.notifications.sendTaskClarificationRequiredPushNotification(employeeId, agentName, sessionId, summary, imageUrl, sourceEventId, reason, nativeQuestionId, nativeQuestionChoices);
   }
 
 

@@ -10,7 +10,7 @@ import shutil, stat, subprocess, sys, tempfile, time
 GIB = 1024 ** 3
 # Bump when the policy changes; device-storage-reclaim.cjs reinstalls an older
 # installed copy from Pipeline source so devices never keep a stale collector.
-VERSION = 9
+VERSION = 10
 LABEL = 'ai.aglit.disposable-build-budget'
 STATE = pathlib.Path.home() / 'Library/Application Support/Aglit Storage Budget'
 PROTECTED = {'.git', '.ssh', '.codex', '.claude', 'profiles', 'user-data', 'keychains', 'signing', 'credentials.json', 'auth.json', 'pnpm', 'native-pnpm-store', 'metadata', 'node_modules', 'store'}
@@ -237,11 +237,50 @@ def measure(p, deadline, remaining, generated=False):
                 seen.add(key)
     return {'path': str(p), 'bytes': bytes_used, 'mtime': max(p.stat().st_mtime, newest), 'identity': initial}
 
+def closed_artifact_job(outputs):
+    manifest = outputs.parent / 'build.json'
+    if manifest.resolve(strict=True) != manifest:
+        raise Deferred('artifact-job-manifest-linked')
+    fd = os.open(manifest, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as stream:
+        before = os.fstat(stream.fileno())
+        if not stat.S_ISREG(before.st_mode) or before.st_uid != os.getuid() or before.st_nlink != 1 or not 0 < before.st_size <= 65536:
+            raise Deferred('artifact-job-manifest-unavailable')
+        data = stream.read(65537)
+        after = os.fstat(stream.fileno())
+        named = manifest.lstat()
+        identity = lambda info: (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_nlink,
+                                 info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        if len(data) != before.st_size or identity(before) != identity(after) or identity(after) != identity(named):
+            raise Deferred('artifact-job-manifest-changed')
+    value = json.loads(data)
+    if (not isinstance(value, dict) or value.get('version') != 2 or value.get('jobId') != outputs.parent.name
+            or value.get('outputs') != str(outputs) or not re.fullmatch('[0-9a-f]{40}', str(value.get('source')))
+            or value.get('finished') is not True or value.get('children') != []
+            or value.get('state') not in ('admitted', 'failed')):
+        raise Deferred('artifact-job-not-closed')
+    candidate = value.get('retainedCandidate')
+    if candidate is not None:
+        if not isinstance(candidate, str) or not pathlib.Path(candidate).is_absolute():
+            raise Deferred('artifact-job-candidate-unknown')
+        candidate_path = pathlib.Path(candidate)
+        if overlaps_source_pin(outputs, (candidate_path, candidate_path.resolve())):
+            raise Deferred('artifact-job-candidate-retained')
+    pid = value.get('ownerPid')
+    if type(pid) is not int or not 2 <= pid <= 0x7fffffff:
+        raise Deferred('artifact-job-owner-unknown')
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return identity(after)
+    raise Deferred('artifact-job-owner-active')
+
 def candidates(deadline):
     home = pathlib.Path.home()
     found, retained = [], []
     remaining = [MAX_ENTRIES]
     groups = {}
+    artifact_jobs = {}
     # The iOS producer owns its compiler cache and preparation catalog.
     # Keep its warm toolchains and custody records outside generic pruning.
     producer_owned = {home / '.aglit-ai/pipelines/cache' / name
@@ -260,28 +299,11 @@ def candidates(deadline):
     # final candidates, publication receipts, source and dependency lanes.
     for manifest in list((home / '.aglit-ai/pipelines/artifacts/jobs').glob('*/build.json'))[:1000]:
         try:
-            if manifest.stat().st_size > 65536:
-                continue
-            value = json.loads(manifest.read_text())
             p = manifest.parent / 'outputs'
-            if value.get('finished') is not True or value.get('children') != [] or value.get('state') not in ('admitted', 'failed'):
-                continue
-            pid = value.get('ownerPid')
-            if not isinstance(pid, int) or pid < 2:
-                continue
-            try:
-                os.kill(pid, 0)
-                continue
-            except ProcessLookupError:
-                pass
-            except PermissionError:
-                continue
-            retained_candidate = value.get('retainedCandidate')
-            if retained_candidate and (pathlib.Path(retained_candidate) == p or p in pathlib.Path(retained_candidate).parents):
-                continue
             if p.is_dir():
+                artifact_jobs[p] = closed_artifact_job(p)
                 groups.setdefault((manifest.parent, 0), []).append(p)
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, Deferred):
             continue
     for pattern, keep, family in RETENTION:
         for text in glob.glob(str(home / pattern))[:1000]:
@@ -317,6 +339,8 @@ def candidates(deadline):
                 if p.lstat().st_uid != os.getuid() or p.resolve() != p:
                     raise Deferred('owner-or-path')
                 row = measure(p, deadline, remaining, generated=terminal)
+                if p in artifact_jobs:
+                    row['artifactJobIdentity'] = artifact_jobs[p]
                 if terminal:
                     row.update(family=parent, terminal=True, **({'uploadPhase': phase} if phase else {}))
                 if time.time() - row['mtime'] < RETENTION_MIN_AGE.get(parent, QUIET_SECONDS) and not uploaded:
@@ -329,9 +353,28 @@ def candidates(deadline):
                     return found, retained
     return found, retained
 
+def source_pins():
+    try:
+        raw = os.environ.get('AGLIT_STORAGE_PROTECTED_SOURCE_ROOTS', '[]')
+        if len(raw.encode('utf-8')) > 16000:
+            raise ValueError
+        roots = json.loads(raw)
+        if not isinstance(roots, list) or len(roots) > 128 or any(
+                not isinstance(root, str) or '\0' in root or not pathlib.Path(root).is_absolute() for root in roots):
+            raise ValueError
+        return tuple(pathlib.Path(str(pathlib.Path(root).resolve()).casefold()) for root in roots)
+    except (OSError, RuntimeError, ValueError):
+        raise Deferred('invalid-source-pins') from None
+
+def overlaps_source_pin(candidate, pins):
+    candidate = pathlib.Path(str(candidate).casefold())
+    pins = (pathlib.Path(str(pin).casefold()) for pin in pins)
+    return any(pin == candidate or pin in candidate.parents or candidate in pin.parents for pin in pins)
+
 def collect(apply, pressure=False):
     if sys.platform != "darwin":
         raise Deferred("native-platform-unavailable")
+    pins = source_pins()
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (STATE / 'run.lock').open('a') as lock:
         try:
@@ -343,6 +386,13 @@ def collect(apply, pressure=False):
         report = {'version': VERSION, 'pressure': pressure, 'checkedAt': time.time(), 'apply': apply, 'before': before,
                   'poolLimitBytes': pool_limit, 'results': [], 'retained': []}
         paths, retained = candidates(time.monotonic() + 60)
+        unpinned = []
+        for row in paths:
+            if overlaps_source_pin(pathlib.Path(row['path']), pins):
+                retained.append({'path': row['path'], 'reason': 'active-source-pin'})
+            else:
+                unpinned.append(row)
+        paths = unpinned
         report['retained'] = retained[:100]
         known = sum(v['bytes'] for v in paths if not v.get('terminal'))
         report['eligibleBytesBefore'] = known
@@ -374,6 +424,8 @@ def collect(apply, pressure=False):
                     scope = generated_root / p.relative_to(generated_root).parts[0]
                 if str(p) in references or str(scope) in references:
                     raise Deferred('active-process-file-or-service')
+                if 'artifactJobIdentity' in row and closed_artifact_job(p) != row['artifactJobIdentity']:
+                    raise Deferred('artifact-job-manifest-changed')
                 if apply:
                     report['intent'] = str(p)
                     persist(report)
@@ -403,7 +455,7 @@ def collect(apply, pressure=False):
                     outcome['state'] = 'would-remove'
                 if not row.get('terminal'):
                     known -= row['bytes']
-            except (OSError, subprocess.SubprocessError, Deferred) as error:
+            except (OSError, ValueError, subprocess.SubprocessError, Deferred) as error:
                 outcome['state'] = 'retained'
                 outcome['reason'] = str(error) if isinstance(error, Deferred) else 'native-or-filesystem-unavailable'
             report.pop('intent', None)

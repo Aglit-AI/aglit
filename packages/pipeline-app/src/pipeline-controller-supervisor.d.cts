@@ -5,7 +5,7 @@ export function createControllerSupervisor(input:{stateRoot:string;selectionFile
  service:DevicePipelineService;
  qualifyParent(qualification:'serving'|'retired'|'unknown'):Promise<void>;
  restore(candidate?:ControllerCandidate):Promise<{stateSha256:string}>;
- prepareInstalledPromotion(updateKey?:string):Promise<{receipt:ControllerDrainReceipt;resume():Promise<void>}>;
+ prepareInstalledPromotion(updateKey?:string,attempt?:{signal:AbortSignal;report(detail:string,custodyUncertain:boolean):void}):Promise<{receipt:ControllerDrainReceipt;resume():Promise<void>}>;
  adopt(candidate:ControllerCandidate):Promise<{stateSha256:string}>;
  hasActiveCustodyFor(candidate:ControllerCandidate):boolean;
  inspect():{ready:boolean;phase:string;sourceCommit?:string;manifestSha256?:string};

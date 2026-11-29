@@ -4,9 +4,10 @@ import { useNotificationTodo } from './notifications/ChatTodoButton';
 import { RuntimeAPI } from '../api/runtime-api';
 import { executeTool } from '../hooks/useToolsAPI';
 import { useUpdateTask } from '../hooks/useTasks';
-import { humanReviewCompletion } from './tasks/taskStatus';
+import { humanReviewCompletion, taskCancellationReasons, type TaskCancellationResolution } from './tasks/taskStatus';
 import { playHaptic } from '../utils/haptics';
 import { TaskReassignForm } from './tasks/TaskReassignForm';
+import { sendTaskContinue, TaskContinueButton } from './tasks/TaskContinueButton';
 import { ActionResultLine, actionFailure, failedOutcome, receiverFailure, type ActionOutcome } from './notifications/ActionResultLine';
 import type { OpenTodoChat } from './approvalOversightModel';
 import { ChatScreenStage, clearCardDraft, notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments, type StageChrome, useCardDraft } from './notifications/ChatScreenStage';
@@ -41,10 +42,13 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   const [draft, setDraft] = useCardDraft(draftKey);
   const [busy, setBusy] = useState<keyof typeof ACTION_WORDS | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [cancelReasonsOpen, setCancelReasonsOpen] = useState(false);
   const [transferPending, setTransferPending] = useState(false);
   const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
   const request = useRef<{ text: string; id: string } | null>(null);
+  const continueRequest = useRef<string | null>(null);
   const inFlight = useRef(false);
+  const continueSubmitted = useRef(false);
   const reassignPanel = useId();
   // Cancel and Reassign keep the card until the computer confirms, show the result
   // under the actions, and only then move on.
@@ -109,11 +113,22 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   // teammate also nudged the employee.
   const send = async () => {
     const text = draft.trim();
-    if (inFlight.current || transferPending) return;
+    if (inFlight.current || transferPending || confirmed || continueSubmitted.current) return;
     const files = await readComposerAttachments(attachmentKey);
+    if (inFlight.current || continueSubmitted.current) return;
     if (!text && !files.attachments.length) return;
     if (sendBehind(text, files.attachments)) { files.clear(); return; }
-    return sendNow(text, files);
+    await sendNow(text, files);
+  };
+  const sendContinue = () => {
+    if (inFlight.current || transferPending || confirmed || continueSubmitted.current) return;
+    void runAction('send', async () => {
+      const clientMessageId = continueRequest.current ??= crypto.randomUUID();
+      const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
+      await sendTaskContinue(client, scope, clientMessageId);
+      continueSubmitted.current = true;
+      confirmThenLeave({ action: 'send', result: 'ok', message: `Sent Continue to ${label}.` });
+    });
   };
   const sendNow = (text: string, files: Awaited<ReturnType<typeof readComposerAttachments>>) => runAction('send', async () => {
     if (request.current?.text !== text) request.current = { text, id: crypto.randomUUID() };
@@ -136,7 +151,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   // Cancelling is the person's decision about the task, so it is never skipped because the
   // chat showed activity since the card appeared. (That check dismissed the card without
   // cancelling, and the task came back: EFTO-393, 2026-11-25.)
-  const cancel = async () => {
+  const cancel = async (resolution: TaskCancellationResolution) => {
     if (!taskId) return;
     // A computer that never answers must not leave the button on "Cancelling…" for good.
     const abort = new AbortController();
@@ -149,18 +164,21 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
     });
     try {
       const result = await Promise.race([executeTool({ toolName: 'p1_task', args: {
-        action: 'cancel', taskId, complete_session_id: sessionId,
+        action: 'cancel', taskId, complete_session_id: sessionId, resolution,
       }, ...scope, signal: abort.signal, x_aglit_ai_tool_reason: 'Cancel the task the person chose to cancel' }), noAnswer]);
       if (!result.success || result.data?.taskId !== taskId)
         throw receiverFailure(result.error, 'the cancel') ??
           actionFailure(result.error || 'Task cancellation could not be confirmed.', result.code ?? (result.success ? 'unconfirmed' : undefined));
+      if (result.data?.cancelled !== true || result.data?.closedOnThisComputerOnly === true)
+        throw actionFailure(result.data?.advisory || 'Task cancellation could not be confirmed.', 'unconfirmed');
     } finally {
       window.clearTimeout(timer);
     }
   };
-  const cancelTask = () => {
+  const cancelTask = (resolution: TaskCancellationResolution = 'cancelled') => {
     if (!taskId || transferPending || confirmed || inFlight.current) return;
-    void runAction('cancel', async () => { await cancel(); confirmThenLeave({ action: 'cancel', result: 'ok', message: `Cancelled ${label}. Its remaining to-dos were cancelled.` }); });
+    setCancelReasonsOpen(false);
+    void runAction('cancel', async () => { await cancel(resolution); confirmThenLeave({ action: 'cancel', result: 'ok', message: `Cancelled ${label}. Its remaining to-dos were cancelled.` }); });
   };
 
   const locked = Boolean(busy || transferPending || confirmed);
@@ -180,10 +198,20 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
       onSendClick={() => void send()}
       followUpDisabled={locked} isLoadingOverride={busy === 'send'} placeholder="Tell it what to do…" /></div>
     {taskId ? <div className="space-y-2">
-      {taskId && <div className="grid grid-cols-3 gap-2">
-        <button type="button" disabled={locked} onClick={() => void cancelTask()} className={taskActionClass}>
-          {busy === 'cancel' ? 'Cancelling…' : 'Cancel Task'}
-        </button>
+      {taskId && <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <TaskContinueButton disabled={locked} className={taskActionClass} onClick={sendContinue} />
+        <div className="group relative flex min-w-0">
+          <button type="button" disabled={locked} onClick={() => cancelTask()} className={`${taskActionClass} flex-1`}>
+            {busy === 'cancel' ? 'Cancelling…' : 'Cancel Task'}
+          </button>
+          <button type="button" aria-label="Cancel reasons" aria-expanded={cancelReasonsOpen} disabled={locked}
+            onClick={() => setCancelReasonsOpen(value => !value)} className={taskActionClass}>▾</button>
+          {!locked && <div className={`absolute bottom-full left-0 z-10 min-w-max rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-bg)] p-1 shadow-lg ${cancelReasonsOpen ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'}`}>
+            {taskCancellationReasons.map(({ resolution, label: reasonLabel }) => (
+              <button key={resolution} type="button" className={taskActionClass} onClick={() => cancelTask(resolution)}>{reasonLabel}</button>
+            ))}
+          </div>}
+        </div>
         <button type="button" aria-expanded={expanded} aria-controls={reassignPanel} disabled={Boolean(busy) || confirmed}
           onClick={() => setExpanded(value => !value)} className={taskActionClass}>
           Reassign

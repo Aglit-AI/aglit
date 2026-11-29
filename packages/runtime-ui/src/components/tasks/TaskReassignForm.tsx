@@ -22,8 +22,9 @@ const unavailableReason = (advisory: unknown) => {
  * Hands a task, or a plain chat without one, to another employee: pick who,
  * optionally a model and effort. Shared by the stuck-employee notification and chat settings.
  */
-export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBusyChange, onPendingChange, onCompleted, ticket, onOutcome, onSend, className }: {
-  scope: TaskReassignScope;
+export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled = false, reason, onBusyChange, onPendingChange, onCompleted, ticket, onOutcome, onSend, className, compact = false }: {
+  scope: Omit<TaskReassignScope, 'deviceId'> & { deviceId?: string };
+  currentEmployeeName?: string;
   /** Absent for a plain chat: the chat in scope is reassigned as its own task. */
   taskId?: string;
   disabled?: boolean;
@@ -38,13 +39,16 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
   /** When given, the handoff runs behind the next card: the caller moves on at once and puts it back on failure. */
   onSend?: (task: () => Promise<void>) => void;
   className?: string;
+  compact?: boolean;
 }) {
   const { deviceId, employeeId } = scope;
   const [destination, setDestination] = useState('');
+  const [confirmedEmployee, setConfirmedEmployee] = useState<{ id: string; name: string } | null>(null);
   const [selection, setSelection] = useState<ProviderModelSettings>({});
   const model = selection.chatModel ?? '';
   const effort = selection.reasoningEffort;
   const [busy, setBusy] = useState(false);
+  const transferBusy = useRef(false);
   const [pending, setPending] = useState(false);
   const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
   const transfer = useRef<{ fingerprint: string; id: string } | null>(null);
@@ -62,8 +66,9 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
       if (!result.success || !result.data) throw new Error('Could not load employees.');
       const candidates = new Map<string, { name: string; deviceId: string }>();
       const ambiguous = new Set<string>();
+      const sourceDeviceId = deviceId ?? result.data.self?.device_id;
       for (const entry of [...(result.data.teammates ?? []), ...result.data.employees]) {
-        if (!entry.device_id || entry.device_id === deviceId || entry.employee_id === employeeId) continue;
+        if (!entry.device_id || entry.device_id === sourceDeviceId || entry.employee_id === employeeId) continue;
         const current = candidates.get(entry.employee_id);
         if (current && current.deviceId !== entry.device_id) ambiguous.add(entry.employee_id);
         candidates.set(entry.employee_id, { name: entry.name, deviceId: entry.device_id });
@@ -72,10 +77,11 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
       const unavailable = new Map<string, { name: string; reason: string }>();
       const reported = (result.data as { unavailable_devices?: Array<{ device_id?: string; device_name?: string; advisory?: string }> }).unavailable_devices;
       for (const entry of reported ?? []) {
-        if (!entry.device_id || entry.device_id === deviceId || !entry.device_name?.trim()) continue;
+        if (!entry.device_id || entry.device_id === sourceDeviceId || !entry.device_name?.trim()) continue;
         unavailable.set(entry.device_id, { name: entry.device_name.trim(), reason: unavailableReason(entry.advisory) });
       }
       return {
+        currentEmployeeName: result.data.self?.employee_id === employeeId ? result.data.self.name : undefined,
         employees: [...candidates].filter(([id]) => !ambiguous.has(id)).sort((left, right) => left[1].name.localeCompare(right[1].name)),
         unavailable: [...unavailable].sort((left, right) => left[1].name.localeCompare(right[1].name)),
       };
@@ -83,15 +89,15 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
   });
   const show = (next: ActionOutcome | null) => onOutcome ? onOutcome(next) : setOutcome(next);
 
-  const reassign = async () => {
-    if (busy || !destination) return;
+  const reassign = async (destinationId = destination) => {
+    if (disabled || transferBusy.current || !destinationId) return;
     if (onSend) {
       const modelId = model.trim();
       const request = crypto.randomUUID();
       onSend(async () => {
         const result = await executeTool({ toolName: 'p1_employee', args: {
           action: 'reassign_task', task_id: taskId || undefined, session_id: taskId ? undefined : scope.sessionId,
-          employee_id: destination, request_id: request,
+          employee_id: destinationId, request_id: request,
           reason: reason ?? 'Take over the original chat and continue its remaining to-dos.',
           ...(modelId ? { model: modelId } : {}), ...(effort ? { reasoning_effort: effort } : {}),
         }, ...scope, x_aglit_ai_tool_reason: `Reassign the original ${noun}` });
@@ -102,19 +108,20 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
       });
       return;
     }
+    transferBusy.current = true;
     setBusy(true); onBusyChange?.(true);
     const label = ticket ?? `the ${noun}`;
-    const to = directory.data?.employees.find(([id]) => id === destination)?.[1].name;
+    const to = directory.data?.employees.find(([id]) => id === destinationId)?.[1].name;
     show({ action: 'reassign', result: 'pending', message: `${pending ? 'Checking the transfer of' : 'Reassigning'} ${label}…` });
     try {
       const modelId = model.trim();
       const knownTaskId = taskId || adoptedTaskId.current;
-      const fingerprint = JSON.stringify([destination, modelId, effort]);
+      const fingerprint = JSON.stringify([destinationId, modelId, effort]);
       if (transfer.current?.fingerprint !== fingerprint) transfer.current = { fingerprint, id: crypto.randomUUID() };
       const result = await executeTool({ toolName: 'p1_employee', args: {
         action: 'reassign_task', task_id: knownTaskId || undefined,
         session_id: knownTaskId ? undefined : scope.sessionId,
-        employee_id: destination, request_id: transfer.current.id,
+        employee_id: destinationId, request_id: transfer.current.id,
         reason: reason ?? 'Take over the original chat and continue its remaining to-dos.',
         ...(modelId ? { model: modelId } : {}), ...(effort ? { reasoning_effort: effort } : {}),
       }, ...scope, x_aglit_ai_tool_reason: `Reassign the original ${noun}` });
@@ -126,16 +133,45 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
       setPending(!completed); onPendingChange?.(!completed);
       show(completed ? { action: 'reassign', result: 'ok', message: `Reassigned ${label}${to ? ` to ${to}` : ''}.` }
         : { action: 'reassign', result: 'pending', message: `Transfer of ${label}${to ? ` to ${to}` : ''} is pending. Check its status here.` });
-      if (completed) onCompleted?.();
+      if (completed) {
+        if (compact && to) setConfirmedEmployee({ id: destinationId, name: to });
+        onCompleted?.();
+      }
     } catch (failure) {
       show(failedOutcome('reassign', 'Reassign failed', failure));
     } finally {
+      transferBusy.current = false;
       setBusy(false); onBusyChange?.(false);
     }
   };
 
   const locked = disabled || busy;
   const target = directory.data?.employees.find(([id]) => id === destination)?.[1];
+  const compactLabel = confirmedEmployee?.name || directory.data?.currentEmployeeName?.trim() || currentEmployeeName?.trim() || 'Employee';
+  const compactEmployeeId = confirmedEmployee?.id ?? employeeId;
+  const compactStatus = busy ? (pending ? 'Checking…' : 'Transfer in progress…')
+    : pending ? 'Transfer pending'
+    : disabled ? 'Employee transfer unavailable for this chat'
+    : directory.isPending ? 'Loading employees…'
+    : directory.isError ? 'Could not load employees'
+    : directory.data?.employees.length ? compactLabel : 'No eligible employees';
+  if (compact) return <div className="relative inline-flex min-w-0 max-w-[min(11rem,45%)] shrink-0 items-center">
+    <select aria-label="Current employee" title={compactStatus} className="h-8 min-w-0 max-w-full rounded-md border border-[var(--aglit-line-soft)] bg-white px-2 text-xs shadow-sm [field-sizing:content] dark:bg-neutral-900"
+      value={compactEmployeeId} disabled={locked || pending || Boolean(confirmedEmployee) || !directory.data?.employees.length}
+      onChange={event => {
+        const destinationId = event.target.value;
+        setDestination(destinationId);
+        void reassign(destinationId);
+      }}>
+      <option value={compactEmployeeId}>{compactLabel}</option>
+      {directory.data?.employees.filter(([id]) => id !== compactEmployeeId).map(([id, employee]) => <option key={id} value={id}>{employee.name}</option>)}
+    </select>
+    {outcome && <div className="absolute bottom-full right-0 z-20 mb-2 w-max max-w-56 rounded-xl border border-neutral-200 bg-white p-2 dark:border-white/10 dark:bg-neutral-900">
+      <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />
+      {pending && <button type="button" className="text-xs underline" disabled={locked} onClick={() => void reassign()}>Check status</button>}
+      {!pending && !busy && <button type="button" className="text-xs underline" onClick={() => show(null)}>Dismiss</button>}
+    </div>}
+  </div>;
   return <form className={className ?? 'space-y-2 rounded-xl border border-neutral-200 bg-white/70 p-2 dark:border-white/10 dark:bg-white/5'}
     onSubmit={event => { event.preventDefault(); void reassign(); }}>
     <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300">Employee

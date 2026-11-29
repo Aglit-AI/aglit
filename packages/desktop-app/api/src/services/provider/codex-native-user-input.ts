@@ -12,6 +12,35 @@ import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/ses
 import { taskSessionLifecycle } from '../task/task-session-lifecycle';
 import { getLatestSessionResourceUri } from '../tool/session-resource-links';
 
+const liveNativeQuestionSignals = new Map<string, AbortSignal>();
+
+export async function releaseNativeQuestionForTaskContinuation(options: {
+  employeeId: string;
+  sessionId: string;
+  sessionPath: string;
+  canDeliver: () => boolean;
+}): Promise<boolean> {
+  const { PausedToolService } = await import('../../runtime/desktop-approvals');
+  const approvals = container.resolve(PausedToolService);
+  await approvals.ensureStorageLoaded();
+  if (!options.canDeliver()) return false;
+  const pending = approvals.listPendingApprovalsForSession(options.sessionId);
+  const entry = pending.length === 1 ? pending[0] : undefined;
+  if (!entry || entry.employeeId !== options.employeeId || entry.sessionPath !== options.sessionPath ||
+      entry.toolName !== 'request_user_input' || !approvals.hasExecutionOwner(entry.id)) return false;
+  const signal = liveNativeQuestionSignals.get(entry.id);
+  if (!signal || signal.aborted) return false;
+  const questions = entry.userInputRequest?.questions;
+  const question = questions?.length === 1 ? questions[0] : undefined;
+  if (!question || question.isSecret) return false;
+
+  return Boolean(approvals.consumePendingApproval(entry.id, {
+    status: 'rejected',
+    rejectionSource: { kind: 'system' },
+    message: 'A teammate continuation is pending. This question was closed without a user answer.',
+  }));
+}
+
 /** Present the original native question; only its live RPC owns the answer waiter. */
 export async function requestCodexUserInput(options: {
   employeeId: string; sessionId: string; request: CodexUserInputRequest; signal: AbortSignal;
@@ -79,13 +108,16 @@ export async function requestCodexUserInput(options: {
     approvals.registerUserInputRequest(entry);
     registered = Boolean(approvals.getPendingApproval(entry.id));
     if (!registered) throw new Error('Native question could not be registered');
+    liveNativeQuestionSignals.set(entry.id, options.signal);
     // Notification delivery must not delay the original native answer waiter.
     void import('../agent/employee-management-service').then(({ EmployeeManagementService }) => {
       if (options.signal.aborted || !approvals.getPendingApproval(entry.id)) return;
+      const question = options.request.questions.length === 1 ? options.request.questions[0] : undefined;
+      const eligibleQuestion = question?.isSecret ? undefined : question;
       return container.resolve(EmployeeManagementService).sendTaskClarificationRequiredPushNotification(
         options.employeeId, '', options.sessionId, entry.message!, undefined, entry.id, 'question',
-        options.request.questions.length === 1 && !options.request.questions[0]?.isSecret
-          ? options.request.questions[0]!.id : null
+        eligibleQuestion?.id ?? null,
+        eligibleQuestion?.options?.map(option => option.label)
       );
     }).catch(error => console.warn('[CodexUserInput] Failed to notify pending question:', error));
     const resolution = await approvals.waitForApprovalResolution(entry.id, { abortSignal: options.signal });
@@ -94,6 +126,7 @@ export async function requestCodexUserInput(options: {
     recordHistory(resolution.entry.userInputAnswers, resolution.entry.userInputAuthor);
     return { answers: resolution.entry.userInputAnswers };
   } finally {
+    liveNativeQuestionSignals.delete(entry.id);
     if (!registered) {
       await writeSessionConfigFile(filePath, {
         request: { toolName: entry.toolName, arguments: entry.arguments },

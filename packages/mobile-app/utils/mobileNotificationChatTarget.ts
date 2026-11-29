@@ -58,7 +58,8 @@ function matchesNotificationPage(target: ActiveChatTarget, url: string | null | 
     }
     return !!target.task && page === '/tasks' &&
       searchParams.get('deviceId') === target.deviceId &&
-      searchParams.get('taskId') === target.task.taskId;
+      searchParams.get('taskId') === target.task.taskId &&
+      searchParams.get('taskAction') === (target.task.action ?? null);
   } catch {
     return false;
   }

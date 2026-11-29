@@ -14,6 +14,7 @@ import type { SessionTodoService } from '../chat/session-todo-service';
 import { readCurrentTodoEscalation, STALLED_TODO_REASON_PREFIX } from '../chat/pending-todo-follow-up';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { PausedToolService } from '../../runtime/desktop-approvals';
+import { readSessionTerminalReason } from '../../runtime/desktop-conversation-lifecycle';
 import { getTaskDefinitionEmployeeId } from './task-definition-contract';
 import type { TaskService } from './task-service';
 
@@ -307,6 +308,7 @@ export class TodoAttentionProjection {
     };
     const blockers = reviewBlockers(sessions);
     const excludedSessions = new Set(blockers.blockedSessions);
+    const systemStoppedSessions = new Set<string>();
     const reviewBlocked = (task: (typeof tasks)[number], state: typeof blockers) =>
       state.runningTasks.has(task.id) || [task.chatSessionId, task.latestRunChatSessionId].some(sessionId =>
         typeof sessionId === 'string' && state.blockedSessions.has(sessionId));
@@ -355,6 +357,7 @@ export class TodoAttentionProjection {
         // Only the runtime's own stops stay in Stopped work; a person's stop, pause, wait
         // or question does not. A later message must not hide work that is still stopped.
         const systemStopped = task.status === 'paused' && !wait && !task.nextRunAt && isSystemStop(task);
+        if (systemStopped) systemStoppedSessions.add(sessionId);
         const stalledAt = systemStopped
           ? readCurrentTodoEscalation(todos.getSessionPath(employeeId, sessionId))
           : undefined;
@@ -435,12 +438,20 @@ export class TodoAttentionProjection {
         openTodoChats.push({ ...candidate, openTodoCount, ...detail });
       }));
     }
-    const latestBlockers = reviewable.length && sessionGeneration !== this.generation
+    const latestBlockers = (reviewable.length || openTodoChats.length) && sessionGeneration !== this.generation
       ? reviewBlockers(getActiveProviderInvocations()) : blockers;
-    return { openTodoChats, reviewChats: reviewable.filter(row => {
-      const task = row.taskId ? reviewTasks.get(row.taskId) : undefined;
-      return task && !reviewBlocked(task, latestBlockers);
-    }), waitingChats };
+    return {
+      openTodoChats: openTodoChats.filter(({ sessionId, employeeId }) => {
+        if (latestBlockers.blockedSessions.has(sessionId) || wasSessionUserCancelled(sessionId)) return false;
+        const terminalReason = readSessionTerminalReason(sessionId, employeeId, todos.getSessionPath(employeeId, sessionId));
+        return terminalReason !== 'cancelled' && (terminalReason !== 'stopped' || systemStoppedSessions.has(sessionId));
+      }),
+      reviewChats: reviewable.filter(row => {
+        const task = row.taskId ? reviewTasks.get(row.taskId) : undefined;
+        return task && !reviewBlocked(task, latestBlockers);
+      }),
+      waitingChats,
+    };
   }
 }
 

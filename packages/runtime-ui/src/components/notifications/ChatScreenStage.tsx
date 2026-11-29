@@ -1,9 +1,10 @@
 import type { LiveStream } from '@aglit-ai/types';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { runtimeAPI, type SendMessageAttachmentInput } from '../../api/runtime-api';
 import { useAttachmentStore } from '../../stores/attachmentStore';
 import { useDocumentVisibility } from '../../hooks/useDocumentVisibility';
+import { sessionEventsManager } from '../../hooks/internal/sessionEventsManager';
 import { getLatestTerminalText, getLatestVisualPath, isTerminalStream } from '../../stores/liveStreamStore';
 import { fetchTextWithSignedHeaders, resolveSessionAssetSrc, SecureImage } from '../shared/SecureMedia';
 import { appendSessionAssetDeviceScope } from '../shared/secureMediaRouting';
@@ -18,40 +19,78 @@ export type ChatScope = { deviceId: string; employeeId: string; sessionId: strin
 export const glassPillClass = 'border border-[var(--aglit-color-border)] bg-[rgb(var(--aglit-color-surface-rgb)/0.85)] text-[var(--aglit-color-text)] backdrop-blur-xl backdrop-saturate-150';
 
 type Screen =
-  | { kind: 'terminal'; text: string; label: string }
-  | { kind: 'image'; src: string; label: string }
+  | { kind: 'terminal'; streamId: string; text: string; label: string }
+  | { kind: 'image'; streamId: string; src: string; label: string }
   | { kind: 'none'; label: string };
 
-const REFRESH_MS = 5_000;
 const scoped = (path: string, scope: ChatScope) => {
   const value = appendSessionAssetDeviceScope(path, { deviceId: scope.deviceId, employeeId: scope.employeeId });
   return resolveSessionAssetSrc([value]) ?? value;
 };
 const streamTime = (stream: LiveStream) => stream.updatedAt ?? stream.timestamp ?? 0;
 
-/** The chat's most recent tool preview: its newest stream snapshot, else none. */
-async function readChatScreen(scope: ChatScope, signal: AbortSignal): Promise<Screen> {
-  const response = await runtimeAPI.instance.getChat(scope.sessionId, scope.employeeId,
-    { includeMessages: false, includeToolExecutions: false }, scope.deviceId,
-    { signal, timeoutMs: 8_000, silentReconnect: true });
-  const snapshots = Object.values(response.conversation?.liveStreamSnapshots ?? {})
-    .filter(stream => stream && stream.sessionId === scope.sessionId)
-    .sort((left, right) => streamTime(right) - streamTime(left));
-  for (const stream of snapshots) {
-    const label = stream.displayName || stream.appName || 'Screen';
-    if (isTerminalStream(stream)) {
-      const path = getLatestTerminalText(stream);
-      if (!path) continue;
-      const text = await fetchTextWithSignedHeaders(scoped(path, scope), signal).catch(() => '');
-      if (text.trim()) return { kind: 'terminal', text: text.split('\n').slice(-60).join('\n'), label: 'Terminal' };
+function getPreviewAssets(snapshots: Record<string, LiveStream> | undefined, sessionId: string) {
+  return Object.entries(snapshots ?? {})
+    .filter(([, stream]) => stream && stream.sessionId === sessionId)
+    .sort(([, left], [, right]) => streamTime(right) - streamTime(left))
+    .flatMap(([streamId, stream]) => {
+      const terminal = isTerminalStream(stream);
+      const path = terminal ? getLatestTerminalText(stream) : getLatestVisualPath(stream);
+      return path ? [{ streamId, path, terminal, label: stream.displayName || stream.appName || 'Screen' }] : [];
+    });
+}
+
+async function readPreview(assets: ReturnType<typeof getPreviewAssets>, scope: ChatScope, signal: AbortSignal): Promise<Screen> {
+  for (const asset of assets) {
+    const src = scoped(asset.path, scope);
+    if (asset.terminal) {
+      const text = await fetchTextWithSignedHeaders(src, signal).catch(() => '');
+      if (signal.aborted) break;
+      if (text.trim()) return {
+        kind: 'terminal', streamId: asset.streamId, text: text.split('\n').slice(-60).join('\n'), label: 'Terminal',
+      };
       continue;
     }
-    const path = getLatestVisualPath(stream);
-    if (path) return { kind: 'image', src: scoped(path, scope), label };
+    return { kind: 'image', streamId: asset.streamId, src, label: asset.label };
   }
   // No tool preview for this chat: the stage shows the chat's own timeline instead
   // of the computer's desktop, which is usually unrelated to the card.
   return { kind: 'none', label: 'Chat' };
+}
+
+function useNotificationChatScreen(scope: ChatScope, enabled: boolean) {
+  const { deviceId, employeeId, sessionId } = scope;
+  const subscribe = useCallback((onChange: () => void) => {
+    if (!enabled) return () => {};
+    const unsubscribe = sessionEventsManager.subscribe(changedId => {
+      if (changedId === sessionId) onChange();
+    });
+    const release = sessionEventsManager.retainSession(sessionId, employeeId, { deviceId });
+    return () => {
+      unsubscribe();
+      release();
+    };
+  }, [deviceId, employeeId, enabled, sessionId]);
+  const getSnapshot = useCallback(() => enabled
+    ? sessionEventsManager.getScopedLiveStreamSnapshot(sessionId, employeeId, deviceId)
+    : undefined, [deviceId, employeeId, enabled, sessionId]);
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot, () => undefined);
+  const streams = snapshot?.streams;
+  const connectionId = snapshot?.connectionId;
+  const assets = useMemo(() => getPreviewAssets(streams, sessionId), [sessionId, streams]);
+  const scopeKey = JSON.stringify([deviceId, employeeId, sessionId]);
+  const screen = useQuery({
+    queryKey: ['notification-chat-screen', scopeKey, connectionId, assets],
+    queryFn: ({ signal }) => readPreview(assets, scope, signal),
+    enabled: enabled && assets.length > 0,
+    staleTime: Infinity,
+    gcTime: 30_000,
+    retry: false,
+    placeholderData: (previous, query) => query?.queryKey[1] === scopeKey &&
+      query.queryKey[2] === connectionId && previous &&
+      previous.kind !== 'none' && assets.some(asset => asset.streamId === previous.streamId) ? previous : undefined,
+  });
+  return assets.length > 0 ? screen.data : undefined;
 }
 
 /** Runs before an action so two people do not act on the same card twice. */
@@ -133,15 +172,7 @@ export function ChatScreenStage({ scope, top, card, swipe, onOpenScreen, backgro
   className?: string;
 }) {
   const visible = useDocumentVisibility();
-  const screen = useQuery({
-    queryKey: ['notification-chat-screen', scope.deviceId, scope.employeeId, scope.sessionId],
-    queryFn: ({ signal }) => readChatScreen(scope, signal),
-    enabled: !background && !cardOnly,
-    refetchInterval: visible ? REFRESH_MS : false,
-    staleTime: REFRESH_MS, retry: false,
-    placeholderData: previous => previous,
-  });
-  const data = screen.data;
+  const data = useNotificationChatScreen(scope, visible && !background && !cardOnly);
   const screenHref = buildChatScreenPath(scope);
   const cardBox = useRef<HTMLDivElement>(null);
   // Only a real screen or the proof sits above the card; with none (questions,

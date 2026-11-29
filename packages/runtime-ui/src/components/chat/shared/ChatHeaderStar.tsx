@@ -53,6 +53,7 @@ export function ChatHeaderStar({
   return (
     <span
       className="inline-flex shrink-0"
+      data-chat-header-starred={starred}
       style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
     >
       <ChatStarButton

@@ -10,7 +10,7 @@ import { buildMessageOrigin } from './message-origin';
 
 /** Resolve only the exact caller-owned session; absence never invents an origin. */
 export async function resolveMessageOrigin(
-  context?: ToolExecutionContext,
+  context?: Pick<ToolExecutionContext, 'employeeId' | 'sessionId'>,
   signingDeviceId?: string
 ) {
   if (!context?.employeeId || !context.sessionId) return undefined;

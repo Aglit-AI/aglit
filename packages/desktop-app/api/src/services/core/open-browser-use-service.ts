@@ -36,7 +36,7 @@ const MAX_SCREENSHOTS_PER_EXECUTION = 2;
 const IDLE_RETIRE_MS = 15 * 60_000;
 const FRESH_SESSION_HINT = 'This chat\'s browser session restarted (after 15 idle minutes or an app restart), ' +
   'so variables from earlier calls, such as tab handles, are gone. Get the tab again with ' +
-  'await cua.getState() and cua.getTab(tabId), then retry.';
+  'await cua.getState() and cua.getTab(tabId), then retry. If it has closed, open a new one.';
 const rpcMethods = new Set([
   'getInfo', 'getTabs', 'getUserTabs', 'createTab', 'claimUserTab', 'attach', 'detach', 'executeCdp',
   'moveMouse', 'waitForFileChooser', 'setFileChooserFiles',
@@ -579,6 +579,7 @@ export class OpenBrowserUseService {
     session.client?.close();
     if (this.sessions.get(key) === session) this.sessions.delete(key);
     await session.worker?.terminate();
-    // Deliberately no finalizeTabs, turnEnded, browser kill or account mutation.
+    // Closing the client releases the session. The extension then closes unclaimed
+    // agent-opened tabs after a grace period, including when this process crashes.
   }
 }

@@ -25,7 +25,7 @@ interface FollowUpDispatchDependencies {
   hasPending(sessionId: string, messageId: string): boolean;
   reconcileVerified?(intent: FollowUpIntent, canPublish: () => boolean): Promise<'missing' | 'delivered' | 'pending' | 'ready'>;
   stopped(intent: FollowUpIntent, acceptedAt: number): boolean;
-  launch(intent: FollowUpIntent): Promise<boolean>;
+  launch(intent: FollowUpIntent, isStillAdmitted: () => boolean): Promise<boolean>;
 }
 
 const retryState = globalThis as typeof globalThis & {
@@ -136,7 +136,9 @@ export class FollowUpDispatcher {
         nextAt: now + LAUNCH_SPACING_MS[Math.min(attempts, LAUNCH_SPACING_MS.length) - 1] });
       if (launchPacing.size > 2000) launchPacing.delete(launchPacing.keys().next().value!);
       try {
-        const started = await this.deps.launch(intent);
+        const started = await this.deps.launch(intent, () =>
+          !this.deps.stopped(intent, record.created_at) &&
+          (Boolean(intent.verifiedInput) || this.deps.hasPending(intent.sessionId, intent.messageId)));
         if (!started) this.retry(intent.sessionId);
         return started;
       } catch (error) {

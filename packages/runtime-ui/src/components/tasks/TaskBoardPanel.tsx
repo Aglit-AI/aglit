@@ -64,6 +64,7 @@ import {
 import {
   type TaskStatusBucket,
   getTaskAttentionReason,
+  getTaskCancellationTag,
   getTaskDependencyIds,
   getTaskExecution,
   getTaskExecutionLabel,
@@ -1477,7 +1478,9 @@ export function TaskBoardPanel({
                       issueKeyBySummaryId
                     );
                     const isFocusedTask = isTaskSummaryFocused(summary, focusedTaskId);
+                    const cancellationTag = getTaskCancellationTag(summary);
                     const triggerTags = getTaskTriggerTags(summary);
+                    if (cancellationTag) triggerTags.unshift(cancellationTag);
                     const attentionBadge = column.id === 'paused' ? getBoardAttentionBadge(summary) : null;
                     const requesterEmail = getRequesterEmail(summary);
                     const taskActionId = getTaskActionId(summary);

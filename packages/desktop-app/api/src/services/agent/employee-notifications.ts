@@ -404,7 +404,8 @@ export class EmployeeNotifications {
     imageUrl?: string,
     sourceEventId?: string,
     reason: 'question' | 'stalled' = 'question',
-    nativeQuestionId?: string | null
+    nativeQuestionId?: string | null,
+    nativeQuestionChoices?: readonly string[]
   ): Promise<'manager' | 'manager_failed' | undefined> {
     
     if (!this.pushNotificationService) return;
@@ -431,6 +432,7 @@ export class EmployeeNotifications {
           imageUrl,
           toolExecutionId: sourceEventId,
           nativeQuestionId,
+          nativeQuestionChoices,
           reason,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
           ...this.resolveNotificationSessionScope(notificationEmployeeId, sessionId),

@@ -9,7 +9,7 @@ interface ExpandableTextProps {
   title: string;
   className?: string;
   children?: ReactNode;
-  image?: { src: string; alt: string; previewOnly?: boolean };
+  image?: { src: string; alt: string; previewOnly?: boolean; containThumbnail?: boolean };
 }
 
 /** Two-line card text with the complete, selectable text in a shared dialog. */
@@ -31,7 +31,13 @@ export function ExpandableText({ text, title, className = '', children, image }:
             {text || title}
           </button>
         ) : null}
-        {image ? <ExpandableSecureImage src={image.src} alt={image.alt} thumbnailMode="card" /> : null}
+        {image ? (
+          <ExpandableSecureImage
+            src={image.src}
+            alt={image.alt}
+            thumbnailMode={image.containThumbnail ? 'card-contain' : 'card'}
+          />
+        ) : null}
       </div>
       {isOpen ? (
         <Dialog isOpen onClose={() => setIsOpen(false)} title={title} showHeaderIcon={false} maxWidth={image ? "4xl" : "lg"}>

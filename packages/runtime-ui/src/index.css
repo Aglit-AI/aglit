@@ -2326,7 +2326,7 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
   min-height: 0;
   min-width: 0;
   overflow: hidden;
-  border-radius: 20px;
+  border-radius: 0;
   border: 0;
   background: var(--aglit-surface);
   box-shadow: none;
@@ -2630,8 +2630,7 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage.is-chat-open
 }
 
 html[data-aglit-mobile-layout='false'] .aglit-new-chat-desktop-frame.is-chat-open .aglit-new-chat-stream-primary {
-    /* Keep the selected stream as its own card when the chat panel slides in. */
-    border-radius: 20px;
+    border-radius: 0;
   }
 
 /* The chat panel's stream-facing edge is square; square the stream's matching edge so
@@ -2817,9 +2816,34 @@ html[data-aglit-mobile-layout='false']:has(.aglit-web-chat-dock :is(.aglit-web-m
   bottom: 0;
 }
 
-/* An expanded chat is the focus: its own composer takes input, so hide the new-chat one. */
-html[data-aglit-mobile-layout='false'] .aglit-new-chat-desktop-frame.is-chat-open > .aglit-new-chat-composer-dock {
-  display: none;
+/* Keep the new-chat composer available beside an expanded chat, over the stream area. */
+html[data-aglit-mobile-layout='false'] .aglit-new-chat-desktop-frame.is-chat-open:not(.is-chat-only) > .aglit-new-chat-composer-dock {
+  right: min(var(--aglit-new-chat-panel-width, 380px), calc(100vw - 2rem));
+  width: auto;
+}
+
+/* A fully expanded chat fills the frame above the new-chat composer, which docks below it. */
+html[data-aglit-mobile-layout='false']
+    .aglit-new-chat-desktop-frame.is-chat-only.is-chat-open:not(.is-stream-fullscreen) > .aglit-new-chat-drawer {
+  position: relative;
+  inset: auto;
+  order: 0;
+  flex: 1 1 0%;
+  height: auto;
+  min-height: 0;
+}
+
+html[data-aglit-mobile-layout='false']
+    .aglit-new-chat-desktop-frame.is-chat-only.is-chat-open:not(.is-stream-fullscreen) > .aglit-new-chat-composer-dock {
+  position: relative;
+  top: auto;
+  bottom: auto;
+  order: 1;
+  flex: none;
+  transform: none;
+  transition: none;
+  padding-top: 0.75rem;
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
 
 :root {
@@ -3966,6 +3990,7 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
   border-radius: 20px !important;
 }
 
+.aglit-mini-chat-controls,
 .aglit-mini-chat-actions {
   display: flex;
   flex-shrink: 0;
@@ -3974,22 +3999,32 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .aglit-mini-chat-header .aglit-mini-chat-actions {
-    max-width: 0;
+  .aglit-mini-chat-controls {
+    gap: 0;
+  }
+
+  .aglit-mini-chat-controls:not(:has([data-chat-header-starred='true'])) {
     margin-left: -8px;
+  }
+
+  .aglit-mini-chat-controls :is(.aglit-mini-chat-actions, [data-chat-header-starred='false']) {
+    max-width: 0;
     overflow: hidden;
     opacity: 0;
     transform: translateX(8px) scale(0.94);
     pointer-events: none;
     transition: max-width 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
-      margin-left 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
       opacity 160ms ease, transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
-  .aglit-mini-chat-header:hover .aglit-mini-chat-actions,
-  .aglit-mini-chat-header:focus-within .aglit-mini-chat-actions {
-    max-width: 128px;
+  .aglit-mini-chat-header:is(:hover, :focus-within) .aglit-mini-chat-controls {
+    gap: 4px;
     margin-left: 0;
+  }
+
+  .aglit-mini-chat-header:is(:hover, :focus-within)
+    .aglit-mini-chat-controls :is(.aglit-mini-chat-actions, [data-chat-header-starred='false']) {
+    max-width: 128px;
     overflow: visible;
     opacity: 1;
     transform: translateX(0) scale(1);
@@ -3998,7 +4033,7 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .aglit-mini-chat-header .aglit-mini-chat-actions {
+  .aglit-mini-chat-controls :is(.aglit-mini-chat-actions, [data-chat-header-starred='false']) {
     transition: none;
   }
 }

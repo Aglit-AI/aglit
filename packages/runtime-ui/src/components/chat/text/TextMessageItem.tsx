@@ -2,6 +2,7 @@
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { TaskActivityCard } from '../shared/TaskActivityCard';
 import { ExpandableText } from '../../shared/ExpandableText';
+import { isManualTodoProofImage } from '../shared/todoActions';
 import { TaskLifecycleCard } from '../shared/TaskLifecycleCard';
 import { AgentHintCard } from './AgentHintCard';
 import './chat-message-appearance.css';
@@ -1353,7 +1354,12 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                       <ExpandableText
                         text={[item.content, item.completionSummary].filter(Boolean).join('\n\n')}
                         title="To-do completion"
-                        image={item.proofImagePath ? { src: item.proofImagePath, alt: 'To-do proof', previewOnly: true } : undefined}
+                        image={imagePath ? {
+                          src: imagePath,
+                          alt: 'To-do proof',
+                          previewOnly: true,
+                          containThumbnail: isManualTodoProofImage(imagePath),
+                        } : undefined}
                       >
                       {useSourcePreview ? (
                         <div className="mt-2 min-w-0 overflow-hidden rounded-md border border-[var(--aglit-line-soft)]">

@@ -1,8 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { reportLoadFailure, type FailureIds } from '../../utils/failureLog';
 
-export const LOAD_DEADLINE_MS = 10_000;
-
 /** A slow read remains loading. Only a failure reported by the loader shows Retry. */
 export function LoadState({
   what, error, onRetry, retryLabel = 'Retry', monitor = true, ids, className = '',
@@ -19,26 +17,19 @@ export function LoadState({
   const idsRef = useRef(ids);
   idsRef.current = ids;
   useEffect(() => {
-    if (!monitor && !error) return;
-    if (error) {
-      reportLoadFailure({ what, reason: error, waitedMs: Date.now() - startedAt.current, ...idsRef.current });
-      return;
-    }
-    startedAt.current = Date.now();
-    const timer = window.setTimeout(() => {
-      reportLoadFailure({
-        what,
-        reason: `No answer after ${LOAD_DEADLINE_MS / 1000} seconds`,
-        waitedMs: Date.now() - startedAt.current,
-        ...idsRef.current,
-      });
-    }, LOAD_DEADLINE_MS);
-    return () => window.clearTimeout(timer);
-  }, [error, monitor, what]);
+    if (!error) return;
+    reportLoadFailure({ what, reason: error, waitedMs: Date.now() - startedAt.current, ...idsRef.current });
+  }, [error, what]);
 
   if (!error) {
-    return <div role={monitor ? 'status' : undefined} data-load-state="loading" data-load-what={what} className={className}>
-      Loading chat…
+    return <div role={monitor ? 'status' : undefined} aria-label={monitor ? 'Loading chat' : undefined} data-load-state="loading" data-load-what={what} className={className}>
+      <div aria-hidden="true" className="mx-auto flex w-full max-w-lg flex-col gap-5">
+        <div className="aglit-skeleton-bar h-8 w-2/5 self-end rounded-2xl" />
+        <div className="flex flex-col gap-2">
+          <div className="aglit-skeleton-bar h-3 w-4/5" />
+          <div className="aglit-skeleton-bar h-3 w-3/5" />
+        </div>
+      </div>
     </div>;
   }
   return <div role="alert" data-load-state="failed" data-load-what={what} data-load-reason="error" className={className}>

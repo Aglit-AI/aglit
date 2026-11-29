@@ -90,15 +90,21 @@ private object AglitNotificationDecryptor {
     // Derive actions from verified content, never from provider category metadata.
     updated.remove("category")
     updated.remove("categoryId")
-    fun has(key: String) = decrypted.optString(key).isNotBlank()
+    fun has(key: String) = (decrypted.opt(key) as? String)?.isNotBlank() == true
+    val isClarification = decrypted.optString("type") == "task_clarification_required"
+    val hasQuestionTarget = has("nativeQuestionId") && has("id")
+    val isStalled = decrypted.optString("clarificationReason") == "stalled"
+    val suggestions = if (isClarification && hasQuestionTarget && !isStalled) clarificationSuggestions(decrypted) else null
     val category = if (!has("employeeId")) null else when (decrypted.optString("type")) {
       "tool_approval_required" -> when {
         !has("id") -> null
         has("sessionId") && decrypted.optBoolean("hasApprovalResource") -> "tool_approval_resource"
         else -> "tool_approval"
       }
-      // A question gets one Reply, as its Notifications card does.
-      "task_clarification_required" -> if (has("sessionId")) "session_reply" else null
+      "task_clarification_required" -> if (
+        has("sessionId") && !decrypted.optBoolean("nativeQuestionRequiresChat") &&
+        (if (decrypted.has("notificationSpec")) suggestions != null else hasQuestionTarget || isStalled)
+      ) "session_reply" else null
       "task_created", "task_updated",
       "session_completed", "session_error", "agent_message" ->
         if (has("sessionId")) "task_actions" else null
@@ -123,7 +129,9 @@ private object AglitNotificationDecryptor {
       else if (!decryptedToolReason.isNullOrEmpty()) decryptedToolReason
       else decryptedActionLabel
     if (!text.isNullOrEmpty()) {
-      updated["message"] = text
+      updated["message"] = if (isClarification && category == "session_reply" && suggestions != null) {
+        "$text\n\nSuggested replies: ${suggestions.joinToString(" · ")}"
+      } else text
     }
 
     val decryptedSubtitle = decrypted.optString("subtitle")
@@ -154,6 +162,26 @@ private object AglitNotificationDecryptor {
     updated["body"] = mergedBody.toString()
 
     return updated
+  }
+
+  private fun clarificationSuggestions(payload: JSONObject): List<String>? {
+    val spec = payload.optJSONObject("notificationSpec") ?: return null
+    if (spec.keys().asSequence().toSet() != setOf("version", "destination", "actions", "suggestedReplies") ||
+        spec.opt("version") != 1 || spec.opt("destination") != "chat") return null
+    val actions = spec.optJSONArray("actions") ?: return null
+    val reply = actions.optJSONObject(0) ?: return null
+    if (actions.length() != 1 || reply.length() != 2 || reply.opt("kind") != "reply" || reply.opt("label") != "Reply") return null
+    val choices = spec.optJSONArray("suggestedReplies") ?: return null
+    if (choices.length() !in 1..4) return null
+    val invalid = Regex("[\\p{Cc}\\p{Zl}\\p{Zp}\u202a-\u202e\u2066-\u2069]")
+    val suggestions = (0 until choices.length()).map { index ->
+      val choice = choices.opt(index) as? String ?: return null
+      if (choice.isBlank() || choice.trim() != choice || choice.toByteArray(Charsets.UTF_8).size > 48 || invalid.containsMatchIn(choice)) return null
+      choice
+    }
+    return suggestions.takeIf {
+      it.map { choice -> java.text.Normalizer.normalize(choice, java.text.Normalizer.Form.NFC) }.toSet().size == it.size
+    }
   }
 
   private fun rebuildRemoteMessage(

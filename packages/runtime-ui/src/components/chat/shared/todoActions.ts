@@ -3,6 +3,9 @@ import { normalizeToolIdentifier } from '../toolIdentifiers';
 export const TODO_ACTIONS = ['add', 'view', 'mark_done'] as const;
 export type TodoAction = (typeof TODO_ACTIONS)[number];
 
+export const isManualTodoProofImage = (src: string | undefined): boolean =>
+  /\/todos\/user-completed-[^/?#]+\.png(?:[?#]|$)/.test(src ?? '');
+
 const TODO_ACTION_ALIASES: Record<string, TodoAction> = {
   add: 'add',
   add_item: 'add',

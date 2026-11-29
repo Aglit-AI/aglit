@@ -40,6 +40,7 @@ import { SessionSubtasksTab } from '../components/chat/SessionSubtasksTab';
 import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
 import { TaskFilterPanel } from '../components/tasks/TaskFilterPanel';
+import { TaskReassignForm, type TaskReassignScope } from '../components/tasks/TaskReassignForm';
 import { FleetHealthButton } from '../components/tasks/FleetHealthDialog';
 import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
 import { taskMatchesCreator } from '../components/tasks/projectUserFilter';
@@ -54,6 +55,8 @@ import {
   getTaskDependencyIds,
   getTaskStatusBucket,
   isOnDemandTaskSummary,
+  taskCancellationReasons,
+  type TaskCancellationResolution,
 } from '../components/tasks/taskStatus';
 import {
   getLatestTaskActivity,
@@ -1775,24 +1778,44 @@ const buildInitialTaskSettingsDraft = (summary: P1ChatConversationSummary): Task
   };
 };
 
+const taskCancellationOptions = [
+  { resolution: 'cancelled', label: 'Cancel task' },
+  ...taskCancellationReasons,
+] as const;
+
+const taskCancellationNotes: Record<TaskCancellationResolution, string> = {
+  cancelled: 'Cancelled from task settings.',
+  duplicate: 'Marked as duplicate from task settings.',
+  wont_do: 'Marked as not needed from task settings.',
+};
+
+type TaskSettingsIntent = 'cancel_task' | 'complete_task' | 'reassign_task';
+type TaskSettingsBusyAction = 'save' | 'cancel' | 'duplicate' | 'reassign' | null;
+
 type TaskSettingsDialogProps = {
   summary: P1ChatConversationSummary | null;
   issueKey?: string;
-  busyAction: 'save' | 'cancel' | 'duplicate' | null;
+  intent: TaskSettingsIntent | null;
+  busyAction: TaskSettingsBusyAction;
+  reassignScope: TaskReassignScope | null;
+  onReassignBusyChange: (busy: boolean) => void;
+  onReassigned: () => void;
   onClose: () => void;
   onSave: (draft: TaskSettingsDraft) => Promise<void>;
-  onCancelTask: () => Promise<void>;
-  onMarkDuplicate: () => Promise<void>;
+  onCancelTask: (resolution: TaskCancellationResolution) => Promise<void>;
 };
 
 const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
   summary,
   issueKey,
+  intent,
   busyAction,
+  reassignScope,
+  onReassignBusyChange,
+  onReassigned,
   onClose,
   onSave,
   onCancelTask,
-  onMarkDuplicate,
 }: TaskSettingsDialogProps) {
   const [draft, setDraft] = React.useState<TaskSettingsDraft | null>(null);
   const [section, setSection] = React.useState<'settings' | 'subtasks'>('settings');
@@ -1818,8 +1841,33 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
   const isBusy = busyAction != null;
   const taskLabel = issueKey || summary.id;
   const taskRecord = getTaskSettingsRecord(summary);
+  const cancelOnly = intent === 'cancel_task';
+  const completeOnly = intent === 'complete_task';
+  const reassignOnly = intent === 'reassign_task';
+  const taskId = getSummaryTaskId(summary);
   const settingsLabel = 'Task settings';
   const isSystemTask = taskRecord.isSystemTask === true;
+  const cancellationControls = !isSystemTask ? (
+    <section className="rounded-lg border border-red-200 bg-red-50/70 p-4">
+      <NewTaskFieldLabel>Resolve task</NewTaskFieldLabel>
+      <p className="text-sm leading-5 text-neutral-600">
+        Keep audit history while ending this task with an explicit resolution.
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {taskCancellationOptions.map(({ resolution, label }) => (
+          <button
+            key={resolution}
+            type="button"
+            onClick={() => void onCancelTask(resolution)}
+            disabled={isBusy}
+            className="inline-flex h-9 items-center justify-center rounded-lg border border-red-300 bg-white px-3 text-sm font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-50"
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </section>
+  ) : null;
   const triggers = Array.isArray(taskRecord.trigger)
     ? taskRecord.trigger.filter(
         (entry): entry is Record<string, unknown> =>
@@ -1840,9 +1888,32 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
     });
   };
   return createPortal(
-    <Dialog isOpen onClose={() => { if (!isBusy) onClose(); }} title={settingsLabel} description={`Configure ${taskLabel}. Changes are saved to the task definition and its audit history.`}
+    <Dialog isOpen onClose={() => { if (!isBusy) onClose(); }} title={cancelOnly ? 'Cancel task' : completeOnly ? 'Complete task' : reassignOnly ? 'Reassign task' : settingsLabel} description={cancelOnly ? `Choose a resolution for ${taskLabel}.` : completeOnly ? `Confirm completion of ${draft.name}.` : reassignOnly ? `Choose an employee for ${draft.name}.` : `Configure ${taskLabel}. Changes are saved to the task definition and its audit history.`}
       showHeaderIcon={false} maxWidth="4xl" zIndex={100010}
       contentScrollable={false} contentClassName="flex min-h-0 flex-1 flex-col p-0">
+      {cancelOnly ? (
+        <div className="min-h-0 overflow-y-auto p-4 sm:p-6">{cancellationControls}</div>
+      ) : completeOnly ? (
+        <div className="flex justify-end gap-2 p-4 sm:p-6">
+          <button type="button" disabled={isBusy} onClick={onClose} className="rounded-lg border border-neutral-300 px-3 py-2 text-sm font-semibold disabled:opacity-50">
+            Back
+          </button>
+          <button type="button" disabled={isBusy} onClick={() => void onSave({ ...draft, status: 'completed' })} className="rounded-lg bg-neutral-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
+            Complete task
+          </button>
+        </div>
+      ) : reassignOnly ? (
+        <div className="min-h-0 overflow-y-auto p-4 sm:p-6">
+          {reassignScope && taskId ? (
+            <TaskReassignForm key={JSON.stringify([taskId, reassignScope.deviceId, reassignScope.sessionId])}
+              scope={reassignScope} taskId={taskId} ticket={taskLabel}
+              reason="Reassigned from the Tasks board. Take over this task and continue its remaining to-dos."
+              onBusyChange={onReassignBusyChange} onCompleted={onReassigned} />
+          ) : (
+            <p role="status" className="text-sm text-neutral-600">Reassignment requires access to this task’s linked chat.</p>
+          )}
+        </div>
+      ) : <>
         <nav aria-label="Task settings sections" className="flex gap-2 border-b border-neutral-100 px-4 py-2 sm:px-6">
           {(['settings', 'subtasks'] as const).map(tab => (
             <button
@@ -2052,38 +2123,7 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
               <TaskResultsEditor artifacts={draft.completionArtifacts} disabled={isBusy}
                 onChange={completionArtifacts => setDraft(current => current ? { ...current, completionArtifacts } : current)} />
             )}
-            {!isSystemTask ? (
-              <section className="rounded-lg border border-red-200 bg-red-50/70 p-4">
-                <NewTaskFieldLabel>Resolve task</NewTaskFieldLabel>
-                <p className="text-sm leading-5 text-neutral-600">
-                  Keep audit history while ending this task with an explicit resolution.
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void onMarkDuplicate()}
-                    disabled={isBusy}
-                    className="inline-flex h-9 items-center justify-center rounded-lg border border-neutral-300 bg-white px-3 text-sm font-semibold text-neutral-700 transition hover:bg-neutral-50 disabled:opacity-50"
-                  >
-                    {busyAction === 'duplicate' ? (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    ) : null}
-                    Mark as duplicate
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void onCancelTask()}
-                    disabled={isBusy}
-                    className="inline-flex h-9 items-center justify-center rounded-lg border border-red-300 bg-white px-3 text-sm font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-50"
-                  >
-                    {busyAction === 'cancel' ? (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    ) : null}
-                    Cancel task
-                  </button>
-                </div>
-              </section>
-            ) : null}
+            {cancellationControls}
           </div>
           <div className="flex items-center justify-end gap-2 border-t border-neutral-100 bg-white px-4 py-3 sm:px-6 sm:py-4">
             <button
@@ -2105,6 +2145,7 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
           </div>
         </form>
         )}
+      </>}
     </Dialog>,
     document.body
   );
@@ -2283,9 +2324,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   const [newTaskDialogOpen, setNewTaskDialogOpen] = React.useState(false);
   const [taskSettingsSummary, setTaskSettingsSummary] =
     React.useState<P1ChatConversationSummary | null>(null);
-  const [taskSettingsBusyAction, setTaskSettingsBusyAction] = React.useState<
-    'save' | 'cancel' | 'duplicate' | null
-  >(null);
+  const [taskSettingsBusyAction, setTaskSettingsBusyAction] = React.useState<TaskSettingsBusyAction>(null);
   const [newTaskDefaultColumnId] = React.useState<TaskStatusBucket>('draft');
   const [creatingTask, setCreatingTask] = React.useState(false);
   const [runningTaskId, setRunningTaskId] = React.useState<string | null>(null);
@@ -2295,9 +2334,12 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         employeeId: taskEmployeeId,
       }
     : undefined;
-  const createTaskMutation = useCreateTask(taskMutationScope, employeeDirectory.mutationsReady);
-  const updateTaskMutation = useUpdateTask(taskMutationScope, employeeDirectory.mutationsReady);
-  const runTaskMutation = useRunTask(taskMutationScope, employeeDirectory.mutationsReady);
+  const createTaskMutation = useCreateTask(
+    taskMutationScope, employeeDirectory.mutationsReady, employeeDirectory.mutationsError);
+  const updateTaskMutation = useUpdateTask(
+    taskMutationScope, employeeDirectory.mutationsReady, employeeDirectory.mutationsError);
+  const runTaskMutation = useRunTask(
+    taskMutationScope, employeeDirectory.mutationsReady, employeeDirectory.mutationsError);
   const { success: showSuccess, error: showError } = useToast();
   const taskWorkspace = remoteHeaderDevices.find(device => device.deviceId === taskDeviceId);
   const taskEmployeeName = employeeDirectory.sourceEmployee?.name ||
@@ -2858,10 +2900,51 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         : Promise.resolve({ success: true }),
     ]);
   }, [sessionHistoryMatchesCollection, loadRecentConversations, taskEmployeeId, tasksQuery]);
-  const handleOpenTaskSettings = React.useCallback((summary: P1ChatConversationSummary) => {
+  const [taskSettingsIntent, setTaskSettingsIntent] = React.useState<TaskSettingsIntent | null>(null);
+  const reassignScope = React.useMemo(() => {
+    if (taskSettingsIntent !== 'reassign_task' || !taskSettingsSummary || !taskDeviceId || !employeeDirectory.mutationsReady) return null;
+    const sessionId = getSummaryChatSessionId(taskSettingsSummary);
+    const employeeId = readTrimmedString(getTaskSettingsRecord(taskSettingsSummary).__remoteEmployeeId) ?? taskSettingsSummary.employeeId;
+    const summaryDeviceId = readTrimmedString(getSummaryContext(taskSettingsSummary)?.deviceId);
+    if (!sessionId || !employeeId || (summaryDeviceId && summaryDeviceId !== taskDeviceId)) return null;
+    return { deviceId: taskDeviceId, employeeId, sessionId };
+  }, [employeeDirectory.mutationsReady, taskDeviceId, taskSettingsIntent, taskSettingsSummary]);
+  const handledTaskActionRoute = React.useRef<string | null>(null);
+  const handleOpenTaskSettings = React.useCallback((summary: P1ChatConversationSummary, intent: typeof taskSettingsIntent = null) => {
     setTaskSettingsSummary(summary);
+    setTaskSettingsIntent(intent);
     setTaskSettingsBusyAction(null);
   }, []);
+  React.useEffect(() => {
+    if (!active || !routeTaskDeviceId || routeTaskDeviceId !== taskDeviceId || typeof window === 'undefined') return;
+    const openTaskAction = () => {
+      const { href, search } = window.location;
+      const params = new URLSearchParams(search);
+      const intent = params.get('taskAction');
+      if (params.get('client') !== 'mobile' || params.get('deviceId') !== routeTaskDeviceId ||
+          (intent !== 'cancel_task' && intent !== 'complete_task' && intent !== 'reassign_task')) {
+        handledTaskActionRoute.current = null;
+        return;
+      }
+      if (handledTaskActionRoute.current === href || taskSettingsBusyAction) return;
+      const taskId = params.get('taskId');
+      if (!taskId) return;
+      const summary = visibleTaskSummaries.find(candidate => getSummaryTaskId(candidate) === taskId);
+      if (!summary) return;
+      handledTaskActionRoute.current = href;
+      const status = getTaskStatusBucket(summary);
+      if (status === 'cancelled' || status === 'completed' || getTaskSettingsRecord(summary).isSystemTask === true) return;
+      if (intent === 'complete_task' && status !== 'ready_for_review') return;
+      handleOpenTaskSettings(summary, intent);
+    };
+    openTaskAction();
+    window.addEventListener('popstate', openTaskAction);
+    window.addEventListener('aglit:remote-route-change', openTaskAction);
+    return () => {
+      window.removeEventListener('popstate', openTaskAction);
+      window.removeEventListener('aglit:remote-route-change', openTaskAction);
+    };
+  }, [active, handleOpenTaskSettings, routeTaskDeviceId, taskDeviceId, taskSettingsBusyAction, visibleTaskSummaries]);
   const handleSaveTaskSettings = React.useCallback(
     async (draft: TaskSettingsDraft) => {
       if (!taskSettingsSummary || taskSettingsBusyAction) {
@@ -2884,15 +2967,18 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       try {
         const completionArtifacts = parseTaskCompletionArtifacts(draft.completionArtifacts);
         const status = draft.status === 'cancelled' ? 'completed' : draft.status;
+        const statusUpdate = draft.status === 'completed' && getTaskStatusBucket(taskSettingsSummary) === 'ready_for_review'
+          ? humanReviewCompletion
+          : { status };
         await updateTaskMutation.mutateAsync({
           taskId,
           updates:
-            taskRecord.isSystemTask === true
-              ? { status }
+            taskRecord.isSystemTask === true || taskSettingsIntent === 'complete_task'
+              ? statusUpdate
               : {
                   name: draft.name,
                   description: draft.description,
-                  status,
+                  ...statusUpdate,
                   completionArtifacts,
                   categories,
                   blockedByTaskIds,
@@ -2906,7 +2992,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         });
         await handleTasksChanged();
         setTaskSettingsSummary(null);
-        showSuccess('Task settings saved.');
+        showSuccess(taskSettingsIntent === 'complete_task' ? 'Task completed.' : 'Task settings saved.');
       } catch (error) {
         showError(error instanceof Error ? error.message : 'Failed to save task settings.');
       } finally {
@@ -2918,12 +3004,13 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       showError,
       showSuccess,
       taskSettingsBusyAction,
+      taskSettingsIntent,
       taskSettingsSummary,
       updateTaskMutation,
     ]
   );
   const resolveTaskFromSettings = React.useCallback(
-    async (resolution: 'cancelled' | 'duplicate') => {
+    async (resolution: TaskCancellationResolution) => {
       if (!taskSettingsSummary || taskSettingsBusyAction) {
         return;
       }
@@ -2932,17 +3019,14 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       const taskRecord = getTaskSettingsRecord(taskSettingsSummary);
       const deviceId = readTrimmedString(context?.deviceId);
       const employeeId = readTrimmedString(taskRecord.__remoteEmployeeId) ?? taskSettingsSummary.employeeId;
-      setTaskSettingsBusyAction(resolution === 'cancelled' ? 'cancel' : 'duplicate');
+      setTaskSettingsBusyAction('cancel');
       try {
         await updateTaskMutation.mutateAsync({
           taskId,
           updates: {
             status: 'completed',
             resolution,
-            resolutionNote:
-              resolution === 'duplicate'
-                ? 'Marked as duplicate from task settings.'
-                : 'Cancelled from task settings.',
+            resolutionNote: taskCancellationNotes[resolution],
           },
           ...(deviceId ? { deviceId } : {}),
           ...(employeeId ? { employeeId } : {}),
@@ -3536,6 +3620,10 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       />
       <TaskSettingsDialog
         summary={taskSettingsSummary}
+        intent={taskSettingsIntent}
+        reassignScope={reassignScope}
+        onReassignBusyChange={busy => setTaskSettingsBusyAction(busy ? 'reassign' : null)}
+        onReassigned={() => { void handleTasksChanged(); }}
         issueKey={
           taskSettingsSummary
             ? (issueKeyBySummaryId.get(taskSettingsSummary.id) ?? taskSettingsSummary.id)
@@ -3548,8 +3636,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           }
         }}
         onSave={handleSaveTaskSettings}
-        onCancelTask={() => resolveTaskFromSettings('cancelled')}
-        onMarkDuplicate={() => resolveTaskFromSettings('duplicate')}
+        onCancelTask={resolveTaskFromSettings}
       />
     </div>
   );

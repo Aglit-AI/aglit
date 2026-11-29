@@ -26,7 +26,7 @@ const documentation = [
   'await tab.cua.keypress({key:"Enter"}); await tab.cua.scroll({x,y,deltaX,deltaY});',
   'await tab.cdp.send(method, params); // exact tab, existing admission remains enforced',
   'await browser.tabs.list(); await tab.markHandoff(); await tab.close();',
-  'Only close temporary tabs this session created. Runtime close preserves user tabs.',
+  'Close temporary tabs you opened when you finish with them. Tabs you opened that stay unclaimed close about 10 minutes after the session ends; user tabs and markHandoff() tabs stay open.',
   'await cua.rewriteDocumentation(); // repeat this documentation'
 ].join('\n');
 const rpc = (method, params = {}) => {

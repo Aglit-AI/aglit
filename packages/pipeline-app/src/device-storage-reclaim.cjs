@@ -27,10 +27,16 @@ function reclaimForCapacityWait({ sourceRoots = [], log = () => {}, timeoutMs = 
     if (!localAppData || !/^[a-z]:[\\/]/i.test(localAppData)) return null;
     const collector = path.win32.join(localAppData, 'Aglit Storage Budget', 'storage-budget.exe');
     if (!fs.existsSync(collector)) return null;
-    const run = spawn(collector, ['--apply'], { encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 4 << 20, windowsHide: true });
+    const protectedRoots = sourceRoots.filter(root => root != null);
+    if (protectedRoots.some(root => typeof root !== 'string' || !/^[a-z]:[\\/]/i.test(root))) return null;
+    const run = spawn(collector, ['--apply'], { encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 4 << 20, windowsHide: true,
+      env: { ...process.env, AGLIT_STORAGE_PROTECTED_SOURCE_ROOTS: JSON.stringify(protectedRoots.map(root => path.win32.resolve(root))) },
+    });
     return summarize(run, log);
   }
   if (process.platform !== 'darwin' || !fs.existsSync(PYTHON)) return null;
+  const protectedRoots = sourceRoots.filter(root => root != null);
+  if (protectedRoots.some(root => typeof root !== 'string' || !path.isAbsolute(root))) return null;
   const installed = installedPath();
   const source = [...sourceRoots, path.resolve(__dirname, '../../..')]
     .filter(root => typeof root === 'string' && path.isAbsolute(root))
@@ -45,7 +51,8 @@ function reclaimForCapacityWait({ sourceRoots = [], log = () => {}, timeoutMs = 
   }
   const script = fs.existsSync(installed) ? installed : source;
   if (!script) return null;
-  const run = spawn(PYTHON, [script, '--pressure'], { encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 4 << 20 });
+  const run = spawn(PYTHON, [script, '--pressure'], { encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 4 << 20,
+    env: { ...process.env, AGLIT_STORAGE_PROTECTED_SOURCE_ROOTS: JSON.stringify(protectedRoots.map(root => path.resolve(root))) } });
   return summarize(run, log);
 }
 

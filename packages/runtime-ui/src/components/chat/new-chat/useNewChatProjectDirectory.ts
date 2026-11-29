@@ -142,11 +142,10 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
       const request = ++latestLoad;
       const version = revision.current;
       try {
-        const [result, preferenceDevice] = await Promise.all([
-          p1_systemTools.system({action: 'get_team_projects', employee_id: employeeId, ...(teamId ? {team_id: teamId} : {})}, 'Load synced projects from Console',
-            {employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false}),
-          deviceId ?? (account ? readNativeLocalDeviceId() : null),
-        ]);
+        const lastUsed = readLastUsedProject(account);
+        const preferenceDevice = deviceId ?? (lastUsed ? readNativeLocalDeviceId() : null);
+        const result = await p1_systemTools.system({action: 'get_team_projects', employee_id: employeeId, ...(teamId ? {team_id: teamId} : {})}, 'Load synced projects from Console',
+          {employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false});
         if (!current || request !== latestLoad || version !== revision.current || activeIdentity.current !== identity) return;
         const data = result.data;
         const shared = sharedProjects(data);
@@ -162,12 +161,16 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
           return;
         }
         catalog.current = {scope, projects: shared};
+        setSelection(previous => previous.scope === scope
+          ? {...previous, projects: recentProjects(null, shared, readProjects(scope), true)}
+          : {scope, path: null, projects: recentProjects(null, shared, readProjects(scope), true)});
+        setFailure({scope, error:''});
         const local = saved.path, rememberedId = saved.id;
         const remembered = shared.find(project => project.enabled && (rememberedId ? project.id === rememberedId : !!local &&
           (pathKey(project.path) === pathKey(local) || project.mountedPath === local)));
-        const lastUsed = readLastUsedProject(account);
-        const preferred = lastUsed?.deviceId === preferenceDevice ? shared.find(project => project.enabled &&
+        const preferred = !remembered && lastUsed && lastUsed.deviceId === (await preferenceDevice) ? shared.find(project => project.enabled &&
           (pathKey(project.path) === pathKey(lastUsed.path) || project.mountedPath === lastUsed.path)) : undefined;
+        if (!current || request !== latestLoad || version !== revision.current || activeIdentity.current !== identity) return;
         const selected = (remembered ?? preferred)?.path ?? defaultProject(shared, readProjects(scope))?.path ?? null;
         const project = shared.find(item => item.enabled && item.path === selected);
         if (!reviewOnly && project?.requires_mount) {

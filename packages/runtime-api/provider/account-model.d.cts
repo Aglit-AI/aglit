@@ -4,6 +4,6 @@ export type AccountModelCatalog = Readonly<{
 }>;
 export function resolveModelProxyPreference(options:{session?:boolean;agent?:boolean}):boolean;
 export function resolveModelExecutionSelection(options:{provider:string;model?:string|null;catalog:AccountModelCatalog;useModelProxy?:boolean}):{
-  harnessProvider:'codex';provider:string;model:string;useModelProxy:boolean;
+  harnessProvider:'codex'|'gemini';provider:string;model:string;useModelProxy:boolean;
 };
 export function selectCodexAccountModel(options:{provider:string;model?:string|null;catalog:AccountModelCatalog}):{provider:'codex';model:string};

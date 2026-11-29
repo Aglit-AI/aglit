@@ -3,6 +3,7 @@ import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/install
 import { resolveNotificationSessionScope, resolveLocalAttentionOwner } from './notification-session-scope';
 import { preparePrivatePushPayload } from './private-push-payload';
 import { subscribeMobileSignInNotifications } from './mobile-sign-in-notification';
+import { createClarificationNotificationSpec } from './notification-spec';
 import { RemoteSessionService } from './remote-session-service';
 import { resolveTrustedNotificationRecipient } from './trusted-notification-recipient';
 import type {
@@ -1633,7 +1634,7 @@ export class PushNotificationService {
                   ),
                 };
               }
-              let encryptedPayload = this.authenticateNotificationEnvelope(
+              const encryptedPayload = this.authenticateNotificationEnvelope(
                 encryptNotificationPayload(
                   device.encryptionPublicKey,
                   compactSignedNativePayload(payload.type === 'tool_approval_required'
@@ -1662,10 +1663,20 @@ export class PushNotificationService {
               if (Buffer.byteLength(JSON.stringify(nativePayload), 'utf8') > 3800) {
                 const smaller = compactSignedNativePayload(deviceSensitivePayload, 128, 64);
                 for (const key of ['taskName', 'displayName', 'actionLabel', 'agentName', 'taskTicketId', 'toolReason', 'approvalRequest']) delete smaller[key];
-                encryptedPayload = this.authenticateNotificationEnvelope(
-                  encryptNotificationPayload(device.encryptionPublicKey, smaller), device, sourceDeviceId
-                );
-                nativePayload = { ...sanitizedPayload, data: { ...baseData, encryptedPayload } };
+                const encryptSmaller = () => ({
+                  ...sanitizedPayload,
+                  data: {
+                    ...baseData,
+                    encryptedPayload: this.authenticateNotificationEnvelope(
+                      encryptNotificationPayload(device.encryptionPublicKey, smaller), device, sourceDeviceId
+                    ),
+                  },
+                });
+                nativePayload = encryptSmaller();
+                if (smaller.notificationSpec && Buffer.byteLength(JSON.stringify(nativePayload), 'utf8') > 3800) {
+                  delete smaller.notificationSpec;
+                  nativePayload = encryptSmaller();
+                }
               }
               if (Buffer.byteLength(JSON.stringify(nativePayload), 'utf8') > 3800) {
                 throw new Error('Signed notification exceeds native provider size budget');
@@ -1916,6 +1927,7 @@ export class PushNotificationService {
       toolExecutionId?: string;
       reason?: 'question' | 'stalled';
       nativeQuestionId?: string | null;
+      nativeQuestionChoices?: readonly string[];
       imageUrl?: string;
       allowedNotificationRecipientEmails?: string[];
     }
@@ -1961,12 +1973,16 @@ export class PushNotificationService {
     const nativeQuestionId = options?.nativeQuestionId;
     const nativeQuestionRequestId = options?.toolExecutionId;
     const canReply = stalled || Boolean(nativeQuestionId && nativeQuestionRequestId);
+    const notificationSpec = !stalled && canReply
+      ? createClarificationNotificationSpec(options?.nativeQuestionChoices)
+      : undefined;
     const sensitivePayload = {
       type: 'task_clarification_required',
       title,
       body,
       employeeId,
       sessionId,
+      ...(notificationSpec ? { notificationSpec } : {}),
       ...(stalled ? { clarificationReason: 'stalled' } : nativeQuestionId && nativeQuestionRequestId
         ? { nativeQuestionId, id: nativeQuestionRequestId } : { nativeQuestionRequiresChat: true }),
       ...notificationActionCredentialPayload(actionCredential),

@@ -27,7 +27,7 @@ type RuntimeOptions = {
   sharedMemories?(input:{memory_query?:string;memory_path?:string}):Promise<unknown>;
   models?(): Promise<Array<{ id: string; name: string }>>;
   modelSettings?(): { useModelProxy: boolean; connectionId: string | null };
-  modelCatalog?(useModelProxy?: boolean, connectionId?: string | null): Promise<{ models: Array<{ id: string; name: string; provider?: string }>; accounts: import('@aglit-ai/types').RuntimeApi.ModelConnectionSnapshot['connections']; proxyingEnabled: boolean }>;
+  modelCatalog?(useModelProxy?: boolean, connectionId?: string | null, localOnly?: boolean): Promise<{ models: Array<{ id: string; name: string; provider?: string }>; accounts: import('@aglit-ai/types').RuntimeApi.ModelConnectionSnapshot['connections']; proxyingEnabled: boolean }>;
   voiceAvailable?(): Promise<boolean>;
   voiceGeneration?(): number;
   settings?(): { enableAutopilotByDefault: boolean; riskInstructions: string; skillNotes: string; voiceGender?: 'female' | 'male' };
@@ -210,7 +210,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     return conversation;
   }
 
-  async function nativeSettingsOperation(input:PrivateNativeRuntimeRequest):Promise<any> {
+  async function nativeSettingsOperation(input:PrivateNativeRuntimeRequest, localOnly = false):Promise<any> {
     switch(input.operationId) {
           case 'updateAgentCodexMemory': {
             if (!options.updateMemory) throw new Error('Native memory editing unavailable');
@@ -225,7 +225,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             if (Array.isArray(requestedConnection)) throw new Error('One model connection required');
             const connectionId = useModelProxy ? requestedConnection ?? saved.connectionId : null;
             if (!options.models || !options.modelCatalog && (connectionId !== null || useModelProxy)) throw new Error('Account model catalog unavailable');
-            const value = options.modelCatalog ? await options.modelCatalog(useModelProxy, connectionId) : { models: await options.models(), accounts: [], proxyingEnabled: false };
+            const value = options.modelCatalog ? await options.modelCatalog(useModelProxy, connectionId, localOnly) : { models: await options.models(), accounts: [], proxyingEnabled: false };
             return ({ success: true, accounts: value.accounts, proxyingEnabled: value.proxyingEnabled,
               settings: { provider: options.state().provider ?? 'codex', model: options.state().model, ...saved },
               catalog: { defaultModel: options.state().model, models: value.models.map(model => ({ ...model, provider: ('provider' in model ? model.provider : undefined) ?? options.state().provider ?? 'codex' })) } });
@@ -321,7 +321,8 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     const input={version:1,operationId,pathParams:{employeeId:sessions.employeeId},query,...(body?{body}: {})} as PrivateNativeRuntimeRequest;
     if(body)input.body=Object.fromEntries(Object.entries(body).filter(([,value])=>value!==undefined));
     admit(input);
-    const result=await nativeSettingsOperation(input);
+    const result=await nativeSettingsOperation(input, operationId === 'getAgentModelCatalog' && args.local_only === true);
+    admit(input);
     if(args.model_action==='catalog')return {action:args.action,catalog_result:result};
     if(args.model_action==='select')return {action:args.action,...result};
     if(args.action==='update_agent_settings'&&['skills','memories'].includes(String(args.section))){
@@ -597,7 +598,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
               const sessionId = selectors[0] as string;
               data = await sessions.todo(sessionId, values);
               if (values.action !== 'view') await options.tasks?.reconcileTodoReview(sessionId, values.action === 'add');
-            } else data = await options.tasks!.execute(values);
+            } else data = await options.tasks!.execute(values, typeof selectors[0] === 'string' ? selectors[0] : undefined);
             if (projectPreferences || projectRead || projectSchemaRead) admit(input);
             return response(200, { jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: JSON.stringify(data) }], _meta: { result: data } } });
           }

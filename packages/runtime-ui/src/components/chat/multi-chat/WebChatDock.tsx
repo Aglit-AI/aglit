@@ -1113,7 +1113,7 @@ export function WebChatDock({
                     ...chat,
                     // A saved layout does not authorize exposing the original title or reading metadata.
                     sessionId: '',
-                    title: chat.minimized && restoringSavedChats ? 'Loading chat…' : 'Chat',
+                    title: 'Chat',
                     participants: [],
                     taskId: null,
                     ticketLabel: null,

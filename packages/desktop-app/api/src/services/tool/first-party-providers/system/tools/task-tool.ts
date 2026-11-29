@@ -2956,6 +2956,7 @@ this.notifyTaskCreated(
       sessionId, authorizedEmployeeId: employeeId,
       requiredTaskId: task.id, requirePersistedScope: true,
     });
+    const resolution = args.resolution === 'duplicate' || args.resolution === 'wont_do' ? args.resolution : 'cancelled';
     const reason = 'Cancelled from Notifications; remaining work was cancelled.';
     const transfer = await import('../../../../devices/task-reassignment');
     // The person cancelled this task on its original computer, after the same checks
@@ -2968,7 +2969,7 @@ this.notifyTaskCreated(
     let forwarded: CallToolResult | undefined;
     try {
       forwarded = await transfer.forwardReassignedTaskOperation(storage, task.id, {
-        action: 'update', taskId: task.id, status: 'completed', resolution: 'cancelled', resolutionNote: reason,
+        action: 'update', taskId: task.id, status: 'completed', resolution, resolutionNote: reason,
         ...(typeof args.x_aglit_ai_tool_reason === 'string' ? { x_aglit_ai_tool_reason: args.x_aglit_ai_tool_reason } : {}),
       }, { ...context, id: context?.id ?? task.id,
         abortSignal: context?.abortSignal ? AbortSignal.any([context.abortSignal, wait]) : wait });
@@ -2988,7 +2989,7 @@ this.notifyTaskCreated(
     const source = await this.taskService.getTaskForLifecycle(task.id);
     if (source && source.status !== 'completed' && source.status !== 'cancelled') {
       await this.taskService.updateTask(task.id, { status: 'completed', nextRunAt: null,
-        resolution: adopted ? adopted.resolution : 'cancelled',
+        resolution: adopted ? adopted.resolution : resolution,
         resolutionNote: adopted
           ? (typeof adopted.resolutionNote === 'string' && adopted.resolutionNote.trim()
             ? adopted.resolutionNote : 'Already resolved on the receiving computer.')
@@ -3059,6 +3060,7 @@ this.notifyTaskCreated(
     const cancelled = schedulerCancelled || orphanCancelled;
 
     if (terminatingSession && employeeId) {
+      const resolution = args.resolution === 'duplicate' || args.resolution === 'wont_do' ? args.resolution : 'cancelled';
       const reason = 'Terminated from Notifications; remaining work was cancelled.';
       await releaseProviderInvocationsForSession(terminatingSession, { reason, pausedByUser: true });
       const todos = container.resolve(SessionTodoService);
@@ -3066,7 +3068,7 @@ this.notifyTaskCreated(
       for (const item of summary.unresolvedItems) {
         if (item.type !== 'message') await todos.markCancelled(employeeId, terminatingSession, item.id, 'no_longer_needed', reason);
       }
-      const closed = await this.taskService.updateTask(task.id, { status: 'cancelled', nextRunAt: null, resolution: 'cancelled', resolutionNote: reason });
+      const closed = await this.taskService.updateTask(task.id, { status: 'cancelled', nextRunAt: null, resolution, resolutionNote: reason });
       if (closed.status !== 'cancelled') return this.createErrorResult('The task could not be verified as cancelled.');
       this.notifyTaskUpdated(materializeTaskForOutput(closed), args._publicApiAccessToken);
       return this.createSuccessResult({ success: true, action: 'cancel', taskId: task.id, cancelled: true });

@@ -65,6 +65,38 @@ type SharedStarRead = { at: number; promise: Promise<StarRead>; snapshot?: StarR
 const sharedReads = new Map<string, SharedStarRead>();
 const STAR_SNAPSHOT_REUSE_MS = 5 * 60_000;
 const legacyReads = new Map<string, { at: number; promise: Promise<Choice[]> }>();
+// Each open chat card asks about its own chat, but they share a handful of device/employee
+// lists. Read each list once per account and filter per chat, instead of one device round
+// trip per card (18 open cards issued 15+ reads on every employee switch).
+const targetReads = new Map<string, { at: number; promise: Promise<Choice[]> }>();
+
+function readTargetStarChoices(accountKey: string, target: DeviceScope): Promise<Choice[]> {
+  const key = JSON.stringify([accountKey, target.deviceId, target.employeeId]);
+  const now = Date.now();
+  for (const [entryKey, entry] of targetReads) {
+    if (now - entry.at >= SHARED_READ_REUSE_MS) targetReads.delete(entryKey);
+  }
+  const cached = targetReads.get(key);
+  if (cached) return cached.promise;
+  const promise = (async () => {
+    const runtime = getRuntimeAPI();
+    const choices: Choice[] = [];
+    let after: string | undefined;
+    do {
+      const page = await runtime.listDeviceChatStars({ ...target, after });
+      choices.push(...page.choices);
+      if (page.nextCursor === after && after !== undefined) throw new Error('Invalid star cursor');
+      after = page.nextCursor;
+    } while (after);
+    return choices;
+  })();
+  const entry = { at: now, promise };
+  targetReads.set(key, entry);
+  promise.catch(() => {
+    if (targetReads.get(key) === entry) targetReads.delete(key);
+  });
+  return promise;
+}
 // A failed read keeps the stars already shown and retries on this schedule.
 const STAR_READ_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000];
 
@@ -104,14 +136,17 @@ function readRemoteStarChoices(accountKey: string, targetKey: string, viewerEmai
     const scopeKey = (target: DeviceScope) => JSON.stringify([target.deviceId, target.employeeId]);
     for (let offset = 0; offset < targets.length; offset += 4) {
       await Promise.all(targets.slice(offset, offset + 4).map(async target => {
-        let after: string | undefined;
         try {
-          do {
-            const page = await runtime.listDeviceChatStars({ ...target, after, chatId });
-            deviceChoices.push(...page.choices);
-            if (page.nextCursor === after && after !== undefined) throw new Error('Invalid star cursor');
-            after = page.nextCursor;
-          } while (after);
+          let choices: Choice[];
+          try {
+            choices = await readTargetStarChoices(accountKey, target);
+          } catch (error) {
+            // A viewer of one shared chat may lack employee-wide history access; that
+            // chat's own star stays readable through the per-chat check.
+            if (!chatId || (error as { status?: unknown } | null)?.status !== 403) throw error;
+            choices = (await runtime.listDeviceChatStars({ ...target, chatId })).choices;
+          }
+          deviceChoices.push(...(chatId ? choices.filter(choice => choice.sessionId === chatId) : choices));
           readable.add(scopeKey(target));
         } catch (error) {
           // A device on an older app has no star endpoint and answers 404
@@ -282,6 +317,9 @@ export function useChatStars(
       if (!detail || detail.accountKey !== accountKey) return;
       for (const key of sharedReads.keys()) {
         if ((JSON.parse(key) as [string, string])[0] === accountKey) sharedReads.delete(key);
+      }
+      for (const key of targetReads.keys()) {
+        if ((JSON.parse(key) as [string])[0] === accountKey) targetReads.delete(key);
       }
       acknowledged.current.set(chatStarIdentity(detail.choice), {
         choice: detail.choice,

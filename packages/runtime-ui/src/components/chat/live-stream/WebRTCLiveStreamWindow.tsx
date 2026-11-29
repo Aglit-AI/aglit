@@ -563,6 +563,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     frameToActionMap.size,
     visualFrames.length,
   ]);
+  const requiresFocusedWindow = streamType === 'desktop' && remoteRuntimeState.enabled &&
+    !isPrivateNativeRuntimeView() && !isMobileNativeRuntimeView() && !isElectronDesktopContext();
   const {
     restartNonce,
     setRestartNonce,
@@ -592,6 +594,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     webRtcVideoRef,
   } = useWebRtcViewerState({
     registeredDeviceId,
+    requiresFocusedWindow,
     sessionId,
     streamId: webrtcStreamId,
   });
@@ -997,6 +1000,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     streamType,
     webRtcConnectTimeoutRef,
     webRtcClientActive,
+    releaseInactiveDesktopViewer: requiresFocusedWindow,
     webRtcConnected,
     webRtcConnectedRef,
     webRtcInputReliableChannelRef,

@@ -118,6 +118,8 @@ import { openStreamAuditTarget } from '../multi-chat/streamAuditNavigation';
 import { openRegisteredDeviceStream } from '../live-stream/registeredDeviceStreamNavigation';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
 import { saveChatModelSelection, type ChatModelPickerProps } from '../shared/ChatModelPicker';
+import { TaskReassignForm } from '../../tasks/TaskReassignForm';
+import { sendTaskContinue, TaskChatContinueButton } from '../../tasks/TaskContinueButton';
 import {
   SKETCH_APP_ICON,
   SKETCH_APP_ID,
@@ -6886,8 +6888,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const chatModelSettings = currentSession?.sessionContext?.providerSettings;
   const chatModelDefaults = resolvedApiAgent?.providerSettings ?? agent?.providerSettings;
   const hasChatModelSelection = Boolean(chatModelSettings?.chatEndpointId || (
-    chatModelSettings?.chatModel && chatModelDefaults?.chatModel &&
-    (chatModelSettings.chatModel !== chatModelDefaults.chatModel || chatModelSettings.chatProvider !== chatModelDefaults.chatProvider)
+    chatModelSettings?.chatModel &&
+    (chatModelSettings.chatModel !== chatModelDefaults?.chatModel || chatModelSettings.chatProvider !== chatModelDefaults?.chatProvider)
   ));
   const chatModelPicker: ChatModelPickerProps | undefined = settingsSessionId && employeeId && !nativeHistoryReadOnly ? {
     employeeId,
@@ -7368,6 +7370,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {audioPlayback ? (
           <SessionAudioPlayer playback={audioPlayback} onDismiss={dismissAudioPlayback} />
         ) : null}
+        {linkedTaskId && settingsSessionId && employeeId && canUseSessionActions && isStoppedSession &&
+          (!isPublicLayout || isMobileEmbeddedPublicChat) && !nativeHistoryReadOnly && !pendingNativeInput && !hasPendingApprovalSignal &&
+          persistedTaskMetadata?.status !== 'completed' && persistedTaskMetadata?.status !== 'cancelled' && (
+            <TaskChatContinueButton
+              key={JSON.stringify([effectiveRemoteDeviceId, employeeId, settingsSessionId])}
+              disabled={effectiveLoading || localSendPending || modelSavePending || isConnectionDegraded}
+              onSend={async clientMessageId => {
+                const deviceId = resolveSessionActionDeviceId(sessionForTimeline, null, effectiveRemoteDeviceId);
+                if ((runtimeAPI.hasScopedRemoteContext() || runtimeAPI.isSharedRemoteContext()) && !deviceId) {
+                  throw new Error('Unable to send because the session device could not be resolved.');
+                }
+                await sendTaskContinue(runtimeAPI.instance, { deviceId, employeeId, sessionId: settingsSessionId }, clientMessageId);
+                void hydrateSession(settingsSessionId, { force: true });
+              }}
+              onError={showError}
+            />
+          )}
         <ChatInputPanel
           sessionId={sessionIdForStreams ?? voiceSessionId}
           attachmentStorageKey={attachmentKey}
@@ -7402,6 +7421,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             stopAvailable
           }
           quotaNotice={providerQuotaNotice ?? undefined}
+          modelPicker={chatModelPicker}
+          taskReassignment={chatModelPicker && canUseSessionActions && employeeId && settingsSessionId ? (
+            <TaskReassignForm
+              key={`${effectiveRemoteDeviceId}:${employeeId}:${settingsSessionId}`}
+              compact
+              currentEmployeeName={resolvedAgentName}
+              taskId={linkedTaskId ?? undefined}
+              disabled={persistedTaskMetadata?.status === 'completed' || persistedTaskMetadata?.status === 'cancelled'}
+              scope={{ deviceId: effectiveRemoteDeviceId, employeeId, sessionId: settingsSessionId }}
+            />
+          ) : undefined}
           todo={{
             onEnqueueClick: canReplyToNativeInput ? handleSend : handleQueue,
             onQueuePendingMessage: canReplyToNativeInput ? handleSend : handleQueuePendingMessage,
@@ -7417,7 +7447,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               sessionId: sessionIdForStreams,
               quickActions: linkedTaskId && employeeId && sessionIdForStreams && !nativeHistoryReadOnly && persistedTaskMetadata?.status !== 'completed' && persistedTaskMetadata?.status !== 'cancelled' ? (
                 <div role="group" aria-label="Quick Actions" className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="font-semibold">Quick Actions</span>
                   {(['cancel', 'complete'] as const).map(action => (
                     <button key={action} type="button" disabled={checklistAction !== null}
                       className="rounded-md border border-current/25 px-2 py-1 hover:bg-current/10 disabled:opacity-50"
@@ -7440,7 +7469,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                             }
                             await updateChecklistTask.mutateAsync({ taskId: linkedTaskId, employeeId, deviceId: scope.deviceId, updates: humanReviewCompletion });
                           }
-                          showInfo(action === 'cancel' ? 'Task cancelled.' : 'Task completed.');
+                          if (action === 'cancel') showInfo('Task cancelled.');
                         } catch (error) {
                           showError(error instanceof Error ? error.message : 'Could not update the task.');
                         } finally {

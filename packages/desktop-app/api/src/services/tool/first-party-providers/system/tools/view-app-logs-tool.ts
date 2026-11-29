@@ -1,12 +1,12 @@
 import type { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { matchesLogContext, parseLogContext } from '../../../../../utils/log-entry-context';
 import type { LoggingContext } from '../../../../../utils/logging-context';
+import { PathManager } from '../../../../../utils/path-manager';
 
 const DEFAULT_LINES = 100;
 const MAX_LINES = 1000;
@@ -27,32 +27,6 @@ interface LogEntry extends LoggingContext {
   level?: string;
   message: string;
   source?: string;
-}
-
-/**
- * Determine if we're running in development mode
- */
-function isDevMode(): boolean {
-  if (process.env.NODE_ENV === 'production') return false;
-  if (process.env.NODE_ENV === 'development') return true;
-  // Default to checking for dev indicators
-  return process.execPath?.includes('node_modules') || process.execPath?.includes('dist-electron');
-}
-
-/**
- * Get the log directory based on environment
- */
-function getLogDirectory(): string {
-  // Use platform-standard paths (matches Electron's app.getPath('userData'))
-  const appName = isDevMode() ? 'Aglit AI (Dev)' : 'Aglit AI';
-  if (process.platform === 'darwin') {
-    return path.join(os.homedir(), 'Library', 'Application Support', appName, 'logs');
-  }
-  if (process.platform === 'win32') {
-    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
-    return path.join(appData, appName, 'logs');
-  }
-  return path.join(os.homedir(), '.config', appName, 'logs');
 }
 
 /**
@@ -219,7 +193,7 @@ Supports filtering by source, level, time range, search patterns, and exact task
     };
 
     const effectiveLevel = errorsOnly ? 'error' : level;
-    const logDir = getLogDirectory();
+    const logDir = path.join(PathManager.getUserDataPath(), 'logs');
 
     try {
       const filenames = getLogFilename(source);

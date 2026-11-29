@@ -1,5 +1,5 @@
 import { parseDeepLink } from '../links/mobileDeepLinks';
-import type { PipelineNavigationTarget } from '../types/mobileApp';
+import type { PipelineNavigationTarget, TaskNavigationTarget } from '../types/mobileApp';
 import {
   readChatSessionTarget, RuntimeApiEndpoint, type ChatModeParam, type ChatSessionTarget,
   type createRuntimeApiClient, type SessionConversation, type SessionMessageAttachment,
@@ -16,7 +16,7 @@ export type NotificationChatTarget = ChatSessionTarget & {
 };
 
 type OpenPipelineAction = { kind: 'open_pipeline'; target: PipelineNavigationTarget & { deviceId: string; employeeId: string } };
-type OpenTaskAction = { kind: 'open_task'; target: { deviceId: string; taskId: string } };
+type OpenTaskAction = { kind: 'open_task'; target: TaskNavigationTarget & { deviceId: string } };
 type OpenChatAction = { kind: 'open'; target: NotificationChatTarget; followUp: string | null };
 type ReplyChatAction = {
   kind: 'reply';
@@ -51,6 +51,31 @@ const readNonEmptyString = (data: NotificationTargetData, key: string): string |
   const value = data[key];
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function allowsClarificationSpecReply(value: unknown): boolean {
+  if (!isRecord(value) || Object.keys(value).length !== 4 || value.version !== 1 ||
+      value.destination !== 'chat' || !Array.isArray(value.actions) || value.actions.length !== 1) return false;
+  const action: unknown = value.actions[0];
+  if (!isRecord(action) || Object.keys(action).length !== 2 || action.kind !== 'reply' || action.label !== 'Reply') return false;
+  const choices = value.suggestedReplies;
+  if (!Array.isArray(choices) || choices.length < 1 || choices.length > 4) return false;
+  const unique = new Set<string>();
+  for (const choice of choices) {
+    if (typeof choice !== 'string' || !choice || choice.trim() !== choice ||
+        /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/.test(choice)) return false;
+    try {
+      if (encodeURIComponent(choice).replace(/%[0-9A-F]{2}/g, ' ').length > 48) return false;
+    } catch {
+      return false;
+    }
+    unique.add(choice.normalize('NFC'));
+  }
+  return unique.size === choices.length;
+}
 
 const hasProofImage = (data: NotificationTargetData): boolean =>
   Boolean(readNonEmptyString(data, 'proofImageUrl') ?? readNonEmptyString(data, 'imageUrl'));
@@ -180,6 +205,13 @@ export function readMobileNotificationAction(
     return isTodoNotification && todoId ? { kind: 'reopen_todo', target: scope, text, todoId } : null;
   }
 
+  if (actionIdentifier === 'cancel_task' || actionIdentifier === 'reassign_task' || actionIdentifier === 'complete_task') {
+    const taskId = readNonEmptyString(data, 'taskId');
+    if ((type !== 'task_created' && type !== 'task_updated') || data.pipelineId !== undefined ||
+        !taskId || !/^[A-Za-z0-9._:-]{1,200}$/.test(taskId)) return null;
+    return { kind: 'open_task', target: { deviceId: data.deviceId, taskId, action: actionIdentifier } };
+  }
+
   const isReply = actionIdentifier === 'reply' || actionIdentifier === 'send_clarification';
   if (isReply && (!text || !scope)) return null;
   if (!isReply && actionIdentifier !== 'view_notification' && actionIdentifier !== 'view_session') return null;
@@ -224,7 +256,9 @@ export function readMobileNotificationAction(
   };
   if (isReply) {
     if (type === 'task_clarification_required') {
-      if (data.nativeQuestionRequiresChat === true) return null;
+      if (data.nativeQuestionRequiresChat === true || data.nativeQuestionRequiresChat === 'true') return null;
+      if (data.notificationSpec !== undefined && (data.clarificationReason === 'stalled' ||
+          !allowsClarificationSpecReply(data.notificationSpec))) return null;
       const questionId = readNonEmptyString(data, 'nativeQuestionId');
       const requestId = readNonEmptyString(data, 'id');
       if (questionId && requestId) return { kind: 'reply', target, text, question: { requestId, questionId } };

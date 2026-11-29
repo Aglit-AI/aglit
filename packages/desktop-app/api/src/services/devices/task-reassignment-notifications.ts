@@ -28,7 +28,8 @@ export async function notifyTaskHandoff(storage: FileStorageManager, value: Task
     const to = value.destinationName || value.destination.employeeId;
     const failure = event === 'refused' || event === 'overdue';
     const title = event === 'requested' ? 'Task hand-off started' : event === 'refused' ? 'Task hand-off refused'
-      : event === 'overdue' ? 'Task hand-off is still pending' : event === 'transferred' ? 'Task reassigned' : 'Reassigned task settled';
+      : event === 'overdue' ? 'Task hand-off is still pending'
+      : event === 'transferred' ? `${from} handed off ${value.ticketId || value.taskId} to ${to}` : 'Reassigned task settled';
     // Reassignment admission requires the original installed task owner. Name that
     // verified actor rather than inferring a person from the signed-in account.
     const body = (`Task hand-off from ${from} to ${to}. Reason: ${value.reason}. ` +

@@ -173,7 +173,11 @@ export const serializeRecentConversationSummary = (
           : undefined;
 
   const nativeActive = sessionContext?.nativeHistory === true && fullConversation.status === 'active';
-  let status: 'active' | 'paused' | 'completed' = !activeEntry && nativeActive ? 'active' : 'completed';
+  const unownedTaskTurn = !activeEntry && nativeActive && sessionContext?.nativeSelected === true &&
+    typeof sessionContext.taskId === 'string' &&
+    ((sessionContext.todoSummary as { unresolved?: number } | undefined)?.unresolved ?? 0) > 0;
+  let status: 'active' | 'paused' | 'completed' = unownedTaskTurn ? 'paused' :
+    !activeEntry && nativeActive ? 'active' : 'completed';
   if (activeEntry?.status === 'active' || activeEntry?.status === 'starting') {
     // Approval is an active provider state. The separate hasPendingApproval/pausedAction fields
     // render the approval card without making the chat look stopped.
@@ -184,7 +188,8 @@ export const serializeRecentConversationSummary = (
   if (activeEntry?.status === 'stopped' && activeEntry.awaitingUserMessage === true) {
     status = 'paused';
   }
-  const nominalExecutionStatus = activeEntry?.executionStatus ?? (nativeActive && !activeEntry ? 'running' : 'completed');
+  const nominalExecutionStatus = activeEntry?.executionStatus ??
+    (unownedTaskTurn ? 'interrupted' : nativeActive && !activeEntry ? 'running' : 'completed');
   const { executionStatus, unfinished } = resolveTodoAwareExecutionStatus(nominalExecutionStatus, sessionContext);
   if (unfinished) status = 'paused';
   const awaitingUserMessage = activeEntry?.awaitingUserMessage === true;

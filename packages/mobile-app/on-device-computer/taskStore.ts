@@ -187,13 +187,13 @@ export class NativeTaskStore {
 
   hasActiveWork() { return this.pendingRequests > 0 || this.pumping || this.currentRun !== null || this.snapshot.runs.some(run => run.status === 'running'); }
 
-  execute(value: unknown): Promise<Record<string, unknown>> {
+  execute(value: unknown, sessionId?: string): Promise<Record<string, unknown>> {
     this.pendingRequests++;
-    const pending = this.requests.then(() => this.executeRequest(value));
+    const pending = this.requests.then(() => this.executeRequest(value, sessionId));
     this.requests = pending.catch(() => {});
     return pending.finally(() => { this.pendingRequests--; });
   }
-  private async executeRequest(value: unknown): Promise<Record<string, unknown>> {
+  private async executeRequest(value: unknown, sessionId?: string): Promise<Record<string, unknown>> {
     this.assertOpen();
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('A task request is required');
     const input = value as Record<string, unknown>, action = input.action;
@@ -275,7 +275,38 @@ export class NativeTaskStore {
       await this.mutate(() => { if (this.snapshot.tasks.some(row => row.parentTaskId === task.id || row.blockedByTaskIds?.includes(task.id))) throw new Error('Remove references from dependent tasks before deleting'); this.snapshot.tasks = this.snapshot.tasks.filter(row => row.id !== task.id); this.snapshot.runs = this.snapshot.runs.filter(row => row.taskId !== task.id); });
       await this.reschedule(); return result({ taskId: task.id, deleted: true });
     }
-    if (action === 'cancel') return result({ taskId: task.id, cancelled: await this.cancel(task.id) });
+    if (action === 'cancel') {
+      if (input.complete_session_id === undefined) return result({ taskId: task.id, cancelled: await this.cancel(task.id) });
+      if (!sessionId || sessionId !== input.complete_session_id || task.kind !== 'task' ||
+          (task.latestRunChatSessionId ?? task.chatSessionId) !== sessionId) {
+        throw new Error('The owning task chat is required to terminate this task.');
+      }
+      this.options.sessions.conversation(sessionId);
+      const resolution = input.resolution === 'duplicate' || input.resolution === 'wont_do' ? input.resolution : 'cancelled';
+      const reason = 'Terminated from Notifications; remaining work was cancelled.';
+      const closed = await this.mutate(() => {
+        const current = this.task(task.id);
+        if (current.status === 'completed') return ['cancelled', 'duplicate', 'wont_do'].includes(current.resolution ?? '');
+        current.status = 'completed';
+        current.resolution = resolution;
+        current.resolutionNote = reason;
+        current.updatedAt = new Date(this.now()).toISOString();
+        delete current.nextRunAt;
+        delete current.attentionReason;
+        return true;
+      });
+      if (!closed) return result({ taskId: task.id, cancelled: false });
+      this.options.sessions.stop(sessionId);
+      await this.cancel(task.id);
+      await this.reschedule();
+      const { items } = await this.options.sessions.todo(sessionId, { action: 'view', statusFilter: 'unresolved' });
+      for (const item of items ?? []) {
+        if (!item.type || item.type === 'todo') await this.options.sessions.todo(sessionId, {
+          action: 'mark_done', todoId: item.id, cancelledType: 'no_longer_needed', cancelledReason: reason,
+        });
+      }
+      return result({ taskId: task.id, cancelled: true });
+    }
     if (action === 'run') {
       if (Object.keys(input).some(key => !['action', 'taskId', 'triggerSource'].includes(key))) throw new Error('Mobile runs use the saved task; overrides are unavailable');
       return result(await this.enqueue(task.id));

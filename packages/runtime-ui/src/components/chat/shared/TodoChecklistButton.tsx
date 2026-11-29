@@ -1,10 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type Ref } from 'react';
 import { Check, ListChecks } from 'lucide-react';
 import type { SessionTodoItem } from '@aglit-ai/types';
 import { useTypedTranslation } from '@/i18n';
 
 /** The chat's to-do checklist button: progress ring, check when done, and a splash when the list completes. */
-export function TodoChecklistButton({ todos, sessionId, dialogOpen, onClick, sizeClass, iconSize }: {
+export function TodoChecklistButton({ todos, sessionId, dialogOpen, onClick, sizeClass, iconSize, buttonRef, expanded }: {
   todos?: readonly SessionTodoItem[];
   sessionId: string;
   /** The splash waits while the checklist dialog is open. */
@@ -12,6 +12,8 @@ export function TodoChecklistButton({ todos, sessionId, dialogOpen, onClick, siz
   onClick: () => void;
   sizeClass: string;
   iconSize: number;
+  buttonRef?: Ref<HTMLButtonElement>;
+  expanded?: boolean;
 }) {
   const { t } = useTypedTranslation();
   const checklistTodos = (todos ?? []).filter(item => !item.type || item.type === 'todo');
@@ -49,9 +51,11 @@ export function TodoChecklistButton({ todos, sessionId, dialogOpen, onClick, siz
 
   return (
     <button
+      ref={buttonRef}
       type="button"
       aria-label={t('chat.viewChecklist')}
       aria-haspopup="dialog"
+      aria-expanded={expanded}
       title={t('chat.viewChecklist')}
       onClick={onClick}
       data-complete={checklistComplete ? 'true' : 'false'}

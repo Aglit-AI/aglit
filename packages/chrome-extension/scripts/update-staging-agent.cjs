@@ -85,16 +85,6 @@ function openInChrome(bridge, page) {
   execFileSync('/usr/bin/open', ['-a', runningChrome() || bridge.resolveMacChromeBundle(), page], { timeout: 10000 });
 }
 
-// The installed Staging runtime reports the macOS Chrome profile consent in its browser status.
-function consentBlocked() {
-  const cli = windows ? 'aglit-staging.cmd' : path.join(os.homedir(), '.local/bin/aglit-staging');
-  try {
-    const status = JSON.parse(execFileSync(cli, ['browser', 'status', '--json'],
-      { encoding: 'utf8', timeout: 20000, windowsHide: true, shell: windows }));
-    return status?.errorCode === 'BROWSER_PROFILE_ACCESS_DENIED';
-  } catch { return false; }
-}
-
 async function main() {
   if (!['darwin', 'win32'].includes(process.platform)) throw Error('Staging extension updates run on macOS and Windows agents');
   if (!fs.existsSync(path.join(userData, 'deploy/chrome-extension-managed/metadata.json')))
@@ -133,12 +123,9 @@ async function main() {
       } catch (error) { last = error.message; }
       await new Promise(resolve => setTimeout(resolve, 3000));
     }
-    // A disconnected bridge can be a macOS Files & Folders denial; name it as the blocker.
-    if (consentBlocked()) throw Error(`BROWSER_PROFILE_ACCESS_DENIED: Chrome did not load Staging extension ${version} (${last}). ` +
-      'The only blocker is macOS consent: a person must allow Google Chrome for the named Aglit app/helper in ' +
-      'System Settings → Privacy & Security → Files & Folders, then retry this step.');
-    throw Error(`Chrome did not load Staging extension ${version} (${last}). If this agent loaded the extension from ` +
-      `another folder, load ${prepared.path} in chrome://extensions once.`);
+    throw Error(`Chrome did not load Staging extension ${version} (${last}). ` +
+      'Open the enabled Aglit AI extension in its original Chrome profile and retry this step. ' +
+      `If this agent loaded the extension from another folder, load ${prepared.path} in chrome://extensions once.`);
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }

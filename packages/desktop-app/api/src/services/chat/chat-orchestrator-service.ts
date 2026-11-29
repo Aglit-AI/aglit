@@ -172,6 +172,7 @@ import type {
 import { DesktopCodexAdapter as CodexAdapter } from '../../runtime/desktop-codex-platform';
 import { ClaudeCodeAdapter } from '../provider/adapters/claude-code-adapter';
 import { spawnClaudeCodeInvocation } from '../provider/claude-code-invocation';
+import { spawnGeminiAntigravityInvocation } from '../provider/gemini-antigravity-invocation';
 import { resolveCodexNativeReadBinaries } from '../provider/adapters/codex-native-read';
 import {
   isSuccessfulTerminalSystemToolResult,
@@ -4596,8 +4597,7 @@ async function escalateStalledTaskTodos(employeeId: string, sessionId: string, i
   const { TaskService } = await import('../task/task-service');
   const tasks = container.resolve(TaskService);
   const task = await tasks.resolveTaskBySessionId(sessionId);
-  if (!task || task.status !== 'active' || !(await input.claimEscalation())) return;
-  await tasks.updateTask(task.id, { status: 'paused', nextRunAt: null, waitingReason: input.reason });
+  if (!task || !(await tasks.pauseTaskForTodoReminder(task, sessionId, input.reason, input.claimEscalation))) return;
   console.warn(`[PendingTodoFollowUp] ${task.ticketId ?? task.id}: no progress after a reminder (${input.todos.length} open); paused for direction`);
   const { EmployeeManagementService } = await import('../agent/employee-management-service');
   await container.resolve(EmployeeManagementService)
@@ -4728,7 +4728,9 @@ export class ChatOrchestratorService {
   private getProviderAdapter(provider: ProviderIdentifier): HarnessAdapter {
     // Claude models of "Claude Code on this computer" run through Anthropic's own CLI as the agent loop.
     if (provider === 'claude') return this.claudeCodeAdapter;
-    if (provider !== 'codex') throw new Error('Only the Codex and Claude Code execution harnesses are supported');
+    // Gemini uses the same stream shape as Claude Code; Antigravity supplies the model reply.
+    if (provider === 'gemini') return this.claudeCodeAdapter;
+    if (provider !== 'codex') throw new Error('Only the Codex, Claude Code and Gemini execution harnesses are supported');
     return this.codexAdapter;
   }
 
@@ -4799,6 +4801,30 @@ export class ChatOrchestratorService {
             ? undefined : await this.prepareClaudeCodeMcp(request),
         });
         appendProviderStartupStage(sessionPath, 'start_invocation_finished', { hasPid: typeof handle.pid === 'number' });
+        endTotalTiming();
+        return handle;
+      } catch (error) {
+        appendProviderStartupStage(sessionPath, 'start_invocation_failed', {
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+          errorMessage: error instanceof Error ? error.message : String(error),
+        });
+        throw error;
+      }
+    }
+    if (request.provider === 'gemini') {
+      const connectionId = request.additionalEnv?.AGLIT_MODEL_CONNECTION_ID;
+      if (!connectionId || !request.model) throw new Error('Gemini needs its signed-in Google account and model');
+      if (!fsExistsSync(sessionPath)) throw new Error(`Session path does not exist: ${sessionPath}`);
+      appendProviderStartupStage(sessionPath, 'start_invocation_entered', { provider: request.provider, sessionId });
+      try {
+        const handle = await spawnGeminiAntigravityInvocation({
+          storage: container.resolve<FileStorageManager>('StorageManager'),
+          connectionId,
+          model: request.model,
+          prompt: request.prompt ?? '',
+          instructions: request.developerInstructions,
+        });
+        appendProviderStartupStage(sessionPath, 'start_invocation_finished', { hasPid: false });
         endTotalTiming();
         return handle;
       } catch (error) {
@@ -5586,17 +5612,20 @@ configEnv.OPENAI_MODEL = requestedModel;
             const terminalReason = readSessionTerminalReason(sessionId, employeeId, sessionPath);
             const run = typeof config?.taskRunId === 'string'
               ? await container.resolve(DurableTaskRuntimeStore).get(config.taskRunId) : null;
-            const task = await import('../task/task-service')
-              .then(({ TaskService }) => container.resolve(TaskService).resolveTaskBySessionId(sessionId))
-              .catch(() => null);
+            const taskPause = await import('../task/task-service').then(async ({ TaskService }) => {
+              const tasks = container.resolve(TaskService);
+              const task = await tasks.resolveTaskBySessionId(sessionId);
+              return { completed: task?.status === 'completed',
+                paused: task?.status === 'paused' && !tasks.isTodoReminderPaused(task, sessionId) };
+            }).catch(() => ({ completed: false, paused: true }));
             return canQueuePendingTodoFollowUp({
               userStopped: wasSessionUserCancelled(sessionId) ||
                 terminalReason === 'stopped' || terminalReason === 'cancelled' ||
-                task?.status === 'completed',
+                taskPause.completed,
               // A new owner (user follow-up, recovery) already has the next turn.
               released: hasProviderInvocationOwnerForSession(sessionId) ||
                 isSessionProviderExplicitlyReleased(sessionId),
-              paused: config?.pausedByUser === true || run?.state === 'paused' || task?.status === 'paused',
+              paused: config?.pausedByUser === true || run?.state === 'paused' || taskPause.paused,
               awaitingInput: wasSessionClarificationRequested(sessionId),
               pendingApproval: listPendingNativeApprovalSessionIds().has(sessionId) ||
                 container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(sessionId),

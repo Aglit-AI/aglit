@@ -136,7 +136,7 @@ export async function resolveCustomerHarnessSelection(options: {
   provider: string;
   model?: string | null;
   connectionId?: string;
-}): Promise<{ provider: 'codex' | 'claude'; accountProvider:string; model: string } | null> {
+}): Promise<{ provider: 'codex' | 'claude' | 'gemini'; accountProvider:string; model: string } | null> {
   if (!hasCustomerModelCatalog()) {
     if (options.provider === 'codex') return null;
     throw new Error('Connect an account with a verified model catalog to use this provider through Codex');
@@ -168,6 +168,12 @@ export async function resolveCustomerHarnessSelection(options: {
   }
   // Models of "Claude Code on this computer" run through the Claude Code CLI as their agent loop.
   if (options.connectionId === CLAUDE_CODE_CONNECTION_ID) return {provider:'claude',accountProvider:selected.provider,model:selected.model};
+  // Google models stay on the signed-in Antigravity account. The broker dispatches them;
+  // rewriting the provider to Codex sends the request to an OpenAI connection that cannot serve it.
+  if (selected.provider === 'gemini' || selected.harnessProvider === 'gemini') {
+    if (!/^gemini-/i.test(selected.model)) throw new Error('Selected Gemini model is unavailable');
+    return {provider:'gemini',accountProvider:'gemini',model:selected.model};
+  }
   return {provider:selected.harnessProvider,accountProvider:selected.provider,model:selected.model};
 
 }

@@ -292,7 +292,9 @@ async function retire(beforePrepare){
    const result=await nativeControl(endpoint,'update-prepare');if(result.pid!==pid)throw Error('Source process changed');
    if(!result.quitting&&result.activation==='next-launch')throw Object.assign(Error('Native update prepared for next launch; running app preserved'),{code:'AGLIT_NATIVE_UPDATE_DEFERRED'});
    if(!result.quitting){
-    const reason=typeof result.busyReason==='string'&&result.busyReason.trim()?result.busyReason:'native update preparation has not confirmed shutdown';
+    const summary=typeof result.busyReason==='string'&&result.busyReason.trim()?result.busyReason:'native update preparation has not confirmed shutdown';
+    const detail=typeof result.busyDetail==='string'?result.busyDetail.replace(/[\x00-\x1f\x7f]/g,' ').trim().slice(0,1000):'';
+    const reason=detail?summary+': '+detail:summary;
     deferredSince||=Date.now();
     // One line per reason, then one a minute: this loop used to write a line every 2 s.
     if(reason!==deferredReason||Date.now()-deferredLoggedAt>=60000){log('Native reload deferred: '+reason);deferredReason=reason;deferredLoggedAt=Date.now();}
