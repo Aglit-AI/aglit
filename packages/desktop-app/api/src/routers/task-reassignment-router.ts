@@ -32,7 +32,7 @@ export function createTaskReassignmentRouter(storage: FileStorageManager) {
       catch { return res.status(400).json({ error: 'Invalid task reassignment contract' }); }
       const owner = await currentModelOwner(storage);
       let sourceDeviceId: string | undefined;
-      const assertCurrent = async () => {
+      const verifyCurrent = async () => {
         abort.signal.throwIfAborted();
         const current = await currentModelOwner(storage);
         if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId ||
@@ -58,6 +58,11 @@ export function createTaskReassignmentRouter(storage: FileStorageManager) {
         sourceDeviceId = peers[0].deviceId;
         abort.signal.throwIfAborted();
       };
+      // Identity failures are access denials. Everything else in a transfer is a
+      // destination failure and must not be reported to the source as one.
+      const assertCurrent = () => verifyCurrent().catch((error: unknown) => {
+        throw abort.signal.aborted ? error : Object.assign(error instanceof Error ? error : Error('Access denied'), { access: true });
+      });
       await assertCurrent();
       const result = await receiveTaskReassignment(storage, body, { deviceId: sourceDeviceId!, assertCurrent });
       await assertCurrent();
@@ -66,8 +71,13 @@ export function createTaskReassignmentRouter(storage: FileStorageManager) {
     })().catch((error: unknown) => {
       if (res.headersSent) res.destroy();
       else if (!res.destroyed) {
-        const failure = error as { status?: number; code?: string; reason?: string };
+        const failure = error as { status?: number; code?: string; reason?: string; access?: boolean; name?: string };
         const conflict = failure.status === 409;
+        if (!conflict && !failure.access) {
+          // Bounded machine code only; the full description stays in this computer's receipt.
+          return void res.status(500).json({ error: 'Task reassignment failed on the destination',
+            code: failure.name === 'AbortError' ? 'source_disconnected' : 'destination_failed' });
+        }
         res.status(conflict ? 409 : 403).json({
           error: conflict ? 'Task reassignment conflict or resources unavailable' : 'Task reassignment access denied',
           ...(conflict && failure.code === REASSIGNMENT_PROJECT_NOT_READY ? { code: REASSIGNMENT_PROJECT_NOT_READY } : {}),

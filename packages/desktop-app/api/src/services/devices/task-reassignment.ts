@@ -35,6 +35,12 @@ async function saveState(storage: FileStorageManager, value: TaskReassignment) {
 }
 const inFlight = new Map<string, Promise<void>>();
 const admissions = new Map<string, Promise<unknown>>();
+/** A transfer that never reached the receiver's staged state is released after this many
+ * failed attempts (about an hour with backoff), so the source task is never fenced forever. */
+const MAX_UNSTAGED_FAILURES = 8;
+const RETRY_BASE_MS = 30_000, RETRY_MAX_MS = 15 * 60_000;
+type TrackedReassignment = TaskReassignment & { failures?: number };
+const retryDelay = (failures: number) => Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.max(0, failures - 1));
 const receipt = (value: TaskReassignment) => ({
   action: 'reassign_task', request_id: value.requestId, task_id: value.taskId, status: value.status,
   destination: { employee_id: value.destination.employeeId, device_id: value.destination.deviceId,
@@ -256,6 +262,12 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
           await releaseProviderInvocationsForSession(current.sourceSessionId, {
             reason: 'Task reassignment recovery', pausedByUser: false,
           });
+          // Say why nothing moved yet instead of staying silently pending.
+          if (!current.error) {
+            current = { ...current, updatedAt: Date.now(), retryAt: Date.now() + RETRY_BASE_MS,
+              error: 'Waiting for the original chat to release its running turn before transferring' };
+            await saveState(storage, current);
+          }
         }
         return;
       }
@@ -302,7 +314,7 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
         await assertSource(storage, current);
         const staged = await exchange(storage, current, 'stage', { bundle: bytes.toString('base64'), sha256: digest(bytes) });
         if (staged.status !== 'staged' && staged.status !== 'activated') throw Error('Destination did not persist the complete task snapshot');
-        current = { ...current, status: 'staged', updatedAt: Date.now(), error: undefined };
+        current = { ...current, status: 'staged', updatedAt: Date.now(), error: undefined, failures: undefined } as TrackedReassignment;
         await saveState(storage, current);
       }
       if (current.status === 'staged') {
@@ -325,8 +337,12 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
     } catch (error) {
       // Never unfreeze an uncertain transfer: the receiver may already own it.
       if (current) {
+        const failures = ((current as TrackedReassignment).failures ?? 0) + 1;
+        // Back off: each failed stage repeats a full history import (and a native
+        // app-server) on the receiver, so a fixed 30s retry burns its CPU indefinitely.
         current = { ...current, startedAt: current.startedAt ?? current.updatedAt, updatedAt: Date.now(),
-          retryAt: Date.now() + 30000, error: error instanceof Error ? error.message : 'Task reassignment pending recovery' };
+          retryAt: Date.now() + retryDelay(failures), failures,
+          error: error instanceof Error ? error.message : 'Task reassignment pending recovery' } as TrackedReassignment;
         await saveState(storage, current);
         if (Date.now() - current.startedAt! >= 3 * 60_000) void notifyTaskHandoff(storage, current, 'overdue');
       }
@@ -356,6 +372,13 @@ export async function recoverTaskReassignments(storage: FileStorageManager): Pro
     const value = readTaskReassignment(storage.userDataPath, taskId);
     if (!value) continue;
     if (value.status !== 'completed') {
+      // The receiver activates only after this source commits, so an unstaged
+      // transfer that keeps failing can be released safely: the task stays here.
+      if (value.status === 'pending' && ((value as TrackedReassignment).failures ?? 0) >= MAX_UNSTAGED_FAILURES) {
+        await releaseFailedTaskReassignment(storage, value).catch(error =>
+          console.warn('[TaskReassignment] Release of a failed transfer deferred:', error instanceof Error ? error.message : 'unknown'));
+        return;
+      }
       if (Date.now() - (value.startedAt ?? value.updatedAt) >= 3 * 60_000)
         void notifyTaskHandoff(storage, value, 'overdue');
       if ((value.retryAt ?? 0) > Date.now()) continue;
@@ -481,4 +504,21 @@ export async function abandonTaskReassignment(storage: FileStorageManager, taskI
   const fence = work.then(() => undefined, () => undefined);
   inFlight.set(key, fence);
   try { await work; return outcome; } finally { if (inFlight.get(key) === fence) inFlight.delete(key); }
+}
+
+/** Release a transfer the receiver never staged after repeated failures. The task
+ * stays with this computer, paused with the receiver's last error, and the owner
+ * is told, instead of the original execution staying fenced indefinitely. */
+async function releaseFailedTaskReassignment(storage: FileStorageManager, value: TaskReassignment) {
+  const failures = (value as TrackedReassignment).failures ?? 0;
+  const error = value.error || 'The receiver did not accept the task';
+  await abandonTaskReassignment(storage, value.taskId);
+  const reason = 'Reassignment to ' + destinationLabel(value) + ' was released after ' + failures +
+    ' failed attempts (' + error.slice(0, 300) + '). The task and its history stayed here; resume it or reassign it again.';
+  const tasks = container.resolve(TaskService);
+  const task = await tasks.getTaskForLifecycle(value.taskId);
+  if (task && task.status !== 'completed' && task.status !== 'cancelled')
+    await tasks.updateTask(value.taskId, { waitingReason: reason } as Parameters<TaskService['updateTask']>[1]);
+  console.warn('[TaskReassignment] Released failed transfer', value.requestId, 'for', value.taskId + ':', error.slice(0, 240));
+  void notifyTaskHandoff(storage, { ...value, error: reason }, 'refused');
 }

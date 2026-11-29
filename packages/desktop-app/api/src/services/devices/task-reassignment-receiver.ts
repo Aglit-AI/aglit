@@ -24,11 +24,27 @@ type ExchangeInput = { version: 1; operation: 'preflight' | 'stage' | 'activate'
   request_id: string; task_id: string; employee_id: string; bundle?: string; sha256?: string; project?: ReassignmentProject };
 type Incoming = { version: 1; requestId: string; taskId: string; sourceDeviceId: string;
   employeeId: string; status: 'staging' | 'staged' | 'activating' | 'activated' | 'abandoned'; sha256: string;
-  originalStatus: string; reason: string; project?: ReassignmentProject; activationRunId?: string };
+  originalStatus: string; reason: string; project?: ReassignmentProject; activationRunId?: string;
+  /** The last failed stage/activate attempt, kept on this computer so a stuck transfer is diagnosable. */
+  lastError?: string; lastErrorAt?: number; lastErrorOperation?: string; failures?: number };
 const flights = new Map<string, Promise<unknown>>();
 const uuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const fail = (message: string, reason: 'state' | 'capacity' | 'task_identity' = 'state') =>
   Object.assign(Error(message), { status: 409, code: 'TASK_REASSIGNMENT_CONFLICT', reason });
+/** One bounded line with local paths removed: safe to keep in the receipt and logs. */
+export const describeReassignmentFailure = (error: unknown) =>
+  (error instanceof Error ? (error.name && error.name !== 'Error' ? error.name + ': ' : '') + error.message : 'Unknown failure')
+    .split('\n')[0].replace(/(?:[A-Za-z]:\\|\/)(?:Users|home|private|var|tmp|Volumes)[^'"\n]*/g, '<path>').slice(0, 240);
+async function noteIncomingFailure(file: string, operation: string, error: unknown) {
+  try {
+    const saved = readIncoming(file);
+    if (!saved || saved.status === 'activated' || saved.status === 'abandoned') return;
+    const lastError = describeReassignmentFailure(error);
+    await replaceJsonFileDurably(file, JSON.stringify({ ...saved, lastError, lastErrorAt: Date.now(),
+      lastErrorOperation: operation, failures: (saved.failures ?? 0) + 1 }));
+    console.warn('[TaskReassignment] Incoming', operation, 'failed for', saved.requestId, '(attempt', (saved.failures ?? 0) + 1 + '):', lastError);
+  } catch { /* diagnostics never change the transfer outcome */ }
+}
 const forkId = (id: string) => {
   const hex = createHash('sha256').update('task-reassignment-native:' + id).digest('hex');
   return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-4' + hex.slice(13, 16) + '-8' + hex.slice(17, 20) + '-' + hex.slice(20, 32);
@@ -46,6 +62,7 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
   const key = storage.userDataPath + ':' + body.task_id;
   const existingFlight = flights.get(key);
   if (existingFlight) { await existingFlight; return receiveTaskReassignment(storage, body, principal); }
+  const incomingFile = path.join(storage.userDataPath, 'task-reassignments', 'incoming', body.request_id + '.json');
   const work = async () => {
     await principal.assertCurrent();
     const employee = await container.resolve(EmployeeManagementService).getInstalledEmployee();
@@ -271,6 +288,10 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
     await replaceJsonFileDurably(file, JSON.stringify({ ...saved, status: 'activated' }));
     return reply('activated');
   };
-  const pending = work(); flights.set(key, pending);
+  const pending = work().catch(async (error: unknown) => {
+    if (body.operation === 'stage' || body.operation === 'activate') await noteIncomingFailure(incomingFile, body.operation, error);
+    throw error;
+  });
+  flights.set(key, pending);
   try { return await pending; } finally { if (flights.get(key) === pending) flights.delete(key); }
 }
