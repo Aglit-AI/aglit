@@ -1,8 +1,9 @@
-import { type ContextType, useContext, useId, useRef, useState } from 'react';
+import { type ContextType, type ReactNode, useContext, useId, useRef, useState } from 'react';
 import type { NativeUserInputAnswers, NativeUserInputRequest } from '@aglit-ai/types';
 
 import { MessageCircle } from 'lucide-react';
 
+import { HorizontalScrollbar } from '../shared/HorizontalScrollbar';
 import { canReplyToNativeInput } from './nativeUserInputReply';
 import { NativeUserInputQuestion, NativeUserInputResourceContext, NativeUserInputTakeover } from './NativeUserInputResource';
 
@@ -12,6 +13,18 @@ type Props = {
   answerInPlace?: boolean;
   takeover?: ContextType<typeof NativeUserInputResourceContext>;
 };
+
+function InputOptions({ children }: { children: ReactNode }) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  return (
+    <div className="min-w-0 [&:hover>.aglit-horizontal-scrollbar]:opacity-100 [&>.aglit-horizontal-scrollbar:disabled]:hidden">
+      <div ref={rowRef} className="flex gap-1.5 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {children}
+      </div>
+      <HorizontalScrollbar target={rowRef} label="Scroll answer options" />
+    </div>
+  );
+}
 
 /** One compact presentation for every native request. */
 export function NativeUserInputCard({ request, onAnswer, answerInPlace = false, takeover }: Props) {
@@ -60,16 +73,16 @@ export function NativeUserInputCard({ request, onAnswer, answerInPlace = false, 
         <div key={question.id} role="group" aria-labelledby={`${questionId}-${index}`} className="min-w-0 space-y-1.5">
           <p id={`${questionId}-${index}`} className="whitespace-pre-wrap break-words text-sm font-semibold leading-snug"><NativeUserInputQuestion text={question.question} scope={resourceContext?.scope} /></p>
           {question.options?.length ? (
-            <div className="flex flex-wrap gap-1.5">
+            <InputOptions>
               {question.options.map(option => (
                 <button key={option.label} type="button" disabled={sending} title={option.description}
                   aria-pressed={answers[question.id] === option.label}
-                  className={`min-h-9 max-w-full whitespace-normal break-words rounded-lg border px-3 py-2 text-left text-xs font-semibold text-[var(--aglit-color-text)] transition-colors hover:enabled:bg-[var(--aglit-color-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--aglit-color-secondary)] disabled:opacity-50 ${answers[question.id] === option.label ? 'border-current [background:var(--aglit-composer-fill)]' : 'border-[var(--aglit-line-soft)] [background:var(--aglit-composer-fill)]'}`}
+                  className={`min-h-9 shrink-0 whitespace-nowrap rounded-lg border px-3 py-2 text-left text-xs font-semibold text-[var(--aglit-color-text)] transition-colors hover:enabled:bg-[var(--aglit-color-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--aglit-color-secondary)] disabled:opacity-50 ${answers[question.id] === option.label ? 'border-current [background:var(--aglit-composer-fill)]' : 'border-[var(--aglit-line-soft)] [background:var(--aglit-composer-fill)]'}`}
                   onClick={() => choose(question.id, option.label)}>
                   {option.label.replace(/\s*\(recommended\)\s*$/i, '')}
                 </button>
               ))}
-            </div>
+            </InputOptions>
           ) : null}
           {question.isSecret || (!chatReply && (!question.options?.length || question.isOther)) ? (
             <label className="block text-xs">
