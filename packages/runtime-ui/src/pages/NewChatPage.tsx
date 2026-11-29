@@ -2471,6 +2471,11 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     };
   }, [focusedLiveStream, focusedLiveStreamRequest]);
   const isMobileEmbeddedNewChat = detectMobileEmbed();
+  const allowAutomaticDesktopPreview =
+    isElectronDesktopContext() || isMobileEmbeddedNewChat ||
+    matchRemoteRoute(window.location.pathname).routeId !== 'employeeChat' ||
+    isRemoteLaunchedDesktopView ||
+    new URLSearchParams(window.location.search).get('desktopFullscreen') === '1';
   const embeddedLiveStream = React.useMemo(
     () =>
       (isRemoteScopedRoute ? desktopLiveStream : null) ??
@@ -2653,7 +2658,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   );
   const initialDesktopPlaceholderStream = React.useMemo<DesktopPendingStream | null>(
     () =>
-      !suppressLocalDesktopPreview && (isDeviceScopedDesktop || isMobileEmbeddedNewChat || useLocalDesktopTransport)
+      allowAutomaticDesktopPreview && !suppressLocalDesktopPreview &&
+        (isDeviceScopedDesktop || isMobileEmbeddedNewChat || useLocalDesktopTransport)
         ? ({
             id: 'initial-desktop',
             displayName: 'Desktop',
@@ -2662,7 +2668,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
             layout: 'focused',
           } as DesktopPendingStream)
         : null,
-    [isMobileEmbeddedNewChat, isDeviceScopedDesktop, suppressLocalDesktopPreview, useLocalDesktopTransport]
+    [allowAutomaticDesktopPreview, isMobileEmbeddedNewChat, isDeviceScopedDesktop, suppressLocalDesktopPreview, useLocalDesktopTransport]
   );
   // The new-chat desktop stage keeps its connection/loading surface at every width.
   // Compact employee previews belong to an existing conversation, not the empty stage.
@@ -2675,7 +2681,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     });
   const streamStagePrimaryStream =
     (isAppLikeLiveStream(expandedLiveStream) ? desktopLiveStream : expandedLiveStream) ??
-    (shouldUseCompactStreamStage ? null : stableEmbeddedLiveStream);
+    (shouldUseCompactStreamStage || (!allowAutomaticDesktopPreview && isDesktopLiveStream(stableEmbeddedLiveStream))
+      ? null : stableEmbeddedLiveStream);
   const streamStagePrimaryConfiguredStream =
     !shouldUseCompactStreamStage && !expandedLiveStream && !streamStagePrimaryStream
       ? initialDesktopPlaceholderStream
@@ -3424,6 +3431,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     if (
       !canStartDesktopStream ||
       !vmDisplayVisible ||
+      !allowAutomaticDesktopPreview ||
       !shouldAutostartDesktopStream ||
       (!isDeviceScopedDesktop && concreteRouteSessionId) ||
       !autostartEmployeeId ||
@@ -3709,6 +3717,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     ensureRemoteScopedSession,
     getCreatedSessionEmployeeId,
     isElectronDefaultStreamOnlySession,
+    allowAutomaticDesktopPreview,
     canStartDesktopStream,
     isDeviceScopedDesktop,
     isRemoteScopedRoute,
@@ -4011,6 +4020,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   React.useEffect(() => {
     if (
       !canStartDesktopStream ||
+      !vmDisplayVisible ||
+      !allowAutomaticDesktopPreview ||
       !isRemoteScopedRoute ||
       isElectronDesktopContext() ||
       !remoteScopedAgentReady ||
@@ -4043,6 +4054,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     concreteRouteSessionId,
     desktopLiveStream?.status,
     handleFocusedDesktopAction,
+    allowAutomaticDesktopPreview,
     canStartDesktopStream,
     isRemoteScopedRoute,
     remoteHeaderSelectedDeviceId,
@@ -4052,6 +4064,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     routeDeviceId,
     selectedEmployee.id,
     streamOnlySessionId,
+    vmDisplayVisible,
   ]);
 
   const mobileDesktopPlaceholderRetryKeyRef = React.useRef<string | null>(null);
