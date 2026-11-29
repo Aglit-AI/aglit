@@ -1332,8 +1332,10 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
       }
       if (thread.id !== binding.threadId) throw Error('Native chat identity changed');
       return { ...conversation, messages: [],
+        ...(scope.foreignProfile ? { employeeId: scope.catalogueEmployeeId } : {}),
         title: thread.name || visibleNativeUserPreview(thread.preview) || conversation.title,
         sessionContext: { ...conversation.sessionContext, nativeHistory: true, nativeHistoryReadOnly: readOnly, nativeThreadId: binding.threadId,
+          ...(scope.foreignProfile ? { deviceId: scope.catalogueDeviceId } : {}),
           ...foreignHistoryContext(scope) } };
     }
     let read = reused;
