@@ -142,7 +142,15 @@ function main() {
         require('./advance-published-paths.cjs').advancePublishedPaths({ root, commit, branch: opts.branch, leaseId: opts.leaseId });
         return;
       }
-      console.log(`  push rejected (attempt ${attempt}): ${String(push.stderr).trim().split('\n').pop()}; rebuilding on the new tip`);
+      const pushError = String(push.stderr).trim();
+      // Only a moved remote tip is a race worth retrying. Anything else (hooks,
+      // protection, auth, rejected content) must surface its full reason now.
+      const remoteTip = git.run(['ls-remote', opts.remote, `refs/heads/${opts.branch}`], { allowFail: true });
+      const currentTip = String(remoteTip.stdout || '').trim().split(/\s+/)[0];
+      if (remoteTip.status === 0 && currentTip === tip) {
+        throw Error(`push to ${opts.remote}/${opts.branch} rejected while the tip was unchanged (${tip.slice(0, 10)}), so it is not a race:\n${pushError}`);
+      }
+      console.log(`  push rejected (attempt ${attempt}): ${pushError.split('\n').filter(Boolean).slice(-3).join(' | ')}; rebuilding on the new tip`);
       // Many agents publish to one branch at once; spread the retries out.
       if (attempt < attempts) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.round(Math.random() * 250 * Math.min(attempt, 6)));
     }
