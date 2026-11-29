@@ -1,4 +1,5 @@
 import { TaskSchedulerService, type ScheduledPassSource } from './task-scheduler-service';
+import { buildRecoveryResumePrompt, readRecoveryTodos } from './recovery-resume-prompt';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { deliverEmployeeCompletions } from '../devices/employee-completion-delivery';
 const computerUseSchedulerOwner = require('./computer-use-scheduler-owner.cjs');
@@ -2272,7 +2273,11 @@ export class TaskExecutionService {
       void invokeSession({
         employeeId,
         sessionId: run.sessionId,
-        query: `Resume durable task ${JSON.stringify(taskLabel)} from its persisted timeline and todos. First reconcile the current task board and recent manager/employee updates: status, owner, unfinished acceptance criteria, blockers, and any work another agent already completed, merged, deployed, or proved. For coding, fetch and compare upstream Git state with the shared checkout before making changes; coordinate integration without overwriting dirty edits or rebasing shared history. Keep the check bounded, then take at least one concrete step on the remaining acceptance criteria this turn; if a real blocker remains, record it on the task and schedule a durable wait instead of replying that nothing changed. Complete only the remaining acceptance criteria in this same task and session; do not create a replacement task or session.`,
+        query: buildRecoveryResumePrompt({
+          taskLabel,
+          todos: readRecoveryTodos(sessionPath),
+          previousResumes: recentRestarts.length,
+        }),
         suppressUserMessageLog: true,
         recordUserMessage: false,
         isSubInvocation: true,
