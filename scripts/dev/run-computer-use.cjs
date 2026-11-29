@@ -106,7 +106,18 @@ if(!values['prepare-only']) void (async()=>{
   'GOOGLE_LOGIN_CLIENT_ID','GOOGLE_LOGIN_IOS_CLIENT_ID','GOOGLE_CLIENT_ID','GOOGLE_IOS_CLIENT_ID','AGLIT_GOOGLE_OAUTH_REDIRECT_URI',
   'AGLIT_LOG_FILE_LEVEL','AGLIT_LOG_CONSOLE_LEVEL','AGLIT_ACCOUNT_ALLOW_LOOPBACK_HTTP','MODEL_PROXY_PORT','AGLIT_MANAGED_CREATE_LOCAL_WINDOW'];
  const guiArgs=['-n','-W','-a',path.resolve(executable,'../../..')];
- if(env.AGLIT_DEV_CAPTURE_STARTUP==='1')guiArgs.push('--stdout',path.join(profile,'logs','source-stdout.log'),'--stderr',path.join(profile,'logs','source-stderr.log'));
+ // Launch Services otherwise gives the app /dev/null for stdout and stderr, which
+ // discards errors only printed to the console (for example the Pipelines
+ // controller's restore failure). Capture by default; rotate one generation
+ // before launch so the files stay bounded. AGLIT_DEV_CAPTURE_STARTUP=0 opts out.
+ if(env.AGLIT_DEV_CAPTURE_STARTUP!=='0'){
+  const logs=path.join(profile,'logs');fs.mkdirSync(logs,{recursive:true,mode:0o700});
+  for(const name of ['source-stdout.log','source-stderr.log']){
+   const file=path.join(logs,name);
+   try{if(fs.statSync(file).size>20*1024*1024)fs.renameSync(file,file+'.1');}catch{/* No previous log. */}
+  }
+  guiArgs.push('--stdout',path.join(logs,'source-stdout.log'),'--stderr',path.join(logs,'source-stderr.log'));
+ }
  for(const key of publicEnvironment)if(env[key]!==undefined)guiArgs.push('--env',`${key}=${env[key]}`);
  guiArgs.push('--args',app,'--computer-use');
  const child=nativeSelection.admitNativeLaunch(root,receipt,()=>process.platform==='darwin'
