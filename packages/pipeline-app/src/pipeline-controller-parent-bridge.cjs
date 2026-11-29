@@ -3,6 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
 const {isClosedSourcePreflight}=require('./device-pipeline-source-preflight.cjs');
 const {supervisorLostToRestart}=require('./device-pipeline-closure-inspector.cjs');
+const {BUILD_COMMANDS}=require('./device-pipeline-command-recovery.cjs');
 const windows=require('../../../scripts/deploy/pipeline-windows-private.cjs');
 // Windows rename over an open file fails transiently (EPERM/EACCES/EBUSY) while
 // antivirus, indexers or our own readers hold a handle. Retry briefly, then remove
@@ -161,15 +162,20 @@ function createControllerParentBridge(options){
    const row=readExternalOwner(owner);
    if(row?.kind!=='command'||row.task||owner.reference.task||!['running','interrupted'].includes(row.status)||row.closureConfirmed===true)return false;
    const receipt=originalExternalCommandReceipt(owner,row)?.receipt,identity=receipt?.supervisorIdentity;
-   if(receipt?.status!=='running'||receipt.closureConfirmed===true||receipt.completedAt!==undefined||
-      !identity||identity.pid!==receipt.supervisorPid)return false;
+   if(!receipt||receipt.closureConfirmed===true||!identity||identity.pid!==receipt.supervisorPid)return false;
+   const running=receipt.status==='running'&&receipt.completedAt===undefined;
+   const interruptedWindows=process.platform==='win32'&&BUILD_COMMANDS.has(row.command)&&row.status==='interrupted'&&receipt.status==='interrupted'&&
+    (receipt.exitCode===undefined||Number.isInteger(receipt.exitCode)&&receipt.exitCode!==0)&&
+    receipt.closureConfirmed===false&&typeof receipt.completedAt==='string'&&Number.isFinite(Date.parse(receipt.completedAt));
+   if(!running&&!interruptedWindows)return false;
    const proof=supervisorLostToRestart(identity);
-   if(!proof)return false;
+   if(!proof||interruptedWindows&&!(Date.parse(proof.bootTime)>Date.parse(receipt.completedAt)+120000))return false;
    const file=path.join(owner.reference.attemptDirectory,'receipt.json'),temporary=file+'.'+crypto.randomUUID()+'.tmp';
    // The dead supervisor was the only writer; still refuse if the receipt moved.
    if(hash(readPrivate(file))!==hash(receipt))return false;
-   fs.writeFileSync(temporary,JSON.stringify({...receipt,status:'failed',closureConfirmed:true,completedAt:new Date().toISOString(),
-    error:'This computer restarted at '+proof.bootTime+' while the command was running; the original outcome is unknown.'}),{flag:'wx',mode:0o600});
+   fs.writeFileSync(temporary,JSON.stringify({...receipt,status:'failed',closureConfirmed:true,
+    completedAt:interruptedWindows?receipt.completedAt:new Date().toISOString(),
+    error:'This computer restarted at '+proof.bootTime+(interruptedWindows?' after the command reported unconfirmed closure':' while the command was running')+'; the original outcome is unknown.'}),{flag:'wx',mode:0o600});
    replaceFileSync(temporary,file);
    return true;
   }catch{return false;}
