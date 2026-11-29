@@ -333,6 +333,7 @@ function createDevicePipelineService(options = {}) {
     // controller moved to another device). Say so on every pipeline, so a list
     // of this frozen catalog is never mistaken for live fleet progress.
     if(repository.admissionHold)resultValue.admissionHold=repository.admissionHold;
+    const closures=unconfirmedClosures(value);if(closures.length)resultValue.unconfirmedClosures=closures;
     const latest=value.activeRunId||value.lastRunId||value.runIds?.[0];
     if(latest){try{resultValue.currentRun=publicRun(getRunRecord(value.id,latest));for(const command of resultValue.currentRun.commands)command.attempts=command.attempts.slice(-1);}catch{resultValue.currentRunUnavailable=true;}}
     return clone(resultValue);
@@ -1491,6 +1492,7 @@ function createDevicePipelineService(options = {}) {
         if(closed)break;
         try{await recoverInterruptedBuilds(value);}catch{}
         try{closeStrandedRuns(value);}catch(error){value.lastError=String(error.message||error).slice(0,1000);}
+        try{releaseUnconfirmedClosures(value);}catch(error){value.lastError=String(error.message||error).slice(0,1000);}
         try{
           // Existing native completions must remain observable when preparing a newer source fails.
           try{await backfillCandidates(value);await admit(value);}finally{await advance(value);}
@@ -1508,7 +1510,12 @@ function createDevicePipelineService(options = {}) {
       const run=getRunRecord(value.id,runId);
       for(const command of run.commands)if(isRepairActive(command.repair))owners.push({pipelineId:value.id,runId:run.id,attemptId:command.repair.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,kind:'agent',reference:command.repair.task?{task:clone(command.repair.task)}:{heldUnknown:true,admissionKey:command.repair.id}});
       for(const command of run.commands)for(const attempt of command.attempts){
+        // A released unconfirmed closure stays recorded on the attempt but no
+        // longer owns anything, in this and every later controller generation.
         if(attempt.closureConfirmed===true||!['running','interrupted'].includes(attempt.status))continue;
+        // Fail-closed: a release applies only while the attempt stays interrupted.
+        // One observed running again owns the controller like any running step.
+        if(attempt.status==='interrupted'&&attempt.closureReleased)continue;
         const base={pipelineId:value.id,runId:run.id,attemptId:attempt.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,kind:attempt.kind};let reference;
         if(attempt.kind==='command'){
           const directory=attemptDirectory(run,attempt),launchPath=path.join(directory,'launch.json'),receiptPath=path.join(directory,'receipt.json'),receipt=read(receiptPath,null);
@@ -1534,6 +1541,55 @@ function createDevicePipelineService(options = {}) {
       }
     }
     owners.push(...resourceRepair.owners(state.resourceBlockages),...external().controllerOwnerReferences());return owners;
+  }
+  // An interrupted attempt whose closure cannot be confirmed (its supervisor
+  // vanished, or its remote runner restarted) used to own the controller
+  // forever, so every installed update waited behind it (Mike, 2026-11-29:
+  // 4 such owners held Desktop 5.0.23526 from 18:11 UTC on). Running attempts
+  // always stay owners. An interrupted one is released only after
+  // UNCONFIRMED_CLOSURE_MS without step activity and, for a local command,
+  // only when no supervisor process is alive. The release is durable and
+  // visible on the pipeline (unconfirmedClosures) and in the run.
+  const UNCONFIRMED_CLOSURE_MS=2*60*60*1000;
+  function unconfirmedClosureLocalSupervisorAlive(run,attempt){
+    if(attempt.kind!=='command')return false;
+    let receipt=null;try{receipt=read(path.join(attemptDirectory(run,attempt),'receipt.json'),null);}catch{}
+    return alive(attempt.supervisorPid)||alive(receipt?.supervisorPid);
+  }
+  function unconfirmedClosureLastActivity(attempt){return Math.max(Date.parse(attempt.completedAt)||0,Date.parse(attempt.startedAt)||0);}
+  function releaseUnconfirmedClosures(value){
+    const at=now();
+    for(const runId of new Set([...(value.retainedRunIds||[]),...openRunIds(value)])){
+      let run;try{run=getRunRecord(value.id,runId);}catch{continue;}
+      let changed=false;
+      for(const command of run.commands)for(const attempt of command.attempts){
+        if(attempt.status!=='interrupted'||attempt.closureConfirmed===true||attempt.closureReleased)continue;
+        const last=unconfirmedClosureLastActivity(attempt);
+        if(!last||Date.now()-last<UNCONFIRMED_CLOSURE_MS||unconfirmedClosureLocalSupervisorAlive(run,attempt))continue;
+        attempt.closureReleased={at,lastActivityAt:new Date(last).toISOString(),
+          reason:'Closure of this '+(attempt.kind||'step')+' attempt could not be confirmed for '+Math.round(UNCONFIRMED_CLOSURE_MS/3600000)+' h; it no longer blocks controller updates. Check that '+command.id+' is not still running on its runner.'};
+        changed=true;
+        options.onError?.(Error('Released unconfirmed closure of '+command.id+' in run '+run.id+' ('+String(value.name||value.id).slice(0,80)+'); it no longer blocks controller updates'));
+      }
+      if(changed)saveRun(run);
+    }
+  }
+  // Visible state for the CLI and UI: interrupted attempts whose closure is
+  // unconfirmed, whether they still block updates and until when.
+  function unconfirmedClosures(value){
+    const items=[];
+    for(const runId of new Set([...(value.retainedRunIds||[]),...openRunIds(value)])){
+      let run;try{run=getRunRecord(value.id,runId);}catch{continue;}
+      for(const command of run.commands)for(const attempt of command.attempts){
+        if(attempt.status!=='interrupted'||attempt.closureConfirmed===true||items.length>=16)continue;
+        const last=unconfirmedClosureLastActivity(attempt);
+        items.push({runId:run.id,step:command.id,attemptId:attempt.id,kind:attempt.kind,
+          ...(attempt.closureReleased?{blocksUpdates:false,releasedAt:attempt.closureReleased.at,reason:attempt.closureReleased.reason}
+            :{blocksUpdates:true,...(last?{blocksUpdatesUntil:new Date(last+UNCONFIRMED_CLOSURE_MS).toISOString()}:{}),
+              reason:'Closure of this attempt could not be confirmed; controller updates wait'+(last?' until '+new Date(last+UNCONFIRMED_CLOSURE_MS).toISOString():'')+(attempt.kind==='command'?' and until its supervisor has exited':'')})});
+      }
+    }
+    return items;
   }
   // Release work an installed update would hold behind its drain: open runs
   // not parked at a gate, plus newest commits still waiting for admission.
