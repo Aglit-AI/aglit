@@ -4,6 +4,8 @@
 // updates) after a bounded wait, visibly, while running attempts and recent
 // interruptions stay owners (fail-closed). No employee, grant or product
 // command runs: the repository stays held, so nothing is admitted or launched.
+// Developer validation only: scripts/dev ships with Host, but nothing there runs
+// this file, so the controller service it imports stays out of the release inputs.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const assert=require('node:assert/strict'),cp=require('node:child_process');
 const {createDevicePipelineService}=require('../../packages/pipeline-app/src/device-pipeline-service.cjs');
