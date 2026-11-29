@@ -252,6 +252,7 @@ import {
   readCodexNativeSessionId,
   getActiveProviderInvocations,
   hasProviderInvocationOwnerForSession,
+  describeProviderOwnerForSession,
   clearUserCancelledFlag,
   wasSessionUserCancelled,
   isSessionActive,
@@ -261,6 +262,7 @@ import {
   unsubscribeFromGlobalSessionEvents,
   setSessionAutoApproveTools,
 } from '../../../../chat/chat-orchestrator-service';
+import { classifyFollowUpDelivery } from '../../../../chat/follow-up-delivery';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { AttachmentArg, ChatInvocationTool, ProcessedAttachment } from './chat-tool-base';
 import { inferMimeTypeFromPath, normalizeInputPath } from '../../file/file-tool-service';
@@ -909,6 +911,8 @@ export class ChatTool extends ChatInvocationTool {
       let resumedInactiveSession = false;
       let wakeInBackground = false;
       let deliveredToWaitingClarification = false;
+      let nativeQuestionReleased = false;
+      let nativeQuestionDecline: string | undefined;
       try {
         // Human composer follow-ups supersede a pending approval. Treat any message other than an
         // explicit approval as rejection so the unresolved tool result releases immediately and
@@ -946,7 +950,7 @@ export class ChatTool extends ChatInvocationTool {
             if (canReleaseNativeQuestion && !context?.abortSignal?.aborted) {
               try {
                 const { releaseNativeQuestionForTaskContinuation } = await import('../../../../provider/codex-native-user-input');
-                await releaseNativeQuestionForTaskContinuation({
+                const release = await releaseNativeQuestionForTaskContinuation({
                   employeeId,
                   sessionId,
                   sessionPath,
@@ -956,7 +960,10 @@ export class ChatTool extends ChatInvocationTool {
                       config?.pausedByUser !== true && !['stopped', 'cancelled'].includes(config?.terminalReason ?? '');
                   },
                 });
+                if (release.released) nativeQuestionReleased = true;
+                else nativeQuestionDecline = release.reason;
               } catch (questionError) {
+                nativeQuestionDecline = 'closing the question failed';
                 console.warn('[ChatTool] Could not release the native question for a queued continuation', questionError);
               }
             }
@@ -977,6 +984,19 @@ export class ChatTool extends ChatInvocationTool {
           console.warn('[ChatTool] Failed to update dispatch for accepted follow-up', error);
         }
       }
+
+      // The mailbox accepted the message; report whether anything will read it now. A live
+      // owner parked on its own question or an approval never consumes the mailbox, and the
+      // dispatcher deliberately will not launch a second provider beside it.
+      const deliveryOutcome = classifyFollowUpDelivery({
+        wakeRequested: Boolean(dispatchRecord),
+        deliveredToWaitingClarification,
+        resumedInactiveSession,
+        nativeQuestionReleased,
+        nativeQuestionDecline,
+        wakeInBackground,
+        ownerState: describeProviderOwnerForSession(sessionId),
+      });
 
       // Immediate provider resume is an optimization, not the delivery boundary. Persist every
       // follow-up that was not handed directly to a provider so transient launch races, HMR, and
@@ -1006,10 +1026,14 @@ export class ChatTool extends ChatInvocationTool {
               ? `Your message was delivered to the waiting request_clarification in session ${sessionId}.`
               : resumedInactiveSession
                 ? `Session ${sessionId} was idle, so your message was sent as a follow-up and execution restarted.`
+                : nativeQuestionReleased
+                  ? `Session ${sessionId} was waiting on its own question; that question was closed so the running turn reads your message next.`
                 : wakeInBackground
                   ? `Message saved for session ${sessionId}. A running chat reads it at its next step; an idle one is being woken in the background. Do not send it again; read the chat later with p1_chat action="get".`
-                  : shouldWake
-                    ? `Message accepted for session ${sessionId}; provider wake requested but not started. It remains queued for the existing owner or guarded dispatch.`
+                  : deliveryOutcome.delivery === 'live_turn'
+                    ? `Message saved for session ${sessionId}; its running turn reads it at the next step.`
+                  : deliveryOutcome.delivery === 'not_started'
+                    ? `Message saved for session ${sessionId} but NOT delivered: ${deliveryOutcome.blocker} No provider turn started.`
                   : `Message queued for session ${sessionId} without waking it. No response is expected until the session continues.`,
           },
         ],
@@ -1019,6 +1043,8 @@ export class ChatTool extends ChatInvocationTool {
           action: 'queue_message',
           resumedInactiveSession,
           deliveredToWaitingClarification,
+          delivery: deliveryOutcome.delivery,
+          ...(deliveryOutcome.blocker ? { deliveryBlocker: deliveryOutcome.blocker } : {}),
         },
       };
     } catch (error) {

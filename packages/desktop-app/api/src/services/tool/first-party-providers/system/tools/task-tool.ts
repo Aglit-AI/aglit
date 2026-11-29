@@ -45,6 +45,7 @@ import { compactDirectorSummary } from '../../../../chat/director-speak-sanitize
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { resolveTaskContinuationSender } from '../../../../chat/task-continuation-sender';
+import { FollowUpNotDeliveredError } from '../../../../chat/follow-up-delivery';
 import { resolveMessageOrigin } from '../../../../chat/message-origin-runtime';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
@@ -2046,7 +2047,12 @@ this.notifyTaskCreated(
     let decision: 'continued' | 'create_new' | 'needs_review' = 'create_new';
     let rationale = 'No sufficiently similar unfinished task was found.';
     let followUpQueued = false;
-    let continuationRun: { runId: string; sessionId: string; employeeId?: string } | null = null;
+    let continuationRun: {
+      runId: string;
+      sessionId: string;
+      employeeId?: string;
+      delivery?: string;
+    } | null = null;
 
     if (top) {
       // Candidates already resolved the supplied task ID and verified any explicit chat session.
@@ -2070,16 +2076,44 @@ this.notifyTaskCreated(
           (this.employeeManagementService ?? container.resolve(EmployeeManagementService)).getAgent(id),
         resolveMessageOrigin
       );
-      continuationRun = await scheduler.continueTaskRun(continuedTask, {
-        ...sender,
-        sessionId: top.chatSessionId,
-        message: followUpMessage,
-        ...(runId ? { runId } : {}),
-        focus,
-      });
+      try {
+        continuationRun = await scheduler.continueTaskRun(continuedTask, {
+          ...sender,
+          sessionId: top.chatSessionId,
+          message: followUpMessage,
+          ...(runId ? { runId } : {}),
+          focus,
+        });
+      } catch (error) {
+        if (!(error instanceof FollowUpNotDeliveredError)) throw error;
+        // Never report "continued" for a message nothing will read. The caller must see
+        // that no provider turn started and why, with the exact task and chat it targeted.
+        return {
+          ...this.createErrorResult(
+            `${error.message}\nTask: ${top.ticketId ?? top.taskId}\nChat session: ${top.chatSessionId}`
+          ),
+          _meta: {
+            result: {
+              success: false,
+              action: 'continue',
+              decision: 'not_delivered',
+              selectedTaskId: top.taskId,
+              ...(top.ticketId ? { selectedTicketId: top.ticketId } : {}),
+              selectedChatSessionId: top.chatSessionId,
+              followUpQueued: false,
+              followUpDelivered: false,
+              followUpSavedInChat: true,
+              delivery: error.delivery,
+              deliveryBlocker: error.blocker,
+            },
+          },
+        };
+      }
       followUpQueued = Boolean(continuationRun);
       if (!continuationRun) {
         rationale = `Matched ${top.ticketId || top.taskId}, but no durable run could be reopened for its existing chat session.`;
+      } else if (continuationRun.delivery === 'queued_for_capacity') {
+        rationale = `Matched ${top.ticketId || top.taskId}; the follow-up is queued because no provider slot is free on this computer. It starts when capacity frees up.`;
       }
     } else if (decision === 'continued' && sendFollowUp && top && !top.chatSessionId) {
       rationale = `Matched ${top.ticketId || top.taskId}, but it has no chat session to receive a follow-up.`;
@@ -2101,6 +2135,7 @@ this.notifyTaskCreated(
             }
           : {}),
         followUpQueued,
+        ...(continuationRun?.delivery ? { followUpDelivery: continuationRun.delivery } : {}),
         ...(followUpQueued ? { followUpMessageSent: userSummary } : {}),
         ...(continuationRun
           ? {

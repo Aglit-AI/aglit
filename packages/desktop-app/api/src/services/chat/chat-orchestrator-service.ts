@@ -2039,6 +2039,39 @@ export const hasProviderInvocationOwnerForSession = (sessionId: string): boolean
   });
 };
 
+/**
+ * Whether queued input for this chat will actually be read. An owner only consumes the
+ * mailbox while this process runs one of its turns; a parked owner (native question,
+ * idle resident, pending approval) or another generation's owner does not.
+ */
+export const describeProviderOwnerForSession = (sessionId: string): {
+  owner: boolean;
+  consumingInput: boolean;
+  awaitingInput: boolean;
+  pendingApproval: boolean;
+} => {
+  const owner = hasProviderInvocationOwnerForSession(sessionId);
+  const entries = Array.from(activeProviderInvocations.values()).filter(
+    entry => entry.sessionId === sessionId && entry.provider !== 'task' && !entry.syntheticPendingApproval
+  );
+  const pendingApproval = entries.some(entry => entry.hasPendingApproval === true);
+  const awaitingInput = entries.some(
+    entry => entry.awaitingUserMessage === true || entry.pausedAction?.type === 'manual'
+  );
+  const consumingInput =
+    !pendingApproval &&
+    !awaitingInput &&
+    entries.some(
+      entry =>
+        entry.status === 'active' &&
+        entry.pausedByUser !== true &&
+        entry.finalized !== true &&
+        entry.prewarm !== true &&
+        entry.hiddenUntilUserMessage !== true
+    );
+  return { owner, consumingInput, awaitingInput, pendingApproval };
+};
+
 /** Read subscriptions can follow retained providers after consolidated route authorization.
  * A supervised ready candidate can validate the same path before promotion. Draining
  * processes never relay, so an owner subscription cannot recurse through generations.

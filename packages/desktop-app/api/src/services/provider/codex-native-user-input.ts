@@ -14,31 +14,63 @@ import { getLatestSessionResourceUri } from '../tool/session-resource-links';
 
 const liveNativeQuestionSignals = new Map<string, AbortSignal>();
 
+export type NativeQuestionRelease =
+  | { released: true }
+  | { released: false; reason: string };
+
+const sameSessionPath = (left: string | undefined, right: string): boolean => {
+  if (!left) return false;
+  if (left === right) return true;
+  try {
+    return fs.realpathSync(left) === fs.realpathSync(right);
+  } catch {
+    return path.resolve(left) === path.resolve(right);
+  }
+};
+
+/** Close the chat's single live native question so a teammate continuation can be read.
+ * Every decline carries a reason; callers report it instead of claiming delivery. */
 export async function releaseNativeQuestionForTaskContinuation(options: {
   employeeId: string;
   sessionId: string;
   sessionPath: string;
   canDeliver: () => boolean;
-}): Promise<boolean> {
+}): Promise<NativeQuestionRelease> {
+  const declined = (reason: string): NativeQuestionRelease => {
+    try {
+      fs.appendFileSync(path.join(options.sessionPath, 'provider-routing-debug.jsonl'), `${JSON.stringify({
+        timestamp: new Date().toISOString(), event: 'native_question_release_declined', reason,
+      })}\n`, 'utf8');
+    } catch { /* diagnostics only */ }
+    return { released: false, reason };
+  };
   const { PausedToolService } = await import('../../runtime/desktop-approvals');
   const approvals = container.resolve(PausedToolService);
   await approvals.ensureStorageLoaded();
-  if (!options.canDeliver()) return false;
+  if (!options.canDeliver()) return declined('the chat was stopped or paused');
   const pending = approvals.listPendingApprovalsForSession(options.sessionId);
-  const entry = pending.length === 1 ? pending[0] : undefined;
-  if (!entry || entry.employeeId !== options.employeeId || entry.sessionPath !== options.sessionPath ||
-      entry.toolName !== 'request_user_input' || !approvals.hasExecutionOwner(entry.id)) return false;
+  if (pending.length === 0) return declined('no pending question was found');
+  if (pending.length > 1) return declined(`${pending.length} requests are pending`);
+  const entry = pending[0];
+  if (entry.toolName !== 'request_user_input') return declined('the pending request is a tool approval, not a question');
+  if (entry.employeeId !== options.employeeId || !sameSessionPath(entry.sessionPath, options.sessionPath))
+    return declined('the pending question belongs to a different chat');
+  if (!approvals.hasExecutionOwner(entry.id)) return declined('the question has no live owner in this app');
   const signal = liveNativeQuestionSignals.get(entry.id);
-  if (!signal || signal.aborted) return false;
+  if (!signal) return declined('the question was not asked by this app process');
+  if (signal.aborted) return declined('the question was already cancelled');
   const questions = entry.userInputRequest?.questions;
   const question = questions?.length === 1 ? questions[0] : undefined;
-  if (!question || question.isSecret) return false;
+  if (!question) return declined('the question has more than one part');
+  if (question.isSecret) return declined('the question asks for a secret');
 
-  return Boolean(approvals.consumePendingApproval(entry.id, {
+  return approvals.consumePendingApproval(entry.id, {
     status: 'rejected',
     rejectionSource: { kind: 'system' },
     message: 'A teammate continuation is pending. This question was closed without a user answer.',
-  }));
+  })
+    ? { released: true }
+    : declined('the question was resolved concurrently');
 }
 
 /** Present the original native question; only its live RPC owns the answer waiter. */

@@ -4,6 +4,11 @@ import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/install
 import { deliverEmployeeCompletions } from '../devices/employee-completion-delivery';
 const computerUseSchedulerOwner = require('./computer-use-scheduler-owner.cjs');
 import type { TaskContinuationSender } from '../chat/task-continuation-sender';
+import {
+  FollowUpNotDeliveredError,
+  requireDeliveredTaskContinuation,
+  type FollowUpDelivery,
+} from '../chat/follow-up-delivery';
 import { adaptNativeControl, unwrapNativeControlResult } from '@aglit-ai/sdk';
 import { cancelOrphanedDurableTaskRun } from './orphaned-task-run-cancellation';
 import { createHash, randomUUID } from 'crypto';
@@ -4113,7 +4118,12 @@ export class TaskExecutionService {
       author?: TaskContinuationAuthor;
       userMetadata?: TaskContinuationSender['userMetadata'];
     }
-  ): Promise<{ runId: string; sessionId: string; employeeId: string } | null> {
+  ): Promise<{
+    runId: string;
+    sessionId: string;
+    employeeId: string;
+    delivery: FollowUpDelivery | 'queued_for_capacity';
+  } | null> {
     const sessionId = input.sessionId.trim();
     const employeeId = getConfiguredTaskEmployeeId(task);
     if (!sessionId || !employeeId) return null;
@@ -4357,6 +4367,29 @@ export class TaskExecutionService {
       if (!livePausedDelivery) this.scheduler.requestPass();
       throw new Error(`Task ${task.id} continuation chat dispatch failed.`);
     }
+    // A non-error receipt only means the mailbox accepted the message. "Continued" requires
+    // that something reads it now; a parked owner or a declined launch is an explicit failure.
+    let delivery: FollowUpDelivery | 'queued_for_capacity' = 'queued_for_capacity';
+    if (!queuedForCapacity) {
+      try {
+        delivery = requireDeliveredTaskContinuation(
+          sessionId,
+          result._meta as Record<string, unknown> | undefined
+        );
+      } catch (error) {
+        continuationReservation?.release();
+        if (!livePausedDelivery) this.scheduler.requestPass();
+        appendTaskSchedulerDebugLog('task.continuation.not_delivered', {
+          taskId: task.id,
+          ticketId: task.ticketId,
+          runId: activeRun.id,
+          sessionId,
+          delivery: (result._meta as Record<string, unknown> | undefined)?.delivery ?? null,
+          blocker: error instanceof FollowUpNotDeliveredError ? error.blocker : String(error),
+        });
+        throw error;
+      }
+    }
 
     if (!livePausedDelivery) {
       await this.emitTaskChatReady(
@@ -4375,9 +4408,10 @@ export class TaskExecutionService {
         ticketId: task.ticketId,
         runId: activeRun.id,
         sessionId,
+        delivery,
       }
     );
-    return { runId: activeRun.id, sessionId, employeeId };
+    return { runId: activeRun.id, sessionId, employeeId, delivery };
   }
 
   /** Persist dormancy before provider release so recovery cannot mistake it for a crash. */
@@ -5848,7 +5882,13 @@ export class TaskExecutionService {
     }
 
     if (!(await this.canContinueAutomaticScheduling())) return;
-    void deliverEmployeeCompletions(tasks, (task, input) => this.continueTaskRun(task, input));
+    void deliverEmployeeCompletions(tasks, (task, input) =>
+      this.continueTaskRun(task, input).catch(error => {
+        // The completion report is already in the origin chat's mailbox and timeline;
+        // a parked origin reads it when it next runs. Not an unavailable delegation.
+        if (error instanceof FollowUpNotDeliveredError) return null;
+        throw error;
+      }));
     this.runEmailTriggersIfIdle(tasks);
 
     const now = new Date();
