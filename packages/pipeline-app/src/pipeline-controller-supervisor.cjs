@@ -488,6 +488,10 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
   const now=Date.now();
   if(now-held.askedAt<PROMOTION_IDLE_MS&&now-held.since<(held.limitMs??PROMOTION_HOLD_MS))return;
   if(!active||active.hasExited()||phase!=='active')return;
+  // Back off like an in-attempt release. Without this, a hold with no staged
+  // update key reopened a new 45 min drain seconds after the sweep released
+  // it (Mike, 2026-11-29 21:28), so queued pipelines never got admission.
+  promotionBackoffUntil=now+(held.updateKey?UPDATE_BACKOFF_MS:PROMOTION_BACKOFF_MS);
   backOffPromotionBudget(held.updateKey,now);
   await active.peer.call('cancelControllerDrain',[held.drainId]);
   clearPromotionHold(held.drainId);
