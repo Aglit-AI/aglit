@@ -52,7 +52,9 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
     // Notification taps and Back can change tabs while this page stays mounted.
     const syncProjectView = () => {
       if (/^\/projects\/*$/.test(window.location.pathname)) {
-        setProjectView(readProjectView());
+        const nextView = readProjectView();
+        setProjectView(nextView);
+        if (nextView === 'Pipelines') setProjectPicker(null);
       }
     };
     window.addEventListener('popstate', syncProjectView);
@@ -117,10 +119,10 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
     </div>;
   if (standalone) return <div className="h-full overflow-y-auto bg-[var(--aglit-color-surface)] text-[var(--aglit-color-text)]">
     <div className="mx-auto max-w-6xl">
-      <div className="flex items-center gap-2 px-4 py-3 sm:px-6" role="group" aria-label="Project context">
+      {projectView !== 'Pipelines' && <div className="flex items-center gap-2 px-4 py-3 sm:px-6" role="group" aria-label="Project context">
         <div className="min-w-0"><ProjectPickerButton path={path} label={projectLabel} disabled={!employeeId} open={projectPicker === 'select'} onClick={() => setProjectPicker('select')} /></div>
         <button type="button" className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)]" onClick={() => setProjectPicker('add')}><Plus size={15} aria-hidden="true" />Add project</button>
-      </div>
+      </div>}
       <div className="px-4 sm:px-6">
         <DialogTabs label="Project views" value={projectView}
           onChange={value => { if (projectViews.includes(value as typeof projectView)) setProjectView(value as typeof projectView); }}

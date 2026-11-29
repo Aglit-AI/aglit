@@ -3318,6 +3318,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     setChatReady: handleMobileWebViewRenderReady,
     markChatHtmlTargetFailed: noop,
     setActiveChat: noop,
+    setNotificationChatTarget,
     normalizeEmployeeIdForMatch,
     setNotificationsEnabled,
     activeRemoteDeviceIdRef,
