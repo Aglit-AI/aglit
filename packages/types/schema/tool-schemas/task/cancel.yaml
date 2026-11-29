@@ -41,4 +41,16 @@ $defs:
       cancelled:
         type: boolean
         description: Whether cancellation was requested.
+      alreadyResolved:
+        type: string
+        description: Resolution the receiving computer had already recorded, when the task had ended there first.
+      closedOnThisComputerOnly:
+        type: boolean
+        description: True when only this computer's record closed because the receiving computer did not confirm.
+      receiverError:
+        type: string
+        description: Why the receiving computer did not confirm the cancellation.
+      advisory:
+        type: string
+        description: Person-facing explanation of a partial or adopted cancellation.
     additionalProperties: false

@@ -266,8 +266,8 @@ const resolveTaskRunLaunchContext = async (
       : undefined;
 
   let latest = {
-    sessionId: initialSessionId,
-    employeeId: initialEmployeeId,
+    sessionId: initialSessionId ?? undefined,
+    employeeId: initialEmployeeId ?? undefined,
     run: initialRunRecord ? normalizeTaskRunDetail(initialRunRecord) : undefined,
   };
   if (latest.sessionId || latest.run?.finishedAt) return latest;
@@ -309,7 +309,7 @@ const resolveTaskRunLaunchContext = async (
         getTaskRunEmployeeIdFromRunResponse(runResult.data) ??
         getTaskRunEmployeeIdFromRunResponse(runResult.raw) ??
         getTaskRunEmployeeIdFromRunResponse(run);
-      latest = { sessionId, employeeId: employeeId ?? latest.employeeId, run };
+      latest = { sessionId: sessionId ?? undefined, employeeId: employeeId ?? latest.employeeId, run };
       if (sessionId || run.finishedAt) return latest;
     }
   } catch (error) {

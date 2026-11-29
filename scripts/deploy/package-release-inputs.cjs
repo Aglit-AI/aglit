@@ -524,6 +524,7 @@ function releaseInputs(packageName,platform,readManifest){
     'packages/pipeline-app/src/pipeline-build-source.cjs',
     'packages/pipeline-app/src/pipeline-build-source.schema.json',
     'packages/pipeline-app/src/pipeline-config.cjs',
+    'packages/pipeline-app/src/pipeline-open-runs.cjs',
    ])paths.add(relative);
   }
  }
