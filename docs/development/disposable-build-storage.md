@@ -63,10 +63,11 @@ before the step records its wait. The result goes into the step's execution log 
 `device-storage-reclaim-v1`. Re-admission then sees the freed space instead of an
 unchanged disk.
 
-If the build source has a higher `VERSION` than the installed copy, it runs `--install`
-first. This way devices adopt policy changes with the Staging app, not only by manual
-install. Set `AGLIT_STORAGE_RECLAIM=0` to disable this hook. It is Mac-only; the Windows
-helper is unchanged.
+On Mac, if the build source has a higher `VERSION` than the installed copy, the hook
+runs `--install` first. On Windows, it calls the already installed per-user helper with
+`--apply`. It does not install or elevate the helper, alter ACLs, or change candidate
+selection. If the helper is absent or cannot collect, the normal wait still applies.
+Set `AGLIT_STORAGE_RECLAIM=0` to disable the hook on either platform.
 
 **Not collected (still explicit decisions):**
 - `cache/ios-native-compiler` and `cache/mobile-preparations` (producer-owned warm caches);

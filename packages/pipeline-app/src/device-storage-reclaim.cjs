@@ -21,7 +21,16 @@ function policyVersion(file) {
 }
 
 function reclaimForCapacityWait({ sourceRoots = [], log = () => {}, timeoutMs = 5 * 60 * 1000, spawn = spawnSync } = {}) {
-  if (process.platform !== 'darwin' || process.env.AGLIT_STORAGE_RECLAIM === '0' || !fs.existsSync(PYTHON)) return null;
+  if (process.env.AGLIT_STORAGE_RECLAIM === '0') return null;
+  if (process.platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA;
+    if (!localAppData || !/^[a-z]:[\\/]/i.test(localAppData)) return null;
+    const collector = path.win32.join(localAppData, 'Aglit Storage Budget', 'storage-budget.exe');
+    if (!fs.existsSync(collector)) return null;
+    const run = spawn(collector, ['--apply'], { encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 4 << 20, windowsHide: true });
+    return summarize(run, log);
+  }
+  if (process.platform !== 'darwin' || !fs.existsSync(PYTHON)) return null;
   const installed = installedPath();
   const source = [...sourceRoots, path.resolve(__dirname, '../../..')]
     .filter(root => typeof root === 'string' && path.isAbsolute(root))
@@ -37,15 +46,21 @@ function reclaimForCapacityWait({ sourceRoots = [], log = () => {}, timeoutMs = 
   const script = fs.existsSync(installed) ? installed : source;
   if (!script) return null;
   const run = spawn(PYTHON, [script, '--pressure'], { encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 4 << 20 });
+  return summarize(run, log);
+}
+
+function summarize(run, log) {
   let report = null;
   try { report = JSON.parse(String(run.stdout || '').trim().split('\n').pop()); } catch { /* Reported as unavailable below. */ }
-  const removed = Array.isArray(report?.results) ? report.results.filter(row => row?.state === 'removed') : [];
+  const removed = Array.isArray(report?.results) ? report.results.filter(row => row?.state === 'removed' || row?.action === 'removed') : [];
+  const windowsNet = Number.isSafeInteger(report?.afterFreeBytes) && Number.isSafeInteger(report?.beforeFreeBytes)
+    ? report.afterFreeBytes - report.beforeFreeBytes : null;
   const summary = {
     kind: 'device-storage-reclaim-v1',
     exitCode: run.status,
     state: report?.state || (report ? 'collected' : 'unavailable'),
     removed: removed.length,
-    netFreeBytes: Number.isSafeInteger(report?.netFreeBytes) ? report.netFreeBytes : null,
+    netFreeBytes: Number.isSafeInteger(report?.netFreeBytes) ? report.netFreeBytes : windowsNet,
   };
   log(JSON.stringify(summary));
   return summary;
