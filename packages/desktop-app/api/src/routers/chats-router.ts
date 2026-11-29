@@ -943,12 +943,17 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           } });
         }
         if (liveStreamStateService) {
+          let receivedChange = false;
           const sendSnapshots = (snapshots: Record<string, any>) => {
-            if (snapshots && Object.keys(snapshots).length) lifecycle.writeEvent({ type: 'live_stream_snapshot', sessionId, employeeId: explicitEmployeeId, snapshots });
+            lifecycle.writeEvent({ type: 'live_stream_snapshot', sessionId, employeeId: explicitEmployeeId, snapshots });
           };
           // Subscribe before the read so a concurrent committed frame cannot fall into a gap.
-          releaseSnapshots = liveStreamStateService.subscribe(explicitEmployeeId, sessionId, sendSnapshots);
-          sendSnapshots(await liveStreamStateService.loadStateWithFramesAsync(explicitEmployeeId, sessionId));
+          releaseSnapshots = liveStreamStateService.subscribe(explicitEmployeeId, sessionId, snapshots => {
+            receivedChange = true;
+            sendSnapshots(snapshots);
+          });
+          const initialSnapshots = await liveStreamStateService.loadStateWithFramesAsync(explicitEmployeeId, sessionId);
+          if (!receivedChange) sendSnapshots(initialSnapshots);
         }
       } catch (error) {
         console.warn('[SessionEventsStream] Snapshot unavailable:', error instanceof Error ? error.message : 'Unknown error');

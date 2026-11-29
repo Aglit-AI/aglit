@@ -628,6 +628,9 @@ export class StreamStateRepository {
 
     // Mark dirty for next flush
     this.markStreamDirty(cacheKey, normalizedStreamId);
+    if (mergedStream.status !== currentStream.status) {
+      this.notifyStateSubscribers(employeeId, sessionId, sessionState);
+    }
   }
 
   removeStreams(
@@ -645,12 +648,15 @@ export class StreamStateRepository {
       this.cacheState(cacheKey, sessionState);
     }
 
+    let removed = false;
     for (const [streamId, entry] of Object.entries(sessionState)) {
       if (predicate(streamId, entry)) {
         delete sessionState[streamId];
         this.markStreamRemoved(cacheKey, streamId);
+        removed = true;
       }
     }
+    if (removed) this.notifyStateSubscribers(employeeId, sessionId, sessionState);
   }
 
   /**
