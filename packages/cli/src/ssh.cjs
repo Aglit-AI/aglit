@@ -49,6 +49,10 @@ async function sshCommand(control, command, values, question, input, authenticat
   const args = ['-F','/dev/null','-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','StrictHostKeyChecking=yes',
     '-o','UserKnownHostsFile='+configPath(connection.known_hosts_file),'-o','GlobalKnownHostsFile=/dev/null',
     '-o','IdentityAgent=none','-o','ForwardAgent=no',
+    // The source closes a private stream after 30s without bytes, and the account
+    // relay does not forward WebSocket pings. Encrypted OpenSSH keepalives are
+    // ordinary stream bytes, so idle shells and SMB mounts stay live (Miki, 2026-11-29).
+    '-o','ServerAliveInterval=10','-o','ServerAliveCountMax=3',
     '-o','ProxyCommand='+proxy,'-i',connection.identity_file.replace(/%/g, '%%')];
   if (port !== undefined) {
     const projectMount = connection.project_mount;

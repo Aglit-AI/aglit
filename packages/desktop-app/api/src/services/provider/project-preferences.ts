@@ -79,6 +79,9 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   }
   let folders: RuntimeApi.FolderSyncFolderView[] = [];
   let syncUnavailable = false;
+  // Owner-local reason behind sync_unavailable. Pickers and the CLI only had the
+  // boolean, so a failing account reconcile was undiagnosable (Miki, 2026-11-29).
+  let syncError: string | undefined;
   {
     const sync = folderSync(storage);
     const scope = await sync.scope(employeeId,deviceId);
@@ -90,6 +93,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     folders = listed.filter((folder,index)=>listed.findIndex(value=>value.id===folder.id)===index)
       .sort((a,b)=>Number(b.role==='share')-Number(a.role==='share'));
     syncUnavailable = !!settings.account_error || !!personal.account_error || !!personalTeamFolders.account_error;
+    syncError = (settings.account_error || personal.account_error || personalTeamFolders.account_error)?.slice(0, 300);
   }
   // Pickers hide credential bundles, throwaway temp-dir projects and duplicate aliases of one
   // directory. They stay registered, synced and addressable by every other action.
@@ -296,7 +300,8 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   }
   if (action === 'get_team_projects') {
     await assertOwner();
-    return {action,success:true,projects:[],team_projects:teamProjects,sync_unavailable:syncUnavailable};
+    return {action,success:true,projects:[],team_projects:teamProjects,sync_unavailable:syncUnavailable,
+      ...(syncUnavailable && syncError ? {sync_error:syncError} : {})};
   }
   if(action==='remove_project'){
     if(principal.ownerId!==owner.ownerId)throw Error('Only the computer owner can remove synced projects');

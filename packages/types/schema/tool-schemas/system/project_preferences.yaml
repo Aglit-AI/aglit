@@ -94,6 +94,7 @@ $defs:
             enabled: {type: boolean}
             requires_mount: {type: boolean}
       sync_unavailable: {type: boolean}
+      sync_error: {type: string, description: 'Why account sync is unavailable on this computer, when known.'}
       merge_coordinator:
         type: object
         description: 'The coordinator chat that asks the project chats to reach a mergeable state and tells them when to continue.'
