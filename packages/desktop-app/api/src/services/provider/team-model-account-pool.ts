@@ -1,5 +1,6 @@
 import { providerCatalogFolder } from './provider-catalog-folder';
 import { createHash, createPublicKey } from 'node:crypto';
+import { setTimeout as wait } from 'node:timers/promises';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { createModelAccountPool, createModelAccountPoolPolicyState } from '@aglit-ai/runtime-api/node/providers/model-account-pool';
 import type { ModelConnectionState } from '@aglit-ai/runtime-api/node/providers/model-connection-store';
@@ -173,6 +174,7 @@ async function projectedTeamPool(storage: FileStorageManager, owner: Owner, devi
 const LOCAL_POOL_FRESH_MS = 5_000;
 const LOCAL_POOL_OUTAGE_GRACE_MS = 60_000;
 const TEAM_LEASE_REFRESH_MS = 120_000;
+const SCOPED_POOL_RETRY_DELAYS_MS = [1_000, LOCAL_POOL_FRESH_MS];
 const renewalWarnings = new Map<string, number>();
 type ConfirmedPool = { snapshot: PoolSnapshot; confirmedAt: number };
 const confirmedPools = new WeakMap<FileStorageManager, {
@@ -206,27 +208,42 @@ type TeamPoolConnectionDependencies = {
 };
 
 export async function createTeamPoolConnection(deps: TeamPoolConnectionDependencies): Promise<LocalModelConnection | undefined> {
-  if (deps.syncCatalogs || deps.requestedModel === undefined || !deps.connectionId?.startsWith('local:team-pool:')) {
+  if (deps.syncCatalogs || deps.requestedModel === undefined || !/^local:team-pool:[a-f0-9]{32}$/.test(deps.connectionId ?? '')) {
     return resolveTeamPoolConnection(deps);
   }
   const reasons = new Set<string>();
   const note = (reason: string) => { reasons.add(reason); };
-  const report = () => console.error('[TeamModelAccountPool] Scoped route unavailable before inference', { reasons: [...reasons].sort() });
-  let connection: LocalModelConnection | undefined;
-  try {
-    connection = await resolveTeamPoolConnection(deps, note);
-  } catch (error) {
-    const status = (error as { status?: number } | null)?.status;
-    note(Number.isInteger(status) && status! >= 400 && status! <= 599 ? `pool-resolution-http-${status}` :
-      transientPoolFailure(error) ? 'pool-resolution-timeout-or-transport' : 'pool-resolution-failed');
-    report();
-    throw error;
+  const report = () => console.error('[TeamModelAccountPool] Scoped route unavailable before inference', {
+    connectionId: deps.connectionId, reasons: [...reasons].sort(),
+  });
+  for (let attempt = 0; ; attempt++) {
+    reasons.clear();
+    const delay = SCOPED_POOL_RETRY_DELAYS_MS[attempt];
+    try {
+      const connection = await resolveTeamPoolConnection(deps, note);
+      if (connection?.available && (deps.requestedModel === '' || connection.models.some(model => model.id === deps.requestedModel))) return connection;
+      note(!connection ? 'pool-candidate-missing' : !connection.available ? 'pool-catalog-unavailable' : 'pool-model-missing');
+      const recovering = connection && !reasons.has('pool-model-provider-conflict') && [
+        'local-pool-account-missing', 'member-catalog-missing', 'member-catalog-or-peer-read-failed',
+        'pool-member-unavailable', 'pool-member-expired', 'pool-membership-local-only-fallback',
+      ].some(reason => reasons.has(reason));
+      if (delay === undefined || !recovering) {
+        report();
+        return connection;
+      }
+    } catch (error) {
+      const status = (error as { status?: number } | null)?.status;
+      const transient = transientPoolFailure(error);
+      note(Number.isInteger(status) && status! >= 400 && status! <= 599 ? `pool-resolution-http-${status}` :
+        transient ? 'pool-resolution-timeout-or-transport' : 'pool-resolution-failed');
+      if (delay === undefined || !transient) {
+        report();
+        throw error;
+      }
+    }
+    await wait(delay);
+    await deps.assertOwner();
   }
-  if (!connection?.available || !connection.models.some(model => model.id === deps.requestedModel)) {
-    note(!connection ? 'pool-candidate-missing' : !connection.available ? 'pool-catalog-unavailable' : 'pool-model-missing');
-    report();
-  }
-  return connection;
 }
 
 async function resolveTeamPoolConnection(deps: TeamPoolConnectionDependencies, note?: (reason: string) => void): Promise<LocalModelConnection | undefined> {

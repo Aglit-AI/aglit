@@ -12,6 +12,8 @@ import { hasSourceDevelopmentModelCatalog } from '../../../source-development-mo
 import { codexCompactionEvents, codexCompactionHandoff, codexCompactionSummaryRequest, isCodexRemoteCompaction, readCodexCompactionSummary, restoreCodexCompactionInput } from './codex-compaction-compat';
 
 const state = globalThis as typeof globalThis & { __aglitPrepareUserModelConnections?: () => Promise<void>; __aglitUserModelBrokerPreparationV1?: Promise<void>; __aglitUserModelBrokerV1?: { ownerId: string; sessionId: string; close(): Promise<void> } };
+const isTeamPoolConnectionId = (value: unknown): value is string => typeof value === 'string' && /^local:team-pool:[a-f0-9]{32}$/.test(value);
+const poolRouteUnavailable = (connectionId: string) => `Model Account Pool (${connectionId}) has no verified route for the requested model.`;
 export const hasUserModelConnectionBroker = () => Boolean(state.__aglitUserModelBrokerV1);
 /** Installed by native composition; request headers and environment claims cannot create it. */
 export function registerUserModelConnectionPreparation(prepare: () => Promise<void>) {
@@ -66,13 +68,15 @@ export async function resolveUserModelConnection(storage: FileStorageManager, pr
     model.provider === provider && (!configuredModel || model.id === configuredModel)));
   const requested = connectionId ?? (preferRequestedModel ? undefined : snapshot.preferred_connection_id);
   const preferred = candidates.find(value => value.id === requested || value.connection_ids?.includes(requested ?? ''));
-  if (connectionId && !preferred) throw Error('Selected model account is unavailable');
+  if (connectionId && !preferred) throw Error('Selected model account is unavailable' +
+    (isTeamPoolConnectionId(connectionId) ? '\n\n' + poolRouteUnavailable(connectionId) : ''));
   const preferredSelection = selectModelConnection(candidates, preferred?.id ?? requested ?? null, configuredModel);
   const selection = connectionId === undefined && requested?.startsWith('local:team-pool:') && preferredSelection.status === 'preferred-unavailable'
     ? selectModelConnection(candidates, null, configuredModel)
     : preferredSelection;
   const selected = candidates.find(value => value.id === selection.connection_id);
-  if (requested && !selected) throw Error(endpointId ? 'Selected model account is unavailable' : 'Preferred model account is unavailable for this provider');
+  if (requested && !selected) throw Error((endpointId ? 'Selected model account is unavailable' : 'Preferred model account is unavailable for this provider') +
+    (isTeamPoolConnectionId(requested) ? '\n\n' + poolRouteUnavailable(requested) : ''));
   if (!selected) throw Error('Connect a '+provider+' account to use its models');
   return selected;
 }
@@ -121,6 +125,7 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
     const caller = new AbortController(), stop = () => caller.abort();
     res.once('close',stop); lifetime.signal.addEventListener('abort',stop,{once:true});
     let result: Awaited<ReturnType<typeof service.dispatch>> | undefined;
+    let scopedPoolId: string | undefined;
     const timer = setInterval(()=>{void assertOwner().catch(stop)},1000);
     try {
       await assertOwner();
@@ -132,6 +137,7 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
       const connectionId = routedId ?? headerId;
       const pathname = routed ? '/v1/' + routed[2] : url.pathname;
       if (connectionId !== undefined && (typeof connectionId !== 'string' || !/^[A-Za-z0-9._:-]{1,200}$/.test(connectionId))) throw Error('Invalid model connection');
+      if (isTeamPoolConnectionId(connectionId)) scopedPoolId = connectionId;
       if (req.method === 'GET' && pathname === '/v1/models') {
         const model = req.headers['x-aglit-catalog-model'];
         if (model !== undefined && (!connectionId || !isCustomerCatalogModelId(model))) {
@@ -210,10 +216,13 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
       } else {
         const headers: Record<string, string> = { 'content-type': 'application/json' };
         if (accountBusy) headers['retry-after'] = '1';
+        const poolFailure = scopedPoolId && (message === 'preferred-unavailable' || message === 'Selected model connection unavailable')
+          ? poolRouteUnavailable(scopedPoolId) : undefined;
         res.writeHead(signInRequired ? 401 : 503, headers);
         res.end(JSON.stringify({
           error: signInRequired ? 'Aglit account session expired. Sign in again to use your model accounts.'
-            : accountBusy ? 'The Codex account is busy. Please retry.' : 'Model connection unavailable',
+            : accountBusy ? 'The Codex account is busy. Please retry.'
+            : poolFailure ?? 'Model connection unavailable',
         }));
       }
     }

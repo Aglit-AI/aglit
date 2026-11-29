@@ -3253,7 +3253,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           const failureMessage =
             terminalPolicyFailure?.message ??
             sanitizeProviderErrorDetail(
-              providerErrorDetailHint ?? 'Provider invocation failed after all configured routes'
+              providerErrorDetailHint ?? handlerFailureDetail ?? 'Provider invocation failed after all configured routes'
             ) ??
             'Provider invocation failed after all configured routes';
           try {
@@ -3643,7 +3643,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // human turn into the existing durable mailbox before ending its send stream.
         // Internal continuations must fail normally so the dispatcher retains the input.
         modelAccountUnavailable = error instanceof Error &&
-          ['Selected model account is unavailable', 'Preferred model account is unavailable for this provider'].includes(error.message);
+          ['Selected model account is unavailable', 'Preferred model account is unavailable for this provider'].includes(error.message.split('\n', 1)[0]);
         if (!isExplicitUserFollowUp || !pendingUserMessageService || !modelAccountUnavailable) {
           throw error;
         }
