@@ -75,7 +75,16 @@ async function loadCatalog(): Promise<Catalog> {
   const next: Catalog = { devices: [...devices.values()].sort((a, b) => a.deviceId.localeCompare(b.deviceId)),
     ...(nativeSelf ? { nativeSelf } : {}) };
   const changed = account !== identity || JSON.stringify(catalog) !== JSON.stringify(next);
-  if (changed) { epoch++; owners.clear(); runs.clear(); attempts.clear(); views.clear(); deviceActivity.clear(); }
+  if (changed) {
+    epoch++;
+    if (account !== identity) { owners.clear(); runs.clear(); attempts.clear(); views.clear(); deviceActivity.clear(); }
+    else {
+      for (const previous of catalog?.devices ?? []) {
+        if (devices.has(previous.deviceId) && devices.get(previous.deviceId)?.employeeId === previous.employeeId) continue;
+        forgetDevice(previous.deviceId, false);
+      }
+    }
+  }
   account = identity; catalog = next; return next;
 }
 async function pipeline<T>(device: Device, action: string, args: Json = {}, signal?: AbortSignal): Promise<T> {
@@ -222,7 +231,6 @@ async function waitForRefresh<T>(pending: Promise<T>, signal: AbortSignal): Prom
 async function aggregate(options?: RefreshOptions) {
   const controller = new AbortController();
   const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
-  const timeout = setTimeout(() => controller.abort(new DOMException('Pipeline refresh timed out.', 'TimeoutError')), 20000);
   const initialAccount = account;
   const selectedDeviceId = extractRemoteDeviceRouteParams(location.pathname)?.deviceId;
   const selectedDeviceUnavailable = () => selectedDeviceId && client.connectionWarning?.(selectedDeviceId);
@@ -242,7 +250,7 @@ async function aggregate(options?: RefreshOptions) {
   };
   const devices = async () => {
     let current: Catalog;
-    try { current = await discover(); }
+    try { current = await waitForRefresh(discover(), AbortSignal.any([signal, AbortSignal.timeout(20000)])); }
     catch (error) {
       check();
       if ([401, 403].includes((error as {status?: number})?.status ?? 0) || account !== client.scopeIdentity()) {
@@ -263,8 +271,9 @@ async function aggregate(options?: RefreshOptions) {
     await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => {
       while (queue.length && !signal.aborted && accepting && epoch === aggregateEpoch) {
         const device = queue.shift()!;
+        const deviceSignal = AbortSignal.any([signal, AbortSignal.timeout(20000)]);
         try {
-          const result = await pipeline<Json>(device, 'list', {}, signal);
+          const result = await waitForRefresh(pipeline<Json>(device, 'list', {}, deviceSignal), deviceSignal);
           check();
           if (result.deviceId !== device.deviceId || !Array.isArray(result.pipelines)) throw Error('Pipeline device identity mismatch.');
           const activity: Activity[] = [];
@@ -319,13 +328,8 @@ async function aggregate(options?: RefreshOptions) {
   try {
     check();
     await waitForRefresh(devices(), signal);
-  } catch (error) {
-    if (options?.signal?.aborted || epoch !== aggregateEpoch) throw error;
-    if (!signal.aborted) throw error;
-    catalogReady = account === client.scopeIdentity();
-    received = true;
   } finally {
-    accepting = false; clearTimeout(timeout); controller.abort();
+    accepting = false; controller.abort();
   }
   if (epoch !== aggregateEpoch) throw Error('Employee access changed. Refresh to read current pipelines.');
   for (const [key, value] of runs) if (!owners.has(id(value.device, value.pipeline))) runs.delete(key);
