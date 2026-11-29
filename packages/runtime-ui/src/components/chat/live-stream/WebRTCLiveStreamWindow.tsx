@@ -39,6 +39,7 @@ import {
 } from './AppControlPickerDialog';
 import { PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { WebRTCLiveStreamPlayer } from './WebRTCLiveStreamPlayer';
+import { FullscreenDeviceSelector } from './FullscreenDeviceSelector';
 import { StreamCollaborationOverlay, useStreamCollaboration } from './StreamCollaborationOverlay';
 import { observeNativeDesktopPreview, useNativeDesktopPreviewKey } from './nativeDesktopPreviewFrame';
 import { WebRtcLiveStreamHeaderControls } from './WebRtcLiveStreamHeaderControls';
@@ -1604,6 +1605,14 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         nativeDesktopPreviewKey={streamType === 'desktop' && webRtcConnected && inputSessionId && webRtcRemoteStream
           ? nativeDesktopPreviewKey : null}
         deviceSelector={deviceSelector}
+        fullscreenDeviceSelector={showDeviceSelector && streamType === 'desktop' ? (
+          <FullscreenDeviceSelector deviceId={deviceId} employeeId={assignedDevices.ownerEmployeeId ?? employeeId}
+            devices={assignedDevices.devices} selectedId={registeredDeviceId ?? deviceId}
+            onSelect={nextDeviceId => {
+              assignedDevices.setSelectedId(nextDeviceId);
+              updateDeviceViewSelection(nextDeviceId, { deviceId, employeeId });
+            }} />
+        ) : undefined}
         collaborationOverlay={<StreamCollaborationOverlay state={collaboration.state} send={collaboration.send} drawing={collaboration.drawing}
           onStopDrawing={() => collaboration.setDrawing(false)}
           surface={interactiveContainerRef} video={webRtcVideoRef} />}

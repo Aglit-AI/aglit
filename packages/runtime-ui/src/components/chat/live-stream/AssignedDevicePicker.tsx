@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registration';
 import { AnchoredMenu } from '../../AnchoredMenu';
@@ -7,7 +7,7 @@ import { nativeDeviceLabel, useNativeLocalDeviceId } from '../../../hooks/useNat
 import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
 
 /** App-owned options keep the mobile keyboard open instead of opening an OS select sheet. */
-export function AssignedDevicePicker({ devices, selectedId, onSelect, children, notice, onRetry, pending }: {
+export function AssignedDevicePicker({ devices, selectedId, onSelect, children, notice, onRetry, pending, groupHeaders, onOpenChange }: {
   devices: readonly RegisteredDeviceDescriptor[];
   selectedId: string | null | undefined;
   onSelect(deviceId: string): void;
@@ -15,6 +15,8 @@ export function AssignedDevicePicker({ devices, selectedId, onSelect, children, 
   notice?: string | null;
   onRetry?: () => void;
   pending?: boolean;
+  groupHeaders?: Readonly<Record<string, string>>;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const localDeviceId = useNativeLocalDeviceId();
   const registeredComputers = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
@@ -24,6 +26,7 @@ export function AssignedDevicePicker({ devices, selectedId, onSelect, children, 
   const keyboardOpen = useRef(false);
   const listId = useId();
   const selected = devices.find(device => device.deviceId === selectedId);
+  useEffect(() => { onOpenChange?.(open); }, [open, onOpenChange]);
   useEffect(() => {
     if (open && keyboardOpen.current) {
       const initial = devices.find(device => device.deviceId === selectedId && device.availability !== 'offline') ??
@@ -53,7 +56,9 @@ export function AssignedDevicePicker({ devices, selectedId, onSelect, children, 
           const appVersion = device.kind === 'laptop'
             ? registeredComputers.find(computer => computer.deviceId === device.deviceId)?.appVersion
             : undefined;
-          return <button key={device.deviceId} type="button" role="option"
+          return <Fragment key={device.deviceId}>
+            {groupHeaders?.[device.deviceId] ? <div role="presentation" className="border-t border-neutral-200 px-3 pb-1 pt-3 text-xs font-semibold text-neutral-500 first:border-t-0 first:pt-2">{groupHeaders[device.deviceId]}</div> : null}
+            <button type="button" role="option"
             ref={node => { if (node) options.current.set(device.deviceId, node); else options.current.delete(device.deviceId); }}
             aria-selected={device.deviceId === selectedId} disabled={device.availability === 'offline'}
             className={`block min-h-11 w-full rounded-lg px-3 py-2 text-left text-sm text-neutral-900 hover:bg-neutral-100 disabled:opacity-40 ${device.deviceId === selectedId ? 'bg-neutral-100 font-semibold' : ''}`}
@@ -68,7 +73,7 @@ export function AssignedDevicePicker({ devices, selectedId, onSelect, children, 
             }}>
             {nativeDeviceLabel(device.displayName, device.deviceId, localDeviceId)}{device.availability === 'offline' ? ' · Offline' : ''}
             {appVersion && <span className="block text-xs font-normal text-neutral-600">Runtime {appVersion}</span>}
-          </button>;
+          </button></Fragment>;
         })}
       </div>
       {notice ? <div className="border-t border-neutral-200 px-3 py-2 text-xs text-neutral-600">

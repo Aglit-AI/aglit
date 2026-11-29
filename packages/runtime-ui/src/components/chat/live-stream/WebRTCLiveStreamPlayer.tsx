@@ -76,6 +76,7 @@ const isDesktopPlaceholderFrame = (streamType: string, video: HTMLVideoElement):
 
 type WebRTCLiveStreamPlayerProps = {
   deviceSelector?: ReactNode;
+  fullscreenDeviceSelector?: ReactNode;
   collaborationOverlay?: ReactNode;
   variant?: LiveStreamWindowVariant;
   showControls?: boolean;
@@ -310,6 +311,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   floatingRightContent,
   webAuthnPanel,
   deviceSelector,
+  fullscreenDeviceSelector,
   collaborationOverlay,
   onBack,
   className,
@@ -1603,7 +1605,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     if (!showControls || isPreview || !isFullscreenLike) {
       return null;
     }
-    const controlsContent = floatingRightContent;
+    const controlsContent = fullscreenDeviceSelector ? (
+      <div className="flex w-max items-center gap-1">
+        <div className="shrink-0 px-1">{fullscreenDeviceSelector}</div>
+        {floatingRightContent}
+      </div>
+    ) : floatingRightContent;
     if (!controlsContent && !onBack) {
       return null;
     }
@@ -1788,6 +1795,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     isPreview,
     onBack,
     floatingRightContent,
+    fullscreenDeviceSelector,
     mobileClient,
     showControls,
     shouldUseTinyLandscapeStreamLayout,
