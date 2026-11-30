@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import type { NativeHistoryProfileRoot } from '@aglit-ai/runtime-api/node/conversations/native-session-history';
 
+const PROFILE_PROOF_REUSE_MS = 1000;
+const provenProfiles = new Map<'production' | 'staging', { at: number; receipt: string; revision: string }>();
 const verifiedReceipts = new Map<'production' | 'staging', { path: string; revision: string }>();
 const receiptRevision = (stat: fs.BigIntStats) =>
   [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
@@ -29,7 +31,15 @@ export async function nativeCodexProfileRoots(): Promise<NativeHistoryProfileRoo
   ] as const) {
     const root = path.join(home, 'Library', 'Application Support', name);
     const profileRoot = path.join(root, profileName), receipt = path.join(root, 'installation.json');
+    // Chat views call this before and after each history read; the full walk is ~12
+    // synchronous filesystem calls. Reuse a success for one second while the receipt
+    // revision is unchanged. Failures are never reused.
     const assertCurrent = async () => {
+      const quick = receiptRevision(fs.lstatSync(receipt, { bigint: true }));
+      const reused = provenProfiles.get(environment);
+      if (reused && reused.receipt === receipt && reused.revision === quick && Date.now() - reused.at < PROFILE_PROOF_REUSE_MS) return;
+      provenProfiles.delete(environment);
+      const prove = () => provenProfiles.set(environment, { at: Date.now(), receipt, revision: quick });
       owned(profileRoot);
       const named = fs.lstatSync(receipt, { bigint: true });
       if (named.uid !== BigInt(uid) || !named.isFile() || named.nlink !== 1n || named.size > 1024n * 1024n ||
@@ -41,7 +51,7 @@ export async function nativeCodexProfileRoots(): Promise<NativeHistoryProfileRoo
         if (receiptRevision(fs.fstatSync(fd, { bigint: true })) !== revision)
           throw Error('Original native history installation changed');
         const cached = verifiedReceipts.get(environment);
-        if (cached?.path === receipt && cached.revision === revision) return;
+        if (cached?.path === receipt && cached.revision === revision) { prove(); return; }
         const value = JSON.parse(fs.readFileSync(fd, 'utf8'));
         if (value.kind !== 'aglit-computer-use-installation-v1' || value.root !== root ||
             value.profile !== profileRoot || value.environment !== environment ||
@@ -49,6 +59,7 @@ export async function nativeCodexProfileRoots(): Promise<NativeHistoryProfileRoo
             receiptRevision(fs.lstatSync(receipt, { bigint: true })) !== revision)
           throw Error('Original native history installation changed');
         verifiedReceipts.set(environment, { path: receipt, revision });
+        prove();
       } finally { fs.closeSync(fd); }
     };
     try { await assertCurrent(); profiles.push({ profileRoot, environment, assertCurrent }); }
