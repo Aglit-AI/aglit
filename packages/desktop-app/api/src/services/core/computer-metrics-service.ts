@@ -348,6 +348,8 @@ export class ComputerMetricsService {
   private cachedMetrics: ComputerMetricsSnapshot | null = null;
   private cachedMetricsAtMs = 0;
   private readonly metricsCacheMs = 5_000;
+  // Probes spawn vm_stat/memory_pressure and read disk/socket state; once a minute is enough.
+  private readonly probeRefreshMs = 60_000;
 
   private probeRefresh: Promise<void> | null = null;
   private probesAtMs = 0;
@@ -360,7 +362,7 @@ export class ComputerMetricsService {
   } | null = null;
 
   private refreshProbes(): void {
-    if (this.probeRefresh || (this.probes && Date.now() - this.probesAtMs < this.metricsCacheMs))
+    if (this.probeRefresh || (this.probes && Date.now() - this.probesAtMs < this.probeRefreshMs))
       return;
     // Share one refresh across tool hints, task admission and UI polling. Never wait for
     // OS processes or filesystem work on the API thread, even on the first request.
@@ -384,17 +386,17 @@ export class ComputerMetricsService {
       });
   }
 
-  /** Explicit admission checks await the shared bounded probes; UI reads stay nonblocking. */
+  /** Admission waits only for the very first sample; afterwards a send never waits on probes. */
   async getFreshMetrics(): Promise<ComputerMetricsSnapshot> {
     this.refreshProbes();
-    await this.probeRefresh;
+    if (!this.probes) await this.probeRefresh;
     return this.getMetrics();
   }
 
   getMetrics(): ComputerMetricsSnapshot {
     const now = Date.now();
     this.refreshProbes();
-    const probes = now - this.probesAtMs <= 30_000 ? this.probes : null;
+    const probes = now - this.probesAtMs <= 3 * this.probeRefreshMs ? this.probes : null;
     if (this.cachedMetrics && now - this.cachedMetricsAtMs < this.metricsCacheMs) {
       return this.cachedMetrics;
     }

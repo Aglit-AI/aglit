@@ -8,10 +8,19 @@ export class TaskSchedulerService {
   private backfillRequested = false;
   private stopped = false;
 
+  // An idle pass (nothing running, waiting or due soon) backs the full pass off up to this long.
+  // A local task write is seen within one interval through `changeRevision`, which costs nothing.
+  static readonly MAX_IDLE_PASS_INTERVAL_MS = 5 * 60_000;
+  private idleDelayMs = 0;
+  private nextFullPassAt = 0;
+  private lastSeenRevision: number | undefined;
+  private lastPassStartedAt = 0;
+
   constructor(
     private readonly intervalMs: number,
-    private readonly runPass: (source: ScheduledPassSource) => Promise<void>,
-    private readonly reportError: (source: ScheduledPassSource, error: unknown) => void
+    private readonly runPass: (source: ScheduledPassSource) => Promise<boolean | void>,
+    private readonly reportError: (source: ScheduledPassSource, error: unknown) => void,
+    private readonly changeRevision: () => number = () => 0
   ) {}
 
   get busy(): boolean {
@@ -21,11 +30,18 @@ export class TaskSchedulerService {
   start(): void {
     if (this.timer || this.stopped) return;
     this.runIfIdle('Initial');
-    this.timer = setInterval(() => this.runIfIdle('Scheduled'), this.intervalMs);
+    this.timer = setInterval(() => {
+      const revision = this.changeRevision();
+      const changed = revision !== this.lastSeenRevision;
+      if (!changed && Date.now() < this.nextFullPassAt) return;
+      this.runIfIdle('Scheduled');
+    }, this.intervalMs);
   }
 
   requestPass(): void {
     if (this.stopped) return;
+    this.idleDelayMs = 0;
+    this.nextFullPassAt = 0;
     this.backfillRequested = true;
     this.scheduleBackfill();
   }
@@ -41,10 +57,13 @@ export class TaskSchedulerService {
 
   private scheduleBackfill(): void {
     if (this.stopped || !this.backfillRequested || this.inFlight || this.backfillTimer) return;
+    // Never let pass-requests chain faster than once a second: a task that re-requests a pass
+    // on every pass would otherwise spin the scheduler (seen at ~20 passes per second).
+    const sinceLastPass = Date.now() - this.lastPassStartedAt;
     this.backfillTimer = setTimeout(() => {
       this.backfillTimer = undefined;
       this.runIfIdle('Backfill');
-    }, 25);
+    }, Math.max(25, 1_000 - sinceLastPass));
     this.backfillTimer.unref();
   }
 
@@ -53,10 +72,23 @@ export class TaskSchedulerService {
     this.backfillRequested = false;
     clearTimeout(this.backfillTimer);
     this.backfillTimer = undefined;
+    this.lastPassStartedAt = Date.now();
     // Claim the entire pass before invoking task code, including lease acquisition.
     this.inFlight = Promise.resolve()
       .then(() => { if (!this.stopped) return this.runPass(source); })
-      .catch(error => this.reportError(source, error))
+      .then(idle => {
+        // The pass writes task records itself; only later writes should wake the next one.
+        this.lastSeenRevision = this.changeRevision();
+        this.idleDelayMs = idle === true
+          ? Math.min(Math.max(this.intervalMs, this.idleDelayMs * 2), TaskSchedulerService.MAX_IDLE_PASS_INTERVAL_MS)
+          : 0;
+        this.nextFullPassAt = Date.now() + this.idleDelayMs;
+      })
+      .catch(error => {
+        this.idleDelayMs = 0;
+        this.nextFullPassAt = 0;
+        this.reportError(source, error);
+      })
       .finally(() => {
         this.inFlight = undefined;
         this.scheduleBackfill();

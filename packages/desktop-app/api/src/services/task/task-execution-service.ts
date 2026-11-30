@@ -1734,7 +1734,8 @@ export class TaskExecutionService {
       (source, error) => appendTaskSchedulerDebugLog('tick.error', {
         source,
         error: error instanceof Error ? error.message : String(error),
-      })
+      }),
+      () => this.taskService.taskChangeRevision
     );
   }
 
@@ -3601,16 +3602,36 @@ export class TaskExecutionService {
     );
   }
 
-  private async runBackgroundPass(source: ScheduledPassSource): Promise<void> {
-    if (!(await this.tryOwnSchedulerLease(source)) || this.disposed) return;
+  /** Resolves true when the pass found nothing to supervise, so the scheduler may back off. */
+  private async runBackgroundPass(source: ScheduledPassSource): Promise<boolean> {
+    if (!(await this.tryOwnSchedulerLease(source)) || this.disposed) return true;
     const { recoverTaskReassignments } = await import('../devices/task-reassignment');
     void recoverTaskReassignments(container.resolve(FileStorageManager)).catch(error =>
       console.warn('[TaskScheduler] Task reassignment recovery unavailable:', error instanceof Error ? error.message : 'unknown'));
-    if (!(await this.canContinueAutomaticScheduling())) return;
+    if (!(await this.canContinueAutomaticScheduling())) return false;
     await this.resumeSatisfiedWaits();
-    if (this.disposed) return;
+    if (this.disposed) return true;
     appendTaskSchedulerDebugLog('tick.schedule', { source });
     await this.scanDueTasks();
+    return this.isSchedulerIdle();
+  }
+
+  private async isSchedulerIdle(): Promise<boolean> {
+    const activeRuns = await this.getActiveRunCount();
+    const horizon = Date.now() + TaskSchedulerService.MAX_IDLE_PASS_INTERVAL_MS;
+    const busyTask = activeRuns > 0 ? undefined : this.scheduledTaskSnapshot.find(task => {
+      if (task.status === 'paused' && task.waitingCondition) return true;
+      if (task.trigger?.some(trigger => trigger.type === 'email')) return true;
+      const nextRunAt = task.nextRunAt ? Date.parse(task.nextRunAt) : NaN;
+      return Number.isFinite(nextRunAt) && nextRunAt <= horizon;
+    });
+    const idle = activeRuns === 0 && !busyTask;
+    appendRepeatedTaskSchedulerDebugLog('tick.idle', {
+      idle,
+      activeRuns,
+      busyTaskId: busyTask?.ticketId ?? busyTask?.id ?? null,
+    });
+    return idle;
   }
 
   private runEmailTriggersIfIdle(tasks: Task[]): void {
@@ -6871,6 +6892,15 @@ export class TaskExecutionService {
           } else {
             await this.taskService.updateTask(task.id, { status: 'paused', nextRunAt: null }, undefined, { preserveCompleted: true });
           }
+        } else if (triggerSource === 'time' && durableRun.state === 'paused') {
+          // A paused run already owns this occurrence and only an explicit resume or its
+          // satisfied wait reopens it. Consume the due cursor: leaving it due made every
+          // backfill pass (about 20 a second) re-trigger and reuse the same paused row.
+          const timeTrigger = getTimeTrigger(task.trigger);
+          const nextRunAt = timeTrigger && timeTrigger.frequency !== 'once'
+            ? computeNextRunAt(timeTrigger, new Date())?.toISOString() ?? null
+            : null;
+          await this.taskService.updateTask(task.id, { nextRunAt }, undefined, { preserveCompleted: true });
         } else if (triggerSource === 'time' && durableRun.state === 'succeeded') {
           // The completed row has already consumed this recurring occurrence. Advance the
           // still-overdue canonical cursor without replaying it or overwriting a new hold/schedule.
@@ -7680,28 +7710,31 @@ export class TaskExecutionService {
     // Windows has no POSIX zombie state or /bin/ps. A successful native PID
     // probe is sufficient; treating the missing command as death relaunches live providers.
     if (process.platform === 'win32') return true;
-    // The idle scheduler asks about the same live providers on every pass. The kill(0) probe
-    // above still detects exit immediately; only the zombie classification is reused.
-    const checkedAt = this.nonZombiePidCheckedAt.get(pid);
-    if (checkedAt !== undefined && Date.now() - checkedAt < 30_000) return true;
-    try {
-      const { stdout } = await promisify(execFile)('/bin/ps', ['-p', String(pid), '-o', 'stat='], {
-        encoding: 'utf8',
-        timeout: 1_000,
-        maxBuffer: 8 * 1024,
-      });
-      const stat = stdout.trim();
-      const alive = stat.length > 0 && !stat.toUpperCase().startsWith('Z');
-      if (alive) this.nonZombiePidCheckedAt.set(pid, Date.now());
-      else this.nonZombiePidCheckedAt.delete(pid);
-      return alive;
-    } catch {
-      this.nonZombiePidCheckedAt.delete(pid);
-      return false;
-    }
+    // kill(0) above detects exit immediately. Zombie state comes from one background `ps`
+    // snapshot refreshed at most once a minute, so no caller waits on a process spawn.
+    this.refreshZombiePidSnapshot();
+    return !this.zombiePids.has(pid);
   }
 
-  private readonly nonZombiePidCheckedAt = new Map<number, number>();
+  private zombiePids = new Set<number>();
+  private zombieSnapshotAt = 0;
+
+  private refreshZombiePidSnapshot(): void {
+    if (Date.now() - this.zombieSnapshotAt < 60_000) return;
+    this.zombieSnapshotAt = Date.now();
+    void promisify(execFile)('/bin/ps', ['-Ao', 'pid=,stat='], {
+      encoding: 'utf8',
+      timeout: 5_000,
+      maxBuffer: 4 * 1024 * 1024,
+    }).then(({ stdout }) => {
+      const zombies = new Set<number>();
+      for (const line of stdout.split('\n')) {
+        const [pid, stat] = line.trim().split(/\s+/);
+        if (stat?.toUpperCase().startsWith('Z')) zombies.add(Number(pid));
+      }
+      this.zombiePids = zombies;
+    }, () => undefined);
+  }
 
   private async isManagedProviderProcessAlive(pid: number): Promise<boolean> {
     return await this.isNonZombieProcessAlive(pid);

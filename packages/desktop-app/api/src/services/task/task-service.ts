@@ -1165,6 +1165,11 @@ export class TaskService {
     });
   }
 
+  /** Bumps on every task store write, including other processes; the idle scheduler wakes on it. */
+  get taskChangeRevision(): number {
+    return this.taskListCacheRevision;
+  }
+
   private clearTaskListCache(): void {
     this.taskListCacheRevision += 1;
     this.taskListCache.clear();

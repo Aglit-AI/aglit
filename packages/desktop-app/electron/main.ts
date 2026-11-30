@@ -1779,10 +1779,6 @@ try {
 
 // The file logger owns its diagnostic bound in every app mode, including
 // Computer Use and console-only fallback. API startup may run independently.
-if (process.platform === 'darwin') {
-  try { require('../shared/diagnostic-log-budget.cjs').startAglitLogBudget(); }
-  catch { /* Original application startup must remain available. */ }
-}
 
 const rendererConsoleLevelMap: Record<number, 'info' | 'warn' | 'error'> = {
   0: 'info', // console.log / console.info

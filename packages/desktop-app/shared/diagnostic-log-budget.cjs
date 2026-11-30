@@ -84,15 +84,5 @@ function reportLogBudget(options,value) {
   fs.writeFileSync(temporary,JSON.stringify({kind:'aglit-diagnostic-log-budget-v1',ownerPid:process.pid,...value})+'\n',{flag:'wx',mode:0o600});fs.renameSync(temporary,file);temporary=undefined;
  } catch {} finally {if(temporary)try{fs.unlinkSync(temporary);}catch{}}
 }
-function startAglitLogBudget(options={}) {
- const scopes=globalThis[Symbol.for('ai.aglit.diagnostic-log-budget.started')] ||= new Map();
- const key=path.resolve(options.directory||path.join(os.homedir(),'Library/Logs'));
- if(scopes.has(key))return scopes.get(key);
- const run=()=>{void enforceAglitLogBudget(options).catch(()=>{});};
- // Every pass lstats every file under the owned log roots (tens of thousands on a busy
- // host), in every running app. A 5 GB cap does not need minute-level enforcement.
- const initial=setTimeout(run,60000);initial.unref?.();const interval=setInterval(run,30*60000);interval.unref?.();
- const owner={stop(){clearTimeout(initial);clearInterval(interval);scopes.delete(key);}};
- scopes.set(key,owner);reportLogBudget(options,{phase:'scheduled',startedAt:Date.now()});return owner;
-}
-module.exports={enforceAglitLogBudget,startAglitLogBudget,ownedName,MAX_TOTAL_BYTES,TARGET_TOTAL_BYTES};
+// Enforced only when a log rotates. No timer: an idle app must not walk the log tree.
+module.exports={enforceAglitLogBudget,ownedName,MAX_TOTAL_BYTES,TARGET_TOTAL_BYTES};
