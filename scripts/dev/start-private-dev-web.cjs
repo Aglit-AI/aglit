@@ -223,21 +223,27 @@ async function start({ports = {app: 58888, website: 58889, desktop: 58884}, requ
       // Agents edit this shared checkout all day, so every open Dev page gets a
       // hot update every few minutes. Each one loads new module copies the page
       // never frees, and tabs left open for days grew to several GB each until
-      // the host ran out of memory. A page applies at most 30 updates, then stops
-      // and reloads the next time it is hidden, never while someone is looking at
-      // it. Vite's own full reloads (HTML, non-HMR modules) are unchanged.
+      // the host ran out of memory. Hidden tabs did the opposite of idle: every
+      // update, full reload and backend swap re-fetched and re-ran ~1,300 modules
+      // in each background tab, pinning a Chrome core per tab. A hidden page now
+      // holds all of them and refreshes once when it is shown again. A visible
+      // page applies at most 30 hot updates, then waits for its next showing.
       loaded.config.plugins.push({name: 'private-development-hot-update-budget', transformIndexHtml: {
         order: 'post', handler: () => [{tag: 'script', injectTo: 'head-prepend', children:
-          `(()=>{const Native=window.WebSocket,LIMIT=30;let applied=0,stale=false;
+          `(()=>{const Native=window.WebSocket,LIMIT=30;let applied=0,stale=false;const held=[];
           const hidden=()=>document.visibilityState==='hidden';
-          const refresh=()=>{if(stale&&hidden())location.reload();};document.addEventListener('visibilitychange',refresh);
+          document.addEventListener('visibilitychange',()=>{if(hidden())return;if(stale){location.reload();return;}held.splice(0).forEach(run=>run());});
           const isHmr=p=>p==='vite-hmr'||(Array.isArray(p)&&p.includes('vite-hmr'));
           function BudgetedSocket(url,protocols){const socket=protocols===undefined?new Native(url):new Native(url,protocols);
           if(!isHmr(protocols))return socket;const add=socket.addEventListener.bind(socket);
-          socket.addEventListener=(type,listener,options)=>type!=='message'?add(type,listener,options):add(type,event=>{
-          let kind;try{kind=JSON.parse(event.data).type;}catch{}
-          if(kind==='update'){if(stale||applied>=LIMIT){stale=true;refresh();return;}applied++;}
-          return typeof listener==='function'?listener.call(socket,event):listener.handleEvent(event);},options);return socket;}
+          const call=(listener,event)=>typeof listener==='function'?listener.call(socket,event):listener.handleEvent(event);
+          socket.addEventListener=(type,listener,options)=>{
+          if(type==='close')return add(type,event=>{if(hidden()){held.push(()=>call(listener,event));return;}return call(listener,event);},options);
+          if(type!=='message')return add(type,listener,options);
+          return add(type,event=>{let kind;try{kind=JSON.parse(event.data).type;}catch{}
+          if(kind==='update'||kind==='full-reload'||kind==='prune'){if(hidden()){stale=true;return;}
+          if(kind==='full-reload')return call(listener,event);if(stale||applied>=LIMIT){stale=true;return;}if(kind==='update')applied++;}
+          return call(listener,event);},options);};return socket;}
           BudgetedSocket.prototype=Native.prototype;for(const k of ['CONNECTING','OPEN','CLOSING','CLOSED'])BudgetedSocket[k]=Native[k];
           window.WebSocket=BudgetedSocket;})();` }],
       }});

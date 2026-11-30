@@ -112,6 +112,8 @@ export class TodoAttentionProjection {
   private readonly replies = new Map<string, CachedRead<{ text: string; at?: string } | null>>();
   private readonly listeners = new Set<() => void>();
   private notifyTimer?: ReturnType<typeof setTimeout>;
+  /** Chats on the last computed cards; only their messages change a card (its reply). */
+  private shownSessions = new Set<string>();
 
   constructor(private readonly deps: Deps) {}
 
@@ -122,6 +124,11 @@ export class TodoAttentionProjection {
     if (this.memo?.generation !== generation) {
       const value = this.compute();
       this.memo = { generation, value };
+      value.then(result => {
+        if (this.memo?.value !== value) return;
+        this.shownSessions = new Set([...result.openTodoChats, ...result.reviewChats, ...result.waitingChats]
+          .map(row => row.sessionId));
+      }, () => undefined);
       value.catch(() => {
         if (this.memo?.value === value) this.memo = undefined;
       });
@@ -155,8 +162,13 @@ export class TodoAttentionProjection {
         if (typeof sessionId === 'string') {
           for (const key of this.replies.keys()) if (key.endsWith(`\0${sessionId}`)) this.replies.delete(key);
         }
+        // A message alone never adds or removes a card (rows come from tasks, to-dos, runs
+        // and approvals); it only changes the reply of a card already shown. Running chats
+        // are never shown, so their message stream must not recompute the inventory.
+        const shownMessage = event.type === 'message_added' && typeof sessionId === 'string' &&
+          this.shownSessions.has(sessionId);
         if (typeof event.type === 'string' &&
-          (APPROVAL_EVENT.test(event.type) || event.type === 'session_finalized' || event.type === 'message_added')) this.invalidate();
+          (APPROVAL_EVENT.test(event.type) || event.type === 'session_finalized' || shownMessage)) this.invalidate();
       });
       for (const namespace of TASK_NAMESPACES) {
         await this.deps.storage.subscribeNamespace(namespace, () => this.invalidate());
