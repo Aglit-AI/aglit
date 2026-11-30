@@ -311,8 +311,9 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
     root, profile, installation, pid: process.pid, status,
     drain: () => getRuntimeDrainStatus(process.env.NODE_ENV !== 'development' || !installation.sourceRoot),
     preparePipelinePromotion: prepareDevicePipelineNativeRetirement,
-    forceInstalledRestart: () => app.isPackaged && process.platform === 'win32' &&
-      installation.environment === 'staging' && !applicationRestartPending,
+    // Updates install right away; running Pipeline work never defers them.
+    // Pipeline recovers interrupted custody on startup.
+    forceInstalledRestart: () => app.isPackaged && !applicationRestartPending,
     checkpointChats: updateChatRecovery.checkpoint,
     stopProviders: checkpoint => container.resolve(ProviderProcessManagerService).stopForDesktopUpdate(checkpoint),
     retirementFailed: () => {
