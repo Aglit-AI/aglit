@@ -658,6 +658,9 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         );
       });
       const deduplicated = uniqueDockChats(chats);
+      // A no-op patch must not rewrite storage: every write is a cross-tab event.
+      if (deduplicated.length === state.chats.length &&
+          JSON.stringify(deduplicated) === JSON.stringify(state.chats)) return state;
       persistChats(deduplicated, state.accountScopeKey);
       return { chats: deduplicated };
     }),
@@ -750,9 +753,13 @@ if (typeof window !== 'undefined') {
       readPersistedChats(state.accountScopeKey), state.chats, state.accountScopeKey
     ).map(chat => {
       const current = currentByIdentity.get(miniChatIdentityKey(chat));
-      // Another tab's layout write must not downgrade a mounted chat while
-      // its first send is being handed off. New identities still reauthorize.
-      return current ? { ...chat, openReason: current.openReason } : chat;
+      // Only layout crosses tabs. Each tab derives titles and participants from its
+      // own hydration; adopting another tab's values re-runs that hydration, which
+      // writes back and ping-pongs storage between tabs indefinitely. A mounted chat
+      // also keeps its openReason so a handoff is never downgraded.
+      return current
+        ? { ...current, minimized: chat.minimized, returnView: chat.returnView }
+        : chat;
     });
     if (JSON.stringify(chats) !== JSON.stringify(state.chats)) {
       useWebChatDockStore.setState({ chats });

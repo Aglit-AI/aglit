@@ -32,9 +32,26 @@ function readPairingPreferences(account: string): PairingPreference[] {
     ).slice(0, MAX_TEAM_ENROLLMENTS) : [];
   } catch { return []; }
 }
+// Viewer tabs consult grants on every render and bootstrap check. The stored
+// roster can be hundreds of KB, so reuse the validated result while the exact
+// stored text is unchanged and no certificate in it has expired yet.
+const enrollmentReadCache = new Map<string, { raw: string; validUntil: number; valid: RemoteClientEnrollment[] }>();
 function cachedEnrollments(account: string): RemoteClientEnrollment[] {
+  let raw: string | null = null;
+  try { raw = localStorage.getItem(enrollmentKey(account)); } catch { /* handled below */ }
+  const memo = enrollmentReadCache.get(account);
+  if (raw && memo && memo.raw === raw && Date.now() < memo.validUntil) return memo.valid.slice();
+  enrollmentReadCache.delete(account);
+  const valid = parseCachedEnrollments(account, raw);
+  if (raw && valid.length) {
+    const validUntil = Math.min(...valid.map(item => typeof item.expiresAt === 'number' ? item.expiresAt : 0));
+    enrollmentReadCache.set(account, { raw, validUntil, valid });
+  }
+  return valid.slice();
+}
+function parseCachedEnrollments(account: string, raw: string | null): RemoteClientEnrollment[] {
   try {
-    const raw = localStorage.getItem(enrollmentKey(account));
+    if (raw === null) raw = localStorage.getItem(enrollmentKey(account));
     if (!raw) return [];
     if (raw.length > 1500000) {
       logRemoteAuthDiagnostic('grant_cache_rejected', { reason: 'cache_oversized' });
