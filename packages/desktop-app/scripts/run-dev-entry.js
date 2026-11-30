@@ -1,18 +1,10 @@
 #!/usr/bin/env node
 'use strict';
 
-// Mac development starts the actual signed Host, which owns VM setup and lifecycle.
-// Keep the legacy/Windows composition unreachable from ordinary Mac startup.
-if (process.platform === 'darwin' && process.env.AGLIT_DEV_WITH_ELECTRON !== '0') {
-  const hostArguments = process.argv.slice(2).filter(value => !/^--preset=(?:default|all|lean)$/.test(value));
-  if (process.env.AGLIT_MAC_STORE_DEVELOPMENT_PROFILE_ID && !hostArguments.includes('--profile-id'))
-    hostArguments.push('--profile-id', process.env.AGLIT_MAC_STORE_DEVELOPMENT_PROFILE_ID);
-  require('../controller-dev/start-mac-host.cjs').main(hostArguments).catch(error => {
-    console.error(error.message);
-    process.exitCode = 1;
-  });
-} else {
-if (process.platform === 'darwin') process.env.AGLIT_SKIP_LEAN_VM = '1';
+if (process.platform === 'darwin') {
+  process.env.AGLIT_SKIP_LEAN_VM = '1';
+  process.env.CSC_NAME ||= '-';
+}
 
 const fs = require('fs');
 const path = require('path');
@@ -21,7 +13,10 @@ const { spawnSync } = require('child_process');
 const projectRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(projectRoot, '..', '..');
 const presets = {
-  default: { AGLIT_DEV_WITH_PUBLIC_API: '1', AGLIT_DEV_WITH_MOBILE: '0' },
+  default: {
+    AGLIT_DEV_WITH_PUBLIC_API: process.env.AGLIT_DEV_WITH_PUBLIC_API ?? (process.platform === 'darwin' ? '0' : '1'),
+    AGLIT_DEV_WITH_MOBILE: '0',
+  },
   all: { AGLIT_DEV_WITH_PUBLIC_API: '1' },
   lean: {
     AGLIT_DEV_WITH_PUBLIC_API: '0',
@@ -43,6 +38,22 @@ process.env.AGLIT_DEV_BOOT_MOBILE_SIMULATOR = '0';
 const lean = process.env.AGLIT_DEV_LEAN === '1';
 const forceBootstrap = String(process.env.AGLIT_DEV_BOOTSTRAP || '0') === '1';
 const electronExplicitlyDisabled = process.env.AGLIT_DEV_WITH_ELECTRON === '0';
+
+delete process.env.AGLIT_DESKTOP_VM_DEV_SOURCE_ROOT;
+delete process.env.AGLIT_DESKTOP_VM_DEV_EXECUTABLE;
+if (process.platform === 'darwin' && process.arch === 'arm64' && !electronExplicitlyDisabled &&
+    process.env.AGLIT_DEV_VM_HARNESS !== '0') {
+  try {
+    const { executable } = require('./dev-mac-vm-harness.cjs').resolveDevMacVmHarness();
+    process.env.AGLIT_DESKTOP_VM_DEV_SOURCE_ROOT = fs.realpathSync(projectRoot);
+    process.env.AGLIT_DESKTOP_VM_DEV_EXECUTABLE = executable;
+    process.env.AGLIT_ELECTRON_DIST_DIR = 'dist-dev-electron';
+    process.env.AGLIT_DEV_USE_PACKAGED_USER_DATA = '0';
+  } catch (error) {
+    console.error(`[dev] ${error.message}`);
+    process.exit(1);
+  }
+}
 
 const packageManager = require(path.join(repoRoot, 'scripts/deploy/native-package-manager.cjs'))
   .nativePackageManager('pnpm');
@@ -111,5 +122,3 @@ if (forceBootstrap || (!electronExplicitlyDisabled && !hasElectronInstall)) {
 // Lean mode must not infer stale ownership or stop unrelated runtime services.
 if (!lean) run(['exec', 'node', 'scripts/cleanup-stale-dev-servers.js']);
 run(['exec', 'node', 'scripts/run-dev.js']);
-
-}

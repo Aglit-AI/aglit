@@ -5,6 +5,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const projectRoot = path.resolve(__dirname, '..');
+const workspaceRoot = path.resolve(projectRoot, '..', '..');
 process.env.NODE_ENV = 'development';
 require('./dev-user-data').applyDevUserDataIsolation(process.env, { force: true });
 
@@ -61,7 +62,9 @@ const packageManager = require('../../../scripts/deploy/native-package-manager.c
 const result = spawnSync(packageManager.executable, [...packageManager.args, 'run', 'dev:bootstrap'], {
   cwd: projectRoot,
   stdio: 'inherit',
-  env: process.env,
+  env: process.platform === 'darwin'
+    ? { ...process.env, AGLIT_MAC_DESKTOP_DEPENDENCIES_ROOT: workspaceRoot }
+    : process.env,
   windowsHide: true,
 });
 

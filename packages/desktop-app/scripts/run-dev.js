@@ -6,6 +6,7 @@ const { spawn, execSync } = require('child_process');
 const dotenv = require('dotenv');
 const { applyDevUserDataIsolation } = require('./dev-user-data');
 const { resolveViteWorktreeConfig } = require('../../../scripts/dev/vite-worktree-config.cjs');
+const useAdHocDevSigning = process.platform === 'darwin' && process.env.CSC_NAME === '-';
 
 // CLI/package-script service and Vite port choices take precedence over shared env defaults.
 // Capture only orchestration settings; credentials and runtime identity keep their
@@ -203,6 +204,7 @@ loadEnvFile(path.join(repoRoot, '.env.shared'), '.env.shared');
 loadEnvFile(path.join(repoRoot, '.env.development'), '.env.development');
 loadEnvFile(path.join(localRoot, '.env.development'), 'packages/desktop-app/.env.development');
 Object.assign(process.env, explicitServiceSelection);
+if (useAdHocDevSigning) process.env.CSC_NAME = '-';
 // This executable is always the development orchestrator, even when it was invoked by a
 // packaged Aglit terminal whose inherited NODE_ENV says production.
 applyDevUserDataIsolation(process.env, { force: true });

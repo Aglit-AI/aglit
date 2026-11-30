@@ -368,6 +368,7 @@ function preparePackagedLikeResources(runtimeContainerDir) {
 
 function prepareDevRuntimeEmulationRoot(options = {}) {
   const force = options.force === true;
+  const signedResourcesRoot = options.signedResourcesRoot;
   const verbose = options.verbose === true || process.env.AGLIT_DEV_RUNTIME_PREP_VERBOSE === '1';
   const logPhase = message => {
     if (verbose) {
@@ -382,7 +383,8 @@ function prepareDevRuntimeEmulationRoot(options = {}) {
   );
   const pointerPath = path.join(baseDir, 'current-runtime.txt');
   const desktopAppVersion = getDesktopAppVersion();
-  let runtimeId = `runtime-v${desktopAppVersion}-${process.platform}-${process.arch}-layout${RUNTIME_LAYOUT_VERSION}`;
+  const resourceMode = signedResourcesRoot ? '-signed-resources' : '';
+  let runtimeId = `runtime-v${desktopAppVersion}-${process.platform}-${process.arch}-layout${RUNTIME_LAYOUT_VERSION}${resourceMode}`;
 
   logPhase('validating source markers');
   ensureRuntimeSourceReady();
@@ -441,7 +443,7 @@ function prepareDevRuntimeEmulationRoot(options = {}) {
   if (
     !force &&
     fs.existsSync(runtimeRoot) &&
-    fs.existsSync(runtimeResourcesRoot) &&
+    fs.existsSync(signedResourcesRoot || runtimeResourcesRoot) &&
     fs.existsSync(markerPath) &&
     hasRuntimeMarkers(runtimeRoot)
   ) {
@@ -451,7 +453,7 @@ function prepareDevRuntimeEmulationRoot(options = {}) {
       fs.writeFileSync(pointerPath, `${runtimeRoot}\n`, 'utf8');
       return {
         runtimeRoot,
-        resourcesRoot: runtimeResourcesRoot,
+        resourcesRoot: signedResourcesRoot || runtimeResourcesRoot,
         reused: true,
         packageCount: providerClosure.resolved?.length || providerClosure.packages.length,
       };
@@ -518,7 +520,7 @@ function prepareDevRuntimeEmulationRoot(options = {}) {
   }
 
   logPhase('preparing resources');
-  preparePackagedLikeResources(runtimeContainerDir);
+  if (!signedResourcesRoot) preparePackagedLikeResources(runtimeContainerDir);
 
   logPhase('writing markers');
   fs.mkdirSync(baseDir, { recursive: true });
@@ -527,7 +529,7 @@ function prepareDevRuntimeEmulationRoot(options = {}) {
 
   return {
     runtimeRoot,
-    resourcesRoot: runtimeResourcesRoot,
+    resourcesRoot: signedResourcesRoot || runtimeResourcesRoot,
     reused: false,
     packageCount: providerClosure.packages.length + WORKSPACE_RUNTIME_PACKAGES.length,
   };

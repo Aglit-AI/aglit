@@ -138,7 +138,7 @@ if (env.NODE_ENV !== 'production' && typeof env.AGLIT_ANALYTICS_DEBUG === 'undef
   env.AGLIT_ANALYTICS_DEBUG = '1';
 }
 
-if (process.platform === 'darwin') {
+if (process.platform === 'darwin' && !env.AGLIT_DESKTOP_VM_DEV_SOURCE_ROOT) {
   const appName =
     env.AGLIT_DEV_ELECTRON_NAME || (env.NODE_ENV === 'production' ? 'Aglit AI' : 'Aglit AI (Dev)');
   try {

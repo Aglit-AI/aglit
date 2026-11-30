@@ -3,6 +3,40 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+
+const desktopVmDevSource = process.env.AGLIT_DESKTOP_VM_DEV_SOURCE_ROOT;
+if (desktopVmDevSource && process.type === 'browser' && require('./package.json').aglitDesktopVmDevHarness === 1) {
+  const { app } = require('electron');
+  const { execFileSync } = require('node:child_process');
+  if (process.platform !== 'darwin' || process.arch !== 'arm64' || !app.isPackaged ||
+      process.env.NODE_ENV !== 'development' || !path.isAbsolute(desktopVmDevSource) ||
+      process.env.AGLIT_DEV_USE_PACKAGED_USER_DATA !== '0' || process.argv.includes('--computer-use')) {
+    throw new Error('Desktop VM source mode requires a signed Mac Desktop development bundle and an isolated Dev profile');
+  }
+  const bundle = path.resolve(process.resourcesPath, '../..');
+  execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R',
+    '=anchor apple generic and identifier "ai.aglit.desktop" and certificate leaf[subject.OU] = "JXF6MR68Q8" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists',
+    bundle], { stdio: 'ignore', timeout: 30000 });
+  const buildRoot = fs.realpathSync(path.join(desktopVmDevSource, 'dist-dev-electron', 'generations'));
+  const entry = fs.realpathSync(process.argv[1]);
+  const relative = path.relative(buildRoot, entry).split(path.sep);
+  if (relative.length !== 4 || !/^[0-9a-f-]{36}$/.test(relative[0]) ||
+      relative[1] !== 'desktop-app' || relative[2] !== 'electron' ||
+      !['main.js', 'runtime-supervisor.js'].includes(relative[3])) {
+    throw new Error('Desktop VM source mode requires a compiled local Desktop generation');
+  }
+  const renderer = new URL(process.env.VITE_DEV_SERVER_URL);
+  if (renderer.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(renderer.hostname) ||
+      renderer.username || renderer.password) {
+    throw new Error('Desktop VM source mode requires a loopback Vite renderer');
+  }
+  process.env.AGLIT_DISABLE_AUTO_UPDATER = '1';
+  process.env.AGLIT_AUTO_INSTALL_UPDATES = '0';
+  process.env.AGLIT_AI_PATH = process.resourcesPath;
+  require(entry);
+  return;
+}
+
 // Establish the signed environment before the supervisor selects profiles or ports.
 let scopedComputerUseRoot;
 if (process.versions.electron && !process.defaultApp && process.resourcesPath) {

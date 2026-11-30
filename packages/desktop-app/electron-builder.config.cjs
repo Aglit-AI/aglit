@@ -610,6 +610,10 @@ if (process.platform === 'darwin' && process.arch === 'arm64' && process.env.AGL
   };
 }
 
+const buildDevVmHarness = process.env.AGLIT_PACKAGE_DESKTOP_VM_DEV_HARNESS === '1';
+if (buildDevVmHarness && (!process.env.AGLIT_DESKTOP_MAC_VM_RUNTIME_BUILD || process.env.AGLIT_GITHUB_RELEASE === '1')) {
+  throw new Error('Desktop VM development harness requires a native VM runtime and cannot be built as a release');
+}
 if (process.env.AGLIT_DESKTOP_MAC_VM_RUNTIME_BUILD) {
   if (process.platform !== 'darwin' || process.arch !== 'arm64' || config.appId !== 'ai.aglit.desktop' ||
       process.env.AGLIT_GITHUB_RELEASE_PACKAGE !== 'desktop-app') throw Error('Native ARM64 Desktop VM package required');
@@ -617,6 +621,11 @@ if (process.env.AGLIT_DESKTOP_MAC_VM_RUNTIME_BUILD) {
     ['-C', path.resolve(__dirname, '../..'), 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   const runtime = require('../../scripts/deploy/build-mac-store-runtime.cjs').admitDesktop(process.env.AGLIT_DESKTOP_MAC_VM_RUNTIME_BUILD, source);
   const macVmSigning = require('./scripts/utils/desktop-mac-vm-signing.cjs');
+  if (buildDevVmHarness) {
+    config.extraMetadata = { ...config.extraMetadata, aglitDesktopVmDevHarness: 1 };
+    config.mac.target = ['dir'];
+    config.publish = null;
+  }
   process.once('exit', runtime.close);
   if (runtime.manifest.version !== process.env.AGLIT_PACKAGE_RELEASE_VERSION) throw Error('Original Desktop package version required');
   const cli = require('../../scripts/deploy/prepare-mini-computer-cli.cjs').prepareHostCliBootstrap(path.resolve(__dirname, '../..'),{desktop:true});

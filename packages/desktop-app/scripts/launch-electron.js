@@ -227,7 +227,12 @@ if (process.platform === 'darwin' && !isDevMode) {
 
 if (isDevMode) {
   try {
-    if (process.platform === 'darwin') {
+    let signedResourcesRoot;
+    if (process.platform === 'darwin' && env.AGLIT_DESKTOP_VM_DEV_SOURCE_ROOT) {
+      electronBin = env.AGLIT_DESKTOP_VM_DEV_EXECUTABLE;
+      if (!electronBin) throw new Error('Signed Desktop VM Dev executable required');
+      signedResourcesRoot = path.resolve(path.dirname(electronBin), '../Resources');
+    } else if (process.platform === 'darwin') {
       const appName = env.AGLIT_DEV_ELECTRON_NAME || 'Aglit AI (Dev)';
       const bundleId = env.AGLIT_DEV_BUNDLE_ID || 'ai.aglit-dev.desktop';
       env.AGLIT_DEV_BUNDLE_ID = bundleId;
@@ -236,7 +241,7 @@ if (isDevMode) {
         electronBin = path.join(distPath, 'Electron.app', 'Contents', 'MacOS', 'Electron');
       }
     }
-    const result = prepareDevRuntimeEmulationRoot();
+    const result = prepareDevRuntimeEmulationRoot({ signedResourcesRoot });
     env.AGLIT_RUNTIME_ROOT = result.runtimeRoot;
     env.AGLIT_AI_PATH = result.resourcesRoot;
     console.log(
