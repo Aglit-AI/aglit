@@ -79,6 +79,7 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
       }
       const state=await context.custody.inspectDesktop();
       if(state==='unallocated'||state==='unresolved')return success(state);
+      if(state==='setup-stopped')return success(state);
       return success(await context.ready()?state:state==='stopped'?'setup-stopped':'unresolved');
     }catch{return success('unresolved');}
   }
@@ -89,7 +90,8 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
       if(!context)return failed('The original macOS VM profile is unavailable.');
       if (provision) {
         const original = await context.custody.current();
-        if (original.state === 'new') await context.custody.create(computer.resources);
+        if (original.state === 'new' || (original.state === 'setup' && await context.custody.inspectDesktop() === 'setup-stopped'))
+          await context.custody.create(computer.resources);
         else if (original.state !== 'enrolled' || await context.custody.inspectDesktop() !== 'stopped')
           return failed('The original macOS VM could not confirm it was safe to resume setup.');
       } else if(!await context.ready())return failed('Finish setup for the original macOS VM before restarting it.');
@@ -124,7 +126,7 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
         if (activeId !== undefined) await context.controller.stop(`aglit-${computer.id}`);
         await context.custody.stopVendorGuestExplicitly();
         const state=await context.custody.inspectDesktop();
-        return state==='stopped'?success(undefined):failed('The macOS VM could not confirm that it stopped.');
+        return state==='stopped'||state==='setup-stopped'?success(undefined):failed('The macOS VM could not confirm that it stopped.');
       }catch{return failed('The macOS VM did not confirm shutdown.');}
     },
     async delete(computer){

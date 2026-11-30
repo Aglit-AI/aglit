@@ -98,13 +98,17 @@ export class CustomerMacStoreConsumer {
       try{await fs.promises.lstat(path.join(this.root,id));return 'unresolved' as const;}
       catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return 'unallocated' as const;throw error;}
     }
-    if(record.state!=='enrolled'||!record.configurationSha256||this.busy||this.pending||this.diskOperation)return 'unresolved' as const;
-    if(this.vm){await this.assertLive(record);return 'running' as const;}
+    if(!record.configurationSha256||this.busy||this.pending||this.diskOperation)return 'unresolved' as const;
+    if(record.state!=='enrolled'&&record.state!=='interrupted')return 'unresolved' as const;
+    if(this.vm){
+      if(record.state!=='enrolled')return 'unresolved' as const;
+      await this.assertLive(record);return 'running' as const;
+    }
     this.configuration(record);
-    if(digest(this.held(path.join(this.directory(record),'identity'),16384))!==record.identitySha256||
-      digest(this.held(path.join(this.directory(record),'known_hosts'),16384))!==record.knownHostsSha256)throw denied();
+    if(record.state==='enrolled'&&(digest(this.held(path.join(this.directory(record),'identity'),16384))!==record.identitySha256||
+      digest(this.held(path.join(this.directory(record),'known_hosts'),16384))!==record.knownHostsSha256))throw denied();
     await inspectStoppedDesktopMacVm(this.deps.admission,{vmId:id,configurationSha256:record.configurationSha256});
-    return 'stopped' as const;
+    return record.state==='interrupted'?'setup-stopped' as const:'stopped' as const;
   }
   private async save(record:MacStoreGuestRecord,cleanup=false){
     const validated=parseMacStoreGuestRecord(record);await this.scope(validated,undefined,cleanup);
