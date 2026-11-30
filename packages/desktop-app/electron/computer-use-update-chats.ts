@@ -24,6 +24,7 @@ type InterruptedChat = {
 };
 const RECOVERY_RETRY_MIN_MS = 10_000;
 const RECOVERY_RETRY_MAX_MS = 5 * 60_000;
+const PENDING_APPROVAL_RECHECK_MS = 30_000;
 const identifier = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,255}$/;
 const validId = (value: unknown): value is string => typeof value === 'string' && identifier.test(value);
 const providerCooldownMs = 30 * 60 * 1000;
@@ -249,7 +250,10 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
         if (approvals.listPendingApprovalSessionIds().includes(chat.sessionId)) {
           // Keep the original request visible and retain continuation until its
           // durable decision arrives. Approval never authorizes replay here.
-          schedule(2000);
+          // The session watcher wakes recovery on config changes; this is only a
+          // backstop. A 2 s loop re-read every saved chat while an approval waited
+          // on a person, which was most of idle Dev's file I/O.
+          schedule(PENDING_APPROVAL_RECHECK_MS);
           continue;
         }
         if (hasProviderInvocationOwnerForSession(chat.sessionId)) continue;

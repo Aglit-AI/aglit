@@ -33,6 +33,7 @@ import { SystemSettingsServiceLike, verboseLog } from './employee-tool-support';
 // Cache for resolved agent configs to avoid redundant hydration
 // during session init → stream request sequence (30 second TTL)
 const AGENT_CONFIG_CACHE_TTL_MS = 30000;
+const INSTALLED_SCOPE_PROOF_REUSE_MS = 1000;
 
 interface CachedResolvedAgent {
   config: AgentConfig;
@@ -455,6 +456,30 @@ export class EmployeeManagementService {
   async getInstalledEmployeeScope(
     expectedDeviceId: string
   ): Promise<Readonly<{ employeeId: string; deviceId: string; deviceIdentityFingerprint: string }> | null> {
+    // Every authenticated request runs this full ownership proof; a notifications
+    // load issues thousands per second. Reuse only a successful proof for the same
+    // device and profile for one second. Failures are never cached, so revocation,
+    // identity rotation or profile deletion apply within a second.
+    const userDataPath = this.storageManager.userDataPath;
+    const recent = this.installedScopeProof;
+    if (recent && recent.expectedDeviceId === expectedDeviceId && recent.userDataPath === userDataPath &&
+        Date.now() - recent.at < INSTALLED_SCOPE_PROOF_REUSE_MS) return recent.scope;
+    const scope = await this.proveInstalledEmployeeScope(expectedDeviceId);
+    this.installedScopeProof = scope
+      ? { expectedDeviceId, userDataPath, at: Date.now(), scope }
+      : undefined;
+    return scope;
+  }
+
+  private installedScopeProof?: {
+    expectedDeviceId: string; userDataPath: string; at: number;
+    scope: Readonly<{ employeeId: string; deviceId: string; deviceIdentityFingerprint: string }>;
+  };
+
+  private async proveInstalledEmployeeScope(
+    expectedDeviceId: string
+  ): Promise<Readonly<{ employeeId: string; deviceId: string; deviceIdentityFingerprint: string }> | null> {
+    this.installedScopeProof = undefined;
     const identity = readInstalledEmployeeIdentity(this.storageManager.userDataPath);
     if (!identity) return null;
     if (!this.remoteAccessService) throw new Error('Original device identity unavailable');

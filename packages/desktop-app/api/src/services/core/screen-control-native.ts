@@ -5,7 +5,7 @@ import { createHash } from 'crypto';
 
 /** Every macOS capture/input/MCP entrypoint admits the same sealed app identity.
  * An override is a location hint, never permission to run a modified executable. */
-export function verifyScreenControlExecutable(candidate: string): string {
+function verifyScreenControlExecutableUncached(candidate: string): string {
   let environment = process.env.AGLIT_DESKTOP_ENVIRONMENT;
   if (environment === undefined && process.versions.electron && process.defaultApp &&
       process.env.NODE_ENV === 'development' && process.env.AGLIT_DEV_COMPUTER_USE_ROOT) {
@@ -46,5 +46,53 @@ export function verifyScreenControlExecutable(candidate: string): string {
   execFileSync('/usr/bin/codesign', ['--verify', '--strict', '--all-architectures', '-R',
     '=identifier "' + identity.appId + '" and anchor apple generic and certificate leaf[subject.OU] = "JXF6MR68Q8"',
     bundle], {stdio:'pipe', timeout:15000});
+  return executable;
+}
+
+// Verification hashes the whole host executable and runs codesign twice
+// synchronously, and permission/status reads call it per request. Reuse a
+// successful result only while every verified file is byte-for-byte the same
+// file (device, inode, size, mtime, ctime) including both code signatures, the
+// environment inputs and the Dev receipt are unchanged, and the result is
+// recent. Any difference, missing file or error re-runs the full check.
+const VERIFIED_SCREEN_CONTROL_TTL_MS = 10 * 60_000;
+const verifiedScreenControl = new Map<string, { executable: string; at: number }>();
+
+function fileIdentity(file: string): string {
+  const stat = fs.statSync(file);
+  return [file, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
+}
+
+function screenControlVerificationKey(candidate: string): string {
+  const executable = fs.realpathSync(candidate);
+  const bundle = path.resolve(executable, '../../..');
+  const host = fs.realpathSync(process.execPath);
+  const hostBundle = path.resolve(host, '../../..');
+  const development = process.env.AGLIT_DEV_COMPUTER_USE_ROOT
+    ? require('../../../../shared/computer-use-development.cjs').readComputerUseDevelopment()
+    : null;
+  return [
+    process.env.AGLIT_DESKTOP_ENVIRONMENT ?? '', process.env.NODE_ENV ?? '',
+    process.env.AGLIT_DEV_COMPUTER_USE_ROOT ?? '', String(Boolean(process.defaultApp)),
+    development?.executable ?? '', development?.sha256 ?? '',
+    fileIdentity(executable), fileIdentity(path.join(bundle, 'Contents/_CodeSignature/CodeResources')),
+    fileIdentity(host), fileIdentity(path.join(hostBundle, 'Contents/_CodeSignature/CodeResources')),
+  ].join('|');
+}
+
+export function verifyScreenControlExecutable(candidate: string): string {
+  let key: string | null = null;
+  try {
+    key = screenControlVerificationKey(candidate);
+    const verified = verifiedScreenControl.get(key);
+    if (verified && Date.now() - verified.at < VERIFIED_SCREEN_CONTROL_TTL_MS) return verified.executable;
+  } catch {
+    key = null;
+  }
+  const executable = verifyScreenControlExecutableUncached(candidate);
+  if (key) {
+    if (verifiedScreenControl.size > 8) verifiedScreenControl.clear();
+    verifiedScreenControl.set(key, { executable, at: Date.now() });
+  }
   return executable;
 }

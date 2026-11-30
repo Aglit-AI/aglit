@@ -20,6 +20,10 @@ import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
 let running = false;
 let checkedAt = 0;
 let cursor = 0;
+// Completion events already present in (or just written to) the origin timeline.
+// The timeline entry stays the durable de-duplication key; this only stops the
+// 15 s pass from re-scanning the same timelines for every delivered receipt.
+const deliveredCompletionIds = new Set<string>();
 // Unlinked receipts are observed for a bounded time; older ones stay readable but are no longer polled.
 const UNLINKED_RECEIPT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -84,15 +88,20 @@ async function deliverCompletion(storage: FileStorageManager, reference: Employe
     taskId:scope.employeeTaskId,runId,employeeName:reference.employeeDisplayName,
     originName:reference.handoff?.manager_name || 'Originating employee',ticketId};
   const id = `employee-completed:${binding.deviceId}:${binding.taskId}:${binding.runId}`;
+  if (deliveredCompletionIds.has(id)) return;
   const sessionPath = resolveSessionPath(storage, {employeeId:scope.managerEmployeeId,sessionId:scope.originSessionId,ensureDirectory:false});
   if (!existsSync(sessionPath)) return;
-  if (readFirstSessionTimelineMatches(sessionPath, {roles:['system'],limit:1,predicate:entry => (entry.metadata as {taskLifecycle?:{eventId?:string}} | undefined)?.taskLifecycle?.eventId === id}).length) return;
+  if (readFirstSessionTimelineMatches(sessionPath, {roles:['system'],limit:1,predicate:entry => (entry.metadata as {taskLifecycle?:{eventId?:string}} | undefined)?.taskLifecycle?.eventId === id}).length) {
+    deliveredCompletionIds.add(id);
+    return;
+  }
   const result = await executeEmployeeTaskOperation({action:'get_run',employee_id:scope.employeeId,taskId:scope.employeeTaskId,runId},
     {id:randomUUID(),employeeId:scope.managerEmployeeId,sessionId:scope.originSessionId,abortSignal:AbortSignal.timeout(8000)});
   if (result.isError || result._meta?.remoteDeviceId !== scope.targetDeviceId || result._meta?.remoteEmployeeId !== scope.employeeId) return;
   const message = delegationCompletion(binding, result._meta?.result);
   if (!message || !existsSync(sessionPath)) return;
   appendSessionTimelineEntry(sessionPath, {...message,timestamp:new Date().toISOString()});
+  deliveredCompletionIds.add(id);
   broadcastSessionEventGlobally(scope.originSessionId, scope.managerEmployeeId,
     {type:'message_added',message:{...message,sessionId:scope.originSessionId},data:{...message,sessionId:scope.originSessionId}});
   // Once per completion: the timeline event above is the de-duplication key.
