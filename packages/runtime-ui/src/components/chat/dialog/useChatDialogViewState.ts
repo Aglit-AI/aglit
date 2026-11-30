@@ -26,6 +26,7 @@ import {
   persistMobileComposerDraftToNative,
   requestMobileComposerDraftFromNative,
 } from '../../../utils/mobileEmbed';
+import { chatDraftStorageKey, decodeSessionDraft, encodeSessionDraft, writeSessionDraft } from './sessionDraftStorage';
 
 type UseChatDialogViewStateParams = {
   autoLaunch: boolean;
@@ -44,7 +45,6 @@ type UseChatDialogViewStateParams = {
 };
 
 const approvalNotificationCacheGlobalKey = '__aglit_tool_approval_notification_cache__';
-const CHAT_DRAFT_STORAGE_PREFIX = 'aglit:chat-draft:';
 
 // The dock unmounts offscreen dialogs. Keep confirmed resolutions outside the
 // dialog so stale opening snapshots cannot restore their approval controls.
@@ -66,43 +66,36 @@ const getChatDraftStorage = (mobileEmbedded = detectMobileEmbed()): Storage | nu
   return mobileEmbedded ? window.localStorage : window.sessionStorage;
 };
 
-const readSessionDraft = (sessionId?: string | null): string | null => {
-  const normalizedSessionId = normalizeDraftSessionId(sessionId);
-  if (!normalizedSessionId) {
+const readSessionDraft = (storageKey: string | null, mobileEmbedded = detectMobileEmbed()): string | null => {
+  if (!storageKey) {
     return null;
   }
   try {
-    return (
-      getChatDraftStorage()?.getItem(`${CHAT_DRAFT_STORAGE_PREFIX}${normalizedSessionId}`) ?? null
-    );
+    const storage = getChatDraftStorage(mobileEmbedded);
+    const stored = storage?.getItem(storageKey) ?? null;
+    const draft = decodeSessionDraft(stored);
+    if (stored !== null && draft === null) storage?.removeItem(storageKey);
+    return draft;
   } catch {
     return null;
   }
 };
 
 const persistSessionDraft = (
-  sessionId: string | null,
+  storageKey: string | null,
   message: string,
   mobileEmbedded: boolean
 ): void => {
-  if (!sessionId) {
+  if (!storageKey) {
     return;
   }
-  const storageKey = `${CHAT_DRAFT_STORAGE_PREFIX}${sessionId}`;
+  const stored = encodeSessionDraft(message);
   try {
-    const storage = getChatDraftStorage(mobileEmbedded);
-    if (!storage) {
-      return;
-    }
-    if (message) {
-      storage.setItem(storageKey, message);
-    } else {
-      storage.removeItem(storageKey);
-    }
-    persistMobileComposerDraftToNative(storageKey, message);
+    writeSessionDraft(getChatDraftStorage(mobileEmbedded), storageKey, stored);
   } catch {
     // Draft persistence is best effort when browser storage is unavailable.
   }
+  persistMobileComposerDraftToNative(storageKey, stored);
 };
 
 type GlobalWithApprovalNotificationCache = typeof globalThis & {
@@ -140,9 +133,7 @@ export const useChatDialogViewState = ({
   autoApproveToolsOverride,
   areEquivalentTextChatFillerPhrases,
 }: UseChatDialogViewStateParams) => {
-  const [message, setMessageState] = useState(() =>
-    autoLaunch ? '' : (readSessionDraft(explicitSessionId) ?? initialMessage ?? '')
-  );
+  const [message, setMessageState] = useState(() => autoLaunch ? '' : (initialMessage ?? ''));
   const messageRef = useRef(message);
   const [loading, setLoading] = useState(false);
   const biometricToolApprovalEnabled = useProviderSettingsStore(
@@ -169,9 +160,11 @@ export const useChatDialogViewState = ({
     );
   });
   const sessionIdRef = useRef<string | null>(sessionId);
-  const draftSessionId = normalizeSessionId(explicitSessionId) ?? sessionId;
-  const draftSessionIdRef = useRef<string | null>(draftSessionId);
-  draftSessionIdRef.current = draftSessionId;
+  const draftSessionId = normalizeSessionId(explicitSessionId) ??
+    (sessionId === normalizeDraftSessionId(forkSessionId) ? normalizeSessionId(initialSession?.id) : sessionId);
+  const draftStorageKey = draftSessionId ? chatDraftStorageKey(draftSessionId, employeeId, deviceId) : null;
+  const activeDraftKeyRef = useRef(draftStorageKey);
+  activeDraftKeyRef.current = draftStorageKey;
   const draftStorageKeyRef = useRef<string | null>(null);
   const draftRevisionRef = useRef(0);
   const [mobileEmbedRevision, setMobileEmbedRevision] = useState(0);
@@ -196,24 +189,20 @@ export const useChatDialogViewState = ({
     // dialog in the same event turn, before an effect for the new state gets a chance to run.
     draftRevisionRef.current += 1;
     messageRef.current = nextMessage;
-    persistSessionDraft(draftSessionIdRef.current, nextMessage, detectMobileEmbed());
+    persistSessionDraft(activeDraftKeyRef.current, nextMessage, detectMobileEmbed());
     setMessageState(nextMessage);
   }, []);
   useEffect(() => {
-    if (!draftSessionId) {
+    if (!draftStorageKey) {
       draftStorageKeyRef.current = null;
       return;
     }
-    const storageKey = `${CHAT_DRAFT_STORAGE_PREFIX}${draftSessionId}`;
+    const storageKey = draftStorageKey;
     try {
-      const storage = getChatDraftStorage(mobileEmbedded);
-      if (!storage) {
-        return;
-      }
       if (draftStorageKeyRef.current !== storageKey) {
         const previousStorageKey = draftStorageKeyRef.current;
         draftStorageKeyRef.current = storageKey;
-        const storedDraft = storage.getItem(storageKey);
+        const storedDraft = readSessionDraft(storageKey, mobileEmbedded);
         if (storedDraft !== null) {
           messageRef.current = storedDraft;
           setMessageState(storedDraft);
@@ -228,7 +217,8 @@ export const useChatDialogViewState = ({
         if (mobileEmbedded) {
           const revision = draftRevisionRef.current;
           let active = true;
-          void requestMobileComposerDraftFromNative(storageKey).then(restoredDraft => {
+          void requestMobileComposerDraftFromNative(storageKey).then(storedDraft => {
+            const restoredDraft = decodeSessionDraft(storedDraft);
             // Native storage can answer after typing or a successful send cleared the draft.
             if (active && draftStorageKeyRef.current === storageKey &&
                 draftRevisionRef.current === revision && restoredDraft !== null) {
@@ -242,11 +232,10 @@ export const useChatDialogViewState = ({
           return;
         }
       }
-      persistSessionDraft(draftSessionId, messageRef.current, mobileEmbedded);
     } catch {
       // Draft persistence is best effort when browser storage is unavailable.
     }
-  }, [draftSessionId, mobileEmbedded, mobileEmbedRevision]);
+  }, [draftStorageKey, mobileEmbedded, mobileEmbedRevision]);
   const [currentSession, setCurrentSession] = useState<SessionConversation | null>(null);
   const [providerQuotaDialog, setProviderQuotaDialog] = useState<any>(null);
   const [providerQuotaDialogOpen, setProviderQuotaDialogOpen] = useState(false);
