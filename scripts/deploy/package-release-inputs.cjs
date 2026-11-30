@@ -425,6 +425,7 @@ function releaseInputs(packageName,platform,readManifest){
    'packages/desktop-app/api/src/services/computers/model.ts',
    'packages/desktop-app/electron/desktop-mac-vm-module.ts',
    'packages/desktop-app/electron/desktop-windows-vm-module.ts',
+   'packages/desktop-app/electron/vm-error-chain.ts',
    'packages/desktop-app/scripts/cd-native-inputs-mac-store.schema.json',
    'packages/desktop-app/scripts/cd-native-inputs.cjs',
    'packages/desktop-app/scripts/cd-native-source.cjs',
