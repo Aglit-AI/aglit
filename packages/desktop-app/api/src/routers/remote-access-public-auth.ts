@@ -37,6 +37,28 @@ const presentedKeyFingerprint = (key: unknown): string | undefined => {
   if (typeof key !== 'string' || !key || key.length > 4096) return undefined;
   return createHash('sha256').update(Buffer.from(key, 'base64')).digest('hex').slice(0, 16);
 };
+/** Keys this computer refused as revoked. Peers on older builds re-present a refused
+ * key many times a second; answering those from memory keeps the main process
+ * responsive. This only skips work before a refusal; it never admits a key. */
+const REVOKED_KEY_TTL_MS = 10 * 60 * 1000;
+const revokedEnrollmentKeys = new Map<string, { until: number; suppressed: number; loggedAt: number }>();
+export function rememberRevokedEnrollmentKey(fingerprint: string | undefined, now = Date.now()): void {
+  if (!fingerprint) return;
+  if (revokedEnrollmentKeys.size >= 256) revokedEnrollmentKeys.delete(revokedEnrollmentKeys.keys().next().value!);
+  const current = revokedEnrollmentKeys.get(fingerprint);
+  revokedEnrollmentKeys.set(fingerprint, { until: now + REVOKED_KEY_TTL_MS,
+    suppressed: current?.suppressed ?? 0, loggedAt: current?.loggedAt ?? now });
+}
+/** Returns the suppressed count to log (once per TTL), null to stay quiet, or undefined when not refused. */
+export function checkRevokedEnrollmentKey(fingerprint: string | undefined, now = Date.now()): number | null | undefined {
+  const entry = fingerprint ? revokedEnrollmentKeys.get(fingerprint) : undefined;
+  if (!entry) return undefined;
+  if (entry.until <= now) { revokedEnrollmentKeys.delete(fingerprint!); return undefined; }
+  entry.suppressed += 1;
+  if (now - entry.loggedAt < REVOKED_KEY_TTL_MS) return null;
+  const count = entry.suppressed; entry.suppressed = 0; entry.loggedAt = now;
+  return count;
+}
 /** Closed codes for enrollment refusals; exception text never reaches the log. */
 const ENROLLMENT_DENIAL_CAUSES: Record<string, string> = {
   'Enrollment scope denied': 'scope',
@@ -1000,6 +1022,21 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       unavailableOnError = false;
       if (!deviceId || extractExpectedDeviceId(req, body) !== deviceId) throw new Error('Enrollment destination mismatch');
 
+      // A peer-issued key this computer already refused as revoked: answer from memory.
+      // Locally issued certificates may be re-approved by local pairing, so they
+      // always take the full path.
+      const presentedFingerprint = presentedKeyFingerprint(body.enrollment?.certificate?.signingPublicKey);
+      const repeatedRefusal = body.enrollment?.certificate?.issuerDeviceId !== deviceId
+        ? checkRevokedEnrollmentKey(presentedFingerprint) : undefined;
+      if (repeatedRefusal !== undefined) {
+        if (repeatedRefusal !== null) console.error('[RemoteAccessAuth] enrollment_restore_denied:revoked_repeated', {
+          at: Date.now(), status: 401, keyFingerprint: presentedFingerprint, refusedSinceLastLog: repeatedRefusal });
+        res.status(401).json({ authenticated: false, requiresTwoFactor: true, reason: 'enrollment_pairing_required',
+          enrollmentRevoked: true, refusedKeyFingerprint: presentedFingerprint,
+          message: 'Pair this computer using its local code.' });
+        return true;
+      }
+
       stage = body.teamEnrollment ? 'team_activation' : 'team_roster';
       unavailableOnError = !body.teamEnrollment;
       const team: EnrollmentTeam | null = body.teamEnrollment ? await verifyTeamActivation(getStorageManager(), deviceId,
@@ -1054,6 +1091,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       // deny this request without invalidating an otherwise enrolled browser.
       const revoked = error instanceof RemoteClientEnrollmentRevokedError;
       const unavailable = unavailableOnError && !revoked;
+      if (revoked) rememberRevokedEnrollmentKey(presentedKeyFingerprint(body.enrollment?.certificate?.signingPublicKey));
       // Logged as an error: the device log keeps only errors, and a denial sends
       // the browser back to verification. The cause is a closed code, never text.
       console.error('[RemoteAccessAuth] enrollment_restore_' +

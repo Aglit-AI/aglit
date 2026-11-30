@@ -42,6 +42,25 @@ function remoteChallengeExpiry(expiresAt: unknown, now = Date.now()): number {
 const clients = new Map<string, ClientSession>();
 // One error line per refused key and computer every ten minutes (the log keeps errors only).
 const deniedLogAt = new Map<string, number>();
+// Enrollment keys a computer refused. Pollers (agent lists, folder sync, memory) call
+// many times a second; re-presenting a refused key floods the destination. Wait
+// before trying the same key again; a foreground request or a new grant tries now.
+const REFUSED_ENROLLMENT_RETRY_MS = 10 * 60 * 1000;
+const refusedEnrollmentUntil = new Map<string, number>();
+export function enrollmentRefusalKey(deviceId: string, signingPublicKey: string): string {
+  return deviceId + ':' + createHash('sha256').update(Buffer.from(signingPublicKey, 'base64')).digest('hex').slice(0, 16);
+}
+export function isEnrollmentRefused(key: string, now = Date.now()): boolean {
+  const until = refusedEnrollmentUntil.get(key);
+  if (until === undefined) return false;
+  if (until > now) return true;
+  refusedEnrollmentUntil.delete(key);
+  return false;
+}
+export function rememberEnrollmentRefusal(key: string, now = Date.now()): void {
+  if (refusedEnrollmentUntil.size >= 128) refusedEnrollmentUntil.delete(refusedEnrollmentUntil.keys().next().value!);
+  refusedEnrollmentUntil.set(key, now + REFUSED_ENROLLMENT_RETRY_MS);
+}
 let currentScope: string | undefined;
 type PrivateTransferPhase = 'identity' | 'device-admission' | 'key-read' | 'enrollment' | 'bootstrap' | 'reauthorize' | 'send' | 'download' | 'decode' | 'total' | 'entered';
 let privateTimingWindow = 0, privateTimingCount = 0;
@@ -160,6 +179,10 @@ export async function requestPrivateDevice(deps: {
       held.challenge = undefined;
       held.challengeExpiresAt = undefined;
     }
+    const refusalKey = enrollmentRefusalKey(deps.endpoint.device_id, signingPublicKey);
+    if (enrollment && !authentication && !options?.foreground && isEnrollmentRefused(refusalKey))
+      throw Error('Private device authentication denied (HTTP 401: enrollment_pairing_required) key ' +
+        refusalKey.slice(refusalKey.lastIndexOf(':') + 1) + '; not retried for 10 minutes');
     held.pending ??= (async () => {
       const postBootstrap = async (verification?: Record<string, unknown>): Promise<any> => {
         const requestNonce = randomBytes(32).toString('base64url');
@@ -187,6 +210,8 @@ export async function requestPrivateDevice(deps: {
             if (clients.get(cacheKey) === held) clients.delete(cacheKey);
             throw new RemoteModelAuthenticationRequired(undefined, consoleUrl);
           }
+          if (verification?.enrollment && bootstrap.status === 401 && raw?.reason === 'enrollment_pairing_required')
+            rememberEnrollmentRefusal(refusalKey);
           const reason = raw?.reason ?? raw?.code ?? raw?.error;
           const detail = typeof reason === 'string' && /^[a-zA-Z][a-zA-Z0-9_]{0,95}$/.test(reason) ? ': '+reason : '';
           // Name the refused key (public fingerprint) so it matches the destination's log line.
