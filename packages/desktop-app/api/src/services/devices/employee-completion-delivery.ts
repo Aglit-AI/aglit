@@ -20,6 +20,7 @@ import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
 let running = false;
 let checkedAt = 0;
 let cursor = 0;
+const deviceBackoff = new Map<string, { failures: number; until: number }>();
 // Completion events already present in (or just written to) the origin timeline.
 // The timeline entry stays the durable de-duplication key; this only stops the
 // 15 s pass from re-scanning the same timelines for every delivered receipt.
@@ -103,8 +104,20 @@ async function deliverCompletion(storage: FileStorageManager, reference: Employe
     }
     scannedCompletionIds.add(id);
   }
-  const result = await executeEmployeeTaskOperation({action:'get_run',employee_id:scope.employeeId,taskId:scope.employeeTaskId,runId},
-    {id:randomUUID(),employeeId:scope.managerEmployeeId,sessionId:scope.originSessionId,abortSignal:AbortSignal.timeout(8000)});
+  const backoff = deviceBackoff.get(scope.targetDeviceId);
+  if (backoff && Date.now() < backoff.until) return;
+  let result: Awaited<ReturnType<typeof executeEmployeeTaskOperation>>;
+  try {
+    result = await executeEmployeeTaskOperation({action:'get_run',employee_id:scope.employeeId,taskId:scope.employeeTaskId,runId},
+      {id:randomUUID(),employeeId:scope.managerEmployeeId,sessionId:scope.originSessionId,abortSignal:AbortSignal.timeout(8000)});
+    deviceBackoff.delete(scope.targetDeviceId);
+  } catch (error) {
+    // An unreachable computer is retried less often instead of every 15s per pending
+    // run; repeated reads to a struggling peer kept its connection saturated.
+    const failures = (backoff?.failures ?? 0) + 1;
+    deviceBackoff.set(scope.targetDeviceId, { failures, until: Date.now() + Math.min(15_000 * 2 ** failures, 10 * 60_000) });
+    throw error;
+  }
   if (result.isError || result._meta?.remoteDeviceId !== scope.targetDeviceId || result._meta?.remoteEmployeeId !== scope.employeeId) return;
   const message = delegationCompletion(binding, result._meta?.result);
   if (!message || !existsSync(sessionPath)) return;

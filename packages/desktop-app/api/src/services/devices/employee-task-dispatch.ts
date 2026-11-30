@@ -13,18 +13,32 @@ export { listManagedEmployees, getManagedEmployeeComputerLoad } from './employee
 
 const actions = new Set(['create','run','get','get_run','list_runs','update','cancel','resume','pause_until','continue',
   'list_pending_approvals','approve_pending_tool','reject_pending_tool']);
+// Routing only: the signed private channel and the receiver still authorize every call.
+// Re-reading every paired computer before each task operation (and the completion
+// poller does several every 15s) overloaded the relay and slow peers, so their
+// roster reads timed out and teammates looked disconnected. Reuse a recent match.
+const ROUTE_TTL_MS = 60_000;
+const routes = new Map<string, { at: number; employee: Awaited<ReturnType<typeof privateEmployeeRoster>>['employees'][number] }>();
+export function clearEmployeeRouteCache() { routes.clear(); }
 async function target(args: Record<string, unknown>, context?: ToolExecutionContext) {
   if (!context?.employeeId || !context.sessionId || context.employeeTaskDelegation ||
       typeof args.employee_id !== 'string' || !args.employee_id.trim()) throw Error('Original employee session and destination required');
   const storage = container.resolve(FileStorageManager);
+  const key = `${context.employeeId}:${args.employee_id}`;
+  const cached = routes.get(key);
+  if (cached && Date.now() - cached.at < ROUTE_TTL_MS) return { storage, employee: cached.employee, context };
   const roster = await privateEmployeeRoster(storage, context);
   const matches = roster.employees.filter(e => e.employeeId === args.employee_id);
   if (matches.length > 1) throw Error('More than one authorized device reported this employee. Refresh the roster and verify the destination before continuing.');
   if (!matches.length) {
+    routes.delete(key);
     if (roster.unavailable.length) throw Error('The team roster could not be fully refreshed. Retry the roster lookup shortly and check unavailable devices; do not re-pair for this error.');
     throw Error('The destination employee was not found on authorized devices. Refresh the roster and verify the employee ID.');
   }
   if (matches[0].local) throw Error('Use p1_task for local employee tasks');
+  const now = Date.now();
+  for (const employee of roster.employees) if (!employee.local && roster.employees.filter(e => e.employeeId === employee.employeeId).length === 1)
+    routes.set(`${context.employeeId}:${employee.employeeId}`, { at: now, employee });
   return { storage, employee: matches[0], context };
 }
 /** The receiver applies canonical task ownership, lease and tool approvals. */
@@ -54,7 +68,11 @@ export async function executeEmployeeTaskOperation(args: Record<string, unknown>
     : selected.context.abortSignal;
   const requestId = randomUUID();
   const result = await executePrivateEmployeeTool(selected.storage, selected.employee, 'p1_task', canonical,
-    { ...selected.context, abortSignal: signal }, undefined, requestId);
+    { ...selected.context, abortSignal: signal }, undefined, requestId).catch(error => {
+    // A failed call may mean the employee moved; route the next call from a fresh roster.
+    routes.delete(`${context!.employeeId}:${String(args.employee_id)}`);
+    throw error;
+  });
   const outcome = result._meta?.result;
   const requestedTaskId = typeof args.task_id === 'string' ? args.task_id.trim() :
     typeof args.taskId === 'string' ? args.taskId.trim() : undefined;
