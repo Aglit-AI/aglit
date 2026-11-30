@@ -2,6 +2,7 @@ import { singleton } from 'tsyringe';
 import { reserveCodexHistoryHomeForLaunch } from '@aglit-ai/runtime-api/provider/codex-history-custody';
 import fs from 'fs';
 import { createCodexNativeGuard } from './codex-native-hooks';
+import { resumeClaudeCodeAdmission, stopClaudeCodeInvocationsForUpdate } from './claude-code-invocation';
 import { PathManager } from '../../utils/path-manager';
 import { buildPathEnv } from '../../utils/subprocess';
 import {
@@ -76,16 +77,20 @@ export class ProviderProcessManagerService {
     try {
       checkpoint();
       await Promise.race([
-        Promise.all(Array.from(this.nativeInvocations, async ([handle, closed]) => {
-          await handle.kill('SIGKILL');
-          await closed;
-        })),
+        Promise.all([
+          ...Array.from(this.nativeInvocations, async ([handle, closed]) => {
+            await handle.kill('SIGKILL');
+            await closed;
+          }),
+          stopClaudeCodeInvocationsForUpdate(),
+        ]),
         new Promise<never>((_, reject) => {
           deadline = setTimeout(() => reject(new Error('Provider process exit was not confirmed')), 5000);
         }),
       ]);
     } catch (error) {
       this.stoppingForUpdate = false;
+      resumeClaudeCodeAdmission();
       throw error;
     } finally {
       clearTimeout(deadline);

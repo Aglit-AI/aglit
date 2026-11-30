@@ -11,6 +11,7 @@ import { readSessionTerminalReason } from '../api/src/runtime/desktop-conversati
 import { DurableTaskRuntimeStore } from '../api/src/runtime/desktop-task-runtime';
 import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
 import { readSessionConfig } from '../api/src/services/chat/chat-history-service';
+import { readClaudeSessionId } from '../api/src/services/provider/claude-code-invocation';
 import { PathManager } from '../api/src/utils/path-manager';
 import {
   getActiveProviderInvocations, hasProviderInvocationOwnerForSession, invokeSession,
@@ -18,10 +19,17 @@ import {
   setActiveSessionsChangeCallback, wasSessionClarificationRequested, wasSessionUserCancelled,
 } from '../api/src/services/chat/chat-orchestrator-service';
 
+// Receipts written before Claude recovery have no provider and are Codex turns.
+type RecoverableProvider = 'codex' | 'claude';
 type InterruptedChat = {
   employeeId: string; sessionId: string; startedAt: number; threadId: string;
-  recoveryAttempts?: number; nextRecoveryAt?: number;
+  provider?: 'claude'; recoveryAttempts?: number; nextRecoveryAt?: number;
 };
+const recoverable = (provider: unknown): provider is RecoverableProvider =>
+  provider === 'codex' || provider === 'claude';
+const providerOf = (chat: { provider?: string }): RecoverableProvider =>
+  chat.provider === 'claude' ? 'claude' : 'codex';
+const providerField = (provider: RecoverableProvider) => (provider === 'claude' ? { provider } as const : {});
 const RECOVERY_RETRY_MIN_MS = 10_000;
 const RECOVERY_RETRY_MAX_MS = 5 * 60_000;
 const PENDING_APPROVAL_RECHECK_MS = 30_000;
@@ -51,7 +59,7 @@ export function readInterruptedComputerUseInvocations() {
       catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ESRCH') continue;
       }
-      if (row.provider !== 'codex' || (row.status !== 'active' && row.status !== 'starting') ||
+      if (!recoverable(row.provider) || (row.status !== 'active' && row.status !== 'starting') ||
           !validId(row.employeeId) || !validId(row.sessionId) ||
           isHiddenEmployeeId(row.employeeId) || isHiddenSessionId(row.sessionId) ||
           !Number.isFinite(row.startTime) || row.startTime <= 0 ||
@@ -61,6 +69,7 @@ export function readInterruptedComputerUseInvocations() {
       if (!prior || row.startTime > prior.startedAt) {
         candidates.set(row.sessionId, {
           employeeId: row.employeeId, sessionId: row.sessionId, startedAt: row.startTime,
+          ...providerField(row.provider),
         });
       }
     } catch (error) {
@@ -117,7 +126,8 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
       throw Error('Invalid update chat receipt');
     }
     return data.chats.filter((chat: InterruptedChat) => chat && validId(chat.employeeId) &&
-      validId(chat.sessionId) && validId(chat.threadId) && Number.isFinite(chat.startedAt) && chat.startedAt > 0);
+      validId(chat.sessionId) && validId(chat.threadId) && Number.isFinite(chat.startedAt) && chat.startedAt > 0 &&
+      (chat.provider === undefined || chat.provider === 'claude'));
   }
 
   function write(chats: InterruptedChat[]) {
@@ -143,7 +153,10 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
         config.hiddenUntilUserMessage || terminal || wasSessionUserCancelled(chat.sessionId) ||
         (!includePending && wasSessionClarificationRequested(chat.sessionId)) || isSessionProviderExplicitlyReleased(chat.sessionId) ||
         (!includePending && container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(chat.sessionId))) return null;
-    return { sessionPath, threadId: readCodexNativeSessionId(sessionPath),
+    // Claude resumes the conversation saved after its first completed result.
+    const threadId = providerOf(chat) === 'claude'
+      ? readClaudeSessionId(sessionPath) : readCodexNativeSessionId(sessionPath);
+    return { sessionPath, threadId,
       taskRunId: typeof config.taskRunId === 'string' ? config.taskRunId : null,
       completedAt: config.terminalReason === 'completed' ? config.terminalAt : null };
   }
@@ -234,7 +247,8 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
         }
         watchSession(chat);
         if (hasProviderInvocationOwnerForSession(chat.sessionId)) continue;
-        const wait = Math.max(codexFailureCooldownRemaining(current.sessionPath, providerCooldownMs),
+        const wait = Math.max(providerOf(chat) === 'codex'
+          ? codexFailureCooldownRemaining(current.sessionPath, providerCooldownMs) : 0,
           Math.max(retryAfter.get(chat.sessionId) ?? 0,
             typeof chat.nextRecoveryAt === 'number' && Number.isFinite(chat.nextRecoveryAt)
               ? Math.min(chat.nextRecoveryAt, Date.now() + RECOVERY_RETRY_MAX_MS) : 0) - Date.now());
@@ -285,10 +299,13 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
         // Keep the receipt until the turn finishes or reaches a user hold.
         // A provider can emit its first stream event and still fail to resume.
         retryDelay = deferRetry(chat);
+        const provider = providerOf(chat);
         await invokeSession({
-          employeeId: chat.employeeId, sessionId: chat.sessionId, provider: 'codex',
+          employeeId: chat.employeeId, sessionId: chat.sessionId, provider,
           query: recoveryPrompt, suppressUserMessageLog: true, recordUserMessage: false,
-          isRecoverySession: true, returnAfterStart: true, codexResumeSessionId: chat.threadId,
+          isRecoverySession: true, returnAfterStart: true,
+          // Claude reads its saved conversation from the session; inspect() verified it matches.
+          ...(provider === 'codex' ? { codexResumeSessionId: chat.threadId } : {}),
         });
         if (!hasProviderInvocationOwnerForSession(chat.sessionId)) schedule(retryDelay);
       } catch (error) {
@@ -326,10 +343,11 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
   function checkpoint() {
     const chats = new Map(read().map(chat => [chat.sessionId, chat]));
     for (const turn of getActiveProviderInvocations(false, 'runtime')) {
-      if (turn.provider !== 'codex' || !validId(turn.sessionId) || !validId(turn.employeeId) ||
+      if (!recoverable(turn.provider) || !validId(turn.sessionId) || !validId(turn.employeeId) ||
           (turn.status !== 'active' && turn.status !== 'starting') || turn.pausedByUser ||
           turn.awaitingUserMessage || turn.prewarm) continue;
-      const chat = { employeeId: turn.employeeId, sessionId: turn.sessionId, startedAt: turn.startTime };
+      const chat = { employeeId: turn.employeeId, sessionId: turn.sessionId, startedAt: turn.startTime,
+        ...providerField(turn.provider) };
       const threadId = inspect(chat, true)?.threadId;
       if (threadId) chats.set(chat.sessionId, {
         ...chat, threadId, ...retryState(chats.get(chat.sessionId), threadId),

@@ -117,12 +117,27 @@ export async function claudeCodeSignedIn(): Promise<boolean> {
 }
 
 const sessionFile = (sessionPath: string) => path.join(sessionPath, 'claude-code-session.json');
-function readClaudeSessionId(sessionPath: string): string | null {
+export function readClaudeSessionId(sessionPath: string): string | null {
   try {
     const id = JSON.parse(fs.readFileSync(sessionFile(sessionPath), 'utf8'))?.sessionId;
     return typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) ? id : null;
   } catch { return null; }
 }
+
+// Live CLI children, so a Desktop update can stop them before restarting.
+// An orphaned CLI would keep writing the same conversation while recovery resumes it.
+const liveChildren = new Map<ReturnType<typeof spawn>, Promise<void>>();
+let stoppingForUpdate = false;
+
+export async function stopClaudeCodeInvocationsForUpdate(): Promise<void> {
+  stoppingForUpdate = true;
+  await Promise.all(Array.from(liveChildren, async ([child, exited]) => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await exited;
+  }));
+}
+
+export function resumeClaudeCodeAdmission(): void { stoppingForUpdate = false; }
 
 export interface ClaudeCodeInvocationOptions {
   sessionPath: string;
@@ -137,8 +152,10 @@ export interface ClaudeCodeInvocationOptions {
 }
 
 export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOptions): Promise<ProviderInvocationHandle> {
+  if (stoppingForUpdate) throw new Error('Desktop update is closing provider processes');
   const { cli, reason } = await resolveClaudeCodeCli();
   if (!cli) throw new Error(reason ?? 'Claude Code is unavailable on this computer');
+  if (stoppingForUpdate) throw new Error('Desktop update is closing provider processes');
   const resumeId = readClaudeSessionId(options.sessionPath);
   const sessionId = resumeId ?? randomUUID();
   const args = [...cli.prefixArgs, '--print', '--output-format', 'stream-json', '--verbose',
@@ -164,6 +181,11 @@ export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOpt
     cwd: options.workingDirectory, env,
     stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
   });
+  liveChildren.set(child, new Promise<void>(resolve => {
+    const done = () => { liveChildren.delete(child); resolve(); };
+    child.once('exit', done);
+    child.once('error', () => { if (child.pid === undefined) done(); });
+  }));
   // The turn's text goes over stdin, never the argument list.
   child.stdin.on('error', () => undefined);
   child.stdin.end(options.prompt);
