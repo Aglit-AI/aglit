@@ -66,7 +66,20 @@ function createCodexHistoryIndexReader(signal) {
 }
 // Only complete catalogue pages are projected, including empty homes. SQLite remains the
 // source of truth for each private home and is reopened on a file change.
-async function indexRevision(home) {
+// One Chats load asks for the same home's revision once per chat (five filesystem calls
+// each). Share one check per home for half a second; a newer write is seen on the next one.
+const INDEX_REVISION_REUSE_MS = 500;
+const indexRevisionChecks = new Map();
+function indexRevision(home) {
+  const now = Date.now();
+  const recent = indexRevisionChecks.get(home);
+  if (recent && now - recent.at < INDEX_REVISION_REUSE_MS) return recent.revision;
+  const revision = readIndexRevision(home);
+  indexRevisionChecks.set(home, { at: now, revision });
+  if (indexRevisionChecks.size > 512) indexRevisionChecks.delete(indexRevisionChecks.keys().next().value);
+  return revision;
+}
+async function readIndexRevision(home) {
   try {
     if (await fs.promises.realpath(home) !== home) return null;
     const version = stat => [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');

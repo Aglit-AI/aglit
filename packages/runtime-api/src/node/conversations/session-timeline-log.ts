@@ -18,6 +18,12 @@ import {
 } from './session-timeline-manifest';
 import * as fs from 'fs';
 import * as path from 'path';
+import {
+  invalidateSessionDirectory,
+  invalidateSessionFile,
+  readSessionFileText,
+  readSessionFileTextAsync,
+} from './session-config-cache';
 
 import type { ConversationLogEntry } from '@aglit-ai/types';
 
@@ -86,18 +92,10 @@ const removeLegacyConversationLog = (sessionPath: string): void => {
 
 const loadSessionTimelineManifest = (sessionPath: string): SessionTimelineManifest => {
   const manifestPath = getSessionTimelineManifestPath(sessionPath);
-  if (!fs.existsSync(manifestPath)) {
-    return {
-      version: SESSION_TIMELINE_VERSION,
-      chunkSize: DEFAULT_CHUNK_SIZE,
-      nextSequence: 1,
-      activeChunkId: 0,
-      chunks: [],
-    };
-  }
-
   try {
-    const raw = fs.readFileSync(manifestPath, 'utf-8');
+    // Served from the per-chat read model; writers below invalidate it.
+    const raw = readSessionFileText(manifestPath);
+    if (raw === null) throw new Error('missing manifest');
     return normalizeManifest(JSON.parse(raw));
   } catch (error) {
     return {
@@ -120,11 +118,12 @@ const writeSessionTimelineManifest = (
 ): void => {
   const timelineDir = getSessionTimelineDir(sessionPath);
   fs.mkdirSync(timelineDir, { recursive: true });
-  fs.writeFileSync(
-    getSessionTimelineManifestPath(sessionPath),
-    JSON.stringify(manifest, null, 2),
-    'utf-8'
-  );
+  const manifestPath = getSessionTimelineManifestPath(sessionPath);
+  try {
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf-8');
+  } finally {
+    invalidateSessionFile(manifestPath);
+  }
 };
 
 const ensureActiveChunk = (
@@ -168,6 +167,7 @@ const ensureActiveChunk = (
   const chunkPath = getSessionTimelineChunkPath(sessionPath, chunk.chunkId);
   if (!fs.existsSync(chunkPath)) {
     fs.writeFileSync(chunkPath, '', 'utf-8');
+    invalidateSessionFile(chunkPath);
   }
   writeSessionTimelineManifest(sessionPath, nextManifest);
   return { manifest: nextManifest, chunk };
@@ -272,6 +272,7 @@ export const ensureSessionTimeline = (sessionPath: string): void => {
       chunks: [initialChunk],
     });
     fs.writeFileSync(getSessionTimelineChunkPath(sessionPath, 0), '', 'utf-8');
+    invalidateSessionFile(getSessionTimelineChunkPath(sessionPath, 0));
     return;
   }
 
@@ -279,6 +280,7 @@ export const ensureSessionTimeline = (sessionPath: string): void => {
   const activeChunkPath = getSessionTimelineChunkPath(sessionPath, manifest.activeChunkId);
   if (!fs.existsSync(activeChunkPath)) {
     fs.writeFileSync(activeChunkPath, '', 'utf-8');
+    invalidateSessionFile(activeChunkPath);
   }
 };
 
@@ -299,7 +301,11 @@ export const appendSessionTimelineEntry = (
   } as SessionTimelineLogEntry;
 
   const chunkPath = getSessionTimelineChunkPath(sessionPath, ensured.chunk.chunkId);
-  fs.appendFileSync(chunkPath, `${serializeTimelineEntry(normalizedEntry, chunkPath)}\n`, 'utf-8');
+  try {
+    fs.appendFileSync(chunkPath, `${serializeTimelineEntry(normalizedEntry, chunkPath)}\n`, 'utf-8');
+  } finally {
+    invalidateSessionFile(chunkPath);
+  }
 
   const nextCounts = { ...ensured.chunk.counts };
   if (normalizedEntry.role === 'user') nextCounts.user += 1;
@@ -432,11 +438,12 @@ export const readFirstSessionTimelineEntries = (
   const entries: SessionTimelineLogEntry[] = [];
   for (const chunk of manifest.chunks) {
     const chunkPath = getSessionTimelineChunkPath(sessionPath, chunk.chunkId);
-    if (!fs.existsSync(chunkPath)) continue;
     try {
+      const raw = readSessionFileText(chunkPath);
+      if (raw === null) continue;
       const remaining = target - entries.length;
       entries.push(
-        ...parseChunkEntries(fs.readFileSync(chunkPath, 'utf-8'), chunkPath).slice(0, remaining)
+        ...parseChunkEntries(raw, chunkPath).slice(0, remaining)
       );
     } catch (error) {
       if (error instanceof TimelineMessageIntegrityError) throw error;
@@ -474,12 +481,11 @@ export const readFirstSessionTimelineMatches = (
       continue;
     }
     const chunkPath = getSessionTimelineChunkPath(sessionPath, chunk.chunkId);
-    if (!fs.existsSync(chunkPath)) {
-      continue;
-    }
     let parsedEntries: SessionTimelineLogEntry[] = [];
     try {
-      parsedEntries = parseChunkEntries(fs.readFileSync(chunkPath, 'utf-8'), chunkPath);
+      const raw = readSessionFileText(chunkPath);
+      if (raw === null) continue;
+      parsedEntries = parseChunkEntries(raw, chunkPath);
     } catch (error) {
       if (error instanceof TimelineMessageIntegrityError) throw error;
       continue;
@@ -684,6 +690,7 @@ export const clearSessionTimeline = (sessionPath: string): void => {
   if (fs.existsSync(timelineDir)) {
     fs.rmSync(timelineDir, { recursive: true, force: true });
   }
+  invalidateSessionDirectory(timelineDir);
   removeLegacyConversationLog(sessionPath);
   ensureSessionTimeline(sessionPath);
 };
@@ -704,7 +711,8 @@ const loadSessionTimelineManifestAsync = async (
   const manifestPath = getSessionTimelineManifestPath(sessionPath);
 
   try {
-    const raw = await fs.promises.readFile(manifestPath, 'utf-8');
+    const raw = await readSessionFileTextAsync(manifestPath);
+    if (raw === null) throw new Error('missing manifest');
     return normalizeManifest(JSON.parse(raw));
   } catch (error) {
     if (error instanceof TimelineMessageIntegrityError) throw error;

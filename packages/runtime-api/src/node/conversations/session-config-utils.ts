@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fenceToolUseWrite, fenceToolUseWriteSync } from '../approvals/native-mcp-approval-projection';
+import { invalidateSessionConfigText } from './session-config-cache';
 
 let registeredInstallationDeviceId: string | null = null;
 
@@ -154,7 +155,11 @@ const writeSessionConfigFileUnlocked = async (
     null,
     2
   );
-  await replaceJsonFileDurably(configPath, payload);
+  try {
+    await replaceJsonFileDurably(configPath, payload);
+  } finally {
+    invalidateSessionConfigText(configPath);
+  }
 };
 
 export const writeSessionConfigFile = async (
@@ -233,6 +238,10 @@ export const repairSessionConfigFileSync = (
   fs.mkdirSync(path.dirname(configPath), { recursive: true });
   const { workspaceId: _retiredWorkspaceId, ...sessionConfig } = config;
   const payload = JSON.stringify(sessionConfig, null, 2);
-  replaceJsonFileDurablySync(configPath, payload);
+  try {
+    replaceJsonFileDurablySync(configPath, payload);
+  } finally {
+    invalidateSessionConfigText(configPath);
+  }
   });
 };

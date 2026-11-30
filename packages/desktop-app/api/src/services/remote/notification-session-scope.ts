@@ -100,6 +100,8 @@ const readLinkedTaskId = (record: UnknownRecord | null): string | undefined => {
   );
 };
 
+let legacyTaskCatalogue: { path: string; exists: boolean; checkedAt: number } | undefined;
+
 const readLinkedTaskRecord = (
   storageManager: FileStorageManager,
   taskId: string | undefined
@@ -116,7 +118,13 @@ const readLinkedTaskRecord = (
   const tasksDatabasePath = storageManager.getFullFilePath([TASK_DATABASE_FILENAME], {
     ensureParent: false,
   });
-  if (!fs.existsSync(tasksDatabasePath)) {
+  // The legacy catalogue only exists before migration; it is never recreated. Check for
+  // it once a minute instead of on every task-cache miss.
+  const now = Date.now();
+  if (legacyTaskCatalogue?.path !== tasksDatabasePath || now - legacyTaskCatalogue.checkedAt > 60_000) {
+    legacyTaskCatalogue = { path: tasksDatabasePath, exists: fs.existsSync(tasksDatabasePath), checkedAt: now };
+  }
+  if (!legacyTaskCatalogue.exists) {
     return null;
   }
   try {
@@ -167,10 +175,10 @@ export function resolveNotificationSessionScope(
     return { allowedNotificationRecipientEmails: [] };
   }
   const exactAgentPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId);
-  const sessionPath = fs.existsSync(exactAgentPath)
-    ? exactAgentPath
-    : resolveSessionPath(storageManager, { sessionId, employeeId });
-  const config = readSessionConfig(sessionPath);
+  // The exact agent-owned config is served from the session-config read model; only
+  // a chat without one falls back to the legacy path resolver.
+  const config = readSessionConfig(exactAgentPath) ??
+    readSessionConfig(resolveSessionPath(storageManager, { sessionId, employeeId, ensureDirectory: false }));
   const configRecord = asRecord(config);
   if (!configRecord || (configRecord.employeeId && configRecord.employeeId !== employeeId)) {
     return { allowedNotificationRecipientEmails: [] };

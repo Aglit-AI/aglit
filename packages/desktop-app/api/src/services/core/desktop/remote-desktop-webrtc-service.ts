@@ -721,6 +721,12 @@ export class RemoteDesktopWebRtcService {
       return new Map(this.sessions);
     }
 
+    // getSession runs this per request; within the existing staleness window, skip
+    // the legacy-file and storage stat calls entirely.
+    if (this.diskSessionCache && Date.now() - this.diskSessionCache.loadedAt < DISK_SESSION_CACHE_TTL_MS) {
+      return new Map(this.diskSessionCache.sessions);
+    }
+
     try {
       // Legacy dedicated file present? Read it (for cross-proc/HMR compat + migration), then migrate.
       if (fs.existsSync(this.storageFilePath)) {

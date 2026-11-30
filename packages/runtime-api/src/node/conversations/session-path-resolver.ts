@@ -5,6 +5,7 @@ import * as path from 'path';
 import type { HistoryStorage } from './history-runtime-bindings';
 type FileStorageManager = Pick<HistoryStorage, 'userDataPath' | 'getFullFilePath'>;
 import { hasSessionTimelineEntries } from './session-timeline-log';
+import { readSessionConfigText } from './session-config-cache';
 
 type SessionPathCacheEntry = { path: string; found: boolean; expiresAt: number };
 const sessionPathCache = new Map<string, SessionPathCacheEntry>();
@@ -25,7 +26,12 @@ export const clearSessionPathResolverCache = (): void => sessionPathCache.clear(
 
 const readJsonObject = (filePath: string): Record<string, unknown> | null => {
   try {
-    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as unknown;
+    // Session configs come from the shared read model; other files are read directly.
+    const raw = path.basename(filePath) === 'session-config.json'
+      ? readSessionConfigText(filePath)
+      : fs.readFileSync(filePath, 'utf-8');
+    if (raw === null) return null;
+    const parsed = JSON.parse(raw) as unknown;
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : null;

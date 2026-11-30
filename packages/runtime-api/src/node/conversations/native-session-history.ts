@@ -10,6 +10,7 @@ import { containsReservedAttribution, visibleNativeUserPreview } from '../../../
 import { createNativeImportReader, installOwnerPlan, type NativeImportReader } from '../../../provider/history-import/import-provider-codex.cjs';
 import { discoverExternalProviderHistory, geminiToClaude } from '../../../provider/history-import/external-provider-history.cjs';
 import { getLocalSessionDeviceId, patchSessionConfigFile, ensureSessionConfigFile } from './session-config-utils';
+import { readSessionFileTextAsync } from './session-config-cache';
 import { replaceJsonFileDurably } from '../approvals/native-mcp-durable-json';
 import { fenceToolUseWrite } from '../approvals/native-mcp-approval-projection';
 import type { HistoryStorage as FileStorageManager } from './history-runtime-bindings';
@@ -201,7 +202,27 @@ async function nativeHistoryOwner(storage: FileStorageManager, employeeId: strin
 
 /** The backend OS user, never a query or saved path, selects this device's Codex
  * app home. It is a read-only catalogue, not a new Aglit provider execution home. */
+// Every Chats request admitted the device catalogue again (~20 synchronous filesystem
+// calls including a directory create and config write check). Reuse an admission and its
+// proof for five seconds while the catalogue config text (from the per-chat read model) and
+// the device are unchanged. Failed admissions are never reused.
+const DEVICE_ADMISSION_REUSE_MS = 5000;
+const deviceAdmissions = new Map<string, { at: number; fingerprint: string; scope: Promise<NativeSessionHistoryScope> }>();
+const deviceCatalogueFingerprint = async (storage: FileStorageManager, employeeId: string) => JSON.stringify([
+  await readSessionFileTextAsync(employeeStoragePath(storage.userDataPath, employeeId, 'sessions', DEVICE_NATIVE_SOURCE, 'session-config.json')),
+  getLocalSessionDeviceId(),
+]);
 async function admitDeviceNativeHistory(storage: FileStorageManager, employeeId: string): Promise<NativeSessionHistoryScope> {
+  const key = JSON.stringify([storage.userDataPath, employeeId]);
+  const fingerprint = await deviceCatalogueFingerprint(storage, employeeId);
+  const reused = deviceAdmissions.get(key);
+  if (reused && reused.fingerprint === fingerprint && Date.now() - reused.at < DEVICE_ADMISSION_REUSE_MS) return reused.scope;
+  const scope = admitDeviceNativeHistoryUncached(storage, employeeId);
+  deviceAdmissions.set(key, { at: Date.now(), fingerprint, scope });
+  scope.catch(() => { if (deviceAdmissions.get(key)?.scope === scope) deviceAdmissions.delete(key); });
+  return scope;
+}
+async function admitDeviceNativeHistoryUncached(storage: FileStorageManager, employeeId: string): Promise<NativeSessionHistoryScope> {
   const profileRoot = canonicalDirectory(storage.userDataPath);
   if (profileRoot !== fs.realpathSync(bindings.getUserDataPath())) throw scopeDenied('Original runtime profile required');
   const originalDeviceId = getLocalSessionDeviceId();
@@ -231,10 +252,14 @@ async function admitDeviceNativeHistory(storage: FileStorageManager, employeeId:
         current.nativeHistoryAccountNamespace !== admitted.namespace) throw scopeDenied('Device catalogue owner changed');
     return {};
   });
+  let provenAt = 0, provenFingerprint = '';
   const scope: NativeSessionHistoryScope = { profileRoot, employeeRoot, sourceSessionId, sessionPath,
     originalDeviceId, employeeId, agentName: 'Assistant', accountNamespace: admitted.namespace,
     originalCodexHome, deviceNative: true,
     assertCurrent: async () => {
+      const fingerprint = JSON.stringify([await readSessionFileTextAsync(configFile), await deviceCatalogueFingerprint(storage, employeeId)]);
+      if (fingerprint === provenFingerprint && Date.now() - provenAt < DEVICE_ADMISSION_REUSE_MS) return;
+      provenAt = 0;
       const current = await nativeHistoryOwner(storage, employeeId, profileRoot, originalDeviceId, catalogueConfig());
       const metadata = readConfig(configFile), now = fs.lstatSync(originalCodexHome);
       if (current.namespace !== admitted.namespace || current.evidence !== admitted.evidence ||
@@ -244,6 +269,7 @@ async function admitDeviceNativeHistory(storage: FileStorageManager, employeeId:
           canonicalDirectory(sessionPath) !== sessionPath || metadata?.employeeId !== employeeId || metadata?.deviceId !== originalDeviceId ||
           metadata?.nativeDeviceCodexHistory !== true || metadata?.nativeHistoryAccountNamespace !== admitted.namespace)
         throw scopeDenied('Original device native history authority changed');
+      provenAt = Date.now(); provenFingerprint = fingerprint;
     } };
   await scope.assertCurrent();
   return Object.freeze(scope);
@@ -398,15 +424,18 @@ async function admitNativeSessionHistory(storage: FileStorageManager, employeeId
   const admitted = await principal();
   await assertNamespace(admitted.namespace);
   // One chat view runs several reads; each re-proved the full scope (~20 filesystem
-  // calls). Reuse a proof for one second only while both config revisions and the
+  // calls). Reuse a proof for five seconds only while both config texts and the
   // device are unchanged. The fingerprint is taken before the proof, so a change
   // during it forces the next call to prove again. Failures are never reused.
-  const SCOPE_PROOF_REUSE_MS = 1000;
+  const SCOPE_PROOF_REUSE_MS = 5000;
   let proven: { at: number; fingerprint: string } | undefined;
-  const scopeFingerprint = async () => (await Promise.all([configFile, canonicalFile].map(async file => {
-    try { return configRevision(await fs.promises.lstat(file, { bigint: true })); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'absent'; throw error; }
-  }))).concat(getLocalSessionDeviceId()).join('|');
+  // Both config texts come from the per-chat read model (memory, invalidated by writers
+  // and a folder watcher), so a reuse check costs no filesystem calls.
+  const scopeFingerprint = async () => JSON.stringify([
+    await readSessionFileTextAsync(configFile),
+    await readSessionFileTextAsync(canonicalFile),
+    getLocalSessionDeviceId(),
+  ]);
   const scope: NativeSessionHistoryScope = {
     profileRoot, employeeRoot, sourceSessionId, sessionPath, originalDeviceId, employeeId,
     agentName: String((await readOwnedConfig())?.agentName || 'Assistant'), accountNamespace: admitted.namespace,
@@ -647,6 +676,9 @@ async function foreignDeviceHistory(parent: NativeSessionHistoryScope, profiles:
         config?.employeeId !== parts[1] || config?.deviceId !== binding.originalDeviceId ||
         config?.nativeHistoryAccountNamespace !== binding.accountNamespace) return null;
     const original = validateCodexHistoryBinding(binding, binding);
+    // The full re-check walks every directory to the rollout and config (~20 calls).
+    // Reuse it for five seconds while the config text is unchanged; failures are never reused.
+    let provenAt = 0, provenConfig: string | null = null;
     const scope: NativeSessionHistoryScope = {
       profileRoot: profile.profileRoot, employeeRoot: path.join(profile.profileRoot, 'agents', parts[1]),
       sourceSessionId: DEVICE_NATIVE_SOURCE, sessionPath: parent.sessionPath,
@@ -656,12 +688,19 @@ async function foreignDeviceHistory(parent: NativeSessionHistoryScope, profiles:
       catalogueEmployeeId: parent.employeeId, catalogueDeviceId: parent.originalDeviceId,
       foreignProfile: { environment: profile.environment, sourceSessionId: parts[3] },
       assertCurrent: async () => {
+        const configText = await readSessionFileTextAsync(configFile);
+        if (configText !== null && configText === provenConfig && Date.now() - provenAt < DEVICE_ADMISSION_REUSE_MS) {
+          await parent.assertCurrent(); await profile.assertCurrent();
+          return;
+        }
+        provenAt = 0;
         await parent.assertCurrent(); await profile.assertCurrent();
         await owned(rollout, true); await owned(configFile, true);
         const now = await readConfigAsync(configFile);
         if (now?.employeeId !== original.employeeId || now?.deviceId !== original.originalDeviceId ||
             now?.nativeHistoryAccountNamespace !== original.accountNamespace || !sameBinding(now?.nativeCodexHistory, original))
           throw scopeDenied('Original native source binding changed');
+        provenAt = Date.now(); provenConfig = configText;
       },
     };
     await scope.assertCurrent();
@@ -677,7 +716,22 @@ function foreignHistoryContext(scope: NativeSessionHistoryScope): Record<string,
     nativeOriginalSourceSessionId: scope.foreignProfile.sourceSessionId,
   } : {};
 }
-async function resolveForeignDeviceHistory(storage: FileStorageManager, threadId: string, employeeId?: string) {
+// Every ordinary chat request (no native pointer) looked up foreign device history: an
+// index read, profile checks and directory walks. Reuse each lookup's outcome for five
+// seconds. A reused scope still re-verifies through assertCurrent before any read.
+const foreignLookups = new Map<string, { at: number; result: ReturnType<typeof resolveForeignDeviceHistoryUncached> }>();
+function resolveForeignDeviceHistory(storage: FileStorageManager, threadId: string, employeeId?: string) {
+  const key = JSON.stringify([storage.userDataPath, threadId, employeeId ?? null]);
+  const now = Date.now();
+  const reused = foreignLookups.get(key);
+  if (reused && now - reused.at < DEVICE_ADMISSION_REUSE_MS) return reused.result;
+  const result = resolveForeignDeviceHistoryUncached(storage, threadId, employeeId);
+  foreignLookups.set(key, { at: now, result });
+  result.catch(() => { if (foreignLookups.get(key)?.result === result) foreignLookups.delete(key); });
+  if (foreignLookups.size > 4096) foreignLookups.delete(foreignLookups.keys().next().value!);
+  return result;
+}
+async function resolveForeignDeviceHistoryUncached(storage: FileStorageManager, threadId: string, employeeId?: string) {
   if (!bindings.getNativeHistoryProfileRoots || !fs.existsSync(path.join(os.homedir(), '.codex', 'state_5.sqlite'))) return null;
   const installed = await bindings.getInstalledEmployeeScope(getLocalSessionDeviceId());
   if (!installed || employeeId && employeeId !== installed.employeeId) return null;

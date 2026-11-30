@@ -120,6 +120,8 @@ type ProviderCliConfig = {
 };
 
 export class PathManager {
+  private static ensuredUserDataPath: string | undefined;
+
   /** Provider sources are resolved in physical-user context, before session HOME overrides. */
   static getProviderHomes() {
     const enabled = (value: string | undefined) => value === '1' || value === 'true';
@@ -286,6 +288,9 @@ export class PathManager {
     }
 
     basePath = this.rewriteManagedDevUserDataPath(basePath);
+    // Called on nearly every request; the profile directory is not deleted while the
+    // app runs, so confirm or create it once per resolved path.
+    if (basePath === PathManager.ensuredUserDataPath) return basePath;
     try {
       if (!fs.existsSync(basePath)) {
         fs.mkdirSync(basePath, { recursive: true });
@@ -293,6 +298,7 @@ export class PathManager {
           console.log(`🗄️ [PathManager] Created user data directory: ${basePath}`);
         }
       }
+      PathManager.ensuredUserDataPath = basePath;
     } catch (error) {
       console.warn(`⚠️ [PathManager] Failed to ensure user data directory ${basePath}:`, error);
     }

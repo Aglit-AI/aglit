@@ -3,6 +3,7 @@ import { isBackgroundChatFailure, messageIdentityKey, paginateFromNewest, pagina
 import { employeeStoragePath, readInstalledEmployeeIdentity } from '../identity/installed-employee-identity';
 import { NativeSessionStore } from '../../../provider/session-store.cjs';
 import { assertCanonicalChatScope } from './canonical-chat-scope';
+import { readSessionConfigText, readSessionConfigTextAsync } from './session-config-cache';
 import { projectTaskMessageTimelineEntry } from './task-message-presentation';
 import { readCanonicalStandupSessionNames } from './canonical-standup-chat';
 import {
@@ -6946,10 +6947,8 @@ export function appendSessionContext(
 export function readSessionConfig(sessionPath: string): SessionConfigPayload | null {
   const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
   try {
-    if (!fs.existsSync(configPath)) {
-      return null;
-    }
-    const raw = fs.readFileSync(configPath, 'utf-8');
+    // Served from the session-config read model after the first read; see session-config-cache.
+    const raw = readSessionConfigText(configPath);
     if (!raw || raw.trim().length === 0) {
       // Gracefully handle empty files that can be left behind by interrupted writes
       return null;
@@ -6978,7 +6977,8 @@ export function readSessionConfig(sessionPath: string): SessionConfigPayload | n
 
 async function readSessionConfigAsync(sessionPath: string): Promise<SessionConfigPayload | null> {
   try {
-    const raw = await fsPromises.readFile(path.join(sessionPath, SESSION_CONFIG_FILENAME), 'utf8');
+    const raw = await readSessionConfigTextAsync(path.join(sessionPath, SESSION_CONFIG_FILENAME));
+    if (raw === null) return null;
     // Page hydration is read-only. Reuse the recovery parser without rewriting configuration
     // while another request/provider may be updating it.
     return parseSessionConfigPayload<SessionConfigPayload>(raw).value;

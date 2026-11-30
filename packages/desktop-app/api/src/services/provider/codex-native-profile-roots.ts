@@ -3,8 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import type { NativeHistoryProfileRoot } from '@aglit-ai/runtime-api/node/conversations/native-session-history';
 
-const PROFILE_PROOF_REUSE_MS = 1000;
-const provenProfiles = new Map<'production' | 'staging', { at: number; receipt: string; revision: string }>();
+const PROFILE_PROOF_REUSE_MS = 10_000;
+// ok=false records a denial. Reusing a denial is fail-closed and stops an unqualified
+// profile from being re-walked on every history request.
+const provenProfiles = new Map<'production' | 'staging', { at: number; receipt: string; revision: string; ok: boolean }>();
 const verifiedReceipts = new Map<'production' | 'staging', { path: string; revision: string }>();
 const receiptRevision = (stat: fs.BigIntStats) =>
   [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
@@ -32,14 +34,24 @@ export async function nativeCodexProfileRoots(): Promise<NativeHistoryProfileRoo
     const root = path.join(home, 'Library', 'Application Support', name);
     const profileRoot = path.join(root, profileName), receipt = path.join(root, 'installation.json');
     // Chat views call this before and after each history read; the full walk is ~12
-    // synchronous filesystem calls. Reuse a success for one second while the receipt
-    // revision is unchanged. Failures are never reused.
+    // synchronous filesystem calls. Reuse the result for ten seconds while the receipt
+    // revision is unchanged. A reused denial still denies.
     const assertCurrent = async () => {
       const quick = receiptRevision(fs.lstatSync(receipt, { bigint: true }));
       const reused = provenProfiles.get(environment);
-      if (reused && reused.receipt === receipt && reused.revision === quick && Date.now() - reused.at < PROFILE_PROOF_REUSE_MS) return;
+      if (reused && reused.receipt === receipt && reused.revision === quick && Date.now() - reused.at < PROFILE_PROOF_REUSE_MS) {
+        if (reused.ok) return;
+        throw Error('Canonical owned native history profile required');
+      }
       provenProfiles.delete(environment);
-      const prove = () => provenProfiles.set(environment, { at: Date.now(), receipt, revision: quick });
+      const prove = () => provenProfiles.set(environment, { at: Date.now(), receipt, revision: quick, ok: true });
+      try {
+        verify();
+      } catch (error) {
+        provenProfiles.set(environment, { at: Date.now(), receipt, revision: quick, ok: false });
+        throw error;
+      }
+      function verify() {
       owned(profileRoot);
       const named = fs.lstatSync(receipt, { bigint: true });
       if (named.uid !== BigInt(uid) || !named.isFile() || named.nlink !== 1n || named.size > 1024n * 1024n ||
@@ -61,6 +73,7 @@ export async function nativeCodexProfileRoots(): Promise<NativeHistoryProfileRoo
         verifiedReceipts.set(environment, { path: receipt, revision });
         prove();
       } finally { fs.closeSync(fd); }
+      }
     };
     try { await assertCurrent(); profiles.push({ profileRoot, environment, assertCurrent }); }
     catch { /* Missing or unqualified profiles confer no history authority. */ }

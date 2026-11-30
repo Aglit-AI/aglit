@@ -56,6 +56,11 @@ export function configureSourceDevelopmentSdkOperator(profile: string, configPat
 
 export const isSourceDevelopmentSdkRuntime = (): boolean => !!sourceProfile;
 
+// Each Dev request re-proves custody (about seven filesystem calls). After the root
+// identity check below, reuse a successful full proof for one second. Failures are never reused.
+const OWNER_PROOF_REUSE_MS = 1000;
+let ownerProvenAt = 0;
+
 /** Recheck the actual source owner's custody for private local model transports. */
 export function assertSourceDevelopmentSdkOwner(): void {
   const owner = sourceProfile;
@@ -66,10 +71,13 @@ export function assertSourceDevelopmentSdkOwner(): void {
   const root = fs.lstatSync(owner.path);
   if (root.dev !== owner.dev || root.ino !== owner.ino)
     throw new Error('Private source development custody changed');
+  if (Date.now() - ownerProvenAt < OWNER_PROOF_REUSE_MS) return;
+  ownerProvenAt = 0;
   if (process.platform === 'win32') {
     require('./src/services/deploy/runtime-release-windows-custody.cjs').verify(
       path.dirname(owner.configPath), owner.path, { file: owner.configPath }
     );
+    ownerProvenAt = Date.now();
     return;
   }
   if (![owner.path, path.dirname(owner.configPath), owner.configPath].every((file, index) => {
@@ -78,6 +86,7 @@ export function assertSourceDevelopmentSdkOwner(): void {
           stat.uid === process.getuid?.() && !(stat.mode & (index === 0 ? 0o022 : 0o077)) &&
           (index < 2 ? stat.isDirectory() : stat.isFile() && stat.nlink === 1);
       })) throw new Error('Private source development custody changed');
+  ownerProvenAt = Date.now();
 }
 
 /** Called only after the consolidated middleware authenticates the SDK credential. */
