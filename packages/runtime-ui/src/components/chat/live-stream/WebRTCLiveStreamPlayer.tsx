@@ -862,7 +862,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     setRenderableVideoSource(null);
   }, [stream.sessionId, stream.streamId]);
 
-  const handleVideoMeasurement = useCallback(
+  const measureVideoWithLatestProps = useCallback(
     (decodedFrameObserved = false) => {
       const video = webRtcVideoElement ?? webRtcVideoRef.current;
       if (!video) {
@@ -923,6 +923,18 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       webRtcVideoRef,
     ]
   );
+  // The media subscriptions below must stay attached for the lifetime of a
+  // stream. Parent callbacks (onLoadedMetadata, onRenderableVideo) are not
+  // stable, so depending on the measurement callback directly tore down and
+  // re-registered every listener, ResizeObserver, rAF and 120 ms timer on each
+  // render, which `timeupdate` itself triggered several times per second,
+  // even in hidden tabs. Route through a ref so only stream identity changes
+  // resubscribe.
+  const latestVideoMeasurementRef = useRef(measureVideoWithLatestProps);
+  latestVideoMeasurementRef.current = measureVideoWithLatestProps;
+  const handleVideoMeasurement = useCallback((decodedFrameObserved = false) => {
+    latestVideoMeasurementRef.current(decodedFrameObserved);
+  }, []);
 
   useEffect(() => {
     // A replacement MediaStream can expose a live video track before it has
