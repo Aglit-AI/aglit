@@ -24,6 +24,11 @@ let cursor = 0;
 // The timeline entry stays the durable de-duplication key; this only stops the
 // 15 s pass from re-scanning the same timelines for every delivered receipt.
 const deliveredCompletionIds = new Set<string>();
+// Completion events this process already looked for in their origin timeline and did not
+// find. Only deliverCompletion writes these events, and it records each write above, so
+// one scan per process is enough; re-scanning every 15 s re-parsed whole manager
+// timelines and was a top source of main-process garbage.
+const scannedCompletionIds = new Set<string>();
 // Unlinked receipts are observed for a bounded time; older ones stay readable but are no longer polled.
 const UNLINKED_RECEIPT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -91,9 +96,12 @@ async function deliverCompletion(storage: FileStorageManager, reference: Employe
   if (deliveredCompletionIds.has(id)) return;
   const sessionPath = resolveSessionPath(storage, {employeeId:scope.managerEmployeeId,sessionId:scope.originSessionId,ensureDirectory:false});
   if (!existsSync(sessionPath)) return;
-  if (readFirstSessionTimelineMatches(sessionPath, {roles:['system'],limit:1,predicate:entry => (entry.metadata as {taskLifecycle?:{eventId?:string}} | undefined)?.taskLifecycle?.eventId === id}).length) {
-    deliveredCompletionIds.add(id);
-    return;
+  if (!scannedCompletionIds.has(id)) {
+    if (readFirstSessionTimelineMatches(sessionPath, {roles:['system'],limit:1,predicate:entry => (entry.metadata as {taskLifecycle?:{eventId?:string}} | undefined)?.taskLifecycle?.eventId === id}).length) {
+      deliveredCompletionIds.add(id);
+      return;
+    }
+    scannedCompletionIds.add(id);
   }
   const result = await executeEmployeeTaskOperation({action:'get_run',employee_id:scope.employeeId,taskId:scope.employeeTaskId,runId},
     {id:randomUUID(),employeeId:scope.managerEmployeeId,sessionId:scope.originSessionId,abortSignal:AbortSignal.timeout(8000)});

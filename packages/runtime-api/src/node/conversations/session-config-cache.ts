@@ -22,7 +22,10 @@ import * as path from 'path';
 const SESSION_CONFIG_FILENAME = 'session-config.json';
 const MAX_ENTRIES = 16384;
 const MAX_FILE_CHARS = 2 * 1024 * 1024;
-const MAX_TOTAL_CHARS = 96 * 1024 * 1024;
+// Strings with any non-Latin-1 character take two bytes per character, so this bounds
+// retained text at about 48 MB. At 96M characters the cache alone held 160+ MB of
+// cold timeline chunks after half an hour (heap profile, Staging main).
+const MAX_TOTAL_CHARS = 24 * 1024 * 1024;
 const MAX_WATCH_RETRY_MS = 30_000;
 const watchSupported = process.platform === 'darwin' || process.platform === 'win32';
 
