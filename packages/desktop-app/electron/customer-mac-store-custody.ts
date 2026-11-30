@@ -194,10 +194,18 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
     if(!this.issued||this.issued.record.vmId!==vmId)throw denied();await this.assertLive(this.issued.enrollment);return this.issued.enrollment;
   }
   private async activate():Promise<Readonly<NativeCustomerGuestEnrollment>>{
-    let record=await this.record();await this.consumer.start(record);record=await this.record();
+    const atStage=async <Value>(stage:string,operation:()=>Value|Promise<Value>):Promise<Value>=>{
+      try{return await operation()}catch(error){
+        if(this.admission.mode==='desktop')console.error(`[Desktop macOS VM] Guest activation failed: ${stage}`);
+        throw error;
+      }
+    };
+    let record=await atStage('read saved enrollment',()=>this.record());
+    await atStage('start native guest',()=>this.consumer.start(record));
+    record=await atStage('reload saved enrollment',()=>this.record());
     if(this.issuing)return this.issuing;
-    if(this.issued&&Date.now()<this.issued.enrollment.expiresAt){await this.assertLive(this.issued.enrollment);return this.issued.enrollment}
-    const pending=(async()=>{const owner=await this.deps.localPrincipal();await this.consumer.assertLive(record,owner);
+    if(this.issued&&Date.now()<this.issued.enrollment.expiresAt){const enrollment=this.issued.enrollment;await atStage('validate existing enrollment',()=>this.assertLive(enrollment));return enrollment}
+    const pending=(async()=>{const owner=await atStage('resolve local owner',()=>this.deps.localPrincipal());await atStage('validate owner and enrollment',()=>this.consumer.assertLive(record,owner));
       // Expiry revokes the old capability, not the saved VM or its enrollment.
       // Join its original transport before issuing a fresh native capability.
       if(this.issued){
@@ -209,21 +217,22 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
         this.transports.delete(previous.enrollment.revision);this.issued=undefined;this.artifactStamp=undefined;this.developmentGuest=undefined;
       }
       const live=async()=>{this.live();await this.consumer.assertLive(record,owner);};
-      const options=this.consumer.options(record),guestIp=await this.consumer.privateAddress(record,this.cancellation.signal);
-      const stable=await stableCustomerMacStoreEnrollment({record,storage:this.deps.storage,assertLive:live,
+      const options=await atStage('read guest connection options',()=>this.consumer.options(record));
+      const guestIp=await atStage('resolve private guest address',()=>this.consumer.privateAddress(record,this.cancellation.signal));
+      const stable=await atStage('verify guest enrollment over SSH',()=>stableCustomerMacStoreEnrollment({record,storage:this.deps.storage,assertLive:live,
         observe:async()=>readCustomerMacStoreEnrollment({options,
           guestIp,guestUuid:record.bootstrapReceipt!.actualGuestUuid as string,
-          installationId:owner.installationId,hostBinding:owner.hostBinding,signal:this.cancellation.signal,assertLive:live})});
+          installationId:owner.installationId,hostBinding:owner.hostBinding,signal:this.cancellation.signal,assertLive:live})}));
       // The first Desktop download can take minutes. Keep the verified original
       // guest awake before that wait, rather than only after the archive arrives.
       if(await this.deps.storage.get('customer-mac-store-guest-v1','guest-artifact')==null)
-        await runCustomerGuestCommand('ssh',[...customerGuestSshOptions(options),`${options.sshUser}@${guestIp}`,customerMacGuestAwakeCommand],live,this.cancellation.signal,120000,'keepawake');
-      const artifact=await this.artifact(record);await live();
+        await atStage('keep guest awake',()=>runCustomerGuestCommand('ssh',[...customerGuestSshOptions(options),`${options.sshUser}@${guestIp}`,customerMacGuestAwakeCommand],live,this.cancellation.signal,120000,'keepawake'));
+      const artifact=await atStage('prepare guest runtime artifact',()=>this.artifact(record));await atStage('revalidate owner and enrollment',live);
       const enrollment=Object.freeze({owner,hostEnrollmentId:owner.hostBinding,restoreId:record.nativeVmId,
         vendorProvenance:this.consumer.provenance(record),revision:stable.enrollmentRevision,options:Object.freeze(this.consumer.options(record)),
         artifact:Object.freeze(artifact),publisherTeamId:'8DVJD3J343',expiresAt:Date.now()+24*60*60*1000});
-      this.issued={record,enrollment};await this.assertLive(enrollment);
-      try{return this.sourceDevelopment()?enrollment:await this.repairInitialApp(enrollment)}catch(error){this.issued=undefined;this.artifactStamp=undefined;throw error}
+      this.issued={record,enrollment};await atStage('validate issued enrollment',()=>this.assertLive(enrollment));
+      try{return this.sourceDevelopment()?enrollment:await atStage('repair initial guest app',()=>this.repairInitialApp(enrollment))}catch(error){this.issued=undefined;this.artifactStamp=undefined;throw error}
     })();this.issuing=pending;try{return await pending}finally{if(this.issuing===pending)this.issuing=undefined}
   }
   async assertLive(enrollment:Readonly<NativeCustomerGuestEnrollment>):Promise<void>{
