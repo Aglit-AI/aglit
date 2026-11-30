@@ -661,7 +661,7 @@ if (process.env.AGLIT_DESKTOP_MAC_VM_RUNTIME_BUILD) {
     await signed(context);
     runtime.verifyCopied(resources(context));
     verifyCli(resources(context));
-    macVmSigning.verify(bundle(context));
+    macVmSigning.verify(bundle(context), context.packager.appInfo.id);
   };
 }
 

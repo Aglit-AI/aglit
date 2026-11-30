@@ -26,12 +26,14 @@ function withSigningOptions(options) {
   };
 }
 
-function verify(bundle) {
+function verify(bundle, appIdentifier = 'ai.aglit.desktop') {
+  if (!['ai.aglit.desktop', 'ai.aglit.desktop.staging'].includes(appIdentifier))
+    throw Error('Canonical Desktop VM app identifier required');
   const options = { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] };
   const command = args => execFileSync('/usr/bin/codesign', args, options);
   const developer = 'anchor apple generic and certificate leaf[subject.OU] = "JXF6MR68Q8" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists';
   const helper = enginePath(bundle);
-  command(['--verify', '--deep', '--strict', '-R', `=${developer} and identifier "ai.aglit.desktop"`, bundle]);
+  command(['--verify', '--deep', '--strict', '-R', `=${developer} and identifier "${appIdentifier}"`, bundle]);
   command(['--verify', '--strict', '-R', `=${developer} and identifier "${identifier}" and entitlement["${virtualization}"] exists`, helper]);
   const signed = command(['--display', '--entitlements', ':-', helper]);
   const entitlement = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '-'], { input: signed, encoding: 'utf8', timeout: 5000 }));
