@@ -16,6 +16,8 @@ async function start() {
     AGLIT_LOCAL_PUBLIC_API_ORIGIN:'http://127.0.0.1:58887', AGLIT_PUBLIC_API_PROXY_TARGET:'local',
     AGLIT_LOCAL_DEV_BUILD:'1', SERVER_PORT:'58817', AGLIT_DEV_SERVER_PORT:'58817', REMOTE_ACCESS_SERVER_PORT:'58818',
     VITE_PUBLIC_API_BASE_URL:'https://dev.aglit.ai/api', VITE_PUBLIC_CHAT_BASE_URL:'https://dev.aglit.ai'});
+  process.env.MIMALLOC_PURGE_DELAY ??= '0';
+  process.env.RAYON_NUM_THREADS ??= '2';
   const {build, loadConfigFromFile, mergeConfig} = await import('vite');
   const packageRoot=path.join(root,'packages/desktop-app');
   const loaded=await loadConfigFromFile({command:'build',mode:'production'},path.join(packageRoot,'vite.config.ts'),undefined,'warn');
@@ -23,7 +25,6 @@ async function start() {
   const publishedFile=path.join(output,'published-index.html');
   const statusFile=path.join(output,'build-status.json');
   const status=(state,details={})=>{const temporary=statusFile+'.next';fs.writeFileSync(temporary,JSON.stringify({version:1,buildState:state,at:new Date().toISOString(),...details}));fs.renameSync(temporary,statusFile);};
-  process.env.RAYON_NUM_THREADS??='2';
   let revision=0,stopped=false,cycleFailed=false,bundleSucceeded=false,candidateHtml=null;
   const reloadPlugin={name:'private-renderer-source-reload',
     writeBundle(_options,bundle){

@@ -94,6 +94,7 @@ async function start({ports = {app: 58888, website: 58889, desktop: 58884}, requ
     // what Staging already builds. Other environments show the suggestion.
     VITE_AGLIT_HIDE_PIPELINE_SUGGESTIONS: '1',
   });
+  process.env.MIMALLOC_PURGE_DELAY ??= '0';
   const {createServer, loadConfigFromFile, mergeConfig} = await import('vite');
   const servers = [];
   let stopping = false;
