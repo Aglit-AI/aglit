@@ -120,7 +120,11 @@ func parentContext() throws {
     var code: SecCode?; try require(SecCodeCopyGuestWithAttributes(nil,[kSecGuestAttributePid:pid] as CFDictionary,[],&code) == errSecSuccess,.context)
     guard let code else { throw EngineFailure.context }
 #if AGLIT_DIRECT_DESKTOP_VM
-    try require(SecCodeCheckValidity(code,[],try directDesktopRequirement(vmParentIdentifier)) == errSecSuccess && getppid() == pid,.context)
+    let productionRule = try directDesktopRequirement(vmParentIdentifier)
+    let stagingRule = try directDesktopRequirement("ai.aglit.desktop.staging")
+    let validParent = SecCodeCheckValidity(code,[],productionRule) == errSecSuccess ||
+        SecCodeCheckValidity(code,[],stagingRule) == errSecSuccess
+    try require(validParent && getppid() == pid,.context)
 #else
     try require(SecCodeCheckValidity(code,[],try requirement(vmParentIdentifier)) == errSecSuccess && getppid() == pid,.context)
     var staticCode: SecStaticCode?, information: CFDictionary?
