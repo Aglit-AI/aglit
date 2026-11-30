@@ -10,7 +10,7 @@ const roots = [mobile, ...modules.map(directory => path.dirname(directory))];
 const resolve = name => require.resolve(name, { paths: roots });
 const esbuild = require(resolve('esbuild'));
 if (esbuild.version !== '0.25.12') throw Error('Install pinned renderer build dependency: esbuild@0.25.12');
-const pins = { '@xterm/xterm': '6.0.0', '@xterm/addon-fit': '0.11.0', '@codemirror/state': '6.7.6', '@codemirror/view': '6.43.15', '@codemirror/commands': '6.11.1', '@codemirror/language': '6.13.1', '@codemirror/lang-javascript': '6.2.5', '@codemirror/lang-html': '6.4.12', '@codemirror/lang-json': '6.0.2' };
+const pins = { '@lezer/highlight': '1.2.5', '@xterm/xterm': '6.0.0', '@xterm/addon-fit': '0.11.0', '@codemirror/state': '6.7.6', '@codemirror/view': '6.43.15', '@codemirror/commands': '6.11.1', '@codemirror/language': '6.13.1', '@codemirror/lang-javascript': '6.2.5', '@codemirror/lang-html': '6.4.12', '@codemirror/lang-json': '6.0.2' };
 function packageRoot(file) {
   let directory = path.dirname(fs.realpathSync(file));
   while (directory !== path.dirname(directory)) {
