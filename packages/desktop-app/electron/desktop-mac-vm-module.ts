@@ -104,6 +104,15 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
   }
 
   return {
+    async checkAvailability() {
+      try {
+        input.assertRuntime();
+        await admit();
+        return success(undefined);
+      } catch {
+        return unavailable();
+      }
+    },
     inspect,
     provision:computer=>connect(computer,true),
     start:computer=>connect(computer,false),

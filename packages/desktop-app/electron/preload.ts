@@ -321,6 +321,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   }),
   // Platform info for platform-specific UI adjustments (e.g., title bar, drag regions)
   platform: process.platform,
+  ...(process.platform === 'darwin' && process.isMainFrame ? {
+    desktopVm: Object.freeze({
+      available: () => ipcRenderer.invoke('desktop-vm:available') as Promise<boolean>,
+      control: (request: unknown) => ipcRenderer.invoke('desktop-vm:control', request),
+    }),
+  } : {}),
 
   customerSetup: Object.freeze({
     openDevices: () => ipcRenderer.invoke('customer-first-party-setup', { action: 'open-devices' }),

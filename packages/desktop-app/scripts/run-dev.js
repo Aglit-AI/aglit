@@ -263,6 +263,8 @@ const enablePublicApiDev = String(env.AGLIT_DEV_WITH_PUBLIC_API ?? '1') === '1';
 const enableElectronDev = String(env.AGLIT_DEV_WITH_ELECTRON || '1') !== '0';
 const enableStandaloneApiDev = !enableElectronDev && String(env.AGLIT_DEV_WITH_API ?? '1') !== '0';
 const desktopVitePort = resolveViteWorktreeConfig(localRoot, 'desktop', env, 5174).server.port;
+env.VITE_DESKTOP_APP_PORT = String(desktopVitePort);
+env.VITE_DEV_SERVER_URL ||= `http://127.0.0.1:${desktopVitePort}`;
 const appVitePort = enableWebAppWatch
   ? resolveViteWorktreeConfig(path.join(repoRoot, 'packages/web-app'), 'app', env, 6173).server.port
   : null;

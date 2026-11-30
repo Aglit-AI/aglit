@@ -22,6 +22,9 @@ export async function readComputerSetupCapabilities(): Promise<ComputerSetupCapa
   const nativePlatform = window.electronAPI?.platform;
   const platform = nativePlatform === 'darwin' || nativePlatform === 'win32' ? nativePlatform : 'unsupported';
   const unsupported = platform === 'unsupported';
+  const desktopVm = (window.electronAPI as { desktopVm?: { available(): Promise<boolean> } } | undefined)?.desktopVm;
+  const macEngineUnavailable = platform === 'darwin' && isLocalComputerSetupSurface() &&
+    !(await desktopVm?.available().catch(() => false));
 
   // Fallback until computers-list exposes capabilities through the renderer's runtime client.
   const appScheme = import.meta.env.VITE_APP_SCHEME || (import.meta.env.DEV ? 'aglit-ai-dev' : 'aglit-ai');
@@ -34,7 +37,9 @@ export async function readComputerSetupCapabilities(): Promise<ComputerSetupCapa
   const canAddThisMachine = isDesktopDev && !unsupported && !alreadyAdded;
   return {
     platform,
-    vm: unsupported ? { allowed: false, reason: 'Virtual computers are available on Mac and Windows.' } : { allowed: true },
+    vm: unsupported ? { allowed: false, reason: 'Virtual computers are available on Mac and Windows.' }
+      : macEngineUnavailable ? { allowed: false, reason: 'The macOS VM engine is not available on this build.' }
+      : { allowed: true },
     thisMachine: canAddThisMachine ? { allowed: true } : {
       allowed: false,
       reason: alreadyAdded ? 'An employee already controls this computer.' : 'Local setup availability could not be confirmed.',

@@ -40,7 +40,9 @@ import { AgentConfigDialogHost } from './components/aglit/AgentConfigDialogHost'
 import { Dialog } from './components/Dialog';
 import { UniversalChatDock } from './components/chat/multi-chat/UniversalChatDock';
 import { StartupPhaseStatus } from './components/StartupPhaseStatus';
+import { getDesktopVmSetupBridge } from './components/setup/customerSetupBridge';
 const LocalEmployeeSetupPage = lazy(() => import('./components/setup/LocalEmployeeSetupPage').then(module => ({ default: module.LocalEmployeeSetupPage })));
+const DesktopVmSetupPage = lazy(() => import('./components/setup/DesktopVmSetupPage').then(module => ({ default: module.DesktopVmSetupPage })));
 import { getApiBaseUrl } from './config/api';
 import {
   isBrowserHostedAppContext,
@@ -1875,7 +1877,7 @@ function AppShell({
                     user?.email && (
                       <div className="absolute inset-0 overflow-y-auto animate-page-transition">
                         <React.Suspense fallback={<StartupPhaseStatus label="Opening setup" />}>
-                          <LocalEmployeeSetupPage ownerEmail={user.email} />
+                          {getDesktopVmSetupBridge() ? <DesktopVmSetupPage /> : <LocalEmployeeSetupPage ownerEmail={user.email} />}
                         </React.Suspense>
                       </div>
                     )}

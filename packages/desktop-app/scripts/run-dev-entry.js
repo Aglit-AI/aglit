@@ -51,6 +51,7 @@ if (process.platform === 'darwin' && process.arch === 'arm64' && !electronExplic
     delete process.env.AGLIT_RUNTIME_ROOT;
     delete process.env.AGLIT_DESKTOP_DIST_DIR;
     delete process.env.AGLIT_DESKTOP_ENVIRONMENT;
+    process.env.VITE_APP_HOST ||= require('../shared/desktop-environment.cjs').descriptor('dev').appOrigin;
     process.env.AGLIT_ELECTRON_DIST_DIR = path.join(projectRoot, 'dist-dev-electron');
     process.env.AGLIT_DEV_USE_PACKAGED_USER_DATA = '0';
     process.env.AGLIT_DEV_CREATE_LOCAL_WINDOW ??= '1';

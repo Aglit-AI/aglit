@@ -9215,6 +9215,41 @@ async function initializeServices() {
 
       // Register global IPC handler for all routers
       BaseRouter.registerGlobalIPCHandler(isOwnedLocalProductFrame);
+      ipcMain.removeHandler('desktop-vm:available');
+      ipcMain.handle('desktop-vm:available', async (event: IpcMainInvokeEvent) => {
+        if (process.platform !== 'darwin' || !profile || !isDirectVmOwner() ||
+            !isOwnedLocalProductFrame(event.sender, event.senderFrame)) return false;
+        const { desktopVmModule } = await import('../api/src/services/computers/vm');
+        const admission = await desktopVmModule(profile, 'darwin')?.checkAvailability?.();
+        return admission?.ok === true && isDirectVmOwner() &&
+          isOwnedLocalProductFrame(event.sender, event.senderFrame);
+      });
+      ipcMain.removeHandler('desktop-vm:control');
+      ipcMain.handle('desktop-vm:control', async (event: IpcMainInvokeEvent, request: unknown) => {
+        const sender = event.sender;
+        const frame = event.senderFrame;
+        const assertFrame = () => {
+          if (process.platform !== 'darwin' || !isDirectVmOwner() || !isOwnedLocalProductFrame(sender, frame) ||
+              !frame || new URL(frame.url).pathname !== '/setup/local-employee')
+            throw Error('Virtual machine controls require the original Desktop setup window.');
+        };
+        assertFrame();
+        const { requireApplicationAuthorization } = await import('../api/src/services/user/account-server-service');
+        const { executeDesktopVmControl } = await import('../api/src/services/computers/control');
+        const storage = container.resolve(FileStorageManager);
+        const employees = container.resolve(EmployeeManagementService);
+        const account = await requireApplicationAuthorization(storage);
+        const employeeId = (await employees.getInstalledEmployee()).id;
+        const assertCurrent = async () => {
+          assertFrame();
+          const employee = await employees.getInstalledEmployee();
+          const current = await requireApplicationAuthorization(storage);
+          if (current.origin !== account.origin || current.session.user.id !== account.session.user.id || employee.id !== employeeId)
+            throw Error('The Desktop account or installed employee changed. Reopen Virtual machines.');
+          assertFrame();
+        };
+        return executeDesktopVmControl(request, { employeeId, assertCurrent });
+      });
       const localChatSettings = container.resolve(SystemSettingsService);
       await localChatSettings.admitLocalExecution().catch(() => {});
       // Account bootstrap is available before a chat/session exists, only to the

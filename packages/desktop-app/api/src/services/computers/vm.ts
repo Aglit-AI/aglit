@@ -9,6 +9,7 @@ export type VmResult<Value = void> = { ok: true; value: Value } | {
 export type VmObservation = 'unallocated' | 'setup-stopped' | 'stopped' | 'running' | 'unresolved';
 
 export interface VmModule {
+  checkAvailability?(): Promise<VmResult>;
   /** Inspect verified native custody without mutating it. Report stopped/running only for an owned, bootstrapped VM. Report setup-stopped for an owned VM which can resume setup. Report unallocated only if allocation and guest setup never took effect. */
   inspect(computer: VmComputer): Promise<VmResult<VmObservation>>;
   /** Allocate an owned VM, boot it and verify that its guest runtime is ready. */

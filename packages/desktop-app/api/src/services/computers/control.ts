@@ -45,13 +45,49 @@ export function validateComputerControlFields(input: Record<string, string>): vo
   else if (Object.hasOwn(input, 'resources')) throw Error('This machine does not accept VM resources.');
 }
 
-export async function executeComputerCatalogControl(input: Record<string, string>): Promise<unknown> {
+type DesktopVmScope = {
+  employeeId: string;
+  assertCurrent(): Promise<void>;
+};
+
+export async function executeDesktopVmControl(request: unknown, scope: DesktopVmScope): Promise<unknown> {
+  if (!request || typeof request !== 'object' || Array.isArray(request)) throw Error('Invalid Desktop VM request.');
+  const input = request as Record<string, unknown>;
+  const action = input.action;
+  if (action !== 'computers-list' && action !== 'computers-add' && action !== 'computers-start' && action !== 'computers-stop')
+    throw Error('Invalid Desktop VM action.');
+  const fields = action === 'computers-add' ? ['name', 'resources'] : action === 'computers-list' ? [] : ['id'];
+  if (Object.keys(input).length !== fields.length + 1 || fields.some(key => typeof input[key] !== 'string'))
+    throw Error('Invalid Desktop VM fields.');
+  const control: Record<string, string> = { action };
+  for (const field of fields) control[field] = input[field] as string;
+  if (action === 'computers-add') Object.assign(control, { kind: 'vm', employee_id: scope.employeeId });
+  validateComputerControlFields(control);
+  return executeComputerCatalogControl(control, scope);
+}
+
+export async function executeComputerCatalogControl(input: Record<string, string>, scope?: DesktopVmScope): Promise<unknown> {
   const profile = process.env.AGLIT_USER_DATA_PATH;
   if (!profile || !isAbsolute(profile)) throw Error('The Desktop runtime profile is not initialized.');
   const store = new ComputerStore(profile);
-  if (input.action === 'computers-list') return store.list();
+  const scopedCatalog = (catalog: ReturnType<ComputerStore['list']>) => scope ? {
+    ...catalog,
+    computers: catalog.computers.filter(entry => entry.kind === 'vm' && entry.platform === 'darwin' && entry.employeeId === scope.employeeId),
+  } : catalog;
+  if (input.action === 'computers-list') {
+    await scope?.assertCurrent();
+    return scopedCatalog(store.list());
+  }
   const previous = pendingCatalogMutations.get(profile) ?? Promise.resolve();
-  const mutation = previous.then(() => mutateComputerCatalog(input, profile, store));
+  const mutation = previous.then(async () => {
+    await scope?.assertCurrent();
+    if (scope && input.action !== 'computers-add' && !scopedCatalog(store.list()).computers.some(entry => entry.id === input.id))
+      throw Error('Computer not found.');
+    const result = await mutateComputerCatalog(input, profile, store, scope);
+    if (scope && result && typeof result === 'object' && 'computers' in result)
+      return scopedCatalog(result as ReturnType<ComputerStore['list']>);
+    return result;
+  });
   const settled = mutation.then(() => {}, () => {});
   pendingCatalogMutations.set(profile, settled);
   try {
@@ -78,13 +114,19 @@ async function reconcileVm(store: ComputerStore, vm: VmModule, computer: VmCompu
   return { ok: false, code: 'invalid-state', reason: `Native state for “${computer.name}” could not be reconciled. Its catalog state was preserved.` };
 }
 
-async function mutateComputerCatalog(input: Record<string, string>, profile: string, store: ComputerStore): Promise<unknown> {
+async function mutateComputerCatalog(input: Record<string, string>, profile: string, store: ComputerStore, scope?: DesktopVmScope): Promise<unknown> {
   const platform = process.platform;
   if (input.action === 'computers-add') {
     const identity = { id: randomUUID(), name: input.name, employeeId: input.employee_id, state: { status: 'not-set-up' } as const };
     if (input.kind === 'vm') {
       if (platform !== 'darwin' && platform !== 'win32') throw Error('VM computers are not available on this platform.');
-      return store.add({ ...identity, platform, kind: 'vm', resources: parseResources(input.resources) });
+      if (platform === 'darwin') {
+        const available = await desktopVmModule(profile, platform)?.checkAvailability?.() ?? unavailableVm(platform);
+        if (!available.ok) return available;
+      }
+      await scope?.assertCurrent();
+      const catalog = store.add({ ...identity, platform, kind: 'vm', resources: parseResources(input.resources) });
+      return scope ? { id: identity.id } : catalog;
     }
     if (typeof __AGLIT_DESKTOP_VM_ONLY__ === 'undefined' || !__AGLIT_DESKTOP_VM_ONLY__) {
       if (supportsThisMachine() && (platform === 'darwin' || platform === 'win32' || platform === 'linux'))
@@ -130,6 +172,7 @@ async function mutateComputerCatalog(input: Record<string, string>, profile: str
     }
     const admission = admitVmStart(computer, computers, available);
     if (!admission.ok) return admission;
+    await scope?.assertCurrent();
     store.recordVmState(computer.id, needsSetup ? 'setting-up' : 'starting');
     const result = await (needsSetup ? vm.provision(computer) : vm.start(computer));
     if (!result.ok) return result;
@@ -137,6 +180,7 @@ async function mutateComputerCatalog(input: Record<string, string>, profile: str
     return result;
   }
   if (input.action === 'computers-stop') {
+    await scope?.assertCurrent();
     if (!occupiesVmCapacity(computer)) return { ok: false, code: 'invalid-state', reason: `“${computer.name}” is not running or changing state.` };
     const interruptedSetup = computer.state.status === 'setting-up';
     if (!interruptedSetup) store.recordVmState(computer.id, 'stopping');

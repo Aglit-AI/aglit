@@ -13,6 +13,8 @@ root. The local API also needs `certs/aglit.test.pem` and its key; use
 starting Desktop. Renderer edits reload through Vite; the Electron watcher
 rebuilds and restarts the app for main-process and embedded API edits. Keep the
 isolated Dev profile rather than sharing the profile of an installed Desktop app.
+If the synced checkout already has a watched Desktop Dev instance, reuse that
+window. A second launcher can contend for the same Dev profile and API ports.
 The default Mac command runs the embedded API; use `dev:all` when also working
 on the separate Public API/Wrangler stack.
 Set `AGLIT_DEV_CREATE_LOCAL_WINDOW=0` when no Desktop window is needed.
@@ -46,11 +48,14 @@ absolute path of a private directory containing `manifest.json` and completed
 directory and verifies their digests before importing them. An IPSW is not
 used by this path.
 
-In Computers, verify a new VM by capturing the setup dialog, provisioning
-progress and the running computer after its guest registers. Confirm that the
-registered computer is the one created by the test. Do not copy another
-account's enrollment, VM or guest identity. Check host and guest APFS space
-separately; free host disk space does not prove free space inside a VM.
+Sign in to the local Dev app before opening Computers. The browser Console is
+not a substitute for the local VM setup surface. To verify provisioning,
+capture the setup dialog, provisioning progress and the running computer after
+its guest registers. Confirm that the registered computer is the one created
+by the test: a running local catalog entry alone does not prove registration.
+Do not copy another account's enrollment, VM or guest identity. Check host and
+guest APFS space separately; free host disk space does not prove free space
+inside a VM.
 
 ## Desktop permission helper compatibility
 
