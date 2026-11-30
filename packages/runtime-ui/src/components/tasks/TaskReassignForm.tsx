@@ -6,7 +6,7 @@ import { executeTool } from '../../hooks/useToolsAPI';
 import { primaryApprovalActionClass } from '../approvalActionStyles';
 import { ActionResultLine, actionFailure, failedOutcome, type ActionOutcome } from '../notifications/ActionResultLine';
 
-const selectClass = 'mt-1 block min-h-9 w-full rounded-md border border-neutral-300 bg-white px-2 text-sm text-neutral-950';
+const selectClass = 'mt-1 block min-h-11 w-full rounded-md border border-[var(--aglit-color-border)] bg-[rgb(var(--aglit-color-surface-rgb))] px-2 text-sm text-[var(--aglit-color-text)] [color-scheme:light] dark:[color-scheme:dark]';
 
 export type TaskReassignScope = { deviceId: string; employeeId: string; sessionId: string };
 

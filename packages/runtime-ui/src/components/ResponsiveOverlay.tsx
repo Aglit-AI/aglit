@@ -1,7 +1,7 @@
 import type { CSSProperties, HTMLAttributes, ReactNode } from 'react';
 
 export const RESPONSIVE_OVERLAY_PANEL_CLASS =
-  'aglit-overlay-surface relative overflow-hidden rounded-[28px] border border-neutral-200 bg-white text-neutral-950 shadow-[0_28px_84px_-34px_rgba(0,0,0,0.32)] ring-1 ring-black/5 backdrop-blur-2xl';
+  'aglit-overlay-surface relative overflow-hidden rounded-[28px] border border-[var(--aglit-color-border)] bg-[rgb(var(--aglit-color-surface-rgb))] text-[var(--aglit-color-text)] [color-scheme:light] dark:[color-scheme:dark] shadow-[0_28px_84px_-34px_rgba(0,0,0,0.32)] ring-1 ring-black/5 backdrop-blur-2xl';
 
 export const RESPONSIVE_OVERLAY_BACKDROP_CLASS = 'bg-black/45 backdrop-blur-sm';
 
