@@ -361,7 +361,7 @@ async function admitNativeSessionHistory(storage: FileStorageManager, employeeId
   const profileRoot = await canonicalDirectoryAsync(storage.userDataPath);
   if (profileRoot !== await fs.promises.realpath(bindings.getUserDataPath())) throw Error('Original runtime profile required');
   const originalDeviceId = getLocalSessionDeviceId();
-  const sessionPath = await canonicalDirectoryAsync(resolveSessionPath(storage, { employeeId, sessionId: sourceSessionId }));
+  const sessionPath = await canonicalDirectoryAsync(resolveSessionPath(storage, { employeeId, sessionId: sourceSessionId, ensureDirectory: false }));
   const employeeRoot = await canonicalDirectoryAsync(storage.getFullFilePath(['agents', employeeId], { ensureParent: false }));
   if (!sessionPath.startsWith(employeeRoot + path.sep)) throw Error('Original employee history root required');
   const configFile = path.join(sessionPath, 'session-config.json');
@@ -397,18 +397,32 @@ async function admitNativeSessionHistory(storage: FileStorageManager, employeeId
   };
   const admitted = await principal();
   await assertNamespace(admitted.namespace);
+  // One chat view runs several reads; each re-proved the full scope (~20 filesystem
+  // calls). Reuse a proof for one second only while both config revisions and the
+  // device are unchanged. The fingerprint is taken before the proof, so a change
+  // during it forces the next call to prove again. Failures are never reused.
+  const SCOPE_PROOF_REUSE_MS = 1000;
+  let proven: { at: number; fingerprint: string } | undefined;
+  const scopeFingerprint = async () => (await Promise.all([configFile, canonicalFile].map(async file => {
+    try { return configRevision(await fs.promises.lstat(file, { bigint: true })); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'absent'; throw error; }
+  }))).concat(getLocalSessionDeviceId()).join('|');
   const scope: NativeSessionHistoryScope = {
     profileRoot, employeeRoot, sourceSessionId, sessionPath, originalDeviceId, employeeId,
     agentName: String((await readOwnedConfig())?.agentName || 'Assistant'), accountNamespace: admitted.namespace,
     originalCodexHome: path.join(sessionPath, '.codex-home', '.codex'),
     assertCurrent: async () => {
+      const fingerprint = await scopeFingerprint();
+      if (proven && proven.fingerprint === fingerprint && Date.now() - proven.at < SCOPE_PROOF_REUSE_MS) return;
+      proven = undefined;
       const current = await principal();
       await assertNamespace(current.namespace);
       if (await pathExistsAsync(scope.originalCodexHome)) await canonicalDirectoryAsync(scope.originalCodexHome);
       if (current.namespace !== admitted.namespace || current.evidence !== admitted.evidence ||
           await canonicalDirectoryAsync(storage.userDataPath) !== profileRoot || getLocalSessionDeviceId() !== originalDeviceId ||
-          await canonicalDirectoryAsync(resolveSessionPath(storage, { employeeId, sessionId: sourceSessionId }, inspectConfig)) !== sessionPath)
+          await canonicalDirectoryAsync(resolveSessionPath(storage, { employeeId, sessionId: sourceSessionId, ensureDirectory: false }, inspectConfig)) !== sessionPath)
         throw scopeDenied('Native history authority changed');
+      proven = { at: Date.now(), fingerprint };
     },
   };
   await scope.assertCurrent();
