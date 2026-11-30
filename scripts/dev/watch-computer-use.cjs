@@ -209,11 +209,21 @@ let workingTreeFailed=false;
 // stay on Vite Fast Refresh without a native rebuild or a log line.
 const prerequisiteRoots=['packages/shared-ui/src','packages/runtime-ui/src/management','packages/runtime-ui/scripts','scripts/sync','packages/host-app/schema'];
 const isPrerequisiteOnly=file=>{const relative=path.relative(source,file).split(path.sep).join('/');return prerequisiteRoots.some(root=>relative===root||relative.startsWith(root+'/'));};
+// The app requires @aglit-ai/runtime-api from its compiled dist at runtime, outside
+// the native bundle graph, and each rebuild recompiles that dist. Without this, edits
+// to runtime-api src were logged as unused and the running app kept stale code until
+// an unrelated change forced a rebuild.
+const runtimeLoadedPackage=file=>{
+ const relative=path.relative(source,file).split(path.sep).join('/');
+ return /^packages\/runtime-api\/(?:src|provider)\//.test(relative) &&
+  /\.(?:ts|tsx|mts|cts|js|cjs|mjs)$/.test(relative) && !/\.(?:test|spec)\.[^/]+$/.test(relative);
+};
 function affectsGeneration(file){
  if(workingTreeFailed)return true;
  if(!servingInputs&&!buildingInputs)return true;
  const normalized=path.normalize(file);
  if(servingInputs?.has(normalized)||buildingInputs?.has(normalized))return true;
+ if(runtimeLoadedPackage(normalized))return true;
  if(isExtraControlNoisePath(normalized)){
   // Preserve a Windows case alias of an actual graph input as well.
   const key=controlInputKey(normalized);
@@ -308,11 +318,11 @@ async function retire(beforePrepare){
  return survivingOriginals.length > 0;
 }
 let retryDelay=1000,failedCommittedSource=null;
-const sourceDebounceMs=5000,buildCooldownMs=120000;
-let nextBuildAt=0,manualRebuildPending=false;
+const sourceDebounceMs=5000;
+let manualRebuildPending=false;
 function scheduleRebuild(delay=sourceDebounceMs){
  clearTimeout(timer);
- timer=setTimeout(rebuild,manualRebuildPending?0:Math.max(delay,nextBuildAt-performance.now()));
+ timer=setTimeout(rebuild,manualRebuildPending?0:delay);
 }
 const candidateReadinessMs=90000;
 const launchEnvFor=directory=>({...env,AGLIT_DEV_RUNTIME_ROOT_BASE:path.join(directory,'runtime-emulation'),VITE_DEV_SERVER_URL:process.env.VITE_DEV_SERVER_URL||'http://127.0.0.1:58884/remote-access/',VITE_DESKTOP_APP_PORT:process.env.VITE_DESKTOP_APP_PORT||'58884',AGLIT_DEV_CAPTURE_STARTUP:'1'});
@@ -350,11 +360,13 @@ async function launchOwned(args,launchEnv){
  });
  launcher.on('error',e=>log('Launch failed: '+e.message));
  if(values.once)launcher.unref();
+ return ownedLauncher;
 }
+const launchExited=child=>Boolean(child&&(!child.pid||child.exitCode!==null||child.signalCode!==null));
 // Returns the serving PID once the exact native owner of entry answers, or null.
-async function awaitServing(entry,directory,requestedWindowMode){
+async function awaitServing(entry,directory,requestedWindowMode,child){
  const deadline=Date.now()+candidateReadinessMs;let windowRestoredDuringStartup=false;
- while(Date.now()<deadline&&!closing){const {state,metadata}=await inspectCurrent(true);if(state){const owners=listenerPids(undefined,metadata);if(state.sourceEntry!==entry||owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}
+ while(Date.now()<deadline&&!closing&&!launchExited(child)){const {state,metadata}=await inspectCurrent(true);if(state){const owners=listenerPids(undefined,metadata);if(state.sourceEntry!==entry||owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}
   // Show the already-requested window as soon as its exact native owner can
   // answer. Waiting for renderer readiness first throttles its hidden load.
   if(requestedWindowMode==='headed'&&!windowRestoredDuringStartup){
@@ -364,11 +376,6 @@ async function awaitServing(entry,directory,requestedWindowMode){
   }
   const descriptor=JSON.parse(fs.readFileSync(config,'utf8'));let response;try{response=await fetch(descriptor.httpBaseUrl+'/system/security/remote-sessions',{headers:{'x-aglit-sdk-authorization':descriptor.token},signal:AbortSignal.timeout(5000)});}catch{await wait(1000);continue;}if(!response.ok){await wait(1000);continue;}
   log('Running watched generation PID '+state.pid+' from '+directory);
-  if(requestedWindowMode==='headed'&&!windowRestoredDuringStartup){
-   const restored=await control(config,'window',{mode:'headed'});
-   if(restored.mode!=='headed'||restored.windowVisible!==true)throw Error('Replacement window visibility pending');
-   log('Restored headed window after native reload');
-  }
   return state.pid;}await wait(1000);}
  return null;
 }
@@ -392,18 +399,18 @@ function processStartedAt(pid){
  const [,days,hours,minutes,seconds]=match.map(value=>Number(value||0));
  return Date.now()-(((days*24+hours)*60+minutes)*60+seconds)*1000;
 }
-async function recoverNeverReadyCandidate(){
+async function recoverNeverReadyCandidate(child){
  if(windows)return false;
  const record=readCandidateLaunch();if(!record)return false;
  if(selectedSourceEntry()!==record.entry){clearCandidateLaunch();return false;}
- if(Date.now()<record.launchedAt+candidateReadinessMs)return false;
+ if(!launchExited(child)&&Date.now()<record.launchedAt+candidateReadinessMs)return false;
  // A candidate whose own control answers is serving, however slowly.
  try{const state=await control(config,'update-status');if(state?.supported===true&&state.sourceEntry===record.entry&&originalPids().includes(state.pid)){clearCandidateLaunch();return false;}}catch{}
  const pids=originalPids();
  for(const pid of pids){const started=processStartedAt(pid);if(started!==null&&started<record.launchedAt-5000)throw Error('Source process predates the recorded candidate launch; existing process preserved');}
  for(const port of receipt.ports)if(listenerPids(port).some(pid=>!pids.includes(pid)))throw Error('Unknown source listener owner; existing processes preserved');
  const restore=typeof record.previousEntry==='string'&&record.previousEntry!==record.entry&&fs.existsSync(record.previousEntry)?record.previousEntry:null;
- log('Candidate '+path.relative(root,record.entry)+' never became ready; stopping it'+(restore?' and restoring '+path.relative(root,restore):''));
+ log('Candidate '+path.relative(root,record.entry)+(launchExited(child)?' launcher exited before readiness ('+(child.signalCode??child.exitCode??'spawn failed')+')':' never became ready')+'; stopping it'+(restore?' and restoring '+path.relative(root,restore):''));
  const stop=async(signal,ms)=>{for(const pid of pids.filter(alive))try{process.kill(pid,signal);}catch(error){if(error.code!=='ESRCH')throw error;}
   const until=Date.now()+ms;while(pids.some(alive)&&Date.now()<until)await wait(250);};
  await stop('SIGTERM',20000);
@@ -427,9 +434,8 @@ async function recoverNeverReadyCandidate(){
 }
 async function rebuild(){
  if(running||closing)return;
- if(!manualRebuildPending&&performance.now()<nextBuildAt){scheduleRebuild();return;}
  running=true;pending=false;manualRebuildPending=false;
- let directory,prepared=false,compiling=false;
+ let directory,prepared=false;
  try{
   if(closing)return;
   const queued=new Set(pendingFiles);pendingFiles.clear();
@@ -472,7 +478,6 @@ async function rebuild(){
    : path.join(root,'watched-generations',randomUUID());
   if(!ownedGenerations.includes(directory))ownedGenerations.push(directory);
   log('Compiling current checkout; running app remains available');
-  compiling=true;
   writeStatus({state:'building'});
   const inputFile=path.join(directory,'source-inputs.json');
   const buildEnv={...env,AGLIT_DEV_SOURCE_API:'1',AGLIT_DEV_SOURCE_INPUTS_FILE:inputFile,AGLIT_ELECTRON_DIST_DIR:directory,AGLIT_SKIP_ELECTRON_TYPE_CHECK:'1'};
@@ -500,15 +505,9 @@ async function rebuild(){
    fs.rmSync(inputFile,{force:true});
    if(commit===failedCommittedSource)
     throw Object.assign(Error('Working-tree build failed; committed source '+commit.slice(0,10)+' also fails to build; waiting for a source change'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT',detail:error.detail,commit});
-   const fallbackAt=performance.now()+buildCooldownMs;
-   const message='Working-tree build failed; cooling down before preparing committed source '+commit.slice(0,10);
+   const message='Working-tree build failed; preparing committed source '+commit.slice(0,10)+' while the existing app serves';
    log(message);
-   writeStatus({state:'waiting',message});
-   while(!closing&&!manualRebuildPending&&performance.now()<fallbackAt)
-    await wait(Math.min(1000,Math.max(0,fallbackAt-performance.now())));
-   if(closing||manualRebuildPending)return;
-   writeStatus({state:'building'});
-   log('Preparing committed source '+commit.slice(0,10));
+   writeStatus({state:'building',message,detail:workingTreeDetail});
    const {prepareCommittedSource}=require('./committed-source-snapshot.cjs');
    const {snapshot}=prepareCommittedSource({source,root,commit});
    log('Compiling committed source '+commit.slice(0,10));
@@ -568,13 +567,14 @@ async function rebuild(){
   });
   if(!relaunched)await replacementAdmission();
   if(closing)return;
+  let candidateLauncher;
   if(!relaunched){
    writeCandidateLaunch({entry:candidateEntry,previousEntry,launchedAt:Date.now(),commit:fallbackCommit});
-   await launchOwned(args,launchEnv);
+   candidateLauncher=await launchOwned(args,launchEnv);
   }
-  servingPid=await awaitServing(candidateEntry,directory,requestedWindowMode);
+  servingPid=await awaitServing(candidateEntry,directory,requestedWindowMode,candidateLauncher);
   if(!servingPid){
-   if(!closing&&await recoverNeverReadyCandidate())
+   if(!closing&&await recoverNeverReadyCandidate(candidateLauncher))
     throw Object.assign(Error((fallbackCommit?'Committed source '+fallbackCommit.slice(0,10):'Working-tree candidate')+' never became ready; previous generation restored until a source change'),{code:'AGLIT_CANDIDATE_NEVER_READY',detail:workingTreeDetail});
    throw Error('Replacement readiness pending; inspect source startup logs');
   }
@@ -602,7 +602,6 @@ async function rebuild(){
    if(!prepared&&directory&&fs.existsSync(directory)&&!path.resolve(selected).startsWith(directory+path.sep))reclaim(directory);
   }catch(error){log('Candidate retained: '+error.message);}
  }finally{
-  if(compiling)nextBuildAt=performance.now()+buildCooldownMs;
   const hadChanges=changedDuringBuild.size>0;
   if(manualRebuildPending)nativeReloadRequested=true;
   for(const file of changedDuringBuild)if(nativeReloadRequested&&affectsGeneration(file)){pending=true;pendingFiles.add(file);}
