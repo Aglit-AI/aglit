@@ -23,6 +23,12 @@ export const CLAUDE_CODE_CONNECTION_ID = 'local:claude';
 export const CLAUDE_CODE_MINIMUM_VERSION = '2.1.251';
 /** Models offered for the CLI, by the ids the CLI itself accepts with --model. */
 export const CLAUDE_CODE_MODELS = ['claude-fable-5-2', 'claude-fable-5-1', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] as const;
+/**
+ * Context size at which the CLI compacts a conversation. Without it, long chats grow
+ * toward the model's 1M window and every call resends several hundred thousand tokens.
+ * Matches the order of the Codex harness limit.
+ */
+export const CLAUDE_CODE_AUTO_COMPACT_WINDOW = '200000';
 
 export type ClaudeCodeCli = { command: string; prefixArgs: string[]; version: string; source: 'bundled' | 'device' };
 
@@ -152,6 +158,7 @@ export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOpt
     args.push('--append-system-prompt-file', promptFile);
   }
   const env = claudeCodeEnvironment(options.env);
+  env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = CLAUDE_CODE_AUTO_COMPACT_WINDOW;
   if (options.mcpServer) env.MCP_TOOL_TIMEOUT = '2147483647';
   const child = spawn(cli.command, args, {
     cwd: options.workingDirectory, env,

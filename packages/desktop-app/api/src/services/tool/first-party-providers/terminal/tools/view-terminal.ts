@@ -8,6 +8,7 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import type { TerminalEvent } from '../terminal-events';
 import { augmentResultWithTerminalHistory } from '../terminal-history-service';
 import { sanitizeTerminalPreview, trimTerminalTextForModel } from '../terminal-output-service';
+import { formatTerminalViewForModel } from './terminal-view-text';
 import {
   annotateTerminalToolResult,
   applyTerminalReasonMetadata,
@@ -818,7 +819,7 @@ Run another command or wait for more output before calling \`p1_terminal\` with 
       content: [
         {
           type: 'text',
-          text: JSON.stringify({ ...terminalState, hint }, null, 2),
+          text: formatTerminalViewForModel(terminalState, hint),
         },
       ],
       isError: false,

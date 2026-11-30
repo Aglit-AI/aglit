@@ -3,6 +3,39 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const RESOURCE_KEYS = new Set(['sessionResourceUri', 'sessionResourceMarkdown']);
 
+/** Strings shorter than this are kept even when repeated: ids, statuses and links stay cheap. */
+const REPEATED_TEXT_MIN_LENGTH = 200;
+export const REPEATED_TEXT_PLACEHOLDER = '[shown in the text above]';
+
+/**
+ * Every model call resends earlier tool results, so a long value that the readable text
+ * already carries (terminal output, file contents) is replaced by a short pointer. All keys
+ * and every value that does not appear verbatim, raw or JSON-escaped, are kept.
+ */
+export function omitRepeatedText(value: unknown, nativeText: string, depth = 0): unknown {
+  if (typeof value === 'string') {
+    if (value.length < REPEATED_TEXT_MIN_LENGTH || !nativeText) return value;
+    return nativeText.includes(value) || nativeText.includes(JSON.stringify(value).slice(1, -1))
+      ? REPEATED_TEXT_PLACEHOLDER
+      : value;
+  }
+  if (depth > 8) return value;
+  // The top-level record always keeps its keys; only nested values collapse.
+  if (depth > 0 && (Array.isArray(value) || isRecord(value)) && nativeText) {
+    const serialized = JSON.stringify(value);
+    if (serialized.length >= REPEATED_TEXT_MIN_LENGTH && nativeText.includes(serialized)) {
+      return REPEATED_TEXT_PLACEHOLDER;
+    }
+  }
+  if (Array.isArray(value)) return value.map(item => omitRepeatedText(item, nativeText, depth + 1));
+  if (isRecord(value)) {
+    const result: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) result[key] = omitRepeatedText(item, nativeText, depth + 1);
+    return result;
+  }
+  return value;
+}
+
 /** Runtime control messages are part of tool delivery, never optional UI metadata. */
 export function appendMcpControlMessages<T extends Record<string, unknown>>(
   result: T,
@@ -30,13 +63,25 @@ export function appendMcpControlMessages<T extends Record<string, unknown>>(
   const text = '[AGLIT RUNTIME MESSAGES]\n' + JSON.stringify({ _meta: fields });
   const content = Array.isArray(result.content) ? [...result.content] : [];
   if (isRecord(result.structuredContent)) {
-    const businessText = JSON.stringify(result.structuredContent);
+    // A view with no new output keeps the previous output for UI previews only;
+    // the model already received it in that earlier result.
+    const structured =
+      result.structuredContent.outputUnchanged === true && typeof result.structuredContent.output === 'string'
+        ? { ...result.structuredContent, output: '[unchanged since the last view]' }
+        : result.structuredContent;
+    const businessText = JSON.stringify(structured);
     if (
       !content.some(
         item => isRecord(item) && typeof item.text === 'string' && item.text.includes(businessText)
       )
     ) {
-      content.push({ type: 'text', text: '[TOOL RESULT]\n' + businessText });
+      const nativeText = content
+        .map(item => (isRecord(item) && typeof item.text === 'string' ? item.text : ''))
+        .join('\n');
+      content.push({
+        type: 'text',
+        text: '[TOOL RESULT]\n' + JSON.stringify(omitRepeatedText(structured, nativeText)),
+      });
     }
   }
   const { structuredContent: _structured, ...nativeResult } = result;

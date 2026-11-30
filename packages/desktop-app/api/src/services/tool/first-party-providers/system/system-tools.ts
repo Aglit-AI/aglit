@@ -1209,8 +1209,10 @@ export class SystemToolsProvider {
       toolName: resolvedTool.id,
       ...(requestedAction ? { toolAction: requestedAction } : {}),
       displayName: resolvedTool.displayName || resolvedTool.name,
-      description: resolvedTool.description,
-      ...(availableActions.length > 0 ? { availableActions } : {}),
+      // A single-action lookup is repeated many times per chat; the tool description and
+      // full action list are already in the tool catalog, so only whole-tool lookups carry them.
+      ...(requestedAction ? {} : { description: resolvedTool.description }),
+      ...(availableActions.length > 0 && !requestedAction ? { availableActions } : {}),
       inputSchema: filteredInputSchema,
       ...(filteredOutputSchema ? { outputSchema: filteredOutputSchema } : {}),
     };
@@ -1462,7 +1464,7 @@ export class SystemToolsProvider {
       ...(result.outputSchema ? { outputSchema: result.outputSchema } : {}),
     };
 
-    return `${header}:\n\n${JSON.stringify(preview, null, 2)}`;
+    return `${header}:\n\n${JSON.stringify(preview)}`;
   }
 
   private toProviderTool(tool: BaseTool): ProviderTool {
