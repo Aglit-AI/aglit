@@ -659,6 +659,13 @@ const loadRecentConversationSummaries = async (
     }
     // Bound cross-device handshakes without retaining failed authorization results.
     const results: PromiseSettledResult<Awaited<ReturnType<typeof readTarget>>>[] = [];
+    const retainTarget = (_target: RecentChatTarget, index: number) => {
+      const result = results[index];
+      if (!result) return true;
+      if (result.status === 'fulfilled') return result.value.partial;
+      const status = result.reason?.status;
+      return !status || status >= 500 || status === 408 || status === 429;
+    };
     const publishProgress = () => {
       if (!onProgress) return;
       const pages = results.flatMap(result => result?.status === 'fulfilled' ? [result.value] : []);
@@ -678,11 +685,7 @@ const loadRecentConversationSummaries = async (
         lastScanTime: new Date(),
         targetKey,
         // Keep cached rows from devices still pending or transiently unavailable.
-        unavailableTargets: targets.filter((_, index) => !results[index] ||
-          (results[index].status === 'rejected' &&
-            ((results[index] as PromiseRejectedResult).reason?.name === 'TimeoutError' ||
-             (results[index] as PromiseRejectedResult).reason?.name === 'AbortError' ||
-             (results[index] as PromiseRejectedResult).reason?.status >= 500))),
+        unavailableTargets: targets.filter(retainTarget),
         partialHistory: results.filter(Boolean).length < targets.length ||
           results.some(result => result?.status === 'rejected') || pages.some(page => page.partial),
       });
@@ -726,16 +729,7 @@ const loadRecentConversationSummaries = async (
     const pages = results.flatMap(result => (result.status === 'fulfilled' ? [result.value] : []));
     // Only retain display rows for transient failures from targets still in the
     // authorized inventory. A denied/removed target must disappear immediately.
-    const unavailableTargets = targets.filter((_, index) => {
-      const result = results[index];
-      if (result.status !== 'rejected') return false;
-      const status = result.reason?.status;
-      return (
-        (Number.isInteger(status) && (status >= 500 || status === 408 || status === 429)) ||
-        result.reason?.name === 'AbortError' ||
-        result.reason?.name === 'TimeoutError'
-      );
-    });
+    const unavailableTargets = targets.filter(retainTarget);
     if (results.length && (!pages.length ||
         !pages.some(page => page.summaries.length > 0) && results.some(result => result.status === 'rejected'))) {
       // Preserve display rows only for still-admitted transient failures. A denied
@@ -1127,6 +1121,27 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       });
       try {
         const previousPage = recentConversationPages.get(cacheKey)?.page;
+        const retainUnavailablePageRows = (page: RecentConversationPage) => {
+          const retain = (previous: P1ChatConversationSummary[], fresh: P1ChatConversationSummary[]) => {
+            const unavailable = new Set(page.unavailableTargets?.map(target => target.deviceId));
+            const freshIds = new Set(fresh.map(row => row.id));
+            return previous.filter(row => {
+              const deviceId = row.sessionContext?.deviceId;
+              return typeof deviceId === 'string' && unavailable.has(deviceId) && !freshIds.has(row.id);
+            });
+          };
+          const summaries = sortRecentSummaries([
+            ...page.summaries,
+            ...retain(previousPage?.summaries ?? [], page.summaries),
+          ]);
+          return {
+            ...page,
+            summaries,
+            defaultSummaries: [...(page.defaultSummaries ?? []),
+              ...retain(previousPage?.defaultSummaries ?? [], page.defaultSummaries ?? [])],
+            totalCount: Math.max(page.totalCount, summaries.length),
+          };
+        };
         const before = normalizedOffset > 0 && previousPage?.nextOffset === normalizedOffset
           ? previousPage.nextBoundary : undefined;
         const data = await loadRecentConversationSummaries(
@@ -1138,23 +1153,8 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           normalizedOffset === 0 ? page => {
             if (!acceptsPage(page)) return;
             const previous = previousPage;
-            const retain = <T extends P1ChatConversationSummary>(rows: T[]) =>
-              rows.filter(row => page.unavailableTargets?.some(
-                target => row.sessionContext?.deviceId === target.deviceId
-              ));
-            const summaries = sortRecentSummaries([
-              ...page.summaries,
-              ...retain(previous?.summaries ?? []).filter(row =>
-                !page.summaries.some(fresh => fresh.id === row.id)
-              ),
-            ]).slice(0, limit);
-            const progress = {
-              ...page,
-              summaries,
-              defaultSummaries: [...(page.defaultSummaries ?? []),
-                ...retain(previous?.defaultSummaries ?? [])],
-              totalCount: Math.max(page.totalCount, summaries.length),
-            };
+            const progress = retainUnavailablePageRows(page);
+            const { summaries } = progress;
             cacheEntry.page = progress;
             if (!isCurrentRequest()) return;
             set(state => {
@@ -1186,7 +1186,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         if (!acceptsPage(data)) return { success: false, skipped: true };
         useSessionStreamingStore.getState().reconcileHistorySummaries(data.summaries);
         if (normalizedOffset === 0) {
-          cacheEntry.page = data;
+          cacheEntry.page = data.unavailableTargets?.length ? retainUnavailablePageRows(data) : data;
           cacheEntry.requestedAt = Date.now();
         }
         // A different valid query may own the UI now. Retain this page for opening
@@ -1209,12 +1209,12 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
               ? state.summaries.filter(summary =>
                   data.unavailableTargets?.some(
                     target => summary.sessionContext?.deviceId === target.deviceId
-                  )
+                  ) && !data.summaries.some(fresh => fresh.id === summary.id)
                 )
               : [];
           const refreshedSummaries =
             retainedSummaries.length > 0
-              ? sortRecentSummaries([...data.summaries, ...retainedSummaries]).slice(0, limit)
+              ? sortRecentSummaries([...data.summaries, ...retainedSummaries])
               : data.summaries;
           // Refresh the head without requesting or discarding already loaded
           // older pages for the same authorized query.
@@ -1227,11 +1227,11 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
             ? state.summaries.filter(summary => isBeforeRecentBoundary(summary, headBoundary))
             : [];
           if (preserveOlderPages) continuation = previousBoundary;
-          const retainedDefaults = canRetainUnavailableRows
+          const retainedDefaults = normalizedOffset === 0 && canRetainUnavailableRows
             ? state.defaultSummaries.filter(summary =>
                 data.unavailableTargets?.some(
                   target => summary.sessionContext?.deviceId === target.deviceId
-                )
+                ) && !data.defaultSummaries?.some(fresh => fresh.id === summary.id)
               )
             : [];
           const mergedSummaries =
@@ -1263,7 +1263,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
                 data.summaries.length + retainedSummaries.length > limit,
             nextOffset: shouldPreserveRemoteRows || preserveOlderPages
               ? state.nextOffset
-              : Math.max(data.nextOffset, retainedSummaries.length > 0 ? refreshedSummaries.length : 0),
+              : data.nextOffset,
             loading: false,
           };
         });

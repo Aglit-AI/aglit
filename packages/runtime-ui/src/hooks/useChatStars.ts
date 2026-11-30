@@ -14,7 +14,13 @@ import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 type Ref = Omit<components['schemas']['PublicApiChatStarChoice'], 'starred'>;
 type Choice = Ref & { starred: boolean; changedAt?: number };
 type DeviceScope = Pick<Ref, 'deviceId' | 'employeeId'>;
-type StarRead = { choices: Choice[]; partial?: boolean };
+type StarRead = {
+  choices: Choice[];
+  deviceChoices: Choice[];
+  failedDevices: Set<string>;
+  deniedDevices: Set<string>;
+  legacyFailed: boolean;
+};
 export const chatStarIdentity = (ref: Ref): string =>
   JSON.stringify([ref.deviceId, ref.employeeId, ref.sessionId]);
 export const resolveChatStarRef = (
@@ -61,17 +67,33 @@ const ACKNOWLEDGED_CHOICE_GRACE_MS = 10_000;
 // focus and visibility change used to read the list again. Share one read per
 // account and reuse it briefly; local star changes clear it via STARS_CHANGED.
 const SHARED_READ_REUSE_MS = 30_000;
-type SharedStarRead = { at: number; promise: Promise<StarRead>; snapshot?: StarRead };
+type SharedStarRead = { at: number; promise: Promise<StarRead>; snapshot?: StarRead; retry?: boolean };
 const sharedReads = new Map<string, SharedStarRead>();
 const STAR_SNAPSHOT_REUSE_MS = 5 * 60_000;
+type StarSourceRead = { at: number; choices: Choice[] };
 const legacyReads = new Map<string, { at: number; promise: Promise<Choice[]> }>();
+const legacySnapshots = new Map<string, StarSourceRead>();
+const targetSnapshots = new Map<string, StarSourceRead>();
+const deniedTargetReads = new Set<string>();
+const deviceScopeKey = (target: DeviceScope) => JSON.stringify([target.deviceId, target.employeeId]);
+const targetReadKey = (accountKey: string, target: DeviceScope) =>
+  JSON.stringify([accountKey, target.deviceId, target.employeeId]);
+const readStarSnapshot = (cache: Map<string, StarSourceRead>, key: string, freshOnly = false) => {
+  const entry = cache.get(key);
+  return entry && (!freshOnly || Date.now() - entry.at < STAR_SNAPSHOT_REUSE_MS)
+    ? entry.choices : undefined;
+};
+const canRetainStarSnapshot = (error: unknown) => {
+  const status = (error as { status?: number } | null)?.status;
+  return !status || status === 408 || status === 429 || status >= 500;
+};
 // Each open chat card asks about its own chat, but they share a handful of device/employee
 // lists. Read each list once per account and filter per chat, instead of one device round
 // trip per card (18 open cards issued 15+ reads on every employee switch).
 const targetReads = new Map<string, { at: number; promise: Promise<Choice[]> }>();
 
 function readTargetStarChoices(accountKey: string, target: DeviceScope): Promise<Choice[]> {
-  const key = JSON.stringify([accountKey, target.deviceId, target.employeeId]);
+  const key = targetReadKey(accountKey, target);
   const now = Date.now();
   for (const [entryKey, entry] of targetReads) {
     if (now - entry.at >= SHARED_READ_REUSE_MS) targetReads.delete(entryKey);
@@ -92,15 +114,23 @@ function readTargetStarChoices(accountKey: string, target: DeviceScope): Promise
   })();
   const entry = { at: now, promise };
   targetReads.set(key, entry);
-  promise.catch(() => {
-    if (targetReads.get(key) === entry) targetReads.delete(key);
+  promise.then(choices => {
+    if (targetReads.get(key) !== entry) return;
+    deniedTargetReads.delete(key);
+    targetSnapshots.set(key, { at: Date.now(), choices });
+  }, error => {
+    if (targetReads.get(key) !== entry) return;
+    targetReads.delete(key);
+    if (!canRetainStarSnapshot(error)) targetSnapshots.delete(key);
+    const status = (error as { status?: number } | null)?.status;
+    if (status === 401 || status === 403) deniedTargetReads.add(key);
   });
   return promise;
 }
 // A failed read keeps the stars already shown and retries on this schedule.
 const STAR_READ_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000];
 
-export function readLegacyStarChoices(viewerEmail: string): Promise<Choice[]> {
+function readLegacyStarSource(viewerEmail: string): Promise<Choice[]> {
   if (!viewerEmail) return Promise.resolve([]);
   const now = Date.now();
   for (const [email, entry] of legacyReads) {
@@ -111,31 +141,76 @@ export function readLegacyStarChoices(viewerEmail: string): Promise<Choice[]> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8_000);
   const promise = client.invoke('/users/me/chat-stars', {}, { signal: controller.signal })
-    .then(response => 'choices' in response && response.viewerEmail === viewerEmail ? response.choices : [])
-    .catch(() => [])
+    .then(response => {
+      if (!('choices' in response) || response.viewerEmail !== viewerEmail) {
+        throw Object.assign(new Error('Invalid account star response'), { status: 403 });
+      }
+      return response.choices;
+    })
     .finally(() => clearTimeout(timeout));
-  legacyReads.set(viewerEmail, { at: now, promise });
+  const entry = { at: now, promise };
+  legacyReads.set(viewerEmail, entry);
+  promise.then(choices => {
+    if (legacyReads.get(viewerEmail) === entry) legacySnapshots.set(viewerEmail, { at: Date.now(), choices });
+  }, error => {
+    if (legacyReads.get(viewerEmail) !== entry) return;
+    legacyReads.delete(viewerEmail);
+    if (!canRetainStarSnapshot(error)) legacySnapshots.delete(viewerEmail);
+  });
   return promise;
 }
 
-function readRemoteStarChoices(accountKey: string, targetKey: string, viewerEmail: string, chatId?: string): Promise<StarRead> {
+export function readLegacyStarChoices(viewerEmail: string): Promise<Choice[]> {
+  return readLegacyStarSource(viewerEmail).catch(() => readStarSnapshot(legacySnapshots, viewerEmail) ?? []);
+}
+
+function cachedRemoteStarChoices(accountKey: string, targets: DeviceScope[], viewerEmail: string, chatId?: string) {
+  const targetKeys = new Set(targets.filter(target => !deniedTargetReads.has(targetReadKey(accountKey, target))).map(deviceScopeKey));
+  const legacy = readStarSnapshot(legacySnapshots, viewerEmail, true);
+  const sources = targets.map(target => readStarSnapshot(targetSnapshots, targetReadKey(accountKey, target), true));
+  if (!legacy && !sources.some(Boolean)) return undefined;
+  const choices = new Map<string, Choice>();
+  for (const choice of [...(legacy ?? []), ...sources.flatMap(source => source ?? [])]) {
+    if (targetKeys.has(deviceScopeKey(choice)) && (!chatId || choice.sessionId === chatId)) {
+      choices.set(chatStarIdentity(choice), choice);
+    }
+  }
+  return [...choices.values()];
+}
+
+function readRemoteStarChoices(accountKey: string, targetKey: string, viewerEmail: string, chatId?: string, retryFailed = false): Promise<StarRead> {
   const cacheKey = JSON.stringify([accountKey, targetKey, chatId]);
   for (const [key, entry] of sharedReads) {
     if (Date.now() - entry.at >= STAR_SNAPSHOT_REUSE_MS) sharedReads.delete(key);
   }
   const cached = sharedReads.get(cacheKey);
-  if (cached && Date.now() - cached.at < SHARED_READ_REUSE_MS) return cached.promise;
+  if (cached && !cached.retry && Date.now() - cached.at < SHARED_READ_REUSE_MS) return cached.promise;
+  const retry = retryFailed && cached?.retry ? cached.snapshot : undefined;
   const promise = (async () => {
     const targets = JSON.parse(targetKey) as DeviceScope[];
-    const legacy = targets.length ? readLegacyStarChoices(viewerEmail) : Promise.resolve([]);
+    const legacy = (targets.length && (!retry || retry.legacyFailed)
+      ? readLegacyStarSource(viewerEmail)
+      : Promise.resolve(readStarSnapshot(legacySnapshots, viewerEmail) ?? [])).then(
+      choices => ({ choices, failed: false }),
+      () => ({ choices: readStarSnapshot(legacySnapshots, viewerEmail) ?? [], failed: true })
+    );
     const runtime = getRuntimeAPI();
     const deviceChoices: Choice[] = [];
     const readable = new Set<string>();
-    let withoutStarEndpoint = 0;
-    let partial = false;
-    const scopeKey = (target: DeviceScope) => JSON.stringify([target.deviceId, target.employeeId]);
+    const deniedDevices = new Set<string>();
+    const failedDevices = new Set<string>();
     for (let offset = 0; offset < targets.length; offset += 4) {
       await Promise.all(targets.slice(offset, offset + 4).map(async target => {
+        const key = deviceScopeKey(target);
+        const sourceKey = targetReadKey(accountKey, target);
+        if (retry && !retry.failedDevices.has(key)) {
+          if (retry.deniedDevices.has(key) || (!chatId && deniedTargetReads.has(sourceKey))) {
+            deniedDevices.add(key);
+          } else {
+            deviceChoices.push(...retry.deviceChoices.filter(choice => deviceScopeKey(choice) === key));
+          }
+          return;
+        }
         try {
           let choices: Choice[];
           try {
@@ -147,44 +222,53 @@ function readRemoteStarChoices(accountKey: string, targetKey: string, viewerEmai
             choices = (await runtime.listDeviceChatStars({ ...target, chatId })).choices;
           }
           deviceChoices.push(...(chatId ? choices.filter(choice => choice.sessionId === chatId) : choices));
-          readable.add(scopeKey(target));
+          readable.add(deviceScopeKey(target));
         } catch (error) {
           // A device on an older app has no star endpoint and answers 404
           // ("Conversation not found"). It has no device stars to read, so
           // that is not a failed load; the account-level stars still apply.
           const status = (error as { status?: unknown } | null)?.status;
-          if (status === 404) withoutStarEndpoint += 1;
-          else partial = true;
+          if (status === 404) return;
+          if (status === 401 || status === 403) {
+            deniedDevices.add(key);
+          } else {
+            failedDevices.add(key);
+            if (deniedTargetReads.has(sourceKey)) {
+              deniedDevices.add(key);
+            } else if (canRetainStarSnapshot(error)) {
+              const choices = readStarSnapshot(targetSnapshots, sourceKey) ?? [];
+              deviceChoices.push(...(chatId ? choices.filter(choice => choice.sessionId === chatId) : choices));
+            }
+          }
         }
       }));
     }
-    if (targets.length && !readable.size && !withoutStarEndpoint && !deviceChoices.length) throw new Error('No chat star device reachable');
-    const permittedTargets = new Set(targets.map(target => JSON.stringify([target.deviceId, target.employeeId])));
-    const legacyChoices = (await legacy)
-      .filter(choice => permittedTargets.has(scopeKey(choice)) && (!chatId || choice.sessionId === chatId));
+    const permittedTargets = new Set(targets.map(deviceScopeKey));
+    const legacyResult = await legacy;
+    const legacyChoices = legacyResult.choices.filter(choice =>
+      permittedTargets.has(deviceScopeKey(choice)) && !deniedDevices.has(deviceScopeKey(choice)) &&
+      (!chatId || choice.sessionId === chatId));
     const merged = new Map(deviceChoices.map(choice => [chatStarIdentity(choice), choice]));
     const missing = legacyChoices.filter(choice => !merged.has(chatStarIdentity(choice)));
     for (const choice of missing) merged.set(chatStarIdentity(choice), choice);
-    await Promise.all(missing.filter(choice => readable.has(scopeKey(choice))).slice(0, 4).map(async choice => {
+    await Promise.all(missing.filter(choice => !legacyResult.failed && readable.has(deviceScopeKey(choice))).slice(0, 4).map(async choice => {
       const { deviceId, employeeId, sessionId, starred } = choice;
       try {
         const saved = await runtime.setDeviceChatStar({ deviceId, employeeId, chatId: sessionId, starred, importViewerEmail: viewerEmail });
         merged.set(chatStarIdentity(saved), saved);
-      } catch {
-        partial = true;
-      }
+      } catch {}
     }));
-    return { choices: [...merged.values()], partial };
+    return { choices: [...merged.values()], deviceChoices, failedDevices, deniedDevices, legacyFailed: legacyResult.failed };
   })();
   const entry: SharedStarRead = { at: Date.now(), promise, snapshot: cached?.snapshot };
   sharedReads.set(cacheKey, entry);
   // A device that timed out or was briefly unreachable must not pin the
   // partial result for the whole reuse window; the hook retries it.
   promise.then(read => {
-    if (!read.partial) entry.snapshot = read;
-    return read.partial;
+    entry.snapshot = read;
+    return Boolean(read.failedDevices.size || read.legacyFailed);
   }, () => true).then(drop => {
-    if (drop && sharedReads.get(cacheKey) === entry) sharedReads.delete(cacheKey);
+    if (drop && sharedReads.get(cacheKey) === entry) entry.retry = true;
   });
   return promise;
 }
@@ -222,9 +306,9 @@ export function useChatStars(
     return JSON.stringify([...targets.entries()].sort(([left], [right]) => left.localeCompare(right))
       .map(([, target]) => target));
   }, [scope.deviceId, scope.employeeId, summaries]);
-  const entry = enabled && accountKey && !localDeviceId
-    ? sharedReads.get(JSON.stringify([accountKey, targetKey, scope.sessionId ?? undefined])) : undefined;
-  const snapshot = entry && Date.now() - entry.at < STAR_SNAPSHOT_REUSE_MS ? entry.snapshot : undefined;
+  const snapshotChoices = enabled && accountKey && !localDeviceId
+    ? cachedRemoteStarChoices(accountKey, JSON.parse(targetKey) as DeviceScope[], viewerEmail, scope.sessionId ?? undefined)
+    : undefined;
   const [state, setState] = useState<{ accountKey: string; choices: Choice[]; ready: boolean }>({
     accountKey: '',
     choices: [],
@@ -242,18 +326,19 @@ export function useChatStars(
   const acknowledged = useRef(new Map<string, { choice: Choice; at: number }>());
   const accountRef = useRef(accountKey);
   accountRef.current = accountKey;
-  const loadedAccount = useRef('');
+  const [hydrationRevision, setHydrationRevision] = useState(0);
+  const hydrationNeedsRetry = useRef(false);
   const retryAttempt = useRef(0);
   const retryTimer = useRef<number | undefined>(undefined);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (retryFailed = false) => {
     if (!enabled || !accountKey) return;
     const epoch = ++generation.current;
     window.clearTimeout(retryTimer.current);
     setLoadingAccountKey(accountKey);
     try {
       const response = localDeviceId
-        ? { choices: readNativeStarChoices(localDeviceId) }
-        : await readRemoteStarChoices(accountKey, targetKey, viewerEmail, scope.sessionId ?? undefined);
+        ? { choices: readNativeStarChoices(localDeviceId), failedDevices: new Set<string>(), legacyFailed: false }
+        : await readRemoteStarChoices(accountKey, targetKey, viewerEmail, scope.sessionId ?? undefined, retryFailed);
       if (!('choices' in response)) throw new Error('Invalid star list response');
       if (epoch !== generation.current || accountRef.current !== accountKey) return;
       const next = new Map(response.choices.map(choice => [chatStarIdentity(choice), choice]));
@@ -268,17 +353,21 @@ export function useChatStars(
         }
       }
       setState({ accountKey, choices: [...next.values()], ready: true });
-      loadedAccount.current = accountKey;
-      const partial = 'partial' in response && response.partial === true;
-      setError(partial ? 'Some chat stars could not be loaded from their devices.' : null);
-      if (!partial) {
+      if (hydrationNeedsRetry.current) setHydrationRevision(revision => revision + 1);
+      const { failedDevices, legacyFailed } = response;
+      const failedSources = [
+        failedDevices.size ? `${failedDevices.size} ${failedDevices.size === 1 ? 'device' : 'devices'}` : '',
+        legacyFailed ? 'account stars' : '',
+      ].filter(Boolean);
+      setError(failedSources.length ? `Star refresh paused: ${failedSources.join(', ')}.` : null);
+      if (!failedSources.length) {
         retryAttempt.current = 0;
       } else {
         // One slow or reconnecting device is usually back within seconds.
         const delay = STAR_READ_RETRY_DELAYS_MS[retryAttempt.current++];
         if (delay !== undefined) {
           retryTimer.current = window.setTimeout(() => {
-            if (epoch === generation.current && accountRef.current === accountKey) void refresh();
+            if (epoch === generation.current && accountRef.current === accountKey) void refresh(true);
           }, delay);
         }
       }
@@ -286,7 +375,7 @@ export function useChatStars(
       if (epoch !== generation.current || accountRef.current !== accountKey) return;
       // A network blip or device reconnect must not flash an error on every
       // chat row. Keep what is loaded, retry, and report only when nothing is.
-      if (loadedAccount.current !== accountKey) setError('Could not load starred chats. Try again.');
+      setError(localDeviceId ? 'Local stars are unavailable.' : 'Star refresh paused.');
       const delay = STAR_READ_RETRY_DELAYS_MS[retryAttempt.current++];
       if (delay !== undefined) {
         retryTimer.current = window.setTimeout(() => {
@@ -298,13 +387,14 @@ export function useChatStars(
     }
   }, [enabled, accountKey, localDeviceId, targetKey, viewerEmail, scope.sessionId]);
   useEffect(() => {
-    setState({ accountKey, choices: [], ready: false });
     setHydration(null);
     setPending([]);
     setError(null);
     setLoadingAccountKey(null);
     acknowledged.current.clear();
-    loadedAccount.current = '';
+    hydrationNeedsRetry.current = false;
+  }, [accountKey]);
+  useEffect(() => {
     retryAttempt.current = 0;
     void refresh();
     const resume = () => {
@@ -326,9 +416,10 @@ export function useChatStars(
         at: Date.now(),
       });
       setState(current => ({
-        ...current,
+        accountKey,
+        ready: current.accountKey === accountKey && current.ready,
         choices: [
-          ...current.choices.filter(
+          ...(current.accountKey === accountKey ? current.choices : []).filter(
             choice => chatStarIdentity(choice) !== chatStarIdentity(detail.choice)
           ),
           detail.choice,
@@ -348,8 +439,12 @@ export function useChatStars(
     };
   }, [accountKey, enabled, hydrateMissing, scope.sessionId, refresh]);
   const currentReady = state.accountKey === accountKey && state.ready;
-  const choices = currentReady ? state.choices : snapshot?.choices ?? [];
-  const ready = enabled && Boolean(accountKey) && (currentReady || Boolean(snapshot));
+  const validTargets = useMemo(() => new Set((JSON.parse(targetKey) as DeviceScope[]).map(deviceScopeKey)), [targetKey]);
+  const choices = useMemo(() => currentReady
+    ? state.choices.filter(choice => (localDeviceId || validTargets.has(deviceScopeKey(choice))) &&
+        (!scope.sessionId || choice.sessionId === scope.sessionId))
+    : snapshotChoices ?? [], [currentReady, state.choices, snapshotChoices, localDeviceId, validTargets, scope.sessionId]);
+  const ready = enabled && Boolean(accountKey) && (currentReady || Boolean(snapshotChoices));
   const deviceId = scope.deviceId;
   const summaryIds = useMemo(
     () =>
@@ -383,6 +478,7 @@ export function useChatStars(
     );
     void (async () => {
       const loaded: P1ChatConversationSummary[] = [];
+      const unavailable = new Set<string>();
       for (const choice of missing) {
         if (cancelled) break;
         try {
@@ -403,18 +499,26 @@ export function useChatStars(
               deviceId: choice.deviceId,
             },
           } as P1ChatConversationSummary);
-        } catch {
-          /* Revoked, deleted and offline chats never gain access through a star. */
+        } catch (error) {
+          if (canRetainStarSnapshot(error)) unavailable.add(chatStarIdentity(choice));
         }
       }
       if (!cancelled && accountRef.current === accountKey) {
-        setHydration({ accountKey, key: missingKey, summaries: loaded });
+        hydrationNeedsRetry.current = unavailable.size > 0;
+        setHydration(current => ({
+          accountKey,
+          key: missingKey,
+          summaries: [...loaded, ...(current?.accountKey === accountKey ? current.summaries : []).filter(summary => {
+            const ref = resolveChatStarRef(summary, {});
+            return ref !== null && unavailable.has(chatStarIdentity(ref));
+          })],
+        }));
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [missingKey, ready, accountKey, hydrateMissing]);
+  }, [missingKey, ready, accountKey, hydrateMissing, hydrationRevision]);
   const setStarred = useCallback(
     async (ref: Ref, starred: boolean) => {
       if (!ready) return;

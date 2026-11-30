@@ -1827,9 +1827,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const starredSummaries = React.useMemo(() => {
     if (!stars.ready) return [];
     const entries = [
+      ...stars.hydrated,
       ...displaySummaries.map(entry => entry.summary),
       ...(defaultSummaries ?? []),
-      ...stars.hydrated,
     ];
     const unique = new Map<string, P1ChatConversationSummary>();
     for (const summary of entries) {
@@ -2477,7 +2477,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   aria-label={stars.error + ' Retry'}
                   title={stars.error}
                   onClick={() => {
-                    void stars.refresh();
+                    void stars.refresh(true);
                   }}
                   className="h-11 w-11 text-rose-400"
                 >
@@ -2919,12 +2919,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             ) : null}
           </div>
           {stars.error ? (
-            <div role="status" className="flex items-center gap-2 py-1 text-xs text-rose-700">
+            <div role="status" className="flex items-center gap-2 py-1 text-xs text-neutral-500">
               <span>{stars.error}</span>
               <button
                 type="button"
                 onClick={() => {
-                  void stars.refresh();
+                  void stars.refresh(true);
                 }}
                 className="underline"
               >
