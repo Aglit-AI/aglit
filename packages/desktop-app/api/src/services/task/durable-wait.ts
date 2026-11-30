@@ -6,16 +6,18 @@ import { container } from 'tsyringe';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import {
   appendSessionTimelineEntry,
+  getSessionTimelineDir,
   readLatestSessionUserSequence,
   readRecentSessionTimelineEntries,
+  subscribeToPersistedSessionTimelineChanges,
 } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
+import { invalidateSessionDirectory } from '@aglit-ai/runtime-api/node/conversations/session-config-cache';
 import { PathManager } from '../../utils/path-manager';
 import { isInternalQueuedMessageSource } from '../chat/hidden-user-message-projection';
 
 /**
  * Durable `p1_system action="wait" until=…`. The wait is a paused durable run whose
- * waitCondition has this type; TaskExecutionService.resumeSatisfiedWaits() asks
- * evaluateDurableWait() on each sweep and resumes the run when it is met or expired.
+ * waitCondition has this type; TaskExecutionService resumes the run when it is met or expired.
  * All state stays on this device: the run, the task and the session folder.
  */
 export const DURABLE_WAIT_CONDITION_TYPE = 'wait_until';
@@ -372,7 +374,7 @@ async function releaseLanded(condition: DurableWaitCondition, now: number): Prom
 
 function userReplied(condition: DurableWaitCondition): boolean {
   const sessionPath = sessionPathFor(condition);
-  // Manifest-only check first; most sweeps stop here.
+  // Avoid scanning entries if no user message has been committed since the wait started.
   const latest = readLatestSessionUserSequence(sessionPath) ?? 0;
   if (latest <= condition.user_sequence) return false;
   // Sequences span all roles, so this many newest user entries covers everything since the wait.
@@ -390,6 +392,67 @@ function userReplied(condition: DurableWaitCondition): boolean {
 }
 
 export type DurableWaitResult = { met: boolean; outcome?: DurableWaitOutcome; detail?: string };
+
+type UserReplyWatch = {
+  key: string;
+  timelinePath: string;
+  dirty: boolean;
+  result: DurableWaitResult;
+  close: () => void;
+};
+
+export class DurableUserReplyWatches {
+  private readonly watches = new Map<string, UserReplyWatch>();
+
+  constructor(private readonly requestPass: () => void) {}
+
+  reconcile(runs: ReadonlyArray<{ id: string; waitCondition?: unknown }>): void {
+    const retained = new Set<string>();
+    for (const { id, waitCondition: condition } of runs) {
+      if (!isDurableWaitCondition(condition) || condition.until.type !== 'user_reply') continue;
+      retained.add(id);
+      const sessionPath = sessionPathFor(condition);
+      const key = JSON.stringify([sessionPath, condition.started_at, condition.deadline_at, condition.user_sequence]);
+      const existing = this.watches.get(id);
+      if (existing?.key === key) continue;
+      existing?.close();
+      const timer = setTimeout(this.requestPass, Math.min(2_147_483_647, Math.max(0, condition.deadline_at - Date.now())));
+      timer.unref();
+      const watch: UserReplyWatch = {
+        key,
+        timelinePath: getSessionTimelineDir(sessionPath),
+        dirty: true,
+        result: { met: false },
+        close: () => { clearTimeout(timer); unsubscribe(); },
+      };
+      const unsubscribe = subscribeToPersistedSessionTimelineChanges(sessionPath, () => {
+        watch.dirty = true;
+        this.requestPass();
+      });
+      this.watches.set(id, watch);
+    }
+    for (const [id, watch] of this.watches) {
+      if (retained.has(id)) continue;
+      watch.close();
+      this.watches.delete(id);
+    }
+  }
+
+  async evaluate(condition: DurableWaitCondition, runId: string): Promise<DurableWaitResult> {
+    const watch = this.watches.get(runId);
+    if (!watch) return { met: false };
+    if (!watch.dirty && (watch.result.met || Date.now() < condition.deadline_at)) return watch.result;
+    watch.dirty = false;
+    invalidateSessionDirectory(watch.timelinePath);
+    watch.result = await evaluateDurableWait(condition, runId);
+    return watch.result;
+  }
+
+  close(): void {
+    for (const watch of this.watches.values()) watch.close();
+    this.watches.clear();
+  }
+}
 
 /** One sweep check. Network and git probes are rate-limited per run. */
 export async function evaluateDurableWait(condition: DurableWaitCondition, runId: string): Promise<DurableWaitResult> {

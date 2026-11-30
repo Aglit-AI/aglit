@@ -1,4 +1,5 @@
 import { TaskSchedulerService, type ScheduledPassSource } from './task-scheduler-service';
+import { DurableUserReplyWatches, evaluateDurableWait, isDurableWaitCondition, recordDurableWaitWake } from './durable-wait';
 import { buildRecoveryResumePrompt, readRecoveryTodos } from './recovery-resume-prompt';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { deliverEmployeeCompletions } from '../devices/employee-completion-delivery';
@@ -1689,6 +1690,7 @@ export class TaskExecutionService {
   private scheduledTaskSnapshot: Task[] = [];
   private scheduledTaskSnapshotAt = 0;
   private pausedWaitSnapshot: DurableTaskRun[] | null = null;
+  private readonly userReplyWatches = new DurableUserReplyWatches(() => this.scheduler.requestPass());
   private pausedWaitRevision = 0;
   private unsubscribePausedWaitChanges: (() => void) | null = null;
   private taskTruthMaintenanceInFlight: Promise<void> | null = null;
@@ -3464,6 +3466,7 @@ export class TaskExecutionService {
     this.unsubscribePausedWaitChanges?.();
     this.unsubscribePausedWaitChanges = null;
     this.pausedWaitSnapshot = null;
+    this.userReplyWatches.close();
     void this.durableRuntime.releaseLease(this.leaseKey, this.leaseOwnerId).catch(error => {
       appendTaskSchedulerDebugLog('stop.durable_lease_release_error', {
         error: error instanceof Error ? error.message : String(error),
@@ -5887,6 +5890,7 @@ export class TaskExecutionService {
       this.scheduler.requestPass();
       return;
     }
+    if (this.pausedWaitSnapshot !== pausedRuns) this.userReplyWatches.reconcile(pausedRuns);
     this.pausedWaitSnapshot = pausedRuns;
     const residentSessions = new Set(
       getResidentProviderInvocations().map(invocation => invocation.sessionId)
@@ -5944,11 +5948,12 @@ export class TaskExecutionService {
           satisfied = workflowContext?.nodes?.[condition.action_id]?.status === 'succeeded';
         } else if (type === 'wait_until') {
           // Durable p1_system wait: met, or its deadline passed (which escalates once).
-          const durableWait = await import('./durable-wait');
-          if (durableWait.isDurableWaitCondition(condition)) {
-            const result = await durableWait.evaluateDurableWait(condition, run.id);
+          if (isDurableWaitCondition(condition)) {
+            const result = condition.until.type === 'user_reply'
+              ? await this.userReplyWatches.evaluate(condition, run.id)
+              : await evaluateDurableWait(condition, run.id);
             satisfied = result.met;
-            if (satisfied) recordWake = () => durableWait.recordDurableWaitWake(condition, result);
+            if (satisfied) recordWake = () => recordDurableWaitWake(condition, result);
           }
         }
         if (!satisfied) continue;
