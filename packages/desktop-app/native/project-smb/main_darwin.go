@@ -36,8 +36,33 @@ type project struct {
  mu sync.Mutex
  replies <-chan []bool
  output *json.Encoder
+ // seen holds the version of each file this session last read or wrote.
+ // A write over a file that changed since then would replace another
+ // writer's edits with stale content, so it is refused instead.
+ seenMu sync.Mutex
+ seen map[string]version
 }
 type handle struct { host *project; file *os.File; name string }
+type version struct { ino uint64; size int64; mtime int64 }
+
+func versionOf(info fs.FileInfo) version {
+ return version{uint64(info.Sys().(*syscall.Stat_t).Ino), info.Size(), info.ModTime().UnixNano()}
+}
+// remember records the file's current version as known to this session.
+func (p *project) remember(name string, f *os.File) {
+ info, err := f.Stat(); if err != nil || info.IsDir() { return }
+ p.seenMu.Lock(); p.seen[name] = versionOf(info); p.seenMu.Unlock()
+}
+// fresh refuses a write when another writer changed the file after this session read it.
+func (p *project) fresh(name string, f *os.File) error {
+ info, err := f.Stat(); if err != nil { return err }
+ if info.IsDir() { return nil }
+ p.seenMu.Lock(); defer p.seenMu.Unlock()
+ known, ok := p.seen[name]
+ if !ok || known == versionOf(info) { return nil }
+ log.Printf("project SMB: refused stale write to %q: changed by another writer since this session read it", name)
+ return fmt.Errorf("%w: %s changed since it was read; read it again before writing", fs.ErrPermission, name)
+}
 
 func (p *project) policy(names []string) ([]bool,error) {
  p.mu.Lock(); defer p.mu.Unlock()
@@ -150,7 +175,7 @@ func(p *project)ListDir(raw string)([]filesystem.DirEntry,error){
  }
  return result,nil
 }
-func(p *project)ReadFile(name string)([]byte,error){h,e:=p.open(name,false);if e!=nil{return nil,e};defer h.file.Close();st,e:=h.file.Stat();if e!=nil{return nil,e};if st.Size()>16<<20{return nil,fs.ErrInvalid};return io.ReadAll(io.LimitReader(h.file,16<<20))}
+func(p *project)ReadFile(name string)([]byte,error){h,e:=p.open(name,false);if e!=nil{return nil,e};defer h.file.Close();st,e:=h.file.Stat();if e!=nil{return nil,e};if st.Size()>16<<20{return nil,fs.ErrInvalid};p.remember(h.name,h.file);return io.ReadAll(io.LimitReader(h.file,16<<20))}
 func(p *project)WriteFile(raw string,data []byte,mode os.FileMode)error{
  name,e:=clean(raw);if e!=nil{return e}
  h,e:=p.open(raw,true)
@@ -161,7 +186,8 @@ func(p *project)WriteFile(raw string,data []byte,mode os.FileMode)error{
   if e!=nil{return e};h=&handle{p,os.NewFile(uintptr(fd),name),name}
  }else if e!=nil{return e}
  defer h.file.Close();if _,e=h.check(true);e!=nil{return e}
- if e=h.file.Truncate(0);e!=nil{return e};_,e=h.file.WriteAt(data,0);return e
+ if e=p.fresh(h.name,h.file);e!=nil{return e}
+ if e=h.file.Truncate(0);e!=nil{return e};_,e=h.file.WriteAt(data,0);p.remember(h.name,h.file);return e
 }
 func(p *project)MkDir(raw string,mode os.FileMode)error{
  name,e:=clean(raw);if e!=nil{return e};if e=p.allow(name,true,true);e!=nil{return e}
@@ -191,13 +217,19 @@ func(p *project)Rename(from,to string)error{
   defer other.file.Close();target,_,err:=p.actual(other.file)
   if err!=nil||target!=dest{return fs.ErrPermission}
   if _,err=other.check(true);err!=nil{return err}
+  if err=p.fresh(dest,other.file);err!=nil{return err}
  }else if !errors.Is(e,fs.ErrNotExist){return e}
  srcDir,src,e:=p.parent(h.name);if e!=nil{return e};defer srcDir.Close()
  dstDir,dst,e:=p.parent(dest);if e!=nil{return e};defer dstDir.Close()
- return unix.Renameat(int(srcDir.Fd()),src,int(dstDir.Fd()),dst)
+ if e=unix.Renameat(int(srcDir.Fd()),src,int(dstDir.Fd()),dst);e!=nil{return e}
+ p.seenMu.Lock();delete(p.seen,h.name);p.seenMu.Unlock()
+ p.remember(dest,h.file)
+ return nil
 }
 func(p *project)Truncate(raw string,size int64)error{
- h,e:=p.open(raw,true);if e!=nil{return e};defer h.file.Close();return h.file.Truncate(size)
+ h,e:=p.open(raw,true);if e!=nil{return e};defer h.file.Close()
+ if e=p.fresh(h.name,h.file);e!=nil{return e}
+ e=h.file.Truncate(size);p.remember(h.name,h.file);return e
 }
 func(p *project)Symlink(target,name string)error{return fs.ErrPermission}
 func(p *project)ReadLink(name string)(string,error){return "",fs.ErrPermission}
@@ -218,7 +250,7 @@ func run()error{
    replies<-allowed
   }
  }()
- host:=&project{root:root,directory:cfg.Root,replies:replies,output:json.NewEncoder(os.Stdout)}
+ host:=&project{root:root,directory:cfg.Root,replies:replies,output:json.NewEncoder(os.Stdout),seen:map[string]version{}}
  srv:=smb.New();srv.EncryptData=true;srv.AddUser(cfg.User,cfg.Password)
  if err:=srv.Share(cfg.Share,host,smb.RequireEncryption());err!=nil{return err}
  listener,err:=net.Listen("tcp4",net.JoinHostPort("127.0.0.1",strconv.Itoa(cfg.Port)))
@@ -232,10 +264,18 @@ func(p *project)OpenFile(name string)(filesystem.File,error){
  h,e:=p.open(name,true);if errors.Is(e,fs.ErrPermission){h,e=p.open(name,false)}
  return h,e
 }
-func(h *handle)ReadAt(b []byte,off int64)(int,error){if _,e:=h.check(false);e!=nil{return 0,e};return h.file.ReadAt(b,off)}
-func(h *handle)WriteAt(b []byte,off int64)(int,error){if _,e:=h.check(true);e!=nil{return 0,e};return h.file.WriteAt(b,off)}
+func(h *handle)ReadAt(b []byte,off int64)(int,error){if _,e:=h.check(false);e!=nil{return 0,e};h.host.remember(h.name,h.file);return h.file.ReadAt(b,off)}
+func(h *handle)WriteAt(b []byte,off int64)(int,error){
+ if _,e:=h.check(true);e!=nil{return 0,e}
+ if e:=h.host.fresh(h.name,h.file);e!=nil{return 0,e}
+ n,e:=h.file.WriteAt(b,off);h.host.remember(h.name,h.file);return n,e
+}
 func(h *handle)Sync()error{return h.file.Sync()}
 func(h *handle)Close()error{return h.file.Close()}
 func(h *handle)Size()int64{info,e:=h.file.Stat();if e!=nil{return 0};return info.Size()}
-func(h *handle)Truncate(size int64)error{if _,e:=h.check(true);e!=nil{return e};return h.file.Truncate(size)}
+func(h *handle)Truncate(size int64)error{
+ if _,e:=h.check(true);e!=nil{return e}
+ if e:=h.host.fresh(h.name,h.file);e!=nil{return e}
+ e:=h.file.Truncate(size);h.host.remember(h.name,h.file);return e
+}
 var _ filesystem.WritableFile = (*handle)(nil)
