@@ -12,6 +12,12 @@ type Enrollment={kind:'customer-mac-store-enrollment-v1';uid:number;installation
  nativeVmId:string;vmId:string;configurationSha256:string;guestUuid:string;enrollmentRevision:string};
 type Observation={kind:'customer-mac-store-enrollment-observation-v1';guestUuid:string;guestUid:501;enrollmentRevision:string|null};
 const unavailable=()=>Error('Original mini computer enrollment is unavailable; existing guest data is preserved');
+const probeStages={40:'guest request or user check',41:'guest hardware identity check',42:'guest profile directory check',43:'guest owner record check',44:'guest response write'} as const;
+type ProbeStage=typeof probeStages[keyof typeof probeStages]|'local SSH options check'|'SSH launch or I/O'|'SSH timeout or cancellation'|
+ 'SSH connection, host identity or authentication'|'guest observation command'|'guest response size'|'guest response validation';
+export class CustomerMacStoreEnrollmentProbeError extends Error{
+ constructor(readonly stage:ProbeStage){super(unavailable().message);}
+}
 const namespace='customer-mac-store-guest-v1',key='native-enrollment';
 
 /** Read-only, fixed metadata probe. It works before the public app/Node is
@@ -19,6 +25,8 @@ const namespace='customer-mac-store-guest-v1',key='native-enrollment';
  * guest hardware UUID must both match; claimed VM IDs grant no access. */
 export const customerMacStoreEnrollmentObservationProgram=String.raw`
 use strict; use warnings;
+my $stage=40;
+eval {
 my $input="";
 while(1){my $n=sysread(STDIN,my $chunk,4096);defined($n) or die;last unless $n;$input.=$chunk;length($input)<=4096 or die;}
 my $data=JSON::PP->new->decode($input);
@@ -26,9 +34,11 @@ ref($data) eq 'HASH' && join(',',sort keys %$data) eq 'guestUuid,hostBinding,ins
 my $uuid=qr/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}/;
 $<==501 && $data->{installationId}=~/^$uuid$/ && $data->{hostBinding}=~/^customer-mac:[a-f0-9]{64}$/ && $data->{vmId}=~/^aglit-$uuid$/ && $data->{guestUuid}=~/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/ or die;
 sub command {open(my $child,'-|',@_) or die;local $/;my $out=<$child>;defined($out) && length($out)<=32768 or die;close($child) or die;return $out;}
+$stage=41;
 command('/usr/sbin/sysctl','-n','hw.model')=~/^VirtualMac[0-9,]+\s*$/ or die;
 my $registry=command('/usr/sbin/ioreg','-rd1','-c','IOPlatformExpertDevice');
 $registry=~/"IOPlatformUUID"\s*=\s*"([A-Fa-f0-9-]{36})"/ && lc($1) eq $data->{guestUuid} or die;
+$stage=42;
 my $home=$ENV{HOME};defined($home) && realpath($home) eq $home or die;
 my $root="$home/Library/Application Support/Aglit Customer Guest/profile";
 my $missing=0;
@@ -38,6 +48,7 @@ for my $dir ("$home/Library","$home/Library/Application Support","$home/Library/
  if($dir eq $root || $dir eq "$home/Library/Application Support/Aglit Customer Guest"){!($st[2]&077) or die;}
 }
 my $revision;
+$stage=43;
 unless($missing){
  my $file="$root/native-local-owner.json";my @named=lstat($file);
  if(!@named){$! == ENOENT or die;
@@ -59,26 +70,39 @@ unless($missing){
   $revision=$owner->{enrollmentRevision};
  }
 }
+$stage=44;
 print JSON::PP->new->canonical->encode({kind=>'customer-mac-store-enrollment-observation-v1',guestUuid=>$data->{guestUuid},guestUid=>0+$<,enrollmentRevision=>$revision}) or die;
+1;
+} or exit $stage;
 `;
 
 export async function readCustomerMacStoreEnrollment(deps:{options:Readonly<LocalMacGuestOptions>;guestIp:string;guestUuid:string;
  installationId:string;hostBinding:string;signal:AbortSignal;assertLive():Promise<void>}):Promise<Observation>{
  await deps.assertLive();deps.signal.throwIfAborted();
- if(isIP(deps.guestIp)!==4||!(deps.guestIp.startsWith('10.')||deps.guestIp.startsWith('192.168.'))||deps.options.sshUser!=='admin')throw unavailable();
+ if(isIP(deps.guestIp)!==4||!(deps.guestIp.startsWith('10.')||deps.guestIp.startsWith('192.168.'))||deps.options.sshUser!=='admin')throw new CustomerMacStoreEnrollmentProbeError('local SSH options check');
  const signal=AbortSignal.any([deps.signal,AbortSignal.timeout(30000)]);
  const raw=await new Promise<string>((resolve,reject)=>{
   const command='/usr/bin/perl -MJSON::PP -MCwd=realpath -MFcntl=O_RDONLY,O_NOFOLLOW,S_ISREG,S_ISDIR -MTime::HiRes=stat,lstat -MErrno=ENOENT -e '+shellQuote(customerMacStoreEnrollmentObservationProgram);
   const child=spawn('/usr/bin/ssh',[...customerGuestSshOptions(deps.options), 'admin@'+deps.guestIp,command],{stdio:['pipe','pipe','ignore']});
-  let output='',failed=false,kill:NodeJS.Timeout|undefined;
-  const stop=()=>{failed=true;child.kill('SIGTERM');kill??=setTimeout(()=>child.kill('SIGKILL'),2000);};
-  signal.addEventListener('abort',stop,{once:true});if(signal.aborted)stop();
-  child.on('error',stop);child.stdin.on('error',stop);child.stdout.on('data',bytes=>{output+=bytes.toString();if(Buffer.byteLength(output)>4096)stop();});
-  child.once('close',code=>{if(kill)clearTimeout(kill);signal.removeEventListener('abort',stop);failed||signal.aborted||code!==0?reject(unavailable()):resolve(output);});
+  let output='',failure:ProbeStage|undefined,kill:NodeJS.Timeout|undefined;
+  const stop=(stage:ProbeStage)=>{failure??=stage;child.kill('SIGTERM');kill??=setTimeout(()=>child.kill('SIGKILL'),2000);};
+  const abort=()=>stop('SSH timeout or cancellation');
+  signal.addEventListener('abort',abort,{once:true});if(signal.aborted)abort();
+  const ioError=()=>stop('SSH launch or I/O');
+  child.on('error',ioError);child.stdin.on('error',ioError);child.stdout.on('data',bytes=>{output+=bytes.toString();if(Buffer.byteLength(output)>4096)stop('guest response size');});
+  child.once('close',code=>{
+   if(kill)clearTimeout(kill);signal.removeEventListener('abort',abort);
+   if(!failure&&!signal.aborted&&code===0){resolve(output);return;}
+   const stage=code===255?'SSH connection, host identity or authentication':probeStages[code as keyof typeof probeStages];
+   reject(new CustomerMacStoreEnrollmentProbeError(failure??stage??'guest observation command'));
+  });
   child.stdin.end(JSON.stringify({installationId:deps.installationId,hostBinding:deps.hostBinding,vmId:deps.options.vmId,guestUuid:deps.guestUuid}));
  });
- await deps.assertLive();const value=parseFactoryJson(raw);validateCustomerMacFactorySourceValue(value,schema.$defs.observation);
- const observation=value as Observation;if(observation.guestUuid!==deps.guestUuid)throw unavailable();return Object.freeze(observation);
+ await deps.assertLive();
+ try{
+  const value=parseFactoryJson(raw);validateCustomerMacFactorySourceValue(value,schema.$defs.observation);
+  const observation=value as Observation;if(observation.guestUuid!==deps.guestUuid)throw unavailable();return Object.freeze(observation);
+ }catch{throw new CustomerMacStoreEnrollmentProbeError('guest response validation');}
 }
 
 /** Preserve one revision across Host processes. The probe is an admitted native

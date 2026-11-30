@@ -16,7 +16,7 @@ import {parseCustomerGuestBaseline,type NativeCustomerGuestBaseline as CustomerG
 import {acquireCustomerGuestBaseline,recoverCustomerGuestBaseline,installedCustomerGuestBaseline} from '../controller-support/customer-guest-baseline';
 import {installCustomerGuestApp,resumeCustomerGuestApp,repairUnconfiguredCustomerGuestApp,customerGuestExistingAppCommand,customerGuestSshOptions,runCustomerGuestCommand,type CustomerGuestArtifact} from '../controller-support/customer-mac-guest-provisioning';
 import {customerMacGuestAwakeCommand} from '../controller-support/customer-mac-guest-awake';
-import {readCustomerMacStoreEnrollment,stableCustomerMacStoreEnrollment} from './customer-mac-store-enrollment';
+import {CustomerMacStoreEnrollmentProbeError,readCustomerMacStoreEnrollment,stableCustomerMacStoreEnrollment} from './customer-mac-store-enrollment';
 import {admittedCustomerGuestBaseline} from './customer-development-guest-baseline';
 import {customerGuestArchiveIdentity} from '../controller-support/customer-guest-archive-identity';
 import {getMacDevelopmentSourceCapability} from '../controller-support/customer-mac-development-capability';
@@ -196,7 +196,10 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   private async activate():Promise<Readonly<NativeCustomerGuestEnrollment>>{
     const atStage=async <Value>(stage:string,operation:()=>Value|Promise<Value>):Promise<Value>=>{
       try{return await operation()}catch(error){
-        if(this.admission.mode==='desktop')console.error(`[Desktop macOS VM] Guest activation failed: ${stage}`);
+        if(this.admission.mode==='desktop'){
+          const detail=error instanceof CustomerMacStoreEnrollmentProbeError?` (${error.stage})`:'';
+          console.error(`[Desktop macOS VM] Guest activation failed: ${stage}${detail}`);
+        }
         throw error;
       }
     };
