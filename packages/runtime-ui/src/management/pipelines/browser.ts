@@ -128,6 +128,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   function attemptStatus(attempt?: Attempt) {
     if (!attempt) return 'Not recorded';
     if (attempt.historicalOnly && attempt.closureConfirmed !== true) return 'Unknown';
+    if (attempt.status === 'skipped') return 'Skipped';
     if (attempt.status === 'queued' && attempt.closureConfirmed && typeof attempt.resultPreview === 'string') return 'Pending';
     // The task runtime can report terminal state while its provider owner still
     // runs. Only the pipeline attempt's confirmed observation closes this step.
@@ -410,7 +411,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       view.run?.id === view.management?.activeRunId && Boolean(view.run) && !view.run?.historicalOnly && !view.run?.cancelRequestedAt && !step.cancellationRequested && step.commandState !== 'skipped' && !attempt;
     const status = !current ? 'Unknown' : step.cancellationRequested
       ? step.commandState === 'skipped' ? 'Cancelled' : 'Cancelling'
-      : step.commandState === 'skipped' ? 'Cancelled'
+      : step.commandState === 'skipped' ? 'Skipped'
       : attempt && ['succeeded', 'blocked', 'cancelled'].includes(attempt.status) ? attemptStatus(attempt)
       : step.commandState === 'succeeded' ? 'Success' : step.commandState === 'failed' ? 'Failed'
       : awaitingApproval ? 'Awaiting approval' : waiting || step.commandState === 'pending' ? 'Queued'
@@ -488,7 +489,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       const row = element('div', undefined, 'candidate-row'), label = element('div', undefined, 'candidate-label');
       const title = element('div'); append(title, element('code', short(candidate.sourceCommit)), element('span', ' ' + (candidate.subject || 'No commit message')));
       const facts = [current ? 'Deployed here' : '', candidate.origin === 'bypass' ? 'Bypass' + (candidate.reason ? ': ' + candidate.reason : '') : 'Progressed',
-        last ? 'Last deploy ' + last.status : 'Not deployed yet', date(candidate.recordedAt)].filter(Boolean).join(' · ');
+        last?.status === 'skipped' ? 'Last attempt skipped' : last ? 'Last deploy ' + last.status : 'Not deployed yet',
+        date(candidate.recordedAt)].filter(Boolean).join(' · ');
       append(label, title, element('small', facts, 'muted'));
       const verb = current || candidate.deployments?.length ? 'Redeploy' : 'Deploy';
       const actions = element('div', undefined, 'candidate-actions');

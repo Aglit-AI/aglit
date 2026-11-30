@@ -21,7 +21,7 @@ export function readPipelineResult(value: unknown, depth = 0): Data | null {
   return ['commands', 'nodes', 'definition', 'pipelines', 'runs', 'run', 'success', 'error'].some(key => key in data) ? data : null;
 }
 const label = (value: unknown) => typeof value === 'string' ? value : '';
-const states: Record<string, string> = { pending: 'Queued', queued: 'Queued', preparing: 'Preparing', running: 'Running', succeeded: 'Success', failed: 'Failed', blocked: 'Blocked', interrupted: 'Interrupted', skipped: 'Cancelled', cancelled: 'Cancelled', unknown: 'Unknown' };
+const states: Record<string, string> = { pending: 'Queued', queued: 'Queued', preparing: 'Preparing', running: 'Running', succeeded: 'Success', failed: 'Failed', blocked: 'Blocked', interrupted: 'Interrupted', skipped: 'Skipped', cancelled: 'Cancelled', unknown: 'Unknown' };
 
 export function PipelinePreview({ args, result, response, isError }: { args: Data; result?: unknown; response: boolean; isError?: boolean }) {
   const host = useRef<HTMLDivElement>(null);

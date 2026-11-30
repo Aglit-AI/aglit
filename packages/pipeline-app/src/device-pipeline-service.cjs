@@ -30,6 +30,7 @@ const {createExternalNodeService}=require('./device-pipeline-external.cjs');
 const {runnerWaitReason}=require('./pipeline-controller-protocol.cjs');
 const MAX_REPOSITORIES = 64, MAX_PIPELINES = 512, MAX_HISTORY = 1000;
 const terminal = new Set(['succeeded','failed','interrupted','superseded']);
+const terminalRun = status => status === 'skipped' || terminal.has(status);
 // Off-branch snapshots may only install on the team's own Staging devices.
 // Exact package/stage/command entries fail closed for stores, publishers and
 // newly added stages, regardless of their name or approval setting.
@@ -41,6 +42,25 @@ const stagingSnapshotSteps=new Map([
 ]);
 const stagingSnapshotStep=(packagePath,node)=>Boolean(node&&node.manualApproval!==true&&!node.agent&&!node.shellCommand&&
   typeof node.command==='string'&&stagingSnapshotSteps.get(packagePath+'/'+node.key)===node.command);
+
+function recordFastLaneSkip(run, node, command, attempt, receipt) {
+  if (attempt.status !== 'succeeded' || receipt.exitCode !== 0 || attempt.closureConfirmed !== true ||
+      run.packagePath !== 'packages/desktop-app' || !stagingSnapshotStep(run.packagePath, node) ||
+      command.cancelRequestedAt || run.cancelRequestedAt || !receipt.result) return;
+  let report;
+  try {
+    const result = validatePipelineResult(receipt.result);
+    if (result.truncated) return;
+    report = JSON.parse(result.message);
+  } catch {
+    return;
+  }
+  if (report?.kind !== 'aglit-staging-application-lane-v1' || report.phase !== 'skipped' ||
+      report.source !== run.sourceCommit || typeof report.reason !== 'string' ||
+      !/^[a-z][a-z0-9-]{0,79}$/.test(report.reason)) return;
+  command.status = attempt.status = 'skipped';
+  command.reason = report.reason;
+}
 
 const now = () => new Date().toISOString();
 // An agent workflow that never reports would otherwise hold its run for hours.
@@ -1018,6 +1038,7 @@ function createDevicePipelineService(options = {}) {
           if(typeof receipt?.error==='string')attempt.error=receipt.error.slice(0,1000);
           if(receipt?.logSnapshot){const snapshot=validateLogSnapshot(receipt.logSnapshot);if(snapshot.available)atomic(path.join(attemptDirectory(run,attempt),'log.json'),snapshot);}
           if (receipt?.status && terminal.has(receipt.status)) {attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?receipt.status:'interrupted';attempt.completedAt=receipt.completedAt||now();if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode; if(receipt.task)attempt.task=receipt.task;}
+          if (receipt?.status === 'succeeded') recordFastLaneSkip(run, timeoutNode, command, attempt, receipt);
           // The runner fenced a lost admission before it started: send the step again.
           if(attempt.recoveryFenceRequestedAt&&observation?.unstartedAdmissionFenced===true&&attempt.closureConfirmed===true&&!cancellationRequested){
             attempt.status='interrupted';attempt.error='Lost when the controller restarted; the runner never started it, so it was sent again';
@@ -1037,6 +1058,7 @@ function createDevicePipelineService(options = {}) {
           if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode;
           else if(Object.hasOwn(receipt,'exitSignal'))attempt.exitSignal=receipt.exitSignal;
           if(receipt.error)attempt.error=receipt.error;
+          if (receipt.status === 'succeeded') recordFastLaneSkip(run, timeoutNode, command, attempt, receipt);
         } else if (!alive(receipt?.supervisorPid || attempt.supervisorPid)) {
           // Uncertain commands are visible and require a deliberate new run.
           command.status=attempt.status='interrupted';attempt.completedAt??=now();attempt.error='Command supervisor missing without an exit receipt; command was not replayed';
@@ -1384,7 +1406,8 @@ function createDevicePipelineService(options = {}) {
       run.status=run.commands.every(item=>item.status==='succeeded')?'succeeded'
         :run.commands.some(item=>item.status==='interrupted')?'interrupted'
         :run.commands.some(item=>item.status==='failed')?'failed'
-        :run.commands.some(item=>item.cancelRequestedAt)?'cancelled':'superseded';
+        :run.commands.some(item=>item.cancelRequestedAt)?'cancelled'
+        :run.commands.some(item=>item.status==='skipped'&&item.attempts.at(-1)?.status==='skipped')?'skipped':'superseded';
       run.completedAt=now();
       closeRun(value,run);
     }else if(run.commands.some(uncertain)&&!run.commands.some(item=>item.status==='running')){
@@ -1551,7 +1574,7 @@ function createDevicePipelineService(options = {}) {
           if(Date.now()>=deadline)throw Error('Pipeline checkout inventory deadline exceeded');
           const run=readRun(value.id,runId);
           if(run.imported||run.historicalOnly)continue;
-          if(run.retainedOwners||!terminal.has(run.status)||!Array.isArray(run.commands)||run.commands.some(command=>
+          if(run.retainedOwners||!terminalRun(run.status)||!Array.isArray(run.commands)||run.commands.some(command=>
             command.repair||command.resourceRepair||!Array.isArray(command.attempts)||command.attempts.some(attempt=>attempt.closureConfirmed!==true)))
             additionalPins.push(...recordedRunSourceDirectories(run));
         }
@@ -1934,7 +1957,7 @@ function createDevicePipelineService(options = {}) {
       return changeAdmissionHold(id,null,expected);
     }),
     seedHistory:input=>exclusive(()=>{const value=pipeline(input.pipelineId);if(openRunIds(value).length)throw Error('Cannot seed history while a generalized run is active');if(!Array.isArray(input.runs)||input.runs.length>1000)throw Error('Invalid imported history');
-      for(const run of input.runs){if(!safeId(run.id)||run.pipelineId!==value.id||!commitId(run.sourceCommit)||!terminal.has(run.status)||!Array.isArray(run.commands)||run.commands.some(command=>!['succeeded','failed','interrupted','skipped'].includes(command.status)))throw Error('Imported history requires terminal authoritative outcomes');saveRun({...clone(run),imported:true});}
+      for(const run of input.runs){if(!safeId(run.id)||run.pipelineId!==value.id||!commitId(run.sourceCommit)||!terminalRun(run.status)||!Array.isArray(run.commands)||run.commands.some(command=>!['succeeded','failed','interrupted','skipped'].includes(command.status)))throw Error('Imported history requires terminal authoritative outcomes');saveRun({...clone(run),imported:true});}
       value.runIds=[...new Set([...input.runs.map(run=>run.id),...value.runIds])].slice(0,MAX_HISTORY);
       if(input.completedSourceCommit){if(!commitId(input.completedSourceCommit))throw Error('Invalid adopted completed source');value.completedSourceCommit=input.completedSourceCommit;if(value.pendingSourceCommit===input.completedSourceCommit)delete value.pendingSourceCommit;}
       if(input.gates){if(Object.entries(input.gates).some(([key,enabled])=>typeof enabled!=='boolean'||!value.nodes.some(node=>node.key===key)))throw Error('Invalid imported stage gates');value.gates={...input.gates};}

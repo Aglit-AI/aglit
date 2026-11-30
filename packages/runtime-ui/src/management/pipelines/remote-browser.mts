@@ -107,7 +107,7 @@ function pipelineDescription(device: Device, pipeline: Json) {
   return [pipeline.packagePath, 'Orchestrated by ' + (device.name || device.deviceId), pipeline.branch].filter(Boolean).join(' · ');
 }
 
-const state = (value: string) => value === 'failed' ? 'blocked' : value === 'interrupted' ? 'unknown' : value === 'pending' ? 'queued' : value === 'skipped' ? 'cancelled' : value;
+const state = (value: string) => value === 'failed' ? 'blocked' : value === 'interrupted' ? 'unknown' : value === 'pending' ? 'queued' : value;
 function attemptError(attempt: Json): string | undefined {
   // Authored capability errors contain no provider body, key, URL credential or
   // command environment. Unknown errors stay generic; actual command logs retain

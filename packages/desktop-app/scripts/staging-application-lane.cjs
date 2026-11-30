@@ -37,7 +37,17 @@ const MAX_ARCHIVE = 128 * 1024 ** 2;
 // ends a process orphaned by a host that never goes idle.
 const FAST_RETRY_MS = 20 * 60 * 1000;
 const APPLY_BACKSTOP_MS = 24 * 60 * 60 * 1000;
-const log = fields => console.log(JSON.stringify({kind: 'aglit-staging-application-lane-v1', at: new Date().toISOString(), ...fields}));
+function log(fields) {
+  const report = {kind: 'aglit-staging-application-lane-v1', at: new Date().toISOString(), ...fields};
+  console.log(JSON.stringify(report));
+
+  const resultFile = process.env.AGLIT_PIPELINE_RESULT_FILE;
+  if (fields.phase !== 'skipped' || resultFile === undefined) return;
+  const receipts = require('../../../scripts/deploy/package-receipt-files.cjs');
+  receipts.directory(path.dirname(resultFile), true);
+  const {kind, phase, source, reason} = report;
+  receipts.exclusive(resultFile, JSON.stringify({version: 1, message: JSON.stringify({kind, phase, source, reason})}));
+}
 const DELIBERATE_SKIPS = new Set(['native-or-unclassified-input-changed', 'baseline-source-unavailable-or-unrelated']);
 // Build-time skips (runtime_baseline_mismatch) exit 0 with their own reason, e.g.
 // retained-sdk-changed when the sealed SDK would go stale. Build errors still fail.
