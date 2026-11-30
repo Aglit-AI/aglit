@@ -1108,7 +1108,7 @@ export class TaskTool extends BaseTool {
     const agentChatTask =
       Boolean(args._contextEmployeeId && args._contextSessionId) &&
       !delegatedCreate && !sequence && args.isSystemTask !== true;
-    const activateOnCreate = agentChatTask && (status == null || status === 'draft');
+    const activateOnCreate = agentChatTask && status == null;
     const taskStatus = activateOnCreate ? 'active' : status;
     const startOnAvailability = agentChatTask && taskStatus === 'active' && !trigger?.length;
     const requestedAt = startOnAvailability ? new Date().toISOString() : undefined;
@@ -1121,7 +1121,7 @@ export class TaskTool extends BaseTool {
           timezone: 'UTC',
           runOnNextAvailability: true,
         }]
-      : trigger as CreateTaskRequest['trigger'];
+      : (trigger ?? (taskStatus === 'draft' ? [] : undefined)) as CreateTaskRequest['trigger'];
     const defaultSequence = sequence ?? buildDefaultChatTaskSequence(
       args,
       !delegatedCreate && !activateOnCreate && !startOnAvailability
