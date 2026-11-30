@@ -92,9 +92,10 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
       if (provision) {
         stage = 'reconcile setup';
         const original = await context.custody.current();
-        if (original.state === 'new' || (original.state === 'setup' && await context.custody.inspectDesktop() === 'setup-stopped'))
+        if (original.state === 'new' || (original.state === 'setup' && await context.custody.inspectDesktop() === 'setup-stopped')) {
+          stage = 'prepare native VM and enroll guest';
           await context.custody.create(computer.resources);
-        else if (original.state !== 'enrolled' || await context.custody.inspectDesktop() !== 'stopped')
+        } else if (original.state !== 'enrolled' || await context.custody.inspectDesktop() !== 'stopped')
           return failed('The original macOS VM could not confirm it was safe to resume setup.');
       } else if(!await context.ready())return failed('Finish setup for the original macOS VM before restarting it.');
       stage = 'load enrolled guest options';
@@ -103,6 +104,7 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
         stage = 'verify disk capacity';
         await context.custody.ensureDesktopDisk(computer.resources.diskGB);
       }
+      stage = 'verify original VM identity';
       if(options.vmId!==`aglit-${computer.id}`)throw Error('Original Desktop VM identity changed');
       stage = 'start guest runtime';
       const runtime=await context.controller.start(options);
@@ -110,12 +112,9 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
       stage = 'save readiness';
       await context.storage.put(namespace,bootstrapKey,options.vmId);
       return success(undefined);
-    }catch(error){
-      // Name the failed step and its cause in the result: main-process console
-      // output is not captured in the Desktop logs, so a bare message hid it.
-      const detail=(error instanceof Error?error.message:String(error)).replace(/\s+/g,' ').slice(0,240);
-      console.error(`[Desktop macOS VM] Startup failed: ${stage}: ${detail}`);
-      return failed(`The macOS VM or its guest runtime could not finish starting (${stage}: ${detail}). The original files were preserved.`);
+    }catch{
+      console.error(`[Desktop macOS VM] Startup failed: ${stage}`);
+      return failed(`The macOS VM or its guest runtime could not finish starting (${stage}). The original files were preserved.`);
     }
   }
 
