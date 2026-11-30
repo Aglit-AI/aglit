@@ -103,6 +103,26 @@ test('a durable-wait pause is recognised from the task when the chat has no reco
   assert.equal(isDurableWaitTaskPause({ status: 'paused', waitingCondition: { type: 'task_completed', session_id: 'chat-1' } }, 'chat-1'), false);
 });
 
+// Dev repro AGLI-85 (23:00:44 onward): after a durable-wait self-pause the woken turns failed with
+// "Original native owner retains active work" every ~30 s. handleProviderCompletion unregistered the
+// resident Codex turn's registry entry while the process manager kept the resident process, so
+// canCloseResident never found an idle entry again.
+test('a resident turn ending in a durable-wait pause keeps its idle registry entry', () => {
+  const source = readFileSync(join(__dirname, '../chat/chat-orchestrator-service.ts'), 'utf8');
+  const start = source.indexOf('const retainIdleResident = (');
+  assert.ok(start > 0, 'handleProviderCompletion defines retainIdleResident');
+  const helper = source.slice(start, source.indexOf('};', start));
+  assert.match(helper, /entry\.status = 'stopped';/);
+  assert.match(helper, /entry\.awaitingUserMessage = true;/);
+  const suppressed = source.indexOf('if (exitEntry?.[1]?.suppressStopEvent) {', start);
+  const pausedRun = source.indexOf("durableRun.state === 'paused') {", start);
+  for (const branch of [suppressed, pausedRun]) {
+    assert.ok(branch > start, 'branch follows the helper');
+    const body = source.slice(branch, branch + 400);
+    assert.match(body, /if \(turnCompletion && handle\.isResidentIdle\?\.\(\)\) \{\s*retainIdleResident\(/);
+  }
+});
+
 test('a task chat with no run gets a parked run created for its wake-up', () => {
   const source = executionSource();
   const start = source.indexOf('public async attachDurableWaitRun(');

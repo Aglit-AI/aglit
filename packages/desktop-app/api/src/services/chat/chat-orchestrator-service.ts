@@ -5713,8 +5713,28 @@ configEnv.OPENAI_MODEL = requestedModel;
         }
         return;
       }
+      // A resident native Codex process stays alive after its turn completes and remains the
+      // process manager's owner for this chat. Its registry entry must stay as the idle resident
+      // (stopped, awaiting a message) rather than be unregistered; otherwise canCloseResident finds
+      // no entry, every later turn fails with "Original native owner retains active work" and the
+      // chat retries forever. A durable-wait self-pause takes both branches below (EFTO-406).
+      const retainIdleResident = (streamId: string, entry: NonNullable<typeof exitEntry>[1]) => {
+        entry.status = 'stopped';
+        entry.awaitingUserMessage = true;
+        entry.suppressStopEvent = false;
+        entry.pausedByUser = false;
+        entry.pauseReason = undefined;
+        entry.pausedAt = undefined;
+        entry.lastActivity = Date.now();
+        persistActiveInvocationRecord(streamId, entry);
+        clearPauseTimeout(sessionId);
+      };
       if (exitEntry?.[1]?.suppressStopEvent) {
         const [streamId, entry] = exitEntry;
+        if (turnCompletion && handle.isResidentIdle?.()) {
+          retainIdleResident(streamId, entry);
+          return;
+        }
         const released = entry.status === 'releasing' || entry.status === 'released';
         if (released) entry.status = 'released';
         entry.suppressStopEvent = false;
@@ -5738,6 +5758,10 @@ configEnv.OPENAI_MODEL = requestedModel;
         : null;
       if (durableRun?.sessionId === sessionId && durableRun.state === 'paused') {
         if (exitEntry) {
+          if (turnCompletion && handle.isResidentIdle?.()) {
+            retainIdleResident(exitEntry[0], exitEntry[1]);
+            return;
+          }
           exitEntry[1].status = 'released';
           persistActiveInvocationRecord(exitEntry[0], exitEntry[1]);
           unregisterProviderInvocation(exitEntry[0], { persist: false });
