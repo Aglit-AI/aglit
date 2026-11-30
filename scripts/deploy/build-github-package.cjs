@@ -241,6 +241,7 @@ async function ownedBuild(packageName,platform,policy,reservation){
   if(failure||result.signal||result.status!==0){
    try{fs.writeFileSync(path.join(context.capsule,'native-command-output.json'),JSON.stringify({exitCode:result.status,signal:result.signal,stdout,stderr,...(failure?{nativeAdmissionError:{name:failure.name,code:failure.code??null,message:String(failure.message).slice(0,1000)}}:{})})+'\n',{flag:'wx',mode:0o600});}
    catch{console.error('Native package command output unavailable; original custody is unchanged.');}
+   if(!runningCapacity.frame(failure)&&!terminalCapacityFailure(result)){const redact=text=>String(text||'').replace(/\b(Bearer|Basic)\s+[^\s"']+/gi,'$1 [redacted]').replace(/(token|secret|password|passwd|authorization|api[_-]?key)(["'\s:=]+)[^\s"']+/gi,'$1$2[redacted]').replace(/\b(npm_|gh[pousr]_|github_pat_)[A-Za-z0-9_]{8,}/g,'[redacted]');const tail=(text,limit)=>{const value=redact(text);return value.length>limit?'…'+value.slice(-limit):value;};console.error('Native package build failed: exit='+result.status+' signal='+(result.signal||'none')+(failure?' error='+redact(failure.message).slice(0,500):''));if(stderr)console.error('--- native build stderr (tail) ---\n'+tail(stderr,6000));if(stdout)console.error('--- native build stdout (tail) ---\n'+tail(stdout,2000));}
   }
   if(runningCapacity.frame(failure))throw failure;
   const capacity=terminalCapacityFailure(result);if(capacity)throw Object.assign(Error(JSON.stringify(capacity)),{capacityReason:capacity.capacityReason});
