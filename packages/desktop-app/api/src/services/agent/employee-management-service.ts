@@ -1,6 +1,6 @@
 import { readInstalledEmployeeIdentity, writeInstalledEmployeeIdentity, assertInstalledEmployeeOwner } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../user/customer-guest-local-owner';
-import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
+import { readRemoteDeviceFingerprint, readRemoteDeviceIdentity } from '../remote/remote-device-identity';
 import { isSourceDevelopmentSdkRuntime } from '../../../source-development-sdk-operator';
 import { EmployeeProfileStore, normalizeEmployeeAssets, validateEmployeeProfileConfig } from '@aglit-ai/runtime-api/provider/employee-profiles';
 import { assertCustomerModelSelection } from '../provider/customer-model-catalog';
@@ -460,7 +460,7 @@ export class EmployeeManagementService {
     if (!this.remoteAccessService) throw new Error('Original device identity unavailable');
     assertInstalledEmployeeOwner(identity,
       await this.remoteAccessService.getRegisteredDeviceId(),
-      (await readRemoteDeviceIdentity(this.storageManager.userDataPath)).fingerprint);
+      await readRemoteDeviceFingerprint(this.storageManager.userDataPath));
     if (!expectedDeviceId || expectedDeviceId !== identity.deviceId)
       throw new Error('Installed employee device access denied');
     const profiles = await this.storageManager.get<Array<{ id: string; deletedAt?: unknown }>>('agents', 'list');
