@@ -8,6 +8,7 @@ import { createCustomerLocalOsOwner } from './customer-local-os-owner';
 import { LocalMacGuestController } from './local-mac-guest';
 import { CustomerMacStoreCustody } from './customer-mac-store-custody';
 import { admitDesktopMacVmRuntime } from './customer-mac-store-runtime';
+import { describeVmErrorChain } from './vm-error-chain';
 
 const namespace = 'customer-mac-store-guest-v1';
 const bootstrapKey = 'desktop-runtime-ready';
@@ -112,8 +113,8 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
       stage = 'save readiness';
       await context.storage.put(namespace,bootstrapKey,options.vmId);
       return success(undefined);
-    }catch{
-      console.error(`[Desktop macOS VM] Startup failed: ${stage}`);
+    }catch(error){
+      console.error(`[Desktop macOS VM] Startup failed: ${stage}: ${describeVmErrorChain(error)}`);
       return failed(`The macOS VM or its guest runtime could not finish starting (${stage}). The original files were preserved.`);
     }
   }

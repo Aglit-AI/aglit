@@ -321,7 +321,10 @@ export class CustomerMacStoreConsumer {
       // Native running is earlier than the guest's agent on a first boot.
       // The fixed read-only probe may reconnect before any RPC is sent, under
       // one bounded startup deadline. Bootstrap retains its separate one-shot boundary.
-      identity=await vm.identify({...options(),deadline:performance.now()+180000});await vm.probeAdmin(options());
+      try{identity=await vm.identify({...options(),deadline:performance.now()+180000});}
+      catch(error){throw Error('Guest identity probe failed (guest agent did not answer within 180s)',{cause:error})}
+      try{await vm.probeAdmin(options());}
+      catch(error){throw Error('Guest admin probe failed',{cause:error})}
     }catch(error){throw Error('Mini computer guest startup did not complete',{cause:error})}
     this.deps.progress({vmId:record.vmId,phase:'Preparing your mini computer…'});
     const directory=this.directory(record),key=path.join(directory,'identity');
