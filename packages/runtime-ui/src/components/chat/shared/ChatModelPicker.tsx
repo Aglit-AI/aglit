@@ -105,11 +105,20 @@ function composerEffort(provider: string, props: Pick<ChatModelPickerProps, 'val
   return { supported, effort };
 }
 
-type ChatModelCatalogSnapshot = { scope: string; local?: RuntimeApi.GetAgentModelCatalogOutput; full?: RuntimeApi.GetAgentModelCatalogOutput; failed?: boolean };
+type ChatModelCatalogSnapshot = { scope: string; local?: RuntimeApi.GetAgentModelCatalogOutput; full?: RuntimeApi.GetAgentModelCatalogOutput; failed?: boolean; refreshedAt?: number };
 // Display-only cache. Account, device and authorization epoch remain part of its identity;
 // the backend still validates every model selection and inference request.
 const chatModelCatalogCache = new Map<string, ChatModelCatalogSnapshot>();
 const chatModelCatalogRequests = new Map<string, Promise<RuntimeApi.GetAgentModelCatalogOutput>>();
+const catalogFreshForMs = 60_000;
+
+function readPersistedCatalog(key: string | null): ChatModelCatalogSnapshot['full'] {
+  if (!key) return undefined;
+  try {
+    const catalog = JSON.parse(window.localStorage.getItem(key) ?? 'null');
+    return catalog?.success === true ? catalog : undefined;
+  } catch { return undefined; }
+}
 
 function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatModelPickerProps, open = true) {
   const epoch = useRemoteScopeStore(state => state.cacheEpoch);
@@ -119,11 +128,14 @@ function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatMo
   const account = useRemoteScopeStore(state => state.activeContext?.authenticatedEmail);
   const connectionPending = remoteEnabled && !authReady;
   const scope = JSON.stringify([employeeId, deviceId, routeDeviceId, epoch, account]);
+  const persistedKey = account && authReady ? `aglit.chat-model-catalog.v1:${JSON.stringify([account, employeeId, deviceId, routeDeviceId])}` : null;
+  const persistedCatalog = useMemo(() => readPersistedCatalog(persistedKey), [persistedKey]);
   const [catalog, setCatalog] = useState<ChatModelCatalogSnapshot | undefined>(() => chatModelCatalogCache.get(scope));
   const [attempt, setAttempt] = useState(0);
   const canLoad = !connectionPending || (open && Boolean(connectForCatalog));
   useEffect(() => {
     if (!canLoad) return;
+    if (!attempt && !connectionPending && Date.now() - (chatModelCatalogCache.get(scope)?.refreshedAt ?? 0) < catalogFreshForMs) return;
     let active = true;
     const nativeMobile = isMobileNativeRuntimeView() && employeeId === mobileNativeRuntimeEmployeeId() &&
       (!deviceId || deviceId === mobileNativeRuntimeDeviceId());
@@ -146,8 +158,11 @@ function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatMo
       return request.then(data => {
         const snapshot = {
           ...chatModelCatalogCache.get(scope), scope,
-          ...(localOnly ? { local: data } : { full: data, failed: false }),
+          ...(localOnly ? { local: data } : { full: data, failed: false, refreshedAt: Date.now() }),
         };
+        if (!localOnly && persistedKey && active) {
+          try { window.localStorage.setItem(persistedKey, JSON.stringify(data)); } catch {}
+        }
         // Preserve completed reads across navigation; only the mounted picker updates state.
         chatModelCatalogCache.delete(scope);
         chatModelCatalogCache.set(scope, snapshot);
@@ -158,21 +173,22 @@ function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatMo
     };
     const readLocal = () => read(true).then(() => true, () => false);
     const load = async () => {
-      const local = readLocal();
+      const local = persistedCatalog || chatModelCatalogCache.get(scope)?.full ? null : readLocal();
       if (connectionPending) await connectForCatalog?.();
       if (!active) return;
-      if (connectionPending) void local.then(loaded => { if (active && !loaded) void readLocal(); });
+      if (connectionPending) void local?.then(loaded => { if (active && !loaded) void readLocal(); });
       await read(false);
     };
     void load().catch(() => {
       if (active) setCatalog(previous => ({ ...(previous?.scope === scope ? previous : chatModelCatalogCache.get(scope)), scope, failed: true }));
     });
     return () => { active = false; };
-  }, [employeeId, deviceId, scope, attempt, connectionPending, connectForCatalog, canLoad]);
+  }, [employeeId, deviceId, scope, attempt, connectionPending, connectForCatalog, canLoad, persistedKey, persistedCatalog]);
 
   const current = catalog?.scope === scope ? catalog : chatModelCatalogCache.get(scope);
   return {
-    data: (!connectionPending ? current?.full : undefined) ?? current?.local,
+    scope,
+    data: (!connectionPending ? current?.full ?? persistedCatalog : undefined) ?? current?.local,
     connectionPending: connectionPending && !connectForCatalog,
     loading: !current?.full && !current?.failed,
     failed: current?.failed,
@@ -182,6 +198,9 @@ function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatMo
     },
     /** Re-reads in the background, keeping the current list until the new one arrives. */
     refresh: () => setAttempt(count => count + 1),
+    refreshIfStale: () => {
+      if (Date.now() - (current?.refreshedAt ?? 0) >= catalogFreshForMs) setAttempt(count => count + 1);
+    },
   };
 }
 
@@ -206,7 +225,7 @@ export function ChatModelFields(props: ChatModelPickerProps) {
   return <ChatModelFieldsContent {...props} catalog={catalog} />;
 }
 
-function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, onChange, catalog, onAddModels, onSelectionComplete }: ChatModelPickerProps & { catalog: ReturnType<typeof useChatModelCatalog>; onAddModels?: () => void; onSelectionComplete?: () => void }) {
+function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, onChange, catalog, catalogNotice, onAddModels, onSelectionComplete }: ChatModelPickerProps & { catalog: ReturnType<typeof useChatModelCatalog>; catalogNotice?: string; onAddModels?: () => void; onSelectionComplete?: () => void }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [query, setQuery] = useState('');
@@ -241,7 +260,6 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
       }))
     : [];
   const options = [...accountOptions, ...directOptions].filter(option => forReassignment ? option.provider === 'codex' : option.provider && !['mock', 'aglit'].includes(option.provider));
-  const key = modelKey(value?.chatProvider, value?.chatModel, value?.chatEndpointId);
   const { provider, model: defaultModel } = composerModel({ value, defaults, forReassignment }, data);
   const { supported: showReasoning, effort: currentEffort } = composerEffort(provider, { value, defaults }, data);
   const currentModelKey = modelKey(provider, defaultModel);
@@ -284,7 +302,9 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
     const selectedAccount = accounts?.find(option => option.accountId === (value?.chatEndpointId ?? '') ||
       (value?.chatEndpointId && option.aliases?.includes(value.chatEndpointId)));
     const poolCount = accounts?.filter(option => option.pool).length;
-    const preferredAccount = selectedAccount ?? accounts?.find(option => option.local && option.pool) ?? accounts?.find(option => option.pool) ?? accounts?.[0];
+    const selectedUnavailable = Boolean(value?.chatModel && !isProviderDefaultModelSelection(value.chatModel) &&
+      (!accounts || (value.chatEndpointId && !selectedAccount)));
+    const preferredAccount = selectedUnavailable ? undefined : selectedAccount ?? accounts?.find(option => option.local && option.pool) ?? accounts?.find(option => option.pool) ?? accounts?.[0];
     const search = query.trim().toLowerCase();
     const visibleModels = [...models].filter(([, [option]]) => `${option.label} ${option.model} ${providerDisplayLabel(option.provider)}`.toLowerCase().includes(search));
     // One small heading per provider, in first-seen order, so each row needs one line.
@@ -307,13 +327,14 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
         <div ref={modelList} className="max-h-[min(14rem,25dvh)] overflow-y-auto overscroll-contain">
           {forReassignment && <button type="button" className={rowClass} disabled={disabled || saving} aria-pressed={!value?.chatModel}
             onClick={() => void save({ reasoningEffort: value?.reasoningEffort })}>Use employee settings</button>}
-          {key && !accounts && !search ? <div className={`${rowClass} ${secondaryText}`}>
+          {selectedUnavailable && !search ? <div className={`${rowClass} ${secondaryText}`}>
             <span className="min-w-0 flex-1 truncate">{value?.chatModel}</span>
+            <span className="shrink-0 text-xs">{loading ? 'Checking…' : 'Unavailable'}</span>
           </div> : null}
           {[...providerGroups].map(([heading, entries]) => <div key={heading} role="group" aria-label={heading}>
             <p className={`px-2 pb-0.5 pt-2 text-[11px] font-medium uppercase tracking-wide ${secondaryText}`}>{heading}</p>
             {entries.map(([id, choices]) => <button type="button" key={id} className={rowClass.replace('min-h-9', 'min-h-8').replace('py-1.5', 'py-1')}
-              aria-pressed={selectedModelKey === id} disabled={disabled || saving} onClick={() => {
+              aria-pressed={!selectedUnavailable && selectedModelKey === id} disabled={disabled || saving} onClick={() => {
                 if (selectedModelKey === id && selectedAccount) { onSelectionComplete?.(); return; }
                 const preferred = choices.find(option => option.local && option.pool) ?? choices.find(option => option.pool) ??
                   choices.find(option => option.local) ?? choices[0];
@@ -324,7 +345,8 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
           </div>)}
           {search && !visibleModels.length ? <p className={`px-2 py-3 text-xs ${secondaryText}`}>No matching models.</p> : null}
         </div>
-        {status ? <div className={`px-2 py-1.5 text-xs ${secondaryText}`}>{status}</div> : !models.size ? <p role="status" className={`px-2 py-1.5 text-xs ${secondaryText}`}>No available models.</p> : null}
+        {catalogNotice !== undefined ? <p role="status" className={`min-h-7 truncate px-2 py-1.5 text-xs ${secondaryText}`}>{catalogNotice}</p> :
+          status ? <div className={`px-2 py-1.5 text-xs ${secondaryText}`}>{status}</div> : !models.size ? <p role="status" className={`px-2 py-1.5 text-xs ${secondaryText}`}>No available models.</p> : null}
       </div>
       {showReasoning ? <div className="border-t border-[var(--aglit-line-soft)] px-3 py-2" role="group" aria-label="Reasoning effort">
         <p className={`mb-1 text-xs ${secondaryText}`}>Reasoning effort</p>
@@ -358,6 +380,7 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
     </div>;
   }
 
+  const key = modelKey(value?.chatProvider, value?.chatModel, value?.chatEndpointId);
   return <div className="space-y-2 text-neutral-950" aria-busy={saving}>
     <label className="block space-y-1 text-xs font-medium">Model
       <select className={selectClass} value={key} disabled={disabled || saving}
@@ -392,9 +415,20 @@ export function ChatModelPicker({ compact = false, leadingControl, ...props }: C
     : !props.deviceId || props.deviceId === routeDeviceId || (!routeDeviceId
       && props.deviceId === `agent:${props.employeeId}` && customerHostConfiguredEmployeeId() === props.employeeId);
   const catalog = useChatModelCatalog(props, open);
-  const { provider, model } = composerModel(props, catalog.data);
+  const [openCatalog, setOpenCatalog] = useState<{ scope: string; data: NonNullable<typeof catalog.data> }>();
+  const pinned = open && openCatalog?.scope === catalog.scope ? openCatalog : undefined;
+  const isVisibleProvider = (provider: string) => props.forReassignment ? provider === 'codex' : provider && !['mock', 'aglit'].includes(provider);
+  const hasUsableModels = catalog.data?.accounts === undefined
+    ? catalog.data?.settings?.useModelProxy === false && catalog.data.catalog?.models?.some(model => isVisibleProvider(model.provider))
+    : catalog.data.proxyingEnabled === true && catalog.data.accounts.some(account =>
+      account.available && account.models.some(model => isVisibleProvider(model.provider)));
+  if (open && !pinned && catalog.data && hasUsableModels) setOpenCatalog({ scope: catalog.scope, data: catalog.data });
+  const displayedCatalog = pinned ? { ...catalog, data: pinned.data, loading: catalog.loading || pinned.data !== catalog.data } : catalog;
+  const catalogNotice = pinned ? catalog.failed ? 'Could not refresh models.' : catalog.loading ? 'Loading more models…' :
+    pinned.data !== catalog.data ? 'Reopen to see updated models.' : '' : undefined;
+  const { provider, model } = composerModel(props, displayedCatalog.data);
   const modelLabel = model || (catalog.loading ? 'Loading…' : 'Choose model');
-  const { effort } = composerEffort(provider, props, catalog.data);
+  const { effort } = composerEffort(provider, props, displayedCatalog.data);
   const effortText = effort ? effortLabel(effort) : undefined;
   const label = effortText ? `${modelLabel} · Reasoning: ${effortText}` : modelLabel;
   const trigger = useRef<HTMLButtonElement>(null);
@@ -409,7 +443,7 @@ export function ChatModelPicker({ compact = false, leadingControl, ...props }: C
     const timer = window.setTimeout(() => catalog.refresh(), 5000);
     return () => window.clearTimeout(timer);
   }, [awaitingAccount, newAccount, catalog.data]);
-  const close = () => { setOpen(false); trigger.current?.focus({ preventScroll: true }); };
+  const close = () => { setOpen(false); setOpenCatalog(undefined); trigger.current?.focus({ preventScroll: true }); };
   return <div className={compact
     ? `absolute bottom-full right-0 z-40 flex max-w-full items-center gap-1 pb-1 ${open || setupTarget !== null ? '' : 'invisible group-focus-within/model-shortcut:visible'}`
     : 'relative min-w-0'}>
@@ -421,8 +455,9 @@ export function ChatModelPicker({ compact = false, leadingControl, ...props }: C
       onClick={() => {
         // Accounts signed in on that computer since the last read (e.g. after the
         // desktop hand-off) appear when the picker reopens.
-        if (!open && catalog.data) catalog.refresh();
-        setOpen(!open);
+        if (open) { close(); return; }
+        if (catalog.data) catalog.refreshIfStale();
+        setOpen(true);
       }}>
       <span className="min-w-0 truncate">{modelLabel}</span>
       {effortText && <span className="shrink-0 opacity-65">{effortText}</span>}
@@ -430,7 +465,7 @@ export function ChatModelPicker({ compact = false, leadingControl, ...props }: C
     </button>
     <AnchoredMenu isOpen={open} onClose={close} anchorRef={trigger} side="top" align={compact ? 'end' : 'start'}
       mobilePresentation="popover" widthClassName="w-[min(18rem,calc(100vw-3rem))]" className="aglit-model-menu" bodyClassName="p-0">
-      <ChatModelFieldsContent {...props} catalog={catalog} onSelectionComplete={close} onAddModels={() => { setOpen(false); setSetupTarget(setupScope); }} />
+      <ChatModelFieldsContent {...props} catalog={displayedCatalog} catalogNotice={catalogNotice} onSelectionComplete={close} onAddModels={() => { close(); setSetupTarget(setupScope); }} />
     </AnchoredMenu>
     {setupTarget !== null ? <Dialog isOpen title="Add accounts or models" maxWidth="lg" zIndex={100016} showHeaderIcon={false}
       className="bg-white text-neutral-950" contentClassName="bg-white text-neutral-950"

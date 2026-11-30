@@ -4176,11 +4176,17 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const draftModelEmployeeId = installedLaunchEmployeeId || sessionLaunchEmployeeId || primaryAssistantId;
   const draftModelEpoch = useRemoteScopeStore(state => state.cacheEpoch);
   const draftModelScope = JSON.stringify([selectedEmployee.id, effectiveRemoteDeviceId, draftModelEmployeeId, draftModelEpoch]);
-  const [draftModel, setDraftModel] = React.useState<{ scope: string; selection?: ProviderModelSettings }>({ scope: draftModelScope });
-  if (draftModel.scope !== draftModelScope) {
-    setDraftModel({ scope: draftModelScope });
-  }
-  const draftModelSelection = draftModel.scope === draftModelScope ? draftModel.selection : undefined;
+  const draftModelAccount = useRemoteScopeStore(state => state.authReady ? state.activeContext?.authenticatedEmail : undefined);
+  const draftModelStorageKey = draftModelAccount && draftModelEmployeeId
+    ? `aglit.chat-model-selection.v1:${JSON.stringify([draftModelAccount, selectedEmployee.id, effectiveRemoteDeviceId, draftModelEmployeeId])}` : null;
+  const savedDraftModel = React.useMemo((): ProviderModelSettings | undefined => {
+    if (!draftModelStorageKey) return undefined;
+    try { return JSON.parse(window.localStorage.getItem(draftModelStorageKey) ?? 'null') ?? undefined; }
+    catch { return undefined; }
+  }, [draftModelStorageKey]);
+  const [draftModel, setDraftModel] = React.useState<{ scope: string; storageKey: string | null; selection: ProviderModelSettings }>();
+  const draftModelSelection = draftModel?.scope === draftModelScope && draftModel.storageKey === draftModelStorageKey
+    ? draftModel.selection : savedDraftModel;
   // Starts a chat on the project's computer for a project page action
   // (Commit Local Changes, Resolve sync conflicts).
   const startProjectChat = async (path: string, message: string, title?: string, onStarted?: (sessionId: string) => void, stayOnReview = false) => {
@@ -5437,7 +5443,12 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                         employeeId={draftModelEmployeeId} deviceId={effectiveRemoteDeviceId}
                         connectForCatalog={isRemoteScopedRoute && effectiveRemoteDeviceId && effectiveRemoteDeviceId === getRemoteDeviceId() ? ensureRemoteScopedSession : undefined}
                         value={draftModelSelection} defaults={draftModelEmployeeId === sessionLaunchEmployeeId ? currentVoiceSettings : undefined} disabled={launchingText || launchingVoice}
-                        onChange={async selection => setDraftModel({ scope: draftModelScope, selection })} /> : undefined}
+                        onChange={async selection => {
+                          setDraftModel({ scope: draftModelScope, storageKey: draftModelStorageKey, selection });
+                          if (draftModelStorageKey) {
+                            try { window.localStorage.setItem(draftModelStorageKey, JSON.stringify(selection)); } catch {}
+                          }
+                        }} /> : undefined}
                       employeeId={sessionLaunchEmployeeId || employeeId}
                       agentDisplayName={agentDisplayName}
                       placeholderText={composerPlaceholder}
