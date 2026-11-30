@@ -14,7 +14,8 @@ function stageSqliteStorageWorker({ packageDir, outputDirectory, release = false
   fs.writeFileSync(path.join(outputDirectory, 'sqlite-model-connection-store.cjs'), modelStore);
   for (const filename of [
     'sqlite-storage-worker.cjs', 'sqlite-storage-request-scope.cjs', 'sqlite-storage-revisions.cjs',
-    'sqlite-session-lifecycle.cjs', 'sqlite-chat-stars.cjs', 'sqlite-task-admission-fence.cjs',
+    'sqlite-session-lifecycle.cjs', 'sqlite-chat-stars.cjs', 'sqlite-chat-project-index.cjs',
+    'sqlite-verified-chat-input.cjs', 'sqlite-task-admission-fence.cjs',
     'sqlite-pending-requests.cjs',
     'sqlite-task-list-index.cjs', 'sqlite-task-discovery-index.cjs', 'sqlite-task-capacity-reader.cjs',
     'sqlite-email-routing-index.cjs', 'sqlite-storage-diagnostics.cjs',

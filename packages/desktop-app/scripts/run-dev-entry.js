@@ -41,14 +41,20 @@ const electronExplicitlyDisabled = process.env.AGLIT_DEV_WITH_ELECTRON === '0';
 
 delete process.env.AGLIT_DESKTOP_VM_DEV_SOURCE_ROOT;
 delete process.env.AGLIT_DESKTOP_VM_DEV_EXECUTABLE;
+delete process.env.AGLIT_LOCAL_DESKTOP_VM;
+delete process.env.AGLIT_LOCAL_DESKTOP_VM_RESOURCES;
 if (process.platform === 'darwin' && process.arch === 'arm64' && !electronExplicitlyDisabled &&
     process.env.AGLIT_DEV_VM_HARNESS !== '0') {
   try {
-    const { executable } = require('./dev-mac-vm-harness.cjs').resolveDevMacVmHarness();
-    process.env.AGLIT_DESKTOP_VM_DEV_SOURCE_ROOT = fs.realpathSync(projectRoot);
-    process.env.AGLIT_DESKTOP_VM_DEV_EXECUTABLE = executable;
-    process.env.AGLIT_ELECTRON_DIST_DIR = 'dist-dev-electron';
+    process.env.AGLIT_LOCAL_DESKTOP_VM_RESOURCES = require('./build-local-mac-vm.cjs').buildLocalMacVm();
+    process.env.AGLIT_LOCAL_DESKTOP_VM = '1';
+    delete process.env.AGLIT_RUNTIME_ROOT;
+    delete process.env.AGLIT_DESKTOP_DIST_DIR;
+    delete process.env.AGLIT_DESKTOP_ENVIRONMENT;
+    process.env.AGLIT_ELECTRON_DIST_DIR = path.join(projectRoot, 'dist-dev-electron');
     process.env.AGLIT_DEV_USE_PACKAGED_USER_DATA = '0';
+    process.env.AGLIT_DEV_CREATE_LOCAL_WINDOW ??= '1';
+    console.log('[dev] Local macOS VM mode: ad-hoc engine; packaged VM admission is unchanged.');
   } catch (error) {
     console.error(`[dev] ${error.message}`);
     process.exit(1);
@@ -58,12 +64,12 @@ if (process.platform === 'darwin' && process.arch === 'arm64' && !electronExplic
 const packageManager = require(path.join(repoRoot, 'scripts/deploy/native-package-manager.cjs'))
   .nativePackageManager('pnpm');
 
-const run = args => {
+const run = (args, env = process.env) => {
   const result = spawnSync(packageManager.executable, [...packageManager.args, ...args], {
     cwd: projectRoot,
     stdio: 'inherit',
     windowsHide: true,
-    env: process.env,
+    env,
   });
   if ((result.status ?? 1) !== 0) {
     process.exit(result.status ?? 1);
@@ -109,8 +115,11 @@ if (lean && (forceBootstrap || (!electronExplicitlyDisabled && !hasElectronInsta
 
 if (forceBootstrap || (!electronExplicitlyDisabled && !hasElectronInstall)) {
   console.log('[dev] Running native/electron bootstrap before desktop dev startup.');
-  run(['run', 'rebuild']);
-  run(['run', 'install:electron']);
+  const bootstrapEnv = process.env.AGLIT_LOCAL_DESKTOP_VM === '1'
+    ? { ...process.env, AGLIT_DESKTOP_ENVIRONMENT: 'dev' }
+    : process.env;
+  run(['run', 'rebuild'], bootstrapEnv);
+  run(['run', 'install:electron'], bootstrapEnv);
 } else if (electronExplicitlyDisabled) {
   console.log('[dev] Electron explicitly disabled; skipping native/electron bootstrap.');
 } else {

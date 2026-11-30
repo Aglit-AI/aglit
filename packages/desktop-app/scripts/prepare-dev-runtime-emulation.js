@@ -358,9 +358,13 @@ function preparePackagedLikeResources(runtimeContainerDir) {
     fs.rmSync(path.join(runtimeResourcesRoot, 'python-venvs'), { recursive: true, force: true });
     fs.mkdirSync(path.dirname(destinationManifestPath), { recursive: true });
     if (!fs.existsSync(sourceManifestPath)) {
-      throw new Error(`Missing runtime venv manifest: ${sourceManifestPath}`);
+      if (process.platform !== 'darwin' || process.env.AGLIT_LOCAL_DESKTOP_VM !== '1') {
+        throw new Error(`Missing runtime venv manifest: ${sourceManifestPath}`);
+      }
+      console.warn('[dev] No bundled Python venv manifest; packaged Python environments are unavailable in this Dev session.');
+    } else {
+      fs.copyFileSync(sourceManifestPath, destinationManifestPath);
     }
-    fs.copyFileSync(sourceManifestPath, destinationManifestPath);
   }
 
   return runtimeResourcesRoot;

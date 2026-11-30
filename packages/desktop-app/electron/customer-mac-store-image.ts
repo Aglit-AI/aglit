@@ -5,12 +5,21 @@ import os from 'node:os';
 import {createHash} from 'node:crypto';
 import {Readable,Transform,Writable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
+import {app} from 'electron';
 import {parseFactoryJson} from '../controller-support/customer-mac-factory-contract';
 import {admitCustomerVendorManifest,customerMacVendorImageForDigest} from '../controller-support/customer-mac-vendor-contract';
-import {isCustomerMacStoreRuntime} from './customer-mac-store-runtime';
+import {isAdmittedMacVmRuntime,isCustomerMacStoreRuntime,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
 
 const registry='https://ghcr.io';
 const refused=()=>Error('Verified App Store macOS image is unavailable');
+function localImageRuntime(admission?:Readonly<AdmittedMacStoreRuntime>):boolean {
+  return app?.isPackaged===false&&process.env.AGLIT_LOCAL_DESKTOP_VM==='1'&&isAdmittedMacVmRuntime(admission)&&admission.mode==='desktop';
+}
+function imageRoot(admission?:Readonly<AdmittedMacStoreRuntime>):string {
+  if(localImageRuntime(admission))return admission!.vmRoot;
+  if(!isCustomerMacStoreRuntime())throw refused();
+  return path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms');
+}
 interface Layer {readonly digest:string;readonly size:number;readonly mediaType:string;readonly annotations:Record<string,string>}
 export function macStoreVendorLayers(bytes:Buffer,imageDigest:string):readonly Layer[] {
   const image=customerMacVendorImageForDigest(imageDigest);
@@ -50,6 +59,32 @@ async function verifiedFile(file:string,size:number,digest:string,retain=false):
     if(hash.digest('hex')!==digest)throw refused();await assertVerifiedFile(value);
     if(retain){retained=true;return value}
   }finally{if(!retained)await handle.close()}
+}
+async function seedLocalDevelopmentImage(source:string,imageDigest:string):Promise<void> {
+  const cache=process.env.AGLIT_DEV_MAC_VM_IMAGE_CACHE;
+  if(!cache||app?.isPackaged!==false||process.env.AGLIT_LOCAL_DESKTOP_VM!=='1')return;
+  await directory(cache);
+  const image=customerMacVendorImageForDigest(imageDigest);
+  const manifestPath=path.join(cache,'manifest.json');
+  const manifest=await verifiedFile(manifestPath,image.manifestBytes,imageDigest,true);
+  if(!manifest)throw refused();
+  try{
+    const contents=Buffer.alloc(image.manifestBytes);
+    if((await manifest.handle.read(contents,0,contents.length,0)).bytesRead!==contents.length)throw refused();
+    const layers=macStoreVendorLayers(contents,imageDigest);
+    await assertVerifiedFile(manifest);
+    try{await fs.promises.mkdir(source,{mode:0o700})}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error}
+    await directory(source);
+    try{await fs.promises.writeFile(path.join(source,'manifest.json'),contents,{flag:'wx',mode:0o600})}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error}
+    for(const layer of layers){
+      const name=layer.digest.slice(7)+'.blob',from=path.join(cache,name);
+      try{
+        const stat=await fs.promises.lstat(from);
+        if(!stat.isFile()||stat.uid!==process.getuid?.()||(stat.mode&0o077)||stat.size!==layer.size)throw refused();
+        await fs.promises.copyFile(from,path.join(source,name),fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE);
+      }catch(error){if(!['ENOENT','EEXIST'].includes((error as NodeJS.ErrnoException).code??''))throw error}
+    }
+  }finally{await manifest.handle.close()}
 }
 export interface CustomerMacStoreImageVerification {readonly bytes:number}
 interface ImageVerification {readonly directory:string;readonly imageDigest:string;readonly held:Map<string,HeldVerifiedFile>}
@@ -119,14 +154,15 @@ async function transferLayer(source:string,layer:Layer,get:()=>Promise<Response>
  * acquisition share this private one-use receipt, with nanosecond custody checks;
  * the native import still independently checks every full hash. The caller must
  * release the receipt when capacity or acquisition fails before consumption. */
-export async function verifyCustomerMacStoreImageCache(vmDirectory:string,imageDigest:string):Promise<Readonly<CustomerMacStoreImageVerification>> {
+export async function verifyCustomerMacStoreImageCache(vmDirectory:string,imageDigest:string,admission?:Readonly<AdmittedMacStoreRuntime>):Promise<Readonly<CustomerMacStoreImageVerification>> {
   const image=customerMacVendorImageForDigest(imageDigest);
-  const root=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms'),id=path.basename(vmDirectory);
-  if(!isCustomerMacStoreRuntime()||! /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)||vmDirectory!==path.join(root,id))throw refused();
+  const root=imageRoot(admission),id=path.basename(vmDirectory);
+  if(! /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)||vmDirectory!==path.join(root,id))throw refused();
   const value:ImageVerification={directory:vmDirectory,imageDigest,held:new Map()};
   const finish=(bytes:number)=>{const receipt=Object.freeze({bytes});imageVerifications.set(receipt,value);return receipt};
   try{
     await directory(vmDirectory);const source=path.join(vmDirectory,'source');
+    if(localImageRuntime(admission))await seedLocalDevelopmentImage(source,imageDigest);
     try{await directory(source)}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return finish(0);throw error}
     const file=path.join(source,'manifest.json');let held:HeldVerifiedFile|undefined;
     try{held=await verifiedFile(file,image.manifestBytes,image.digest,true)}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return finish(0);throw error}
@@ -147,10 +183,10 @@ export async function verifyCustomerMacStoreImageCache(vmDirectory:string,imageD
  * Interrupted downloads, unknown leaves and every VM/identity/receipt stay put. */
 export async function retireCustomerMacStoreImageSource(options:Readonly<{
   directory:string;imageDigest:string;assertCommitted:()=>Promise<void>;
-}>):Promise<Readonly<{removedBytes:number;removedFiles:number;retainedFiles:number}>> {
-  const image=customerMacVendorImageForDigest(options.imageDigest),root=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms');
+}>,admission?:Readonly<AdmittedMacStoreRuntime>):Promise<Readonly<{removedBytes:number;removedFiles:number;retainedFiles:number}>> {
+  const image=customerMacVendorImageForDigest(options.imageDigest),root=imageRoot(admission);
   const vmId=path.basename(options.directory);
-  if(!isCustomerMacStoreRuntime()||Object.keys(options).sort().join(',')!=='assertCommitted,directory,imageDigest'||! /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(vmId)||options.directory!==path.join(root,vmId))throw refused();
+  if(Object.keys(options).sort().join(',')!=='assertCommitted,directory,imageDigest'||! /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(vmId)||options.directory!==path.join(root,vmId))throw refused();
   const source=path.join(options.directory,'source');await directory(options.directory);await directory(source);await options.assertCommitted();
   const identity=(v:fs.BigIntStats)=>[v.dev,v.ino,v.uid,v.gid,v.mode].join(':');
   const originalVm=identity(await fs.promises.lstat(options.directory,{bigint:true})),originalSource=identity(await fs.promises.lstat(source,{bigint:true}));
@@ -186,10 +222,10 @@ export async function retireCustomerMacStoreImageSource(options:Readonly<{
 export async function acquireCustomerMacStoreImage(options:Readonly<{
   directory:string;imageDigest:string;verification:Readonly<CustomerMacStoreImageVerification>;signal:AbortSignal;assertLive:()=>Promise<void>;
   progress:(downloadedBytes:number,phase:'download'|'verify')=>void;importImage:()=>Promise<void>;
-}>):Promise<void> {
-  if(!options||!isCustomerMacStoreRuntime()||Object.keys(options).sort().join(',')!=='assertLive,directory,imageDigest,importImage,progress,signal,verification')throw refused();
+}>,admission?:Readonly<AdmittedMacStoreRuntime>):Promise<void> {
+  if(!options||Object.keys(options).sort().join(',')!=='assertLive,directory,imageDigest,importImage,progress,signal,verification')throw refused();
   const image=customerMacVendorImageForDigest(options.imageDigest),repository=image.repository.slice('ghcr.io/'.length);
-  const vmId=path.basename(options.directory),root=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms');
+  const vmId=path.basename(options.directory),root=imageRoot(admission);
   if(!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(vmId)||options.directory!==path.join(root,vmId))throw refused();
   const verified=imageVerifications.get(options.verification);
   if(!verified||verified.directory!==options.directory||verified.imageDigest!==options.imageDigest)throw refused();

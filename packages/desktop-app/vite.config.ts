@@ -806,7 +806,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       },
     },
     optimizeDeps: {
-      include: ['dayjs', 'mermaid', '@braintree/sanitize-url', '@tanstack/react-query', '@aglit-ai/host-setup-shared/desktop-oauth-callback', '@aglit-ai/host-setup-shared/customer-host-store', '@aglit-ai/runtime-api/provider/codex-voice-names', '@aglit-ai/runtime-api/provider/conversation-history', '@aglit-ai/runtime-api/provider/employee-profiles', '@aglit-ai/runtime-api/provider/teams', 'highlight.js/lib/common', 'electron-log/renderer', '@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-unicode11'],
+      include: ['dayjs', 'mermaid', '@braintree/sanitize-url', '@tanstack/react-query', '@aglit-ai/host-setup-shared/desktop-oauth-callback', '@aglit-ai/host-setup-shared/customer-host-store', '@aglit-ai/runtime-api/provider/account-model', '@aglit-ai/runtime-api/provider/codex-voice-names', '@aglit-ai/runtime-api/provider/conversation-history', '@aglit-ai/runtime-api/provider/employee-profiles', '@aglit-ai/runtime-api/provider/teams', 'highlight.js/lib/common', 'electron-log/renderer', '@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-unicode11'],
       // The optimized CommonJS prompt imports JSON from @aglit-ai/types.
       exclude: [
         'electron',

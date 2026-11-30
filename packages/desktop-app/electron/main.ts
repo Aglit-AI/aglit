@@ -8409,7 +8409,9 @@ async function initializeServices() {
       }) ? await import('./customer-host-session') : undefined;
       const customerRuntime = customerHostModule?.isCustomerHostRuntime();
       const profile = process.env.AGLIT_USER_DATA_PATH;
-      const isDirectVmOwner = () => app.isPackaged && !customerHostModule && !isCustomerVmOnlyHost() &&
+      const isDirectVmOwner = () => (app.isPackaged || (process.platform === 'darwin' &&
+        process.arch === 'arm64' && process.env.AGLIT_LOCAL_DESKTOP_VM === '1')) &&
+        !customerHostModule && !isCustomerVmOnlyHost() &&
         process.env.AGLIT_LOCAL_GUEST !== '1' && process.env.AGLIT_MANAGED_RUNTIME !== '1' &&
         !parseBoolEnv(process.env.AGLIT_MANAGED_DEVICE, false) && !process.env.AGLIT_MANAGED_DEVICE_ID?.trim() &&
         !process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() && profile === storageManager.userDataPath &&

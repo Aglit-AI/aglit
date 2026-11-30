@@ -18,7 +18,9 @@ export async function customerCliBootstrapResource(desktopVm?:Readonly<AdmittedM
   if(capability)return sourceCliBootstrap(capability);
   const windowsDesktop = isAdmittedDesktopWindowsVm(desktopVm) ? desktopVm : undefined;
   if (!windowsDesktop && !isCustomerHostRuntime() && !(isAdmittedMacVmRuntime(desktopVm) && desktopVm.mode==='desktop')) throw Error('Original native VM package required');
-  const manifest = path.join(process.resourcesPath,descriptorName), file = path.join(process.resourcesPath,archiveName);
+  const resources = app.isPackaged===false&&process.env.AGLIT_LOCAL_DESKTOP_VM==='1'&&isAdmittedMacVmRuntime(desktopVm)&&desktopVm.mode==='desktop'
+    ? path.dirname(desktopVm.bootstrapArchive) : process.resourcesPath;
+  const manifest = path.join(resources,descriptorName), file = path.join(resources,archiveName);
   const metadata = fs.lstatSync(manifest);
   if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.nlink !== 1 || metadata.size < 1 || metadata.size > 4096)
     throw Error('Packaged CLI bootstrap descriptor required');

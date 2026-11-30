@@ -89,7 +89,10 @@ func helperContext() throws {
     var code: SecCode?, rule: SecRequirement?, staticCode: SecStaticCode?, information: CFDictionary?
     try require(SecCodeCopySelf([],&code) == errSecSuccess,.context)
     guard let code else { throw EngineFailure.context }
-#if AGLIT_DIRECT_DESKTOP_VM
+#if AGLIT_LOCAL_DESKTOP_VM
+    let text = "identifier \"\(vmHelperIdentifier)\""
+    try require(SecRequirementCreateWithString(text as CFString,[],&rule) == errSecSuccess,.context)
+#elseif AGLIT_DIRECT_DESKTOP_VM
     rule = try directDesktopRequirement(vmHelperIdentifier)
 #else
     let text = "anchor apple generic and identifier \"\(vmHelperIdentifier)\" and (certificate leaf[field.1.2.840.113635.100.6.1.9] exists or certificate leaf[field.1.2.840.113635.100.6.1.25.1] exists or certificate leaf[subject.OU] = \"JXF6MR68Q8\")"
@@ -111,6 +114,9 @@ func signedBoolean(_ value: Any?) -> Bool {
 func parentContext() throws {
     try helperContext()
     let pid = getppid(); try require(pid > 1,.context)
+#if AGLIT_LOCAL_DESKTOP_VM
+    try require(ProcessInfo.processInfo.environment["AGLIT_LOCAL_DESKTOP_VM"] == "1" && getppid() == pid,.context)
+#else
     var code: SecCode?; try require(SecCodeCopyGuestWithAttributes(nil,[kSecGuestAttributePid:pid] as CFDictionary,[],&code) == errSecSuccess,.context)
     guard let code else { throw EngineFailure.context }
 #if AGLIT_DIRECT_DESKTOP_VM
@@ -125,6 +131,7 @@ func parentContext() throws {
           let entitlements = values[kSecCodeInfoEntitlementsDict as String] as? [String:Any],
           signedBoolean(entitlements["com.apple.security.app-sandbox"]) else { throw EngineFailure.context }
     try require(getppid() == pid,.context)
+#endif
 #endif
 }
 // Only the genuine Apple Development parent may publish JS generations in the
@@ -152,7 +159,12 @@ func customerVmRoot() throws -> String {
     guard let account = getpwuid(getuid()), let directory = account.pointee.pw_dir else { throw EngineFailure.custody }
     let home = String(cString:directory)
     try require(home.hasPrefix("/") && URL(fileURLWithPath:home).resolvingSymlinksInPath().path == home,.custody)
-#if AGLIT_DIRECT_DESKTOP_VM
+#if AGLIT_LOCAL_DESKTOP_VM
+    let owned = URL(fileURLWithPath:home).appendingPathComponent("Library/Application Support/Aglit Desktop Dev Virtual Machines").path
+    var info = stat()
+    try require(lstat(owned,&info) == 0 && info.st_mode & S_IFMT == S_IFDIR && info.st_uid == getuid() && info.st_mode & 0o077 == 0 && URL(fileURLWithPath:owned).resolvingSymlinksInPath().path == owned,.custody)
+    return owned
+#elseif AGLIT_DIRECT_DESKTOP_VM
     let owned = URL(fileURLWithPath:home).appendingPathComponent("Library/Application Support/Aglit Desktop Virtual Machines").path
     var info = stat()
     try require(lstat(owned,&info) == 0 && info.st_mode & S_IFMT == S_IFDIR && info.st_uid == getuid() && info.st_mode & 0o077 == 0 && URL(fileURLWithPath:owned).resolvingSymlinksInPath().path == owned,.custody)

@@ -136,7 +136,7 @@ export class CustomerMacStoreConsumer {
     };
     try{
       await committed();this.deps.progress({vmId:record.vmId,phase:'Clearing completed setup downloads…'});
-      const result=await retireCustomerMacStoreImageSource({directory:this.directory(record),imageDigest:record.imageDigest,assertCommitted:committed});
+      const result=await retireCustomerMacStoreImageSource({directory:this.directory(record),imageDigest:record.imageDigest,assertCommitted:committed},this.deps.admission);
       console.info('Completed macOS setup download cleanup',{vmId:record.nativeVmId,...result});
       if(result.retainedFiles)console.warn('Unrecognized or interrupted setup downloads were preserved; mini computer setup will continue');
     }catch{
@@ -175,13 +175,13 @@ export class CustomerMacStoreConsumer {
             else await recoverCustomerMacStoreImage(this.deps.admission,next.nativeVmId,{imageDigest:next.imageDigest,signal:this.signal(),assertIdle:async()=>{await live();if(this.vm)throw denied()},onOwnedChild:this.owned});
           }
           if(!next.configurationSha256){
-            const verification=await verifyCustomerMacStoreImageCache(this.directory(next),next.imageDigest);
+            const verification=await verifyCustomerMacStoreImageCache(this.directory(next),next.imageDigest,this.deps.admission);
             try{
               await assertCustomerMacStoreImageCapacity(this.deps.admission,next.nativeVmId,{mode:'image',imageDigest:next.imageDigest,preparedCompressedBytes:verification.bytes,signal:this.signal(),onOwnedChild:this.owned});
               next.state='downloading';await this.save(next);
               await acquireCustomerMacStoreImage({directory:this.directory(next),imageDigest:next.imageDigest,verification,signal:this.signal(),assertLive:live,
                 progress:(downloadedBytes,phase)=>this.deps.progress({vmId:next.vmId,phase:`${phase==='verify'?'Checking macOS':'Downloading macOS'}… (${Math.min(100,Math.max(0,Math.floor(downloadedBytes/customerMacVendorImageForDigest(next.imageDigest).compressedBytes*100)))}%)`,downloadedBytes}),
-                importImage:async()=>{next.state='importing';await this.save(next);this.deps.progress({vmId:next.vmId,phase:'Preparing macOS…'});const identity=await importCustomerMacStoreImage(this.deps.admission,next.nativeVmId,{imageDigest:next.imageDigest,signal:this.signal(),assertLive:live,onOwnedChild:this.owned},selected);next.configurationSha256=identity.configurationSha256;await this.save(next)}});
+                importImage:async()=>{next.state='importing';await this.save(next);this.deps.progress({vmId:next.vmId,phase:'Preparing macOS…'});const identity=await importCustomerMacStoreImage(this.deps.admission,next.nativeVmId,{imageDigest:next.imageDigest,signal:this.signal(),assertLive:live,onOwnedChild:this.owned},selected);next.configurationSha256=identity.configurationSha256;await this.save(next)}},this.deps.admission);
             }finally{await releaseCustomerMacStoreImageVerification(verification)}
           }
         }

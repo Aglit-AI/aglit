@@ -1,6 +1,7 @@
 # Native Mac development
 
-Start the normal Desktop Electron app with its Vite renderer and embedded API:
+From the synced project checkout, start the normal Desktop Electron app with
+its Vite renderer and embedded API:
 
 ```sh
 pnpm -C packages/desktop-app run dev
@@ -14,35 +15,36 @@ rebuilds and restarts the app for main-process and embedded API edits. Keep the
 isolated Dev profile rather than sharing the profile of an installed Desktop app.
 The default Mac command runs the embedded API; use `dev:all` when also working
 on the separate Public API/Wrangler stack.
-
-Put temporary verification worktrees under an owned, non-group-writable
-directory such as `~/Projects`. The local API refuses to create its signing key
-under a world-writable ancestor such as `/private/tmp`.
+Set `AGLIT_DEV_CREATE_LOCAL_WINDOW=0` when no Desktop window is needed.
 
 ## Mac VM development
 
-New VM setup needs an Apple Silicon Mac and an intact, signed Desktop VM Dev
-artifact with local-source support and the checkout's Electron version.
-`dev` automatically installs or refreshes its cache from a newer compatible
-installed Staging Desktop. If no compatible app is installed, get the signed
-Pipeline artifact, quit Desktop Dev and run:
+On Apple Silicon, `dev` builds and ad-hoc signs the local VM engine with the
+virtualization entitlement. Xcode Command Line Tools must be installed. The
+engine is cached by its native build inputs; JavaScript edits do not re-sign it.
+Dev logs this mode and uses a separate VM disk directory. Packaged apps still
+require the original release signatures.
+
+For guest provisioning, point Dev at a directory with the signed vendor
+bootstrap and the qualified Desktop CLI bootstrap capsule. Dev uses these
+data files, not a packaged app or its engine:
 
 ```sh
-pnpm -C packages/desktop-app run dev:install-vm-harness /absolute/path/to/desktop-vm.app
-pnpm -C packages/desktop-app run dev
+AGLIT_DEV_MAC_BOOTSTRAP_RESOURCES='/absolute/path/to/guest-inputs' \
+  pnpm -C packages/desktop-app run dev
 ```
 
-The signed app is the native VM engine's parent; the renderer, main process and
-embedded API use local development output. JavaScript edits do not require a
-new signature. Production and Mac App Store/Host builds are not development
-harnesses. For renderer or API work that does not need native VMs, use
-`AGLIT_DEV_VM_HARNESS=0 pnpm -C packages/desktop-app run dev`.
-
-On the signing builder, `AGLIT_PACKAGE_DESKTOP_VM_DEV_HARNESS=1` opts the
-existing native Desktop VM packaging flow into a directory-only development
-artifact. It uses the existing VM engine and signing checks, and cannot be
-selected for a GitHub release. Do not re-sign a shipping app to turn it into a
-harness.
+Copy `customer-vendor-bootstrap.zip` and `customer-vendor-bootstrap-archive.json`
+from an existing Desktop build. For registration, include
+`customer-cli-bootstrap.zip` and `customer-cli-bootstrap.json` from a Desktop
+build or its Pipeline CLI capsule cache. The guest still verifies its bootstrap,
+and Desktop checks the CLI archive against its descriptor. VM setup downloads
+the same pinned vendor image as packaged Desktop.
+To reuse an existing OCI prefetch, set `AGLIT_DEV_MAC_VM_IMAGE_CACHE` to the
+absolute path of a private directory containing `manifest.json` and completed
+`<sha256>.blob` layers. Dev stages those layers into the new VM's source
+directory and verifies their digests before importing them. An IPSW is not
+used by this path.
 
 In Computers, verify a new VM by capturing the setup dialog, provisioning
 progress and the running computer after its guest registers. Confirm that the

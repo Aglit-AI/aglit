@@ -11,6 +11,7 @@ import guestArchive from '../../host-setup-shared/src/contracts/customer-mac-sto
 import {runCustomerTartBootstrap,runCustomerMacStoreVendorBootstrap,runCustomerMacStoreIdentity,runCustomerMacStoreAddress,runCustomerMacStoreAdminProbe,runCustomerMacStoreBootstrapReceipt,type CustomerTartBootstrapOptions} from '../controller-support/customer-tart-bootstrap-client';
 import {createHash} from 'node:crypto';
 import {promisify} from 'node:util';
+import {app} from 'electron';
 import {parseComputerSetupResources,type ComputerSetupResources} from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import {macStoreEngineCodePrefix,parseMacStoreEnginePackage,parseMacStoreEngineEvent,parseMacStoreImageImport,parseMacStoreImageRecovery} from '../../host-setup-shared/src/contracts/customer-mac-store-engine';
 
@@ -22,6 +23,8 @@ export const isAdmittedMacVmRuntime=(value:unknown):value is Readonly<AdmittedMa
 export const isAdmittedCustomerMacStoreRuntime=(value:unknown):value is Readonly<AdmittedMacStoreRuntime>=>isAdmittedMacVmRuntime(value)&&value.mode==='store'&&isCustomerMacStoreRuntime();
 export interface AdmittedMacStoreRuntime {readonly mode:'store'|'desktop';readonly vmRoot:string;readonly helper:string;readonly bootstrapArchive:string;readonly bootstrapArchiveSha256:string;readonly bootstrapSha256:string;readonly bootstrapArchiveBytes:number;readonly bootstrapBytes:number}
 const denied = () => Error('Signed macOS VM runtime is unavailable');
+const localDevelopment = () => process.platform === 'darwin' && app?.isPackaged === false && process.env.AGLIT_LOCAL_DESKTOP_VM === '1';
+const engineEnvironment = () => ({PATH:'/usr/bin:/bin:/usr/sbin:/sbin', ...(localDevelopment() ? {AGLIT_LOCAL_DESKTOP_VM:'1'} : {})});
 function held(file:string,maximum:number):Buffer {
   const s=fs.lstatSync(file),stamp=(v:fs.Stats)=>[v.dev,v.ino,v.uid,v.gid,v.mode,v.nlink,v.size,v.mtimeMs,v.ctimeMs].join(':');
   if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||![0,process.getuid?.()].includes(s.uid)||(s.mode&0o022)||s.size<1||s.size>maximum||fs.realpathSync(file)!==file)throw denied();
@@ -38,6 +41,11 @@ export async function admitCustomerMacStoreRuntime(resources:string,sourceCommit
 
 export async function admitDesktopMacVmRuntime(version:string):Promise<Readonly<AdmittedMacStoreRuntime>> {
   if(process.platform!=='darwin'||process.arch!=='arm64'||isCustomerMacStoreRuntime())throw denied();
+  if(localDevelopment()) {
+    const directory=process.env.AGLIT_LOCAL_DESKTOP_VM_RESOURCES;
+    if(!directory)throw Error('Local macOS VM engine is unavailable. Start Desktop with pnpm run dev.');
+    return admitLocalDesktopMacVmRuntime(directory);
+  }
   // Use the native package identity when a separately signed JS update is active.
   const file=path.join(process.resourcesPath,'app.asar.unpacked','dist-electron','desktop-app','build-info.json');
   const bytes=held(file,8*1024**2);
@@ -46,6 +54,27 @@ export async function admitDesktopMacVmRuntime(version:string):Promise<Readonly<
   const runtime=await admitMacVmRuntime(process.resourcesPath,gitCommit,version,'desktop');
   if(!held(file,8*1024**2).equals(bytes))throw denied();
   return runtime;
+}
+
+async function admitLocalDesktopMacVmRuntime(resources:string):Promise<Readonly<AdmittedMacStoreRuntime>> {
+  const helper=path.join(resources,'store-vm-engine');
+  const archiveRoot=process.env.AGLIT_DEV_MAC_BOOTSTRAP_RESOURCES;
+  if(!archiveRoot||!path.isAbsolute(archiveRoot))throw Error('Set AGLIT_DEV_MAC_BOOTSTRAP_RESOURCES to the directory containing the signed guest bootstrap archive and manifest.');
+  const archivePath=path.join(archiveRoot,'customer-vendor-bootstrap.zip');
+  const archive=JSON.parse(held(path.join(archiveRoot,'customer-vendor-bootstrap-archive.json'),65536).toString('utf8'));
+  validateCustomerMacFactorySourceValue(archive.nativeManifest,vendorSchema.$defs.nativeManifest);
+  const native=archive.nativeManifest as {bytes:number;sha256:string};
+  const proof=guestArchive.verifyMacStoreGuestArchive(held(archivePath,1048832),{bytes:native.bytes,sha256:native.sha256});
+  if(proof.archiveBytes!==archive.archiveBytes||proof.archiveSha256!==archive.archiveSha256)throw denied();
+  const options={encoding:'utf8' as const,timeout:30000,maxBuffer:8192,env:engineEnvironment()};
+  const original=held(helper,8*1024**2);
+  await execute('/usr/bin/codesign',['--verify','--strict','-R','=identifier "ai.aglit.desktop.vm-engine" and entitlement["com.apple.security.virtualization"] exists',helper],options);
+  const result=await execute(helper,['--context'],options);
+  if(result.stderr||parseMacStoreEngineEvent(parseFactoryJson(result.stdout.trim())).phase!=='context-ready'||!held(helper,8*1024**2).equals(original))throw denied();
+  const vmRoot=path.join(os.userInfo().homedir,'Library/Application Support/Aglit Desktop Dev Virtual Machines');
+  const admitted=Object.freeze({mode:'desktop' as const,vmRoot,helper,bootstrapArchive:archivePath,bootstrapArchiveSha256:proof.archiveSha256,bootstrapSha256:native.sha256,bootstrapArchiveBytes:proof.archiveBytes,bootstrapBytes:native.bytes});
+  admittedPackages.add(admitted);
+  return admitted;
 }
 
 async function admitMacVmRuntime(resources:string,sourceCommit:string,version:string,mode:AdmittedMacStoreRuntime['mode']):Promise<Readonly<AdmittedMacStoreRuntime>> {
@@ -66,7 +95,7 @@ async function admitMacVmRuntime(resources:string,sourceCommit:string,version:st
   if(proof.archiveBytes!==archive.archiveBytes||proof.archiveSha256!==archive.archiveSha256)throw denied();
   const bytes=held(helper,8*1024**2),prefix=macStoreEngineCodePrefix(bytes);
   if(prefix.bytes!==descriptor.codePrefixBytes||prefix.sha256!==descriptor.codePrefixSha256)throw denied();
-  const options={encoding:'utf8' as const,timeout:30000,maxBuffer:8192,env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}};
+  const options={encoding:'utf8' as const,timeout:30000,maxBuffer:8192,env:engineEnvironment()};
   const vmRoot=mode==='store'?path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms'):
     path.join(os.userInfo().homedir,'Library/Application Support/Aglit Desktop Virtual Machines');
   try {
@@ -89,7 +118,7 @@ export interface MacStoreVmIdentity {
 export async function inspectStoppedDesktopMacVm(admission:Readonly<AdmittedMacStoreRuntime>,identity:MacStoreVmIdentity):Promise<void> {
   if(!isAdmittedMacVmRuntime(admission)||admission.mode!=='desktop')throw denied();
   const request={kind:'aglit-desktop-mac-vm-inspect-v1',vmId:identity.vmId,vmDirectory:path.join(admission.vmRoot,identity.vmId),configurationSha256:identity.configurationSha256};
-  const child=spawn(admission.helper,['--inspect'],{env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin'},stdio:['pipe','pipe','pipe'],signal:AbortSignal.timeout(5000)});
+  const child=spawn(admission.helper,['--inspect'],{env:engineEnvironment(),stdio:['pipe','pipe','pipe'],signal:AbortSignal.timeout(5000)});
   const result=await new Promise<string>((resolve,reject)=>{
     let output='', invalid=false;
     child.stdout.on('data',chunk=>{if(output.length+chunk.length>4096){invalid=true;child.kill()}else output+=chunk.toString('utf8');});
@@ -112,7 +141,7 @@ export async function assertCustomerMacStoreImageCapacity(admission:Readonly<Adm
   // resume operation reports any actual storage failure without blocking a
   // preserved allocation merely because the host has less than 10 GB free.
   if(options.mode==='resume')return;
-  const child=spawn(admission.helper,['--image-capacity'],{env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin'},stdio:['pipe','pipe','pipe']});
+  const child=spawn(admission.helper,['--image-capacity'],{env:engineEnvironment(),stdio:['pipe','pipe','pipe']});
   let output=Buffer.alloc(0),invalid=false,expired=false,stderrBytes=0;const abort=()=>{expired=true;child.stdin.end()};
   options.signal.addEventListener('abort',abort,{once:true});const timer=setTimeout(abort,30000);
   const closed=new Promise<{code:number|null;signal:NodeJS.Signals|null}>(resolve=>{child.once('error',()=>{invalid=true});child.once('close',(code,signal)=>resolve({code,signal}))});
@@ -151,7 +180,7 @@ export async function importCustomerMacStoreImage(admission:Readonly<AdmittedMac
   // Exclusive intent prevents unknown or interrupted imports from being replayed.
   fs.writeFileSync(attempt,JSON.stringify({kind:'aglit-mac-store-image-import-attempt-v2',vmId,imageDigest:options.imageDigest})+'\n',{flag:'wx',mode:0o600});
   importingIds.add(vmId);
-  const child=spawn(admission.helper,['--import-image'],{env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin'},stdio:['pipe','pipe','pipe']});
+  const child=spawn(admission.helper,['--import-image'],{env:engineEnvironment(),stdio:['pipe','pipe','pipe']});
   let output=Buffer.alloc(0),stderrBytes=0,invalid=false,spawnError=false,canceled=false;
   child.stdout.on('data',(data:Buffer)=>{if(output.length+data.length>8192){invalid=true;child.stdin.end()}else{const previous=output;output=Buffer.concat([previous,data]);previous.fill(0)}});
   child.stderr.on('data',(data:Buffer)=>{stderrBytes+=data.length;data.fill(0);invalid=true;child.stdin.end()});
@@ -227,7 +256,7 @@ export async function recoverCustomerMacStoreImage(admission:Readonly<AdmittedMa
   await options.assertIdle();if(options.signal.aborted)throw denied();
   const invocation=path.join(directory,'image-import-recovery-attempt.json');
   fs.writeFileSync(invocation,JSON.stringify(request)+'\n',{flag:'wx',mode:0o600});recoveringIds.add(vmId);
-  const child=spawn(admission.helper,['--recover-import'],{env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin'},stdio:['pipe','pipe','pipe']});
+  const child=spawn(admission.helper,['--recover-import'],{env:engineEnvironment(),stdio:['pipe','pipe','pipe']});
   let output=Buffer.alloc(0),invalid=false,stderrBytes=0,canceled=false;
   const abort=()=>{canceled=true;child.stdin.end()};options.signal.addEventListener('abort',abort,{once:true});const timer=setTimeout(abort,30000);
   const closed=new Promise<{code:number|null;signal:NodeJS.Signals|null}>(resolve=>{child.once('error',()=>{invalid=true});child.once('close',(code,signal)=>resolve({code,signal}))});
@@ -274,7 +303,7 @@ export class CustomerMacStoreVm {
       vmDirectory:directory,configurationSha256:identity.configurationSha256};
     if(importingIds.has(identity.vmId)||activeVmIds.has(identity.vmId)||recoveringIds.has(identity.vmId))throw denied();
     activeVmIds.add(identity.vmId);
-    const child=spawn(admission.helper,['--run'],{env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin'},stdio:['pipe','pipe','pipe']});
+    const child=spawn(admission.helper,['--run'],{env:engineEnvironment(),stdio:['pipe','pipe','pipe']});
     this.child=child;this.pid=child.pid??0;
     let resolveReady!:()=>void,rejectReady!:(error:Error)=>void,closed=false,invalid=false,eventCount=0,buffer=Buffer.alloc(0),stderrBytes=0,everRunning=false,nativeFailure:Error|undefined,nativeCode:string|undefined;
     this.ready=new Promise<void>((resolve,reject)=>{resolveReady=resolve;rejectReady=reject});
