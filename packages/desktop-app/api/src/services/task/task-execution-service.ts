@@ -8306,6 +8306,20 @@ export class TaskExecutionService {
         });
         return 'paused';
       }
+      // A delegated employee task that ends its turn with a final reply and no open
+      // todos is done: the checklist cannot complete it, so it used to stay "running"
+      // forever and the manager never saw it finish (EFTO-422 case 1, EFTO-439).
+      // Hand it to the manager for review instead.
+      if (
+        terminalReason.type === 'final_message' &&
+        task.delegatedExecution?.role === 'employee' &&
+        task.status !== 'ready_for_review' && task.status !== 'completed' &&
+        sessionId && employeeId &&
+        !(await this.sessionTodoService.getSummary(employeeId, sessionId)).unresolvedItems
+          .some(item => item.type !== 'message')
+      ) {
+        task = await this.taskService.updateTask(task.id, { status: 'ready_for_review' });
+      }
       const timeTrigger = getTimeTrigger(task.trigger);
       const recurringReportHandoff =
         Boolean(task.chatSessionId) &&
