@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+// node --test strips types at runtime and needs the real .ts path; the app tsconfig does not enable allowImportingTsExtensions.
+// @ts-ignore TS5097
 import { chatDraftStorageKey, decodeSessionDraft, encodeSessionDraft, writeSessionDraft } from './sessionDraftStorage.ts';
 
 test('clearing a sent draft leaves nothing to restore after a reload', () => {

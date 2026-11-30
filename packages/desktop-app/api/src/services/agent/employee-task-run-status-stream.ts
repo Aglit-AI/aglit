@@ -9,7 +9,24 @@ import { RemoteSessionService } from '../remote/remote-session-service';
 import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
 import { TaskService } from '../task/task-service';
 import { authorizeTaskAction } from '../tool/first-party-providers/system/tools/task-action-authorization';
-import { enrolledEmployeeTaskSourceDeviceId } from './employee-tool-execution-support';
+import { enrolledEmployeeTaskSourceDeviceId, isEnrolledEmployeeTaskSource } from './employee-tool-execution-support';
+
+/** Validates a versioned private task-run watch request; responds and returns false when it is not admitted. */
+export async function admitEmployeeTaskRunWatch(req: RemoteAccessRequest, res: Response, storage: FileStorageManager,
+  watch: { version: unknown; stableId: unknown; args: Record<string, any>; acceptsStream: boolean; scoped: boolean }): Promise<boolean> {
+  const { args } = watch;
+  if (watch.version !== 1 || watch.stableId !== 'p1_task' || args.action !== 'get_run' ||
+      typeof args.taskId !== 'string' || !args.taskId.trim() || typeof args.runId !== 'string' || !args.runId.trim() ||
+      watch.scoped || args.employee_id !== undefined || !watch.acceptsStream) {
+    res.status(400).json({ error: 'Invalid private employee task-run watch' });
+    return false;
+  }
+  if (!(await isEnrolledEmployeeTaskSource(req, storage).catch(() => false))) {
+    res.status(403).json({ error: 'Enrolled employee computer required' });
+    return false;
+  }
+  return true;
+}
 
 export async function streamEmployeeTaskRunStatus(req: RemoteAccessRequest, res: Response, storage: FileStorageManager,
   employeeId: string, taskId: string, runId: string): Promise<void> {

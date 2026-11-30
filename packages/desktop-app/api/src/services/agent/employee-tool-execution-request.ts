@@ -453,18 +453,10 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
         return;
       }
 
-      const watchTaskRun = _meta.privateEmployeeTaskRunWatch !== undefined;
-      if (watchTaskRun) {
-        if (_meta.privateEmployeeTaskRunWatch !== 1 || stableId !== 'p1_task' || args.action !== 'get_run' ||
-            typeof args.taskId !== 'string' || !args.taskId.trim() || typeof args.runId !== 'string' || !args.runId.trim() ||
-            requestSessionId || requestSessionPathHint || args.employee_id !== undefined ||
-            delegatedCreate || delegatedCancel || delegatedApproval || !req.accepts('text/event-stream')) {
-          return res.status(400).json({ error: 'Invalid private employee task-run watch' });
-        }
-        if (!(await isEnrolledEmployeeTaskSource(req as RemoteAccessRequest, this.ports.storageManager).catch(() => false))) {
-          return res.status(403).json({ error: 'Enrolled employee computer required' });
-        }
-      }
+      const taskRunWatch = _meta.privateEmployeeTaskRunWatch === undefined ? null : await import('./employee-task-run-status-stream');
+      if (taskRunWatch && !(await taskRunWatch.admitEmployeeTaskRunWatch(req as RemoteAccessRequest, res, this.ports.storageManager, {
+        version: _meta.privateEmployeeTaskRunWatch, stableId, args, acceptsStream: Boolean(req.accepts('text/event-stream')),
+        scoped: Boolean(requestSessionId || requestSessionPathHint || delegatedCreate || delegatedCancel || delegatedApproval) }))) return;
 
       if (
         await forwardTerminalRequestToOwner(req, res, this.ports.storageManager, {
@@ -923,9 +915,7 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
         return;
       }
 
-      if (watchTaskRun && requiresRuntimeApproval) {
-        return res.status(403).json({ error: 'This task-run watch requires an approved tool session' });
-      }
+      if (taskRunWatch && requiresRuntimeApproval) return res.status(403).json({ error: 'This task-run watch requires an approved tool session' });
       if (requiresRuntimeApproval) {
         const approved = await requestToolExecutionApproval.call(this as unknown as ToolExecutionApprovalContext, {
           req,
@@ -955,12 +945,7 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
         ({ pendingToolStartEmitted, pendingToolExecutionIdFromApproval, approvalStatusForMetadata } = approved);
       }
 
-      if (watchTaskRun) {
-        const { streamEmployeeTaskRunStatus } = await import('./employee-task-run-status-stream');
-        return await streamEmployeeTaskRunStatus(req as RemoteAccessRequest, res, this.ports.storageManager,
-          employeeId, args.taskId, args.runId);
-      }
-
+      if (taskRunWatch) return await taskRunWatch.streamEmployeeTaskRunStatus(req as RemoteAccessRequest, res, this.ports.storageManager, employeeId, args.taskId, args.runId);
       await dispatchEmployeeTool.call(this as unknown as ToolExecutionDispatchContext, {
         req,
         res,
