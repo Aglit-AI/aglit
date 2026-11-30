@@ -8,6 +8,8 @@ import {
 } from '../chat/task-lifecycle-context';
 import { isInternalQueuedMessageSource } from '../chat/hidden-user-message-projection';
 import { container, inject, singleton, delay } from 'tsyringe';
+import { ComputerMetricsService } from '../core/computer-metrics-service';
+import { attachResourcePressureHint } from './resource-pressure-hint';
 
 import { runWithLoggingContext } from '../../utils/logging-context';
 import { attachSessionResourceLink } from './session-resource-links';
@@ -592,6 +594,11 @@ export class ToolsProviderService extends ToolRegistry {
               enrichedContext.sessionId
             ) === true,
         });
+        finalResult = attachResourcePressureHint(
+          finalResult,
+          `${enrichedContext.employeeId}:${enrichedContext.sessionId}`,
+          () => container.resolve(ComputerMetricsService).getMetrics()
+        );
       }
 
       // Tool implementations may retain the model-supplied reason for approvals and internal
