@@ -1,6 +1,8 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown } from 'lucide-react';
+import { Check, ChevronDown } from 'lucide-react';
+import { NotificationActions } from './notifications/NotificationActions';
+import { glassButtonClass, glassPrimaryClass } from './glass/LiquidGlass';
 import { OverlayLayerContext } from './overlayLayer';
 import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import { useNotificationTodo } from './notifications/ChatTodoButton';
@@ -22,7 +24,7 @@ import type { SendMessageAttachmentInput } from '../api/runtime-api';
 
 /** Progress and failure wording for the result line: "Cancelling EFTO-1…", "Cancel failed: …". */
 const ACTION_WORDS = { send: ['Sending to', 'Send failed'], cancel: ['Cancelling', 'Cancel failed'], reassign: ['Reassigning', 'Reassign failed'], complete: ['Completing', 'Completion failed'] } as const;
-const taskActionClass = 'min-h-10 min-w-0 rounded-full border border-[var(--aglit-color-border)] px-2 py-2 text-xs font-medium text-[var(--aglit-color-text)] transition hover:enabled:bg-current/10 disabled:cursor-not-allowed disabled:opacity-50';
+const taskActionClass = `${glassButtonClass} min-h-11 min-w-0 px-3 text-xs sm:text-sm`;
 
 function CancelTaskReasons({ disabled, onSelect }: { disabled: boolean; onSelect: (reason: TaskCancellationResolution) => void }) {
   const [open, setOpen] = useState(false);
@@ -250,6 +252,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
       </>}
       {latestReply && row.lastReplyTruncated && <p className="text-xs text-[var(--aglit-color-secondary)]">Open the task chat to read the rest of the reply.</p>}
     </div>
+    <NotificationActions>
     {taskId ? <div className="space-y-2">
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <TaskContinueButton disabled={locked} className={taskActionClass} onClick={sendContinue} />
@@ -263,14 +266,14 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
           onClick={() => setExpanded(value => !value)} className={taskActionClass}>
           Reassign
         </button>
-        <button type="button" disabled={locked} className={taskActionClass}
+        <button type="button" disabled={locked} className={`${taskActionClass} ${glassPrimaryClass} gap-1.5`}
           onClick={() => void runAction('complete', async () => {
             await updateTask.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
             clearCardDraft(draftKey);
             confirmThenLeave({ action: 'complete', result: 'ok', message: `Marked ${label} complete.` });
-          })}>{busy === 'complete' ? 'Completing…' : 'Complete Task'}</button>
+          })}><Check size={15} className="shrink-0" aria-hidden="true" />{busy === 'complete' ? 'Completing…' : 'Complete Task'}</button>
       </div>
-      {taskId && expanded && <div id={reassignPanel}>
+      {taskId && expanded && <div id={reassignPanel} data-swipe-ignore className="max-h-[24dvh] overflow-y-auto overscroll-contain rounded-xl border border-[var(--aglit-color-border)] p-3">
         <TaskReassignForm scope={scope} taskId={taskId} disabled={Boolean(busy && busy !== 'reassign') || confirmed}
           onBusyChange={value => { inFlight.current = value; setBusy(value ? 'reassign' : null); }}
           onPendingChange={setTransferPending} onCompleted={() => confirmThenLeave()}
@@ -282,6 +285,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
       attachmentStorageKey={attachmentKey} followUpMessage={draft} onMessageChange={setDraft}
       onSendClick={() => void send()}
       followUpDisabled={locked} isLoadingOverride={busy === 'send'} placeholder="Tell it what to do…" /></div>
+    </NotificationActions>
   </>;
 
   return <ChatScreenStage scope={scope} top={chrome.top} onOpenScreen={chrome.onOpenScreen}
