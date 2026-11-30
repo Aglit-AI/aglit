@@ -37,15 +37,15 @@ const terminalRun = status => status === 'skipped' || terminal.has(status);
 const stagingSnapshotSteps=new Map([
   ...['staging','staging-mike','staging-miki','staging-milly','staging-brian']
     .map(key=>['packages/chrome-extension/'+key,'staging:update']),
-  ['packages/desktop-app/build','desktop:staging-application'],
-  ['packages/desktop-app/apply','desktop:staging-application-apply'],
+  ['packages/cli/staging-app/build','desktop:staging-application'],
+  ['packages/cli/staging-app/apply','desktop:staging-application-apply'],
 ]);
 const stagingSnapshotStep=(packagePath,node)=>Boolean(node&&node.manualApproval!==true&&!node.agent&&!node.shellCommand&&
   typeof node.command==='string'&&stagingSnapshotSteps.get(packagePath+'/'+node.key)===node.command);
 
 function recordFastLaneSkip(run, node, command, attempt, receipt) {
   if (attempt.status !== 'succeeded' || receipt.exitCode !== 0 || attempt.closureConfirmed !== true ||
-      run.packagePath !== 'packages/desktop-app' || !stagingSnapshotStep(run.packagePath, node) ||
+      run.packagePath !== 'packages/cli' || !stagingSnapshotStep(run.packagePath, node) ||
       command.cancelRequestedAt || run.cancelRequestedAt || !receipt.result) return;
   let report;
   try {
