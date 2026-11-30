@@ -236,7 +236,6 @@ const isAssistantThoughtMessage = (message: SessionMessage | null | undefined): 
   Boolean(message && getChatCardKind(message) === 'thought');
 
 const EXAMPLE_CAROUSEL_AUTO_SWIPE_INTERVAL_MS = 4200;
-const EXAMPLE_CAROUSEL_AUTO_SWIPE_DURATION_MS = 1800;
 const TIMELINE_OLDER_HISTORY_TRIGGER_PX = 72;
 // Mount only the newest rows. Older loaded rows are rebuilt synchronously, with
 // the reading position restored before paint, once the reader scrolls within
@@ -3070,7 +3069,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const [compactCarouselPageIndex, setCompactCarouselPageIndex] = useState(0);
   const compactCarouselNodeRef = useRef<HTMLDivElement | null>(null);
   const compactCarouselPageIndexRef = useRef(0);
-  const autoSwipeRafRef = useRef<number | null>(null);
   const [carouselAutoSwipeDisabled, setCarouselAutoSwipeDisabled] = useState(false);
   const carouselAutoSwipeDisabledRef = useRef(false);
 
@@ -3124,26 +3122,17 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       if (node.offsetWidth <= 0) {
         return;
       }
-      const pages = node.children;
-      if (pages.length === 0) {
+      const pageCount = node.children.length;
+      if (pageCount === 0) {
         setCompactCarouselPageIndex(previous => (previous === 0 ? previous : 0));
         return;
       }
-
-      const containerRect = node.getBoundingClientRect();
-      const containerCenter = containerRect.left + containerRect.width / 2;
-      let closestPageIndex = 0;
-      let closestDistance = Infinity;
-
-      for (let i = 0; i < pages.length; i++) {
-        const pageRect = pages[i].getBoundingClientRect();
-        const pageCenter = pageRect.left + pageRect.width / 2;
-        const distance = Math.abs(pageCenter - containerCenter);
-        if (distance < closestDistance) {
-          closestDistance = distance;
-          closestPageIndex = i;
-        }
-      }
+      // Pages are one viewport wide, so the page follows from scrollLeft alone.
+      // Measuring every page rect here forced a layout on each scroll frame.
+      const closestPageIndex = Math.max(
+        0,
+        Math.min(pageCount - 1, Math.round(node.scrollLeft / Math.max(1, node.clientWidth)))
+      );
 
       setCompactCarouselPageIndex(previous =>
         previous === closestPageIndex ? previous : closestPageIndex
@@ -3191,35 +3180,27 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       return;
     }
 
+    // The browser animates the scroll natively. A JavaScript frame loop per
+    // carousel kept the /chats renderer busy, since every empty chat card has one.
     const animateScrollTo = (targetLeft: number) => {
-      if (autoSwipeRafRef.current != null) {
-        window.cancelAnimationFrame(autoSwipeRafRef.current);
-        autoSwipeRafRef.current = null;
-      }
-      const startLeft = node.scrollLeft;
-      const delta = targetLeft - startLeft;
-      if (Math.abs(delta) < 1) {
-        node.scrollLeft = targetLeft;
+      if (Math.abs(targetLeft - node.scrollLeft) < 1) {
         return;
       }
-      const startTs = performance.now();
-      const step = (ts: number) => {
-        const elapsed = ts - startTs;
-        const t = Math.max(0, Math.min(1, elapsed / EXAMPLE_CAROUSEL_AUTO_SWIPE_DURATION_MS));
-        // easeInOutSine for very gentle page transitions
-        const eased = -(Math.cos(Math.PI * t) - 1) / 2;
-        node.scrollLeft = startLeft + delta * eased;
-        if (t < 1) {
-          autoSwipeRafRef.current = window.requestAnimationFrame(step);
-        } else {
-          autoSwipeRafRef.current = null;
-        }
-      };
-      autoSwipeRafRef.current = window.requestAnimationFrame(step);
+      node.scrollTo({ left: targetLeft, behavior: 'smooth' });
     };
 
+    // Only swipe while the carousel is on screen and the tab is visible.
+    let onScreen = true;
+    const observer =
+      typeof IntersectionObserver === 'function'
+        ? new IntersectionObserver(entries => {
+            for (const entry of entries) onScreen = entry.isIntersecting;
+          })
+        : null;
+    observer?.observe(node);
+
     const intervalId = window.setInterval(() => {
-      if (carouselAutoSwipeDisabledRef.current) {
+      if (carouselAutoSwipeDisabledRef.current || !onScreen || document.hidden) {
         return;
       }
       const nextIndex = (compactCarouselPageIndexRef.current + 1) % swipeablePageCount;
@@ -3228,10 +3209,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
     return () => {
       window.clearInterval(intervalId);
-      if (autoSwipeRafRef.current != null) {
-        window.cancelAnimationFrame(autoSwipeRafRef.current);
-        autoSwipeRafRef.current = null;
-      }
+      observer?.disconnect();
     };
   }, [
     carouselAutoSwipeDisabled,

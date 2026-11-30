@@ -303,7 +303,7 @@ html .aglit-header-segment :is(.aglit-remote-header-icon-button, .aglit-new-chat
   to { opacity: 1; transform: none; }
 }
 @keyframes aglit-route-out { to { opacity: 0; } }
-@keyframes aglit-shimmer { from { background-position: 150% 0; } to { background-position: -50% 0; } }
+@keyframes aglit-shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 .aglit-motion-pop { animation: aglit-pop-in 170ms var(--aglit-ease-out) both; }
 .aglit-motion-pop[data-motion-state='closed'] { animation: aglit-pop-out 120ms ease-in both; }
 .aglit-motion-page { animation: aglit-page-in 220ms var(--aglit-ease-out) both; }
@@ -323,10 +323,22 @@ html .aglit-header-segment :is(.aglit-remote-header-icon-button, .aglit-new-chat
 /* Desktop previews fade over the device icon once a frame has painted. */
 .aglit-motion-thumb { opacity: 0; transition: opacity 220ms ease-out; }
 .aglit-motion-thumb[data-painted='true'] { opacity: 1; }
+/* The shimmer moves a transform-only overlay so the compositor runs it. Animating
+   background-position restyled and repainted every bar on the main thread each
+   frame; /chats mounts dozens of bars, which held the Console renderer near a core. */
 .aglit-skeleton-bar {
+  position: relative;
+  overflow: hidden;
   border-radius: 6px;
-  background: linear-gradient(90deg, var(--aglit-sunken, #eceef1) 25%, color-mix(in srgb, var(--aglit-sunken, #eceef1) 55%, transparent) 50%, var(--aglit-sunken, #eceef1) 75%);
-  background-size: 200% 100%;
+  background: var(--aglit-sunken, #eceef1);
+}
+.aglit-skeleton-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--aglit-color-surface, #fff) 45%, transparent), transparent);
+  transform: translateX(-100%);
+  will-change: transform;
   animation: aglit-shimmer 1.4s linear infinite;
 }
 /* Header buttons press in like native controls. */
@@ -346,7 +358,7 @@ html.aglit-route-transition::view-transition-new(root) { animation: aglit-route-
 @media (prefers-reduced-motion: reduce) {
   .aglit-motion-pop, .aglit-motion-page, .aglit-motion-fade, .aglit-motion-dialog,
   .aglit-motion-pop[data-motion-state='closed'], .aglit-motion-page[data-motion-state='closed'],
-  .aglit-skeleton-bar { animation: none; }
+  .aglit-skeleton-bar::after { animation: none; }
   .aglit-motion-thumb { transition: none; }
   html .aglit-header-segment :is(.aglit-remote-header-icon-button, .aglit-new-chat-account-button) { transition: none; }
   html .aglit-header-segment :is(.aglit-remote-header-icon-button, .aglit-new-chat-account-button):active { transform: none; }
