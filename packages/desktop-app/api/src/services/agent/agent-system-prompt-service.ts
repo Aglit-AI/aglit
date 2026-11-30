@@ -157,7 +157,11 @@ function formatTodosForSystemPrompt(todos?: SessionTodoItem[] | null): string | 
     return null;
   }
 
+  // Completion guidance is stated once. Repeating it under every open todo added
+  // ~1 KB per todo to every turn (70 open todos ≈ 70 KB), which kept long chats
+  // at the context limit and made them compact back-to-back.
   const lines: string[] = ['Current TODOs:'];
+  let open = 0;
   for (const todo of todos) {
     const statusIcon =
       todo.status === 'completed'
@@ -169,10 +173,9 @@ function formatTodosForSystemPrompt(todos?: SessionTodoItem[] | null): string | 
             : 'â—‹';
     const statusLabel = `[${todo.status}]`;
     lines.push(`  ${statusIcon} ${statusLabel} ${todo.content} (id: ${todo.id})`);
-    if (todo.status !== 'completed' && todo.status !== 'cancelled') {
-      lines.push(`    ${TODO_COMPLETION_GUIDANCE}`);
-    }
+    if (todo.status !== 'completed' && todo.status !== 'cancelled') open += 1;
   }
+  if (open > 0) lines.push(`  For each open todo: ${TODO_COMPLETION_GUIDANCE}`);
 
   return lines.join('\n');
 }

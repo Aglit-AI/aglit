@@ -900,9 +900,6 @@ export class TodoTool extends BaseTool {
                 const typeLabel = item.type === 'message' ? '[msg]' : '[todo]';
                 let line = `${idx + 1}. ${symbol} ${typeLabel} [${item.status}] ${item.content}`;
                 line += ` (id: ${item.id})`;
-                if (item.status !== 'completed' && item.status !== 'cancelled') {
-                  line += `\n   ${TODO_COMPLETION_GUIDANCE}`;
-                }
 
                 if (item.proof) {
                   const isManualUserCompletion =
@@ -930,7 +927,10 @@ export class TodoTool extends BaseTool {
               })
               .join('\n');
 
-      const summaryText = `\nSummary: ${summary.total} total | ${summary.pending} pending | ${summary.inProgress} in progress | ${summary.completed} completed | ${summary.cancelled} cancelled`;
+      // Guidance once per view, not once per open todo (it is ~1 KB each).
+      const openCount = items.filter(item => item.status !== 'completed' && item.status !== 'cancelled').length;
+      const summaryText = `\nSummary: ${summary.total} total | ${summary.pending} pending | ${summary.inProgress} in progress | ${summary.completed} completed | ${summary.cancelled} cancelled` +
+        (openCount > 0 ? `\n\nFor each open todo: ${TODO_COMPLETION_GUIDANCE}` : '');
 
       const viewResult = {
         items: formattedItems,
