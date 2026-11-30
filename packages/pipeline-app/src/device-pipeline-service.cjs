@@ -25,6 +25,7 @@ const {isRunPromoted,promotionPrerequisitesComplete}=require('./pipeline-promoti
 const openRuns=require('./pipeline-open-runs.cjs');
 const {openRunIds,syncActiveRun,isOpenRun,openRun,closeRun}=openRuns;
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
+const stepRelease = require('./pipeline-step-release.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
 const {runnerWaitReason}=require('./pipeline-controller-protocol.cjs');
 const MAX_REPOSITORIES = 64, MAX_PIPELINES = 512, MAX_HISTORY = 1000;
@@ -645,19 +646,59 @@ function createDevicePipelineService(options = {}) {
     }
     return false;
   }
-  function laneHeld(directory,exceptRunId){
+  function laneHeld(directory,exceptRunId,forRelease=false){
     const reusable=require('./pipeline-build-source.cjs');
     for(const value of Object.values(state.pipelines))for(const runId of openRunIds(value)){
       if(runId===exceptRunId)continue;
-      let run;try{run=getRunRecord(value.id,runId);}catch{continue;}
+      let run;try{run=getRunRecord(value.id,runId);}catch{if(forRelease)return true;continue;}
       const admittedSource=run.cacheReuse?.source?.layout==='reusable-v1'?run.buildDirectory:undefined;
       for(const command of run.commands){
         const node=run.nodes.find(item=>item.key===command.key);
         const selected=node?.branch?reusable.buildSourceDirectory(branchCache(run,node.branch),admittedSource):run.buildDirectory;
+        if(forRelease&&selected===directory&&(command.status==='pending'||command.status==='running'||
+          command.attempts.some(attempt=>attempt.closureConfirmed!==true)))return true;
         if(selected===directory&&command.attempts.some(attempt=>attempt.kind!=='remote'&&['running','interrupted'].includes(attempt.status)&&attempt.closureConfirmed!==true))return true;
       }
     }
     return false;
+  }
+  // A publish can be followed by verification or a gated deploy in the same lane.
+  // Revisit it when those steps close, using the publisher's original receipt.
+  function releasePublishedLanes(run){
+    if(run.cacheReuse?.source?.layout!=='reusable-v1'||run.cancelRequestedAt)return;
+    const reusable=require('./pipeline-build-source.cjs');
+    const nodeOf=command=>run.nodes.find(node=>node.key===command.key);
+    const laneOf=node=>node?.branch?reusable.buildSourceDirectory(branchCache(run,node.branch),run.buildDirectory):run.buildDirectory;
+    const settled=new Set(['succeeded','skipped','superseded']);
+    for(const command of run.commands){
+      const attempt=command.attempts.at(-1),node=nodeOf(command);
+      if(command.status!=='succeeded'||attempt?.kind!=='command'||attempt.closureConfirmed!==true||
+        attempt.outputRelease||!stepRelease.isPublishStep(node))continue;
+      try{
+        const lane=laneOf(node);
+        const laneSettled=run.commands.every(other=>{
+          const otherNode=nodeOf(other);
+          return otherNode&&(laneOf(otherNode)!==lane||settled.has(other.status)&&
+            other.attempts.every(item=>item.closureConfirmed===true));
+        });
+        if(!laneSettled)continue;
+        const directory=attemptDirectory(run,attempt);
+        const launch=read(path.join(directory,'launch.json'),null);
+        if(!launch||launch.token!==attempt.token||launch.runId!==run.id||launch.sourceCommit!==run.sourceCommit||
+          launch.buildDirectory!==lane||launch.script!==node.command||launch.shellCommand!==node.shellCommand)continue;
+        const receipt=read(path.join(directory,'receipt.json'),null);
+        // Older supervisors did not issue workspace disposition and may have
+        // published before this controller could track this lane's closure.
+        if(!receipt?.workspaceRelease)continue;
+        const source=reusable.readBuildSourceReceipt(lane);
+        // A different source projection may have reused this lane at the same SHA.
+        if(source.sourceCommit!==run.sourceCommit||!(Date.parse(source.completedAt)<=Date.parse(receipt.startedAt)))continue;
+        const result=stepRelease.releasePublishedOutputs({lane,node,attempt,receipt,runId:run.id,
+          sourceCommit:run.sourceCommit,laneSettled,laneHeld:laneHeld(lane,run.id,true)});
+        attempt.outputRelease={state:result.state,reason:result.reason,removed:result.removed.length,
+          freedKilobytes:result.freedKilobytes,pressure:result.pressure};
+      }catch(error){attempt.outputRelease={state:'retained',reason:'release-error',error:String(error?.message||error).slice(0,200)};}
+    }
   }
   // Deploy or redeploy one stage's candidate. Manual-approval stages: this call
   // IS the one-time approval (same binding and receipt as promoteRun). Bypass
@@ -1224,6 +1265,7 @@ function createDevicePipelineService(options = {}) {
     settleTimedOutAgents(run);
     await observeRetainedRepairs(run);
     settleCancelledSteps(run);
+    releasePublishedLanes(run);
     // A later command's preparation failure must not hide an already completed
     // native result from this workflow's durable history.
     if(JSON.stringify(run)!==beforeReconcile)saveRun(run);

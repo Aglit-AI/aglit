@@ -30,6 +30,17 @@ async function supervise(file) {
   const receipt = {token:plan.token, supervisorPid:process.pid, supervisorIdentity:nativeProcessIdentity(), startedAt:new Date().toISOString(), status:'running'};
   atomic(plan.receiptPath, receipt);
   let commandAdmissionStarted=false;
+  let workspace, workspaceIdentity;
+  function releaseWorkspace(){
+    if(!workspaceIdentity)return;
+    try{
+      const current=fs.lstatSync(workspace);
+      if(!current.isDirectory()||current.isSymbolicLink()||current.dev!==workspaceIdentity.dev||
+        current.ino!==workspaceIdentity.ino||fs.realpathSync(workspace)!==workspace)return 'retained';
+      fs.rmSync(workspace,{recursive:true});
+      return 'released';
+    }catch(error){return error.code==='ENOENT'?'released':'retained';}
+  }
   try {
     // Publication acceptance requires a real supervisor occurrence before any child runs.
     if (plan.cliAcceptanceControlPath !== undefined && !receipt.supervisorIdentity.birth)
@@ -44,9 +55,15 @@ async function supervise(file) {
     }
     for(const key of ['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT','AGLIT_DEPLOY_CONFIG_ROOT','AGLIT_PIPELINE_RUNNER_CONFIG'])delete inherited[key];
     const resultFile=path.join(path.dirname(plan.receiptPath),'command-result.json');
+    // The attempt owns scratch only. Package outputs, receipts and the reusable
+    // source remain under their existing build and publication owners.
+    workspace=fs.mkdtempSync(path.join(fs.realpathSync(path.dirname(plan.receiptPath)),'tmp-'));
+    workspaceIdentity=fs.lstatSync(workspace);
+    for(const key of Object.keys(inherited))if(/^(TMPDIR|TEMP|TMP)$/i.test(key))delete inherited[key];
     const environment={...inherited,...plan.nativeEnvironment, AGLIT_PIPELINE_RUN_ID:plan.runId,
       AGLIT_PIPELINE_SOURCE_COMMIT:plan.sourceCommit, AGLIT_PIPELINE_CONFIG_REVISION:plan.configRevision,
-      AGLIT_PIPELINE_CACHE_DIRECTORY:plan.cacheDirectory,AGLIT_PIPELINE_RESULT_FILE:resultFile,AGLIT_PIPELINE_PENDING_RESULT_VERSION:'1'};
+      AGLIT_PIPELINE_CACHE_DIRECTORY:plan.cacheDirectory,AGLIT_PIPELINE_RESULT_FILE:resultFile,AGLIT_PIPELINE_PENDING_RESULT_VERSION:'1',
+      TMPDIR:workspace,TMP:workspace,TEMP:workspace};
     if(plan.cliAcceptanceControlPath!==undefined){
       const commandPackage=path.relative(plan.buildDirectory,plan.cwd).split(path.sep).join('/');
       if(!(['deploy','deploy:verify-production'].includes(plan.script)&&commandPackage==='packages/cli'||require('./pipeline-cli-origin-acceptance.cjs').isPublicationCommand(commandPackage,plan.script))||typeof plan.cliAcceptanceControlPath!=='string'||!path.isAbsolute(plan.cliAcceptanceControlPath)||path.basename(plan.cliAcceptanceControlPath)!=='sdk-ipc.json'||path.basename(path.dirname(plan.cliAcceptanceControlPath))!=='ipc')throw Error('Invalid original CLI acceptance SDK context');
@@ -68,7 +85,8 @@ async function supervise(file) {
         if(hint)extra.error=`${extra.error} ${hint.slice(0,240)}`;
       }
       if(status==='succeeded'||status==='failed'){try{const state=readCommandState(resultFile,environment);if(state){extra.result=state.result;if(status==='succeeded'&&extra.exitCode===0&&state.pending){status='waiting';extra.executionStarted=true;extra.error='Waiting for external progress';}}}catch{extra.resultUnavailable=true;if(status==='succeeded'){status='failed';extra.error='Command result could not be validated';}}}
-      atomic(plan.receiptPath,{...receipt,...extra,status,closureConfirmed:status!=='interrupted',completedAt:new Date().toISOString()});
+      const workspaceRelease=status==='interrupted'?'retained':releaseWorkspace();
+      atomic(plan.receiptPath,{...receipt,...extra,status,workspaceRelease,closureConfirmed:status!=='interrupted',completedAt:new Date().toISOString()});
     }
     progress=setInterval(()=>{try{const state=readCommandState(resultFile,environment);if(state)atomic(plan.receiptPath,{...receipt,result:state.result});}catch{/* Writers publish messages atomically; an incomplete update never changes execution state. */}},2000);progress.unref();
     try {
@@ -134,6 +152,7 @@ async function supervise(file) {
     // Configuration and cache checks happen before any child admission. Persist
     // that failure rather than leaving a running receipt after an early exit.
     atomic(plan.receiptPath,{...receipt,status:commandAdmissionStarted?'interrupted':'failed',
+      workspaceRelease:commandAdmissionStarted?'retained':releaseWorkspace(),
       closureConfirmed:!commandAdmissionStarted,executionStarted:commandAdmissionStarted,
       completedAt:new Date().toISOString(),error:commandAdmissionStarted?
         'Command receipt failed after package admission; inspect original custody':
