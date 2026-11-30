@@ -190,7 +190,7 @@ export function resetRemoteInfraConfigCache(): void {
 
 export function getAppBaseUrl(): string {
   const selected=selectedAccountServerOrigin();if(selected)return selected;
-  const config = getRemoteInfraConfig();
+  const config = getRemoteInfraConfig(null);
   const explicitAppHost = process.env.AGLIT_REMOTE_APP_HOST || process.env.AGLIT_APP_HOST || process.env.AGLIT_DOMAIN_HOST;
   if (config.publicApiUrl) {
     const publicUrl = new URL(config.publicApiUrl);
@@ -209,12 +209,7 @@ export function getManagementApiBaseUrl(): string {
 }
 
 export function getPublicApiBaseUrl(): string {
-  const selected=selectedAccountServerOrigin();if(selected)return selected;
-  const config = getRemoteInfraConfig();
-  if (config.publicApiUrl) {
-    return config.publicApiUrl;
-  }
-  return config.managementApiUrl.replace(/\/api\/?$/, '');
+  return selectedAccountServerOrigin() ?? getDefaultPublicApiBaseUrl();
 }
 
 /** Hosted/dev endpoint before an account-specific selection is applied. */

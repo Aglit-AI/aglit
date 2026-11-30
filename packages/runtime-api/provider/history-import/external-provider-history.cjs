@@ -137,7 +137,7 @@ async function discoverExternalProviderHistory(userHome, { excludeKeys = new Set
                 const source = await snapshot(file);
                 if (!source) continue;
                 startedAt = source.startedAt;
-                files = { 'transcript.jsonl': provider === 'gemini' ? geminiToClaude(source.bytes, key) : source.bytes };
+                files = { [provider === 'gemini' ? 'transcript.json' : 'transcript.jsonl']: source.bytes };
               }
               retainedBytes += Object.values(files).reduce((total, bytes) => total + bytes.length, 0);
               if (retainedBytes > 64 * 1024 * 1024) { budget = 0; return; }

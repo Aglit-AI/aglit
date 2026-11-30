@@ -28,7 +28,7 @@ export async function currentApplicationAuthorization(storage: FileStorageManage
  const session=data&&OAuthStorageHelper.getExplicitCurrentSession(data);
  if(!session?.session.isActive || !Number.isFinite(Date.parse(session.session.expiresAt)) || Date.parse(session.session.expiresAt)<=Date.now())return null;
  const account=session.publicApiSession, selected=readAccountServerSelection().origin;
- const origin=new URL(getPublicApiBaseUrl()).origin;
+ const origin=new URL(selected ?? getDefaultPublicApiBaseUrl()).origin;
  if(selected&&account?.origin!==selected || account?.origin&&account.origin!==origin)return null;
  if(!account?.sessionId?.trim() || !account.csrfToken?.trim())return null;
  keepApplicationSessionRenewed(storage,session);

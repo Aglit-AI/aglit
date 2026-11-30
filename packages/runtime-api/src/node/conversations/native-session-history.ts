@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { CodexHistory, validateCodexHistoryBinding, type CodexHistoryBinding, type CodexHistoryOwner } from '../../../provider/codex-history.cjs';
 import { containsReservedAttribution, visibleNativeUserPreview } from '../../../provider/prompt.cjs';
 import { createNativeImportReader, installOwnerPlan, type NativeImportReader } from '../../../provider/history-import/import-provider-codex.cjs';
-import { discoverExternalProviderHistory } from '../../../provider/history-import/external-provider-history.cjs';
+import { discoverExternalProviderHistory, geminiToClaude } from '../../../provider/history-import/external-provider-history.cjs';
 import { getLocalSessionDeviceId, patchSessionConfigFile, ensureSessionConfigFile } from './session-config-utils';
 import { replaceJsonFileDurably } from '../approvals/native-mcp-durable-json';
 import { fenceToolUseWrite } from '../approvals/native-mcp-approval-projection';
@@ -781,6 +781,21 @@ async function importExternalProviderHistories(storage: FileStorageManager, empl
         throw scopeDenied('External import identity changed');
       // Resume/continuation is exclusively native after the first successful import.
       if (prior?.nativeCodexHistory) { pass.retryAfter.set(candidate.key, Infinity); continue; }
+      const snapshotRoot = path.join(sessionPath, 'external-history');
+      let snapshotFiles = candidate.files;
+      if (candidate.provider === 'gemini') {
+        const savedSnapshot = path.join(snapshotRoot, 'transcript.jsonl');
+        if (prior && await pathExistsAsync(savedSnapshot)) {
+          snapshotFiles = {};
+        } else {
+          try {
+            snapshotFiles = { 'transcript.jsonl': geminiToClaude(candidate.files['transcript.json'], candidate.key) };
+          } catch {
+            pass.retryAfter.set(candidate.key, Date.now() + 5 * 60000);
+            continue;
+          }
+        }
+      }
       attempts++;
       pass.retryAfter.set(candidate.key, Date.now() + 5 * 60000);
       const createdAt = candidate.startedAt;
@@ -790,10 +805,9 @@ async function importExternalProviderHistories(storage: FileStorageManager, empl
         nativeHistoryAccountNamespace: admitted.namespace,
       }, () => ({}));
       const scope = await admitNativeSessionHistory(storage, employeeId, sourceSessionId);
-      const snapshotRoot = path.join(sessionPath, 'external-history');
       await fs.promises.mkdir(snapshotRoot, { recursive: true, mode: 0o700 });
       await canonicalDirectoryAsync(snapshotRoot);
-      for (const [name, bytes] of Object.entries(candidate.files)) {
+      for (const [name, bytes] of Object.entries(snapshotFiles)) {
         const file = path.join(snapshotRoot, name);
         try { await fs.promises.writeFile(file, bytes, { flag: 'wx', mode: 0o600 }); }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
