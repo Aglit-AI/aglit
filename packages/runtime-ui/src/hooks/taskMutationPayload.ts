@@ -58,7 +58,10 @@ export function normalizeCreateTaskPayload(
     ...(payload.projectColor !== undefined ? { projectColor: payload.projectColor } : {}),
     ...(payload.description !== undefined ? { description: payload.description } : {}),
     ...(payload.categories !== undefined ? { categories: payload.categories } : {}),
-    ...(payload.status !== undefined ? { status: payload.status } : {}),
+    // A task cannot be created already cancelled; p1_task create rejects that status.
+    ...(payload.status !== undefined && payload.status !== 'cancelled'
+      ? { status: payload.status }
+      : {}),
     ...(payload.trigger !== undefined ? { trigger: payload.trigger } : {}),
     ...(payload.sequence !== undefined ? { sequence: payload.sequence } : {}),
     ...(requestedByEmail ? { requestedByEmail } : {}),

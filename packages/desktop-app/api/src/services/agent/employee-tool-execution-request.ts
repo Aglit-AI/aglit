@@ -32,14 +32,12 @@ import {
   inferCustomToolIdFromBrowserTarget,
   toolListIncludesIdentifier,
   isEnrolledEmployeeTaskSource,
-  enrolledEmployeeTaskSourceDeviceId,
   isConciseApprovalQuestion,
   MAX_APPROVAL_REQUEST_LENGTH,
   isExplicitHighRiskApprovalRequest,
   resolveSessionPath,
 } from './employee-tool-execution-support';
-import { admitReassignedTaskCancel, reassignedTaskCancelId, recordReassignedTaskCancel } from './delegated-task-cancel';
-import { parseTeammateApprovalClaim, type TeammateApprovalAuthority } from '../task/teammate-approval-authority';
+import { admitDelegatedTaskCancel, admitTeammateApproval } from './employee-tool-delegated-admission';
 
 export type ToolExecutionRequestContext = {
   extractToolContext: EmployeeToolExecution['extractToolContext'];
@@ -425,72 +423,19 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
           }];
         }
       }
-      // A task's original computer may cancel it here without this computer's
-      // approval, and only that: see delegated-task-cancel.ts for the exact limits.
+      // Signed peer cancels and teammate approval decisions: see employee-tool-delegated-admission.ts.
+      const delegatedRequest = { req, storageManager: this.ports.storageManager, employeeId, stableId, args,
+        meta: _meta as Record<string, unknown>, hasRequestSession: Boolean(requestSessionId || requestSessionPathHint) };
       const delegatedCancel = _meta.privateEmployeeTaskCancel === true;
-      if (delegatedCancel) {
-        const cancelSource = (_meta as { privateEmployeeTaskCancelSource?: { employeeId?: unknown } }).privateEmployeeTaskCancelSource;
-        const sourceEmployeeId = typeof cancelSource?.employeeId === 'string' ? cancelSource.employeeId : '';
-        if (delegatedCreate || stableId !== 'p1_task' || requestSessionId || requestSessionPathHint ||
-            !sourceEmployeeId || !reassignedTaskCancelId(args)) {
-          return res.status(400).json({ error: 'Invalid private employee task cancel request' });
-        }
-        const sourceDeviceId = await enrolledEmployeeTaskSourceDeviceId(req as RemoteAccessRequest, this.ports.storageManager)
-          .catch(() => null);
-        if (!sourceDeviceId) {
-          return res.status(403).json({ error: 'Enrolled employee computer required' });
-        }
-        const admission = await admitReassignedTaskCancel(this.ports.storageManager, employeeId, args,
-          { deviceId: sourceDeviceId, employeeId: sourceEmployeeId });
-        recordReassignedTaskCancel(this.ports.storageManager.userDataPath, {
-          outcome: admission.outcome, taskId: admission.taskId, employeeId, sourceDeviceId, sourceEmployeeId,
-          requester: (req as RemoteAccessRequest).remoteUser?.email ?? '',
-          ...(admission.outcome === 'admitted' ? {}
-            : admission.outcome === 'already_closed' ? { detail: 'already ' + (admission.task.resolution ?? admission.task.status) }
-            : { detail: admission.message }),
-        });
-        if (admission.outcome === 'already_closed') {
-          // The source adopts this result for its own record; nothing changes here.
-          const outcome = { success: true, action: 'update', taskId: admission.taskId, alreadyClosed: true, task: admission.task };
-          return res.status(200).json({ jsonrpc: '2.0', id: req.body.id ?? null,
-            result: { content: [{ type: 'text', text: JSON.stringify(outcome, null, 2) }], isError: false,
-              _meta: { toolName: 'p1_task', result: outcome } } });
-        }
-        if (admission.outcome === 'missing') {
-          // A tool result, not a failure: the source closes its own record on this answer.
-          return res.status(200).json({ jsonrpc: '2.0', id: req.body.id ?? null,
-            result: { content: [{ type: 'text', text: admission.message }], isError: true } });
-        }
-        if (admission.outcome === 'refused') {
-          return res.status(admission.status).json({ error: admission.message });
-        }
+      const cancelReply = delegatedCancel ? await admitDelegatedTaskCancel({ ...delegatedRequest, delegatedCreate }) : null;
+      if (cancelReply) {
+        return res.status(cancelReply.status).json(cancelReply.body);
       }
-      // A teammate agent on another enrolled computer of this owner account may resolve
-      // this computer's task approvals. Its claim is used only after the request signature
-      // is verified against the enrolled team; the task, session and approval binding is
-      // then checked by task-approval-runtime.
-      const teammateApprovalClaim = parseTeammateApprovalClaim(
-        _meta as Record<string, unknown>, stableId, args,
-        Boolean(requestSessionId || requestSessionPathHint),
-      );
-      if (teammateApprovalClaim === 'invalid' || (teammateApprovalClaim && (delegatedCreate || delegatedCancel))) {
-        return res.status(400).json({ error: 'Invalid private employee approval request' });
+      const approvalAdmission = await admitTeammateApproval({ ...delegatedRequest, delegatedCreate, delegatedCancel });
+      if ('reply' in approvalAdmission) {
+        return res.status(approvalAdmission.reply.status).json(approvalAdmission.reply.body);
       }
-      let delegatedApproval: TeammateApprovalAuthority | undefined;
-      if (teammateApprovalClaim) {
-        const sourceDeviceId = await enrolledEmployeeTaskSourceDeviceId(req as RemoteAccessRequest, this.ports.storageManager)
-          .catch(() => null);
-        const accountEmail = (req as RemoteAccessRequest).remoteUser?.email?.trim().toLowerCase();
-        if (!sourceDeviceId || !accountEmail) {
-          return res.status(403).json({ error: 'Enrolled employee computer required' });
-        }
-        delegatedApproval = {
-          sourceDeviceId,
-          managerEmployeeId: teammateApprovalClaim.employeeId,
-          originSessionId: teammateApprovalClaim.sessionId,
-          accountEmail,
-        };
-      }
+      const delegatedApproval = approvalAdmission.authority;
       const generatedInputValidation = stableId.startsWith('p1_')
         ? validateGeneratedToolInput(stableId, args, {
             authenticatedEmployeeDelegation: delegatedCreate,

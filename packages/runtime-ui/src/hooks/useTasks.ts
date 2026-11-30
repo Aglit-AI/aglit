@@ -807,12 +807,14 @@ export function useCreateTask(scope?: TaskActionScope, ready = true, directoryEr
         }
       }
       const normalizedPayload = normalizeCreateTaskPayload(payload);
-      const { projectColor: _legacyProjectColor, ...toolPayload } = normalizedPayload;
+      const { projectColor: _legacyProjectColor, status, ...toolPayload } = normalizedPayload;
       const result = await executeTool({
         toolName: 'p1_task',
         args: {
           action: 'create',
           ...toolPayload,
+          // p1_task create accepts every status except cancelled.
+          ...(status && status !== 'cancelled' ? { status } : {}),
         },
         ...requireMutationScope(),
         x_aglit_ai_tool_reason: 'Create task from Console',

@@ -16,7 +16,7 @@ p1_systemTools.system = ((args, reason, scope) => {
     return Promise.resolve({ success: true, data: { catalog_result: {
       success: true, settings: { provider: 'codex', useModelProxy: false },
       catalog: { models: [{ provider: 'codex', id: 'gpt-5', name: 'GPT-5' }] },
-    } } }) as ReturnType<typeof previewSystem>;
+    } } }) as unknown as ReturnType<typeof previewSystem>;
   }
   return previewSystem(args, reason, scope);
 }) as typeof previewSystem;
