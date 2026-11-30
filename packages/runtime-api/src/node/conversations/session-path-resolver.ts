@@ -87,7 +87,8 @@ export const readSessionEmployeeIdFromPath = (sessionPath: string): string | nul
 
 export const resolveSessionPath = (
   storageManager: FileStorageManager,
-  params: { sessionId: string; employeeId?: string; ensureDirectory?: boolean }
+  params: { sessionId: string; employeeId?: string; ensureDirectory?: boolean },
+  inspectConfig?: (filename: string) => Record<string, unknown> | undefined
 ): string => {
   const normalizedEmployeeId = params.employeeId?.trim();
   const ownedSessionPath = normalizedEmployeeId
@@ -102,9 +103,8 @@ export const resolveSessionPath = (
   // legacy global tree: provider-native state (including Codex rollouts) lives with the agent
   // session, and splitting the transcript from that state makes exact native resume impossible.
   if (normalizedEmployeeId) {
-    const recordedOwner = readJsonObject(
-      path.join(ownedSessionPath, 'session-config.json')
-    )?.employeeId;
+    const configFile = path.join(ownedSessionPath, 'session-config.json');
+    const recordedOwner = (inspectConfig?.(configFile) ?? readJsonObject(configFile))?.employeeId;
     if (
       typeof recordedOwner === 'string' &&
       recordedOwner.trim() &&

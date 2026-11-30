@@ -77,7 +77,7 @@ const readConfigValue = (text: string): Record<string, any> => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid native history metadata');
   return value;
 };
-const assertConfigFile = (stat: fs.Stats) => {
+const assertConfigFile = (stat: fs.Stats | fs.BigIntStats) => {
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 1024 * 1024) throw Error('Invalid native history metadata');
 };
 const readConfig = (file: string): Record<string, any> | null => {
@@ -88,21 +88,31 @@ const readConfig = (file: string): Record<string, any> | null => {
 };
 // Catalogue reads touch hundreds of files. Keep filesystem waits out of the
 // main runtime loop while retaining the metadata and ownership checks.
-async function readConfigAsync(file: string, signal?: AbortSignal): Promise<Record<string, any> | null> {
+type ConfigSnapshot = { file: string; revision: string; value: Record<string, any> };
+const configRevision = (stat: fs.BigIntStats) => [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+async function readConfigAsync(file: string, signal?: AbortSignal, snapshot?: { current?: ConfigSnapshot }): Promise<Record<string, any> | null> {
   signal?.throwIfAborted();
   try {
-    const namedFile = await fs.promises.lstat(file);
+    const namedFile = await fs.promises.lstat(file, { bigint: true });
     assertConfigFile(namedFile);
+    const revision = configRevision(namedFile);
+    signal?.throwIfAborted();
+    if (snapshot?.current?.file === file && snapshot.current.revision === revision) return snapshot.current.value;
     const handle = await fs.promises.open(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
     try {
-      const openFile = await handle.stat();
+      const openFile = await handle.stat({ bigint: true });
       assertConfigFile(openFile);
       if (openFile.dev !== namedFile.dev || openFile.ino !== namedFile.ino)
         throw Error('Native history metadata changed during read');
       signal?.throwIfAborted();
       const text = await handle.readFile('utf8');
       signal?.throwIfAborted();
-      return readConfigValue(text);
+      const value = readConfigValue(text);
+      if (snapshot && configRevision(openFile) === revision && configRevision(await handle.stat({ bigint: true })) === revision) {
+        snapshot.current = { file, revision, value };
+      }
+      signal?.throwIfAborted();
+      return value;
     } finally {
       await handle.close();
     }
@@ -344,7 +354,9 @@ async function admitNativeSessionHistory(storage: FileStorageManager, employeeId
   signal?.throwIfAborted();
   if (!safeId(employeeId) || !safeId(sourceSessionId)) throw Error('Invalid original native history selector');
   if (sourceSessionId === DEVICE_NATIVE_SOURCE) return admitDeviceNativeHistory(storage, employeeId);
-  const pointer = await readConfigAsync(storage.getFullFilePath(['sessions', sourceSessionId, 'session-config.json'], { ensureParent: false }), signal);
+  const canonicalFile = storage.getFullFilePath(['sessions', sourceSessionId, 'session-config.json'], { ensureParent: false });
+  const canonicalSnapshot: { current?: ConfigSnapshot } = {};
+  const pointer = await readConfigAsync(canonicalFile, signal, canonicalSnapshot);
   if (pointer?.nativeHistorySourceSessionId === DEVICE_NATIVE_SOURCE) return admitDeviceNativeExecution(storage, employeeId, sourceSessionId);
   const profileRoot = await canonicalDirectoryAsync(storage.userDataPath);
   if (profileRoot !== await fs.promises.realpath(bindings.getUserDataPath())) throw Error('Original runtime profile required');
@@ -353,23 +365,33 @@ async function admitNativeSessionHistory(storage: FileStorageManager, employeeId
   const employeeRoot = await canonicalDirectoryAsync(storage.getFullFilePath(['agents', employeeId], { ensureParent: false }));
   if (!sessionPath.startsWith(employeeRoot + path.sep)) throw Error('Original employee history root required');
   const configFile = path.join(sessionPath, 'session-config.json');
+  const ownedSnapshot: { current?: ConfigSnapshot } = {};
+  const readOwnedConfig = () => readConfigAsync(configFile, signal, ownedSnapshot);
+  const inspectConfig = (file: string) => {
+    const snapshot = file === configFile ? ownedSnapshot.current : file === canonicalFile ? canonicalSnapshot.current : undefined;
+    if (!snapshot) return undefined;
+    try {
+      const stat = fs.lstatSync(file, { bigint: true });
+      if (configRevision(stat) === snapshot.revision) return snapshot.value;
+    } catch { return undefined; }
+  };
   const principal = async () => {
-    const config = await readConfigAsync(configFile, signal) ?? {};
+    const config = await readOwnedConfig() ?? {};
     const nativeHome = path.join(sessionPath, '.codex-home', '.codex');
     const hasNativeHistory = await pathExistsAsync(path.join(nativeHome, 'sessions')) ||
       await pathExistsAsync(path.join(nativeHome, 'state_5.sqlite'));
     if (!Object.keys(config).length && !hasNativeHistory) throw scopeDenied('Original source chat required');
-    const canonical = await readConfigAsync(storage.getFullFilePath(['sessions', sourceSessionId, 'session-config.json'], { ensureParent: false }), signal);
+    const canonical = await readConfigAsync(canonicalFile, signal, canonicalSnapshot);
     const devices = [config.deviceId, canonical?.deviceId].filter(value => typeof value === 'string' && value);
     if (devices.some(value => value !== originalDeviceId)) throw scopeDenied('Original native device changed');
     assertCanonicalChatScope({ userDataPath: profileRoot, sessionId: sourceSessionId, authorizedEmployeeId: employeeId,
       ...(devices.length ? { authorizedDeviceId: originalDeviceId } : {}),
-      requirePersistedScope: !hasNativeHistory });
+      requirePersistedScope: !hasNativeHistory }, inspectConfig);
     if (config.nativeHistorySourceSessionId) throw scopeDenied('Original source chat required');
     return nativeHistoryOwner(storage, employeeId, profileRoot, originalDeviceId, config);
   };
   const assertNamespace = async (namespace: string) => {
-    const metadata = await readConfigAsync(configFile, signal);
+    const metadata = await readOwnedConfig();
     const saved = metadata?.nativeHistoryAccountNamespace ?? metadata?.nativeCodexHistory?.accountNamespace;
     if (saved !== undefined && saved !== namespace) throw scopeDenied('Original native account scope changed');
   };
@@ -377,7 +399,7 @@ async function admitNativeSessionHistory(storage: FileStorageManager, employeeId
   await assertNamespace(admitted.namespace);
   const scope: NativeSessionHistoryScope = {
     profileRoot, employeeRoot, sourceSessionId, sessionPath, originalDeviceId, employeeId,
-    agentName: String((await readConfigAsync(configFile, signal))?.agentName || 'Assistant'), accountNamespace: admitted.namespace,
+    agentName: String((await readOwnedConfig())?.agentName || 'Assistant'), accountNamespace: admitted.namespace,
     originalCodexHome: path.join(sessionPath, '.codex-home', '.codex'),
     assertCurrent: async () => {
       const current = await principal();
@@ -385,7 +407,7 @@ async function admitNativeSessionHistory(storage: FileStorageManager, employeeId
       if (await pathExistsAsync(scope.originalCodexHome)) await canonicalDirectoryAsync(scope.originalCodexHome);
       if (current.namespace !== admitted.namespace || current.evidence !== admitted.evidence ||
           await canonicalDirectoryAsync(storage.userDataPath) !== profileRoot || getLocalSessionDeviceId() !== originalDeviceId ||
-          await canonicalDirectoryAsync(resolveSessionPath(storage, { employeeId, sessionId: sourceSessionId })) !== sessionPath)
+          await canonicalDirectoryAsync(resolveSessionPath(storage, { employeeId, sessionId: sourceSessionId }, inspectConfig)) !== sessionPath)
         throw scopeDenied('Native history authority changed');
     },
   };

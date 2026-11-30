@@ -18,7 +18,7 @@ const text = (value: unknown): string => typeof value === 'string' ? value.trim(
 /** Internal part of consolidated authorization, after authentication and before chat handlers.
  * Persisted canonical ownership must match the authenticated agent.
  */
-export function assertCanonicalChatScope(input: {
+type CanonicalChatScopeInput = {
   userDataPath: string;
   sessionId: string;
   authorizedEmployeeId: string;
@@ -26,23 +26,34 @@ export function assertCanonicalChatScope(input: {
   authorizedDeviceId?: string;
   requiredTaskId?: string;
   requiredPurpose?: 'setup-terminal';
-}): void {
+};
+type ConfigReader = (filename: string) => Record<string, unknown> | undefined;
+
+export function assertCanonicalChatScope(input: CanonicalChatScopeInput, inspectConfig?: ConfigReader): void {
+  const read = (directory: string) => inspectConfig?.(path.join(directory, 'session-config.json')) ?? readConfig(directory);
+  assertScope(input, read);
+}
+
+function assertScope(input: CanonicalChatScopeInput, read: typeof readConfig): void {
   const { userDataPath, sessionId, authorizedEmployeeId } = input;
   if (!safeId(sessionId) || !safeId(authorizedEmployeeId)) throw new Error('Invalid session scope');
-  const canonical = readConfig(path.join(userDataPath, 'sessions', sessionId));
+  const canonical = read(path.join(userDataPath, 'sessions', sessionId));
   if (canonical?.nativeHistorySourceSessionId !== undefined) {
     const sourceId = text(canonical.nativeHistorySourceSessionId);
     if (!safeId(sourceId) || sourceId === sessionId) throw new Error('Invalid native source scope');
-    const sourceCanonical = readConfig(path.join(userDataPath, 'sessions', sourceId));
-    const sourceOwned = readConfig(employeeStoragePath(userDataPath, authorizedEmployeeId, 'sessions', sourceId));
+    const sourceCanonicalDirectory = path.join(userDataPath, 'sessions', sourceId);
+    const sourceOwnedDirectory = employeeStoragePath(userDataPath, authorizedEmployeeId, 'sessions', sourceId);
+    const sourceCanonical = read(sourceCanonicalDirectory);
+    const sourceOwned = read(sourceOwnedDirectory);
     if (sourceCanonical?.nativeHistorySourceSessionId || sourceOwned?.nativeHistorySourceSessionId)
       throw new Error('Chained native source scope denied');
-    assertCanonicalChatScope({ ...input, sessionId: sourceId, requirePersistedScope: true });
+    assertScope({ ...input, sessionId: sourceId, requirePersistedScope: true }, directory =>
+      directory === sourceCanonicalDirectory ? sourceCanonical : directory === sourceOwnedDirectory ? sourceOwned : read(directory));
   }
   const canonicalOwner = text(canonical?.employeeId);
   const owner = canonicalOwner || authorizedEmployeeId;
   if (!safeId(owner)) throw new Error('Invalid canonical session owner');
-  const owned = readConfig(employeeStoragePath(userDataPath, owner, 'sessions', sessionId));
+  const owned = read(employeeStoragePath(userDataPath, owner, 'sessions', sessionId));
   if (input.requirePersistedScope && !canonical && !owned) {
     throw new Error('Persisted session scope is unavailable');
   }
