@@ -670,32 +670,6 @@ html.dark [data-message-sender-row] .aglit-participant-avatar {
   background-color: transparent;
   box-shadow: none;
 }
-/* Mini chats: messages scroll under the live-stream strip, which sits on a
-   frosted fade into the card instead of a hard edge. */
-.aglit-web-mini-chat-dialog .aglit-stream-strip-overlay {
-  position: absolute;
-  inset: 0 0 auto 0;
-  padding-bottom: 22px;
-}
-.aglit-web-mini-chat-dialog .aglit-stream-strip-overlay::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background: linear-gradient(to bottom,
-    rgb(var(--aglit-color-surface-rgb) / 0.6) 0%,
-    rgb(var(--aglit-color-surface-rgb) / 0.38) 62%,
-    rgb(var(--aglit-color-surface-rgb) / 0) 100%);
-  -webkit-backdrop-filter: blur(8px) saturate(1.4);
-  backdrop-filter: blur(8px) saturate(1.4);
-  -webkit-mask-image: linear-gradient(to bottom, #000 58%, transparent);
-  mask-image: linear-gradient(to bottom, #000 58%, transparent);
-}
-.aglit-web-mini-chat-dialog :has(> .aglit-stream-strip-overlay) .session-timeline-virtuoso {
-  padding-top: 80px;
-  scroll-padding-top: 80px;
-}
 :root :is(.chat-message-user-text, .chat-message-assistant-text):not(.font-semibold, .font-bold, .assistant-text-glow) {
   font-weight: 400;
 }

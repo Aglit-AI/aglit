@@ -232,7 +232,6 @@ import {
   resolveCollapsedPreviewClickAction,
   shouldAllowPublicSidebarStreamPane,
   shouldOpenCollapsedPreviewHistory,
-  shouldShowCollapsedStreamPreviews,
   shouldUseMobileFullscreenStreamLayout,
 } from './useLiveStreamUIHelpers';
 import { useLiveStreams } from './useLiveStreams';
@@ -7156,16 +7155,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const fileActivityStreams = getSessionFileActivityCollapsedStreams(orderedStreams, {
       hidden: isVoiceMode,
     });
-    if (
-      !shouldShowCollapsedStreamPreviews({
-        isVoiceMode,
-        isPublicLayout,
-        isExistingRouteChatSession,
-        hasVisibleChatMessages,
-        windowed,
-        isMiniChat: isMiniChatDialog,
-      })
-    ) {
+    if (!isExistingRouteChatSession) {
       // Compact chats retain navigation thumbnails beside the single desktop viewer.
       if (isCompactPublicViewport && !isMiniChatDialog) {
         return getCompactPublicCollapsedStreams(orderedStreams, fileActivityStreams, {
@@ -7181,11 +7171,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       shouldRenderPublicSplitLayout,
       livePublicPaneStream,
       intendedPublicPaneStream: publicPaneStream,
-      includeDesktopStream:
-        isCompactPublicViewport &&
-        !isMiniChatDialog &&
-        !props.additionalStreamPreview &&
-        !suppressPublicStreamPaneResolved,
+      includeDesktopStream: !props.additionalStreamPreview,
     });
     // The persistent viewer needs a compact destination. Desktop streams are normally filtered
     // from mini-chat thumbnails, so add only the selected stream instead of exposing every
@@ -7199,7 +7185,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       enabled: isMiniChatDialog && !suppressPublicStreamPaneResolved,
     });
   }, [
-    hasVisibleChatMessages,
     isCompactPublicViewport,
     props.additionalStreamPreview,
     isExistingRouteChatSession,
@@ -7211,7 +7196,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     publicPaneStream,
     suppressPublicStreamPaneResolved,
     shouldRenderPublicSplitLayout,
-    windowed,
   ]);
 
   const isPersistentLiveStreamExpanded = Boolean(
@@ -7232,8 +7216,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           <div
             className={
               isPublicLayout || windowed
-                ? 'aglit-stream-strip-overlay relative z-30 flex shrink-0 items-center justify-start px-3 pt-2 pb-1'
-                : 'aglit-stream-strip-overlay relative z-30 flex shrink-0 items-center justify-start pl-2 pr-2 pt-2 pb-1'
+                ? 'relative z-30 flex shrink-0 items-center justify-start px-3 pt-2 pb-1'
+                : 'relative z-30 flex shrink-0 items-center justify-start px-2 pt-2 pb-1'
             }
           >
             <StreamPreviewTray>
