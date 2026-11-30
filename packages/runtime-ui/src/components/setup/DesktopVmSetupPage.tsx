@@ -65,7 +65,7 @@ export function DesktopVmSetupPage() {
         const canStart = status === 'not-set-up' || status === 'setting-up' || status === 'stopped';
         const canStop = status === 'running' || status === 'setting-up';
         return <li key={computer.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
-          <div><h2 className="font-medium">{computer.name}</h2><p className="text-sm capitalize">{status.replaceAll('-', ' ')}</p></div>
+          <div><h2 className="font-medium">{computer.name}</h2><p className="text-sm capitalize">{String(status).replace(/-/g, ' ')}</p></div>
           <div className="flex gap-2">
             {canStart && <button className={buttonClass} type="button" disabled={!!busy} onClick={() => void run(`Starting ${computer.name}…`, async () => {
               await vmControl({ action: 'computers-start', id: computer.id });
