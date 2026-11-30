@@ -159,8 +159,11 @@ export class SshTunnelStreams {
     const {id, binding} = entry;
     if (entry.socket) this.observeSocket(entry, entry.socket);
     entry.timer = setInterval(() => {
-      if (Date.now() - entry.touched > IDLE_MS) { void this.close(id, binding); return; }
-      if (!entry.checking) { entry.checking = true; void entry.assertCurrent().catch(() => this.close(id, binding)).finally(() => { entry.checking = false; }); }
+      if (Date.now() - entry.touched > IDLE_MS) { console.warn('[SshTunnel] closing idle tunnel'); void this.close(id, binding); return; }
+      if (!entry.checking) { entry.checking = true; void entry.assertCurrent().catch(error => {
+        console.warn('[SshTunnel] closing tunnel after authorization check:', error instanceof Error ? error.message : 'unknown error');
+        return this.close(id, binding);
+      }).finally(() => { entry.checking = false; }); }
     }, 1000); entry.timer.unref();
   }
 

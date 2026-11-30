@@ -14,7 +14,7 @@ import { requestPrivateDevice, openPrivateSshWebSocket, RemoteModelAuthenticatio
 import { SystemSettingsService } from '../system-settings-service';
 import { RemoteSessionService } from './remote-session-service';
 import { readRemoteDeviceIdentity } from './remote-device-identity';
-import { SshTunnelStreams, createSshKey, privateSshDirectory, readSshPublicKey, sshHostingSupported } from './ssh-tunnel-stream';
+import { SshTunnelStreams, createPrivateSshSession, createSshKey, readSshPublicKey, sshHostingSupported } from './ssh-tunnel-stream';
 import { getPublicApiBaseUrl, getAppBaseUrl } from '../../config/remote-config';
 import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../../utils/public-api-client';
 import { describeSshAccess } from '@aglit-ai/runtime-api/provider/ssh-access';
@@ -26,6 +26,7 @@ type Outgoing = {
 };
 type RegistrationCheck = { scope: string; expires: number; devices: Promise<ReadonlySet<string>> };
 const RETRYABLE_REGISTRATION_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+const REGISTRATION_GRACE_MS = 60_000;
 
 export class SshTunnelService {
   private readonly incoming: SshTunnelStreams;
@@ -33,6 +34,7 @@ export class SshTunnelService {
   private readonly projectSockets = new Set<WebSocket>();
   private connecting = 0;
   private registrationCheck?: RegistrationCheck;
+  private lastRegistration?: { scope: string; at: number; devices: ReadonlySet<string> };
   constructor(private readonly storage: FileStorageManager) {
     this.incoming = new SshTunnelStreams(storage.userDataPath);
     container.resolve(RemoteSessionService).onClientRevoked(summary =>
@@ -58,14 +60,20 @@ export class SshTunnelService {
       // The endpoint returns the whole account inventory. Source and peer checks
       // can share a fresh read while still validating each requested device.
       const devices = this.readRegisteredDevices(owner);
-      const current = { scope, expires: Infinity, devices };
+      const current: RegistrationCheck = { scope, expires: Infinity, devices };
       check = this.registrationCheck = current;
-      void devices.then(() => { current.expires = Date.now() + 5000; }, () => {
-        if (this.registrationCheck === current) this.registrationCheck = undefined;
-      });
+      void devices.then(value => {
+        current.expires = Date.now() + 5000;
+        if (this.registrationCheck === current) this.lastRegistration = { scope, at: Date.now(), devices: value };
+      }, () => { if (this.registrationCheck === current) this.registrationCheck = undefined; });
     }
-    const devices = await check.devices;
-    if (this.registrationCheck !== check) throw Error('SSH account or registration check changed');
+    // Live SMB tunnels check every exchange. Awaiting each refresh stalled the wire
+    // past the CLI's 45s exchange limit on a slow account API and unmounted Mike's
+    // project (2026-11-30). A recent successful answer stays authoritative while the
+    // refresh runs; a completed refresh that drops the device still revokes at once.
+    const last = this.lastRegistration;
+    const devices = check.expires === Infinity && last?.scope === scope && Date.now() - last.at < REGISTRATION_GRACE_MS
+      ? last.devices : await check.devices;
     if (!devices.has(deviceId)) throw Error('SSH personal device registration revoked');
   }
   private async readRegisteredDevices(owner: Awaited<ReturnType<typeof currentModelOwner>>) {
@@ -267,8 +275,7 @@ export class SshTunnelService {
       endpoint, origin: getPublicApiBaseUrl(), consoleOrigin: getAppBaseUrl(),
       identity: () => identity(true),
       assertDevice: async (deviceId: string) => this.assertRegisteredOwner(await identity(true), deviceId) };
-    const root = await privateSshDirectory(this.storage.userDataPath);
-    const directory = await fs.mkdtemp(path.join(root, 'client-')); await fs.chmod(directory, 0o700);
+    const directory = await createPrivateSshSession(this.storage.userDataPath, 'client-');
     let remoteId: string | undefined;
     let socket: WebSocket | undefined;
     let heartbeat: NodeJS.Timeout | undefined;
@@ -340,7 +347,7 @@ export class SshTunnelService {
     await entry.request('closeSshTunnel', { tunnel_id: entry.remoteId }).catch(() => undefined);
     await fs.rm(entry.directory, { recursive: true, force: true });
   }
-  async stop() { for (const socket of this.projectSockets) socket.terminate(); this.registrationCheck = undefined; await this.incoming.closeAll(); await Promise.all([...this.outgoing.keys()].map(id => this.closeOutgoing(id))); }
+  async stop() { for (const socket of this.projectSockets) socket.terminate(); this.registrationCheck = undefined; this.lastRegistration = undefined; await this.incoming.closeAll(); await Promise.all([...this.outgoing.keys()].map(id => this.closeOutgoing(id))); }
 }
 // Native controls and API routes may be bundled separately in the same process.
 const registry = globalThis as typeof globalThis & { __aglitPrivateSshServices?: Map<string, SshTunnelService> };
