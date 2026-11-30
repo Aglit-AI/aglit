@@ -194,7 +194,8 @@ const readRecentChunkMatches = (
   try {
     fd = fs.openSync(chunkPath, 'r');
     let position = fs.fstatSync(fd).size;
-    let carry = Buffer.alloc(0);
+    const empty = Buffer.alloc(0);
+    let carry = empty;
     let dropCurrentLine = false;
 
     const finishLine = () => {
@@ -202,7 +203,7 @@ const readRecentChunkMatches = (
         const entry = parseTimelineLine(carry.toString('utf8').replace(/\r$/, ''), chunkPath, nativeReader.read);
         if (entry && (!predicate || predicate(entry))) matches.push(entry);
       }
-      carry = Buffer.alloc(0);
+      carry = empty;
       dropCurrentLine = false;
     };
 
@@ -212,15 +213,16 @@ const readRecentChunkMatches = (
       const block = Buffer.allocUnsafe(readBytes);
       fs.readSync(fd, block, 0, readBytes, position);
       let segmentEnd = block.length;
-      for (let index = block.length - 1; index >= 0; index -= 1) {
-        if (block[index] !== 0x0a) continue;
+      while (segmentEnd > 0) {
+        const index = block.lastIndexOf(0x0a, segmentEnd - 1);
+        if (index < 0) break;
         const segment = block.subarray(index + 1, segmentEnd);
         if (!dropCurrentLine) {
           if (segment.length + carry.length > MAX_TIMELINE_ENTRY_BYTES) {
-            carry = Buffer.alloc(0);
+            carry = empty;
             dropCurrentLine = true;
           } else if (segment.length > 0) {
-            carry = Buffer.concat([segment, carry]);
+            carry = carry.length === 0 ? segment : Buffer.concat([segment, carry]);
           }
         }
         finishLine();
@@ -231,10 +233,10 @@ const readRecentChunkMatches = (
       const leadingSegment = block.subarray(0, segmentEnd);
       if (!dropCurrentLine) {
         if (leadingSegment.length + carry.length > MAX_TIMELINE_ENTRY_BYTES) {
-          carry = Buffer.alloc(0);
+          carry = empty;
           dropCurrentLine = true;
         } else if (leadingSegment.length > 0) {
-          carry = Buffer.concat([leadingSegment, carry]);
+          carry = carry.length === 0 ? leadingSegment : Buffer.concat([leadingSegment, carry]);
         }
       }
     }
@@ -728,7 +730,8 @@ const readRecentChunkMatchesAsync = async (
   try {
     fd = await fs.promises.open(chunkPath, 'r');
     let position = (await fd.stat()).size;
-    let carry = Buffer.alloc(0);
+    const empty = Buffer.alloc(0);
+    let carry = empty;
     let dropCurrentLine = false;
 
     const finishLine = () => {
@@ -736,7 +739,7 @@ const readRecentChunkMatchesAsync = async (
         const entry = parseTimelineLine(carry.toString('utf8').replace(/\r$/, ''), chunkPath, nativeReader.read);
         if (entry && (!predicate || predicate(entry))) matches.push(entry);
       }
-      carry = Buffer.alloc(0);
+      carry = empty;
       dropCurrentLine = false;
     };
 
@@ -752,15 +755,16 @@ const readRecentChunkMatchesAsync = async (
       }
       const block = buffer.subarray(0, filled);
       let segmentEnd = block.length;
-      for (let index = block.length - 1; index >= 0; index -= 1) {
-        if (block[index] !== 0x0a) continue;
+      while (segmentEnd > 0) {
+        const index = block.lastIndexOf(0x0a, segmentEnd - 1);
+        if (index < 0) break;
         const segment = block.subarray(index + 1, segmentEnd);
         if (!dropCurrentLine) {
           if (segment.length + carry.length > MAX_TIMELINE_ENTRY_BYTES) {
-            carry = Buffer.alloc(0);
+            carry = empty;
             dropCurrentLine = true;
           } else if (segment.length > 0) {
-            carry = Buffer.concat([segment, carry]);
+            carry = carry.length === 0 ? segment : Buffer.concat([segment, carry]);
           }
         }
         finishLine();
@@ -771,10 +775,10 @@ const readRecentChunkMatchesAsync = async (
       const leadingSegment = block.subarray(0, segmentEnd);
       if (!dropCurrentLine) {
         if (leadingSegment.length + carry.length > MAX_TIMELINE_ENTRY_BYTES) {
-          carry = Buffer.alloc(0);
+          carry = empty;
           dropCurrentLine = true;
         } else if (leadingSegment.length > 0) {
-          carry = Buffer.concat([leadingSegment, carry]);
+          carry = carry.length === 0 ? leadingSegment : Buffer.concat([leadingSegment, carry]);
         }
       }
     }
