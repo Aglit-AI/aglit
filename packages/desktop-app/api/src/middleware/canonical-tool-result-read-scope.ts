@@ -4,6 +4,39 @@ import path from 'node:path';
 import { isPendingNativeApprovalRecord } from '../services/tool/deferred-tool-result-contract';
 import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
 import { MAX_DURABLE_JSON_BYTES } from '@aglit-ai/runtime-api/node/approvals/native-mcp-durable-json-limits';
+import { readSessionExecutionEntries } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
+
+/** Admit a finished execution recorded only in the caller's own session
+ * timeline (for example after its tool-use receipt file was compacted).
+ * Session ownership is checked first; pending or executing entries never pass. */
+export async function isOwnedTimelineToolResult(input: {
+  userDataPath: string;
+  employeeId: string;
+  sessionId: string;
+  deviceId: string;
+  toolExecutionId: string;
+}): Promise<boolean> {
+  const safeId = (value: string) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(value);
+  if (![input.employeeId, input.sessionId, input.toolExecutionId].every(safeId))
+    throw Error('Closed tool result identity required');
+  assertCanonicalChatScope({ userDataPath: input.userDataPath, sessionId: input.sessionId,
+    authorizedEmployeeId: input.employeeId, authorizedDeviceId: input.deviceId, requirePersistedScope: true });
+  const root = fs.realpathSync(input.userDataPath);
+  for (const sessionPath of [path.join(root, 'sessions', input.sessionId),
+    employeeStoragePath(root, input.employeeId, 'sessions', input.sessionId)]) {
+    if (!fs.existsSync(sessionPath)) continue;
+    const entries = await readSessionExecutionEntries(sessionPath, input.toolExecutionId);
+    if (!entries.length) continue;
+    // A start record (isExecuting true) precedes the completed record for the
+    // same ID; require a completed record owned by this employee.
+    return entries.some(entry => {
+      const metadata = (entry as Record<string, any>).metadata;
+      return metadata?.isExecuting === false && metadata.employeeId === input.employeeId &&
+        metadata.status !== 'pending' && (entry as Record<string, any>).role === 'tool';
+    });
+  }
+  return false;
+}
 
 /** Admit an owned execution receipt, never an execution/approval ID by itself.
  * Native pending approvals keep their existing authorization path. */

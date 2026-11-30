@@ -1,7 +1,7 @@
 import { EmployeeManagementService } from '../services/agent/employee-management-service';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { isSourceDevelopmentSdkOperator } from '../../source-development-sdk-operator';
-import { isOwnedToolResult } from './canonical-tool-result-read-scope';
+import { isOwnedTimelineToolResult, isOwnedToolResult } from './canonical-tool-result-read-scope';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
 import { bindCustomerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { PausedToolService } from '../runtime/desktop-approvals';
@@ -312,9 +312,13 @@ export async function admitLocalSdkRequestScope(req:Request,res:Response,operati
         authorizedEmployeeId:receipt.employeeId,requirePersistedScope:true,authorizedDeviceId:getLocalSessionDeviceId()});
     }
     for(const id of toolResultReads){
+      const isWait=req.body.params.arguments.action==='wait';
       if(!callerToolSessionId||!isOwnedToolResult({userDataPath:storageRoot,
           employeeId:receipt.employeeId,sessionId:callerToolSessionId,deviceId,toolExecutionId:id,
-          requireUniqueMatch:req.body.params.arguments.action==='wait'})){
+          requireUniqueMatch:isWait})&&
+          // Completed proofs may survive only in the session timeline.
+          (isWait||!await isOwnedTimelineToolResult({userDataPath:storageRoot,
+            employeeId:receipt.employeeId,sessionId:callerToolSessionId,deviceId,toolExecutionId:id}))){
         if(completionProofReads.has(id))throw Error('Original completion proof required');
         approvals.add(id);
       }
