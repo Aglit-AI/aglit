@@ -44,7 +44,7 @@ stages:
       mac:
         - id: desktop-cli-build
           name: Build
-          command: pnpm run build
+          command: AGLIT_DESKTOP_MAC_VM_GUEST_MANIFEST="$HOME/.aglit-ai/pipelines/operator-builds/desktop-mac-vm/AglitVendorBootstrap.bundle/Contents/Resources/customer-vendor-bootstrap.json" pnpm run build
           workingDirectory: packages/desktop-app
           employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
         - id: desktop-cli-staging
@@ -73,7 +73,7 @@ stages:
         # that retained payload.
         - id: desktop-cli-build-production
           name: Build production
-          command: pnpm run build:production
+          command: AGLIT_DESKTOP_MAC_VM_GUEST_MANIFEST="$HOME/.aglit-ai/pipelines/operator-builds/desktop-mac-vm/AglitVendorBootstrap.bundle/Contents/Resources/customer-vendor-bootstrap.json" pnpm run build:production
           workingDirectory: packages/desktop-app
           employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
         - id: desktop-cli-production
