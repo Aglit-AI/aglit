@@ -3,7 +3,7 @@ import { isBackgroundChatFailure, messageIdentityKey, paginateFromNewest, pagina
 import { employeeStoragePath, readInstalledEmployeeIdentity } from '../identity/installed-employee-identity';
 import { NativeSessionStore } from '../../../provider/session-store.cjs';
 import { assertCanonicalChatScope } from './canonical-chat-scope';
-import { readSessionConfigText, readSessionConfigTextAsync } from './session-config-cache';
+import { readSessionConfigText, readSessionConfigTextAsync, readSessionFileTextAsync } from './session-config-cache';
 import { projectTaskMessageTimelineEntry } from './task-message-presentation';
 import { readCanonicalStandupSessionNames } from './canonical-standup-chat';
 import {
@@ -5057,18 +5057,55 @@ ${toolsList}
     return [];
   }
 
-  private async scanConversationLogLight(sessionPath: string): Promise<{
-    firstUserMessage: string | null;
-    taskTitle: string | null;
-    hasUserMessage: boolean;
-    messageCount: number;
-    totalToolCalls: number;
-    hasToolError: boolean;
-    lastMessageActivityMs: number | null;
-    recentPreviewLatestMessage: string | null;
-    recentPreviewLatestKind: string | null;
-    recentPreviewLatestIsReasoning: boolean | null;
-  }> {
+  // Recents rebuild every listed chat's timeline summary on each refresh and after every
+  // restart. The scan depends only on the chat's timeline, whose manifest is rewritten on
+  // every append, so the result is keyed by a digest of that manifest and kept in memory and
+  // in SQLite ('chat-timeline-scan'). After a restart, unchanged chats reuse their stored scan.
+  // A chunk append lands before its manifest write, so a stored scan is never older than the
+  // manifest it is keyed by.
+  private readonly timelineScanCache = new Map<string, { digest: string; scan: LightweightTimelineScan }>();
+
+  private rememberTimelineScan(key: string, digest: string, scan: LightweightTimelineScan): void {
+    this.timelineScanCache.delete(key);
+    this.timelineScanCache.set(key, { digest, scan });
+    if (this.timelineScanCache.size > 4096) {
+      const oldest = this.timelineScanCache.keys().next().value;
+      if (oldest !== undefined) this.timelineScanCache.delete(oldest);
+    }
+  }
+
+  private async scanConversationLogLight(sessionPath: string): Promise<LightweightTimelineScan> {
+    if (process.env.AGLIT_FULL_LIGHTWEIGHT_TIMELINE_SCAN === '1') {
+      return this.scanConversationLogLightUncached(sessionPath);
+    }
+    // 'timeline/manifest.json' is the session timeline manifest (session-timeline-log).
+    const manifest = await readSessionFileTextAsync(path.join(sessionPath, 'timeline', 'manifest.json')).catch(() => null);
+    if (manifest === null) return this.scanConversationLogLightUncached(sessionPath);
+    const digest = createHash('sha256')
+      .update(`${LIGHTWEIGHT_TIMELINE_SCAN_CACHE_VERSION}\0${LIGHTWEIGHT_TIMELINE_SCAN_LIMIT}\0${sessionPath}\0${manifest}`)
+      .digest('hex');
+    const key = createHash('sha256').update(sessionPath).digest('hex');
+    const remembered = this.timelineScanCache.get(key);
+    if (remembered?.digest === digest) return { ...remembered.scan };
+    try {
+      const stored = await this.storageManager.get<{ digest?: string; scan?: LightweightTimelineScan }>(
+        'chat-timeline-scan',
+        key
+      );
+      if (stored?.digest === digest && stored.scan) {
+        this.rememberTimelineScan(key, digest, stored.scan);
+        return { ...stored.scan };
+      }
+    } catch {
+      // A storage failure only costs a fresh scan.
+    }
+    const scan = await this.scanConversationLogLightUncached(sessionPath);
+    this.rememberTimelineScan(key, digest, scan);
+    void Promise.resolve(this.storageManager.put('chat-timeline-scan', key, { digest, scan })).catch(() => {});
+    return { ...scan };
+  }
+
+  private async scanConversationLogLightUncached(sessionPath: string): Promise<LightweightTimelineScan> {
     const timelineEntries = await this.readLightweightTimelineEntries(sessionPath);
     if (timelineEntries.length === 0) {
       return {
@@ -6943,6 +6980,20 @@ export function appendSessionContext(
 
   return `${basePrompt}\n\n${contextBlock}`;
 }
+
+const LIGHTWEIGHT_TIMELINE_SCAN_CACHE_VERSION = 1;
+type LightweightTimelineScan = {
+  firstUserMessage: string | null;
+  taskTitle: string | null;
+  hasUserMessage: boolean;
+  messageCount: number;
+  totalToolCalls: number;
+  hasToolError: boolean;
+  lastMessageActivityMs: number | null;
+  recentPreviewLatestMessage: string | null;
+  recentPreviewLatestKind: string | null;
+  recentPreviewLatestIsReasoning: boolean | null;
+};
 
 export function readSessionConfig(sessionPath: string): SessionConfigPayload | null {
   const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
