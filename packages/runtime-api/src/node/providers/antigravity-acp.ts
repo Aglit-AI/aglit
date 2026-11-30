@@ -13,6 +13,8 @@ type Request = RuntimeApi.ModelResponseRequest;
 type ToolCall = { name: string; namespace?: string; arguments: string };
 
 const agent = 'aglit-responses';
+const ANTIGRAVITY_MODELS_TTL_MS = 30 * 60_000;
+const ANTIGRAVITY_EMPTY_MODELS_TTL_MS = 10 * 60_000;
 const modelPattern = /^gemini-[a-z0-9.-]{1,100}$/i;
 const quotaNotice = /^\n⚠ Individual quota reached\. Please upgrade your subscription to increase your limits\. Resets in (?:\d+[dhms]){1,4}\.\n$/;
 
@@ -208,7 +210,10 @@ export function antigravityConnection(options: {
             .map((value: Json) => ({ id: value.modelId, name: value.name ?? value.modelId, provider: 'gemini' })))
         .catch(() => []).finally(() => { probe = undefined; });
       const models = await probe;
-      cache = { models, until: Date.now() + (models.length ? 60000 : 5000) };
+      // Each probe launches the full Antigravity CLI (about 1.5 cores for ~2 s), and the
+      // catalog is resolved on every message send even when another provider is chosen.
+      // The model list changes rarely; an empty result still reports unavailable.
+      cache = { models, until: Date.now() + (models.length ? ANTIGRAVITY_MODELS_TTL_MS : ANTIGRAVITY_EMPTY_MODELS_TTL_MS) };
     }
     const models = cache.models;
     await options.assertOwner();
