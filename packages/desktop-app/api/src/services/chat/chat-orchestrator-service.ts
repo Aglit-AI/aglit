@@ -7,6 +7,7 @@ import { resolveCodexDefaultSettings } from '@aglit-ai/runtime-api/provider/code
 import { resolveNativeModelConnection, prepareNativeCodexResumeEnvironment } from '@aglit-ai/runtime-api/provider/model-connections';
 import type { CodexAmbientContext } from '../provider/codex-native-ambient-context';
 import { isOwnedResidentCodexProcess, idleResidentCodexHookGeneration } from '../provider/codex-native-invocation';
+import { isReusedProviderPid } from './provider-process-identity';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { clearCodexTurnFailure, hasRecentCodexFailure } from '@aglit-ai/runtime-api/node/conversations/codex-failure-state';
 import { usesCustomerDevelopmentCodexAccount, removeDevelopmentCodexProxyEnvironment } from '../provider/customer-development-codex-account';
@@ -258,6 +259,7 @@ interface ProviderInvocationRegistryEntry {
   terminate?: (signal?: NodeJS.Signals) => void;
   stdinWrite?: (chunk: string) => void;
   pid?: number;
+  processObservedAt?: number;
   status?: 'starting' | 'active' | 'releasing' | 'released' | 'stopped' | 'ended';
   lastActivity?: number;
   agentName?: string;
@@ -1533,6 +1535,23 @@ export const getResidentProviderInvocations = (
   return Array.from(residentByPid.values());
 };
 
+export async function pruneReusedInMemoryProviderPidsForSession(sessionId: string): Promise<void> {
+  for (const [streamId, entry] of activeProviderInvocations) {
+    const { pid, employeeId } = entry;
+    const observedAt = entry.processObservedAt ?? entry.lastActivity;
+    if (entry.sessionId !== sessionId || !pid || observedAt === undefined || !isProcessAlive(pid) ||
+        isOwnedResidentCodexProcess(sessionId, employeeId, pid)) {
+      continue;
+    }
+    if (await isReusedProviderPid(pid, observedAt) &&
+        activeProviderInvocations.get(streamId) === entry &&
+        entry.pid === pid && (entry.processObservedAt ?? entry.lastActivity) === observedAt &&
+        !isOwnedResidentCodexProcess(sessionId, employeeId, pid)) {
+      unregisterProviderInvocation(streamId, { persist: false });
+    }
+  }
+}
+
 export const removePersistedInvocationsForSession = (sessionId: string): number => {
   if (!sessionId) {
     return 0;
@@ -2316,6 +2335,7 @@ export function registerProviderInvocation(
     } : {}),
     ...(existing ?? {}),
     ...entry,
+    processObservedAt: entry.pid ? Date.now() : undefined,
     ...(sameKeyOriginalTransfer ? {
       awaitingUserMessage: entry.awaitingUserMessage ?? false,
       finalized: inheritedFinalized || entry.finalized === true,

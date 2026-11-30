@@ -41,6 +41,7 @@ import {
   broadcastSessionEventGlobally,
   readCodexNativeSessionId,
   getResidentProviderInvocations,
+  pruneReusedInMemoryProviderPidsForSession,
   invokeSession,
   isSessionProviderExplicitlyReleased,
   isResidentProviderCapacityBlocking,
@@ -4748,14 +4749,13 @@ export class TaskExecutionService {
       )
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (!run) return null;
-    if (
-      run.state === 'paused' &&
-      run.sessionId &&
-      getResidentProviderInvocations().some(invocation => invocation.sessionId === run.sessionId)
-    ) {
-      throw new Error(
-        'The paused task provider is still exiting; retry resume after it releases capacity.'
-      );
+    if (run.state === 'paused' && run.sessionId) {
+      await pruneReusedInMemoryProviderPidsForSession(run.sessionId);
+      if (getResidentProviderInvocations().some(invocation => invocation.sessionId === run.sessionId)) {
+        throw new Error(
+          'The paused task provider is still exiting; retry resume after it releases capacity.'
+        );
+      }
     }
     await options.automaticWait?.recordWake?.();
     if (run.sessionId) {
