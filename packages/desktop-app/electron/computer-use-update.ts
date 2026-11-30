@@ -174,10 +174,12 @@ export function createComputerUseUpdateControl(deps: {
                 pending.runtimeVersion === pending.runtime.version;
             }
           } catch { /* Application relaunches need no staged runtime identity. */ }
-          // Windows Staging installs the staged Desktop even if Pipeline must
-          // recover its interrupted custody on startup. Chat checkpointing and
-          // provider retirement below still gate the restart.
-          const result = forceInstalledRestart ? null : await preparePipeline(updateKey, progress);
+          // Windows Staging and local Dev source reloads install even if Pipeline must
+          // recover its interrupted custody on startup; release-grade pipeline handoff
+          // made every Dev reload wait. Chat checkpointing and provider retirement
+          // below still gate the restart.
+          const localDevSource = process.env.NODE_ENV === 'development' && Boolean(deps.installation.sourceRoot);
+          const result = forceInstalledRestart || localDevSource ? null : await preparePipeline(updateKey, progress);
           if (result === preparationTimeout) {
             pipelinePreparation = null;
             return deferred(state, 'pipeline preparation timed out', new Error(progress.detail));
