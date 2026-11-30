@@ -1372,6 +1372,12 @@ function collectToolResultText(value: unknown, output: string[] = []): string[] 
   return output;
 }
 
+function collectToolErrorText(result: unknown): string[] {
+  if (!isRecord(result) || !isToolError(result)) return [];
+
+  return collectToolResultText(result.error ?? (Array.isArray(result.content) ? result.content : result.text));
+}
+
 function getNonzeroToolExitMessage(result: unknown): string | null {
   const pending = [result];
   const visited = new Set<object>();
@@ -1403,7 +1409,7 @@ function getNonzeroToolExitMessage(result: unknown): string | null {
     pending.push(...Object.values(record));
   }
 
-  for (const text of collectToolResultText(result)) {
+  for (const text of collectToolErrorText(result)) {
     const match = text.match(/(?:^|\r?\n)\s*Exited with code:\s*(-?\d+)\s*(?:\r?\n|$)/i);
     if (match) {
       const exitCode = Number(match[1]);
@@ -1417,14 +1423,24 @@ function getNonzeroToolExitMessage(result: unknown): string | null {
 }
 
 function getProviderLimitMessage(result: unknown): string | null {
-  const text = collectToolResultText(result).join('\n').toLowerCase();
-  if (!text) {
-    return null;
+  if (!isRecord(result) || result.success === true) return null;
+
+  const error = isRecord(result.error) ? result.error : null;
+  const response = isRecord(error?.response) ? error.response : null;
+  const codes = [error?.code, result.errorCode, result.code];
+  if (codes.includes('insufficient_quota')) {
+    return 'Provider quota or rate limit reached';
   }
+  const statuses = [error?.status, error?.statusCode, response?.status, result.status, result.statusCode];
+  if (codes.includes('rate_limit_exceeded') || statuses.some(status => status === 429 || status === '429')) {
+    return 'Provider rate limit reached';
+  }
+
+  const text = collectToolErrorText(result).join('\n').toLowerCase();
   if (text.includes('provider quota') || text.includes('quota or rate limit')) {
     return 'Provider quota or rate limit reached';
   }
-  if (text.includes('rate limit') || text.includes('rate-limit') || text.includes('429')) {
+  if (/\brate[ -]limit\b|\b429\b/.test(text)) {
     return 'Provider rate limit reached';
   }
   return null;
@@ -1469,7 +1485,7 @@ function getToolRuntimeFailureMessage(result: unknown): string | null {
     pending.push(...Object.values(record));
   }
 
-  for (const text of collectToolResultText(result)) {
+  for (const text of collectToolErrorText(result)) {
     if (
       /^\s*(?:process\s+)?(?:was\s+)?(?:killed|terminated)\s+(?:by|with)\s+SIGKILL\s*$/im.test(text)
     ) {
