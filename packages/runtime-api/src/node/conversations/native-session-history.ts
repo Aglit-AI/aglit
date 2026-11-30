@@ -421,6 +421,17 @@ async function admitNativeSessionHistory(storage: FileStorageManager, employeeId
     const saved = metadata?.nativeHistoryAccountNamespace ?? metadata?.nativeCodexHistory?.accountNamespace;
     if (saved !== undefined && saved !== namespace) throw scopeDenied('Original native account scope changed');
   };
+  // Both config texts come from the per-chat read model (memory, invalidated by writers
+  // and a folder watcher), so a reuse check costs no filesystem calls.
+  const scopeFingerprint = async () => JSON.stringify([
+    await readSessionFileTextAsync(configFile),
+    await readSessionFileTextAsync(canonicalFile),
+    getLocalSessionDeviceId(),
+  ]);
+  // Taken before the admission proof: the first assertCurrent below reuses that proof
+  // instead of running the same principal and namespace checks again, unless a config
+  // or the device changed in between.
+  let admissionFingerprint: string | undefined = await scopeFingerprint();
   const admitted = await principal();
   await assertNamespace(admitted.namespace);
   // One chat view runs several reads; each re-proved the full scope (~20 filesystem
@@ -429,13 +440,6 @@ async function admitNativeSessionHistory(storage: FileStorageManager, employeeId
   // during it forces the next call to prove again. Failures are never reused.
   const SCOPE_PROOF_REUSE_MS = 5000;
   let proven: { at: number; fingerprint: string } | undefined;
-  // Both config texts come from the per-chat read model (memory, invalidated by writers
-  // and a folder watcher), so a reuse check costs no filesystem calls.
-  const scopeFingerprint = async () => JSON.stringify([
-    await readSessionFileTextAsync(configFile),
-    await readSessionFileTextAsync(canonicalFile),
-    getLocalSessionDeviceId(),
-  ]);
   const scope: NativeSessionHistoryScope = {
     profileRoot, employeeRoot, sourceSessionId, sessionPath, originalDeviceId, employeeId,
     agentName: String((await readOwnedConfig())?.agentName || 'Assistant'), accountNamespace: admitted.namespace,
@@ -444,8 +448,10 @@ async function admitNativeSessionHistory(storage: FileStorageManager, employeeId
       const fingerprint = await scopeFingerprint();
       if (proven && proven.fingerprint === fingerprint && Date.now() - proven.at < SCOPE_PROOF_REUSE_MS) return;
       proven = undefined;
-      const current = await principal();
-      await assertNamespace(current.namespace);
+      const reuseAdmission = admissionFingerprint === fingerprint;
+      admissionFingerprint = undefined;
+      const current = reuseAdmission ? admitted : await principal();
+      if (!reuseAdmission) await assertNamespace(current.namespace);
       if (await pathExistsAsync(scope.originalCodexHome)) await canonicalDirectoryAsync(scope.originalCodexHome);
       if (current.namespace !== admitted.namespace || current.evidence !== admitted.evidence ||
           await canonicalDirectoryAsync(storage.userDataPath) !== profileRoot || getLocalSessionDeviceId() !== originalDeviceId ||
@@ -1238,7 +1244,10 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
         const scope: NativeSessionHistoryScope = { ...admitted, assertCurrent: async () => {
           options.signal?.throwIfAborted(); await admitted.assertCurrent(); options.signal?.throwIfAborted();
         } };
-        const metadata = await readConfigAsync(path.join(scope.sessionPath, 'session-config.json'), options.signal) ?? {};
+        // Presentation fields of an already admitted chat; served from the per-chat read model.
+        const metadataText = await readSessionFileTextAsync(path.join(scope.sessionPath, 'session-config.json'));
+        options.signal?.throwIfAborted();
+        const metadata: Record<string, any> = metadataText === null ? {} : readConfigValue(metadataText);
         // The importer's native index can see the rollout before conversion is verified.
         // Only the importer may establish the first binding for an external source.
         if (metadata.externalProviderImport && !metadata.nativeCodexHistory) continue;
