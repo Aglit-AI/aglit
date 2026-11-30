@@ -2,6 +2,8 @@
 const fs=require('node:fs'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
 const {toolchainPath,desktopPath}=require('../../../scripts/deploy/store-controller-toolchain.cjs');
+// Guarded private-file reader; moved here with the npmrc check in 7ee6912de1 but never imported.
+const {bytes}=require('./cd-native-inputs.cjs');
 
 const fail=()=>{throw Error('Mac Store build dependencies are unavailable or changed');};
 

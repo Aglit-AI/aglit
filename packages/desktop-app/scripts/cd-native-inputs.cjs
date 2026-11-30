@@ -70,4 +70,4 @@ function buildEnvironment(base,admission){
  const env={...base};for(const key of Object.keys(env))if(key.startsWith('AGLIT_CUSTOMER_')||['APPLE_NOTARY_PROFILE','CSC_NAME','CSC_LINK','CSC_KEY_PASSWORD','CSC_INSTALLER_LINK','CSC_INSTALLER_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','NODE_OPTIONS','NODE_PATH'].includes(key))delete env[key];
  return{...env,...admission.environment,AGLIT_LOW_RESOURCE_NICE:'19'};
 }
-module.exports={applicable,setting,parse,admit,buildEnvironment};
+module.exports={applicable,setting,parse,admit,buildEnvironment,bytes};
