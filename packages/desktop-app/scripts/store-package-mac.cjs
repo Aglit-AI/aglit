@@ -120,8 +120,11 @@ function retireUnuploadedBuilds(parent,current,openSources){
 // at a manual Production gate; a build such a run may still promote is never
 // retired. The catalog (state.json openRunIds + retainedRunIds) is the
 // authority, since a record can say cancelled while its run awaits closure.
-// Candidate and deployment references are pins even for closed runs. Without
-// a readable catalog the references are unknown and no payload is retired.
+// Deployed builds and each stage's newest candidate are pins even for closed
+// runs. Older candidates are not: every finished commit stays a candidate (up
+// to 20 per stage), so pinning them all kept every payload forever. Promoting
+// an older candidate rebuilds from the kept source and caches. Without a
+// readable catalog the references are unknown and no payload is retired.
 function openRunSources(buildRoot=root,home=require('node:os').homedir()){
  const pipelineId=buildRoot.split(path.sep).find(part=>/^pipeline-[a-f0-9]{32}$/.test(part));
  if(!pipelineId)return null;
@@ -154,9 +157,10 @@ function openRunSources(buildRoot=root,home=require('node:os').homedir()){
    if(!index||typeof index!=='object'||Array.isArray(index))return null;
    for(const entry of Object.values(index)){
     if(candidates&&!Array.isArray(entry))return null;
+    const newest=candidates?[...entry].sort((a,b)=>(Date.parse(b?.recordedAt)||0)-(Date.parse(a?.recordedAt)||0))[0]:entry;
     for(const reference of candidates?entry:[entry]){
      if(!/^[a-f0-9]{40}$/.test(reference?.sourceCommit||''))return null;
-     sources.add(reference.sourceCommit);
+     if(reference===newest)sources.add(reference.sourceCommit);
     }
    }
   }
