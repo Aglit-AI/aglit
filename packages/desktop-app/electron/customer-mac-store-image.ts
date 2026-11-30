@@ -16,7 +16,7 @@ function localImageRuntime(admission?:Readonly<AdmittedMacStoreRuntime>):boolean
   return app?.isPackaged===false&&process.env.AGLIT_LOCAL_DESKTOP_VM==='1'&&isAdmittedMacVmRuntime(admission)&&admission.mode==='desktop';
 }
 function imageRoot(admission?:Readonly<AdmittedMacStoreRuntime>):string {
-  if(localImageRuntime(admission))return admission!.vmRoot;
+  if(isAdmittedMacVmRuntime(admission)&&admission.mode==='desktop')return admission.vmRoot;
   if(!isCustomerMacStoreRuntime())throw refused();
   return path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms');
 }
