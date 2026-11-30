@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { SecureImage } from '@/components/shared/SecureMedia';
-import { useImageObjectUrl } from '@/components/shared/imageObjectUrl';
-import { useDocumentVisibility } from '@/hooks/useDocumentVisibility';
-import { useRemoteScopeStore } from '@/stores/remoteScopeStore';
+// Relative imports: the web app compiles this file and does not map the '@/' alias.
+import { SecureImage } from '../shared/SecureMedia';
+import { useImageObjectUrl } from '../shared/imageObjectUrl';
+import { useDocumentVisibility } from '../../hooks/useDocumentVisibility';
+import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 import {
   appendEmployeePreviewRefreshParam,
   useEmployeePreviewRefresh,
-} from '@/hooks/useEmployeePreviewRefresh';
+} from '../../hooks/useEmployeePreviewRefresh';
 
 import { MonitorSmartphone } from 'lucide-react';
 
