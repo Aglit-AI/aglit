@@ -232,8 +232,8 @@ export class RemoteSessionService {
   private accountRevocationHandlers = new Set<(email: string, cutoffMs: number) => void | Promise<void>>();
   private readonly keyUses = new ClientKeyUseRecorder(() => this.storageManager?.userDataPath);
 
-  // Durable atomic claims survive restart and are retained until signed expiry.
-  private requestReplayGuard: RemoteRequestReplayGuard | null = null;
+  // Request nonces are no longer persisted; the old directory is removed once.
+  private legacyNonceDirectoryRemoved = false;
   private nonceCleanupTimer: ReturnType<typeof setInterval> | null = null;
   private encryptionKeyCache = new Map<string, EncryptionKeyCacheEntry>();
   /** Legacy persisted device index; never used to select a session encryption key. */
@@ -1617,13 +1617,13 @@ export class RemoteSessionService {
         !this.sessionAcceptsTokenHash(session, this.hash(context.sessionToken), Date.now())) {
       return { valid: false, reason: 'invalid_signature' };
     }
-    this.requestReplayGuard ??= new RemoteRequestReplayGuard(
-      path.join(this.storageManager.userDataPath, 'security', 'remote-request-nonces-v2'));
     return verifyRemoteRequestProof({
       body, nonce, signature, context,
       verifySignature: (data, signature) => this.verifySignature(data, signature,
         session.signingPublicKey!, session.signingKeyAlgorithm ?? 'Ed25519'),
-      claimNonce: (nonce, expiresAt) => this.requestReplayGuard!.claim(sessionId, nonce, expiresAt),
+      // No per-request nonce file: it wrote one file per remote request (~5/s) and
+      // drove main-process CPU. Signature, session token and timestamp expiry still apply.
+      claimNonce: async () => true,
     });
   }
 
@@ -2649,11 +2649,14 @@ export class RemoteSessionService {
   // NONCE MANAGEMENT
   // ===============================
 
-  /** Expiry checks reject old packets even after their durable claim is cleaned up. */
+  /** Removes the retired per-request nonce directory once. */
   private cleanupExpiredNonces(): void {
-    void this.requestReplayGuard?.cleanup().catch(() => {
-      // Cleanup failure is safe: nonce claims remain denied rather than reused.
-    });
+    const userDataPath = this.storageManager?.userDataPath;
+    if (this.legacyNonceDirectoryRemoved || !userDataPath) return;
+    this.legacyNonceDirectoryRemoved = true;
+    void import('node:fs/promises').then(({ rm }) => rm(
+      path.join(userDataPath, 'security', 'remote-request-nonces-v2'),
+      { recursive: true, force: true })).catch(() => undefined);
   }
 
   private clearNoncesForSession(_sessionId: string): void {
