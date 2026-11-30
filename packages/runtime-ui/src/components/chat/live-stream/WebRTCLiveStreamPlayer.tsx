@@ -1481,62 +1481,48 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const desktopActionBarRef = useRef<HTMLDivElement>(null);
   const desktopActionGripRef = useRef<HTMLButtonElement>(null);
   const desktopActionDragRef = useRef<{ pointerId: number; startX: number; startY: number; offsetX: number; offsetY: number } | null>(null);
-  const [desktopActionOffset, setDesktopActionOffset] = useState({ x: 0, y: 0 });
-  const [desktopActionsOverlapVideo, setDesktopActionsOverlapVideo] = useState(false);
+  const desktopActionPositionKey = 'aglit.fullscreenDesktopControls.offset';
+  const [savedDesktopActionOffset, setSavedDesktopActionOffset] = useState<{ x: number; y: number } | null>(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(desktopActionPositionKey) ?? 'null');
+      return Number.isFinite(saved?.x) && Number.isFinite(saved?.y) ? saved : null;
+    } catch {
+      return null;
+    }
+  });
+  const desktopActionOffsetX = savedDesktopActionOffset?.x ?? 0;
+  const desktopActionOffsetY = savedDesktopActionOffset?.y ?? 0;
+  const desktopActionsStartTopRight = useDesktopBottomActionRail && streamType === 'desktop' &&
+    !manualLandscapeRotation && !shouldUseTinyLandscapeStreamLayout;
   const canMoveDesktopActions = useDesktopBottomActionRail && !mobileClient && streamType === 'desktop' &&
     !manualLandscapeRotation && showControls && !isPreview && Boolean(floatingRightContent);
-  const desktopActionsMoved = desktopActionOffset.x !== 0 || desktopActionOffset.y !== 0;
-  const showDesktopActionGrip = canMoveDesktopActions && (desktopActionsOverlapVideo || desktopActionsMoved);
+  const desktopActionsMoved = desktopActionOffsetX !== 0 || desktopActionOffsetY !== 0;
+  const showDesktopActionGrip = canMoveDesktopActions;
 
   useEffect(() => {
     desktopActionDragRef.current = null;
-    setDesktopActionOffset({ x: 0, y: 0 });
   }, [canMoveDesktopActions, stream.streamId]);
 
   useEffect(() => {
-    const rail = desktopActionBarRef.current;
-    const surface = surfaceViewportRef.current;
-    if (!canMoveDesktopActions || !rail || !surface || !hasRenderableVideo || desktopActionsMoved) {
-      setDesktopActionsOverlapVideo(false);
-      return;
-    }
-    const measure = () => {
-      const surfaceRect = surface.getBoundingClientRect();
-      const railRect = rail.getBoundingClientRect();
-      const renderedSize = stableDesktopSurfaceContainedSize ??
-        (effectiveRenderSurfaceSize && resolveContainedDesktopVideoGeometry(effectiveRenderSurfaceSize, surfaceRect)?.renderedBox);
-      if (!renderedSize) {
-        setDesktopActionsOverlapVideo(false);
-        return;
-      }
-      const { width, height } = renderedSize;
-      const left = surfaceRect.left + (surfaceRect.width - width) / 2;
-      const top = surfaceRect.top + (surfaceRect.height - height) / 2;
-      setDesktopActionsOverlapVideo(width > 0 && height > 0 &&
-        railRect.left < left + width && railRect.right > left &&
-        railRect.top < top + height && railRect.bottom > top);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(surface);
-    observer.observe(rail);
-    return () => observer.disconnect();
-  }, [canMoveDesktopActions, hasRenderableVideo, stableDesktopSurfaceContainedSize,
-    effectiveRenderSurfaceSize, desktopActionsMoved]);
+    if (!savedDesktopActionOffset) return;
+    try {
+      window.localStorage.setItem(desktopActionPositionKey, JSON.stringify(savedDesktopActionOffset));
+    } catch {}
+  }, [desktopActionPositionKey, savedDesktopActionOffset]);
 
   const moveDesktopActions = useCallback((nextX: number, nextY: number) => {
     const rootRect = playerRootRef.current?.getBoundingClientRect();
     const barRect = desktopActionBarRef.current?.getBoundingClientRect();
     if (!rootRect || !barRect) return;
-    const originLeft = barRect.left - desktopActionOffset.x;
-    const originTop = barRect.top - desktopActionOffset.y;
+    const originLeft = barRect.left - desktopActionOffsetX;
+    const originTop = barRect.top - desktopActionOffsetY;
     const railRight = desktopActionGripRef.current?.getBoundingClientRect().right ?? barRect.right;
     const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
-    setDesktopActionOffset({
-      x: clamp(nextX, rootRect.left - originLeft, rootRect.right - railRight + desktopActionOffset.x),
+    setSavedDesktopActionOffset({
+      x: clamp(nextX, rootRect.left - originLeft, rootRect.right - railRight + desktopActionOffsetX),
       y: clamp(nextY, rootRect.top + 20 - originTop, rootRect.bottom - originTop - barRect.height),
     });
-  }, [desktopActionOffset]);
+  }, [desktopActionOffsetX, desktopActionOffsetY]);
   const tinyLandscapeContentStyle =
     shouldUseTinyLandscapeStreamLayout && tinyLandscapeContentGeometry
       ? shouldRotateMobileFullscreenLayout
@@ -1719,14 +1705,18 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             data-testid="webrtc-live-stream-action-rail"
             data-aglit-fixed-action-rail="true"
             style={canMoveDesktopActions && desktopActionsMoved
-              ? { translate: `${desktopActionOffset.x}px ${desktopActionOffset.y}px` }
+              ? { translate: `${desktopActionOffsetX}px ${desktopActionOffsetY}px` }
               : undefined}
             className={`pointer-events-none z-[70] ${
               usesViewportFullscreen ? 'fixed' : 'absolute'
             } ${useDesktopBottomActionRail
-              ? 'bottom-[max(0.25rem,var(--aglit-native-safe-area-bottom,0px),env(safe-area-inset-bottom,0px))] left-[max(0.5rem,var(--aglit-native-safe-area-left,0px),env(safe-area-inset-left,0px))] right-[max(0.5rem,var(--aglit-native-safe-area-right,0px),env(safe-area-inset-right,0px))]'
+              ? `left-[max(0.5rem,var(--aglit-native-safe-area-left,0px),env(safe-area-inset-left,0px))] right-[max(0.5rem,var(--aglit-native-safe-area-right,0px),env(safe-area-inset-right,0px))] ${desktopActionsStartTopRight
+                  ? hideWindowChrome
+                    ? 'top-[calc(3.5rem+max(var(--aglit-native-safe-area-top,0px),env(safe-area-inset-top,0px)))]'
+                    : 'top-[8rem]'
+                  : 'bottom-[max(0.25rem,var(--aglit-native-safe-area-bottom,0px),env(safe-area-inset-bottom,0px))]'}`
               : `touch-none max-h-[calc(100%-4.5rem)] ${dockPositionClassName}`} ${showDesktopActionGrip
-              ? 'grid grid-cols-[minmax(0,max-content)_auto] items-center justify-center gap-1'
+              ? `grid grid-cols-[minmax(0,max-content)_auto] items-center gap-1 ${desktopActionsStartTopRight ? 'justify-end' : 'justify-center'}`
               : ''}`}
             onPointerDown={stopControlEvent}
             onPointerUp={stopControlEvent}
@@ -1752,8 +1742,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                     pointerId: event.pointerId,
                     startX: event.clientX,
                     startY: event.clientY,
-                    offsetX: desktopActionOffset.x,
-                    offsetY: desktopActionOffset.y,
+                    offsetX: desktopActionOffsetX,
+                    offsetY: desktopActionOffsetY,
                   };
                 }}
                 onPointerMove={event => {
@@ -1770,7 +1760,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                   if (!direction) return;
                   event.preventDefault();
                   event.stopPropagation();
-                  moveDesktopActions(desktopActionOffset.x + direction[0], desktopActionOffset.y + direction[1]);
+                  moveDesktopActions(desktopActionOffsetX + direction[0], desktopActionOffsetY + direction[1]);
                 }}
               >
                 <GripVertical size={16} aria-hidden="true" />
@@ -1782,7 +1772,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 useDesktopBottomActionRail
                     ? 'mx-auto w-fit max-w-full touch-pan-x overflow-x-auto overflow-y-hidden overscroll-x-contain rounded-2xl bg-slate-950/75 px-1 backdrop-blur-sm [scrollbar-width:auto] [scrollbar-color:auto] [&_[data-testid=webrtc-live-stream-header-controls]]:!w-max [&_[data-testid=webrtc-live-stream-header-control-list]]:!max-w-none [&_[data-testid=webrtc-live-stream-header-control-list]]:!flex-row [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-visible [&_[data-testid=webrtc-live-stream-header-control-list]]:![mask-image:none] [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-transparent hover:[&::-webkit-scrollbar-thumb]:bg-white/50'
                     : 'aglit-material-dock flex max-h-[inherit] w-14 flex-col items-center justify-center overflow-visible rounded-2xl px-1 py-1'
-              }`}
+              } ${desktopActionsStartTopRight && !showDesktopActionGrip ? '!ml-auto !mr-0' : ''}`}
             >
               {controlsContent}
             </div>
@@ -1805,7 +1795,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     usesViewportFullscreen,
     useDesktopBottomActionRail,
     canMoveDesktopActions,
-    desktopActionOffset,
+    desktopActionOffsetX,
+    desktopActionOffsetY,
+    desktopActionsStartTopRight,
     desktopActionsMoved,
     moveDesktopActions,
     showDesktopActionGrip,
