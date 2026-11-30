@@ -1681,16 +1681,22 @@ export class RemoteSessionService {
   }
 
   /**
-   * Encrypt a payload using a derived session key.
-   * Delegates to @aglit-ai/crypto (the centralized implementation also used by
-   * public-api-client / browser remote UI). This removes duplication of AES-GCM
-   * and keeps algorithm/ envelope format in one place.
+   * Encrypt a payload into the shared remote-session envelope using a derived session key.
    */
   encryptPayloadWithKey(key: Buffer, payload: unknown): EncryptedPayloadEnvelope {
-    const u8Key = key instanceof Uint8Array ? key : new Uint8Array(key);
-    const env = encryptRemoteSessionPayload(payload, u8Key, n => new Uint8Array(randomBytes(n)));
-    // Shape is identical: _aglitEncrypted, algorithm, nonce, ciphertext (ct+tag combined)
-    return env as EncryptedPayloadEnvelope;
+    if (key.byteLength !== 32) {
+      return encryptRemoteSessionPayload(payload, key, length => randomBytes(length));
+    }
+    const nonce = randomBytes(AES_GCM_NONCE_LENGTH);
+    const plaintext = Buffer.from(JSON.stringify(payload ?? {}) ?? '', 'utf8');
+    const cipher = createCipheriv('aes-256-gcm', key, nonce, { authTagLength: AES_GCM_TAG_LENGTH });
+    const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]);
+    return {
+      _aglitEncrypted: true,
+      algorithm: ENCRYPTED_PAYLOAD_ALGORITHM,
+      nonce: nonce.toString('base64'),
+      ciphertext: ciphertext.toString('base64'),
+    };
   }
 
   /**
