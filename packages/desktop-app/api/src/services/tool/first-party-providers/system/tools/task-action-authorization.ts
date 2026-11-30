@@ -49,7 +49,14 @@ export const authorizeTaskAction = ({ action, task, taskId, callerEmployeeId,
     reason: 'p1_task operates on local tasks. Use p1_employee for another computer.' };
   if (!callerEmployeeId) return { allowed: false, reason: 'Authenticated employee context required' };
   if (!taskId) return { allowed: true };
-  if (!task || getTaskDefinitionEmployeeId(task) !== callerEmployeeId)
+  // A missing task is not an ownership decision; say what actually happened.
+  if (!task) return { allowed: false,
+    reason: `No task on this computer matches "${taskId}". Use the full task UUID or ticket ID; ` +
+      'for a task on another computer use p1_employee list_tasks with read_task.' };
+  // Reads are team-scoped: any local agent may inspect a task on this computer.
+  // Mutations stay with the task's own employee.
+  if (READ_ACTIONS.has(action)) return { allowed: true };
+  if (getTaskDefinitionEmployeeId(task) !== callerEmployeeId)
     return { allowed: false, reason: 'This task belongs to another employee.' };
   if (task.delegatedExecution?.role === 'manager' && !['get', 'get_run', 'list_runs'].includes(action))
     return { allowed: false, reason: 'Mirrored manager tasks are retired. Operate on the original employee task.' };
