@@ -145,10 +145,23 @@ export function createComputerUseUpdateControl(deps: {
               ? new URL(process.env.VITE_DEV_SERVER_URL!).origin : null } : {}),
     };
   };
-  return async (action: string) => {
+  return async (action: string, clientSignal?: AbortSignal) => {
     if (action === 'update-status') return readiness();
     if (action === 'update-prepare') {
+      const localDevSource = process.env.NODE_ENV === 'development' && Boolean(deps.installation.sourceRoot);
+      const prepareStartedAt = performance.now();
+      const checkDevPrepare = () => {
+        if (!localDevSource) return;
+        clientSignal?.throwIfAborted();
+        if (performance.now() - prepareStartedAt >= 8000) throw Error('Dev reload preparation exceeded 8 seconds; running app preserved');
+      };
+      const logDevPhase = (phase: string, startedAt: number) => {
+        if (localDevSource) process.stderr.write(`[ComputerUseUpdate] Dev ${phase}: ${Math.round(performance.now() - startedAt)}ms\n`);
+      };
+      checkDevPrepare();
       const state = await readiness();
+      logDevPhase('readiness', prepareStartedAt);
+      checkDevPrepare();
       const { checkpointChats, stopProviders } = deps;
       if (!checkpointChats || !stopProviders)
         return { ...state, quitting: false, activation: 'next-launch' };
@@ -178,7 +191,6 @@ export function createComputerUseUpdateControl(deps: {
           // recover its interrupted custody on startup; release-grade pipeline handoff
           // made every Dev reload wait. Chat checkpointing and provider retirement
           // below still gate the restart.
-          const localDevSource = process.env.NODE_ENV === 'development' && Boolean(deps.installation.sourceRoot);
           const result = forceInstalledRestart || localDevSource ? null : await preparePipeline(updateKey, progress);
           if (result === preparationTimeout) {
             pipelinePreparation = null;
@@ -198,7 +210,12 @@ export function createComputerUseUpdateControl(deps: {
           return deferred(state, held && !retry ? `pipeline owners to close (new steps held since ${held})`
             : retry ? `queued pipeline work before the next attempt at ${retry}` : 'pipeline retirement readiness', error);
         }
-        try { checkpointChats(); } catch (error) {
+        try {
+          const checkpointStartedAt = performance.now();
+          checkpointChats();
+          logDevPhase('checkpoint', checkpointStartedAt);
+          checkDevPrepare();
+        } catch (error) {
           try { await pipelinePromotion?.resume(); } catch (restoreError) {
             retirementHeld = true;
             console.warn('[ComputerUseUpdate] Pipeline restoration outcome is unknown; retirement remains held', restoreError);
@@ -218,7 +235,9 @@ export function createComputerUseUpdateControl(deps: {
           (process as any)[PROVIDER_UPDATE_RETIREMENT] = true;
           let quitInvoked = false;
           try {
+            const providerStopStartedAt = performance.now();
             await stopProviders(checkpointChats);
+            logDevPhase('provider stop', providerStopStartedAt);
             // Name this exit as an update restart. The CLI that asked usually
             // relaunches it; the detached updater relaunches it if that CLI is gone.
             recordUpdateRestart(deps.root, deps.pid);

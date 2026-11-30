@@ -107,7 +107,7 @@ export const readProviderTaskLinkage = async (input: {
   }
 };
 
-export const getRuntimeDrainStatus = async (): Promise<RuntimeDrainStatus> => {
+export const getRuntimeDrainStatus = async (includeProviderTaskLinkages = true): Promise<RuntimeDrainStatus> => {
   // Active-session snapshots also retain stopped/ended history for presentation.
   // Keep logical work, approvals and in-flight tools, then union physical owners:
   // a released/finalized provider still blocks retirement until its PID exits.
@@ -135,7 +135,7 @@ export const getRuntimeDrainStatus = async (): Promise<RuntimeDrainStatus> => {
   // Keep unknown states blocking, alongside every answered connection.
   const webRtcSessions = container.resolve(RemoteDesktopWebRtcService).listActiveSessions()
     .filter(session => session.hasAnswer !== false);
-  const providerTaskLinkages = await Promise.all(providers.map(readProviderTaskLinkage));
+  const providerTaskLinkages = includeProviderTaskLinkages ? await Promise.all(providers.map(readProviderTaskLinkage)) : [];
   const activeTaskRuns = providerTaskLinkages.flatMap(linkage =>
     linkage.status === 'linked' && linkage.taskRun ? [linkage.taskRun] : []
   );

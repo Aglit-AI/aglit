@@ -309,7 +309,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   };
   const updateControl = createComputerUseUpdateControl({
     root, profile, installation, pid: process.pid, status,
-    drain: getRuntimeDrainStatus,
+    drain: () => getRuntimeDrainStatus(process.env.NODE_ENV !== 'development' || !installation.sourceRoot),
     preparePipelinePromotion: prepareDevicePipelineNativeRetirement,
     forceInstalledRestart: () => app.isPackaged && process.platform === 'win32' &&
       installation.environment === 'staging' && !applicationRestartPending,
@@ -405,7 +405,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       case 'application-activate': return applicationControl(input);
       case 'update-status':
       case 'update-prepare':
-      case 'update-accept': return updateControl(input.action);
+      case 'update-accept': return updateControl(input.action, permissionSignal);
       case 'ssh-discover': return sshTunnels(storage).discovery();
       case 'devices-discover':
       case 'devices-attached':
