@@ -84,7 +84,7 @@ async function main() {
     'projects-mount': ['smb-port'], 'projects-list': ['team','json'], 'projects-register': ['team','name','json'], 'projects-rename': ['team','name','json'], 'projects-remove': ['team','json'],
     models: ['home','device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
     install: ['json', 'channel', 'accept-unsigned-windows', 'migrate-existing-profile', 'build'], init: ['repair', 'name', 'provider', 'account', 'server', 'auth-provider', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh', 'anywhere-access'],
-    ssh: ['command', 'smb-port', 'smb-share', 'smb-user', 'smb-project', 'json'], ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application', 'build'], updates: ['json'], rename: ['name', 'json'], console: ['device', 'employee', 'json'], teams: ['json'], 'team-enroll': ['team','codes-file','json'], team: ['name', 'team', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team'], uninstall: [],
+    ssh: ['command', 'smb-port', 'smb-share', 'smb-user', 'smb-project', 'json'], ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application', 'build'], updates: ['json'], rename: ['name', 'json'], console: ['device', 'employee', 'json'], teams: ['json'], 'team-enroll': ['team','codes-file','json'], team: ['name', 'team', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team'], uninstall: [], 'account-reset': ['json'],
   };
   if (!Object.hasOwn(options, command) || Object.keys(values).some(key => key !== 'environment' && !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['approvals-approve','approvals-reject','pipelines-promote','pipelines-candidates','pipelines-deploy','pipelines-cancel','pipelines-retry','tasks-get','tasks-send','chats-get','chats-wait', 'invite', 'updates', 'browser', 'ssh', 'projects-mount', 'projects-register', 'projects-rename', 'projects-remove', 'devices-attach', 'devices-detach', 'devices-verify'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
   const management = Object.hasOwn(require('../src/management.cjs').options,command);
@@ -468,6 +468,11 @@ async function main() {
     state = { ...state, ...(ssh ? {ssh} : {}), ...(registrationTeam ? {registrationTeam} : {}), browser, ...(useAnywhereAccess ?
       {employeeUrl: new URL(buildRemoteBrowserRoutePath('deviceHome', {deviceId: state.deviceId}), state.consoleUrl).href} : {}) };
     ui.result(state); ui.finish(useAnywhereAccess ? 'Anywhere Access enabled' : 'Ready for local use'); return;
+  }
+  if (command === 'account-reset') {
+    const result = await control('account-reset');
+    if (result?.reset !== true) throw Error('Account reset was not confirmed');
+    ui.result(result); ui.finish('Account reset. Run aglit init to sign in again.'); return;
   }
   if (command === 'invite') { const result = await control('invite', { teamId: values.team, email }); ui.result(result); ui.finish(result?.invitationWarning || 'Invitation sent'); return; }
   if (command === 'uninstall') {

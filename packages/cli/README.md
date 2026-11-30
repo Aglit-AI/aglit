@@ -184,6 +184,7 @@ aglit ui
 aglit status
 aglit status --json
 aglit uninstall
+aglit account reset
 ```
 
 - `aglit ui` opens the Desktop window.
@@ -192,6 +193,12 @@ aglit uninstall
   sign-in, provider, permissions, and Anywhere Access state. Use `--json`
   for scripts and agents.
 - `aglit uninstall` removes this installation and its local history.
+- `aglit account reset` clears a stuck sign-in on this computer without asking
+  the account server: it turns off Anywhere Access, signs out locally, forgets
+  the team registration and returns to the default account server. Chats,
+  settings and device keys are kept. Run `aglit init` afterwards to sign in.
+  Use it when the computer still looks signed in but the server rejects it
+  (for example, "account session expired" or "request denied (401)").
 
 ### Repair an existing computer
 

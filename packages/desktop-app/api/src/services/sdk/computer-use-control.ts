@@ -26,7 +26,7 @@ export function registerComputerUseNativeControl(handler: NativeControl): void {
 }
 /** Account, registration and team actions every computer runs from its own runtime
  * (electron/computer-account-control.ts), on this machine and on a VM computer. */
-export const COMPUTER_ACCOUNT_ACTIONS: readonly string[] = ['login', 'account-server', 'account-sign-out', 'register-local-device', 'enable', 'disable',
+export const COMPUTER_ACCOUNT_ACTIONS: readonly string[] = ['login', 'account-server', 'account-sign-out', 'account-reset', 'register-local-device', 'enable', 'disable',
   'open-teams', 'teams', 'register-team', 'setup-team', 'enroll-team', 'invite'];
 export function registerMiniComputerNativeControl(handler: (input: Record<string,string>)=>Promise<unknown>):void {
   if (!process.argv.includes('--aglit-mini-computer-cli') || process.env.AGLIT_LOCAL_GUEST !== '1')
@@ -47,7 +47,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'ssh-discover': [], 'ssh-status': [], 'ssh-configure': ['enabled'], 'ssh-connect': ['device_id', 'identity_fingerprint', 'challenge_id', 'code', 'purpose', 'project_id'],
     'ssh-exchange': ['tunnel_id', 'sequence', 'data', 'eof'], 'ssh-close': ['tunnel_id'],
     'application-status': [], 'application-prepare': ['archive_sha256'], 'application-activate': ['archive_sha256'], 'application-accept': ['source'],
-    'update-status': [], 'remote-codes': [], 'update-prepare': [], 'update-accept': [], status: ['repair_activity'], 'open-web': ['environment', 'browser'], 'open-console': ['environment', 'employee_id', 'device_id', 'browser'], login: ['provider_id','email','code'], 'account-server':['operation','server_url','provider_id'], 'account-sign-out': [], 'pipelines-list': [], 'pipelines-cli-acceptance': ['run_id','source'], 'pipelines-init': ['repository_url','branch'], permissions: ['permission'], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id', 'model_id'], window: ['mode'],
+    'update-status': [], 'remote-codes': [], 'update-prepare': [], 'update-accept': [], status: ['repair_activity'], 'open-web': ['environment', 'browser'], 'open-console': ['environment', 'employee_id', 'device_id', 'browser'], login: ['provider_id','email','code'], 'account-server':['operation','server_url','provider_id'], 'account-sign-out': [], 'account-reset': [], 'pipelines-list': [], 'pipelines-cli-acceptance': ['run_id','source'], 'pipelines-init': ['repository_url','branch'], permissions: ['permission'], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id', 'model_id'], window: ['mode'],
     'models-list': ['local_only'], 'models-setup': ['connection_id', 'provider', 'model_id'], 'models-import': ['provider_id','home','name'], 'models-proxying': ['enabled'], 'models-login': ['provider_id','reauth'], 'models-login-status': ['provider_id','attempt_id'], 'models-register': ['device_id','name','identity_fingerprint','challenge_id','code'],
     'models-grant': ['connection_id','device_id','identity_fingerprint'], 'models-revoke': ['connection_id','device_id','identity_fingerprint'],
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],

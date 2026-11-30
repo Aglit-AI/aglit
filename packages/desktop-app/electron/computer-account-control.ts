@@ -6,6 +6,8 @@ import { decryptRemoteSessionPayload } from '@aglit-ai/crypto/remote-session-cry
 import { createTeamAccessClient, createTeamEnrollmentClient, isPersonalTeam, noApprovalDevicesMessage } from '@aglit-ai/runtime-api/provider/teams';
 import { nodeTeamEnrollmentAdapter } from '../../runtime-api/src/node/teams-enrollment-client';
 import { selectedAccountServerOrigin } from '../api/src/services/user/account-server-state';
+import { writeAccountServerSelection } from '../api/src/services/user/account-server-state';
+import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../api/src/services/core/oauth-storage-schema';
 import { requireApplicationAuthorization } from '../api/src/services/user/account-server-service';
 import { getAppBaseUrl, getPublicApiBaseUrl } from '../api/src/config/remote-config';
 import { sshTunnels } from '../api/src/services/remote/ssh-tunnel-service';
@@ -87,6 +89,11 @@ export function createComputerAccountControl(deps: {
   }
 
   const teams = (expectedUserId?: string) => createTeamAccessClient(body => publicRequest('/team/access', body ?? {}, body ? 'POST' : 'GET', expectedUserId));
+  const forgetRegistration = async () => {
+    await storage.delete('computer-use', 'team');
+    await storage.delete('computer-use', 'pending-team-setup');
+    await storage.delete('computer-use', 'registration-owner');
+  };
 
   async function run(input: Record<string, string>): Promise<unknown> {
     switch (input.action) {
@@ -100,13 +107,25 @@ export function createComputerAccountControl(deps: {
           isDisabled: async () => !(await settings.getSettings()).enableAnywhereAccess,
           revoke: async (deviceId: string) => publicRequest('/users/me/devices/:deviceId', {deviceId}, 'DELETE'),
           logout: () => local('POST','/oauth/logout'),
-          forgetRegistration: async () => {
-            await storage.delete('computer-use', 'team');
-            await storage.delete('computer-use', 'pending-team-setup');
-            await storage.delete('computer-use', 'registration-owner');
-          },
+          forgetRegistration,
         });
         return status();
+      }
+      case 'account-reset': {
+        // Needs no account server, so it works when the server rejects the session.
+        const result = await require('./computer-use-account-reset.cjs').resetComputerAccount({
+          disable,
+          isDisabled: async () => !(await settings.getSettings()).enableAnywhereAccess,
+          deactivateSessions: async () => {
+            const data = await storage.get<UnifiedOAuthStorage>(OAuthStorageHelper.STORAGE_KEY, 'sessions');
+            if (!data) return;
+            for (const session of Object.values(data.userSessions)) session.session.isActive = false;
+            await storage.put(OAuthStorageHelper.STORAGE_KEY, 'sessions', data);
+          },
+          forgetRegistration,
+          resetAccountServer: async () => writeAccountServerSelection({ origin: null, revision: randomBytes(32).toString('base64url') }),
+        });
+        return { ...result, status: await status() };
       }
       case 'account-server': {
         const {accountServerController}=await import('../api/src/services/user/account-server-service');

@@ -3,6 +3,10 @@ function commandGroups(positionals) {
   const [group, action, argument] = positionals;
   const management = {access:['status','enable','disable'], employees:['list'], soul:['get','set'], messages:['send'], tasks:['list','get','create','send'], chats:['list','get','view','wait','send']};
   if (group === 'access' && action === 'codes' && positionals.length === 2) return ['access-codes'];
+  if (group === 'account') {
+    if (action === 'reset' && positionals.length === 2) return ['account-reset'];
+    throw Error('Use aglit account reset. Run aglit --help.');
+  }
   if (Object.hasOwn(management, group)) {
     const needsId = group === 'tasks' && ['get','send'].includes(action) || group === 'chats' && ['get','wait'].includes(action);
     if (management[group].includes(action) && (positionals.length === (needsId ? 3 : 2) || group === 'chats' && action === 'wait' && positionals.length === 2))
