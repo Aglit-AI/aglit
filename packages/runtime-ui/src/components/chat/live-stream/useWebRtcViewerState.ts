@@ -1,9 +1,11 @@
 import { useContext, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 
 import {
+  BROWSER_AUTOMATION_ACTIVITY_EVENT,
   readDocumentVisibility,
   subscribeToDocumentVisibility,
 } from '../../../hooks/useDocumentVisibility';
+import { isRemoteBrowserContext } from '../../../config/app-execution-context';
 
 import { LiveStreamSurfaceActivity } from './liveStreamSurfaceActivity';
 
@@ -22,7 +24,9 @@ type UseWebRtcViewerStateOptions = {
 // and reconnect. Surfaces concealed by the layout release sooner. The shared
 // visibility helper honors browser automation and native lifecycle.
 const HIDDEN_VIEWER_GRACE_MS = 30 * 60 * 1_000;
+const HIDDEN_CONSOLE_VIEWER_GRACE_MS = 10_000;
 const CONCEALED_SURFACE_GRACE_MS = 30_000;
+const BROWSER_AUTOMATION_CAPTURE_EVENT = 'aglitBrowserAutomationCapture';
 const isNativeMobileViewer = (): boolean =>
   typeof window !== 'undefined' && (window as any).__AGLIT_MOBILE_CLIENT__ === true;
 
@@ -121,6 +125,8 @@ export const useWebRtcViewerState = ({
       return;
     }
 
+    const isConsole = !isNativeMobileViewer() && isRemoteBrowserContext();
+    const hiddenGrace = isConsole ? HIDDEN_CONSOLE_VIEWER_GRACE_MS : HIDDEN_VIEWER_GRACE_MS;
     let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
     const updateActiveState = () => {
       const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
@@ -133,11 +139,33 @@ export const useWebRtcViewerState = ({
         setWebRtcClientActive(visible);
       } else if (hiddenTimer === undefined) {
         hiddenTimer = setTimeout(() => {
-          setWebRtcClientActive(false);
-        }, surfaceVisible ? HIDDEN_VIEWER_GRACE_MS : CONCEALED_SURFACE_GRACE_MS);
+          hiddenTimer = undefined;
+          if (!surfaceVisible || !readDocumentVisibility()) setWebRtcClientActive(false);
+        }, surfaceVisible ? hiddenGrace : CONCEALED_SURFACE_GRACE_MS);
       }
     };
     const unsubscribeVisibility = subscribeToDocumentVisibility(updateActiveState);
+
+    const handleBrowserCapture = (event: Event) => {
+      if (!isConsole || !surfaceVisible || !streamId || document.visibilityState !== 'hidden') return;
+      const waitUntil = (event as CustomEvent<{ waitUntil?: (promise: Promise<void>) => void }>).detail?.waitUntil;
+      if (typeof waitUntil !== 'function') return;
+      const originalVideo = webRtcVideoRef.current;
+      const originalStream = originalVideo?.srcObject;
+      const originalFrames = originalVideo?.getVideoPlaybackQuality().totalVideoFrames ?? 0;
+      const deadline = performance.now() + 2_000;
+      window.dispatchEvent(new Event(BROWSER_AUTOMATION_ACTIVITY_EVENT));
+      waitUntil(new Promise<void>(resolve => {
+        const check = () => {
+          const video = webRtcVideoRef.current;
+          const frames = video?.getVideoPlaybackQuality().totalVideoFrames ?? 0;
+          const previousFrames = video === originalVideo && video?.srcObject === originalStream ? originalFrames : 0;
+          if ((video?.srcObject && frames > previousFrames) || performance.now() >= deadline) resolve();
+          else window.setTimeout(check, 50);
+        };
+        check();
+      }));
+    };
 
     const handlePageHide = (event: PageTransitionEvent) => {
       if (isNativeMobileViewer()) {
@@ -156,6 +184,7 @@ export const useWebRtcViewerState = ({
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('pageshow', updateActiveState);
     window.addEventListener('focus', updateActiveState);
+    window.addEventListener(BROWSER_AUTOMATION_CAPTURE_EVENT, handleBrowserCapture);
     window.addEventListener(
       'aglitMobileAppStateChange',
       updateActiveState as unknown as EventListener
@@ -168,12 +197,13 @@ export const useWebRtcViewerState = ({
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('pageshow', updateActiveState);
       window.removeEventListener('focus', updateActiveState);
+      window.removeEventListener(BROWSER_AUTOMATION_CAPTURE_EVENT, handleBrowserCapture);
       window.removeEventListener(
         'aglitMobileAppStateChange',
         updateActiveState as unknown as EventListener
       );
     };
-  }, [surfaceVisible]);
+  }, [streamId, surfaceVisible]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {

@@ -69,8 +69,9 @@ export function NotificationCardHeader({ title, status, at, scope, identity, err
   const effortLabel = effort === 'xhigh' ? 'Extra high' : effort && effort.charAt(0).toUpperCase() + effort.slice(1);
   const employee = scope?.employeeName?.trim() || chat.data?.agentName?.trim();
   const time = validTime(at) ?? validTime(chat.data?.lastActivity) ?? validTime(chat.data?.startTime);
-  const secondary = identity || [employee, model, effortLabel].filter(Boolean).join(' · ');
-  const metadata = `${status} · ${secondary || (chat.isLoading ? 'Loading employee…' : 'Employee details unavailable')}`;
+  const employeeUnavailable = !identity && !employee && scope && (chat.isLoading ? 'Loading employee…' :
+    chat.isError ? 'Couldn’t load the linked chat’s employee details' : 'The linked chat did not include an employee name');
+  const metadata = [status, identity || [employee, model, effortLabel].filter(Boolean).join(' · ')].filter(Boolean).join(' · ');
   const headerSlot = useContext(NotificationHeaderContext);
   const header = <header className="space-y-1" {...attributes}>
     <div className="min-w-0 truncate text-sm font-semibold">{title}</div>
@@ -79,6 +80,7 @@ export function NotificationCardHeader({ title, status, at, scope, identity, err
       <span aria-hidden="true">·</span>
       <HoverScrollTitle className="flex-1" label={metadata} tapToScroll>{metadata}</HoverScrollTitle>
     </div>
+    {employeeUnavailable && <p className={notificationCaptionClass}>{employeeUnavailable}</p>}
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
   </header>;
   return headerSlot ? createPortal(header, headerSlot) : header;

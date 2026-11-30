@@ -29,7 +29,7 @@ import { useLiveStreams } from '@/components/chat/dialog/useLiveStreams';
 import { CollapsedStreamPreview } from '@/components/chat/live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
 import { AssignedDeviceSelectorHostContext } from '@/components/chat/live-stream/AssignedDeviceSelectorHostContext';
-import { AssignedStreamDeviceSelector } from '@/components/chat/live-stream/AssignedStreamDeviceSelector';
+import { ComposerDeviceSelector } from '@/components/chat/live-stream/ComposerDeviceSelector';
 import { VmDisplayVisibilityContext } from '@/components/chat/live-stream/VmDisplayVisibilityContext';
 import { isDemoDesktopStreamDevice } from '@/components/chat/live-stream/remoteDesktopInputControl';
 import {
@@ -5421,9 +5421,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                       employeeSelector={projectEmployeeSelector}
                       deviceSelectorHostRef={setDeviceSelectorHost}
                       deviceSelector={(nativePeer && !participantPrimaryStream) || (useLocalDesktopTransport && (!showVmStreamStage || !participantPrimaryStream)) ? (
-                        <AssignedStreamDeviceSelector devices={chatDesktopParticipants.devices.filter(device => device.deviceId === chatDesktopParticipants.primaryLaptopDeviceId)} selectedId={chatDesktopParticipants.primaryLaptopDeviceId}
-                          onSelect={() => {}} error={chatDesktopParticipants.error}
-                          currentDevice={chatDesktopParticipants.currentDevice} />
+                        <ComposerDeviceSelector employeeId={activeChatEmployeeId} deviceId={runtimeDeviceId}
+                          localTransport={useLocalDesktopTransport} onSelect={chatDesktopParticipants.setSelectedId} />
                       ) : undefined}
                       key={projectScopeKey}
                       employeeId={installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId}

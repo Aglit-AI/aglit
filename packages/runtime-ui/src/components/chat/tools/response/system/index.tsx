@@ -2,6 +2,7 @@ import { resolveToolPresentationModel } from '@/stores/toolPresentationStore';
 // Additional system response components - inline for efficiency
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { TaskChatLink } from '@/components/tasks/TaskChatLink';
+import { resolveTaskDisplayId, TaskCard } from '@/components/tasks/TaskCard';
 import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
@@ -177,117 +178,6 @@ const readStringField = (
   key: string
 ): string | undefined =>
   record && typeof record[key] === 'string' ? (record[key] as string) : undefined;
-
-const resolveTaskDisplayId = (task: Record<string, unknown> | null): string | undefined =>
-  readStringField(task, 'ticketId') ||
-  readStringField(task, 'issueKey') ||
-  readStringField(task, 'displayId');
-
-const TaskIdAnchorLink = ({
-  taskId,
-  displayId,
-  task,
-}: {
-  taskId?: string;
-  displayId?: string;
-  task: Record<string, unknown>;
-}) => {
-  if (!taskId || !displayId) {
-    return null;
-  }
-  return (
-    <TaskChatLink
-      task={task}
-      className="font-mono text-[10px] text-muted-foreground underline hover:text-foreground"
-    >
-      {displayId}
-    </TaskChatLink>
-  );
-};
-
-const TaskCard = ({
-  task,
-  accent = 'slate',
-  showId = true,
-  clampDescription = true,
-  compact = false,
-}: {
-  task: Record<string, unknown>;
-  accent?: 'slate' | 'emerald' | 'blue' | 'rose';
-  showId?: boolean;
-  clampDescription?: boolean;
-  compact?: boolean;
-}) => {
-  const sequence =
-    task.sequence && typeof task.sequence === 'object'
-      ? (task.sequence as Record<string, unknown>)
-      : null;
-  const sequenceTool =
-    sequence?.tool && typeof sequence.tool === 'object'
-      ? (sequence.tool as Record<string, unknown>)
-      : null;
-  const sequenceConfig =
-    sequenceTool?.config && typeof sequenceTool.config === 'object'
-      ? (sequenceTool.config as Record<string, unknown>)
-      : null;
-  const sequenceMetadata =
-    sequenceConfig?.metadata && typeof sequenceConfig.metadata === 'object'
-      ? (sequenceConfig.metadata as Record<string, unknown>)
-      : null;
-  const uiPreview =
-    sequenceMetadata?.uiPreview && typeof sequenceMetadata.uiPreview === 'object'
-      ? (sequenceMetadata.uiPreview as Record<string, unknown>)
-      : null;
-  const name =
-    readStringField(uiPreview, 'title') ||
-    readStringField(task, 'name') ||
-    readStringField(task, 'title') ||
-    'Task';
-  const description =
-    readStringField(uiPreview, 'subtitle') ||
-    readStringField(task, 'description') ||
-    readStringField(task, 'details') ||
-    readStringField(task, 'prompt');
-  const status = typeof task.status === 'string' ? task.status : undefined;
-  const taskId = typeof task.id === 'string' ? task.id : undefined;
-  const taskDisplayId = resolveTaskDisplayId(task);
-
-  const accentClasses = {
-    slate: 'border-border/70 bg-muted/25',
-    emerald: 'border-emerald-500/25 bg-emerald-500/5',
-    blue: 'border-sky-500/25 bg-sky-500/5',
-    rose: 'border-rose-500/25 bg-rose-500/5',
-  }[accent];
-
-  return (
-    <div
-      className={`flex min-w-0 w-full flex-col gap-1 text-foreground ${compact ? 'px-2.5 py-2' : `rounded border px-2 py-1.5 ${accentClasses}`}`}
-    >
-      <div className="break-words text-[11px] font-medium leading-[14px]">
-        <TaskChatLink task={task}>{name}</TaskChatLink>
-      </div>
-      {description && !compact ? (
-        <div
-          className={`${clampDescription ? 'line-clamp-3 ' : 'whitespace-pre-wrap '}min-w-0 break-words text-[10px] leading-[14px] text-muted-foreground`}
-        >
-          {description}
-        </div>
-      ) : null}
-      {(showId && taskId && taskDisplayId) || status ? (
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          {showId ? (
-            <TaskIdAnchorLink taskId={taskId} displayId={taskDisplayId} task={task} />
-          ) : null}
-          {status ? (
-            <span className="break-words text-[10px] leading-[14px] text-muted-foreground">
-              {status}
-            </span>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
-  );
-};
 
 const toRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : null;

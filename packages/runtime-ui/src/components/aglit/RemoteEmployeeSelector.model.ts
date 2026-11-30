@@ -165,63 +165,9 @@ const formatDeviceHardwareLine = (device: RemoteHeaderDeviceOption): string | nu
   return parts.length > 0 ? parts.join(' • ') : null;
 };
 
-const VIRTUAL_DEVICE_MODEL_RE =
-  /\b(virtual machine|vmware|virtualbox|parallels|hyper-v|qemu|utm|kvm)\b|virtualmac/i;
-
-const sanitizeDeviceTypeLabel = (value: string | null): string | null => {
-  const normalized = value?.trim();
-  if (!normalized) {
-    return null;
-  }
-  if (VIRTUAL_DEVICE_MODEL_RE.test(normalized)) {
-    return null;
-  }
-  const sanitized = normalized
-    .replace(/\s*\(virtual\)\s*/gi, ' ')
-    .split(/\s*(?:[•*|]|\s+-\s+)\s*/)[0]
-    ?.replace(/\s+\b(?:macOS|Windows|Ubuntu|Linux|arm64|x64|x86_64)\b.*$/i, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return sanitized || null;
-};
-
-const getSanitizedDeviceSpecText = (
-  device: RemoteHeaderDeviceOption,
-  ...keys: string[]
-): string | null => {
-  const specs = device.specs as
-    | (Record<string, unknown> & RemoteHeaderDeviceOption['specs'])
-    | undefined;
-  if (!specs) {
-    return null;
-  }
-  for (const key of keys) {
-    const value = specs[key];
-    const sanitized = sanitizeDeviceTypeLabel(
-      typeof value === 'string' && value.trim().length > 0 ? value : null
-    );
-    if (sanitized) {
-      return sanitized;
-    }
-  }
-  return null;
-};
-
 export const formatDeviceTypeLine = (device: RemoteHeaderDeviceOption): string => {
-  const modelLabel = getSanitizedDeviceSpecText(
-    device,
-    'marketingName',
-    'modelName',
-    'model',
-    'hardwareModel',
-    'productName'
-  );
-  if (modelLabel) {
-    return modelLabel;
-  }
-  const cpuLabel = getSanitizedDeviceSpecText(device, 'cpuModel');
-  if (cpuLabel) {
-    return cpuLabel;
+  if (device.specs?.modelName) {
+    return device.specs.modelName;
   }
   if (device.platform === 'mac') {
     return 'Mac';

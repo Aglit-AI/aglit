@@ -44,7 +44,7 @@ import { FormattedToolRequestAndResponse, hasFormattedView } from '../FormattedT
 import { stripPastedTags } from '../PastedContentInput';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
 import { ToolExecutionPill, isToolExecutionHiddenFromPill } from '../shared/ToolExecutionPill';
-import { ToolIcon } from '../shared/ToolIcon';
+import { TaskCard } from '../../tasks/TaskCard';
 import {
   buildToolPillExecutions,
   filterExecuteToolsChildExecutions,
@@ -560,7 +560,6 @@ interface MessageItemProps {
   formatTimestamp: (date: Date) => string;
   onToolBadgeClick?: (tool: ToolExecutionRecord) => void;
   onAssistantCardClick?: (messageKey: string, message: AssistantChainMessage) => void;
-  onSubtasksClick?: (message: AssistantChainMessage) => void;
   isSessionActive: boolean;
   wasSessionManuallyStopped: boolean;
   truncateToOneLine?: boolean;
@@ -849,7 +848,6 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
   formatTimestamp,
   onToolBadgeClick,
   onAssistantCardClick,
-  onSubtasksClick,
   isSessionActive,
   wasSessionManuallyStopped,
   truncateToOneLine = false,
@@ -1553,32 +1551,25 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
             );
           })()}
 
-          {isAssistantMessage && subtasks.length > 0 && onSubtasksClick ? (
-            <button
-              type="button"
-              data-prevent-assistant-dialog
-              onClick={() => onSubtasksClick?.(message as AssistantChainMessage)}
-              className="mt-3 flex w-full items-center gap-2 text-left text-xs transition focus:outline-none focus:ring-2 focus:ring-sky-400/40"
-              title="Open subtasks"
-            >
-              <span className="flex shrink-0 -space-x-1.5" aria-hidden="true">
-                {subtasks.slice(0, 3).map((subtask, index) => (
-                  <span
-                    key={`${subtask.childEmployeeId}:${subtask.childSessionId}:${index}`}
-                    className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-slate-950 bg-slate-800 text-sky-200 shadow-sm"
-                  >
-                    <ToolIcon
-                      toolPresentation={subtask.toolPresentation}
-                      iconClassName="h-3 w-3 rounded-sm"
-                      glyphClassName="h-3 w-3 shrink-0 text-sky-100"
-                    />
-                  </span>
-                ))}
-              </span>
-              <span className="font-medium text-sky-300 hover:text-sky-200 hover:underline">
-                {subtasks.length} {subtasks.length === 1 ? 'subtask' : 'subtasks'}
-              </span>
-            </button>
+          {isAssistantMessage && subtasks.length > 0 ? (
+            <div className="mt-3 grid min-w-0 gap-2" data-prevent-assistant-dialog>
+              {subtasks.map(subtask => (
+                <TaskCard
+                  key={`${subtask.childEmployeeId}:${subtask.childSessionId}`}
+                  task={{
+                    id: subtask.taskId,
+                    ticketId: subtask.ticketId,
+                    name: subtask.title,
+                    status: subtask.taskStatus ?? subtask.status,
+                    chatTarget: {
+                      employeeId: subtask.childEmployeeId,
+                      sessionId: subtask.childSessionId,
+                      deviceId: subtask.childDeviceId,
+                    },
+                  }}
+                />
+              ))}
+            </div>
           ) : null}
         </div>
       </ChatCard>

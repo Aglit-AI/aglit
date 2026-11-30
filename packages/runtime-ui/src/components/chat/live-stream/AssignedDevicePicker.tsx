@@ -5,9 +5,32 @@ import { AnchoredMenu } from '../../AnchoredMenu';
 import { preserveEditableFocus } from '../../../utils/preserveEditableFocus';
 import { nativeDeviceLabel, useNativeLocalDeviceId } from '../../../hooks/useNativeLocalDeviceId';
 import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
+import { EmployeeStreamThumbnail, normalizeDevicePreviewSrc, resolveEmployeeDesktopPreview } from '../../aglit/EmployeeStreamThumbnail';
+
+export function AssignedDevicePreview({ device }: { device: RegisteredDeviceDescriptor }) {
+  const computer = useRemoteBootstrapStore(state => state.remoteHeaderDevices.find(row => row.deviceId === device.deviceId));
+  const src = device.availability === 'offline' ? null : computer
+    ? resolveEmployeeDesktopPreview(computer).src
+    : normalizeDevicePreviewSrc(
+      `/session-assets/sessions/device-latest-frame/desktop/latest.png?${new URLSearchParams({ deviceId: device.deviceId, captureMode: 'cached' })}`,
+      { deviceId: device.deviceId },
+    );
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const unavailableReason = device.availability === 'offline' ? 'Device is offline'
+    : !src ? 'No preview source for this device'
+      : failedSrc === src ? 'The desktop frame could not be loaded' : null;
+
+  return <span className="flex min-w-0 flex-col gap-0.5" onLoadCapture={() => setFailedSrc(null)}>
+    {src ? <EmployeeStreamThumbnail src={src} platform={device.platform === 'other' ? undefined : device.platform} className="h-8 w-12 rounded-md"
+      onError={() => setFailedSrc(src)} /> : null}
+    {unavailableReason ? <span className="text-[10px] leading-3 text-neutral-500">
+      Preview unavailable: {unavailableReason}
+    </span> : null}
+  </span>;
+}
 
 /** App-owned options keep the mobile keyboard open instead of opening an OS select sheet. */
-export function AssignedDevicePicker({ devices, selectedId, onSelect, children, notice, onRetry, pending, groupHeaders, onOpenChange }: {
+export function AssignedDevicePicker({ devices, selectedId, onSelect, children, notice, onRetry, pending, groupHeaders, onOpenChange, showDevicePreviews }: {
   devices: readonly RegisteredDeviceDescriptor[];
   selectedId: string | null | undefined;
   onSelect(deviceId: string): void;
@@ -17,6 +40,7 @@ export function AssignedDevicePicker({ devices, selectedId, onSelect, children, 
   pending?: boolean;
   groupHeaders?: Readonly<Record<string, string>>;
   onOpenChange?: (open: boolean) => void;
+  showDevicePreviews?: boolean;
 }) {
   const localDeviceId = useNativeLocalDeviceId();
   const registeredComputers = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
@@ -72,6 +96,8 @@ export function AssignedDevicePicker({ devices, selectedId, onSelect, children, 
               if (next >= 0) { event.preventDefault(); options.current.get(available[next].deviceId)?.focus(); }
             }}>
             {nativeDeviceLabel(device.displayName, device.deviceId, localDeviceId)}{device.availability === 'offline' ? ' · Offline' : ''}
+            {showDevicePreviews && device.platform ? <span className="block text-xs font-normal text-neutral-600">{device.platform}</span> : null}
+            {showDevicePreviews ? <AssignedDevicePreview device={device} /> : null}
             {appVersion && <span className="block text-xs font-normal text-neutral-600">Runtime {appVersion}</span>}
           </button></Fragment>;
         })}

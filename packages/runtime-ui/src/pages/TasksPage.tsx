@@ -82,6 +82,7 @@ import {
   type TaskSequenceGraph,
   type TaskTrigger,
   type Task as UITask,
+  useCancelTaskChat,
   useCreateTask,
   useRunTask,
   useTasks,
@@ -2338,6 +2339,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     taskMutationScope, employeeDirectory.mutationsReady, employeeDirectory.mutationsError);
   const updateTaskMutation = useUpdateTask(
     taskMutationScope, employeeDirectory.mutationsReady, employeeDirectory.mutationsError);
+  const cancelTaskChat = useCancelTaskChat(
+    taskMutationScope, employeeDirectory.mutationsReady, employeeDirectory.mutationsError);
   const runTaskMutation = useRunTask(
     taskMutationScope, employeeDirectory.mutationsReady, employeeDirectory.mutationsError);
   const { success: showSuccess, error: showError } = useToast();
@@ -3021,16 +3024,25 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       const employeeId = readTrimmedString(taskRecord.__remoteEmployeeId) ?? taskSettingsSummary.employeeId;
       setTaskSettingsBusyAction('cancel');
       try {
-        await updateTaskMutation.mutateAsync({
-          taskId,
-          updates: {
-            status: 'completed',
-            resolution,
-            resolutionNote: taskCancellationNotes[resolution],
-          },
-          ...(deviceId ? { deviceId } : {}),
-          ...(employeeId ? { employeeId } : {}),
-        });
+        if (taskSettingsIntent === 'cancel_task') {
+          const sessionId = getSummaryChatSessionId(taskSettingsSummary);
+          const canonicalTaskId = getSummaryTaskId(taskSettingsSummary);
+          if (!canonicalTaskId || !employeeId || !sessionId || !taskDeviceId || (deviceId && deviceId !== taskDeviceId)) {
+            throw new Error('The task and its original chat could not be confirmed on this computer.');
+          }
+          await cancelTaskChat.mutateAsync({ taskId: canonicalTaskId, deviceId: taskDeviceId, employeeId, sessionId, resolution, authenticate: true });
+        } else {
+          await updateTaskMutation.mutateAsync({
+            taskId,
+            updates: {
+              status: 'completed',
+              resolution,
+              resolutionNote: taskCancellationNotes[resolution],
+            },
+            ...(deviceId ? { deviceId } : {}),
+            ...(employeeId ? { employeeId } : {}),
+          });
+        }
         await handleTasksChanged();
         setTaskSettingsSummary(null);
         showSuccess(resolution === 'duplicate' ? 'Task marked as duplicate.' : 'Task cancelled.');
@@ -3047,10 +3059,13 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       }
     },
     [
+      cancelTaskChat,
       handleTasksChanged,
       showError,
       showSuccess,
+      taskDeviceId,
       taskSettingsBusyAction,
+      taskSettingsIntent,
       taskSettingsSummary,
       updateTaskMutation,
     ]

@@ -2,7 +2,6 @@ import { createPortal } from 'react-dom';
 import { AssignedDeviceSelectorHostContext } from './AssignedDeviceSelectorHostContext';
 import { CurrentDevicePill } from './CurrentDevicePill';
 import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
-import { formatDeviceTypeLine } from '../../aglit/RemoteEmployeeSelector.model';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
@@ -321,11 +320,10 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     computer.deviceId === (event.registeredDeviceId ?? deviceId));
   const nativeDevicePill = event.captureTransport === 'native-screenshot-frames' &&
     getVisualStreamType(event.appId, event.type) === 'desktop' &&
-    variant === 'full' && !isFullscreenOverride && deviceSelectorHost
+    variant === 'full' && !isFullscreenOverride && deviceSelectorHost && currentHardware?.specs?.modelName
     ? createPortal(<CurrentDevicePill device={{
-        displayName: currentHardware ? formatDeviceTypeLine(currentHardware) :
-          event.displayName || 'Current device',
-        platform: currentHardware?.platform,
+        displayName: currentHardware.specs.modelName,
+        platform: currentHardware.platform,
       }} />, deviceSelectorHost)
     : null;
   const {

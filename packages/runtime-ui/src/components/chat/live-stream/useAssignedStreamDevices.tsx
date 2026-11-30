@@ -18,7 +18,6 @@ import { useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { useParticipantDesktopSelectionStore } from '../../../stores/participantDesktopSelectionStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
-import { formatDeviceTypeLine } from '../../aglit/RemoteEmployeeSelector.model';
 import { RemoteRequestGate } from '../../../utils/remoteRequestGate';
 import { isDeviceScopedRemoteDesktopStream } from '../remoteDesktopSessionIds';
 
@@ -73,17 +72,7 @@ export function useAssignedStreamDevices(scope: {
   // A scope change renders before effects run. Never render the previous
   // employee's metadata during that interval.
   const registeredComputers = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
-  const devices = useMemo(() => {
-    if (!enabled || inventory.scopeKey !== scopeKey) return [];
-    return inventory.devices.map(device => {
-      // Name the captured computer, independently of the conversation's agent.
-      if (device.kind !== 'laptop') return device;
-      // Inventory carries the hardware name; header deviceName is an employee alias.
-      if (device.displayName.trim() && device.displayName !== 'Computer') return device;
-      const computer = registeredComputers.find(row => row.deviceId === device.deviceId);
-      return computer ? { ...device, displayName: formatDeviceTypeLine(computer) } : device;
-    });
-  }, [enabled, inventory, scopeKey, registeredComputers]);
+  const devices = useMemo(() => enabled && inventory.scopeKey === scopeKey ? inventory.devices : [], [enabled, inventory, scopeKey]);
   const participants = useMemo(() => enabled && inventory.scopeKey === scopeKey
     ? inventory.participants.map(participant => {
       const computer = registeredComputers.find(row => row.deviceId === participant.deviceId);
@@ -207,14 +196,7 @@ export function useAssignedStreamDevices(scope: {
     : null;
   const selectedId = requestedSelectedId ?? admittedLaunchDeviceId ?? defaultDeviceId;
   const selected = devices.find(device => device.deviceId === selectedId) ?? null;
-  const currentComputer = !selectedId || selectedId === deviceId
-    ? registeredComputers.find(computer => computer.deviceId === deviceId) : undefined;
-  const currentDevice: CurrentDeviceSummary = {
-    displayName: selected?.displayName ?? (currentComputer
-      ? formatDeviceTypeLine(currentComputer) : 'Current device'),
-    platform: selected?.platform ?? currentComputer?.platform,
-    icon: selected?.icon,
-  };
+  const currentDevice: CurrentDeviceSummary | undefined = selected ?? undefined;
   return {
     currentDevice,
     devices,

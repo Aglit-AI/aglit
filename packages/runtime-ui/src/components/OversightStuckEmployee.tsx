@@ -1,14 +1,16 @@
-import { NotificationActions } from './notifications/NotificationActions';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ChevronDown } from 'lucide-react';
+import { OverlayLayerContext } from './overlayLayer';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import { useNotificationTodo } from './notifications/ChatTodoButton';
 import { RuntimeAPI } from '../api/runtime-api';
-import { executeTool } from '../hooks/useToolsAPI';
-import { useUpdateTask } from '../hooks/useTasks';
+import { useCancelTaskChat, useUpdateTask } from '../hooks/useTasks';
 import { humanReviewCompletion, taskCancellationReasons, type TaskCancellationResolution } from './tasks/taskStatus';
 import { playHaptic } from '../utils/haptics';
 import { TaskReassignForm } from './tasks/TaskReassignForm';
 import { sendTaskContinue, TaskContinueButton } from './tasks/TaskContinueButton';
-import { ActionResultLine, actionFailure, failedOutcome, receiverFailure, type ActionOutcome } from './notifications/ActionResultLine';
+import { ActionResultLine, failedOutcome, receiverFailure, type ActionOutcome } from './notifications/ActionResultLine';
 import type { OpenTodoChat } from './approvalOversightModel';
 import { ChatScreenStage, clearCardDraft, notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments, type StageChrome, useCardDraft } from './notifications/ChatScreenStage';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
@@ -20,10 +22,80 @@ import type { SendMessageAttachmentInput } from '../api/runtime-api';
 
 /** Progress and failure wording for the result line: "Cancelling EFTO-1…", "Cancel failed: …". */
 const ACTION_WORDS = { send: ['Sending to', 'Send failed'], cancel: ['Cancelling', 'Cancel failed'], reassign: ['Reassigning', 'Reassign failed'], complete: ['Completing', 'Completion failed'] } as const;
-const taskActionClass = 'min-w-0 whitespace-normal rounded-full border border-[var(--aglit-color-border)] px-2 py-2 text-[11px] font-medium text-[var(--aglit-color-text)] transition hover:enabled:bg-current/10 disabled:cursor-not-allowed disabled:opacity-50';
+const taskActionClass = 'min-h-10 min-w-0 rounded-full border border-[var(--aglit-color-border)] px-2 py-2 text-xs font-medium text-[var(--aglit-color-text)] transition hover:enabled:bg-current/10 disabled:cursor-not-allowed disabled:opacity-50';
 
-/** A cancel may cross to the computer a task moved to, so it gets a generous wait. */
-const CANCEL_ANSWER_MS = 90_000;
+function CancelTaskReasons({ disabled, onSelect }: { disabled: boolean; onSelect: (reason: TaskCancellationResolution) => void }) {
+  const [open, setOpen] = useState(false);
+  const show = open && !disabled;
+  const anchor = useRef<HTMLButtonElement>(null);
+  const layer = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const zIndex = useContext(OverlayLayerContext) + 1;
+  useEscapeToClose(show, () => {
+    setOpen(false);
+    anchor.current?.focus({ preventScroll: true });
+  }, zIndex);
+
+  useLayoutEffect(() => {
+    const trigger = anchor.current;
+    const panel = layer.current;
+    if (!show || !trigger || !panel) return;
+    const viewport = window.visualViewport;
+    const position = () => {
+      const bounds = trigger.getBoundingClientRect();
+      const edge = 8;
+      const gap = 6;
+      const leftEdge = (viewport?.offsetLeft ?? 0) + edge;
+      const topEdge = (viewport?.offsetTop ?? 0) + edge;
+      const rightEdge = leftEdge + (viewport?.width ?? window.innerWidth) - edge * 2;
+      const bottomEdge = topEdge + (viewport?.height ?? window.innerHeight) - edge * 2;
+      if (!bounds.width || bounds.bottom <= topEdge || bounds.top >= bottomEdge) {
+        setOpen(false);
+        return;
+      }
+      panel.style.maxWidth = `${rightEdge - leftEdge}px`;
+      const { width, height } = panel.getBoundingClientRect();
+      const above = bounds.top - height - gap;
+      const below = bounds.bottom + gap;
+      const top = above >= topEdge || below + height > bottomEdge ? above : below;
+      panel.style.left = `${Math.max(leftEdge, Math.min(bounds.right - width, rightEdge - width))}px`;
+      panel.style.top = `${Math.max(topEdge, Math.min(top, bottomEdge - height))}px`;
+      panel.style.visibility = 'visible';
+    };
+    const dismissOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !trigger.contains(event.target) && !panel.contains(event.target)) setOpen(false);
+    };
+    position();
+    panel.querySelector('button')?.focus({ preventScroll: true });
+    document.addEventListener('pointerdown', dismissOutside, true);
+    window.addEventListener('scroll', position, true);
+    window.addEventListener('resize', position);
+    viewport?.addEventListener('resize', position);
+    viewport?.addEventListener('scroll', position);
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside, true);
+      window.removeEventListener('scroll', position, true);
+      window.removeEventListener('resize', position);
+      viewport?.removeEventListener('resize', position);
+      viewport?.removeEventListener('scroll', position);
+    };
+  }, [show]);
+
+  return <>
+    <button ref={anchor} type="button" aria-label="Cancel reasons" aria-expanded={show} aria-controls={show ? id : undefined}
+      disabled={disabled} onClick={() => setOpen(value => !value)} className={`${taskActionClass} grid w-10 shrink-0 place-items-center rounded-l-none border-l-0`}>
+      <ChevronDown size={14} aria-hidden="true" />
+    </button>
+    {show && createPortal(<div ref={layer} id={id} role="group" aria-label="Cancel reasons" data-swipe-ignore
+      style={{ zIndex, visibility: 'hidden' }}
+      className="fixed flex w-40 flex-col gap-1 rounded-xl border border-[var(--aglit-color-border)] bg-[rgb(var(--aglit-color-surface-rgb))] p-1.5 text-[var(--aglit-color-text)] shadow-xl">
+      {taskCancellationReasons.map(({ resolution, label }) => (
+        <button key={resolution} type="button" className="min-h-10 rounded-lg px-3 text-left text-sm font-medium hover:bg-current/10 focus-visible:outline focus-visible:outline-2"
+          onClick={() => { setOpen(false); onSelect(resolution); }}>{label}</button>
+      ))}
+    </div>, document.body)}
+  </>;
+}
 
 /**
  * An employee that ended its turn with to-dos open. A typed line tells it what to
@@ -42,7 +114,6 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   const [draft, setDraft] = useCardDraft(draftKey);
   const [busy, setBusy] = useState<keyof typeof ACTION_WORDS | null>(null);
   const [expanded, setExpanded] = useState(false);
-  const [cancelReasonsOpen, setCancelReasonsOpen] = useState(false);
   const [transferPending, setTransferPending] = useState(false);
   const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
   const request = useRef<{ text: string; id: string } | null>(null);
@@ -74,6 +145,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   };
   const { deviceId, employeeId, sessionId, taskId } = row;
   const updateTask = useUpdateTask(deviceId ? { deviceId } : undefined);
+  const cancelTaskChat = useCancelTaskChat(deviceId ? { deviceId, employeeId } : undefined);
   const scope = { deviceId, employeeId, sessionId };
   const ticket = row.ticketId?.trim().toUpperCase() || undefined;
   const label = ticket ?? 'the task';
@@ -82,8 +154,8 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   const completed = checklist?.filter(item => item.status === 'completed') ?? [];
   const unfinished = row.openTodos ? normalizeTodos(row.openTodos) :
     checklist?.filter(item => item.status === 'pending' || item.status === 'in_progress') ?? [];
-  const statusText = !row.lastReplyTruncated && /^Done:\s.+\bLeft:\s.+\bNeeded from you:\s.+/is.test(row.lastReply ?? '')
-    ? row.lastReply : undefined;
+  const latestReply = row.lastReply?.trim();
+  const statusText = latestReply && /^Done:\s.+\bLeft:\s.+/is.test(latestReply) ? latestReply : undefined;
 
   const runAction = async (action: NonNullable<typeof busy>, work: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -153,31 +225,14 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   // cancelling, and the task came back: EFTO-393, 2026-11-25.)
   const cancel = async (resolution: TaskCancellationResolution) => {
     if (!taskId) return;
-    // A computer that never answers must not leave the button on "Cancelling…" for good.
-    const abort = new AbortController();
-    let timer: number | undefined;
-    const noAnswer = new Promise<never>((_, reject) => {
-      timer = window.setTimeout(() => {
-        abort.abort();
-        reject(actionFailure('The computer did not answer in time, so the task may not be cancelled. Try again.', 'no_answer'));
-      }, CANCEL_ANSWER_MS);
-    });
     try {
-      const result = await Promise.race([executeTool({ toolName: 'p1_task', args: {
-        action: 'cancel', taskId, complete_session_id: sessionId, resolution,
-      }, ...scope, signal: abort.signal, x_aglit_ai_tool_reason: 'Cancel the task the person chose to cancel' }), noAnswer]);
-      if (!result.success || result.data?.taskId !== taskId)
-        throw receiverFailure(result.error, 'the cancel') ??
-          actionFailure(result.error || 'Task cancellation could not be confirmed.', result.code ?? (result.success ? 'unconfirmed' : undefined));
-      if (result.data?.cancelled !== true || result.data?.closedOnThisComputerOnly === true)
-        throw actionFailure(result.data?.advisory || 'Task cancellation could not be confirmed.', 'unconfirmed');
-    } finally {
-      window.clearTimeout(timer);
+      await cancelTaskChat.mutateAsync({ taskId, ...scope, resolution, authenticate: false });
+    } catch (error) {
+      throw receiverFailure(error instanceof Error ? error.message : undefined, 'the cancel') ?? error;
     }
   };
   const cancelTask = (resolution: TaskCancellationResolution = 'cancelled') => {
     if (!taskId || transferPending || confirmed || inFlight.current) return;
-    setCancelReasonsOpen(false);
     void runAction('cancel', async () => { await cancel(resolution); confirmThenLeave({ action: 'cancel', result: 'ok', message: `Cancelled ${label}. Its remaining to-dos were cancelled.` }); });
   };
 
@@ -186,31 +241,23 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
     {chrome.header}
     <div data-swipe-ignore className={notificationMessageClass}>
       {statusText ? <MarkdownRenderer content={statusText} /> : <>
+        {latestReply && <MarkdownRenderer content={latestReply} />}
         {checklist && <p><strong>Done:</strong> {completed.length === 0 ? 'No to-dos marked complete.' :
           completed.slice(0, 2).map(item => item.completionSummary || item.content).join('; ')}</p>}
         <p><strong>Left:</strong> {row.openTodoCount} unfinished {row.openTodoCount === 1 ? 'to-do' : 'to-dos'}.
           {unfinished.length > 0 && ` ${unfinished.slice(0, 2).map(item => item.content).join('; ')}`}</p>
+        {!latestReply && unfinished.length === 0 && <p className="text-xs text-[var(--aglit-color-secondary)]">The notification only included the to-do count. Open the task chat for more context.</p>}
       </>}
+      {latestReply && row.lastReplyTruncated && <p className="text-xs text-[var(--aglit-color-secondary)]">Open the task chat to read the rest of the reply.</p>}
     </div>
-    <NotificationActions>
-    <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={sessionId}
-      attachmentStorageKey={attachmentKey} followUpMessage={draft} onMessageChange={setDraft}
-      onSendClick={() => void send()}
-      followUpDisabled={locked} isLoadingOverride={busy === 'send'} placeholder="Tell it what to do…" /></div>
     {taskId ? <div className="space-y-2">
-      {taskId && <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <TaskContinueButton disabled={locked} className={taskActionClass} onClick={sendContinue} />
-        <div className="group relative flex min-w-0">
-          <button type="button" disabled={locked} onClick={() => cancelTask()} className={`${taskActionClass} flex-1`}>
+        <div className="flex min-w-0">
+          <button type="button" disabled={locked} onClick={() => cancelTask()} className={`${taskActionClass} flex-1 rounded-r-none`}>
             {busy === 'cancel' ? 'Cancelling…' : 'Cancel Task'}
           </button>
-          <button type="button" aria-label="Cancel reasons" aria-expanded={cancelReasonsOpen} disabled={locked}
-            onClick={() => setCancelReasonsOpen(value => !value)} className={taskActionClass}>▾</button>
-          {!locked && <div className={`absolute bottom-full left-0 z-10 min-w-max rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-bg)] p-1 shadow-lg ${cancelReasonsOpen ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'}`}>
-            {taskCancellationReasons.map(({ resolution, label: reasonLabel }) => (
-              <button key={resolution} type="button" className={taskActionClass} onClick={() => cancelTask(resolution)}>{reasonLabel}</button>
-            ))}
-          </div>}
+          <CancelTaskReasons disabled={locked} onSelect={cancelTask} />
         </div>
         <button type="button" aria-expanded={expanded} aria-controls={reassignPanel} disabled={Boolean(busy) || confirmed}
           onClick={() => setExpanded(value => !value)} className={taskActionClass}>
@@ -222,7 +269,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
             clearCardDraft(draftKey);
             confirmThenLeave({ action: 'complete', result: 'ok', message: `Marked ${label} complete.` });
           })}>{busy === 'complete' ? 'Completing…' : 'Complete Task'}</button>
-      </div>}
+      </div>
       {taskId && expanded && <div id={reassignPanel}>
         <TaskReassignForm scope={scope} taskId={taskId} disabled={Boolean(busy && busy !== 'reassign') || confirmed}
           onBusyChange={value => { inFlight.current = value; setBusy(value ? 'reassign' : null); }}
@@ -231,7 +278,10 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
       </div>}
       <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />
     </div> : <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />}
-    </NotificationActions>
+    <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={sessionId}
+      attachmentStorageKey={attachmentKey} followUpMessage={draft} onMessageChange={setDraft}
+      onSendClick={() => void send()}
+      followUpDisabled={locked} isLoadingOverride={busy === 'send'} placeholder="Tell it what to do…" /></div>
   </>;
 
   return <ChatScreenStage scope={scope} top={chrome.top} onOpenScreen={chrome.onOpenScreen}

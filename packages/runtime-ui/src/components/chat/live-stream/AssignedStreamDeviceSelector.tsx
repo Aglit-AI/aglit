@@ -26,8 +26,9 @@ export function AssignedStreamDeviceSelector({
   const effectiveSelectedId = selectedId ?? localDeviceId;
   const selected = screens.find(device => device.deviceId === effectiveSelectedId);
   const peripherals = devices.filter(device => !device.capabilities.includes('screen_view'));
-  if (screens.length === 0) return <CurrentDevicePill
-    device={selected ?? currentDevice ?? { displayName: 'Current device' }} notice={error} />;
+  if (screens.length === 0) return currentDevice || error
+    ? <CurrentDevicePill device={currentDevice ?? { displayName: 'Device unavailable' }} notice={error} />
+    : null;
   return (
     <div className="flex min-w-0 items-center gap-2">
       {screens.length > 0 ? (

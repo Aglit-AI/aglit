@@ -18,19 +18,14 @@ import type {
   SessionMessage,
   SessionPausedAction,
   SessionTodoItem,
-  SubsessionSummary,
   TaskReassignmentActivity,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { isNativeApprovalPausedAction } from '@aglit-ai/types';
-import { AlertCircle, ArrowDown, ArrowRightLeft, ChevronLeft, ChevronRight, ListChecks, Loader2, X } from 'lucide-react';
+import { ArrowDown, ArrowRightLeft, ChevronLeft, ChevronRight } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { getRuntimeAPI } from '../../../api/runtime-api';
-import {
-  INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
-  INITIAL_SESSION_HISTORY_PAGE_SIZE,
-} from '../../../constants/sessionHistoryPagination';
 import { useAuth } from '../../../hooks/useAuth';
 import { useTaskEmployeeDirectory } from '../../../hooks/useTaskEmployeeDirectory';
 import { useTypedTranslation } from '../../../i18n';
@@ -42,7 +37,6 @@ import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { resolveDisplayUserRequestText } from '../../../utils/conversationDisplayTitle';
 import { ENABLE_TOOL_APPROVAL_DEBUG_LOGS } from '../../../utils/debugFlags';
 import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
-import { Dialog } from '../../Dialog';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { UserActionChatDialogArea } from '../UserActionChatDialogCard';
@@ -51,7 +45,6 @@ import { canReplyToNativeInput, getPendingNativeInput, submitNativeInputAnswer }
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
 import { TaskActivityCard } from '../shared/TaskActivityCard';
-import { ToolIcon } from '../shared/ToolIcon';
 import { isToolExecutionHiddenFromPill } from '../shared/ToolExecutionPill';
 import { filterExecuteToolsChildExecutions } from '../shared/executeToolsModel';
 import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
@@ -1840,190 +1833,6 @@ type AssistantMessageWithChain = AssistantChainMessage & {
   __assistantChain?: AssistantChainMessage[];
 };
 
-type SubtasksDialogProps = {
-  parentMessage: AssistantChainMessage | null;
-  formatTimestamp: (date: Date) => string;
-  compact: boolean;
-  onClose: () => void;
-  onStreamPreviewClick?: (streamId: string, frameTimestamp?: number | null) => void;
-};
-
-const formatSubtaskStatus = (status: SubsessionSummary['status']): string =>
-  status.charAt(0).toUpperCase() + status.slice(1);
-
-const SubtasksDialog = memo(function SubtasksDialog({
-  parentMessage,
-  formatTimestamp,
-  compact,
-  onClose,
-  onStreamPreviewClick,
-}: SubtasksDialogProps) {
-  const subtasks = Array.isArray(parentMessage?.subtasks) ? parentMessage.subtasks : [];
-  const [selectedSubtask, setSelectedSubtask] = useState<SubsessionSummary | null>(null);
-  const [childConversation, setChildConversation] = useState<SessionConversation | null>(null);
-  const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);
-  const [loadingSessionId, setLoadingSessionId] = useState<string | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-
-  const openSubtask = useCallback(async (subtask: SubsessionSummary) => {
-    setSelectedSubtask(subtask);
-    setChildConversation(null);
-    setSelectedTool(null);
-    setLoadError(null);
-    setLoadingSessionId(subtask.childSessionId);
-    try {
-      const result = await getRuntimeAPI().getChat(subtask.childSessionId, subtask.childEmployeeId, {
-        includeMessages: true,
-        includeToolExecutions: true,
-        includeFullToolData: false,
-        messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-        messageOffset: 0,
-        toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
-        toolExecutionOffset: 0,
-      });
-      const conversation = (result.conversation ?? result.chat) as SessionConversation | undefined;
-      if (!conversation) {
-        throw new Error('Subtask conversation was not returned.');
-      }
-      setChildConversation({
-        ...conversation,
-        startTime: new Date(conversation.startTime),
-        lastActivity: new Date(conversation.lastActivity),
-        messages: (conversation.messages ?? []).map(message => ({
-          ...message,
-          timestamp: new Date(message.timestamp),
-        })),
-        toolExecutions: (conversation.toolExecutions ?? []).map(tool => ({
-          ...tool,
-          timestamp: new Date(tool.timestamp),
-        })),
-      });
-    } catch (error) {
-      setLoadError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setLoadingSessionId(null);
-    }
-  }, []);
-
-  const childMessages = useMemo(() => {
-    if (!childConversation) {
-      return [];
-    }
-    const assistantMessages = childConversation.messages.filter(
-      message => message.role === 'assistant'
-    );
-    return (
-      assistantMessages.length > 0 ? assistantMessages : childConversation.messages
-    ) as AssistantChainMessage[];
-  }, [childConversation]);
-
-  if (!parentMessage) {
-    return null;
-  }
-
-  if (childConversation && selectedSubtask) {
-    return (
-      <>
-        <AssistantReasoningDialog
-          isOpen={true}
-          onClose={() => {
-            setChildConversation(null);
-            setSelectedSubtask(null);
-            setSelectedTool(null);
-          }}
-          messages={childMessages}
-          fallbackToolExecutions={childConversation.toolExecutions?.filter(tool => !isUserTimelineExecution(tool)) ?? []}
-          formatTimestamp={formatTimestamp}
-          sessionId={childConversation.id}
-          onStreamPreviewClick={onStreamPreviewClick}
-          onToolClick={tool => setSelectedTool(tool)}
-          compact={compact}
-        />
-        {selectedTool ? (
-          <ToolDetailDialog
-            execution={selectedTool}
-            onClose={() => setSelectedTool(null)}
-            sessionId={childConversation.id}
-          />
-        ) : null}
-      </>
-    );
-  }
-
-  return (
-    <Dialog
-      isOpen={true}
-      onClose={onClose}
-      maxWidth={compact ? 'xl' : '2xl'}
-      showCloseButton={false}
-      headerContent={null}
-      contentClassName="p-0"
-      className="overflow-hidden rounded-[22px] border border-neutral-200 bg-white text-neutral-950 shadow-[0_24px_60px_-34px_rgba(15,23,42,0.35)]"
-    >
-      <div className="flex items-center gap-2 border-b border-neutral-200 bg-white px-4 py-3">
-        <ListChecks size={16} className="text-neutral-600" />
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold text-neutral-950">
-            {subtasks.length} {subtasks.length === 1 ? 'subtask' : 'subtasks'}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-full border border-neutral-200 bg-white p-1.5 text-neutral-600 transition hover:bg-neutral-50 hover:text-neutral-950"
-          aria-label="Close subtasks"
-        >
-          <X size={15} />
-        </button>
-      </div>
-      <div className="max-h-[68vh] overflow-y-auto p-2">
-        {subtasks.map(subtask => {
-          const isLoading = loadingSessionId === subtask.childSessionId;
-          return (
-            <button
-              key={`${subtask.childEmployeeId}:${subtask.childSessionId}`}
-              type="button"
-              onClick={() => void openSubtask(subtask)}
-              className="flex w-full items-start gap-3 rounded-lg px-3 py-3 text-left transition hover:bg-neutral-50 focus:outline-none focus:ring-2 focus:ring-neutral-300"
-            >
-              <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-neutral-200 bg-neutral-50 text-neutral-700">
-                {isLoading ? (
-                  <Loader2 size={15} className="animate-spin" />
-                ) : (
-                  <ToolIcon
-                    toolPresentation={subtask.toolPresentation}
-                    iconClassName="h-4 w-4 rounded-sm"
-                  />
-                )}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium text-neutral-950">
-                  {subtask.title}
-                </span>
-                {subtask.preview ? (
-                  <span className="mt-1 line-clamp-2 block text-xs leading-relaxed text-neutral-600">
-                    {subtask.preview}
-                  </span>
-                ) : null}
-                <span className="mt-1.5 block text-[11px] text-neutral-500">
-                  {formatSubtaskStatus(subtask.status)} · {subtask.messageCount} messages ·{' '}
-                  {subtask.toolExecutionCount} tools
-                </span>
-              </span>
-            </button>
-          );
-        })}
-        {loadError ? (
-          <div className="m-3 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
-            <AlertCircle size={14} className="mt-0.5 shrink-0" />
-            <span>{loadError}</span>
-          </div>
-        ) : null}
-      </div>
-    </Dialog>
-  );
-});
-
 const cloneAssistantMessageForChain = (message: AssistantChainMessage): AssistantChainMessage => {
   const clonedTools = Array.isArray(message.tools)
     ? [...(message.tools as ToolExecutionRecord[])].filter((tool): tool is ToolExecutionRecord =>
@@ -3054,9 +2863,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAtBottom]);
   const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);
-  const [subtasksParentMessage, setSubtasksParentMessage] = useState<AssistantChainMessage | null>(
-    null
-  );
   const [assistantDialogPayload, setAssistantDialogPayload] =
     useState<AssistantChainDialogPayload | null>(null);
   const assistantDialogToolExecutions = useMemo(() => {
@@ -4093,7 +3899,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           formatTimestamp={formatTimestamp}
           onToolBadgeClick={handleToolBadgeClick}
           onAssistantCardClick={handleAssistantCardClick}
-          onSubtasksClick={message => setSubtasksParentMessage(message)}
           isSessionActive={isAssistantTurnActive}
           wasSessionManuallyStopped={wasSessionManuallyStopped}
           truncateToOneLine={shouldTruncate}
@@ -4837,16 +4642,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           approvingToolId={approvingToolId}
         />
       )}
-
-      {subtasksParentMessage ? (
-        <SubtasksDialog
-          parentMessage={subtasksParentMessage}
-          formatTimestamp={formatTimestamp}
-          compact={compactSizing || !isDialogOpen}
-          onClose={() => setSubtasksParentMessage(null)}
-          onStreamPreviewClick={handleStreamPreviewOpen}
-        />
-      ) : null}
 
       {/* Tool Detail Dialog */}
       {selectedTool && (

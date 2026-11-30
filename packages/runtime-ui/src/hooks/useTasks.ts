@@ -956,6 +956,63 @@ export function useCancelTask(scope?: TaskActionScope, ready = true) {
   });
 }
 
+export function useCancelTaskChat(scope?: TaskActionScope, ready = true, directoryError?: unknown) {
+  const queryClient = useQueryClient();
+  const requireMutationScope = useTaskMutationScope(scope, ready, directoryError);
+
+  return useMutation({
+    mutationFn: async ({ taskId, deviceId, employeeId, sessionId, resolution, authenticate }: {
+      taskId: string;
+      deviceId?: string;
+      employeeId: string;
+      sessionId: string;
+      resolution: 'cancelled' | 'duplicate' | 'wont_do';
+      authenticate: boolean;
+    }) => {
+      requireMutationScope();
+      if (authenticate && shouldRequireTouchId()) {
+        const auth = await requireTouchId('Save task');
+        if (!auth.success) throw new Error('Touch ID is required to save task changes.');
+      }
+      const mutationScope = requireMutationScope();
+      const abort = new AbortController();
+      let timer: number | undefined;
+      const noAnswer = new Promise<never>((_, reject) => {
+        timer = window.setTimeout(() => {
+          abort.abort();
+          reject(Object.assign(new Error('The computer did not answer in time, so the task may not be cancelled. Try again.'), { code: 'no_answer' }));
+        }, 90_000);
+      });
+      try {
+        const result = await Promise.race([executeTool({
+          toolName: 'p1_task',
+          args: { action: 'cancel', taskId, complete_session_id: sessionId, resolution },
+          ...mutationScope,
+          ...(deviceId ? { deviceId } : {}),
+          employeeId,
+          sessionId,
+          signal: abort.signal,
+          x_aglit_ai_tool_reason: 'Cancel the task the person chose to cancel',
+        }), noAnswer]);
+        if (!result.success || result.data?.taskId !== taskId) {
+          throw Object.assign(new Error(result.error || 'Task cancellation could not be confirmed.'), {
+            code: result.code ?? (result.success ? 'unconfirmed' : undefined),
+          });
+        }
+        if (result.data.cancelled !== true || result.data.closedOnThisComputerOnly === true) {
+          throw Object.assign(new Error(result.data.advisory || 'Task cancellation could not be confirmed.'), { code: 'unconfirmed' });
+        }
+      } finally {
+        window.clearTimeout(timer);
+      }
+    },
+    onSettled: (_data, _error, { taskId }) => {
+      queryClient.invalidateQueries({ queryKey: taskKeys.runs(taskId) });
+      syncTaskListCaches(queryClient);
+    },
+  });
+}
+
 export function useRunTask(scope?: TaskActionScope, ready = true, directoryError?: unknown) {
   const queryClient = useQueryClient();
   const identity = useTaskQueryIdentity(scope?.deviceId);
