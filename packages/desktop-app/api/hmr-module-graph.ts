@@ -4,10 +4,29 @@ import { realpathSync } from 'node:fs';
 type CachedModule = { filename?: string; children?: Array<{ filename?: string }> };
 export type HotModuleGraph = Map<string, CachedModule>;
 
-function canonical(filename: string): string {
+// Every reload walks all of require.cache and every import edge (~17k paths in
+// Dev). Loaded module files do not move between reloads, so resolve each path
+// once. Changed files are re-resolved by forgetCanonicalHotModulePaths().
+const canonicalByFilename = new Map<string, string>();
+
+function resolveCanonical(filename: string): string {
   try { filename = realpathSync(filename); } catch { /* Deleted files retain their last identity. */ }
   const resolved = path.resolve(filename).replace(/\\/g, '/');
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function canonical(filename: string): string {
+  let resolved = canonicalByFilename.get(filename);
+  if (resolved === undefined) {
+    resolved = resolveCanonical(filename);
+    canonicalByFilename.set(filename, resolved);
+  }
+  return resolved;
+}
+
+/** Drop memoized identities for paths a watcher reported as changed. */
+export function forgetCanonicalHotModulePaths(filenames: string[]): void {
+  for (const filename of filenames) canonicalByFilename.delete(filename);
 }
 
 export const canonicalHotModulePath = canonical;
@@ -30,6 +49,7 @@ export function planHotModuleReload(
   accepts: (filename: string) => boolean,
   reloadable: (filename: string) => boolean,
 ): { invalidated: string[]; boundaries: string[]; unaccepted: string[]; unused: string[] } {
+  forgetCanonicalHotModulePaths(changedFiles);
   const parents = new Map<string, Set<string>>();
   for (const [filename, module] of graph) {
     for (const child of module.children ?? []) {
