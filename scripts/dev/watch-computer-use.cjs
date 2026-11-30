@@ -574,6 +574,13 @@ async function rebuild(){
    }
   };
   assertCandidateCurrent();
+  const startupDependency='@aglit-ai/runtime-api/node/conversations/session-config-utils';
+  try{
+   require.resolve(startupDependency,{paths:[source,path.join(source,'packages/desktop-app')]});
+  }catch(error){
+   throw new Error('Dev reload preflight could not resolve '+startupDependency+' from '+source+
+    '; repair workspace dependencies with the supported pnpm install before retrying. Existing app was not replaced.',{cause:error});
+  }
   const previousEntry=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
   const runtime=path.join(directory,'runtime'),nodeName=windows?'node.exe':'node';fs.mkdirSync(runtime,{recursive:true});fs.copyFileSync(path.resolve(path.dirname(previousEntry),'../../runtime/'+nodeName),path.join(runtime,nodeName),fs.constants.COPYFILE_FICLONE);
   if(closing)return;
