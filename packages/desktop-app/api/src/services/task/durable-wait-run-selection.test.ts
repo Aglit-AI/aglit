@@ -1,8 +1,14 @@
 // Regression test for EFTO-406: `p1_system wait until` in a task chat returned
 // "No running task is attached to this chat" whenever the chat's durable run was not
 // `running` (paused by an earlier wait while the user kept chatting, or succeeded after a
-// finished turn). Run: node --experimental-strip-types --test <this file>
-// CommonJS form because packages/desktop-app is "type": "commonjs".
+// finished turn).
+// Run from the repository root (Node 24; either command works):
+//   node --test packages/desktop-app/api/src/services/task/durable-wait-run-selection.test.ts
+//   node_modules/.bin/tsx --test packages/desktop-app/api/src/services/task/durable-wait-run-selection.test.ts
+// CommonJS form because packages/desktop-app is "type": "commonjs". Node strips this file's
+// own types, but cannot require the ES-module syntax of the TypeScript source under test from a
+// CommonJS package, so register tsx's CommonJS loader before loading it.
+require('tsx/cjs/api').register();
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
