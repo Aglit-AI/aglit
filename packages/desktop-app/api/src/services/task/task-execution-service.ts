@@ -6922,6 +6922,8 @@ export class TaskExecutionService {
         }
         appendTaskSchedulerDebugLog('durable_runtime.single_flight_reused', {
           taskId: task.id,
+          triggerSource,
+          taskNextRunAt: task.nextRunAt ?? null,
           requestedRunId: runId,
           durableRunId: durableRun.id,
           durableState: durableRun.state,
