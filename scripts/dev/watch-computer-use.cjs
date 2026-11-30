@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),{spawn,execFileSync}=require('node:child_process'),{randomUUID,createHash}=require('node:crypto');
-const os=require('node:os');
 const {parseArgs}=require('node:util');
 const windows=process.platform==='win32';
 function powershell(script, extra={}, timeout=15000) {
@@ -309,31 +308,11 @@ async function retire(beforePrepare){
  return survivingOriginals.length > 0;
 }
 let retryDelay=1000,failedCommittedSource=null;
-const sourceDebounceMs=5000,buildCooldownMs=120000,loadPollMs=30000,loadWaitMs=900000;
+const sourceDebounceMs=5000,buildCooldownMs=120000;
 let nextBuildAt=0,manualRebuildPending=false;
 function scheduleRebuild(delay=sourceDebounceMs){
  clearTimeout(timer);
  timer=setTimeout(rebuild,manualRebuildPending?0:Math.max(delay,nextBuildAt-performance.now()));
-}
-async function awaitBuildLoad(abortForManual=false){
- const limit=Math.min(20,Math.max(1,os.cpus().length)*1.5);
- const deadline=performance.now()+loadWaitMs;
- let reported=false;
- while(!closing&&!(abortForManual&&manualRebuildPending)){
-  const load=os.loadavg()[0];
-  if(load<=limit)return true;
-  if(values.once){
-   log(`One-minute host load ${load.toFixed(2)} exceeds ${limit}; proceeding with explicit Dev reload`);
-   return true;
-  }
-  const message=`One-minute host load ${load.toFixed(2)} exceeds ${limit}; waiting to build`;
-  if(!reported){log(message);reported=true;}
-  const remaining=deadline-performance.now();
-  if(remaining<=0){writeStatus({state:'waiting',message:`${message}; stopped waiting after 15 minutes`});return false;}
-  writeStatus({state:'waiting',message});
-  await wait(Math.min(loadPollMs,remaining));
- }
- return false;
 }
 const candidateReadinessMs=90000;
 const launchEnvFor=directory=>({...env,AGLIT_DEV_RUNTIME_ROOT_BASE:path.join(directory,'runtime-emulation'),VITE_DEV_SERVER_URL:process.env.VITE_DEV_SERVER_URL||'http://127.0.0.1:58884/remote-access/',VITE_DESKTOP_APP_PORT:process.env.VITE_DESKTOP_APP_PORT||'58884',AGLIT_DEV_CAPTURE_STARTUP:'1'});
@@ -452,15 +431,6 @@ async function rebuild(){
  running=true;pending=false;manualRebuildPending=false;
  let directory,prepared=false,compiling=false;
  try{
-  if(!await awaitBuildLoad()){
-   changedDuringBuild.clear();
-   if(!closing){
-    manualRebuildPending=false;
-    pending=false;
-    if(values.once)process.exitCode=1;
-   }
-   return;
-  }
   if(closing)return;
   const queued=new Set(pendingFiles);pendingFiles.clear();
   // Compare only a confirmed serving generation, never a prepared candidate.
@@ -536,11 +506,6 @@ async function rebuild(){
    writeStatus({state:'waiting',message});
    while(!closing&&!manualRebuildPending&&performance.now()<fallbackAt)
     await wait(Math.min(1000,Math.max(0,fallbackAt-performance.now())));
-   if(closing||manualRebuildPending)return;
-   if(!await awaitBuildLoad(true)){
-    if(!manualRebuildPending)changedDuringBuild.clear();
-    return;
-   }
    if(closing||manualRebuildPending)return;
    writeStatus({state:'building'});
    log('Preparing committed source '+commit.slice(0,10));
