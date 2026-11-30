@@ -469,7 +469,7 @@ class BrowserBackend {
     const { sessionId, tab } = await this.withTabLifecycle(() => this.claimTab(params));
     // Drawing the cursor waits on the page. Keep it outside the shared queue,
     // or one unresponsive page would block every session's claims.
-    await this.setSessionActiveTab(sessionId, tab.id);
+    await this.setSessionActiveTab(sessionId, tab.id, { publishCursor: params.publishCursor !== false });
     return { ...toBrowserTab(tab), active: true };
   }
 
@@ -1359,12 +1359,12 @@ class BrowserBackend {
     });
   }
 
-  async setSessionActiveTab(sessionId, tabId) {
+  async setSessionActiveTab(sessionId, tabId, { publishCursor = true } = {}) {
     const session = await this.store.getSession(sessionId);
     session.activeTabId = tabId;
     this.activeTabsBySession.set(sessionId, tabId);
     await this.store.save();
-    await this.publishCursorState(tabId);
+    if (publishCursor) await this.publishCursorState(tabId);
   }
 
   async getSessionTabs(sessionId) {

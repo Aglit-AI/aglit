@@ -541,7 +541,7 @@ export class OpenBrowserUseService {
         try{
           // Host-owned UI focus never trusts evaluated JavaScript as proof of
           // success. The actual extension must confirm this exact native tab.
-          await this.native(session,invocation,'claimUserTab',{tabId:id});
+          await this.native(session,invocation,'claimUserTab',{tabId:id,publishCursor:false});
           const result=record(await this.native(session,invocation,'focusTab',{tabId:id}));
           if(result.success!==true || tabId(result.tabId)!==id)
             throw new Error('Original native browser tab focus could not be verified.');
