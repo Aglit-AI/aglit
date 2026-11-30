@@ -5,13 +5,15 @@ import { promises as fs } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { launchWindowsSshd, reserveWindowsSshPort, windowsOpenSshBinary, windowsPrivateSshDirectory } from './windows-ssh';
 
 export const SSH_CHUNK_BYTES = 16384;
 const MAX_BUFFER_BYTES = 256 * 1024;
 const IDLE_MS = 30_000;
 const MAX_SESSIONS = 4;
 const quote = (value: string) => '"' + value.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
-export const sshHostingSupported = () => process.platform === 'darwin' && process.getuid?.() !== 0;
+const windows = process.platform === 'win32';
+export const sshHostingSupported = () => windows || (process.platform === 'darwin' && process.getuid?.() !== 0);
 
 async function stopSshProcess(child?: ChildProcess) {
   if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
@@ -32,15 +34,21 @@ async function stopSshProcess(child?: ChildProcess) {
 /** Private per-user files only. Never changes ~/.ssh, system sshd or Remote Login. */
 export async function privateSshDirectory(parent: string) {
   const directory = path.join(parent, 'ssh-tunnel');
+  if (windows) return windowsPrivateSshDirectory(directory);
   await fs.mkdir(directory, { mode: 0o700, recursive: true });
   const stat = await fs.lstat(directory);
   if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid?.() || (stat.mode & 0o077))
     throw Error('Private SSH directory required');
   return directory;
 }
+export async function createPrivateSshSession(parent: string, prefix: 'session-' | 'client-') {
+  const root = await privateSshDirectory(parent);
+  return windows ? windowsPrivateSshDirectory(path.join(root, prefix + randomUUID())) : fs.mkdtemp(path.join(root, prefix));
+}
 export async function createSshKey(directory: string, name: string) {
   const key = path.join(directory, name);
-  execFileSync('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key], { timeout: 10000, stdio: 'ignore' });
+  const binary = windows ? windowsOpenSshBinary('ssh-keygen') : '/usr/bin/ssh-keygen';
+  execFileSync(binary, ['-q', '-t', 'ed25519', '-N', '', '-f', key], { timeout: 10000, stdio: 'ignore', windowsHide: true });
   return key;
 }
 export async function readSshPublicKey(key: string) {
@@ -52,7 +60,8 @@ export async function readSshPublicKey(key: string) {
 type Entry = {
   project?: ProjectShareSession;
   pendingSshd?: { peer: net.Socket; config: string };
-  id: string; binding: string; directory?: string; socket: net.Socket; child?: ChildProcess;
+  pendingWindowsSshd?: string;
+  id: string; binding: string; directory?: string; socket?: net.Socket; child?: ChildProcess;
   closed: boolean; output: Buffer; touched: number;
   assertCurrent(): Promise<void>; checking: boolean; timer: NodeJS.Timeout;
   claimed?: boolean; capture?: (bytes: Buffer) => void;
@@ -70,11 +79,7 @@ export class SshTunnelStreams {
 
   async open(binding: string, publicKey: string, assertCurrent: () => Promise<void>, purpose?: 'smb3', openProject?: () => Promise<ProjectShareSession>) {
     if (purpose !== undefined && purpose !== 'smb3') throw Error('Invalid private SSH purpose');
-    if (!sshHostingSupported()) {
-      throw Error(process.platform === 'win32'
-        ? 'Aglit SSH hosting requires macOS. For this Windows employee, use an authorized private employee request instead.'
-        : 'Aglit SSH hosting requires a non-root macOS process.');
-    }
+    if (!sshHostingSupported()) throw Error('Aglit SSH hosting requires Windows or a non-root macOS process.');
     if (this.entries.size + this.opening >= MAX_SESSIONS) throw Error('SSH tunnel capacity reached');
     if (!/^ssh-ed25519 [A-Za-z0-9+/]{68}$/.test(publicKey)) throw Error('Invalid SSH public key');
     this.opening++;
@@ -83,10 +88,11 @@ export class SshTunnelStreams {
     let directory: string | undefined, server: net.Server | undefined, socket: net.Socket | undefined, peerSocket: net.Socket | undefined;
     try {
       await assertCurrent();
-      const root = await privateSshDirectory(this.profile);
-      directory = await fs.mkdtemp(path.join(root, 'session-')); await fs.chmod(directory, 0o700);
+      const sshd = windows ? windowsOpenSshBinary('sshd') : '/usr/sbin/sshd';
+      directory = await createPrivateSshSession(this.profile, 'session-');
       const key = await createSshKey(directory, 'host');
-      const username = os.userInfo().username;
+      const currentUsername = os.userInfo().username;
+      const username = windows ? currentUsername.toLowerCase() : currentUsername;
       if (!/^[A-Za-z0-9._-]{1,64}$/.test(username)) throw Error('Unsupported local SSH account');
       const authorized = path.join(directory, 'authorized_keys'), config = path.join(directory, 'sshd_config');
       const smb = purpose === 'smb3';
@@ -96,36 +102,41 @@ export class SshTunnelStreams {
       const smbTarget = '127.0.0.1:' + (project?.port ?? 445);
       const keyOptions = smb ? `restrict,port-forwarding,permitopen="${smbTarget}"` : 'restrict,pty';
       await fs.writeFile(authorized, keyOptions + ' ' + publicKey + '\n', { mode: 0o600 });
+      const configPath = (value: string) => quote(windows ? value.replace(/\\/g, '/') : value);
       await fs.writeFile(config, [
-        'HostKey ' + quote(key), 'AuthorizedKeysFile ' + quote(authorized), 'AllowUsers ' + username,
+        'HostKey ' + configPath(key), 'AuthorizedKeysFile ' + configPath(authorized), 'AllowUsers ' + username,
         'AuthenticationMethods publickey', 'PubkeyAuthentication yes', 'PasswordAuthentication no',
-        'KbdInteractiveAuthentication no', 'HostbasedAuthentication no', 'GSSAPIAuthentication no',
-        'UsePAM no', 'PermitRootLogin no', 'StrictModes yes',
+        'KbdInteractiveAuthentication no', 'HostbasedAuthentication no', 'StrictModes yes',
+        ...(windows
+          ? ['ListenAddress 127.0.0.1', 'PidFile none', 'MaxStartups 1', 'LogLevel INFO']
+          : ['GSSAPIAuthentication no', 'UsePAM no', 'PermitRootLogin no', 'LogLevel ERROR']),
         ...(smb
           ? ['AllowTcpForwarding local', 'PermitOpen ' + smbTarget, 'PermitListen none', 'MaxSessions 0']
           : ['DisableForwarding yes', 'MaxSessions 4', 'Subsystem sftp internal-sftp']),
         'PermitUserRC no', 'PermitUserEnvironment no', 'LoginGraceTime 20', 'MaxAuthTries 2',
-        'LogLevel ERROR',
       ].join('\n') + '\n', { mode: 0o600 });
-      execFileSync('/usr/sbin/sshd', ['-t', '-f', config], { timeout: 5000, stdio: 'ignore' });
+      execFileSync(sshd, ['-t', '-f', config], { timeout: 5000, stdio: 'ignore', windowsHide: true });
       await assertCurrent();
-      let accept!: () => void;
-      const accepted = new Promise<void>(resolve => { accept = resolve; });
-      server = net.createServer({ pauseOnConnect: true }, peer => {
-        if (peerSocket) { peer.destroy(); return; }
-        peerSocket = peer;
-        peer.once('error', () => socket?.destroy());
-        // A local process racing the handoff cannot authenticate without the
-        // ephemeral source private key. Accept exactly one socket and close.
-        server!.close();
-        accept();
-      });
-      await new Promise<void>((resolve, reject) => { server!.once('error', reject); server!.listen(0, '127.0.0.1', resolve); });
-      const address = server.address(); if (!address || typeof address === 'string') throw Error('Local SSH handoff failed');
-      socket = net.createConnection({ host: '127.0.0.1', port: address.port });
-      await Promise.all([accepted, new Promise<void>((resolve, reject) => { socket!.once('connect', resolve); socket!.once('error', reject); })]);
+      if (!windows) {
+        let accept!: () => void;
+        const accepted = new Promise<void>(resolve => { accept = resolve; });
+        server = net.createServer({ pauseOnConnect: true }, peer => {
+          if (peerSocket) { peer.destroy(); return; }
+          peerSocket = peer;
+          peer.once('error', () => socket?.destroy());
+          // A local process racing the handoff cannot authenticate without the
+          // ephemeral source private key. Accept exactly one socket and close.
+          server!.close();
+          accept();
+        });
+        await new Promise<void>((resolve, reject) => { server!.once('error', reject); server!.listen(0, '127.0.0.1', resolve); });
+        const address = server.address(); if (!address || typeof address === 'string') throw Error('Local SSH handoff failed');
+        socket = net.createConnection({ host: '127.0.0.1', port: address.port });
+        await Promise.all([accepted, new Promise<void>((resolve, reject) => { socket!.once('connect', resolve); socket!.once('error', reject); })]);
+      }
       const id = randomUUID();
-      const entry: Entry = { id, binding, directory, socket, pendingSshd: { peer: peerSocket!, config },
+      const entry: Entry = { id, binding, directory, socket, pendingSshd: peerSocket && { peer: peerSocket, config },
+        pendingWindowsSshd: windows ? config : undefined,
         project, closed: false, output: Buffer.alloc(0), touched: Date.now(),
         assertCurrent: async () => { await assertCurrent(); await project?.assertCurrent(); }, checking: false, timer: undefined! };
       this.observe(entry);
@@ -146,17 +157,21 @@ export class SshTunnelStreams {
 
   private observe(entry: Entry) {
     const {id, binding} = entry;
-    entry.capture = bytes => {
-      entry.output = Buffer.concat([entry.output, bytes]);
-      if (entry.output.length >= SSH_CHUNK_BYTES) entry.socket.pause();
-      if (entry.output.length > MAX_BUFFER_BYTES) void this.close(id, binding);
-    };
-    entry.socket.on('data', entry.capture);
-    entry.socket.on('error', () => { entry.closed = true; }); entry.socket.on('close', () => { entry.closed = true; });
+    if (entry.socket) this.observeSocket(entry, entry.socket);
     entry.timer = setInterval(() => {
       if (Date.now() - entry.touched > IDLE_MS) { void this.close(id, binding); return; }
       if (!entry.checking) { entry.checking = true; void entry.assertCurrent().catch(() => this.close(id, binding)).finally(() => { entry.checking = false; }); }
     }, 1000); entry.timer.unref();
+  }
+
+  private observeSocket(entry: Entry, socket: net.Socket) {
+    entry.capture = bytes => {
+      entry.output = Buffer.concat([entry.output, bytes]);
+      if (entry.output.length >= SSH_CHUNK_BYTES) socket.pause();
+      if (entry.output.length > MAX_BUFFER_BYTES) void this.close(entry.id, entry.binding);
+    };
+    socket.on('data', entry.capture);
+    socket.on('error', () => { entry.closed = true; }); socket.on('close', () => { entry.closed = true; });
   }
 
   // The caller can select only an admitted registered project. The host
@@ -197,14 +212,33 @@ export class SshTunnelStreams {
     try {
       await entry.assertCurrent();
       if (this.entries.get(id) !== entry || entry.closed) throw Error('SSH stream unavailable');
-      if (entry.pendingSshd) {
+      if (entry.pendingWindowsSshd) {
+        const port = await reserveWindowsSshPort();
+        if (this.entries.get(id) !== entry || entry.closed) throw Error('SSH stream unavailable');
+        const { child, ready } = launchWindowsSshd(entry.pendingWindowsSshd, port);
+        entry.child = child;
+        child.once('exit', () => entry.socket?.destroy());
+        await ready;
+        await entry.assertCurrent();
+        if (this.entries.get(id) !== entry || entry.closed || child.exitCode !== null || child.signalCode !== null) throw Error('SSH stream unavailable');
+        const socket = net.createConnection({ host: '127.0.0.1', port });
+        entry.socket = socket;
+        this.observeSocket(entry, socket);
+        await new Promise<void>((resolve, reject) => {
+          socket.once('connect', resolve);
+          socket.once('error', reject);
+          socket.once('close', () => reject(Error('Windows SSH loopback handoff closed')));
+        });
+        entry.pendingWindowsSshd = undefined;
+      } else if (entry.pendingSshd) {
         // Start OpenSSH's login clock once the authorized viewer has a transport.
         const { peer, config } = entry.pendingSshd;
         entry.child = spawn('/usr/sbin/sshd', ['-i', '-e', '-f', config], { stdio: [peer, peer, 'ignore'] });
-        entry.child.on('error', () => entry.socket.destroy());
+        entry.child.on('error', () => entry.socket?.destroy());
         peer.destroy();
         entry.pendingSshd = undefined;
       }
+      if (!entry.socket || this.entries.get(id) !== entry || entry.closed) throw Error('SSH stream unavailable');
     }
     catch (error) { await this.close(id, binding); throw error; }
     entry.socket.pause();
@@ -219,9 +253,9 @@ export class SshTunnelStreams {
     if (!entry || entry.binding !== binding) return;
     this.entries.delete(id);
     const pending = (async () => {
-      clearInterval(entry.timer); entry.socket.destroy(); entry.pendingSshd?.peer.destroy();
+      clearInterval(entry.timer); entry.socket?.destroy(); entry.pendingSshd?.peer.destroy();
       await Promise.all([stopSshProcess(entry.child), entry.project?.close()]);
-      if (entry.directory) await fs.rm(entry.directory, { recursive: true, force: true });
+      if (entry.directory) await fs.rm(entry.directory, { recursive: true, force: true, maxRetries: windows ? 3 : 0 });
       console.info('[SshTunnel] closed', id);
     })().finally(() => { this.closing.delete(id); });
     this.closing.set(id, { binding, pending });
