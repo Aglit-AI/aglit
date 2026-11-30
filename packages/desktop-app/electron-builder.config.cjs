@@ -637,7 +637,12 @@ if (process.env.AGLIT_DESKTOP_MAC_VM_RUNTIME_BUILD) {
       throw Error('Original Desktop VM CLI bootstrap required');
   };
   config.mac.extraResources.push(...runtime.resources, ...cli.resources);
-  const hook = value => typeof value === 'function' ? value : require(path.resolve(__dirname, value));
+  const hook = value => {
+    const loaded = typeof value === 'function' ? value : require(path.resolve(__dirname, value));
+    const callable = typeof loaded === 'function' ? loaded : loaded?.default;
+    if (typeof callable !== 'function') throw Error('Callable canonical Mac packaging hook required');
+    return callable;
+  };
   const before = hook(config.beforePack), after = hook(config.afterPack), signed = hook(config.afterSign);
   const bundle = context => path.join(context.appOutDir, context.packager.appInfo.productFilename + '.app');
   const resources = context => path.join(bundle(context), 'Contents/Resources');
