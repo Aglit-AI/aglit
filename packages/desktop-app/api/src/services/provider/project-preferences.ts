@@ -7,6 +7,7 @@ import { type CredentialFolder, ensureProjectCredentialFolder, listCredentialFol
 import {projectPreferencePrincipal} from './project-preference-resolution';
 import type {ToolExecutionContext} from '../tool/tool-provider-types';
 import { listProjectChats } from '../chat/project-chat-index';
+import { hasHiddenProjectMarker } from '../chat/project-visibility';
 import { listChatIncidents } from '../chat/chat-incidents';
 import { startMergeCoordinator } from './dev-swarm-merge-coordinator';
 import { stat, lstat, realpath, mkdir } from 'node:fs/promises';
@@ -219,7 +220,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
             const local = candidate.role === 'share' ? await realpath(candidate.local_path).catch(() => undefined) : undefined;
             const folderKey = `${candidate.account_group_id ?? candidate.id}`;
             if (seenFolders.has(folderKey)) continue;
-            if (local ? await hiddenProjectKind(local) : candidate.role !== 'share' && /\bcredentials\b/i.test(candidate.name)) {
+            if (local ? await hasHiddenProjectMarker(local) : candidate.role !== 'share' && /\bcredentials\b/i.test(candidate.name)) {
               seenFolders.add(folderKey);
               credentialFolders.push({ name: candidate.name, local_path: local ?? candidate.local_path, role: candidate.role, enabled: candidate.enabled });
             }

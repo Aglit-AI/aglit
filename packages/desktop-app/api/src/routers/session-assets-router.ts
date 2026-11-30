@@ -1019,7 +1019,7 @@ const loadMergedLiveStreamState = async (
   }
 
   await Promise.all(Array.from(merged.entries()).map(async ([mergeKey, snapshot]) => {
-    const targetAvailability = await readStreamTargetAvailability(snapshot as LiveStream);
+    const targetAvailability = await readStreamTargetAvailability(snapshot);
     if (targetAvailability && targetAvailability !== snapshot.targetAvailability) {
       const updated = { ...snapshot, targetAvailability };
       merged.set(mergeKey, updated);

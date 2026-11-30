@@ -222,7 +222,7 @@ export function createNativePipelineExecutionAdapter(options: {
       const identity=readManagedDeviceIdentity(storage().userDataPath,getLocalSessionDeviceId());
       if(grant.targetDeviceId!==getLocalSessionDeviceId()||selector.authorizationId!==grant.id||selector.pipelineId!==grant.sourcePipelineId)
         throw Error('Original native acceptance grant changed');
-      return request({authorizationId:grant.id,sourcePipelineId:grant.sourcePipelineId,sourceDeviceId:grant.targetDeviceId,
+      return request({sourceDeviceId:grant.targetDeviceId,
         targetDeviceId:grant.sourceDeviceId,sourceKeyFingerprint:identity.keyFingerprint,actorEmail:grant.actorEmail,
         scopeKind:'owner-account' as const,ownerId:grant.ownerId,targetKeyFingerprint:grant.sourceKeyFingerprint},'cli-acceptance',selector).catch(error => {
         // Only the original acceptance read may be repeated on an unavailable reply.

@@ -120,7 +120,8 @@ export async function privateEmployeeRoster(storage: FileStorageManager, context
   return { employees, unavailable };
 }
 export async function executePrivateEmployeeTool(storage: FileStorageManager, employee: PrivateEmployee,
-  name: string, args: Record<string, unknown>, context: ToolExecutionContext, team?: EnrollmentTeam) {
+  name: string, args: Record<string, unknown>, context: ToolExecutionContext, team?: EnrollmentTeam,
+  requestId = randomUUID()) {
   if (employee.local || !employee.fingerprint) throw Error('A remote private employee is required');
   const delegatedCreate = name === 'p1_task' && args.action === 'create';
   // The source runtime owns the approval prompt and its chat assets.
@@ -158,7 +159,7 @@ export async function executePrivateEmployeeTool(storage: FileStorageManager, em
   if (scopedProject) forwarded[REQUIRED_SYNCED_PROJECT_ARGUMENT] = true;
   const reply = await request(storage, { deviceId: employee.deviceId, publicKeyFingerprint: employee.fingerprint },
     employee.employeeId, 'executeAgentTool', {
-      jsonrpc: '2.0', id: randomUUID(), method: 'tools/call',
+      jsonrpc: '2.0', id: requestId, method: 'tools/call',
       ...(delegatedCreate ? { _meta: {
         privateEmployeeTaskCreate: true,
         privateEmployeeTaskAudience: audience,

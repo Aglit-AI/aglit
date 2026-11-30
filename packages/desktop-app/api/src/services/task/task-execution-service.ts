@@ -4196,7 +4196,7 @@ export class TaskExecutionService {
           coerceNativeSessionId(
             (task as unknown as Record<string, unknown>).latestRunChatSessionId
           ) === sessionId &&
-          readPersistedChatDispatchEvidence(employeeId, sessionId).sessionPresent));
+          (await readPersistedChatDispatchEvidence(employeeId, sessionId)).sessionPresent));
     // A scheduled persistent report can deliver into its canonical chat after the durable
     // placeholder was created. Rebind only the selected providerless row with corroborating
     // persisted chat evidence; the store performs the final compare-and-swap.
@@ -8057,7 +8057,7 @@ export class TaskExecutionService {
   private async readTaskRunLifecycle(run: TaskRunDetail, task: Task): Promise<TaskSessionLifecycle | null> {
     const employeeId = getTaskDefinitionEmployeeId(task);
     const sessionId = this.getTaskRunNodeSessionId(run) ?? run.chatSessionId ?? task.chatSessionId;
-    if (!employeeId || !sessionId) return null;
+    if (!employeeId || typeof sessionId !== 'string' || !sessionId) return null;
     const state = await taskSessionLifecycle<TaskSessionLifecycle | null>('get', { employeeId, sessionId });
     const startedAt = Date.parse(run.startedAt ?? '');
     // An earlier turn in a reused chat must never finalize the current run.
@@ -8323,7 +8323,7 @@ export class TaskExecutionService {
   ): Promise<'completed' | 'paused' | 'pending'> {
     // The checklist owns task completion, including after a generation handoff.
     // Reply metadata only describes delivery of this provider turn.
-    const sessionId = run.chatSessionId;
+    const sessionId = coerceOptionalString(run.chatSessionId);
     const employeeId = getTaskDefinitionEmployeeId(task);
     if (sessionId && employeeId) {
       await this.taskService.reconcileChatSessionTaskTodos(sessionId, employeeId);
@@ -9116,7 +9116,7 @@ export class TaskExecutionService {
       if (runtimeSessionId !== undefined && runtimeSessionId !== context.sessionId) {
         throw new Error('Maintenance runtime target conflicts with its canonical chat');
       }
-      const evidence = readPersistedChatDispatchEvidence(
+      const evidence = await readPersistedChatDispatchEvidence(
         maintenanceOwner.employeeId,
         context.sessionId
       );

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { container } from 'tsyringe';
 import type { CallToolResult } from '@aglit-ai/types';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -43,8 +44,9 @@ export async function executeEmployeeTaskOperation(args: Record<string, unknown>
     ? AbortSignal.any([...(selected.context.abortSignal ? [selected.context.abortSignal] : []),
       AbortSignal.timeout(Math.max(1, readOptions.deadlineAt - Date.now()))])
     : selected.context.abortSignal;
+  const requestId = randomUUID();
   const result = await executePrivateEmployeeTool(selected.storage, selected.employee, 'p1_task', canonical,
-    { ...selected.context, abortSignal: signal });
+    { ...selected.context, abortSignal: signal }, undefined, requestId);
   const outcome = result._meta?.result;
   const requestedTaskId = typeof args.task_id === 'string' ? args.task_id.trim() :
     typeof args.taskId === 'string' ? args.taskId.trim() : undefined;
@@ -56,7 +58,7 @@ export async function executeEmployeeTaskOperation(args: Record<string, unknown>
       if (args.action === 'create' && sourceDeviceId && outcome.task?.id === outcome.taskId &&
           outcome.task.kind !== 'project' && typeof outcome.task.ticketId === 'string') {
         await saveEmployeeTaskReference(selected.storage, context.employeeId, {
-          delegation: { version: 1, managerEmployeeId: context.employeeId, sourceDeviceId,
+          delegation: { version: 1, requestId, managerEmployeeId: context.employeeId, sourceDeviceId,
             targetDeviceId: selected.employee.deviceId, employeeId: selected.employee.employeeId,
             originSessionId: context.sessionId, employeeTaskId: outcome.taskId },
           employeeDisplayName: selected.employee.name,

@@ -320,7 +320,7 @@ export interface PushNotificationPayload {
     notificationActionExpiresAt?: string;
     notificationActionAllowed?: PushNotificationActionKind[];
     /** Backend-owned reason the in-product chat should request attention. */
-    attentionKind?: 'speak' | 'reply' | 'clarification' | 'approval';
+    attentionKind?: 'speak' | 'reply' | 'clarification' | 'approval' | 'open_window';
     /** Marks a notification as requiring prompt user attention. */
     urgent?: boolean;
     /** User-global preference bucket used by the public push worker. */

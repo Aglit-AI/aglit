@@ -36,7 +36,7 @@ const maxPacketBytes = 16 * 1024 * 1024;
 const maxReplayBytes = 24 * 1024 * 1024;
 
 async function* capturePackets(child: ReturnType<typeof startCapture>) {
-  let pending = Buffer.alloc(0);
+  let pending: Buffer = Buffer.alloc(0);
   for await (const data of child.stdout) {
     const chunk = data as Buffer;
     pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;

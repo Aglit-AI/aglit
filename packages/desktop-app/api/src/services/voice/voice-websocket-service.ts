@@ -388,6 +388,11 @@ const VOICE_CAPTURE_PRUNE_INTERVAL_MS = 5 * 60 * 1000;
 
 interface AcceptedAudioInput { employeeId: string; sessionId: string; path: string; author?: { kind: 'user' | 'agent' | 'unknown'; id?: string; displayName?: string; role?: string }; localSdkOperator?: boolean; expiresAt: number }
 
+function voiceMessageAuthor(author: AcceptedAudioInput['author']) {
+  if (author?.id && author.displayName) return { ...author, id: author.id, displayName: author.displayName };
+  return { kind: 'unknown' as const, id: 'unresolved-voice-sender', displayName: 'Unknown speaker' };
+}
+
 interface VoiceSession {
   id: string;
   ws: WebSocket;
@@ -6316,7 +6321,7 @@ class VoiceWebSocketService {
               metadata: {
                 source: 'queued_user_message',
                 sourceDetail: 'voice_barge_in',
-                author: session.acceptedAudioInput?.author ?? { kind: 'unknown', id: 'unresolved-voice-sender', displayName: 'Unknown speaker' },
+                author: voiceMessageAuthor(session.acceptedAudioInput?.author),
               },
             });
           } catch (logError) {
@@ -6475,7 +6480,7 @@ class VoiceWebSocketService {
                     metadata: {
                       source: 'queued_user_message',
                       sourceDetail: 'voice_barge_in',
-                      author: session.acceptedAudioInput?.author ?? { kind: 'unknown', id: 'unresolved-voice-sender', displayName: 'Unknown speaker' },
+                      author: voiceMessageAuthor(session.acceptedAudioInput?.author),
                     },
                   });
                 } catch (logError) {

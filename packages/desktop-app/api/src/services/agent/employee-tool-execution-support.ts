@@ -35,7 +35,7 @@ export async function enrolledEmployeeTaskSourceDeviceId(req: RemoteAccessReques
   const deviceId = getLocalSessionDeviceId();
   const owner = await currentModelOwner(storage);
   const team = await personalDeviceEnrollmentTeam(storage, deviceId);
-  if (!team ||
+  if (typeof team?.account !== 'string' ||
       owner.email.trim().toLowerCase() !== req.remoteUser.email.trim().toLowerCase() ||
       owner.email.trim().toLowerCase() !== team.account.trim().toLowerCase())
     return null;

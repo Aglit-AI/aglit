@@ -4462,7 +4462,7 @@ export class SystemToolsProvider {
           employeeId,
           toolExecutionId,
           typeof reason === 'string' ? reason : undefined,
-          author ? { rejectionSource: { kind: 'agent', id: author.id, displayName: author.name } } : undefined
+          author ? { rejectionSource: { kind: 'agent', id: author.id, displayName: author.name ?? author.id } } : undefined
         );
 
         // Do not emit a hard-coded rejection utterance here.

@@ -276,7 +276,7 @@ export const createGetSystemUserSettingsHandler = (deps?: SystemRouterDependenci
 export function createSystemRouter(
   deps?: SystemRouterDependencies,
   config?: BaseRouterConfig
-): Router {
+) {
   const baseRouter = new BaseRouter({
     ...config,
     prefix: 'system',
@@ -2634,7 +2634,7 @@ export function createSystemRouter(
     activate?: () => Promise<any>;
   } = {};
 
-  (router as any).setEmergencyKillSwitchCallbacks = (
+  const setEmergencyKillSwitchCallbacks = (
     callbacks: typeof emergencyKillSwitchCallbacks
   ) => {
     emergencyKillSwitchCallbacks = callbacks;
@@ -2686,7 +2686,7 @@ export function createSystemRouter(
   } = {};
 
   // Method to register control callbacks from main process
-  (router as any).setRemoteMCPCallbacks = (callbacks: typeof remoteMCPControlCallbacks) => {
+  const setRemoteMCPCallbacks = (callbacks: typeof remoteMCPControlCallbacks) => {
     remoteMCPControlCallbacks = callbacks;
   };
 
@@ -4246,5 +4246,5 @@ export function createSystemRouter(
   // Mount BaseRouter routes on the main router
   router.use(baseRouter.getRouter());
 
-  return router;
+  return Object.assign(router, { setEmergencyKillSwitchCallbacks, setRemoteMCPCallbacks });
 }

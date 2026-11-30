@@ -11,7 +11,7 @@ import { canReceiveSessionAttention, resolveNotificationSessionScope } from '../
 
 /** Read only. Decisions continue through the original native approval boundary. */
 export async function listPendingRequests(args: Extract<P1ChatInput, { action: 'list_pending_requests' }>, context?: ToolExecutionContext) {
-  if (!validateGeneratedToolInput('p1_chat', args).ok) throw Error('Invalid pending request scope');
+  if (!validateGeneratedToolInput('p1_chat', { ...args }).ok) throw Error('Invalid pending request scope');
   const storage = container.resolve<FileStorageManager>('StorageManager');
   const owner = await currentModelOwner(storage);
   const caller = (context?.metadata?.remoteAuth as { userEmail?: unknown } | undefined)?.userEmail;

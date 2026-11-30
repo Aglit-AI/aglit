@@ -183,10 +183,11 @@ async function holdReusedDevelopmentController(candidate:ControllerCandidate,act
   };
   assertAuthority();
   const members=[...actual.files.map(file=>path.join(root,file.path)),path.join(root,'pipeline-controller-manifest.json'),...(root===executingRoot?[path.join(root,'main.js')]:[])];
-  physical=process.platform==='win32'?await holdPublicFiles(path.dirname(root),members):holdPosixFiles(members);
+  const files=process.platform==='win32'?await holdPublicFiles(path.dirname(root),members):holdPosixFiles(members);
+  physical=files;
   if(JSON.stringify(validateManifest(boundedJson(path.join(root,'pipeline-controller-manifest.json'))))!==JSON.stringify(actual))throw Error('Source controller manifest changed.');
-  physical.assertCurrent();verifyManifest(root,candidate.manifest,{nativeCustody:physical});
-  const files=physical;let admissionComplete=false,closed=false;
+  files.assertCurrent();verifyManifest(root,candidate.manifest,{nativeCustody:files});
+  let admissionComplete=false,closed=false;
   const assertCurrent=()=>{if(closed)throw Error('Source controller custody closed.');files.assertCurrent();if(!admissionComplete)assertAuthority();};
   const result={assertCurrent,async completeAdmission(){assertCurrent();await authority.close();admissionComplete=true;},async close(){if(closed)return;closed=true;try{await files.close();}finally{if(!admissionComplete)await authority.close();}}};
   assertCurrent();transferred=true;return result;

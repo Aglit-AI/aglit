@@ -29,7 +29,8 @@ export async function grokCredentialEmail(accessToken: string): Promise<string |
     });
     if (!response.ok) { await response.body?.cancel(); return null; }
     const identity = await response.json();
-    return identity?.sub === claims.sub && identity.email_verified === true ? modelCredentialEmail(identity) : null;
+    return identity && typeof identity === 'object' && 'sub' in identity && identity.sub === claims.sub &&
+      'email_verified' in identity && identity.email_verified === true ? modelCredentialEmail(identity) : null;
   } catch {
     return null;
   }

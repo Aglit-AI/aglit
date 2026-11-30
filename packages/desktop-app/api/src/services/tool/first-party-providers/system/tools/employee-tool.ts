@@ -192,7 +192,8 @@ export class EmployeeTool extends BaseTool {
       const installed = await container.resolve(EmployeeManagementService).getInstalledEmployee();
       // Only inspect the executing runtime, never fan out native setup checks
       // across the team. Device-bound discovery may omit the employee selector.
-      if ((args.employee_id && args.employee_id !== installed.id) || !inventory.employees.some(employee => employee.employee_id === installed.id && employee.device_id))
+      const employees = inventory.employees;
+      if ((args.employee_id && args.employee_id !== installed.id) || !employees?.some(employee => employee.employee_id === installed.id && employee.device_id))
         return this.createSuccessResult(inventory);
       const { callLocalSdkIpc } = await import('@aglit-ai/sdk');
       const read = async (action: string) => {
@@ -210,7 +211,7 @@ export class EmployeeTool extends BaseTool {
         managedExtension?: { state?: string; bundledVersion?: string; liveVersion?: string; message?: string };
       } : undefined;
       const managed = extension?.managedExtension;
-      return this.createSuccessResult({ ...inventory, employees: inventory.employees.map(employee => employee.employee_id !== installed.id ? employee : {
+      return this.createSuccessResult({ ...inventory, employees: employees.map(employee => employee.employee_id !== installed.id ? employee : {
         ...employee,
         setup: {
           permissions: permissions && { supported: permissions.supported, screenRecording: permissions.screenRecording, accessibility: permissions.accessibility },

@@ -33,7 +33,7 @@ export async function readReviewBranches(projectPath: string) {
     const config = readRepoConfig(projectPath, 'HEAD') as { base?: string; integration: string };
     return { integrationBranch: config.integration, baseBranch: config.base };
   } catch (error) {
-    throw new DevSwarmReviewError(error instanceof RepoConfigError ? `Invalid committed repository settings: ${error.message}`
+    throw new DevSwarmReviewError(error instanceof Error && error instanceof RepoConfigError ? `Invalid committed repository settings: ${error.message}`
       : 'Couldn’t read the repository settings.');
   }
 }

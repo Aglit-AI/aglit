@@ -7,10 +7,11 @@ import { employeeDeviceSettings } from './employee-device-settings';
 export async function readDeviceDirectoryInventory(deviceId: string): Promise<DeviceDirectoryEntry[]> {
   const employee = await container.resolve(EmployeeManagementService).getInstalledEmployee();
   const result = await employeeDeviceSettings({action:'list_devices'}, {employeeId:employee.id});
-  if (!('employees' in result) || result.employees.length !== 1 ||
-      result.employees[0].employee_id !== employee.id || result.employees[0].device_id !== deviceId)
+  const employees = result.employees;
+  if (employees?.length !== 1 ||
+      employees[0].employee_id !== employee.id || employees[0].device_id !== deviceId)
     throw Error('Original employee inventory unavailable');
-  const labels = result.employees[0].devices.filter(device => device.deviceId !== deviceId)
+  const labels = employees[0].devices.filter(device => device.deviceId !== deviceId)
     .map(device => ({deviceId:device.deviceId, displayName:device.displayName, platform:device.platform ?? 'other'}))
     .sort((left,right) => left.deviceId.localeCompare(right.deviceId));
   if (!isDeviceDirectoryInventory(labels)) throw Error('Invalid saved device labels');

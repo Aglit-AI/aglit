@@ -3,7 +3,7 @@ import { teamEnrollmentHash, type TeamEnrollmentProposal, type RemoteClientEnrol
   type RemoteClientEnrollmentRequest } from '@aglit-ai/crypto/remote-client-enrollment';
 import { rememberTeamApproval, verifyTeamActivation, activateEnrollmentTeam } from '../services/remote/team-enrollment-state';
 import { rememberNativeMemoryClientEnrollment, recordNativeMemoryEnrollmentRefresh } from '../services/remote/native-memory-client-enrollment';
-import { issueClientEnrollment, refreshClientEnrollmentRoster, verifyEnrollmentRequest } from '../services/remote/remote-client-enrollment';
+import { issueClientEnrollment, refreshClientEnrollmentRoster, verifyEnrollmentRequest, type EnrollmentTeam } from '../services/remote/remote-client-enrollment';
 import { currentEnrollmentTeam } from '../services/remote/team-enrollment-trust';
 import { broadcastClientEnrollment } from '../services/remote/team-enrollment-broadcast';
 import { broadcastClientKeyRevocation } from '../services/remote/device-trust-revocation';
@@ -1002,7 +1002,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
 
       stage = body.teamEnrollment ? 'team_activation' : 'team_roster';
       unavailableOnError = !body.teamEnrollment;
-      const team = body.teamEnrollment ? await verifyTeamActivation(getStorageManager(), deviceId,
+      const team: EnrollmentTeam | null = body.teamEnrollment ? await verifyTeamActivation(getStorageManager(), deviceId,
         body.teamEnrollment, body.teamApprovals!, body.enrollment.certificate) :
         await currentEnrollmentTeam(getStorageManager(), deviceId, 'required');
       unavailableOnError = false;

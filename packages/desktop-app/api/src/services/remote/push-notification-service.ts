@@ -1663,12 +1663,13 @@ export class PushNotificationService {
               if (Buffer.byteLength(JSON.stringify(nativePayload), 'utf8') > 3800) {
                 const smaller = compactSignedNativePayload(deviceSensitivePayload, 128, 64);
                 for (const key of ['taskName', 'displayName', 'actionLabel', 'agentName', 'taskTicketId', 'toolReason', 'approvalRequest']) delete smaller[key];
+                const encryptionPublicKey = device.encryptionPublicKey;
                 const encryptSmaller = () => ({
                   ...sanitizedPayload,
                   data: {
                     ...baseData,
                     encryptedPayload: this.authenticateNotificationEnvelope(
-                      encryptNotificationPayload(device.encryptionPublicKey, smaller), device, sourceDeviceId
+                      encryptNotificationPayload(encryptionPublicKey, smaller), device, sourceDeviceId
                     ),
                   },
                 });

@@ -11,7 +11,7 @@ export async function publishRegisteredDeviceToolStream(
   framePath?: string
 ): Promise<string | undefined> {
   const { employeeId, sessionId } = context;
-  if (!employeeId || !sessionId || sessionId === 'hidden' || context.hiddenFromConversation ||
+  if (!employeeId || !sessionId || sessionId === 'hidden' || ('hiddenFromConversation' in context && context.hiddenFromConversation) ||
       context.persistExecution === false || context.abortSignal?.aborted) return;
 
   const streamId = `device:${device.deviceId}`;

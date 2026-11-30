@@ -18,7 +18,7 @@ function isOriginalEnvironmentProfile(profile: string, identity: DesktopEnvironm
   try {
    const stat = fs.fstatSync(fd);
    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 16384 ||
-    process.platform !== 'win32' && (stat.uid !== process.getuid() || stat.mode & 0o077)) return false;
+    process.platform !== 'win32' && (stat.uid !== process.getuid?.() || stat.mode & 0o077)) return false;
    const value = JSON.parse(fs.readFileSync(fd, 'utf8'));
    return Object.keys(value).sort().join(',') === 'deviceId,kind,origin,profile' &&
     value.kind === 'aglit-native-computer-v1' && value.origin === identity.appOrigin &&

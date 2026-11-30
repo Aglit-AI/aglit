@@ -535,6 +535,7 @@ export class CodexNativeConversation {
       if (this.stopped || !this.voiceLease || this.voiceCallId !== input.callId)
         throw new Error('Voice start was cancelled');
       const threadId = this.threadId;
+      if (!threadId) throw new Error('Voice thread is unavailable');
       this.voiceTranscript = createCodexVoiceTranscript(threadId, input.callId, async transcript => {
         if (this.stopped || this.voiceCallId !== input.callId || this.threadId !== threadId ||
             activeNativeConversations.get(this.options.sessionId) !== this) return;

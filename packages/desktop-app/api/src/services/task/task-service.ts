@@ -3034,6 +3034,17 @@ export class TaskService {
           allowedNotificationRecipientEmails: payloadRecord.allowedNotificationRecipientEmails,
         });
     const requestedStatus = payload.status ?? 'draft';
+    const requestedResources = trustedIdentity?.reassignmentOrigin ? payload.requiredResources : undefined;
+    const isResource = (value: unknown): value is NonNullable<Task['requiredResources']>[number] =>
+      value !== null && typeof value === 'object' && 'kind' in value && value.kind === 'physical_iphone' &&
+      'id' in value && typeof value.id === 'string';
+    let requiredResources: Task['requiredResources'];
+    if (requestedResources) {
+      if (!Array.isArray(requestedResources) || !requestedResources.every(isResource)) {
+        throw Error('Invalid task reassignment resources');
+      }
+      requiredResources = requestedResources;
+    }
 
     const taskWithoutTicket: Task = {
       id: ensureTaskId(id),
@@ -3045,8 +3056,7 @@ export class TaskService {
         : {}),
       ...(trustedIdentity?.reassignmentOrigin ? { reassignmentOrigin: trustedIdentity.reassignmentOrigin } : {}),
       ...(creationOrigin ? { creationOrigin } : {}),
-      ...(trustedIdentity?.reassignmentOrigin && payload.requiredResources
-        ? { requiredResources: payload.requiredResources } : {}),
+      ...(requiredResources ? { requiredResources } : {}),
       name: payload.name || 'Untitled Task',
       kind: 'task',
       ...(icon ? { icon } : {}),
@@ -3784,7 +3794,7 @@ export class TaskService {
       creationOrigin: existing.creationOrigin,
       kind,
       icon: updateRecord.icon === undefined ? existing.icon : taskHeaderIcon(updateRecord.icon),
-      projectColor: kind === 'task' ? requestedProjectColor : undefined,
+      projectColor: kind === 'task' ? requestedProjectColor ?? undefined : undefined,
       // nextRunAt is allowed to be explicitly cleared with null
       nextRunAt: resolvedStatus === 'cancelled' ? undefined :
         updates.nextRunAt !== undefined

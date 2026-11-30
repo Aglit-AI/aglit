@@ -9,7 +9,7 @@ import { listDeviceInterfaces } from './app-device-surfaces';
 
 /** The authenticated original employee runtime owns discovery and attachments.
  * These actions neither enroll a host nor grant USB/tunnel/account authority. */
-export async function employeeDeviceSettings(args: Record<string, unknown>, context?: ToolExecutionContext) {
+export async function employeeDeviceSettings(args: Record<string, unknown>, context?: Pick<ToolExecutionContext, 'employeeId' | 'employeeTaskDelegation'> & Partial<Pick<ToolExecutionContext, 'id'>>) {
   if (!context?.employeeId || context.employeeTaskDelegation)
     throw Error('Original local employee session required');
   const storage = container.resolve<FileStorageManager>('StorageManager');

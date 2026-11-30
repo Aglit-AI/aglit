@@ -4371,12 +4371,14 @@ export class ChatTool extends ChatInvocationTool {
       return trimmed.length > 0 ? trimmed : null;
     };
 
+    const chatEndpointId = 'chatEndpointId' in updates && typeof updates.chatEndpointId === 'string'
+      ? updates.chatEndpointId.trim() : undefined;
     const cleanedSettings: ProviderModelSettings = {
       chatProvider: normalizedChatProvider ?? undefined,
       chatModel: normalizeModelValue(updates.chatModel) ?? undefined,
       ...(typeof updates.useModelProxy === 'boolean' ? { useModelProxy: updates.useModelProxy } : {}),
-      ...(typeof updates.chatEndpointId === 'string' ? { chatEndpointId: updates.chatEndpointId.trim() } : {}),
-      ...(Object.prototype.hasOwnProperty.call(updates, 'reasoningEffort') || typeof updates.chatEndpointId === 'string'
+      ...(chatEndpointId !== undefined ? { chatEndpointId } : {}),
+      ...(Object.prototype.hasOwnProperty.call(updates, 'reasoningEffort') || chatEndpointId !== undefined
         ? { reasoningEffort: normalizeReasoningEffortInput(updates.reasoningEffort) ?? undefined }
         : {}),
       ...('visionProvider' in updates ? { visionProvider: normalizedVisionProvider ?? undefined } : {}),

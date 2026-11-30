@@ -130,7 +130,7 @@ export async function queueTodoEditFollowUp(options: {
   await queueProviderFollowUp({
     ...options,
     attachments: undefined,
-    metadata: { source: 'queued_user_message', sourceDetail },
+    metadata: { source: 'queued_user_message', sourceDetail, author: { kind: 'unknown', id: 'automated-follow-up', displayName: 'Automated follow-up' } },
     dispatcher: getFollowUpDispatcher(),
     dispatchInBackground: true,
     deliver: content => mailbox.queue(sessionId, content, {

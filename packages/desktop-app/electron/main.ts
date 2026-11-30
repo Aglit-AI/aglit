@@ -8828,8 +8828,8 @@ async function initializeServices() {
       };
 
       // Connect remote MCP control functions to system router
-      if (typeof (systemRouter as any).setRemoteMCPCallbacks === 'function') {
-        sourceRouterHandoff.configure('/system', systemRouter, router => router.setRemoteMCPCallbacks({
+      if (typeof systemRouter.setRemoteMCPCallbacks === 'function') {
+        sourceRouterHandoff.configure('/system', systemRouter, (router: ReturnType<typeof createSystemRouter>) => router.setRemoteMCPCallbacks({
           enable: enableRemoteMCP,
           disable: disableRemoteMCP,
           emergency: emergencyKillRemoteMCP,
@@ -8845,8 +8845,8 @@ async function initializeServices() {
         console.warn('⚠️ System router does not support remote MCP callbacks');
       }
 
-      if (typeof (systemRouter as any).setEmergencyKillSwitchCallbacks === 'function') {
-        sourceRouterHandoff.configure('/system', systemRouter, router => router.setEmergencyKillSwitchCallbacks({
+      if (typeof systemRouter.setEmergencyKillSwitchCallbacks === 'function') {
+        sourceRouterHandoff.configure('/system', systemRouter, (router: ReturnType<typeof createSystemRouter>) => router.setEmergencyKillSwitchCallbacks({
           activate: emergencyKillSwitch,
         }));
         console.log('✅ Emergency kill switch callbacks registered with system router');
@@ -10471,7 +10471,7 @@ async function initializeServices() {
               close: () => void;
             }>();
             ipcMain.removeHandler('provider-invocations:session-events-cancel');
-            ipcMain.handle('provider-invocations:session-events-cancel', (event, sessionId: unknown) => {
+            ipcMain.handle('provider-invocations:session-events-cancel', (event: IpcMainInvokeEvent, sessionId: unknown) => {
               if (!isOwnedLocalProductFrame(event.sender, event.senderFrame) || typeof sessionId !== 'string') return;
               const stream = nativeSessionEventStreams.get(`${event.sender.id}:${sessionId}`);
               if (stream && stream.frame === event.senderFrame) stream.close();

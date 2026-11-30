@@ -37,17 +37,18 @@ async function browserTabs(): Promise<Set<string>> {
 }
 
 /** Undefined means the native transport could not establish availability. */
-export async function readStreamTargetAvailability(stream: LiveStream): Promise<LiveStream['targetAvailability']> {
+export async function readStreamTargetAvailability(stream: LiveStream | Record<string, unknown>): Promise<LiveStream['targetAvailability']> {
   if (stream.targetAvailability === 'unavailable') return 'unavailable';
-  if (stream.type === 'browser' && stream.appId === 'com.google.Chrome' && stream.tabId && /^[1-9]\d*$/.test(stream.tabId)) {
+  if (stream.type === 'browser' && stream.appId === 'com.google.Chrome' && typeof stream.tabId === 'string' && /^[1-9]\d*$/.test(stream.tabId)) {
     const tabs = await cachedInventory('chrome', browserTabs);
     return tabs ? (tabs.has(stream.tabId) ? 'available' : 'unavailable') : undefined;
   }
   const nativeWindowId = parseNativeWindowReference(stream.windowId);
-  if (stream.type === 'app' && nativeWindowId) {
-    const windows = await cachedInventory(`app:${stream.appId}`, async () => {
+  const appId = stream.appId;
+  if (stream.type === 'app' && nativeWindowId && typeof appId === 'string') {
+    const windows = await cachedInventory(`app:${appId}`, async () => {
       const { DesktopService } = await import('../core/desktop-automation-service');
-      return new Set((await container.resolve(DesktopService).getWindows(stream.appId)).map(window => String(window.id)));
+      return new Set((await container.resolve(DesktopService).getWindows(appId)).map(window => String(window.id)));
     });
     return windows ? (windows.has(nativeWindowId) ? 'available' : 'unavailable') : undefined;
   }

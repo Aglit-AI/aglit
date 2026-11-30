@@ -77,28 +77,30 @@ export async function localEmailSignIn(storage: FileStorageManager, input: unkno
   headers: { 'Content-Type': 'application/json', Origin: origin },
   body: JSON.stringify({ email: normalizedEmail, code }),
  });
- const value = await response.json().catch(() => null);
+ const json = await response.json().catch(() => null);
+ const fields: Record<string, unknown> = json && typeof json === 'object' ? { ...json } : {};
  if (!response.ok) {
   return { available: true, ok: false,
-   message: typeof value?.message === 'string' ? value.message : 'Email sign-in failed.' };
+   message: typeof fields.message === 'string' ? fields.message : 'Email sign-in failed.' };
  }
  if (code === undefined) return { available: true, ok: true };
- if (response.status !== 201 || value?.authMethod !== 'email_code' || value.user?.email !== normalizedEmail ||
-     typeof value.user?.id !== 'string' || !value.user.id || typeof value.user.userId !== 'string' ||
-     typeof value.sessionId !== 'string' || !value.sessionId || typeof value.csrfToken !== 'string' ||
-     !value.csrfToken || typeof value.expiresAt !== 'string' || !(Date.parse(value.expiresAt) > Date.now()) ||
+ const user: Record<string, unknown> = fields.user && typeof fields.user === 'object' ? { ...fields.user } : {};
+ if (response.status !== 201 || fields.authMethod !== 'email_code' || user.email !== normalizedEmail ||
+     typeof user.id !== 'string' || !user.id || typeof user.userId !== 'string' ||
+     typeof fields.sessionId !== 'string' || !fields.sessionId || typeof fields.csrfToken !== 'string' ||
+     !fields.csrfToken || typeof fields.expiresAt !== 'string' || !(Date.parse(fields.expiresAt) > Date.now()) ||
      readAccountServerSelection().origin || new URL(getPublicApiBaseUrl()).origin !== origin) {
   throw Error('Email sign-in did not return a valid account session.');
  }
  const now = new Date().toISOString();
- const { sessionId, csrfToken, expiresAt } = value;
+ const { sessionId, csrfToken, expiresAt } = fields;
  const credential = applicationSessionCredential(origin, { sessionId, csrfToken, expiresAt });
  const session: UserOAuthSession = {
   sessionId,
   user: {
-   id: value.user.id, userId: value.user.userId, email: normalizedEmail,
-   firstName: String(value.user.firstName ?? ''), lastName: String(value.user.lastName ?? ''),
-   provider: 'email', providerId: value.user.id,
+   id: user.id, userId: user.userId, email: normalizedEmail,
+   firstName: String(user.firstName ?? ''), lastName: String(user.lastName ?? ''),
+   provider: 'email', providerId: user.id,
   },
   tokens: { accessToken: credential, tokenType: 'Bearer', scopes: [], expiresAt },
   publicApiSession: { origin, sessionId, csrfToken },
