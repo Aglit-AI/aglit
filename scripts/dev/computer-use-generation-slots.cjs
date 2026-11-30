@@ -7,11 +7,10 @@ const need=(v,m)=>{if(!v)throw Error(m);};
 function directory(p){const s=fs.lstatSync(p);need(s.isDirectory()&&!s.isSymbolicLink()&&fs.realpathSync(p)===p&&s.uid===process.getuid(),'Owned real generation directory required');return s;}
 function json(p){const s=fs.lstatSync(p);need(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.uid===process.getuid()&&s.size<=1048576,'Private bounded generation control required');return JSON.parse(fs.readFileSync(p,'utf8'));}
 function owner(root,source){directory(root);const v=json(path.join(root,'source-watch.json'));need(v.pid===process.pid&&v.source===source,'Original profile watcher must own generation allocation');}
-// Three fixed slots: the serving app, the Pipeline controller (which keeps
-// running from the generation that installed it until its own verified
-// handoff, so it can pin an older slot than the serving app), and the next
-// candidate. With two, a pinned controller left no slot for any new build.
-function slots(root){return [0,1,2].map(i=>{const h=crypto.createHash('sha256').update(root+'\0aglit-watched-slot-v1\0'+i).digest('hex');return path.join(root,'watched-generations',h.slice(0,8)+'-'+h.slice(8,12)+'-4'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32));});}
+// The serving app, resident Pipeline host, and selected Pipeline worker can
+// each still reference a different immutable generation. Reserve one more
+// slot for the next build without relaxing the existing retirement checks.
+function slots(root){return [0,1,2,3].map(i=>{const h=crypto.createHash('sha256').update(root+'\0aglit-watched-slot-v1\0'+i).digest('hex');return path.join(root,'watched-generations',h.slice(0,8)+'-'+h.slice(8,12)+'-4'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32));});}
 function controllerSelected(root,payload){
  need(typeof root==='string'&&path.isAbsolute(root)&&path.normalize(root)===root&&path.dirname(payload)===path.join(root,'watched-generations')&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(path.basename(payload)),'Original source generation scope required');
  const parent=path.join(root,'profile','pipelines'),file=path.join(parent,'controller-selection.json');

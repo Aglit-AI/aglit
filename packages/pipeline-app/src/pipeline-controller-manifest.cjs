@@ -28,10 +28,16 @@ function createManifest({root,sourceCommit,entry,files}){
  root=privateDirectory(root,{building:true});if(!Array.isArray(files)||new Set(files).size!==files.length)throw Error('Exact controller closure required');
  return validateManifest({version:1,abi:2,repositoryUrl:TRUSTED_REPOSITORY,branch:'master',sourceCommit,entry,files:[...files].sort().map(name=>file(root,name)),createdAt:new Date().toISOString()});
 }
+function controllerCodeFingerprint(input){
+ const {abi,entry,files}=validateManifest(input);
+ const closure=files.map(({path,sha256,size})=>[path,sha256,size]);
+ closure.sort(([left],[right])=>left<right?-1:left>right?1:0);
+ return digest(JSON.stringify([abi,entry,closure]));
+}
 function verifyManifest(root,input,options={}){
  root=privateDirectory(root,options);const manifest=validateManifest(input);
  for(const expected of manifest.files){const actual=file(root,expected.path);if(actual.sha256!==expected.sha256||actual.size!==expected.size)throw Error('Installed controller generation changed');}
  options.nativeCustody?.assertCurrent();
- return {root,entry:path.join(root,manifest.entry),manifest,manifestSha256:digest(Buffer.from(JSON.stringify(manifest)))};
+ return {root,entry:path.join(root,manifest.entry),manifest,manifestSha256:digest(Buffer.from(JSON.stringify(manifest))),codeFingerprint:controllerCodeFingerprint(manifest)};
 }
-module.exports={TRUSTED_REPOSITORY,createManifest,verifyManifest,validateManifest};
+module.exports={TRUSTED_REPOSITORY,createManifest,verifyManifest,validateManifest,controllerCodeFingerprint};

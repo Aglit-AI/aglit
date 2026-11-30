@@ -1,5 +1,6 @@
 import path from 'node:path';
 import os from 'node:os';
+import { spawn } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
 import { PathManager } from '../../utils/path-manager';
 import type { createDevicePipelineService } from '@aglit-ai/pipeline-app/device-service';
@@ -14,9 +15,9 @@ import { NativePipelineOwnerInventoryUnavailable } from './native-pipeline-owner
 import { revalidateNativePipelineAuthorization } from '../../middleware/native-pipeline-channel-auth';
 
 import { ensureLocalPipelineExecution, readLocalPipelineExecution } from '@aglit-ai/pipeline-app/local-execution';
-import { createControllerSupervisor } from '@aglit-ai/pipeline-app/controller-supervisor';
-import { createAutomaticControllerAdoption, type InstalledControllerUpdater } from '@aglit-ai/pipeline-app/controller-adoption';
-import { getInstalledControllerCandidate, holdControllerGenerationFiles, getDevelopmentControllerCandidate, holdDevelopmentControllerGenerationFiles } from './pipeline-controller-installed';
+import type { createControllerSupervisor, ControllerCandidate } from '@aglit-ai/pipeline-app/controller-supervisor';
+import type { InstalledControllerUpdater } from '@aglit-ai/pipeline-app/controller-adoption';
+import { getDesktopDevControllerSource, getInstalledControllerCandidate, getDevelopmentControllerCandidate } from './pipeline-controller-installed';
 
 type Service = ReturnType<typeof createDevicePipelineService>;
 type PipelineOptions = NonNullable<Parameters<typeof createDevicePipelineService>[0]>;
@@ -24,7 +25,6 @@ const localNodeEnvironment: NonNullable<PipelineOptions['nodeEnvironment']> = ({
   readLocalPipelineExecution({ repositoryUrl: pipeline.repositoryUrl, packagePath: node.packageSource ?? run.packagePath,
     branch: node.branch, sourceCommit: run.sourceCommit })?.nativeEnvironment ?? {};
 type HostProtocol = NonNullable<NonNullable<Parameters<typeof createDevicePipelineService>[0]>['hostProtocol']>;
-let hostProtocol: HostProtocol | undefined;
 let installedRuntimeUpdater: InstalledControllerUpdater | undefined;
 async function qualifyNewAdmission(): Promise<{allowed:boolean;reason?:string}> {
   try {
@@ -32,26 +32,36 @@ async function qualifyNewAdmission(): Promise<{allowed:boolean;reason?:string}> 
   } catch { /* Unknown parent custody grants no new execution. */ }
   return { allowed: false, reason: 'Waiting for current native pipeline parent qualification' };
 }
-let controller: ReturnType<typeof createControllerSupervisor> | undefined;
-let controllerAdoption: ReturnType<typeof createAutomaticControllerAdoption> | undefined;
+type ResidentStatus = ReturnType<ReturnType<typeof createControllerSupervisor>['inspect']>;
+type ResidentClient = { service: Service; inspect(): ResidentStatus; tick(): Promise<void>; close(): void };
+const { createResidentControllerClient } = require('../../../../../pipeline-app/src/pipeline-controller-host.cjs') as {
+  createResidentControllerClient(input: {
+    stateRoot: string;
+    options: PipelineOptions & { revalidateExternalAdmission?: (authorizationId: string) => Promise<boolean> };
+    getCandidate(): Promise<ControllerCandidate>;
+    launch(candidate: ControllerCandidate): Promise<void>;
+    onError(error: unknown): void;
+    qualifyAttachment?(): Promise<boolean>;
+  }): ResidentClient;
+};
+let residentController: (ResidentClient & { selectionFile: string }) | undefined;
 let nativeRetirementRequirement: 'required' | 'not-required' | undefined;
 type PromotionAttempt = Parameters<ReturnType<typeof createControllerSupervisor>['prepareInstalledPromotion']>[1];
 /** Main composition records the same profile policy used for runtime startup. */
 export function configureDevicePipelineNativeRetirement(required: boolean): void {
   if (typeof required !== 'boolean') throw new Error('Explicit pipeline native retirement policy required');
-  if (!required && (runtime || controller || startRetry || closing))
+  if (!required && (runtime || residentController || startRetry || closing))
     throw new Error('Existing pipeline lifecycle prevents non-pipeline retirement policy');
   const next = required ? 'required' : 'not-required';
   if (nativeRetirementRequirement && nativeRetirementRequirement !== next)
     throw new Error('Pipeline native retirement policy changed');
   nativeRetirementRequirement = next;
 }
-/** Null means explicitly configured non-pipeline profile, never unknown startup. */
-export async function prepareDevicePipelineNativeRetirement(updateKey?: string, attempt?: PromotionAttempt): Promise<{ resume: () => Promise<void> } | null> {
-  if (nativeRetirementRequirement === 'not-required' && !runtime && !controller && !startRetry && !closing) return null;
+export async function prepareDevicePipelineNativeRetirement(_updateKey?: string, _attempt?: PromotionAttempt): Promise<{ resume: () => Promise<void> } | null> {
+  if (nativeRetirementRequirement === 'not-required' && !runtime && !residentController && !startRetry && !closing) return null;
   if (nativeRetirementRequirement !== 'required') throw new Error('Pipeline native retirement policy unavailable');
-  if (!runtime || stopped || closing || !controller) throw new Error('Installed pipeline controller is unavailable');
-  return controller.prepareInstalledPromotion(updateKey, attempt);
+  if (!installedRuntimeUpdater) throw new Error('Installed pipeline parent qualification is unavailable');
+  return null;
 }
 
 
@@ -61,20 +71,15 @@ export function configureDevicePipelineInstalledRuntimeUpdater(updater: Installe
   installedRuntimeUpdater = updater;
 }
 
-/** The native updater calls this before admitting an installed parent change.
- * Actual serving-parent qualification is enforced by that updater on resume.
- */
-// Explicit: the one-argument overload always returns a receipt, and an inferred
-// type here cannot be named portably.
-type InstalledPromotionHandoff = Awaited<ReturnType<ReturnType<typeof createControllerSupervisor>['prepareInstalledPromotion']>>;
-export async function prepareDevicePipelineInstalledPromotion(updateKey?: string): Promise<InstalledPromotionHandoff & { receipt: NonNullable<InstalledPromotionHandoff['receipt']> }> {
-  if (!runtime || stopped || closing || !controller) throw new Error('Installed pipeline controller is unavailable');
-  return controller.prepareInstalledPromotion(updateKey);
+export async function prepareDevicePipelineInstalledPromotion(_updateKey?: string): Promise<undefined> {
+  if (!installedRuntimeUpdater) throw new Error('Installed pipeline parent qualification is unavailable');
+  return undefined;
 }
 /** Native composition injects the canonical shared contract before API startup. */
 export function configureDevicePipelineHostProtocol(protocol: HostProtocol): void {
   if (runtime || closing) throw new Error('Pipeline host protocol must be configured before runtime startup');
-  hostProtocol = protocol;
+  if ([protocol.parseInput, protocol.parseOwner, protocol.parseObservation].some(parse => typeof parse !== 'function'))
+    throw new Error('Canonical host Pipeline protocol is unavailable');
 }
 let runtime: Service | undefined;
 let closing: Promise<void> | undefined;
@@ -83,7 +88,14 @@ let startRetry: ReturnType<typeof setTimeout> | undefined;
 /** Source development has its own real scheduler and durable store. It never
  * adopts the installed controller, release ownership or cross-device grants. */
 let sourceDevelopmentRuntime = false;
-let developmentMetadata: { close(): Promise<void> } | undefined;
+let lastStartupFailure: string | undefined;
+function reportStartupFailure(message: string, error: unknown): void {
+  const detail = (error instanceof Error ? error.message : String(error)).slice(0, 500);
+  const failure = `${message}: ${detail}`;
+  if (failure === lastStartupFailure) return;
+  lastStartupFailure = failure;
+  console.warn(failure);
+}
 function sourceDevelopmentProfile(): string | null {
   if (!process.env.AGLIT_DEV_COMPUTER_USE_ROOT) return null;
   const { app } = require('electron') as typeof import('electron');
@@ -107,6 +119,17 @@ async function retireLegacyAdmissionHolds(service: Service): Promise<void> {
   }
 }
 
+function launchResidentController(candidate: ControllerCandidate, stateRoot: string, localSdkControlPath: string,
+  mode: 'desktop-dev' | 'development' | 'installed'): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(PathManager.getNodeExecutablePath(),
+      [path.join(candidate.root, 'pipeline-controller-host.js'), stateRoot, localSdkControlPath, mode],
+      { cwd: path.dirname(path.dirname(localSdkControlPath)), detached: true, stdio: 'ignore', windowsHide: true });
+    child.once('error', reject);
+    child.once('spawn', () => { child.unref(); resolve(); });
+  });
+}
+
 /** The API runtime, rather than a viewer request, owns one durable scheduler.
  * Registered specs and source changes drive normal build/deploy admission.
  */
@@ -117,31 +140,31 @@ export function getDevicePipelineRuntime(): Service {
   let agent: ReturnType<typeof createDevicePipelineAgentAdapter> | undefined;
   const agentRuntime = () => agent ??= createDevicePipelineAgentAdapter();
   const developmentProfile = sourceDevelopmentProfile();
-  if (developmentProfile) {
-    // Native custody checks and source preparation may block for seconds on
-    // Windows. Keep them in the existing scheduler worker, never Electron's
-    // event loop that also serves stream signaling, auth and desktop input.
-    const stateRoot = path.join(developmentProfile, 'pipelines');
-    const onError = (error: unknown) => console.warn('[Pipelines development] Controller is waiting; existing work is preserved.', error);
-    const metadata = process.platform === 'win32' ? require('../../../../shared/pipeline-development-metadata.cjs').createDevelopmentControllerMetadata({
-      profile: developmentProfile, selectionFile: path.join(stateRoot, 'controller-selection.json'),
-    }) : undefined;
-    developmentMetadata = metadata;
-    controller = createControllerSupervisor({
-      nativeMetadata: metadata,
+  const storage = container.resolve<FileStorageManager>('StorageManager');
+  const scoped = require('../../../../shared/desktop-environment.cjs').packagedDescriptor();
+  const stateRoot = developmentProfile ? path.join(developmentProfile, 'pipelines') : process.argv.includes('--computer-use') && !scoped
+    ? path.join(os.homedir(), '.aglit-ai', 'pipelines', 'device')
+    : path.join(storage.userDataPath, 'pipelines');
+  const desktopDev = developmentProfile ? undefined : getDesktopDevControllerSource(stateRoot);
+  if (developmentProfile || desktopDev) {
+    const profile = developmentProfile ?? storage.userDataPath;
+    const localSdkControlPath = path.join(profile, 'ipc/sdk-ipc.json');
+    const hasOriginalProfile = () => developmentProfile
+      ? sourceDevelopmentProfile() === developmentProfile
+      : fs.realpathSync(storage.userDataPath) === profile;
+    const onError = (error: unknown) => reportStartupFailure('[Pipelines development] Controller is waiting; existing work is preserved', error);
+    const resident = createResidentControllerClient({
       stateRoot,
-      workerExecPath: PathManager.getNodeExecutablePath(),
-      selectionFile: path.join(stateRoot, 'controller-selection.json'),
-      holdGenerationFiles: holdDevelopmentControllerGenerationFiles,
+      getCandidate: desktopDev?.getCandidate ?? getDevelopmentControllerCandidate,
+      launch: candidate => launchResidentController(candidate, stateRoot, localSdkControlPath, desktopDev ? 'desktop-dev' : 'development'),
       onError,
       options: {
-        localSdkControlPath: path.join(developmentProfile, 'ipc/sdk-ipc.json'),
         nodeEnvironment: localNodeEnvironment,
-        admissionPolicy: () => ({ allowed: sourceDevelopmentProfile() === developmentProfile }),
+        admissionPolicy: () => ({ allowed: hasOriginalProfile() }),
         externalAdmissionPolicy: () => ({ allowed: false, reason: 'Source development cannot admit cross-device execution' }),
         executionAdapter: {
           requiresRemote: async ({node}) => {
-            if (sourceDevelopmentProfile() !== developmentProfile)
+            if (!hasOriginalProfile())
               throw Error('Original source development profile changed');
             const owner = await agentRuntime().getRepairScope();
             if (node.employeeId && node.employeeId !== owner.employeeId ||
@@ -165,29 +188,16 @@ export function getDevicePipelineRuntime(): Service {
           poll: reference => agentRuntime().poll(reference),
           notifyRepair: input => agentRuntime().notifyRepair(input),
         },
-        onError,
       },
     });
-    controllerAdoption = createAutomaticControllerAdoption({
-      supervisor: controller,
-      initialCandidate: getDevelopmentControllerCandidate,
-      onError,
-    });
-    runtime = controller.service;
+    residentController = { ...resident, selectionFile: path.join(stateRoot, 'controller-selection.json') };
+    runtime = resident.service;
     sourceDevelopmentRuntime = true;
     return runtime;
   }
-  // Preserve the original Computer Use queue. Other app profiles own their
-  // own queue; Staging must never claim the production worker's SQLite lease.
-  const storage = container.resolve<FileStorageManager>('StorageManager');
-  const scoped = require('../../../../shared/desktop-environment.cjs').packagedDescriptor();
-  const stateRoot = process.argv.includes('--computer-use') && !scoped
-    ? path.join(os.homedir(), '.aglit-ai', 'pipelines', 'device')
-    : path.join(storage.userDataPath, 'pipelines');
   // Keep the cause: a controller that never activates (no worker log, every
   // protected call 'unavailable during verified handoff') is otherwise undiagnosable.
-  const onError = (error?: unknown) => console.error('[Pipelines] Durable controller is waiting; existing work is preserved.',
-    error instanceof Error ? error.message.slice(0, 500) : error === undefined ? '' : String(error).slice(0, 500));
+  const onError = (error: unknown) => reportStartupFailure('[Pipelines] Durable controller is waiting; existing work is preserved', error);
   // The Staging profile runs Aglit's Pipelines, so it owns this device's execution
   // configuration and writes it when missing. Other profiles only read it.
   const ownsExecutionConfiguration = scoped?.environment === 'staging';
@@ -195,15 +205,14 @@ export function getDevicePipelineRuntime(): Service {
     if (ownsExecutionConfiguration) await ensureLocalPipelineExecution({ repositoryUrl: input.repositoryUrl, stateDirectory: stateRoot });
     return readLocalPipelineExecution(input);
   };
-  controller = createControllerSupervisor({
+  const localSdkControlPath = path.join(PathManager.getUserDataPath(), 'ipc/sdk-ipc.json');
+  const resident = createResidentControllerClient({
     stateRoot,
-    workerExecPath: PathManager.getNodeExecutablePath(),
-    selectionFile: path.join(stateRoot, 'controller-selection.json'),
-    holdGenerationFiles: holdControllerGenerationFiles,
+    getCandidate: getInstalledControllerCandidate,
+    launch: candidate => launchResidentController(candidate, stateRoot, localSdkControlPath, 'installed'),
+    qualifyAttachment: async () => (await qualifyNewAdmission()).allowed,
     onError,
     options: {
-    localSdkControlPath: path.join(PathManager.getUserDataPath(), 'ipc/sdk-ipc.json'),
-    hostProtocol,
     admissionPolicy: qualifyNewAdmission,
     commandContext: async ({ pipeline, run, node }) => (await localExecution({
       repositoryUrl: pipeline.repositoryUrl, packagePath: node.packageSource ?? run.packagePath,
@@ -233,11 +242,12 @@ export function getDevicePipelineRuntime(): Service {
         // Say why this runner cannot take the step instead of failing inside the package build.
         return { allowed: false, reason: 'This runner cannot set up Pipeline execution: ' + (error instanceof Error ? error.message : String(error)) };
       }
-      return { allowed: true, ...local, close: () => {}, revalidate: async () => {
-        const grant = await runtime!.getNativeAuthorization(context.authorization.id);
-        await revalidateNativePipelineAuthorization(grant);
-        return (await qualifyNewAdmission()).allowed;
-      }};
+      return { allowed: true, ...local };
+    },
+    revalidateExternalAdmission: async authorizationId => {
+      const grant = await runtime!.getNativeAuthorization(authorizationId);
+      await revalidateNativePipelineAuthorization(grant);
+      return (await qualifyNewAdmission()).allowed;
     },
     nodeEnvironment: async ({ pipeline, run, node }) => (await localExecution({ repositoryUrl: pipeline.repositoryUrl,
       packagePath: node.packageSource ?? run.packagePath, branch: node.branch, sourceCommit: run.sourceCommit }))?.nativeEnvironment ?? {},
@@ -255,18 +265,10 @@ export function getDevicePipelineRuntime(): Service {
       poll: reference => agentRuntime().poll(reference),
       notifyRepair: input => agentRuntime().notifyRepair(input),
     },
-    onError,
     },
   });
-  runtime = controller.service;
-  // Controllers follow the verified installed Desktop. A master revision never
-  // creates another controller source checkout, dependency tree or build cache.
-  controllerAdoption = createAutomaticControllerAdoption({
-    supervisor: controller,
-    initialCandidate: () => getInstalledControllerCandidate(controller?.hasActiveCustodyFor),
-    installedRuntime: installedRuntimeUpdater,
-    onError,
-  });
+  residentController = { ...resident, selectionFile: path.join(stateRoot, 'controller-selection.json') };
+  runtime = resident.service;
   return runtime;
 }
 
@@ -279,16 +281,18 @@ export function startDevicePipelineRuntime(): void {
   try {
     const service = getDevicePipelineRuntime();
     service.start();
-    controllerAdoption?.start();
     if (sourceDevelopmentRuntime) return;
-    void controllerAdoption!.tick().then(() => retireLegacyAdmissionHolds(service)).catch(error => {
-      console.error('[Pipelines] Unable to retire automatic migration hold', error);
+    void residentController!.tick().then(() => retireLegacyAdmissionHolds(service)).then(() => {
+      lastStartupFailure = undefined;
+    }).catch(error => {
+      reportStartupFailure('[Pipelines] Unable to retire automatic migration hold', error);
       if (!stopped && !closing && !startRetry) {
         startRetry = setTimeout(() => { startRetry = undefined; startDevicePipelineRuntime(); }, 5000);
         startRetry.unref();
       }
     });
-  } catch {
+  } catch (error) {
+    reportStartupFailure('[Pipelines] Controller startup deferred', error);
     // A previous API generation may still hold the durable scheduler lease.
     // Its pipeline ownership must not prevent the rest of the API from starting.
     startRetry = setTimeout(() => {
@@ -305,7 +309,7 @@ export async function readDevicePipelineRepairActivity(): Promise<
   { available: true; activeLocalReferences: number; activeExternalReceipts: number } |
   { available: false; reason: string }
 > {
-  const service = runtime, owner = controller;
+  const service = runtime, owner = residentController;
   if (!service || !owner || closing || stopped || !owner.inspect().ready)
     return { available: false, reason: 'pipeline-runtime-unavailable' };
   try {
@@ -362,7 +366,7 @@ export async function readDevicePipelineRepairActivity(): Promise<
         }
       }
     }
-    if (runtime !== service || controller !== owner || closing || stopped || !owner.inspect().ready ||
+    if (runtime !== service || residentController !== owner || closing || stopped || !owner.inspect().ready ||
         (await service.getControllerStateRevision()).stateSha256 !== revision.stateSha256 ||
         readExternal().bytes !== externalBefore.bytes) throw new Error('Pipeline activity changed during observation');
     return { available: true, activeLocalReferences, activeExternalReceipts: externalBefore.count };
@@ -374,7 +378,7 @@ export async function readDevicePipelineRepairActivity(): Promise<
 export async function waitForDevicePipelineStartup(): Promise<void> {
   const deadline = performance.now() + 5000;
   while (!closing && !stopped) {
-    const status = controller?.inspect();
+    const status = residentController?.inspect();
     if (status && (status.ready || !['idle', 'activating'].includes(status.phase))) return;
     if (performance.now() >= deadline) break;
     await new Promise(resolve => setTimeout(resolve, 25));
@@ -391,16 +395,10 @@ export async function closeDevicePipelineRuntime(): Promise<void> {
   startRetry = undefined;
   const service = runtime;
   closing = (async () => {
-    await controllerAdoption?.close();
     if (service) await service.close();
-    await developmentMetadata?.close();
-    developmentMetadata = undefined;
-    // A failed close retains the singleton and its real parent custody. It is
-    // never evidence that the worker, native handles or SQL owner have closed.
+    residentController = undefined;
     runtime = undefined;
     sourceDevelopmentRuntime = false;
-    controller = undefined;
-    controllerAdoption = undefined;
   })();
   try { await closing; } finally { closing = undefined; }
 }

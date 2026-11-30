@@ -89,9 +89,9 @@ export async function getInstalledControllerCandidate(
  return candidate;
 }
 
-export async function holdControllerGenerationFiles(candidate:ControllerCandidate) {
+export async function holdControllerGenerationFiles(candidate:ControllerCandidate,installedAuthority?:string) {
  if(process.platform==='win32'){
-  const root=installedRoot();
+  const root=installedAuthority??installedRoot();
   if(path.resolve(candidate.root)===root)return holdPackagedController(candidate,root);
   // After an update, the saved controller selection can still point to an
   // earlier CLI runtime. Reopen it in the same installation before handoff.
@@ -148,7 +148,7 @@ function developmentRoot(): string {
 // A reused source slot may contain byte-identical worker payloads under a newer
 // build header. Reopen only the ORIGINAL committed activation, never relabel it.
 async function holdReusedDevelopmentController(candidate:ControllerCandidate,actual:ControllerCandidate['manifest'],root:string,executingRoot:string){
- if(!['darwin','win32'].includes(process.platform)||candidate.root!==root||actual.files.length!==5||
+ if(!['darwin','win32'].includes(process.platform)||candidate.root!==root||
     JSON.stringify({...actual,sourceCommit:candidate.manifest.sourceCommit,createdAt:candidate.manifest.createdAt})!==JSON.stringify(candidate.manifest))
   throw Error('Source controller manifest changed.');
  const receipt=require('../../../../shared/computer-use-development.cjs').readComputerUseDevelopment();
@@ -162,24 +162,35 @@ async function holdReusedDevelopmentController(candidate:ControllerCandidate,act
   const selectionBytes=fs.readFileSync(selectionFile),catalogBytes=fs.readFileSync(catalogFile);
   const selected=boundedJson(selectionFile),catalog=boundedJson(catalogFile);authority.assertCurrent();
   const binding=selected.activation,pid=selected.occurrence?.pid,selectedRoot=selected.candidate?.root;
+  const handoff=selected.handoff;
   const sourceGeneration=(value:unknown)=>{
    if(typeof value!=='string'||!path.isAbsolute(value)||path.normalize(value)!==value)return false;
    const parts=path.relative(receipt.root,value).split(path.sep);
    return parts.length===4&&parts[0]==='watched-generations'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(parts[1])&&parts[2]==='desktop-app'&&parts[3]==='electron';
   };
   const assertOriginalRoot=()=>{if(selectedRoot!==root){try{fs.lstatSync(selectedRoot);throw Error('Original source controller root is still present.');}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}}};
-  if(selected.version!==1||selected.phase!=='ready'||!sourceGeneration(root)||!sourceGeneration(selectedRoot)||
+  if(selected.version!==1||!sourceGeneration(root)||!sourceGeneration(selectedRoot)||
      selectedRoot!==root&&root!==executingRoot||
-     JSON.stringify(validateManifest(selected.candidate.manifest))!==JSON.stringify(candidate.manifest)||
-     !Number.isSafeInteger(pid)||pid<2||typeof selected.occurrence?.birth!=='string'||!selected.occurrence.birth||
-     !binding||binding.version!==1||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(binding.id||'')||
-     binding.manifestSha256!==crypto.createHash('sha256').update(JSON.stringify(candidate.manifest)).digest('hex')||
-     !/^[a-f0-9]{64}$/.test(binding.previousStateSha256||'')||JSON.stringify(catalog.controllerActivation)!==JSON.stringify(binding)||Object.hasOwn(catalog,'controllerDrain'))
-   throw Error('Exact original ready source controller activation required.');
+     JSON.stringify(validateManifest(selected.candidate.manifest))!==JSON.stringify(candidate.manifest))
+   throw Error('Exact original source controller selection required.');
+  const ready=selected.phase==='ready';
+  if(ready){
+   if(!Number.isSafeInteger(pid)||pid<2||typeof selected.occurrence?.birth!=='string'||!selected.occurrence.birth||
+      !binding||binding.version!==1||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(binding.id||'')||
+      binding.manifestSha256!==crypto.createHash('sha256').update(JSON.stringify(candidate.manifest)).digest('hex')||
+      !/^[a-f0-9]{64}$/.test(binding.previousStateSha256||'')||JSON.stringify(catalog.controllerActivation)!==JSON.stringify(binding)||Object.hasOwn(catalog,'controllerDrain'))
+    throw Error('Exact original ready source controller activation required.');
+  }else if(!['closed','installing'].includes(selected.phase)||selectedRoot!==root||handoff?.version!==1||
+     !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(handoff.drainId||'')||
+     !Number.isFinite(Date.parse(handoff.closedAt))||catalog.controllerDrain?.drainId!==handoff.drainId||
+     catalog.controllerDrain.closedAt!==handoff.closedAt||
+     handoff.stateSha256!==crypto.createHash('sha256').update(JSON.stringify(catalog)).digest('hex')){
+   throw Error('Exact original closed source controller handoff required.');
+  }
   const assertAuthority=()=>{
    authority.assertCurrent();assertOriginalRoot();
    if(!fs.readFileSync(selectionFile).equals(selectionBytes)||!fs.readFileSync(catalogFile).equals(catalogBytes))throw Error('Original source controller activation changed.');
-   try{process.kill(pid,0);throw Error('Original source controller still lives.');}catch(error){if((error as NodeJS.ErrnoException).code!=='ESRCH')throw error;}
+   if(ready)try{process.kill(pid,0);throw Error('Original source controller still lives.');}catch(error){if((error as NodeJS.ErrnoException).code!=='ESRCH')throw error;}
   };
   assertAuthority();
   const members=[...actual.files.map(file=>path.join(root,file.path)),path.join(root,'pipeline-controller-manifest.json'),...(root===executingRoot?[path.join(root,'main.js')]:[])];
@@ -194,19 +205,19 @@ async function holdReusedDevelopmentController(candidate:ControllerCandidate,act
  }finally{if(!transferred){try{await physical?.close();}finally{await authority.close();}}}
 }
 
-export async function holdDevelopmentControllerGenerationFiles(candidate:ControllerCandidate) {
- const executingRoot=developmentRoot(),root=fs.realpathSync(candidate.root);
+export async function holdDevelopmentControllerGenerationFiles(candidate:ControllerCandidate,developmentAuthority?:string,desktopDevStateRoot?:string) {
+ const executingRoot=developmentAuthority??developmentRoot(),root=fs.realpathSync(candidate.root);
  let selectionCustody: {assertCurrent():void;close():Promise<void>|void}|undefined;
  try {
   if(root!==executingRoot) {
    // A fresh source parent must reopen its exact original committed worker before
    // draining to today's generation. The saved private selection is authority for
    // this restore only; it cannot nominate a new source or an installed runtime.
-   const receipt=require('../../../../shared/computer-use-development.cjs').readComputerUseDevelopment();
-   const selectionFile=path.join(receipt.profile,'pipelines','controller-selection.json');
+   const profile=desktopDevStateRoot?path.dirname(desktopDevStateRoot):require('../../../../shared/computer-use-development.cjs').readComputerUseDevelopment().profile;
+   const selectionFile=path.join(desktopDevStateRoot??path.join(profile,'pipelines'),'controller-selection.json');
    if(root!==path.resolve(candidate.root)||/(?:\.app\/Contents\/Resources|resources\/app(?:\.asar\.unpacked)?)\//i.test(root.replace(/\\/g,'/')))
     throw Error('Source restoration cannot adopt an installed controller.');
-   if(process.platform==='win32')selectionCustody=await holdPrivateFiles(receipt.profile,[selectionFile],receipt.profile);
+   if(process.platform==='win32')selectionCustody=await holdPrivateFiles(profile,[selectionFile],profile);
    else {
     for(const file of [path.dirname(selectionFile),selectionFile]) {
      const stat=fs.lstatSync(file);
@@ -221,7 +232,10 @@ export async function holdDevelopmentControllerGenerationFiles(candidate:Control
     throw Error('Exact original source controller selection required.');
   }
   const actual=validateManifest(boundedJson(path.join(root,'pipeline-controller-manifest.json')));
-  if(JSON.stringify(actual)!==JSON.stringify(candidate.manifest))return await holdReusedDevelopmentController(candidate,actual,root,executingRoot);
+  if(JSON.stringify(actual)!==JSON.stringify(candidate.manifest)){
+   if(desktopDevStateRoot)throw Error('Desktop Dev controller manifest changed.');
+   return await holdReusedDevelopmentController(candidate,actual,root,executingRoot);
+  }
   const files=[...actual.files.map(file=>path.join(root,file.path)),path.join(root,'pipeline-controller-manifest.json'),...(root===executingRoot?[path.join(root,'main.js')]:[])];
   const custody=process.platform==='win32'
    ? await holdPublicFiles(path.dirname(root),files) as {assertCurrent():void;close():Promise<void>}
@@ -229,6 +243,61 @@ export async function holdDevelopmentControllerGenerationFiles(candidate:Control
   try {selectionCustody?.assertCurrent();return custody;}
   catch(error){await custody.close();throw error;}
  } finally {await selectionCustody?.close();}
+}
+
+export function getDesktopDevControllerSource(stateRoot:string) {
+ const {app}=require('electron') as typeof import('electron');
+ if(!app||app.isPackaged||process.env.NODE_ENV!=='development'||process.env.AGLIT_DEV_COMPUTER_USE_ROOT)return undefined;
+ if(stateRoot!==path.join(fs.realpathSync(app.getPath('userData')),'pipelines'))
+  throw Error('Original Desktop Dev Pipeline profile required.');
+ const entry=process.argv[1];
+ if(!entry||!path.isAbsolute(entry)||path.basename(entry)!=='main.js')throw Error('Executing Desktop Dev entry is unavailable.');
+ const root=path.dirname(entry);
+ assertDesktopDevGeneration(root,root);
+ return {getCandidate:async():Promise<ControllerCandidate>=>{
+  const candidate={root,manifest:validateManifest(boundedJson(path.join(root,'pipeline-controller-manifest.json')))};
+  await qualifyDesktopDevControllerCandidate(candidate,root,stateRoot);
+  return candidate;
+ }};
+}
+
+function assertDesktopDevGeneration(root:string,authorityRoot:string):void {
+ const generations=path.resolve(authorityRoot,'../../..');
+ const relative=path.relative(generations,root).split(path.sep);
+ if(path.basename(generations)!=='generations'||relative.length!==3||
+    !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(relative[0])||
+    relative.slice(1).join('/')!=='desktop-app/electron'||fs.realpathSync(root)!==root)
+  throw Error('Original Desktop Dev generation required.');
+}
+
+export async function holdDesktopDevControllerGeneration(candidate:ControllerCandidate,authorityRoot:string,stateRoot:string) {
+ assertDesktopDevGeneration(candidate.root,authorityRoot);
+ return holdDevelopmentControllerGenerationFiles(candidate,authorityRoot,stateRoot);
+}
+
+export async function qualifyDesktopDevControllerCandidate(candidate:ControllerCandidate,launchRoot:string,stateRoot:string) {
+ assertDesktopDevGeneration(candidate.root,launchRoot);
+ const custody=await holdDesktopDevControllerGeneration(candidate,candidate.root,stateRoot);
+ try{verifyManifest(candidate.root,candidate.manifest,{nativeCustody:custody});}finally{await custody.close();}
+ return candidate.root;
+}
+
+export async function qualifyResidentControllerCandidate(candidate:ControllerCandidate,stateRoot:string,development:boolean) {
+ const root=fs.realpathSync(candidate.root);
+ if(root!==candidate.root)throw Error('Canonical Pipeline controller candidate required.');
+ if(development){
+  const receipt=require('../../../../shared/computer-use-development.cjs').readComputerUseDevelopment();
+  if(!receipt||stateRoot!==path.join(receipt.profile,'pipelines'))throw Error('Original source Pipeline profile required.');
+  const relative=path.relative(path.join(receipt.root,'watched-generations'),root).split(path.sep);
+  if(relative.length!==3||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(relative[0])||relative.slice(1).join('/')!=='desktop-app/electron')
+   throw Error('Same-profile watched Pipeline generation required.');
+  const custody=await holdDevelopmentControllerGenerationFiles(candidate,root);
+  try{verifyManifest(root,candidate.manifest,{nativeCustody:custody});}finally{await custody.close();}
+ }else{
+  const custody=await holdPackagedController(candidate,root);
+  await custody.close();
+ }
+ return root;
 }
 
 export async function getDevelopmentControllerCandidate():Promise<ControllerCandidate> {

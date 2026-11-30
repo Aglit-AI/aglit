@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),{fork}=require('node:child
 const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
 const {createControllerPeer,isControllerReturnedError}=require('./pipeline-controller-peer.cjs');
 const {createControllerParentBridge}=require('./pipeline-controller-parent-bridge.cjs');
-const {verifyManifest}=require('./pipeline-controller-manifest.cjs');
+const {controllerCodeFingerprint,verifyManifest}=require('./pipeline-controller-manifest.cjs');
 const {createControllerParentRetention}=require('./pipeline-controller-custody.cjs');
 const {createControllerSelection}=require('./pipeline-controller-selection.cjs');
 const {methods,callbacks,randomUUID,controllerCannotStartMessage}=require('./pipeline-controller-protocol.cjs');
@@ -73,7 +73,7 @@ function workerLog(stateRoot){
  try{if(fs.statSync(file).size>WORKER_LOG_ROTATE_BYTES)fs.renameSync(file,file+'.1');}catch(error){if(error.code!=='ENOENT')throw error;}
  return fs.openSync(file,'a',0o600);
 }
-function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=process.execPath,options={},holdGenerationFiles,nativeMetadata,onError=()=>{}}){
+function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=process.execPath,options={},holdGenerationFiles,nativeMetadata,retainActiveGeneration=false,onError=()=>{}}){
  if(!path.isAbsolute(workerExecPath)||process.versions.electron&&workerExecPath===process.execPath)throw Error('Packaged pipeline controller requires its bundled Node executable');
  stateRoot=path.resolve(stateRoot);selectionFile=path.resolve(selectionFile);
  // Record parents under the profile this supervisor serves, where activation
@@ -270,11 +270,10 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  // manifest and activation, so a restart reopens it. The running worker still
  // launches steps from its own folder, so while that folder is intact it keeps
  // running; if it changed or disappeared, the normal handoff below takes over.
- const controllerCode=manifest=>JSON.stringify([manifest.abi,manifest.entry,manifest.files]);
  // The native Windows lease binds the worker's original folder and build
  // receipt. Verify a different candidate under its own lease and keep the
  // original selection and lease while the same worker is serving.
- async function reuseUnchangedWindowsController(candidate,candidateManifest){
+ async function reuseHeldController(candidate,candidateManifest){
   if(!active.custody||!holdGenerationFiles)return false;
   const original=active;
   let candidateCustody;
@@ -294,8 +293,8 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  }
  async function rebindUnchanged(candidate,candidateManifest){
   if(!active||active.hasExited()||phase!=='active'||heldDrain||
-   controllerCode(active.verified.manifest)!==controllerCode(candidateManifest))return false;
-  if(process.platform==='win32')return reuseUnchangedWindowsController(candidate,candidateManifest);
+   active.verified.codeFingerprint!==controllerCodeFingerprint(candidateManifest))return false;
+  if(retainActiveGeneration||process.platform==='win32')return reuseHeldController(candidate,candidateManifest);
   try{verifyManifest(active.runningRoot||active.verified.root,active.verified.manifest);}catch{return false;}
   if(path.resolve(candidate.root)===active.verified.root)return true;
   const selected=await readSelection();
@@ -662,7 +661,13 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  facade.start=()=>{};
  facade.close=()=>serialize(async()=>{
   if(stopped)return;
-  if(pendingClose){const {old,receipt}=pendingClose;if(!old.hasExited())await old.peer.call('shutdown');await old.exit;old.peer.close();await old.custody?.close();active=undefined;resident=undefined;pendingClose=undefined;await retention.close();retainedOwners=false;stopped=true;phase='closed';return receipt;}
+  if(pendingClose){
+   const {old,receipt}=pendingClose;
+   await persist({version:1,phase:'closed',candidate:{root:old.verified.root,manifest:old.verified.manifest},handoff:receipt});
+   if(!old.hasExited())await old.peer.call('shutdown');
+   await old.exit;old.peer.close();await old.custody?.close();await retention.close();
+   active=undefined;resident=undefined;pendingClose=undefined;retainedOwners=false;stopped=true;phase='closed';return receipt;
+  }
   if(!active){if(resident&&!resident.hasExited()||retainedOwners)throw error();await retention.close();retainedOwners=false;stopped=true;phase='closed';return;}
   if(inFlight)throw Error('Waiting for bounded pipeline operations before closure');
   const old=active;phase='draining';let requested,closed=false;
@@ -672,10 +677,10 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    if(!proof?.ready||proof.operationInFlight||!Array.isArray(proof.owners)||proof.owners.length)
     throw Error('Pipeline controller still owns execution');
    const receipt=await old.peer.call('closeControllerForHandoff');closed=true;
-   await persist({version:1,phase:'closed',candidate:{root:old.verified.root,manifest:old.verified.manifest},handoff:receipt});
    pendingClose={old,receipt};
-   await old.peer.call('shutdown');await old.exit;old.peer.close();await old.custody?.close();
-   active=undefined;resident=undefined;pendingClose=undefined;await retention.close();retainedOwners=false;stopped=true;phase='closed';return receipt;
+   await persist({version:1,phase:'closed',candidate:{root:old.verified.root,manifest:old.verified.manifest},handoff:receipt});
+   await old.peer.call('shutdown');await old.exit;old.peer.close();await old.custody?.close();await retention.close();
+   active=undefined;resident=undefined;pendingClose=undefined;retainedOwners=false;stopped=true;phase='closed';return receipt;
   }catch(cause){
    // Before SQL closure, cancel the exact drain and continue admissions. After
    // closure, preserve the resident and durable receipt until actual OS exit.
@@ -689,6 +694,6 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    active.verified.root!==candidate.root||JSON.stringify(active.verified.manifest)!==JSON.stringify(candidate.manifest))return false;
   try{active.custody.assertCurrent();return true;}catch{return false;}
  }
- return {service:facade,adopt,restore,qualifyParent,prepareInstalledPromotion,hasActiveCustodyFor,inspect:()=>({ready:Boolean(active)&&!active.hasExited()&&!stopped&&phase==='active',phase:active?.hasExited()&&phase==='active'?'interrupted':phase,sourceCommit:active?.verified.manifest.sourceCommit,manifestSha256:active?.verified.manifestSha256}),hasSelection:()=>fs.existsSync(selectionFile),selectionFile};
+ return {service:facade,adopt,restore,qualifyParent,prepareInstalledPromotion,hasActiveCustodyFor,inspect:()=>({ready:Boolean(active)&&!active.hasExited()&&!stopped&&phase==='active',phase:active?.hasExited()&&phase==='active'?'interrupted':phase,sourceCommit:active?.verified.manifest.sourceCommit,manifestSha256:active?.verified.manifestSha256,codeFingerprint:active?.verified.codeFingerprint,workerPid:active&&!active.hasExited()?active.child.pid:undefined}),hasSelection:()=>fs.existsSync(selectionFile),selectionFile};
 }
 module.exports={createControllerSupervisor};

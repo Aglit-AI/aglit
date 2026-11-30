@@ -21,6 +21,7 @@ const entryPoints = {
   'computer-use-environment': path.join(electronDir, 'computer-use-environment.ts'),
   'desktop-environment': path.join(electronDir, 'desktop-environment.ts'),
   'pipeline-controller-worker': path.resolve(packageDir, '../pipeline-app/src/pipeline-controller-worker.ts'),
+  'pipeline-controller-host': path.join(electronDir, 'pipeline-controller-host.ts'),
   // Native pipeline commands must outlive an API controller reload. Bundle the
   // supervisor's canonical disk/log/native-package-manager closure separately.
   'device-pipeline-command': path.resolve(packageDir, '../pipeline-app/src/device-pipeline-command-entry.cjs'),
@@ -54,6 +55,7 @@ const entryPoints = {
 };
 if (controlPlaneOnly) {
   delete entryPoints['pipeline-controller-worker'];
+  delete entryPoints['pipeline-controller-host'];
   for (const name of Object.keys(entryPoints)) {
     if (!['runtime-supervisor', 'runtime-generation-supervisor', 'runtime-native-entry', 'public-desktop-activation-worker'].includes(name)) {
       delete entryPoints[name];
@@ -204,7 +206,7 @@ function stagePipelineControllerManifest(outputDir) {
     ? readDevelopmentSourceManifest().baseCommit
     : checkoutCommit();
   const manifest=createManifest({root:outputDir,sourceCommit,entry:'pipeline-controller-worker.js',files:[
-    'pipeline-controller-worker.js','device-pipeline-command.js',
+    'pipeline-controller-worker.js','pipeline-controller-host.js','device-pipeline-command.js',
     'pipeline-resources/create-task-worktree.py','pipeline-resources/task-worktree-profile.json',
     'pipeline-resources/pipeline-host-capacity-sdk.cjs',
     ...(process.platform === 'win32' ? ['pipeline-resources/WindowsProcessHelper.exe'] : []),

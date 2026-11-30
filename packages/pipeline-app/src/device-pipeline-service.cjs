@@ -1144,7 +1144,7 @@ function createDevicePipelineService(options = {}) {
     }
     const attempt={id:crypto.randomUUID(),status:'running',startedAt:now(),kind:remote?'remote':node.agent?'agent':'command'};
     const adapter=remote?options.executionAdapter:node.agent?options.agentAdapter:null;
-    if(attempt.kind==='command')attempt.runnerDeviceId=options.getLocalDeviceId?.();
+    if(attempt.kind==='command')attempt.runnerDeviceId=await options.getLocalDeviceId?.();
     // Capture the controller owner before dispatch, including remote steps.
     // Notification availability never gates an admitted build.
     if(options.agentAdapter?.notifyStepCompleted && options.agentAdapter.getStepNotificationScope) {

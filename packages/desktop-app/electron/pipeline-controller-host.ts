@@ -1,0 +1,65 @@
+import path from 'node:path';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { controllerCodeFingerprint, validateManifest } from '@aglit-ai/pipeline-app/controller-manifest';
+import { createControllerSupervisor, type ControllerCandidate } from '@aglit-ai/pipeline-app/controller-supervisor';
+import { holdControllerGenerationFiles, holdDesktopDevControllerGeneration, holdDevelopmentControllerGenerationFiles, qualifyDesktopDevControllerCandidate, qualifyResidentControllerCandidate } from '../api/src/services/core/pipeline-controller-installed';
+
+const { startResidentController } = require('../../pipeline-app/src/pipeline-controller-host.cjs');
+
+async function main(): Promise<void> {
+  const [stateRoot, localSdkControlPath, mode] = process.argv.slice(2);
+  if (!stateRoot || !path.isAbsolute(stateRoot) || !localSdkControlPath || !path.isAbsolute(localSdkControlPath) ||
+      !['desktop-dev', 'development', 'installed'].includes(mode)) throw Error('Original Pipeline profile and runtime mode required');
+  const development = mode === 'development';
+  const entry = process.argv[1];
+  const launchManifest = validateManifest(JSON.parse(readFileSync(path.join(path.dirname(entry), 'pipeline-controller-manifest.json'), 'utf8')));
+  const entryDigest = createHash('sha256').update(readFileSync(entry)).digest('hex');
+  if (!launchManifest.files.some(file => file.path === path.basename(entry) && file.sha256 === entryDigest))
+    throw Error('Pipeline host differs from its launch manifest');
+  const hostFingerprint = controllerCodeFingerprint(launchManifest);
+  const selectionFile = path.join(stateRoot, 'controller-selection.json');
+  const nativeMetadata = development && process.platform === 'win32'
+    ? require('../shared/pipeline-development-metadata.cjs').createDevelopmentControllerMetadata({
+        profile: path.dirname(stateRoot), selectionFile,
+      })
+    : undefined;
+  const onError = (error: unknown) => console.error('[Pipelines] Resident controller is waiting:', error);
+  let authorityRoot: string | undefined;
+  await startResidentController({
+    stateRoot,
+    createSupervisor: (options: NonNullable<Parameters<typeof createControllerSupervisor>[0]['options']>) => createControllerSupervisor({
+      stateRoot, selectionFile, workerExecPath: process.execPath, nativeMetadata, retainActiveGeneration: true, onError,
+      holdGenerationFiles: (candidate: ControllerCandidate) => {
+        if (!authorityRoot) throw Error('Verified attached Pipeline generation required');
+        if (mode === 'desktop-dev') return holdDesktopDevControllerGeneration(candidate, authorityRoot, stateRoot);
+        return development
+          ? holdDevelopmentControllerGenerationFiles(candidate, authorityRoot)
+          : holdControllerGenerationFiles(candidate, authorityRoot);
+      },
+      options: { ...options, localSdkControlPath, onError },
+    }),
+    adoptCandidate: async (supervisor: ReturnType<typeof createControllerSupervisor>, candidate: ControllerCandidate) => {
+      authorityRoot = mode === 'desktop-dev'
+        ? await qualifyDesktopDevControllerCandidate(candidate, path.dirname(entry), stateRoot)
+        : await qualifyResidentControllerCandidate(candidate, stateRoot, development);
+      if (!candidate.manifest.files.some(file => file.path === 'pipeline-controller-host.js'))
+        throw Error('Verified Pipeline host artifact required');
+      const { ready, phase } = supervisor.inspect();
+      if (phase === 'closing' || controllerCodeFingerprint(candidate.manifest) !== hostFingerprint) {
+        if (phase === 'interrupted' && supervisor.hasSelection()) await supervisor.restore(candidate);
+        await supervisor.service.close();
+        await nativeMetadata?.close();
+        return 'replace-host';
+      }
+      if (!ready && supervisor.hasSelection()) await supervisor.restore(candidate);
+      await supervisor.adopt(candidate);
+    },
+  });
+  console.info(`[Pipelines] Resident controller listening (pid=${process.pid}, fingerprint=${hostFingerprint})`);
+}
+
+void main().catch(error => {
+  console.error('[Pipelines] Unable to start resident controller:', error);
+  process.exitCode = 1;
+});

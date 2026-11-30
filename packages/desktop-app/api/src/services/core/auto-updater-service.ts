@@ -24,7 +24,7 @@ export type PipelineControllerInstalledHandoff = {
   receipt: {version:1;drainId:string;stateSha256:string;closedAt:string};
   resume():Promise<void>;
 };
-export type PipelineControllerActivationGuard = (updateKey: string) => Promise<PipelineControllerInstalledHandoff>;
+export type PipelineControllerActivationGuard = (updateKey: string) => Promise<PipelineControllerInstalledHandoff | undefined>;
 export interface UpdateInfo {
   version: string;
   releaseNotes?: string | Array<{ note: string | null }> | null;
