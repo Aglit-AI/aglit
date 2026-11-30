@@ -44,7 +44,6 @@ import type { LiveStream } from '@aglit-ai/types';
 import { createHash } from 'node:crypto';
 import * as fs from 'fs';
 import * as fsPromises from 'fs/promises';
-import * as os from 'os';
 import * as path from 'path';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from './app-scheme';
 import { stripPastedTags } from './history-text-utils';
@@ -142,13 +141,6 @@ const isResolvedSuccessfulToolExecution = (execution: ToolExecutionRecord): bool
   const result = typeof execution.result === 'string' ? execution.result.trim() : '';
   return result.length > 0 && result !== 'PENDING_APPROVAL' && result !== 'PENDING_EXECUTION';
 };
-const UPL_PRESSURE_FAST_RECENTS_ENABLED = process.env.AGLIT_UPL_PRESSURE_FAST_RECENTS !== '0';
-const UPL_PRESSURE_LOAD_RATIO = Number.parseFloat(
-  process.env.AGLIT_UPL_PRESSURE_LOAD_RATIO || '0.75'
-);
-const UPL_PRESSURE_MIN_FREE_MEM_MB = Number.parseFloat(
-  process.env.AGLIT_UPL_PRESSURE_MIN_FREE_MEM_MB || '768'
-);
 const UPL_RECENT_RESPONSE_CACHE_MS = Number.parseInt(
   process.env.AGLIT_UPL_RECENT_RESPONSE_CACHE_MS || '120000',
   10
@@ -157,30 +149,6 @@ const RECENT_LIVE_REVALIDATE_MS = Number.parseInt(
   process.env.AGLIT_RECENT_LIVE_REVALIDATE_MS || '1000',
   10
 );
-const UPL_RECENT_SLOW_RESPONSE_MS = Number.parseInt(
-  process.env.AGLIT_UPL_RECENT_SLOW_RESPONSE_MS || '900',
-  10
-);
-const UPL_RECENT_SLOW_COOLDOWN_MS = Number.parseInt(
-  process.env.AGLIT_UPL_RECENT_SLOW_COOLDOWN_MS || '30000',
-  10
-);
-const RECENT_PERSISTED_RESPONSE_CACHE_MS = Number.parseInt(
-  // This snapshot is only the immediate stale-while-revalidate response; canonical session
-  // files are still scanned in the background. Keep it across normal runtime restarts so opening
-  // recents never blocks on statting a large historical session archive.
-  process.env.AGLIT_RECENT_PERSISTED_RESPONSE_CACHE_MS || '86400000',
-  10
-);
-// The Console's recents list scans up to 200 sessions per request (chat-history-tool), so a
-// 100 limit meant its snapshot was never kept and every invalidation cost a full scan.
-const RECENT_PERSISTED_RESPONSE_CACHE_MAX_LIMIT = 250;
-const RECENT_PERSISTED_RESPONSE_CACHE_MAX_ENTRIES = 20;
-const RECENT_SESSION_DIRECTORY_SELECTION_CACHE_MS = Number.parseInt(
-  process.env.AGLIT_RECENT_SESSION_DIRECTORY_SELECTION_CACHE_MS || '60000',
-  10
-);
-const RECENT_SESSION_DIRECTORY_SELECTION_CACHE_MAX_SIZE = 64;
 const LIGHTWEIGHT_TIMELINE_SCAN_LIMIT = Number.parseInt(
   process.env.AGLIT_LIGHTWEIGHT_TIMELINE_SCAN_LIMIT || '240',
   10
@@ -684,11 +652,7 @@ type LightweightPreviewCandidate = {
 type RecentConversationResponseCacheEntry = {
   response: SessionHistoryResponse;
   timestamp: number;
-  elapsedMs: number;
 };
-
-const recentConversationPersistentCacheKey = (cacheKey: string): string =>
-  `recent:v2:${createHash('sha256').update(cacheKey).digest('hex')}`;
 
 const toNonNegativeInt = (value: unknown, fallback = 0): number => {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
@@ -838,7 +802,6 @@ export class ChatHistoryService {
   private recentConversationResponseCache: Map<string, RecentConversationResponseCacheEntry> =
     new Map();
   private recentConversationCacheGeneration = 0;
-  private recentConversationSlowUntil = 0;
 
   // Session metadata cache with TTL to avoid repeated filesystem scans
   private sessionMetadataCache: {
@@ -890,11 +853,6 @@ export class ChatHistoryService {
     string,
     Promise<SessionConversation | null>
   >();
-  private readonly recentConversationPreviewRefreshInFlight = new Set<string>();
-  private readonly recentSessionDirectorySelectionCache = new Map<
-    string,
-    { directoryCount: number; names: string[]; knownNames: string[]; timestamp: number }
-  >();
 
   constructor(
     private storageManager: HistoryStorage,
@@ -910,17 +868,13 @@ export class ChatHistoryService {
    */
   async getRecentConversations(query: SessionHistoryQuery = {}): Promise<SessionHistoryResponse> {
     const cacheKey = buildRecentConversationCacheKey(query);
-    const cached = this.getPressureFallbackRecentConversationResponse(query, cacheKey);
-    if (cached) {
-      return await this.refreshCachedRecentPreviewFrames(cached);
-    }
-
-    const persisted = await this.loadPersistedRecentConversationResponse(query, cacheKey);
-    if (persisted) {
-      this.recentConversationResponseCache.set(cacheKey, persisted);
-      this.refreshRecentConversationResponseInBackground(query, cacheKey);
-      this.refreshCachedRecentPreviewFramesInBackground(cacheKey, persisted.response);
-      return persisted.response;
+    const cached = this.recentConversationResponseCache.get(cacheKey);
+    if (
+      this.isCacheableRecentConversationQuery(query) &&
+      cached &&
+      Date.now() - cached.timestamp < Math.max(250, positiveNumberOr(RECENT_LIVE_REVALIDATE_MS, 1000))
+    ) {
+      return await this.refreshCachedRecentPreviewFrames(cached.response);
     }
 
     const inFlight = this.recentConversationInFlight.get(cacheKey);
@@ -928,7 +882,6 @@ export class ChatHistoryService {
       return await inFlight;
     }
 
-    const startedAt = Date.now();
     const cacheGeneration = this.recentConversationCacheGeneration;
     const requestHolder: { promise?: Promise<SessionHistoryResponse> } = {};
     const request = (async (): Promise<SessionHistoryResponse> => {
@@ -939,9 +892,8 @@ export class ChatHistoryService {
             async () => this._getRecentConversationsImpl(query),
             { employeeId: query.employeeId, limit: query.limit }
           )) ?? (await this._getRecentConversationsImpl(query));
-        const elapsedMs = Date.now() - startedAt;
         if (cacheGeneration === this.recentConversationCacheGeneration) {
-          this.rememberRecentConversationResponse(query, cacheKey, response, elapsedMs);
+          this.rememberRecentConversationResponse(query, cacheKey, response);
         }
         return response;
       } catch (error) {
@@ -973,29 +925,6 @@ export class ChatHistoryService {
     );
   }
 
-  private isPersistableRecentConversationQuery(query: SessionHistoryQuery = {}): boolean {
-    return (
-      this.isCacheableRecentConversationQuery(query) &&
-      toNonNegativeInt(query.limit, 20) <= RECENT_PERSISTED_RESPONSE_CACHE_MAX_LIMIT
-    );
-  }
-
-  private isUnderUplPressure(): boolean {
-    if (process.env.NODE_ENV === 'test' && process.env.AGLIT_FORCE_UPL_PRESSURE !== '1') {
-      return false;
-    }
-    if (!UPL_PRESSURE_FAST_RECENTS_ENABLED) {
-      return false;
-    }
-    const cpuCount = Math.max(1, os.cpus().length);
-    const loadRatio = os.loadavg()[0] / cpuCount;
-    const freeMemMb = os.freemem() / 1024 / 1024;
-    return (
-      (Number.isFinite(UPL_PRESSURE_LOAD_RATIO) && loadRatio >= UPL_PRESSURE_LOAD_RATIO) ||
-      (Number.isFinite(UPL_PRESSURE_MIN_FREE_MEM_MB) && freeMemMb < UPL_PRESSURE_MIN_FREE_MEM_MB)
-    );
-  }
-
   private getRecentConversationResponseFromCache(
     query: SessionHistoryQuery,
     cacheKey: string
@@ -1013,99 +942,6 @@ export class ChatHistoryService {
       return null;
     }
     return cached.response;
-  }
-
-  private getPressureFallbackRecentConversationResponse(
-    query: SessionHistoryQuery,
-    cacheKey: string
-  ): SessionHistoryResponse | null {
-    const cached = this.getRecentConversationResponseFromCache(query, cacheKey);
-    if (!cached) {
-      return null;
-    }
-    const entry = this.recentConversationResponseCache.get(cacheKey);
-    const ageMs = entry ? Date.now() - entry.timestamp : Number.POSITIVE_INFINITY;
-    const pressureFallbackActive =
-      this.isUnderUplPressure() || Date.now() < this.recentConversationSlowUntil;
-    if (
-      !pressureFallbackActive &&
-      ageMs >= Math.max(250, positiveNumberOr(RECENT_LIVE_REVALIDATE_MS, 1000))
-    ) {
-      // Serve the bounded projection immediately, but revalidate it after one short freshness
-      // window. The prior implementation returned this cache for up to two minutes without ever
-      // starting a refresh, leaving finished approvals and new chat turns stale across reloads.
-      this.refreshRecentConversationResponseInBackground(query, cacheKey);
-    }
-    return cached;
-  }
-
-  private refreshCachedRecentPreviewFramesInBackground(
-    cacheKey: string,
-    response: SessionHistoryResponse
-  ): void {
-    if (this.recentConversationPreviewRefreshInFlight.has(cacheKey)) return;
-    this.recentConversationPreviewRefreshInFlight.add(cacheKey);
-    void this.refreshCachedRecentPreviewFrames(response)
-      .catch(error => {
-        console.warn('[SessionHistoryService] Background recent preview refresh failed', {
-          error: error instanceof Error ? error.message : String(error),
-        });
-      })
-      .finally(() => {
-        this.recentConversationPreviewRefreshInFlight.delete(cacheKey);
-      });
-  }
-
-  private async loadPersistedRecentConversationResponse(
-    query: SessionHistoryQuery,
-    cacheKey: string
-  ): Promise<RecentConversationResponseCacheEntry | null> {
-    if (!this.isPersistableRecentConversationQuery(query)) return null;
-    try {
-      const stored = await this.storageManager.get<RecentConversationResponseCacheEntry>(
-        'chat-history-cache',
-        recentConversationPersistentCacheKey(cacheKey)
-      );
-      const maxAgeMs = Math.max(0, positiveNumberOr(RECENT_PERSISTED_RESPONSE_CACHE_MS, 30_000));
-      if (
-        !stored ||
-        !Number.isFinite(stored.timestamp) ||
-        Date.now() - stored.timestamp > maxAgeMs
-      ) {
-        return null;
-      }
-      const response = stored.response;
-      if (!response || !Array.isArray(response.conversations)) return null;
-      const conversations = response.conversations as SessionConversation[];
-      return {
-        timestamp: stored.timestamp,
-        elapsedMs: Number.isFinite(stored.elapsedMs) ? stored.elapsedMs : 0,
-        response: {
-          ...response,
-          lastScanTime: response.lastScanTime
-            ? new Date(response.lastScanTime)
-            : new Date(stored.timestamp),
-          conversations: conversations.map(conversation => ({
-            ...conversation,
-            startTime: new Date(conversation.startTime),
-            lastActivity: new Date(conversation.lastActivity),
-            messages: (conversation.messages ?? []).map(message => ({
-              ...message,
-              timestamp: new Date(message.timestamp),
-            })),
-            toolExecutions: (conversation.toolExecutions ?? []).map(execution => ({
-              ...execution,
-              timestamp: new Date(execution.timestamp),
-            })),
-          })),
-        },
-      };
-    } catch (error) {
-      console.warn('[SessionHistoryService] Failed to load persisted recent conversations', {
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return null;
-    }
   }
 
   private async refreshCachedRecentPreviewFrames(
@@ -1160,85 +996,25 @@ export class ChatHistoryService {
     return response;
   }
 
-  private refreshRecentConversationResponseInBackground(
-    query: SessionHistoryQuery,
-    cacheKey: string
-  ): void {
-    if (this.recentConversationInFlight.has(cacheKey)) return;
-    const cacheGeneration = this.recentConversationCacheGeneration;
-    const request = this._getRecentConversationsImpl(query)
-      .then(response => {
-        if (cacheGeneration === this.recentConversationCacheGeneration) {
-          this.rememberRecentConversationResponse(query, cacheKey, response, 0);
-        }
-        return response;
-      })
-      .catch(error => {
-        console.warn('[SessionHistoryService] Background recent conversation refresh failed', {
-          error: error instanceof Error ? error.message : String(error),
-        });
-        return this.recentConversationResponseCache.get(cacheKey)
-          ?.response as SessionHistoryResponse;
-      })
-      .finally(() => {
-        if (this.recentConversationInFlight.get(cacheKey) === request) {
-          this.recentConversationInFlight.delete(cacheKey);
-        }
-      });
-    this.recentConversationInFlight.set(cacheKey, request);
-  }
-
   private rememberRecentConversationResponse(
     query: SessionHistoryQuery,
     cacheKey: string,
-    response: SessionHistoryResponse,
-    elapsedMs: number
+    response: SessionHistoryResponse
   ): void {
-    if (!this.isCacheableRecentConversationQuery(query) || response.conversations.length === 0) {
+    if (!this.isCacheableRecentConversationQuery(query)) {
       return;
     }
     const entry = {
       response,
       timestamp: Date.now(),
-      elapsedMs,
     } satisfies RecentConversationResponseCacheEntry;
     this.recentConversationResponseCache.set(cacheKey, entry);
-    if (this.isPersistableRecentConversationQuery(query)) {
-      void this.persistRecentConversationResponse(cacheKey, entry).catch(error => {
-        console.warn('[SessionHistoryService] Failed to persist recent conversations', {
-          error: error instanceof Error ? error.message : String(error),
-        });
-      });
-    }
     if (this.recentConversationResponseCache.size > 20) {
       const oldestKey = this.recentConversationResponseCache.keys().next().value;
       if (oldestKey) {
         this.recentConversationResponseCache.delete(oldestKey);
       }
     }
-    if (elapsedMs >= UPL_RECENT_SLOW_RESPONSE_MS) {
-      this.recentConversationSlowUntil =
-        Date.now() + Math.max(0, positiveNumberOr(UPL_RECENT_SLOW_COOLDOWN_MS, 30000));
-    }
-  }
-
-  private async persistRecentConversationResponse(
-    cacheKey: string,
-    entry: RecentConversationResponseCacheEntry
-  ): Promise<void> {
-    const database = 'chat-history-cache';
-    const persistentKey = recentConversationPersistentCacheKey(cacheKey);
-    await this.storageManager.put(database, persistentKey, entry);
-
-    // Query shape (agent, workspace, auth scope, limit) can vary indefinitely. Keep the durable
-    // restart cache bounded; it is only an accelerator and canonical session files remain the
-    // source of truth. SQLite makes this list/delete pruning incremental instead of rewriting all
-    // cached responses.
-    const keys = await this.storageManager.list(database, 'recent:v2:');
-    const excessKeys = keys
-      .filter(key => key !== persistentKey)
-      .slice(0, Math.max(0, keys.length - RECENT_PERSISTED_RESPONSE_CACHE_MAX_ENTRIES));
-    await Promise.all(excessKeys.map(key => this.storageManager.delete(database, key)));
   }
 
   private async _getRecentConversationsImpl(
@@ -2173,7 +1949,7 @@ export class ChatHistoryService {
   /**
    * Select a bounded recent candidate window before parsing session configs. Readdir is cheap,
    * while parsing every historical session config creates hundreds of megabytes of short-lived
-   * objects and blocks health/WebRTC traffic. Directory stats are processed in small batches so
+   * objects and blocks health/WebRTC traffic. Timeline stats are processed in small batches so
    * a large archive never queues thousands of filesystem requests at once.
    */
   private async selectRecentSessionDirectoryNames(
@@ -2185,71 +1961,27 @@ export class ChatHistoryService {
       return entries.map(entry => entry.name);
     }
 
-    // Bounded recent-history requests used to rank every historical session directory on every
-    // poll. A device with thousands of sessions consequently queued thousands of stat calls and
-    // could starve health, WebRTC signalling, and chat dispatch. Directory membership changes
-    // whenever a session is added or removed, so count + a short TTL gives new sessions prompt
-    // visibility without repeatedly resolving the whole archive.
-    const normalizedCacheMs = Math.max(
-      0,
-      Number.isFinite(RECENT_SESSION_DIRECTORY_SELECTION_CACHE_MS)
-        ? RECENT_SESSION_DIRECTORY_SELECTION_CACHE_MS
-        : 60_000
-    );
-    const cacheKey = `${parentPath}\u0000${limit}`;
-    const cached = this.recentSessionDirectorySelectionCache.get(cacheKey);
-    const now = Date.now();
-    if (
-      cached &&
-      cached.directoryCount === entries.length &&
-      normalizedCacheMs > 0 &&
-      now - cached.timestamp < normalizedCacheMs
-    ) {
-      return cached.names;
-    }
-
-    const currentNames = entries.map(entry => entry.name);
-    const currentNameSet = new Set(currentNames);
-    const previousTop = (cached?.names ?? []).filter(name => currentNameSet.has(name));
-    const previouslySeen = new Set(cached?.knownNames ?? cached?.names ?? []);
-    const addedNames = currentNames.filter(name => !previouslySeen.has(name));
-    const namesToStat = cached ? [...new Set([...addedNames, ...previousTop])] : currentNames;
-
     const ranked: Array<{ name: string; mtimeMs: number }> = [];
-    const STAT_BATCH_SIZE = 32;
-    for (let index = 0; index < namesToStat.length; index += STAT_BATCH_SIZE) {
-      const batch = namesToStat.slice(index, index + STAT_BATCH_SIZE);
+    const STAT_BATCH_SIZE = 16;
+    for (let index = 0; index < entries.length; index += STAT_BATCH_SIZE) {
+      const batch = entries.slice(index, index + STAT_BATCH_SIZE);
       const batchStats = await Promise.all(
-        batch.map(async name => ({
-          name,
-          mtimeMs: await fsPromises
-            .stat(path.join(parentPath, name))
-            .then(stat => stat.mtimeMs)
-            .catch(() => 0),
-        }))
+        batch.map(async ({ name }) => {
+          const sessionPath = path.join(parentPath, name);
+          const [directoryStat, manifestStat] = await Promise.all([
+            fsPromises.stat(sessionPath).catch(() => null),
+            fsPromises.stat(path.join(sessionPath, 'timeline', 'manifest.json')).catch(() => null),
+          ]);
+          return { name, mtimeMs: Math.max(directoryStat?.mtimeMs ?? 0, manifestStat?.mtimeMs ?? 0) };
+        })
       );
       ranked.push(...batchStats);
     }
 
-    const names = ranked
+    return ranked
       .sort((left, right) => right.mtimeMs - left.mtimeMs)
       .slice(0, limit)
       .map(entry => entry.name);
-    this.recentSessionDirectorySelectionCache.set(cacheKey, {
-      directoryCount: entries.length,
-      names,
-      knownNames: currentNames,
-      timestamp: now,
-    });
-    while (
-      this.recentSessionDirectorySelectionCache.size >
-      RECENT_SESSION_DIRECTORY_SELECTION_CACHE_MAX_SIZE
-    ) {
-      const oldestKey = this.recentSessionDirectorySelectionCache.keys().next().value;
-      if (!oldestKey) break;
-      this.recentSessionDirectorySelectionCache.delete(oldestKey);
-    }
-    return names;
   }
 
   /**
@@ -5748,33 +5480,17 @@ ${toolsList}
     verboseLog('🧹 [SessionHistoryService] Cache cleared');
   }
 
-  private async invalidateRecentConversationResponses(keepSnapshot = false): Promise<void> {
+  private invalidateRecentConversationResponses(): void {
     this.recentConversationCacheGeneration += 1;
     this.recentConversationResponseCache.clear();
     this.recentConversationInFlight.clear();
-    // A changed session makes the snapshot stale, not wrong: keep it so the next recents
-    // request answers at once and rescans behind it (getRecentConversations). On a busy
-    // computer sessions change constantly, and deleting it made one request in four wait
-    // 3-10 s for a full scan (Agle, 2026-11-24).
-    if (keepSnapshot) return;
-
-    try {
-      const persistedKeys = await this.storageManager.list('chat-history-cache', 'recent:v2:');
-      await Promise.all(
-        persistedKeys.map(key => this.storageManager.delete('chat-history-cache', key))
-      );
-    } catch (error) {
-      console.warn('[SessionHistoryService] Failed to invalidate persisted recent conversations', {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
   }
 
   /**
    * Refresh a specific session conversation
    */
   async refreshSession(employeeId: string, sessionId: string): Promise<void> {
-    await this.invalidateRecentConversationResponses(true);
+    this.invalidateRecentConversationResponses();
     this.clearCache();
     verboseLog('🔄 [SessionHistoryService] Invalidated session history caches', {
       employeeId,
@@ -5804,6 +5520,7 @@ ${toolsList}
       }
       await this.runtime.closeTerminalSession(sessionId);
       fs.rmSync(sessionPath, { recursive: true, force: true });
+      this.invalidateRecentConversationResponses();
       this.clearCache();
       verboseLog(`🗑️  [SessionHistoryService] Deleted session: ${sessionId}`);
       return { deleted: true };
@@ -5856,7 +5573,7 @@ ${toolsList}
 
     await fs.promises.mkdir(sessionPath, { recursive: true });
     await writeSessionConfigFile(configPath, config);
-    await this.invalidateRecentConversationResponses();
+    this.invalidateRecentConversationResponses();
     this.clearCache();
     void this.taskService
       .syncChatSessionTaskMetadata(sessionId, { title: trimmedTitle })
@@ -5900,7 +5617,7 @@ ${toolsList}
 
     await fs.promises.mkdir(sessionPath, { recursive: true });
     await writeSessionConfigFile(configPath, config);
-    await this.invalidateRecentConversationResponses();
+    this.invalidateRecentConversationResponses();
     this.clearCache();
     return participantEmails;
   }
@@ -5992,6 +5709,7 @@ ${toolsList}
     }
 
     // Clear cache after deletion
+    this.invalidateRecentConversationResponses();
     this.clearCache();
 
     const totalRemoved = deletedCount + stubCount;

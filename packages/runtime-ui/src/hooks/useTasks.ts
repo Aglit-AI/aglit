@@ -325,11 +325,30 @@ const resolveTaskRunLaunchContext = async (
 
 // Query observers publish each scope as it arrives and structurally share unchanged
 // rows, so unrelated chat renders do not rebuild the entire task board.
-function combineTaskQueries(results: UseQueryResult<Task[], Error>[]) {
+function combineTaskQueries(
+  results: UseQueryResult<Task[], Error>[],
+  authorizedSnapshotForScope: (index: number) => Task[] | undefined
+) {
+  const rows = results.map((result, index) => {
+    const error = result.error as (Error & {
+      code?: string;
+      httpStatus?: number;
+      status?: number;
+    }) | null;
+    if (
+      error && (
+        [error.httpStatus, error.status].some(value => value === 401 || value === 403) ||
+        /auth|forbidden|permission|access[ _-]+denied|revoked|pairing/i.test(`${error.code ?? ''} ${error.message}`)
+      )
+    ) return undefined;
+    return result.data ?? (error && isTransientTaskLoadError(error)
+      ? authorizedSnapshotForScope(index)
+      : undefined);
+  });
   return {
-    data: sortTasksByActivity(dedupeTasks(results.flatMap(result => result.data ?? []))),
+    data: sortTasksByActivity(dedupeTasks(rows.flatMap(tasks => tasks ?? []))),
     isLoading:
-      results.every(result => result.data === undefined) &&
+      rows.every(tasks => tasks === undefined) &&
       results.some(result => result.isLoading),
     isFetching: results.some(result => result.isFetching),
     error: results.find(result => result.error)?.error ?? null,
@@ -339,7 +358,7 @@ function combineTaskQueries(results: UseQueryResult<Task[], Error>[]) {
             {
               scopeIndex,
               error: result.error,
-              hasData: result.data !== undefined,
+              hasData: rows[scopeIndex] !== undefined,
               retry: () => result.refetch({ cancelRefetch: false }),
             },
           ]
@@ -724,7 +743,12 @@ export function useTasks(options?: {
           }
         : {}),
     })),
-    combine: combineTaskQueries,
+    combine: results => combineTaskQueries(results, index => {
+      const scope = scopesToLoad[index];
+      return scope?.deviceId === boardDeviceId && scope?.employeeId === boardEmployeeId
+        ? authorizedBoardSnapshot?.tasks
+        : undefined;
+    }),
   });
   const failedScopes = new Set(result.errors.map(error => error.scopeIndex));
   useLiveTaskChanges(
