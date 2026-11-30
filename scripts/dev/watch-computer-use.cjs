@@ -322,6 +322,10 @@ async function awaitBuildLoad(abortForManual=false){
  while(!closing&&!(abortForManual&&manualRebuildPending)){
   const load=os.loadavg()[0];
   if(load<=limit)return true;
+  if(values.once){
+   log(`One-minute host load ${load.toFixed(2)} exceeds ${limit}; proceeding with explicit Dev reload`);
+   return true;
+  }
   const message=`One-minute host load ${load.toFixed(2)} exceeds ${limit}; waiting to build`;
   if(!reported){log(message);reported=true;}
   const remaining=deadline-performance.now();
