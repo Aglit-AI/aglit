@@ -15,6 +15,10 @@ type ToolCall = { name: string; namespace?: string; arguments: string };
 const agent = 'aglit-responses';
 const ANTIGRAVITY_MODELS_TTL_MS = 30 * 60_000;
 const ANTIGRAVITY_EMPTY_MODELS_TTL_MS = 10 * 60_000;
+// Shared across connection instances: the catalog remounts the connection whenever
+// the owner session changes, and the model list depends only on the CLI and its sign-in.
+const antigravityModelCache = new Map<string, { until: number; models: LocalModelConnection['models'] }>();
+const antigravityModelProbes = new Map<string, Promise<LocalModelConnection['models']>>();
 const modelPattern = /^gemini-[a-z0-9.-]{1,100}$/i;
 const quotaNotice = /^\n⚠ Individual quota reached\. Please upgrade your subscription to increase your limits\. Resets in (?:\d+[dhms]){1,4}\.\n$/;
 
@@ -199,21 +203,27 @@ export function antigravityConnection(options: {
   lifetime: AbortSignal;
 }) {
   const id = 'local:antigravity';
-  let cache: { until: number; models: LocalModelConnection['models'] } | undefined;
-  let probe: Promise<LocalModelConnection['models']> | undefined;
   return async (): Promise<LocalModelConnection> => {
     await options.assertOwner();
+    let cache = antigravityModelCache.get(options.command);
     if (!cache || cache.until < Date.now()) {
-      probe ??= inAcpSession(options.command, AbortSignal.any([options.lifetime, AbortSignal.timeout(12000)]),
-        async (_call, session): Promise<LocalModelConnection['models']> =>
-          (session.models?.availableModels ?? []).filter((value: Json) => modelPattern.test(value.modelId))
-            .map((value: Json) => ({ id: value.modelId, name: value.name ?? value.modelId, provider: 'gemini' })))
-        .catch(() => []).finally(() => { probe = undefined; });
+      let probe = antigravityModelProbes.get(options.command);
+      if (!probe) {
+        // Shared by every connection instance, so a remount must not abort it and
+        // cache an empty list; it is bounded by its own timeout instead.
+        probe = inAcpSession(options.command, AbortSignal.timeout(12000),
+          async (_call, session): Promise<LocalModelConnection['models']> =>
+            (session.models?.availableModels ?? []).filter((value: Json) => modelPattern.test(value.modelId))
+              .map((value: Json) => ({ id: value.modelId, name: value.name ?? value.modelId, provider: 'gemini' })))
+          .catch(() => []).finally(() => { antigravityModelProbes.delete(options.command); });
+        antigravityModelProbes.set(options.command, probe);
+      }
       const models = await probe;
       // Each probe launches the full Antigravity CLI (about 1.5 cores for ~2 s), and the
       // catalog is resolved on every message send even when another provider is chosen.
       // The model list changes rarely; an empty result still reports unavailable.
       cache = { models, until: Date.now() + (models.length ? ANTIGRAVITY_MODELS_TTL_MS : ANTIGRAVITY_EMPTY_MODELS_TTL_MS) };
+      antigravityModelCache.set(options.command, cache);
     }
     const models = cache.models;
     await options.assertOwner();
