@@ -206,7 +206,7 @@ async function nativeHistoryOwner(storage: FileStorageManager, employeeId: strin
 // calls including a directory create and config write check). Reuse an admission and its
 // proof for five seconds while the catalogue config text (from the per-chat read model) and
 // the device are unchanged. Failed admissions are never reused.
-const DEVICE_ADMISSION_REUSE_MS = 5000;
+const DEVICE_ADMISSION_REUSE_MS = 30_000;
 const deviceAdmissions = new Map<string, { at: number; fingerprint: string; scope: Promise<NativeSessionHistoryScope> }>();
 const deviceCatalogueFingerprint = async (storage: FileStorageManager, employeeId: string) => JSON.stringify([
   await readSessionFileTextAsync(employeeStoragePath(storage.userDataPath, employeeId, 'sessions', DEVICE_NATIVE_SOURCE, 'session-config.json')),
@@ -374,9 +374,46 @@ async function prepareNativeHistoryExecutionHome(scope: NativeSessionHistoryScop
   return indexHome;
 }
 
+// Open Console clients refresh the chat list continuously, and every refresh admitted
+// every Codex source chat from scratch (~40 filesystem calls each), which kept an idle
+// Dev at ~10% CPU. Reuse an admission for 30 seconds while both of the chat's config
+// texts (from the per-chat read model) and the device are unchanged. A reused scope still
+// re-verifies through its own assertCurrent before every read. The shared admission is
+// not bound to any one request's abort signal; each caller checks its own. Failed
+// admissions are never reused.
+const NATIVE_ADMISSION_REUSE_MS = 30_000;
+const nativeAdmissions = new Map<string, { at: number; fingerprint: string; scope: Promise<NativeSessionHistoryScope> }>();
+async function admitNativeSessionHistory(storage: FileStorageManager, employeeId: string, sourceSessionId: string, signal?: AbortSignal): Promise<NativeSessionHistoryScope> {
+  signal?.throwIfAborted();
+  if (!safeId(employeeId) || !safeId(sourceSessionId)) throw Error('Invalid original native history selector');
+  if (sourceSessionId === DEVICE_NATIVE_SOURCE) return admitDeviceNativeHistory(storage, employeeId);
+  const key = JSON.stringify([storage.userDataPath, employeeId, sourceSessionId]);
+  const fingerprint = JSON.stringify([
+    await readSessionFileTextAsync(storage.getFullFilePath(['sessions', sourceSessionId, 'session-config.json'], { ensureParent: false })),
+    await readSessionFileTextAsync(employeeStoragePath(storage.userDataPath, employeeId, 'sessions', sourceSessionId, 'session-config.json')),
+    getLocalSessionDeviceId(),
+  ]);
+  const reused = nativeAdmissions.get(key);
+  let pending: Promise<NativeSessionHistoryScope>;
+  if (reused && reused.fingerprint === fingerprint && Date.now() - reused.at < NATIVE_ADMISSION_REUSE_MS) {
+    pending = reused.scope;
+  } else {
+    pending = admitNativeSessionHistoryUncached(storage, employeeId, sourceSessionId);
+    nativeAdmissions.set(key, { at: Date.now(), fingerprint, scope: pending });
+    pending.catch(() => { if (nativeAdmissions.get(key)?.scope === pending) nativeAdmissions.delete(key); });
+    if (nativeAdmissions.size > 4096) {
+      const oldest = nativeAdmissions.keys().next().value;
+      if (oldest !== undefined) nativeAdmissions.delete(oldest);
+    }
+  }
+  const scope = await pending;
+  signal?.throwIfAborted();
+  return scope;
+}
+
 /** Original native installation or the configured private source operator owns this scope.
  * A request account ID, role, home path or saved pointer can never issue it. */
-async function admitNativeSessionHistory(storage: FileStorageManager, employeeId: string, sourceSessionId: string, signal?: AbortSignal): Promise<NativeSessionHistoryScope> {
+async function admitNativeSessionHistoryUncached(storage: FileStorageManager, employeeId: string, sourceSessionId: string, signal?: AbortSignal): Promise<NativeSessionHistoryScope> {
   signal?.throwIfAborted();
   if (!safeId(employeeId) || !safeId(sourceSessionId)) throw Error('Invalid original native history selector');
   if (sourceSessionId === DEVICE_NATIVE_SOURCE) return admitDeviceNativeHistory(storage, employeeId);
@@ -438,7 +475,9 @@ async function admitNativeSessionHistory(storage: FileStorageManager, employeeId
   // calls). Reuse a proof for five seconds only while both config texts and the
   // device are unchanged. The fingerprint is taken before the proof, so a change
   // during it forces the next call to prove again. Failures are never reused.
-  const SCOPE_PROOF_REUSE_MS = 5000;
+  // Config and device changes are caught by the fingerprint on every call; the window only
+  // bounds how long directory custody goes unrechecked. Matches the admission reuse.
+  const SCOPE_PROOF_REUSE_MS = 30_000;
   let proven: { at: number; fingerprint: string } | undefined;
   const scope: NativeSessionHistoryScope = {
     profileRoot, employeeRoot, sourceSessionId, sessionPath, originalDeviceId, employeeId,
@@ -1275,9 +1314,13 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
                 foreignBindings.set(summary.id, foreign);
               }
               if (moved && metadata.nativeCodexHistory?.threadId === summary.id) return false;
-              const pointer = await readConfigAsync(
-                storage.getFullFilePath(['sessions', summary.id, 'session-config.json'], { ensureParent: false }), options.signal
+              // Served from the per-chat read model: every catalogue page read each thread's
+              // pointer through six filesystem calls.
+              const pointerText = await readSessionFileTextAsync(
+                storage.getFullFilePath(['sessions', summary.id, 'session-config.json'], { ensureParent: false })
               );
+              options.signal?.throwIfAborted();
+              const pointer: Record<string, any> | null = pointerText === null ? null : readConfigValue(pointerText);
               // A global native thread can already belong to a retained employee.
               // Exclude that foreign binding; never overwrite it or fail every chat.
               if (pointer && (pointer.employeeId !== scope.employeeId || pointer.deviceId !== scope.originalDeviceId ||

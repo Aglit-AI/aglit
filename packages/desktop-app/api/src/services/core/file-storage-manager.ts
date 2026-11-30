@@ -165,7 +165,14 @@ export class FileStorageManager implements StorageInterface {
     }
   }
 
+  // Path lookups on read paths ask for the same parents many times per request.
+  // A directory confirmed within the last 2s is not re-checked.
+  private readonly ensuredDirectories = new Map<string, number>();
+
   private ensureDirectory(targetPath: string): void {
+    const now = Date.now();
+    const ensuredAt = this.ensuredDirectories.get(targetPath);
+    if (ensuredAt !== undefined && now - ensuredAt < 2000) return;
     try {
       if (!fs.existsSync(targetPath)) {
         fs.mkdirSync(targetPath, { recursive: true });
@@ -173,6 +180,8 @@ export class FileStorageManager implements StorageInterface {
           console.log(`[FileStorageManager] Created directory: ${targetPath}`);
         }
       }
+      if (this.ensuredDirectories.size >= 4096) this.ensuredDirectories.clear();
+      this.ensuredDirectories.set(targetPath, now);
     } catch (error) {
       console.error(`[FileStorageManager] Failed to create directory ${targetPath}:`, error);
     }

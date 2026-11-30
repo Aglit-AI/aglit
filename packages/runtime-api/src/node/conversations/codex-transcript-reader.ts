@@ -33,13 +33,23 @@ function scopedRollout(sessionPath: string, relative: string): string {
   if (!/^\.codex-home\/\.codex\/(?:sessions\/\d{4}\/\d{2}\/\d{2}|archived_sessions)\/rollout-[a-zA-Z0-9_.-]+\.jsonl$/.test(relative)) {
     throw new Error('Unsupported session-owned Codex rollout');
   }
+  const key = sessionPath + '\0' + relative;
+  const now = Date.now();
+  const proven = provenRollouts.get(key);
+  if (proven !== undefined && now - proven < ROLLOUT_PROOF_REUSE_MS) return path.join(sessionPath, ...relative.split('/'));
   let current = sessionPath;
   for (const component of relative.split('/')) {
     current = path.join(current, component);
     if (fs.lstatSync(current).isSymbolicLink()) throw new Error('Symlinked Codex history');
   }
+  // Page reads open the same rollout repeatedly; reuse the component walk briefly.
+  // The final open keeps O_NOFOLLOW, so the file itself is still checked every time.
+  if (provenRollouts.size >= 4096) provenRollouts.clear();
+  provenRollouts.set(key, now);
   return current;
 }
+const ROLLOUT_PROOF_REUSE_MS = 2000;
+const provenRollouts = new Map<string, number>();
 
 function openRollout(sessionPath: string, relative: string): { fd: number; stat: fs.BigIntStats } {
   let resolved: string;
