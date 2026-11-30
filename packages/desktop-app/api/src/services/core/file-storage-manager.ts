@@ -199,9 +199,9 @@ export class FileStorageManager implements StorageInterface {
     try {
       const normalizedDatabase = this.normalizeDatabaseName(database);
       if (this.usesSqlite(normalizedDatabase)) {
-        const value = await this.getSqliteBackend().get<T>(normalizedDatabase, key);
-        this.rememberValue(normalizedDatabase, key, value);
-        return value;
+        return await this.getSqliteBackend().get<T>(normalizedDatabase, key, normalizedDatabase === 'tasks'
+          ? (value, bytes) => this.rememberValue(normalizedDatabase, key, value, bytes)
+          : undefined);
       }
       const dbPath = path.join(this.userDataRoot, `${normalizedDatabase}.json`);
 
@@ -228,8 +228,8 @@ export class FileStorageManager implements StorageInterface {
     try {
       const normalizedDatabase = this.normalizeDatabaseName(database);
       if (this.usesSqlite(normalizedDatabase)) {
-        await this.getSqliteBackend().put(normalizedDatabase, key, value);
-        this.rememberValue(normalizedDatabase, key, value);
+        const bytes = await this.getSqliteBackend().put(normalizedDatabase, key, value);
+        if (normalizedDatabase === 'tasks') this.rememberValue(normalizedDatabase, key, value, bytes);
         return;
       }
       const dbPath = path.join(this.userDataRoot, `${normalizedDatabase}.json`);
@@ -264,7 +264,17 @@ export class FileStorageManager implements StorageInterface {
     const namespace = this.normalizeDatabaseName(database);
     if (!this.usesSqlite(namespace)) throw new Error('Atomic import requires SQLite storage');
     await this.getSqliteBackend().putIfAbsent(namespace, key, value);
-    this.recentValues.delete(`${namespace}\0${key}`);
+    this.rememberValue(namespace, key, null, 0);
+  }
+
+  sqliteNamespace(database: string) {
+    const namespace = this.normalizeDatabaseName(database);
+    if (!this.usesSqlite(namespace)) throw new Error('Authoritative SQLite namespace unavailable');
+    return {
+      get: <T>(key: string) => this.get<T>(namespace, key),
+      put: <T>(key: string, value: T) => this.put(namespace, key, value),
+      putIfAbsent: <T>(key: string, value: T) => this.putIfAbsent(namespace, key, value),
+    };
   }
 
   async delete(database: string, key: string): Promise<void> {
@@ -821,17 +831,12 @@ export class FileStorageManager implements StorageInterface {
     );
   }
 
-  private rememberValue(database: string, key: string, value: unknown): void {
+  private rememberValue(database: string, key: string, value: unknown, estimatedBytes: number): void {
     const cacheKey = `${database}\0${key}`;
     const existing = this.recentValues.get(cacheKey);
     if (existing) this.recentValueBytes -= existing.estimatedBytes;
-    if (value === null) {
-      this.recentValues.delete(cacheKey);
-      return;
-    }
     this.recentValues.delete(cacheKey);
-    const estimatedBytes = this.estimateCacheValueBytes(value);
-    if (estimatedBytes > RECENT_VALUE_CACHE_MAX_ENTRY_BYTES) return;
+    if (value === null || estimatedBytes > RECENT_VALUE_CACHE_MAX_ENTRY_BYTES) return;
     this.recentValues.set(cacheKey, { value, estimatedBytes });
     this.recentValueBytes += estimatedBytes;
     while (
@@ -846,24 +851,4 @@ export class FileStorageManager implements StorageInterface {
     }
   }
 
-  private estimateCacheValueBytes(value: unknown): number {
-    const seen = new Set<unknown>();
-    const visit = (candidate: unknown, depth: number): number => {
-      if (candidate === null || candidate === undefined) return 8;
-      if (typeof candidate === 'string') return candidate.length * 2;
-      if (typeof candidate === 'number' || typeof candidate === 'boolean') return 8;
-      if (typeof candidate !== 'object' || depth > 8 || seen.has(candidate)) return 32;
-      seen.add(candidate);
-      let bytes = 32;
-      const entries = Array.isArray(candidate)
-        ? candidate.map((item, index) => [String(index), item] as const)
-        : Object.entries(candidate as Record<string, unknown>);
-      for (const [entryKey, entryValue] of entries) {
-        bytes += entryKey.length * 2 + visit(entryValue, depth + 1);
-        if (bytes > RECENT_VALUE_CACHE_MAX_ENTRY_BYTES) return bytes;
-      }
-      return bytes;
-    };
-    return visit(value, 0);
-  }
 }

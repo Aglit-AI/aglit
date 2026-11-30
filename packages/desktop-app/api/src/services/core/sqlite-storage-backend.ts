@@ -325,17 +325,21 @@ export class SqliteStorageBackend {
     return state.worker;
   }
 
-  async get<T>(namespace: string, key: string): Promise<T | null> {
+  async get<T>(namespace: string, key: string, observe?: (value: T | null, bytes: number) => void): Promise<T | null> {
     const serialized = await this.request('get', namespace, { key });
-    return typeof serialized === 'string' ? (JSON.parse(serialized) as T) : null;
+    const value = typeof serialized === 'string' ? JSON.parse(serialized) as T : null;
+    if (observe) observe(value, typeof serialized === 'string' ? serialized.length * 2 : 0);
+    return value;
   }
 
-  async put<T>(namespace: string, key: string, value: T): Promise<void> {
+  async put<T>(namespace: string, key: string, value: T): Promise<number> {
+    const serialized = JSON.stringify(value) ?? 'null';
     await this.request('put', namespace, {
       key,
-      value: JSON.stringify(value) ?? 'null',
+      value: serialized,
       updatedAt: Date.now(),
     });
+    return serialized.length * 2;
   }
 
   async putIfAbsent<T>(namespace: string, key: string, value: T): Promise<void> {
@@ -453,16 +457,13 @@ export class SqliteStorageBackend {
     const isRead = operation === 'get' || operation === 'list' || operation === 'entries';
     const useReader = ['get', 'list', 'entries', 'health', 'task-list', 'task-discovery', 'pending-requests',
       'task-capacity', 'task-board', 'get-readonly', 'entries-readonly'].includes(operation);
-    const storageWrite = operation === 'put' || operation === 'delete' ||
+    const storageWrite = operation === 'put' || operation === 'put-if-absent' || operation === 'delete' ||
       (operation === 'task-runtime' && payload.action === 'task.advance-next-run');
     const writeNamespace = operation === 'task-runtime' && storageWrite
       ? String((payload.payload as Record<string, unknown> | undefined)?.namespace || '')
       : namespace;
-    const { read, scope, additionalScopes = [] } = classifyStorageRequest({ operation, namespace, ...payload });
-    const requestScopes: string[] = [scope, ...additionalScopes];
-    const precedingRequest = Promise.all(requestScopes.map(key => this.scopeRequests.get(key)));
-    const readKey = JSON.stringify([operation, payload.key, payload.prefix]);
-    let namespaceReads = this.reads.get(namespace);
+    const readKey = isRead ? JSON.stringify([operation, payload.key, payload.prefix]) : '';
+    let namespaceReads = isRead ? this.reads.get(namespace) : undefined;
     if (isRead) {
       const existing = namespaceReads?.get(readKey);
       if (existing) return existing;
@@ -475,6 +476,9 @@ export class SqliteStorageBackend {
       // barrier also keeps a later write behind an earlier reader's WAL snapshot.
       this.reads.delete(writeNamespace);
     }
+    const { read, scope, additionalScopes = [] } = classifyStorageRequest({ operation, namespace, ...payload });
+    const requestScopes: string[] = [scope, ...additionalScopes];
+    const precedingRequest = Promise.all(requestScopes.map(key => this.scopeRequests.get(key)));
     const result = Promise.all([
       this.ready,
       precedingRequest,
