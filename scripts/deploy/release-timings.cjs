@@ -2,7 +2,7 @@
 // Numeric release telemetry only. No commands, file paths, identities or credentials.
 const fs=require('node:fs'),path=require('node:path'),{randomUUID}=require('node:crypto'),{performance}=require('node:perf_hooks');
 const root=path.resolve(__dirname,'../..');
-const stages=new Set(['dependencies','compile','package','app-sign','native-provenance-sign','app-notarize','dmg-create','dmg-sign','dmg-notarize','zip-create','windows-sign','privacy','upload']);
+const stages=new Set(['dependencies','desktop-native-vm','compile','package','app-sign','native-provenance-sign','app-notarize','dmg-create','dmg-sign','dmg-notarize','zip-create','windows-sign','privacy','upload']);
 function write(value){
  const file=process.env.AGLIT_GITHUB_RELEASE_TIMINGS;if(!file)return;
  const relative=path.relative(root,file).split(path.sep).join('/');
