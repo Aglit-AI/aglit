@@ -64,7 +64,10 @@ export class ProjectSmbMounts {
     }
     const source = process.env.NODE_ENV === 'development' && process.env.AGLIT_DEV_SOURCE_ROOT;
     const script = source ? path.join(source, 'packages/cli/src/project-mount-worker.cjs')
-      : path.join(process.resourcesPath, 'project-smb/client/project-mount-worker.cjs');
+      : path.join(
+        process.resourcesPath || process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT || PathManager.getAppInstallationPath(),
+        'project-smb/client/project-mount-worker.cjs',
+      );
     const child = fork(script, [], {
       execPath: PathManager.getNodeExecutablePath(), execArgv: [],
       env: { ...process.env, AGLIT_PROJECT_MOUNT_PROFILE: this.profile },

@@ -48,6 +48,7 @@ import { resolveTaskContinuationSender } from '../../../../chat/task-continuatio
 import { FollowUpNotDeliveredError } from '../../../../chat/follow-up-delivery';
 import { resolveMessageOrigin } from '../../../../chat/message-origin-runtime';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
+import { reportUnexpectedDelegatedProjectError } from '../../../../devices/reassignment-project-diagnostics';
 import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
 import { releaseProviderInvocationsForSession } from '../../../../chat/chat-orchestrator-service';
 import { SessionTodoService } from '../../../../chat/session-todo-service';
@@ -1145,7 +1146,7 @@ export class TaskTool extends BaseTool {
           };
           return this.createErrorResult(guidance[error.reason]);
         }
-        return this.createErrorResult('Could not verify the synced project on the receiving computer. Check the receiving Sync status before retrying.');
+        return this.createErrorResult(reportUnexpectedDelegatedProjectError(syncedProject.groupId, error));
       }
     }
     const sequenceWithPreview =

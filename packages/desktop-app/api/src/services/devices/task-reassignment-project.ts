@@ -5,6 +5,7 @@ import { parseSessionConfigPayload, getLocalSessionDeviceId } from '@aglit-ai/ru
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { identityRecords } from './folder-sync-management.cjs';
 import { folderSync } from './folder-sync-service';
+import { ReassignmentProjectAccessError } from './reassignment-project-diagnostics';
 
 export const REASSIGNMENT_PROJECT_NOT_READY = 'REASSIGNMENT_PROJECT_NOT_READY';
 export type ReassignmentProject = { groupId: string; teamId?: string; directory: string };
@@ -183,7 +184,9 @@ export async function resolveReassignmentProject(storage: FileStorageManager, em
   const matches = identityRecords(await sync.engine.records(), scope).filter(({ folder }) =>
     folder.account_group_id === project.groupId && folder.team_id === project.teamId);
   const directory = matches.length === 1 && matches[0].folder.enabled
-    ? await sync.engine.appliedProjectPath(matches[0]) : null;
+    ? await sync.engine.appliedProjectPath(matches[0]).catch(error => {
+      throw new ReassignmentProjectAccessError(error);
+    }) : null;
   if (!directory) throw new ReassignmentProjectResolutionError('snapshot', 'The registered project is not ready on the destination');
   try {
     const root = await realpath(directory);
@@ -200,7 +203,8 @@ export async function resolveReassignmentProject(storage: FileStorageManager, em
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR')
       throw new ReassignmentProjectResolutionError('directory', 'The synced working directory is unavailable');
-    throw error;
+    if (error instanceof ReassignmentProjectResolutionError) throw error;
+    throw new ReassignmentProjectAccessError(error);
   }
 }
 
