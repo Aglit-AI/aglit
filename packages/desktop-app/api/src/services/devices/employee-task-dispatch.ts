@@ -3,7 +3,7 @@ import { container } from 'tsyringe';
 import type { CallToolResult } from '@aglit-ai/types';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
-import { privateEmployeeRoster, executePrivateEmployeeTool } from './private-employee-tools';
+import { privateEmployeeRoster, executePrivateEmployeeTool, openPrivateEmployeeTaskRunWatch } from './private-employee-tools';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { isEmployeeTaskReceiptId, linkEmployeeCompletionRun, safeEmployeeReferenceId,
   saveEmployeeTaskReference } from './employee-task-receipts';
@@ -31,6 +31,14 @@ async function target(args: Record<string, unknown>, context?: ToolExecutionCont
 export async function authorizeEmployeeTaskControl(args: Record<string, unknown>, context?: ToolExecutionContext): Promise<void> {
   await target(args, context);
 }
+
+export async function bindEmployeeTaskRunWatch(employeeId: string, taskId: string, runId: string,
+  context: ToolExecutionContext, signal: AbortSignal): Promise<() => Promise<Response>> {
+  const selected = await target({ employee_id: employeeId }, { ...context, abortSignal: signal });
+  signal.throwIfAborted();
+  return () => openPrivateEmployeeTaskRunWatch(selected.storage, selected.employee, taskId, runId, signal);
+}
+
 /** One canonical task operation over the existing paired, signed private tunnel.
  * No mirrored tasks, company package, manager inbox or second execution protocol. */
 export async function executeEmployeeTaskOperation(args: Record<string, unknown>, context?: ToolExecutionContext,

@@ -4058,6 +4058,47 @@ export class TaskService {
     return run;
   }
 
+  async followTaskRunStatus(
+    authorizedTaskId: string,
+    runId: string,
+    signal: AbortSignal,
+    onStatus: (status: TaskRunDetail['status'] | null) => void | Promise<void>,
+  ): Promise<void> {
+    if (signal.aborted) return;
+    const runsDb = this.getRunsDatabase(authorizedTaskId);
+    const key = this.getRunKey(runId);
+    let changed = true;
+    let wake: (() => void) | undefined;
+    const invalidate = () => {
+      changed = true;
+      wake?.();
+    };
+    signal.addEventListener('abort', invalidate, { once: true });
+    let release: (() => void) | undefined;
+    let lastStatus: TaskRunDetail['status'] | null | undefined;
+    try {
+      release = await this.storageManager.subscribeNamespace(runsDb, invalidate);
+      while (!signal.aborted) {
+        if (!changed) {
+          await new Promise<void>(resolve => { wake = resolve; });
+          wake = undefined;
+          continue;
+        }
+        changed = false;
+        const run = await this.storageManager.get<TaskRunDetail>(runsDb, key);
+        if (signal.aborted || changed) continue;
+        const status = run?.status ?? null;
+        if (status !== lastStatus) {
+          lastStatus = status;
+          await onStatus(status);
+        }
+      }
+    } finally {
+      signal.removeEventListener('abort', invalidate);
+      release?.();
+    }
+  }
+
   async recordTaskRun(
     taskId: string,
     partialRun: Partial<TaskRunDetail> & Pick<TaskRunDetail, 'status'> & { chatSessionId?: string }

@@ -119,6 +119,35 @@ export async function privateEmployeeRoster(storage: FileStorageManager, context
   }));
   return { employees, unavailable };
 }
+export class EmployeeTaskRunWatchRefused extends Error {}
+
+export async function openPrivateEmployeeTaskRunWatch(storage: FileStorageManager, employee: PrivateEmployee,
+  taskId: string, runId: string, signal: AbortSignal): Promise<Response> {
+  if (employee.local || !employee.fingerprint || !/^[a-f0-9]{64}$/.test(employee.fingerprint))
+    throw new EmployeeTaskRunWatchRefused('A registered remote employee is required');
+  const endpoint = { device_id: employee.deviceId, identity_fingerprint: employee.fingerprint };
+  const channel = privateAccountDeviceChannel(storage, endpoint, { employeeId: employee.employeeId });
+  const body = {
+    jsonrpc: '2.0', id: randomUUID(), method: 'tools/call', _meta: { privateEmployeeTaskRunWatch: 1 },
+    params: { name: 'p1_task', arguments: { action: 'get_run', taskId, runId,
+      x_aglit_ai_tool_reason: 'Watching employee task status' } },
+  };
+  const response = await requestPrivateDevice({ ...channel, nativeRuntimeOperation: {
+    operationId: 'executeAgentTool', pathParams: { employeeId: employee.employeeId }, query: {}, body, stream: true,
+  } }, 'nativeRuntimeRequest', undefined, signal);
+  if (!response.ok) {
+    const error = await refusal(response, employee.name);
+    if (response.status < 500 && response.status !== 408 && response.status !== 429)
+      throw new EmployeeTaskRunWatchRefused(error.message);
+    throw error;
+  }
+  if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new EmployeeTaskRunWatchRefused('The employee computer does not support task-run subscriptions.');
+  }
+  return response;
+}
+
 export async function executePrivateEmployeeTool(storage: FileStorageManager, employee: PrivateEmployee,
   name: string, args: Record<string, unknown>, context: ToolExecutionContext, team?: EnrollmentTeam,
   requestId = randomUUID()) {

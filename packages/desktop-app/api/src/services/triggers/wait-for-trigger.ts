@@ -3,9 +3,6 @@ import { container } from 'tsyringe';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import type { Trigger, TriggerState } from './trigger';
 
-/** Only for triggers with no change feed. Subscribed triggers wait on events alone. */
-const UNSUBSCRIBED_RECHECK_MS = 5000;
-
 export type TriggerWaitResult =
   | { kind: 'triggered' | 'timeout'; state: TriggerState; elapsedSeconds: number }
   | { kind: 'message'; message: string; source?: string }
@@ -25,16 +22,14 @@ export async function waitForTrigger(
   let release: (() => void) | undefined;
   try {
     if (options.signal?.aborted) return { kind: 'aborted' };
-    if (trigger.subscribe) {
-      try {
-        release = await trigger.subscribe(() => {
-          changed = true;
-          wake?.();
-        });
-      } catch (error) {
-        if (options.signal?.aborted) return { kind: 'aborted' };
-        throw new Error('Task change feed is unavailable; the wait could not start.', { cause: error });
-      }
+    try {
+      release = await trigger.subscribe(() => {
+        changed = true;
+        wake?.();
+      });
+    } catch (error) {
+      if (options.signal?.aborted) return { kind: 'aborted' };
+      throw new Error('Task change feed is unavailable; the wait could not start.', { cause: error });
     }
 
     while (Date.now() < deadline) {
@@ -58,7 +53,7 @@ export async function waitForTrigger(
       try {
         message = await pending.waitForMessage(
           options.sessionId,
-          release ? remainingMs : Math.min(UNSUBSCRIBED_RECHECK_MS, remainingMs),
+          remainingMs,
           {
             signal: round.signal,
             onEntry: entry => {
