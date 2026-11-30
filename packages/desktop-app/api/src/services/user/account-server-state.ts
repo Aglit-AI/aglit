@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID,createPublicKey } from 'node:crypto';
 import { PathManager } from '../../utils/path-manager';
+import { getDefaultPublicApiBaseUrl } from '../../config/remote-config';
 import { accountServerOrigin,type AccountServerSelection } from '../../../../../host-setup-shared/src/account-server/controller';
 // Resolving the user-data folder checks (and may create) it; do that once per configured location.
 let resolvedFile:{key:string;file:string}|null=null;
@@ -18,8 +19,16 @@ export function readAccountServerSelection():AccountServerSelection{
  parsedSelection=null;
  const state=JSON.parse(text);if(!state||Object.keys(state).some(key=>!['origin','revision','workerIdentityPublicKey'].includes(key))||typeof state.revision!=='string'||state.origin!==null&&(typeof state.origin!=='string'||accountServerOrigin(state.origin,process.env.AGLIT_ACCOUNT_ALLOW_LOOPBACK_HTTP==='1')!==state.origin))throw Error('Account server configuration invalid');
  validateWorkerKey(state);
- parsedSelection={identity,state:{...state},checkedAt:Date.now()};
- return state;
+ const selection:AccountServerSelection=isDefaultOrigin(state.origin)?{origin:null,revision:state.revision}:state;
+ parsedSelection={identity,state:{...selection},checkedAt:Date.now()};
+ return {...selection};
+}
+// Before 2174578c0a the default server entered by address was saved as a company
+// server. That selection rejects every hosted session and leaves sign-out and
+// sign-in stuck, so it is read as the default server it names.
+function isDefaultOrigin(origin:string|null){
+ if(!origin)return false;
+ try{return new URL(getDefaultPublicApiBaseUrl()).origin===origin;}catch{return false;}
 }
 function validateWorkerKey(state:AccountServerSelection){
  if(state.origin===null){if(state.workerIdentityPublicKey!==undefined)throw Error('Unexpected hosted signing key');return;}

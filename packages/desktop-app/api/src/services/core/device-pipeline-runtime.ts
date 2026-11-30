@@ -64,7 +64,10 @@ export function configureDevicePipelineInstalledRuntimeUpdater(updater: Installe
 /** The native updater calls this before admitting an installed parent change.
  * Actual serving-parent qualification is enforced by that updater on resume.
  */
-export async function prepareDevicePipelineInstalledPromotion(updateKey?: string) {
+// Explicit: the one-argument overload always returns a receipt, and an inferred
+// type here cannot be named portably.
+type InstalledPromotionHandoff = Awaited<ReturnType<ReturnType<typeof createControllerSupervisor>['prepareInstalledPromotion']>>;
+export async function prepareDevicePipelineInstalledPromotion(updateKey?: string): Promise<InstalledPromotionHandoff & { receipt: NonNullable<InstalledPromotionHandoff['receipt']> }> {
   if (!runtime || stopped || closing || !controller) throw new Error('Installed pipeline controller is unavailable');
   return controller.prepareInstalledPromotion(updateKey);
 }
