@@ -6,8 +6,59 @@ const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const EJECT_TIMEOUT_MS = 15_000;
+const PROBE_TIMEOUT_MS = 2_000;
+
+// `//user@127.0.0.1:PORT/share on /private/var/.../aglit-smb-XXXX (smbfs, ...)`
+function parseProjectMounts(mountOutput) {
+  const mounts = [];
+  for (const line of String(mountOutput).split('\n')) {
+    const match = line.match(/^\/\/[^@\s]+@127\.0\.0\.1:(\d+)\/\S* on (\/.*\/aglit-smb-[^/\s]+) \(smbfs\b/);
+    if (match) mounts.push({ port: Number(match[1]), directory: match[2] });
+  }
+  return mounts;
+}
+
+function forwardIsAlive(port) {
+  return new Promise(resolve => {
+    const socket = require('node:net').connect({ host: '127.0.0.1', port });
+    const finish = alive => { socket.destroy(); resolve(alive); };
+    socket.setTimeout(PROBE_TIMEOUT_MS, () => finish(true));
+    socket.once('connect', () => finish(true));
+    socket.once('error', () => finish(false));
+  });
+}
+
+// A mount worker that is killed (app restart, SIGKILL) never runs its eject, so its
+// smbfs mount outlives the closed SSH forward. macOS then refuses every new mount of
+// that share ("synced project unavailable"). Force-eject only mounts whose forward is
+// gone; a live forward belongs to another running mount worker.
+async function clearStaleProjectMounts(log = message => process.stderr.write(message + '\n')) {
+  if (process.platform !== 'darwin') return [];
+  const lister = spawn('/sbin/mount', [], { stdio: ['ignore', 'pipe', 'ignore'], signal: AbortSignal.timeout(EJECT_TIMEOUT_MS) });
+  let output = '';
+  lister.stdout.on('data', chunk => { output += chunk; });
+  lister.on('error', () => {});
+  await once(lister, 'close');
+  const cleared = [];
+  for (const { port, directory } of parseProjectMounts(output)) {
+    if (await forwardIsAlive(port)) continue;
+    const eject = spawn('/sbin/umount', ['-f', directory], { stdio: 'ignore', signal: AbortSignal.timeout(EJECT_TIMEOUT_MS) });
+    eject.on('error', () => {});
+    try {
+      const [code] = await once(eject, 'close');
+      if (code !== 0) { log('Could not eject stale project mount ' + directory + ' (exit ' + code + ')'); continue; }
+    } finally {
+      eject.unref();
+    }
+    await fs.rmdir(directory).catch(() => {});
+    log('Ejected stale project mount ' + directory + ' (forward 127.0.0.1:' + port + ' closed)');
+    cleared.push(directory);
+  }
+  return cleared;
+}
 
 async function mountProject(args, port, share, user, secretFile) {
+  await clearStaleProjectMounts().catch(error => process.stderr.write('Stale project mount check failed: ' + (error?.message || error) + '\n'));
   // Use a fresh, private directory so mounting cannot hide a replica or build outputs.
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-smb-'));
   let ssh, mount, mounted = false;
@@ -84,4 +135,4 @@ async function availablePort() {
   await new Promise((resolve, reject) => listener.close(error => error ? reject(error) : resolve()));
   return port;
 }
-module.exports = { mountProject, availablePort };
+module.exports = { mountProject, availablePort, clearStaleProjectMounts, parseProjectMounts };
