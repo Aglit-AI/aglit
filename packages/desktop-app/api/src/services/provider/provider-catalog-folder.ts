@@ -6,6 +6,7 @@ import { projectCatalog } from '@aglit-ai/runtime-api/node/providers/model-conne
 import type { RuntimeApi } from '@aglit-ai/types';
 import type { RegisteredModelEndpoint } from '@aglit-ai/runtime-api/node/providers/model-connection-store';
 import { projectFolderName, readPrivateDriveRecord, writePrivateDriveRecord } from '../devices/aglit-project-drive.cjs';
+import type { FileStorageManager } from '../core/file-storage-manager';
 
 // Folder services are recreated for individual requests. Serialize all writers to
 // the same profile index, including the cleanup that follows its atomic commit.
@@ -23,12 +24,24 @@ async function directories(parent: string) {
 
 // Only metadata from the authenticated peer channel enters this projection.
 // A device key replacement or a new application login starts a separate projection.
-export function providerCatalogFolder(profile: string, ownerId: string, sessionId: string, teamId?: string,
+export function providerCatalogFolder(storage: FileStorageManager, ownerId: string, sessionId: string, teamId?: string,
   original?: { deviceId: string; changed(): Promise<void> }) {
   const digest = (parts: unknown) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
-  const root = path.join(profile, 'provider-accounts', 'v1', 'catalogs', digest([ownerId, sessionId, teamId ?? '']));
-  const file = (endpoint: RegisteredModelEndpoint) =>
-    path.join(root, digest([endpoint.device_id, endpoint.identity_fingerprint]), 'manifest');
+  const profile = storage.userDataPath;
+  const scope = digest([ownerId, sessionId, teamId ?? '']);
+  const root = path.join(profile, 'provider-accounts', 'v1', 'catalogs', scope);
+  const endpointKey = (endpoint: RegisteredModelEndpoint) => digest([endpoint.device_id, endpoint.identity_fingerprint]);
+  const rows = storage.sqliteNamespace('provider-account-catalog');
+  const rosterKey = `${scope}:peers`;
+  const catalogKey = (endpoint: RegisteredModelEndpoint) => `${scope}:catalog:${endpointKey(endpoint)}`;
+  const readProjection = async <T>(key: string, readLegacy: () => Promise<T | null>): Promise<T | null> => {
+    const stored = await rows.get<{ value: T | null }>(key);
+    if (stored !== null) return stored.value;
+    await rows.putIfAbsent(key, { value: await readLegacy() });
+    const backfilled = await rows.get<{ value: T | null }>(key);
+    if (backfilled === null) throw Error('Provider catalog changed during import');
+    return backfilled.value;
+  };
   type Catalog = RuntimeApi.ModelEndpointCatalog;
   type Account = NonNullable<Catalog['accounts']>[number];
   type Entry = { folder: string; provider: string; id: string; digest: string };
@@ -85,44 +98,52 @@ export function providerCatalogFolder(profile: string, ownerId: string, sessionI
     }
   }
   const roster = path.join(root, 'devices');
+  const projectPeers = (peers: RegisteredModelEndpoint[]) => {
+    if (!Array.isArray(peers) || peers.length > 256 || peers.some(row => !row ||
+      typeof row.device_id !== 'string' || !/^[a-zA-Z0-9._:-]{1,180}$/.test(row.device_id) ||
+      row.id !== 'remote:' + row.device_id || typeof row.name !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(row.identity_fingerprint))) throw Error('Invalid provider device manifest');
+    return peers.map(({ id, device_id, name, identity_fingerprint }) => ({ id, device_id, name, identity_fingerprint }));
+  };
   return {
     async peers(): Promise<RegisteredModelEndpoint[]> {
-      const rows = await readPrivateDriveRecord(roster);
-      if (rows === null) return [];
-      if (!Array.isArray(rows) || rows.length > 256 || rows.some(row => !row ||
-        typeof row.device_id !== 'string' || !/^[a-zA-Z0-9._:-]{1,180}$/.test(row.device_id) ||
-        row.id !== 'remote:' + row.device_id || typeof row.name !== 'string' ||
-        !/^[a-f0-9]{64}$/.test(row.identity_fingerprint))) throw Error('Invalid provider device manifest');
-      return rows.map(({ id, device_id, name, identity_fingerprint }) => ({ id, device_id, name, identity_fingerprint }));
+      return await readProjection(rosterKey, async () => {
+        const peers = await readPrivateDriveRecord(roster) as RegisteredModelEndpoint[] | null;
+        return peers === null ? null : projectPeers(peers);
+      }) ?? [];
     },
-    writePeers(peers: RegisteredModelEndpoint[]) { return writePrivateDriveRecord(roster, peers); },
+    writePeers(peers: RegisteredModelEndpoint[]) {
+      return rows.put(rosterKey, { value: projectPeers(peers) });
+    },
     async read(endpoint: RegisteredModelEndpoint) {
-      const value = await readPrivateDriveRecord(file(endpoint)) as Index | Catalog | null;
-      if (!value) return undefined;
-      if ('object' in value) return projectCatalog(value);
-      const accounts = await Promise.all(value.entries.map(async entry => {
-        const account = await readPrivateDriveRecord(manifest(entry, endpoint)) as Account | null;
-        if (!account || digest(account) !== entry.digest) throw Error('Provider account manifest changed');
-        return account;
-      }));
-      return projectCatalog({ ...value.catalog, accounts });
+      return await readProjection(catalogKey(endpoint), async () => {
+        const value = await readPrivateDriveRecord(path.join(root, endpointKey(endpoint), 'manifest')) as Index | Catalog | null;
+        if (value === null) return null;
+        if ('object' in value) return projectCatalog(value);
+        const accounts = await Promise.all(value.entries.map(async entry => {
+          const account = await readPrivateDriveRecord(manifest(entry, endpoint)) as Account | null;
+          if (!account || digest(account) !== entry.digest) throw Error('Provider account manifest changed');
+          return account;
+        }));
+        return projectCatalog({ ...value.catalog, accounts });
+      }) ?? undefined;
     },
     async write(endpoint: RegisteredModelEndpoint, catalog: RuntimeApi.ModelEndpointCatalog) {
-      const index = file(endpoint);
+      const key = catalogKey(endpoint);
+      const index = path.join(profile, key);
       const previous = writes.get(index) ?? Promise.resolve();
       const pending = previous.catch(() => {}).then(async () => {
-        const { accounts, ...metadata } = projectCatalog(catalog);
+        const value = projectCatalog(catalog);
+        const prior = original?.deviceId === endpoint.device_id ? await rows.get<{ value: Catalog | null }>(key) : null;
+        await rows.put(key, { value });
+        if (original?.deviceId === endpoint.device_id && JSON.stringify(prior?.value) !== JSON.stringify(value))
+          await original.changed();
         const entries: Entry[] = [];
-        for (const account of accounts ?? []) {
+        for (const account of value.accounts ?? []) {
           const entry = entryFor(account, endpoint);
           await writePrivateDriveRecord(manifest(entry, endpoint), account);
           entries.push(entry);
         }
-        const next = accounts ? { catalog: metadata, entries } : metadata;
-        const notify = original?.deviceId === endpoint.device_id &&
-          JSON.stringify(await readPrivateDriveRecord(index)) !== JSON.stringify(next);
-        await writePrivateDriveRecord(index, next);
-        if (notify) await original.changed();
         const layout = digest(entries.map(entry => [entry.id, entry.provider, entry.folder]));
         if (reconciled.get(index) !== layout) {
           await retire(endpoint, entries);

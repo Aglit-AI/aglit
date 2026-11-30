@@ -71,7 +71,7 @@ export async function userModelConnections(storage: FileStorageManager, expected
   };
   // A device-only connection (Claude Code) is an agent loop on this computer and never joins a pool.
   const poolLocal: typeof local = async (...args) => (await local(...args)).filter(connection => !connection.deviceOnly);
-  const catalogFolder = providerCatalogFolder(storage.userDataPath, owner.ownerId, owner.sessionId, undefined, {
+  const catalogFolder = providerCatalogFolder(storage, owner.ownerId, owner.sessionId, undefined, {
     deviceId: getLocalSessionDeviceId(),
     changed: async () => publishProviderAccountsChanged((await identity()).token),
   });

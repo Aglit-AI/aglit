@@ -124,7 +124,7 @@ async function projectedTeamPool(storage: FileStorageManager, owner: Owner, devi
   if (!teamId || (approved && approved.teamId !== teamId)) { note?.('projection-policy-missing-or-mismatched'); return; }
   const id = teamPoolId(teamId);
   if (connectionId && connectionId !== id) { note?.('projection-pool-id-mismatch'); return; }
-  const folder = providerCatalogFolder(storage.userDataPath, owner.ownerId, owner.sessionId, teamId);
+  const folder = providerCatalogFolder(storage, owner.ownerId, owner.sessionId, teamId);
   const sources = await folder.peers();
   if (!sources.length) note?.('projection-no-peers');
   const accounts = (await Promise.all(sources.map(async peer => {
@@ -364,7 +364,7 @@ async function resolveTeamPoolConnection(deps: TeamPoolConnectionDependencies, n
     });
   };
 
-  const catalogFolder = providerCatalogFolder(storage.userDataPath, owner.ownerId, owner.sessionId, teamId);
+  const catalogFolder = providerCatalogFolder(storage, owner.ownerId, owner.sessionId, teamId);
   if (deps.syncCatalogs) {
     if (snapshot.canManage) {
       try {
