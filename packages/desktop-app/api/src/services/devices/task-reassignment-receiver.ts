@@ -81,8 +81,13 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
       throw fail('Snapshot is accepted only during staging');
     const project = parseReassignmentProject(body.project);
     const resolveProject = async () => project && resolveReassignmentProject(storage, employee.id, project)
-      .catch(() => {
-        throw Object.assign(fail('The registered synced project is unavailable on the destination'), { code: REASSIGNMENT_PROJECT_NOT_READY });
+      .catch(error => {
+        // Keep the real cause (registration, snapshot match or mount failure): a generic message hid every
+        // synced-project failure on teammates and made delegation undiagnosable.
+        const cause = describeReassignmentFailure(error);
+        console.warn('[TaskReassignment] Synced project unavailable for', body.request_id + ':', cause);
+        throw Object.assign(fail('The registered synced project is unavailable on the destination (' + cause + ')'),
+          { code: REASSIGNMENT_PROJECT_NOT_READY, projectReason: (error as { reason?: string })?.reason });
       });
     if (saved && body.operation !== 'status' && JSON.stringify(saved.project) !== JSON.stringify(project))
       throw fail('Reassignment project changed');

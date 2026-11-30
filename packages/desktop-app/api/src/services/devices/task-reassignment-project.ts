@@ -187,7 +187,9 @@ export async function resolveReassignmentProject(storage: FileStorageManager, em
     ? await sync.engine.appliedProjectPath(matches[0]).catch(error => {
       throw new ReassignmentProjectAccessError(error);
     }) : null;
-  if (!directory) throw new ReassignmentProjectResolutionError('snapshot', 'The registered project is not ready on the destination');
+  if (!directory) throw new ReassignmentProjectResolutionError('snapshot', 'The registered project is not ready on the destination ('
+    + (matches.length !== 1 ? matches.length + ' local follow records match this device identity'
+      : !matches[0].folder.enabled ? 'local follow record is disabled' : 'project share is not applied on this computer') + ')');
   try {
     const root = await realpath(directory);
     if (!(await stat(root)).isDirectory()) throw new ReassignmentProjectResolutionError('directory', 'The synced project directory is unavailable');
