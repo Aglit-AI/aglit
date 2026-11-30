@@ -1,4 +1,4 @@
-import { ChevronDown, Plus, Search } from 'lucide-react';
+import { Check, ChevronDown, Plus, Search } from 'lucide-react';
 import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 import { buildEmployeeChatPath, PROVIDER_REASONING_EFFORTS, normalizeProviderReasoningEffort, providerDisplayLabel, type Provider, type ProviderModelSettings, type RuntimeApi } from '@aglit-ai/types';
 import { resolveModelExecutionSelection } from '@aglit-ai/runtime-api/provider/account-model';
@@ -326,7 +326,10 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
         </label> : null}
         <div ref={modelList} className="max-h-[min(14rem,25dvh)] overflow-y-auto overscroll-contain">
           {forReassignment && <button type="button" className={rowClass} disabled={disabled || saving} aria-pressed={!value?.chatModel}
-            onClick={() => void save({ reasoningEffort: value?.reasoningEffort })}>Use employee settings</button>}
+            onClick={() => void save({ reasoningEffort: value?.reasoningEffort })}>
+            <span className="min-w-0 flex-1 truncate">Use employee settings</span>
+            <Check size={15} className={`shrink-0 ${!value?.chatModel ? '' : 'invisible'}`} aria-hidden="true" />
+          </button>}
           {selectedUnavailable && !search ? <div className={`${rowClass} ${secondaryText}`}>
             <span className="min-w-0 flex-1 truncate">{value?.chatModel}</span>
             <span className="shrink-0 text-xs">{loading ? 'Checking…' : 'Unavailable'}</span>
@@ -341,6 +344,7 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
                 selectModel(preferred.key);
               }}>
               <span className="min-w-0 flex-1 truncate">{choices[0].label}</span>
+              <Check size={15} className={`shrink-0 ${!selectedUnavailable && selectedModelKey === id ? '' : 'invisible'}`} aria-hidden="true" />
             </button>)}
           </div>)}
           {search && !visibleModels.length ? <p className={`px-2 py-3 text-xs ${secondaryText}`}>No matching models.</p> : null}
