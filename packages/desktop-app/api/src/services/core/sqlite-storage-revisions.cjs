@@ -55,6 +55,15 @@ module.exports = function createStorageRevisions(
         INSERT INTO storage_revisions VALUES ('managed-task-runtime', 1)
         ON CONFLICT(namespace) DO UPDATE SET revision = revision + 1;
       END;
+      CREATE TRIGGER IF NOT EXISTS task_run_wait_revision_update AFTER UPDATE ON task_runtime_runs
+      WHEN OLD.state = 'paused' AND NEW.state = 'paused'
+        AND OLD.session_id IS NEW.session_id AND OLD.finished_at IS NEW.finished_at
+        AND (OLD.wait_condition IS NOT NEW.wait_condition OR (NEW.wait_condition IS NOT NULL
+          AND (OLD.updated_at IS NOT NEW.updated_at OR OLD.resource_key IS NOT NEW.resource_key)))
+      BEGIN
+        INSERT INTO storage_revisions VALUES ('managed-task-runtime', 1)
+        ON CONFLICT(namespace) DO UPDATE SET revision = revision + 1;
+      END;
     `);
   }
   const read = database.prepare('SELECT revision FROM storage_revisions WHERE namespace = ?');

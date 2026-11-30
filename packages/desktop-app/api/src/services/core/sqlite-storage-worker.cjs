@@ -587,6 +587,11 @@ for (const [name, sqlType] of [
   }
 }
 
+runSqliteStartup(`
+  CREATE INDEX IF NOT EXISTS task_runtime_run_paused_waits_by_state
+    ON task_runtime_runs(state, enqueued_at DESC, id) WHERE state = 'paused' AND wait_condition IS NOT NULL;
+`);
+
 const selectMigration = database.prepare(
   'SELECT legacy_mtime_ms FROM storage_migrations WHERE namespace = ?'
 );
@@ -1770,6 +1775,13 @@ function executeTaskRuntime(action, payload) {
     return database
       .prepare('SELECT * FROM task_runtime_runs ORDER BY enqueued_at DESC LIMIT ?')
       .all(limit);
+  }
+  if (action === 'run.list-paused-waits') {
+    return database.prepare(`
+      SELECT * FROM task_runtime_runs
+      WHERE state = 'paused' AND wait_condition IS NOT NULL
+      ORDER BY enqueued_at DESC, id
+    `).all();
   }
   if (action === 'run.list-capacity') {
     const limit = Math.max(1, Math.min(500, Number(payload.limit || 500)));

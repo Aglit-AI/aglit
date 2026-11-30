@@ -465,6 +465,11 @@ export class DurableTaskRuntimeStore {
     return rows.map(row => mapRun(row)!);
   }
 
+  async listPausedWaits(): Promise<DurableTaskRun[]> {
+    const rows = await this.storage.taskRuntime<RuntimeRunRow[]>('run.list-paused-waits');
+    return rows.map(row => mapRun(row)!);
+  }
+
   /** Bounded live workload read; includes waiting work omitted by listActive. */
   async listCapacityRuns(limit = 500): Promise<DurableTaskRun[]> {
     const rows = await this.storage.taskRuntime<RuntimeRunRow[]>('run.list-capacity', { limit });

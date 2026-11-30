@@ -1688,6 +1688,9 @@ export class TaskExecutionService {
   private liveTaskProcessScanInFlight: Promise<void> | null = null;
   private scheduledTaskSnapshot: Task[] = [];
   private scheduledTaskSnapshotAt = 0;
+  private pausedWaitSnapshot: DurableTaskRun[] | null = null;
+  private pausedWaitRevision = 0;
+  private unsubscribePausedWaitChanges: (() => void) | null = null;
   private taskTruthMaintenanceInFlight: Promise<void> | null = null;
   private taskProgressInFlight: Promise<void> | null = null;
   private readonly compactedLegacyTodoScaffoldSessions = new Set<string>();
@@ -3458,6 +3461,9 @@ export class TaskExecutionService {
     });
     this.disposed = true;
     this.scheduler.stop();
+    this.unsubscribePausedWaitChanges?.();
+    this.unsubscribePausedWaitChanges = null;
+    this.pausedWaitSnapshot = null;
     void this.durableRuntime.releaseLease(this.leaseKey, this.leaseOwnerId).catch(error => {
       appendTaskSchedulerDebugLog('stop.durable_lease_release_error', {
         error: error instanceof Error ? error.message : String(error),
@@ -4710,9 +4716,21 @@ export class TaskExecutionService {
   public async resumeTaskRun(
     task: Task,
     runId?: string,
-    options: { deferTick?: boolean } = {}
+    options: {
+      deferTick?: boolean;
+      automaticWait?: { run: DurableTaskRun; recordWake?: () => Promise<void> };
+    } = {}
   ): Promise<DurableTaskRun | null> {
     const directRun = runId ? await this.durableRuntime.get(runId) : null;
+    const expectedWait = options.automaticWait?.run;
+    if (expectedWait && (
+      directRun?.state !== 'paused' ||
+      directRun.updatedAt !== expectedWait.updatedAt ||
+      directRun.sessionId !== expectedWait.sessionId ||
+      directRun.resourceKey !== expectedWait.resourceKey ||
+      JSON.stringify(directRun.waitCondition) !== JSON.stringify(expectedWait.waitCondition) ||
+      isTaskTerminalForAutomaticScheduling(task)
+    )) return null;
     const runs = directRun ? [directRun] : await this.durableRuntime.list(500);
     const run = runs
       .filter(
@@ -4736,6 +4754,7 @@ export class TaskExecutionService {
         'The paused task provider is still exiting; retry resume after it releases capacity.'
       );
     }
+    await options.automaticWait?.recordWake?.();
     if (run.sessionId) {
       this.pendingUserMessageService.discardMatching(run.sessionId, {
         messagePrefix: LEGACY_TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX,
@@ -5843,10 +5862,32 @@ export class TaskExecutionService {
   }
 
   private async resumeSatisfiedWaits(): Promise<void> {
-    const durableRuns = await this.durableRuntime.list(500);
-    const pausedRuns = durableRuns.filter(
-      run => run.state === 'paused' && run.waitCondition
-    );
+    if (!this.unsubscribePausedWaitChanges) {
+      try {
+        const unsubscribe = await container.resolve(FileStorageManager).subscribeNamespace('managed-task-runtime', () => {
+          this.pausedWaitRevision += 1;
+          this.pausedWaitSnapshot = null;
+        });
+        if (this.disposed) {
+          unsubscribe();
+          return;
+        }
+        this.unsubscribePausedWaitChanges = unsubscribe;
+      } catch (error) {
+        appendRepeatedTaskSchedulerDebugLog('paused_waits.watch_failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return;
+      }
+    }
+    const revision = this.pausedWaitRevision;
+    const pausedRuns = this.pausedWaitSnapshot ?? await this.durableRuntime.listPausedWaits();
+    if (this.disposed) return;
+    if (revision !== this.pausedWaitRevision) {
+      this.scheduler.requestPass();
+      return;
+    }
+    this.pausedWaitSnapshot = pausedRuns;
     const residentSessions = new Set(
       getResidentProviderInvocations().map(invocation => invocation.sessionId)
     );
@@ -5864,6 +5905,7 @@ export class TaskExecutionService {
         const type = condition.type;
         let satisfied = false;
         let stalledPrerequisite: string | null = null;
+        let recordWake: (() => Promise<void>) | undefined;
         if (type === 'resource_available') {
           const resourceKey =
             typeof condition.resource_key === 'string' ? condition.resource_key : run.resourceKey;
@@ -5906,12 +5948,15 @@ export class TaskExecutionService {
           if (durableWait.isDurableWaitCondition(condition)) {
             const result = await durableWait.evaluateDurableWait(condition, run.id);
             satisfied = result.met;
-            if (satisfied) await durableWait.recordDurableWaitWake(condition, result);
+            if (satisfied) recordWake = () => durableWait.recordDurableWaitWake(condition, result);
           }
         }
         if (!satisfied) continue;
         const task = await this.taskService.getTaskForExecution(run.taskId);
-        if (!task || !(await this.resumeTaskRun(task, run.id, { deferTick: true }))) continue;
+        if (!task || !(await this.resumeTaskRun(task, run.id, {
+          deferTick: true,
+          automaticWait: { run, recordWake },
+        }))) continue;
         // Only after a successful resume, so a failed resume never repeats the hint.
         if (stalledPrerequisite && run.sessionId) {
           const content =
