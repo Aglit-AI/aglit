@@ -89,7 +89,9 @@ function startAglitLogBudget(options={}) {
  const key=path.resolve(options.directory||path.join(os.homedir(),'Library/Logs'));
  if(scopes.has(key))return scopes.get(key);
  const run=()=>{void enforceAglitLogBudget(options).catch(()=>{});};
- const initial=setTimeout(run,3000);initial.unref?.();const interval=setInterval(run,60000);interval.unref?.();
+ // Every pass lstats every file under the owned log roots (tens of thousands on a busy
+ // host), in every running app. A 5 GB cap does not need minute-level enforcement.
+ const initial=setTimeout(run,60000);initial.unref?.();const interval=setInterval(run,30*60000);interval.unref?.();
  const owner={stop(){clearTimeout(initial);clearInterval(interval);scopes.delete(key);}};
  scopes.set(key,owner);reportLogBudget(options,{phase:'scheduled',startedAt:Date.now()});return owner;
 }

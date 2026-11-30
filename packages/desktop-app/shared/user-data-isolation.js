@@ -27,7 +27,12 @@ function resolveStoragePath(value) {
   }
 }
 
+// getUserDataPath() runs this on every storage path lookup; a verified pair stays verified.
+const verifiedPairs = new Set();
+
 function assertIsolatedDevUserDataPath(userDataPath, packagedUserDataPath) {
+  const pairKey = `${userDataPath}\0${packagedUserDataPath}`;
+  if (verifiedPairs.has(pairKey)) return;
   const candidate = resolveStoragePath(userDataPath);
   const packaged = resolveStoragePath(packagedUserDataPath);
   const relative = path.relative(packaged, candidate);
@@ -38,6 +43,7 @@ function assertIsolatedDevUserDataPath(userDataPath, packagedUserDataPath) {
     error.code = 'AGLIT_DEV_PROFILE_DENIED';
     throw error;
   }
+  verifiedPairs.add(pairKey);
 }
 
 module.exports = { assertIsolatedDevUserDataPath };

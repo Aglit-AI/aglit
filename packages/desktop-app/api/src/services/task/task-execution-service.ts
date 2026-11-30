@@ -7680,6 +7680,10 @@ export class TaskExecutionService {
     // Windows has no POSIX zombie state or /bin/ps. A successful native PID
     // probe is sufficient; treating the missing command as death relaunches live providers.
     if (process.platform === 'win32') return true;
+    // The idle scheduler asks about the same live providers on every pass. The kill(0) probe
+    // above still detects exit immediately; only the zombie classification is reused.
+    const checkedAt = this.nonZombiePidCheckedAt.get(pid);
+    if (checkedAt !== undefined && Date.now() - checkedAt < 30_000) return true;
     try {
       const { stdout } = await promisify(execFile)('/bin/ps', ['-p', String(pid), '-o', 'stat='], {
         encoding: 'utf8',
@@ -7687,11 +7691,17 @@ export class TaskExecutionService {
         maxBuffer: 8 * 1024,
       });
       const stat = stdout.trim();
-      return stat.length > 0 && !stat.toUpperCase().startsWith('Z');
+      const alive = stat.length > 0 && !stat.toUpperCase().startsWith('Z');
+      if (alive) this.nonZombiePidCheckedAt.set(pid, Date.now());
+      else this.nonZombiePidCheckedAt.delete(pid);
+      return alive;
     } catch {
+      this.nonZombiePidCheckedAt.delete(pid);
       return false;
     }
   }
+
+  private readonly nonZombiePidCheckedAt = new Map<number, number>();
 
   private async isManagedProviderProcessAlive(pid: number): Promise<boolean> {
     return await this.isNonZombieProcessAlive(pid);
