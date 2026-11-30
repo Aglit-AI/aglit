@@ -85,7 +85,8 @@ export class ToolsProviderService extends ToolRegistry {
     const key = JSON.stringify([employeeId, sessionId]);
     const count = (this.autonomyHintProgress.get(key) ?? 0) + 1;
     this.autonomyHintProgress.delete(key);
-    if (count === 3) return true;
+    // Every delivery stays in context for the rest of the chat; once per 25 calls is enough.
+    if (count === 25) return true;
     this.autonomyHintProgress.set(key, count);
     if (this.autonomyHintProgress.size > 1024) {
       const oldest = this.autonomyHintProgress.keys().next();
@@ -587,6 +588,7 @@ export class ToolsProviderService extends ToolRegistry {
           toolId,
           action,
           hints,
+          sessionKey: JSON.stringify([enrichedContext.employeeId, enrichedContext.sessionId]),
           includeAutonomyHint: this.shouldAttachAutonomyHint(enrichedContext.employeeId, enrichedContext.sessionId),
           hasUnresolvedTodos:
             this.sessionTodoService?.hasUnresolvedTodosSync(

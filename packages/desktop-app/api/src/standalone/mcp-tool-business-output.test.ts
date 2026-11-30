@@ -69,6 +69,21 @@ test('does not resend output a view reports as unchanged', () => {
   assert.equal(structured.outputUnchanged, true);
 });
 
+test('delivers a barge-in user message once', () => {
+  const message = 'Actually can you fix the claude repeat issue';
+  const out = normalizeMcpBusinessOutput({
+    content: [{ type: 'text', text: 'tool output' }],
+    _meta: {
+      x_aglit_user_msg: message,
+      x_aglit_ai_hint: `[SYSTEM HINT] A user barge-in arrived.\n\n[INSTRUCTIONS] Acknowledge it.\n\n[USER MESSAGE] ${message}`,
+    },
+  });
+  const all = out.content.map((item: { text?: string }) => item.text ?? '').join('\n');
+  assert.equal(all.split(message).length - 1, 1, all);
+  assert.match(all, /\[USER MESSAGE\] \(shown above\)/);
+  assert.match(all, /\[INSTRUCTIONS\] Acknowledge it\./);
+});
+
 test('still appends runtime messages', () => {
   const out = normalizeMcpBusinessOutput({
     content: [{ type: 'text', text: longOutput }],

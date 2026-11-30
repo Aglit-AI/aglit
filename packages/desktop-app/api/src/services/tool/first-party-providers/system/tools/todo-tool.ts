@@ -229,12 +229,10 @@ export class TodoTool extends BaseTool {
         validItems
       );
 
-      const addedList = addedItems
-        .map(
-          (item, idx) =>
-            `${idx + 1}. ${item.content} (id: ${item.id})\n   ${TODO_COMPLETION_GUIDANCE}`
-        )
-        .join('\n');
+      // The guidance is identical for every todo; state it once instead of per item.
+      const addedList = `${addedItems
+        .map((item, idx) => `${idx + 1}. ${item.content} (id: ${item.id})`)
+        .join('\n')}\n\nFor each todo: ${TODO_COMPLETION_GUIDANCE}`;
 
       const summary = {
         total: allItems.length,

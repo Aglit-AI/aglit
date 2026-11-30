@@ -59,9 +59,26 @@ export function appendMcpControlMessages<T extends Record<string, unknown>>(
       if (messages.length) fields[key] = messages;
     }
   }
-  if (!Object.keys(fields).length) return result;
-  const text = '[AGLIT RUNTIME MESSAGES]\n' + JSON.stringify({ _meta: fields });
   const content = Array.isArray(result.content) ? [...result.content] : [];
+  // A barge-in already shown as its own text block is not repeated in the runtime
+  // messages or as the [USER MESSAGE] copy inside the hint.
+  const shownText = content
+    .map(item => (isRecord(item) && typeof item.text === 'string' ? item.text : ''))
+    .join('\n');
+  const userMessage = typeof fields.x_aglit_user_msg === 'string' ? fields.x_aglit_user_msg.trim() : '';
+  if (userMessage && shownText.includes(userMessage)) {
+    delete fields.x_aglit_user_msg;
+    if (typeof fields.x_aglit_ai_hint === 'string') {
+      const marker = '[USER MESSAGE] ';
+      const at = fields.x_aglit_ai_hint.indexOf(marker);
+      if (at >= 0 && fields.x_aglit_ai_hint.slice(at + marker.length).trim().startsWith(userMessage)) {
+        const after = fields.x_aglit_ai_hint.slice(at + marker.length).trim().slice(userMessage.length);
+        fields.x_aglit_ai_hint = `${fields.x_aglit_ai_hint.slice(0, at)}${marker}(shown above)${after}`;
+      }
+    }
+  }
+  if (!Object.keys(fields).length) return { ...result, content } as unknown as T;
+  const text = '[AGLIT RUNTIME MESSAGES]\n' + JSON.stringify({ _meta: fields });
   if (isRecord(result.structuredContent)) {
     // A view with no new output keeps the previous output for UI previews only;
     // the model already received it in that earlier result.
