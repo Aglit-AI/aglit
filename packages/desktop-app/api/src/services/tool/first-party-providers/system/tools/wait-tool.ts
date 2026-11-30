@@ -1,8 +1,10 @@
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import {
   readRecentSessionTimelineEntries,
-  subscribeToSessionTimelineChanges,
+  subscribeToPersistedSessionTimelineChanges,
+  getSessionTimelineDir,
 } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
+import { invalidateSessionDirectory } from '@aglit-ai/runtime-api/node/conversations/session-config-cache';
 import type { CallToolResult } from '@aglit-ai/types';
 
 import { container } from 'tsyringe';
@@ -19,9 +21,7 @@ import { waitForTrigger } from '../../../../triggers/wait-for-trigger';
 
 const MAX_WAIT_SECONDS = 5 * 60; // 5 minutes max per invocation
 const DEFAULT_WAIT_SECONDS = 30;
-const DEFAULT_POLL_INTERVAL_MS = 250;
-const MIN_POLL_INTERVAL_MS = 25;
-const MAX_POLL_INTERVAL_MS = 5000;
+const MESSAGE_WATCH_REATTACH_MS = 1_000;
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const sleepUntilAborted = (ms: number, signal: AbortSignal) =>
@@ -35,14 +35,6 @@ const sleepUntilAborted = (ms: number, signal: AbortSignal) =>
     }
     signal.addEventListener('abort', done, { once: true });
   });
-// Timeline writes in this process wake the wait immediately. This bounded re-read only
-// covers a result committed by another runtime generation sharing the session files.
-const CROSS_PROCESS_TIMELINE_RECHECK_MS = 15_000;
-
-function clampNumber(value: number, min: number, max: number): number {
-  if (Number.isNaN(value)) return min;
-  return Math.max(min, Math.min(max, value));
-}
 
 function formatUserInterruptNotice(message: string, internalMessage: boolean): string {
   if (internalMessage) {
@@ -218,12 +210,6 @@ export class WaitTool extends BaseTool {
     const interruptOnUserMessage = Boolean((context?.sessionId ?? '').trim());
     const toolExecutionId =
       typeof args.tool_execution_id === 'string' ? args.tool_execution_id.trim() : '';
-    const pollIntervalCandidate = Number(args.poll_interval_ms);
-    const pollIntervalMs = clampNumber(
-      Number.isFinite(pollIntervalCandidate) ? pollIntervalCandidate : DEFAULT_POLL_INTERVAL_MS,
-      MIN_POLL_INTERVAL_MS,
-      MAX_POLL_INTERVAL_MS
-    );
 
     const reason =
       typeof args.x_aglit_ai_tool_reason === 'string'
@@ -363,21 +349,21 @@ export class WaitTool extends BaseTool {
       let lastKnownIsError: boolean | null = null;
       let lastKnownToolName: string | null = null;
       // Subscribe before the first read so a result written in between is never missed.
-      const watchedPaths = new Set(sessionPaths.map(value => path.resolve(value)));
       let timelineChanged = false;
       let wake: AbortController | null = null;
-      const releaseTimeline = subscribeToSessionTimelineChanges(changedPath => {
-        if (!watchedPaths.has(path.resolve(changedPath))) return;
+      const releaseTimeline = sessionPaths.map(sessionPath => subscribeToPersistedSessionTimelineChanges(sessionPath, () => {
         timelineChanged = true;
         wake?.abort();
-      });
+      }));
       const abortWake = () => wake?.abort();
       context?.abortSignal?.addEventListener('abort', abortWake);
       try {
-      while (Date.now() < deadline) {
+      while (true) {
         timelineChanged = false;
         if (context?.abortSignal?.aborted) return this.createErrorResult('Wait interrupted (session cancelled).', { windowId: 'system', toolExecutionId });
+        const atDeadline = Date.now() >= deadline;
         for (const sessionPath of [...sessionPaths].reverse()) {
+          if (atDeadline) invalidateSessionDirectory(getSessionTimelineDir(sessionPath));
           const entry = readRecentSessionTimelineEntries(sessionPath, {
             limit: 1, newestFirst: true,
             predicate: value => value.role === 'tool' && value.tool_use_id === toolExecutionId,
@@ -398,23 +384,24 @@ export class WaitTool extends BaseTool {
           break;
         }
 
-        const remainingMs = deadline - Date.now();
-        const stepMs = Math.max(
-          1,
-          Math.min(Math.max(pollIntervalMs, CROSS_PROCESS_TIMELINE_RECHECK_MS), remainingMs)
-        );
+        if (atDeadline) break;
         wake = new AbortController();
         if (timelineChanged || context?.abortSignal?.aborted) continue;
 
         if (pendingService) {
           let messageSource: string | undefined;
           // Aborting the wake signal returns without consuming a queued message.
-          const nextMessage = await pendingService.waitForMessage(sessionId, stepMs, {
-            signal: wake.signal,
-            onEntry: entry => {
-              messageSource = entry.source;
-            },
-          });
+          let nextMessage: string | null = null;
+          while (!wake.signal.aborted && Date.now() < deadline) {
+            nextMessage = await pendingService.waitForMessage(sessionId, deadline - Date.now(), {
+              signal: wake.signal,
+              onEntry: entry => {
+                messageSource = entry.source;
+              },
+            });
+            if (nextMessage !== null || wake.signal.aborted || Date.now() >= deadline) break;
+            await sleepUntilAborted(Math.min(MESSAGE_WATCH_REATTACH_MS, deadline - Date.now()), wake.signal);
+          }
           if (context?.abortSignal?.aborted) {
             return this.createErrorResult('Wait interrupted (session cancelled).', {
               windowId: 'system',
@@ -457,11 +444,11 @@ export class WaitTool extends BaseTool {
             };
           }
         } else {
-          await sleepUntilAborted(stepMs, wake.signal);
+          await sleepUntilAborted(Math.max(1, deadline - Date.now()), wake.signal);
         }
       }
       } finally {
-        releaseTimeline();
+        for (const release of releaseTimeline) release();
         context?.abortSignal?.removeEventListener('abort', abortWake);
       }
 

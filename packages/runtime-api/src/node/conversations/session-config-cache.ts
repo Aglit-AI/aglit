@@ -23,6 +23,7 @@ const SESSION_CONFIG_FILENAME = 'session-config.json';
 const MAX_ENTRIES = 16384;
 const MAX_FILE_CHARS = 2 * 1024 * 1024;
 const MAX_TOTAL_CHARS = 96 * 1024 * 1024;
+const MAX_WATCH_RETRY_MS = 30_000;
 const watchSupported = process.platform === 'darwin' || process.platform === 'win32';
 
 type Entry = { text: string | null };
@@ -31,6 +32,13 @@ const entries = new Map<string, Entry>();
 // Reads in progress per file; an invalidation marks them stale so they never store.
 const inflight = new Map<string, Set<Read>>();
 const roots = new Map<string, fs.FSWatcher | null>();
+type FileSubscription = { key: string; listener: () => void };
+type RootSubscriptions = {
+  files: Set<FileSubscription>;
+  retry?: ReturnType<typeof setTimeout>;
+  retryMs: number;
+};
+const subscriptions = new Map<string, RootSubscriptions>();
 let totalChars = 0;
 
 const storageRootOf = (filePath: string): string | null => {
@@ -78,31 +86,87 @@ const endRead = (key: string, read: Read): void => {
   if (reads.size === 0) inflight.delete(key);
 };
 
-const watchRoot = (root: string): boolean => {
+function notifyFileSubscribers(root: string, changed: string): void {
+  const listeners = subscriptions.get(root);
+  if (!listeners) return;
+  const prefix = changed + path.sep;
+  for (const { key, listener } of listeners.files) {
+    if (key !== changed && !key.startsWith(prefix)) continue;
+    try { listener(); } catch (error) {
+      console.warn('[SessionConfigCache] File change listener failed', error);
+    }
+  }
+}
+
+function retryRootWatch(root: string): void {
+  const listeners = subscriptions.get(root);
+  if (!listeners || listeners.retry) return;
+  listeners.retry = setTimeout(() => {
+    listeners.retry = undefined;
+    if (subscriptions.get(root) !== listeners) return;
+    roots.delete(root);
+    if (watchRoot(root)) {
+      listeners.retryMs = 1_000;
+      bumpPrefix(root);
+      notifyFileSubscribers(root, root);
+    } else {
+      listeners.retryMs = Math.min(listeners.retryMs * 2, MAX_WATCH_RETRY_MS);
+      retryRootWatch(root);
+    }
+  }, listeners.retryMs);
+  listeners.retry.unref();
+}
+
+function watchRoot(root: string): boolean {
   if (!watchSupported) return false;
   if (roots.has(root)) return roots.get(root) !== null;
   let watcher: fs.FSWatcher;
   try {
     watcher = fs.watch(root, { recursive: true, persistent: false }, (_event, name) => {
-      if (!name) { bumpPrefix(root); return; }
-      const changed = path.join(root, String(name));
+      const changed = name ? path.join(root, String(name)) : root;
       bump(changed);
       // A directory event (rename, removal) can replace files without a file event.
       // Per-chat files all have extensions; only extensionless paths are directories.
-      if (!path.extname(changed)) bumpPrefix(changed);
+      if (!name || !path.extname(changed)) bumpPrefix(changed);
+      notifyFileSubscribers(root, changed);
     });
   } catch {
     roots.set(root, null);
     return false;
   }
-  watcher.on('error', () => {
-    try { watcher.close(); } catch { /* already closed */ }
+  const detached = () => {
+    if (roots.get(root) !== watcher) return;
     roots.set(root, null);
+    try { watcher.close(); } catch { /* already closed */ }
     bumpPrefix(root);
-  });
+    retryRootWatch(root);
+  };
+  watcher.on('error', detached);
+  watcher.on('close', detached);
   roots.set(root, watcher);
   return true;
-};
+}
+
+export function subscribeToSessionFileChanges(filePath: string, listener: () => void): () => void {
+  const key = path.resolve(filePath);
+  const root = storageRootOf(key);
+  if (!watchSupported || !root) return () => {};
+  let listeners = subscriptions.get(root);
+  if (!listeners) {
+    listeners = { files: new Set(), retryMs: 1_000 };
+    subscriptions.set(root, listeners);
+  }
+  const subscription = { key, listener };
+  listeners.files.add(subscription);
+  if (!watchRoot(root)) retryRootWatch(root);
+  return () => {
+    if (subscriptions.get(root) !== listeners) return;
+    listeners.files.delete(subscription);
+    if (listeners.files.size > 0) return;
+    if (listeners.retry) clearTimeout(listeners.retry);
+    subscriptions.delete(root);
+  };
+}
 
 function remember(key: string, text: string | null): void {
   if (text !== null && text.length > MAX_FILE_CHARS) return;
@@ -191,6 +255,8 @@ export function resetSessionConfigCache(): void {
   entries.clear();
   inflight.clear();
   totalChars = 0;
+  for (const listeners of subscriptions.values()) if (listeners.retry) clearTimeout(listeners.retry);
+  subscriptions.clear();
   for (const watcher of roots.values()) { try { watcher?.close(); } catch { /* closed */ } }
   roots.clear();
 }

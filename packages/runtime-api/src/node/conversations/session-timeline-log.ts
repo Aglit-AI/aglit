@@ -18,11 +18,13 @@ import {
 } from './session-timeline-manifest';
 import * as fs from 'fs';
 import * as path from 'path';
+import { randomUUID } from 'crypto';
 import {
   invalidateSessionDirectory,
   invalidateSessionFile,
   readSessionFileText,
   readSessionFileTextAsync,
+  subscribeToSessionFileChanges,
 } from './session-config-cache';
 
 import type { ConversationLogEntry } from '@aglit-ai/types';
@@ -76,6 +78,31 @@ export const getSessionTimelineDir = (sessionPath: string): string =>
 const getSessionTimelineManifestPath = (sessionPath: string): string =>
   path.join(getSessionTimelineDir(sessionPath), SESSION_TIMELINE_MANIFEST_FILE);
 
+export function subscribeToPersistedSessionTimelineChanges(sessionPath: string, listener: () => void): () => void {
+  const resolvedPath = path.resolve(sessionPath);
+  const timelineDir = getSessionTimelineDir(resolvedPath);
+  let notification: ReturnType<typeof setTimeout> | undefined;
+  const notify = () => {
+    if (notification) return;
+    notification = setTimeout(() => {
+      notification = undefined;
+      invalidateSessionDirectory(timelineDir);
+      listener();
+    }, 25);
+    notification.unref();
+  };
+  const releaseFile = subscribeToSessionFileChanges(getSessionTimelineManifestPath(resolvedPath), notify);
+  const releaseLocal = subscribeToSessionTimelineChanges(changedPath => {
+    if (path.resolve(changedPath) === resolvedPath) notify();
+  });
+  invalidateSessionDirectory(timelineDir);
+  return () => {
+    releaseFile();
+    releaseLocal();
+    if (notification) clearTimeout(notification);
+  };
+}
+
 const getSessionTimelineChunkPath = (sessionPath: string, chunkId: number): string =>
   path.join(getSessionTimelineDir(sessionPath), buildChunkFileName(chunkId));
 
@@ -119,8 +146,13 @@ const writeSessionTimelineManifest = (
   const timelineDir = getSessionTimelineDir(sessionPath);
   fs.mkdirSync(timelineDir, { recursive: true });
   const manifestPath = getSessionTimelineManifestPath(sessionPath);
+  const temporary = `${manifestPath}.${randomUUID()}.tmp`;
   try {
-    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf-8');
+    fs.writeFileSync(temporary, JSON.stringify(manifest, null, 2), { flag: 'wx', mode: 0o600 });
+    fs.renameSync(temporary, manifestPath);
+  } catch (error) {
+    try { fs.unlinkSync(temporary); } catch { /* no temporary manifest remains */ }
+    throw error;
   } finally {
     invalidateSessionFile(manifestPath);
   }
