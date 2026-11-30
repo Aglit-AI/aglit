@@ -116,3 +116,8 @@ export function MobileEmployeeLoginFooter({ onClose }: { onClose(): void }) {
     {signInError && <p role="alert" className="px-3 py-2 text-xs text-[var(--aglit-color-danger)]">{signInError}</p>}
   </footer>;
 }
+
+/** Pairing must not trap the native app on a previously selected computer. */
+export function MobilePairingComputerSelector() {
+  return <MobileComputerEmployees includeRemote={false} showLocalManagement={false} onClose={() => {}} />;
+}
