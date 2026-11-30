@@ -826,6 +826,29 @@ const hasUsableVisualFrame = (snapshot: LiveStreamSnapshot): boolean => {
   });
 };
 
+// Every snapshot line in the event tail repeats the same immutable frame files.
+// Remember files seen recently; missing files are always re-checked.
+const FRAME_EXISTS_REUSE_MS = 5000;
+const recentlyExistingFrames = new Map<string, number>();
+const frameFileExists = async (filePath: string): Promise<boolean> => {
+  const now = Date.now();
+  const seenAt = recentlyExistingFrames.get(filePath);
+  if (seenAt !== undefined && now - seenAt < FRAME_EXISTS_REUSE_MS) {
+    return true;
+  }
+  const exists = await fs.promises.access(filePath).then(
+    () => true,
+    () => false
+  );
+  if (exists) {
+    if (recentlyExistingFrames.size >= 8192) recentlyExistingFrames.clear();
+    recentlyExistingFrames.set(filePath, now);
+  } else {
+    recentlyExistingFrames.delete(filePath);
+  }
+  return exists;
+};
+
 const framePathExistsForSession = async (
   framePath: string,
   sessionId: string,
@@ -835,10 +858,7 @@ const framePathExistsForSession = async (
     return false;
   }
   if (path.isAbsolute(framePath)) {
-    return fs.promises.access(framePath).then(
-      () => true,
-      () => false
-    );
+    return frameFileExists(framePath);
   }
 
   const sessionAssetPrefixes = [
@@ -866,10 +886,7 @@ const framePathExistsForSession = async (
         }
       });
     const assetPath = path.join(sessionPath, ...decodedSegments);
-    return fs.promises.access(assetPath).then(
-      () => true,
-      () => false
-    );
+    return frameFileExists(assetPath);
   }
 
   return true;
