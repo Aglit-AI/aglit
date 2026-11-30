@@ -4,6 +4,7 @@
 // build outputs are released from the lane; unpublished, uncertain, busy or superseded
 // lanes are kept, as are rollback copies and everything that is not a build output.
 // Runs on a disposable git fixture only. Usage: node scripts/dev/validate-pipeline-step-release.cjs
+// Developer-only validation: not shipped in any release artifact.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
