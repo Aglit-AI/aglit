@@ -60,13 +60,31 @@ async function verifiedFile(file:string,size:number,digest:string,retain=false):
     if(retain){retained=true;return value}
   }finally{if(!retained)await handle.close()}
 }
-async function seedLocalDevelopmentImage(source:string,imageDigest:string):Promise<void> {
-  const cache=process.env.AGLIT_DEV_MAC_VM_IMAGE_CACHE;
-  if(!cache||app?.isPackaged!==false||process.env.AGLIT_LOCAL_DESKTOP_VM!=='1')return;
-  await directory(cache);
+function desktopImageCache(admission:Readonly<AdmittedMacStoreRuntime>,imageDigest:string):string {
+  return path.join(admission.vmRoot,'.image-cache',customerMacVendorImageForDigest(imageDigest).digest);
+}
+async function cacheDirectory(value:string):Promise<void> {
+  try{await fs.promises.mkdir(value,{mode:0o700})}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error}
+  await directory(value);
+}
+async function copyCacheFile(from:string,to:string,size:number):Promise<void> {
+  try{await fs.promises.copyFile(from,to,fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE_FORCE)}
+  catch(error){
+    const code=(error as NodeJS.ErrnoException).code;
+    if(code==='EEXIST')return;
+    if(!['EXDEV','ENOTSUP','EOPNOTSUPP','ENOSYS'].includes(code??''))throw error;
+    const capacity=await fs.promises.statfs(path.dirname(to),{bigint:true});
+    if(capacity.bavail*capacity.bsize<BigInt(size)+10_000_000_000n)return;
+    try{await fs.promises.copyFile(from,to,fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE)}
+    catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error}
+  }
+}
+async function seedDesktopImage(source:string,imageDigest:string,cache:string,explicit:boolean):Promise<void> {
+  try{await directory(cache)}catch(error){if(!explicit&&(error as NodeJS.ErrnoException).code==='ENOENT')return;throw error}
   const image=customerMacVendorImageForDigest(imageDigest);
   const manifestPath=path.join(cache,'manifest.json');
-  const manifest=await verifiedFile(manifestPath,image.manifestBytes,imageDigest,true);
+  let manifest:HeldVerifiedFile|undefined;
+  try{manifest=await verifiedFile(manifestPath,image.manifestBytes,imageDigest,true)}catch(error){if(!explicit&&(error as NodeJS.ErrnoException).code==='ENOENT')return;throw error}
   if(!manifest)throw refused();
   try{
     const contents=Buffer.alloc(image.manifestBytes);
@@ -81,7 +99,8 @@ async function seedLocalDevelopmentImage(source:string,imageDigest:string):Promi
       try{
         const stat=await fs.promises.lstat(from);
         if(!stat.isFile()||stat.uid!==process.getuid?.()||(stat.mode&0o077)||stat.size!==layer.size)throw refused();
-        await fs.promises.copyFile(from,path.join(source,name),fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE);
+        if(explicit)await fs.promises.copyFile(from,path.join(source,name),fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE);
+        else await copyCacheFile(from,path.join(source,name),layer.size);
       }catch(error){if(!['ENOENT','EEXIST'].includes((error as NodeJS.ErrnoException).code??''))throw error}
     }
   }finally{await manifest.handle.close()}
@@ -162,7 +181,10 @@ export async function verifyCustomerMacStoreImageCache(vmDirectory:string,imageD
   const finish=(bytes:number)=>{const receipt=Object.freeze({bytes});imageVerifications.set(receipt,value);return receipt};
   try{
     await directory(vmDirectory);const source=path.join(vmDirectory,'source');
-    if(localImageRuntime(admission))await seedLocalDevelopmentImage(source,imageDigest);
+    if(isAdmittedMacVmRuntime(admission)&&admission.mode==='desktop'){
+      const explicit=localImageRuntime(admission)&&process.env.AGLIT_DEV_MAC_VM_IMAGE_CACHE;
+      await seedDesktopImage(source,imageDigest,explicit||desktopImageCache(admission,imageDigest),Boolean(explicit));
+    }
     try{await directory(source)}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return finish(0);throw error}
     const file=path.join(source,'manifest.json');let held:HeldVerifiedFile|undefined;
     try{held=await verifiedFile(file,image.manifestBytes,image.digest,true)}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return finish(0);throw error}
@@ -200,6 +222,16 @@ export async function retireCustomerMacStoreImageSource(options:Readonly<{
     const bytes=Buffer.alloc(image.manifestBytes),read=await manifest.handle.read(bytes,0,bytes.length,0);
     if(read.bytesRead!==bytes.length)throw refused();await assertVerifiedFile(manifest);
     const layers=macStoreVendorLayers(bytes,options.imageDigest);
+    let cache:string|undefined;
+    if(isAdmittedMacVmRuntime(admission)&&admission.mode==='desktop'){
+      try{
+        const candidate=desktopImageCache(admission,options.imageDigest);
+        await cacheDirectory(path.dirname(candidate));await cacheDirectory(candidate);await live();await assertVerifiedFile(manifest);
+        try{await fs.promises.writeFile(path.join(candidate,'manifest.json'),bytes,{flag:'wx',mode:0o600})}
+        catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;await verifiedFile(path.join(candidate,'manifest.json'),bytes.length,image.digest)}
+        cache=candidate;
+      }catch{console.warn('Desktop macOS image cache is unavailable; continuing setup cleanup')}
+    }
     for(const layer of layers){
       await live();let file:HeldVerifiedFile|undefined;
       try{file=await verifiedFile(path.join(source,layer.digest.slice(7)+'.blob'),layer.size,layer.digest.slice(7),true)}
@@ -207,6 +239,11 @@ export async function retireCustomerMacStoreImageSource(options:Readonly<{
       if(!file)throw refused();
       try{
         await live();await assertVerifiedFile(manifest);await assertVerifiedFile(file);
+        if(cache){
+          try{await directory(cache);await copyCacheFile(file.file,path.join(cache,path.basename(file.file)),layer.size)}
+          catch{cache=undefined;console.warn('Desktop macOS image could not be retained in the cache')}
+          await live();await assertVerifiedFile(file);
+        }
         await fs.promises.unlink(file.file);removedBytes+=layer.size;removedFiles++;
       }finally{await file.handle.close()}
     }
@@ -235,6 +272,13 @@ export async function acquireCustomerMacStoreImage(options:Readonly<{
     const source=path.join(options.directory,'source');
     try{await fs.promises.mkdir(source,{mode:0o700})}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error}
     await directory(source);
+    if(options.verification.bytes===image.compressedBytes){
+      for(const file of verified.held.values()){
+        options.signal.throwIfAborted();await options.assertLive();await assertVerifiedFile(file);
+      }
+      options.progress(image.compressedBytes,'verify');
+      options.signal.throwIfAborted();await options.assertLive();await options.importImage();return;
+    }
     const auth=await fetch(`${registry}/token?service=ghcr.io&scope=repository:${repository}:pull`,{redirect:'error',credentials:'omit',signal:options.signal,headers:{'Accept-Encoding':'identity'}});
     const authBytes=await bytes(auth,32768);
     let token:string;

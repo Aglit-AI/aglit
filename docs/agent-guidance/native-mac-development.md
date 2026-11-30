@@ -42,7 +42,13 @@ from an existing Desktop build. For registration, include
 build or its Pipeline CLI capsule cache. The guest still verifies its bootstrap,
 and Desktop checks the CLI archive against its descriptor. VM setup downloads
 the same pinned vendor image as packaged Desktop.
-To reuse an existing OCI prefetch, set `AGLIT_DEV_MAC_VM_IMAGE_CACHE` to the
+Desktop Dev and packaged Desktop retain verified OCI layers under
+`.image-cache/<manifest-digest>` in their respective native VM roots. A new VM
+reuses complete layers from that cache, verifies every digest, and skips the
+registry when no layers are missing. The cache keeps the compressed image on
+disk; the VM still needs space for its expanded disk and the normal reserve.
+
+To seed Dev from an existing OCI prefetch, set `AGLIT_DEV_MAC_VM_IMAGE_CACHE` to the
 absolute path of a private directory containing `manifest.json` and completed
 `<sha256>.blob` layers. Dev stages those layers into the new VM's source
 directory and verifies their digests before importing them. An IPSW is not
