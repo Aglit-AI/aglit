@@ -24,7 +24,7 @@ import type { SendMessageAttachmentInput } from '../api/runtime-api';
 
 /** Progress and failure wording for the result line: "Cancelling EFTO-1…", "Cancel failed: …". */
 const ACTION_WORDS = { send: ['Sending to', 'Send failed'], cancel: ['Cancelling', 'Cancel failed'], reassign: ['Reassigning', 'Reassign failed'], complete: ['Completing', 'Completion failed'] } as const;
-const taskActionClass = `${glassButtonClass} min-h-11 min-w-0 px-3 text-xs sm:text-sm`;
+const taskActionClass = `${glassButtonClass} min-h-11 min-w-0 whitespace-nowrap !px-2 !text-[11px] sm:!text-xs`;
 
 function CancelTaskReasons({ disabled, onSelect }: { disabled: boolean; onSelect: (reason: TaskCancellationResolution) => void }) {
   const [open, setOpen] = useState(false);
@@ -253,8 +253,12 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
       {latestReply && row.lastReplyTruncated && <p className="text-xs text-[var(--aglit-color-secondary)]">Open the task chat to read the rest of the reply.</p>}
     </div>
     <NotificationActions>
+    <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={sessionId}
+      attachmentStorageKey={attachmentKey} followUpMessage={draft} onMessageChange={setDraft}
+      onSendClick={() => void send()}
+      followUpDisabled={locked} isLoadingOverride={busy === 'send'} placeholder="Tell it what to do…" /></div>
     {taskId ? <div className="space-y-2">
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="flex flex-wrap items-center justify-end gap-1 sm:gap-2">
         <TaskContinueButton disabled={locked} className={taskActionClass} onClick={sendContinue} />
         <div className="flex min-w-0">
           <button type="button" disabled={locked} onClick={() => cancelTask()} className={`${taskActionClass} flex-1 rounded-r-none`}>
@@ -281,10 +285,6 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
       </div>}
       <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />
     </div> : <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />}
-    <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={sessionId}
-      attachmentStorageKey={attachmentKey} followUpMessage={draft} onMessageChange={setDraft}
-      onSendClick={() => void send()}
-      followUpDisabled={locked} isLoadingOverride={busy === 'send'} placeholder="Tell it what to do…" /></div>
     </NotificationActions>
   </>;
 
