@@ -36,7 +36,9 @@ export async function executeEmployeeTaskOperation(args: Record<string, unknown>
   readOptions?: { deadlineAt: number }): Promise<CallToolResult> {
   if (!actions.has(String(args.action))) throw Error('Unsupported employee task operation');
   const selected = await target(args, context);
-  const canonical = Object.fromEntries(Object.entries(args).filter(([key]) => key !== 'employee_id'));
+  const canonical = { ...args };
+  delete canonical.employee_id;
+  if (canonical.action === 'cancel') delete canonical.reason;
   const signal = readOptions
     ? AbortSignal.any([...(selected.context.abortSignal ? [selected.context.abortSignal] : []),
       AbortSignal.timeout(Math.max(1, readOptions.deadlineAt - Date.now()))])
