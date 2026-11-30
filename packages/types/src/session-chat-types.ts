@@ -600,6 +600,10 @@ export interface SubsessionSummary {
   toolPresentation?: ToolPresentation;
   childSessionId: string;
   childEmployeeId: string;
+  childDeviceId?: string;
+  taskId?: string;
+  ticketId?: string;
+  taskStatus?: string;
   title: string;
   status: 'queued' | 'active' | 'paused' | 'completed' | 'error';
   createdAt: string;

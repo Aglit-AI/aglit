@@ -1,6 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import http2, { type ClientHttp2Session, type ClientHttp2Stream } from 'node:http2';
 import { Duplex, Writable, type Readable } from 'node:stream';
@@ -10,6 +9,7 @@ import guestArchive from '../../host-setup-shared/src/contracts/customer-mac-sto
 import transport from '../electron/customer-tart-bootstrap-transport.schema.json';
 import diagnosticSchema from './customer-tart-bootstrap-diagnostic.schema.json';
 import { parseFactoryJson, validateCustomerMacFactoryRequest, validateCustomerMacFactorySourceValue } from './customer-mac-factory-contract';
+import type { AdmittedMacStoreRuntime } from '../electron/customer-mac-store-runtime';
 
 // Interoperability field facts from the pinned public protocol, not a general Exec adapter.
 // Existing desktop dependency protobufjs7.5.6 is reused; no new runtime dependency.
@@ -41,6 +41,7 @@ export interface CustomerTartBootstrapOptions {
   /** Private main-owned native connection, never renderer/request data. The
    * helper still checks its actual Apple publisher, parent and original peer. */
   macStoreRelay?:Readonly<{nonce:string;vmId:string;configurationSha256:string}>;
+  macVmRuntime?:Readonly<AdmittedMacStoreRuntime>;
 }
 // Internal-only result: the admitted native relay closed before an RPC existed.
 class StartupRelayClosed extends Error {}
@@ -53,29 +54,29 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
 }
 /** Separate closed vendor command. No caller-supplied command, argv or shell. */
 export async function runCustomerMacStoreVendorBootstrap(options:CustomerTartBootstrapOptions,archive:Readonly<{archiveBytes:number;archiveSha256:string;bytes:number;sha256:string}>):Promise<string> {
-  if(process.platform!=='darwin'||(process as NodeJS.Process&{readonly mas?:boolean}).mas!==true||!options.macStoreRelay)throw failed();
+  if(process.platform!=='darwin'||!options.macStoreRelay)throw failed();
   validateCustomerMacFactorySourceValue(parseFactoryJson(options.input.toString('utf8')),vendorRequestSchema);
   return runBootstrap(options,guestArchive.guestBootstrapCommand(archive));
 }
 /** Fixed read-only stock-guest observations; no caller-selected program/argv. */
 export async function runCustomerMacStoreIdentity(options:CustomerTartBootstrapOptions):Promise<string> {
-  if(process.platform!=='darwin'||(process as NodeJS.Process&{readonly mas?:boolean}).mas!==true||!options.macStoreRelay||options.input.length!==0)throw failed();
+  if(process.platform!=='darwin'||!options.macStoreRelay||options.input.length!==0)throw failed();
   return runBootstrap(options,{name:'/usr/sbin/ioreg',args:['-rd1','-c','IOPlatformExpertDevice']});
 }
 export async function runCustomerMacStoreAddress(options:CustomerTartBootstrapOptions):Promise<string> {
-  if(process.platform!=='darwin'||(process as NodeJS.Process&{readonly mas?:boolean}).mas!==true||!options.macStoreRelay||options.input.length!==0)throw failed();
+  if(process.platform!=='darwin'||!options.macStoreRelay||options.input.length!==0)throw failed();
   return runBootstrap(options,{name:'/usr/sbin/ipconfig',args:['getifaddr','en0']});
 }
 /** Completed enrollment only: read the original guest's public receipt. This
  * never invokes the bootstrap worker or reads its pending credential state. */
 export async function runCustomerMacStoreBootstrapReceipt(options:CustomerTartBootstrapOptions):Promise<string> {
-  if(process.platform!=='darwin'||(process as NodeJS.Process&{readonly mas?:boolean}).mas!==true||!options.macStoreRelay||options.input.length!==0)throw failed();
+  if(process.platform!=='darwin'||!options.macStoreRelay||options.input.length!==0)throw failed();
   const receipt=await runBootstrap(options,{name:'/usr/bin/sudo',args:['-n','/bin/cat','/private/var/db/aglit-customer-vendor/receipt.json']});
   if(Buffer.byteLength(receipt)>8192)throw failed();
   return receipt;
 }
 export async function runCustomerMacStoreAdminProbe(options:CustomerTartBootstrapOptions):Promise<void> {
-  if(process.platform!=='darwin'||(process as NodeJS.Process&{readonly mas?:boolean}).mas!==true||!options.macStoreRelay||options.input.length!==0)throw failed();
+  if(process.platform!=='darwin'||!options.macStoreRelay||options.input.length!==0)throw failed();
   const uid=await runBootstrap(options,{name:'/usr/bin/id',args:['-u']});
   if(uid!=='501')throw failed();
   const elevated=await runBootstrap(options,{name:'/usr/bin/sudo',args:['-n','/usr/bin/true']});
@@ -140,12 +141,18 @@ async function runConnection(options: CustomerTartBootstrapOptions,command:Reado
   if (!Number.isSafeInteger(peerPid) || peerPid < 1 || !guardianPid || !uid || budget < 1 || options.signal.aborted ||
       options.vmChild.exitCode !== null || options.vmChild.signalCode !== null) throw failed();
   const store=options.macStoreRelay;
-  if(store&&(process.platform!=='darwin'||(process as NodeJS.Process&{readonly mas?:boolean}).mas!==true||
-    Object.keys(store).sort().join(',')!=='configurationSha256,nonce,vmId'||
-    !/^[a-f0-9]{64}$/.test(store.nonce)||!/^[a-f0-9]{64}$/.test(store.configurationSha256)||
-    !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(store.vmId)||
-    options.cloneDirectory!==path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms',store.vmId)||
-    path.basename(options.helper)!=='store-vm-engine'||peerPid!==guardianPid))throw failed();
+  let nativeEnvironment: NodeJS.ProcessEnv = {};
+  if (store) {
+    const { isAdmittedMacVmRuntime, nativeMacVmRelayEnvironment } = await import('../electron/customer-mac-store-runtime');
+    const runtime = options.macVmRuntime;
+    if (!isAdmittedMacVmRuntime(runtime)||
+        Object.keys(store).sort().join(',')!=='configurationSha256,nonce,vmId'||
+        !/^[a-f0-9]{64}$/.test(store.nonce)||!/^[a-f0-9]{64}$/.test(store.configurationSha256)||
+        !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(store.vmId)||
+        options.cloneDirectory!==path.join(runtime.vmRoot,store.vmId)||options.helper!==runtime.helper||
+        path.basename(options.helper)!=='store-vm-engine'||peerPid!==guardianPid)throw failed();
+    nativeEnvironment = nativeMacVmRelayEnvironment(runtime);
+  }
   const socket = await fs.promises.lstat(options.cloneDirectory + (store?'/agent.sock':'/control.sock'), { bigint: true });
   if (!socket.isSocket() || socket.uid !== BigInt(uid)) throw failed();
   await options.assertLive();
@@ -154,7 +161,7 @@ async function runConnection(options: CustomerTartBootstrapOptions,command:Reado
       options.vmChild.exitCode !== null || options.vmChild.signalCode !== null) throw failed();
   options.onPhase?.('helper-launch');
   const child = spawn(options.helper, store?['--connect']:['--stdio', String(peerPid), String(process.pid), String(budget), String(guardianPid)], {
-    cwd: options.cloneDirectory, env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' },
+    cwd: options.cloneDirectory, env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', ...nativeEnvironment },
     stdio: ['pipe', 'pipe', 'ignore', 'pipe'],
   });
   let session: ClientHttp2Session | undefined; let request: ClientHttp2Stream | undefined; let relay: Duplex | undefined;

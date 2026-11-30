@@ -13,6 +13,9 @@ import { listSchemaActionNames } from '../../utils/tool-action-allowlist';
 import { compactCodexToolCatalogue } from './codex-tool-schema-compaction';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import { ToolsProviderService } from '../tool/tools-provider-service';
+import { ComputerMetricsService } from '../core/computer-metrics-service';
+import { attachResourcePressureHint } from '../tool/resource-pressure-hint';
+import { appendMcpControlMessages } from '../../standalone/mcp-tool-business-output';
 import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { BaseRouter } from '../../utils/base-router';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -140,7 +143,14 @@ export async function createCodexRuntimeTools(employeeId: string, sessionId: str
           throw new Error(response.error.message || 'Tool execution failed');
         }
         if (!response?.result) throw new Error('Runtime did not return a tool result');
-        return response.result;
+        const result: CallToolResult = response.result;
+        if (name === 'p1_chat' && args.action === 'queue_message') return result;
+        const withHint = attachResourcePressureHint(result, `${employeeId}:${sessionId}`, () =>
+          container.resolve(ComputerMetricsService).getMetrics()
+        );
+        return withHint === result
+          ? result
+          : appendMcpControlMessages({ ...withHint }, { x_aglit_ai_hint: withHint._meta?.x_aglit_ai_hint });
       });
     },
   };

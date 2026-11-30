@@ -25,6 +25,10 @@ export interface AdmittedMacStoreRuntime {readonly mode:'store'|'desktop';readon
 const denied = () => Error('Signed macOS VM runtime is unavailable');
 const localDevelopment = () => process.platform === 'darwin' && app?.isPackaged === false && process.env.AGLIT_LOCAL_DESKTOP_VM === '1';
 const engineEnvironment = () => ({PATH:'/usr/bin:/bin:/usr/sbin:/sbin', ...(localDevelopment() ? {AGLIT_LOCAL_DESKTOP_VM:'1'} : {})});
+export function nativeMacVmRelayEnvironment(runtime:Readonly<AdmittedMacStoreRuntime>):NodeJS.ProcessEnv {
+  if(!isAdmittedMacVmRuntime(runtime)||(runtime.mode==='store')!==isCustomerMacStoreRuntime())throw denied();
+  return runtime.mode==='desktop'?engineEnvironment():{};
+}
 function held(file:string,maximum:number):Buffer {
   const s=fs.lstatSync(file),stamp=(v:fs.Stats)=>[v.dev,v.ino,v.uid,v.gid,v.mode,v.nlink,v.size,v.mtimeMs,v.ctimeMs].join(':');
   if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||![0,process.getuid?.()].includes(s.uid)||(s.mode&0o022)||s.size<1||s.size>maximum||fs.realpathSync(file)!==file)throw denied();
@@ -391,7 +395,7 @@ export class CustomerMacStoreVm {
         if(createHash('sha256').update(config).digest('hex')!==this.identity.configurationSha256||typeof value.bootstrapArchiveSha256!=='string'||!/^[a-f0-9]{64}$/.test(value.bootstrapArchiveSha256)||currentBootstrap&&value.bootstrapArchiveSha256!==this.admission.bootstrapArchiveSha256)throw denied();
         const archive=held(path.join(this.directory,'bootstrap/customer-vendor-bootstrap.zip'),1048832);
         if(createHash('sha256').update(archive).digest('hex')!==value.bootstrapArchiveSha256)throw denied();
-      },macStoreRelay:{nonce:this.nonce,vmId:this.identity.vmId,configurationSha256:this.identity.configurationSha256}};
+      },macVmRuntime:this.admission,macStoreRelay:{nonce:this.nonce,vmId:this.identity.vmId,configurationSha256:this.identity.configurationSha256}};
   }
   /** Cold source reloads must observe guestDidStop, not a saved RAM image. */
   async waitForGuestShutdown():Promise<void> {

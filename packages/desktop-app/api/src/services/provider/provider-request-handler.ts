@@ -1729,6 +1729,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     let terminalProviderFailureObserved = false;
     // Why the turn failed before a provider ran (model or account selection, setup).
     let handlerFailureDetail: string | null = null;
+    let accountResolutionFailureProvider: Provider | undefined;
     let persistedProviderFailure: { id: string; content: string; timestamp: string } | undefined;
     let finalizeQueuedMessage: (status: 'completed' | 'failed') => Promise<void> = async () => {};
 
@@ -3207,8 +3208,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           !isDesktopAppQuitting()
         ) {
           providerFailureNotePersisted = true;
+          const failureProvider = accountResolutionFailureProvider ?? effectiveProviderForAgent;
           const failureReason = terminalPolicyFailure?.message ?? lastProviderErrorMessage ?? handlerFailureDetail ??
-            buildProviderFallbackMessage(effectiveProviderForAgent, providerErrorDetailHint);
+            buildProviderFallbackMessage(failureProvider, providerErrorDetailHint);
           const detail = failureAccountLabel && (terminalPolicyFailure || lastProviderErrorMessage)
             ? `${failureReason}\n\n${failureAccountLabel}` : failureReason;
           const content = `${detail}\n\nNothing was changed. Send your message again to retry.`;
@@ -3219,7 +3221,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             const previousMetadata = previousFailure?.metadata;
             if (previousFailure?.role === 'assistant' && previousFailure.content === content &&
                 'id' in previousFailure && typeof previousFailure.id === 'string' &&
-                previousMetadata?.provider === effectiveProviderForAgent && previousMetadata &&
+                previousMetadata?.provider === failureProvider && previousMetadata &&
                 'persistedProviderFailure' in previousMetadata && previousMetadata.persistedProviderFailure === true) {
               persistedProviderFailure = { id: previousFailure.id, content, timestamp: previousFailure.timestamp };
             } else {
@@ -3230,7 +3232,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 content,
                 timestamp: new Date().toISOString(),
                 metadata: { messageType: 'message', providerEventType: 'provider_error',
-                  provider: effectiveProviderForAgent, persistedProviderFailure: true },
+                  provider: failureProvider, persistedProviderFailure: true },
               } as never);
               persistedProviderFailure = { id, content, timestamp: entry.timestamp };
               emitEventToSession(actualSessionId, { type: 'message_added', message: entry });
@@ -3668,6 +3670,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         modelAccountUnavailable = error instanceof Error &&
           ['Selected model account is unavailable', 'Preferred model account is unavailable for this provider'].includes(error.message.split('\n', 1)[0]);
         if (!isExplicitUserFollowUp || !pendingUserMessageService || !modelAccountUnavailable) {
+          accountResolutionFailureProvider = selectedAccountProvider;
           throw error;
         }
         await queueFollowUpMessage(actualSessionId, query, 'model_account_rotation');
@@ -5740,6 +5743,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             `data: ${JSON.stringify({
               type: 'error',
               error: error instanceof Error ? error.message : 'Unknown error',
+              ...(accountResolutionFailureProvider ? { provider: accountResolutionFailureProvider } : {}),
               ...(persistedProviderFailure ? {
                 messageId: persistedProviderFailure.id,
                 message: persistedProviderFailure.content,

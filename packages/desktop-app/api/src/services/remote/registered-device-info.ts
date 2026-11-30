@@ -176,12 +176,7 @@ const getMacDeviceModelSpecs = async (): Promise<Partial<RegisteredDeviceSpecs>>
     const cpuModel = sanitizeRegisteredDeviceModelText(
       parseSystemProfilerField(raw, 'Chip') || parseSystemProfilerField(raw, 'Processor Name')
     );
-    const marketingName =
-      modelName && cpuModel && !modelName.toLowerCase().includes(cpuModel.toLowerCase())
-        ? `${modelName} (${cpuModel})`
-        : undefined;
     return {
-      ...(marketingName ? { marketingName } : {}),
       ...(modelName ? { modelName } : {}),
       ...(model ? { model } : {}),
       ...(hardwareModel && hardwareModel !== model ? { hardwareModel } : {}),

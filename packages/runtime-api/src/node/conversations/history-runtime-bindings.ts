@@ -15,7 +15,7 @@ export interface HistoryLiveStreams {
 }
 export type HistoryApprovals = Pick<PausedToolService, 'getSessionPausedAction' | 'hasExecutionOwner' | 'getSessionPendingApprovals'>;
 export interface HistoryTasks {
-  getTask(taskId: string): Promise<{ name?: string; requestedByEmail?: string | null } | null>;
+  getTask(taskId: string): Promise<{ name?: string; requestedByEmail?: string | null; ticketId?: string; status?: string } | null>;
   syncChatSessionTaskMetadata(sessionId: string, updates: { title: string }): Promise<unknown>;
   applyChatSessionTaskLifecycleEvent(sessionId: string, event: 'user_message', text: string): Promise<unknown>;
 }

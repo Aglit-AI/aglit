@@ -85,24 +85,35 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
   }
 
   async function connect(computer:VmComputer,provision:boolean):Promise<VmResult> {
+    let stage = 'open profile';
     try{
       const context=await open(computer,provision);
       if(!context)return failed('The original macOS VM profile is unavailable.');
       if (provision) {
+        stage = 'reconcile setup';
         const original = await context.custody.current();
         if (original.state === 'new' || (original.state === 'setup' && await context.custody.inspectDesktop() === 'setup-stopped'))
           await context.custody.create(computer.resources);
         else if (original.state !== 'enrolled' || await context.custody.inspectDesktop() !== 'stopped')
           return failed('The original macOS VM could not confirm it was safe to resume setup.');
       } else if(!await context.ready())return failed('Finish setup for the original macOS VM before restarting it.');
+      stage = 'load enrolled guest options';
       const options=await context.custody.options();
-      if (provision) await context.custody.ensureDesktopDisk(computer.resources.diskGB);
+      if (provision) {
+        stage = 'verify disk capacity';
+        await context.custody.ensureDesktopDisk(computer.resources.diskGB);
+      }
       if(options.vmId!==`aglit-${computer.id}`)throw Error('Original Desktop VM identity changed');
+      stage = 'start guest runtime';
       const runtime=await context.controller.start(options);
       if(runtime.status.state!=='ready'||runtime.status.vmId!==options.vmId)throw Error('Original VM runtime has not started');
+      stage = 'save readiness';
       await context.storage.put(namespace,bootstrapKey,options.vmId);
       return success(undefined);
-    }catch{return failed('The macOS VM or its guest runtime could not finish starting. The original files were preserved.');}
+    }catch{
+      console.error(`[Desktop macOS VM] Startup failed: ${stage}`);
+      return failed('The macOS VM or its guest runtime could not finish starting. The original files were preserved.');
+    }
   }
 
   return {

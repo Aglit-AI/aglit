@@ -4754,6 +4754,9 @@ ${toolsList}
     );
     const scan = await this.scanConversationLogLight(resolved.sessionPath);
     const sessionConfig = readSessionConfig(resolved.sessionPath);
+    const taskId = pickNonEmptyString(sessionConfig?.taskId);
+    const task = taskId ? await this.taskService.getTask(taskId).catch(() => null) : null;
+    const ticketId = pickNonEmptyString(task?.ticketId, sessionConfig?.ticketId);
     const titleOverride =
       typeof sessionConfig?.title === 'string' && sessionConfig.title.trim().length > 0
         ? sessionConfig.title.trim()
@@ -4764,6 +4767,7 @@ ${toolsList}
       resolved.sessionPath
     );
     const title =
+      pickNonEmptyString(task?.name) ??
       (titleOverride && !this.isGenericConversationTitle(titleOverride) ? titleOverride : null) ??
       scan.taskTitle ??
       this.buildTitleFromUserMessage(scan.firstUserMessage) ??
@@ -4783,6 +4787,10 @@ ${toolsList}
       ...(toolPresentation ? { toolPresentation } : {}),
       childSessionId: params.childSessionId,
       childEmployeeId: resolved.employeeId,
+      childDeviceId: getLocalSessionDeviceId() ?? undefined,
+      ...(taskId ? { taskId } : {}),
+      ...(ticketId ? { ticketId } : {}),
+      ...(task?.status ? { taskStatus: task.status } : {}),
       title,
       status,
       createdAt: metadata.createdAt.toISOString(),

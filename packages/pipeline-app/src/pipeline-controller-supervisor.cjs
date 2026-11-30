@@ -420,8 +420,8 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  // work can run before the next try. The worker persists the drain, so the hold
  // is also recorded in PROMOTION_FILE: its bounds survive an app crash or
  // force-quit, and a sweep releases it once nobody has asked for
- // PROMOTION_IDLE_MS (no staged update, or a stopped updater) or it is older
- // than PROMOTION_HOLD_MS, so admission never stays closed indefinitely.
+ // PROMOTION_IDLE_MS (no staged update, or a stopped updater). A staged native
+ // updater decides at the deadline whether to restart or release a live drain.
  //
  // A hold delays every release behind the update, including the release that
  // carries an urgent fix. So a new hold starts only when no release work is in
@@ -486,8 +486,11 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
   const held=readPromotionHold();
   if(!held||stopped)return;
   const now=Date.now();
-  if(now-held.askedAt<PROMOTION_IDLE_MS&&now-held.since<(held.limitMs??PROMOTION_HOLD_MS))return;
+  if(now-held.askedAt<PROMOTION_IDLE_MS&&(held.restartOnExpiry||now-held.since<(held.limitMs??PROMOTION_HOLD_MS)))return;
   if(!active||active.hasExited()||phase!=='active')return;
+  const proof=await active.peer.call('inspectControllerDrain');
+  if(proof?.drainId===null){clearPromotionHold(held.drainId);return;}
+  if(proof?.drainId!==held.drainId)return;
   // Back off like an in-attempt release. Without this, a hold with no staged
   // update key reopened a new 45 min drain seconds after the sweep released
   // it (Mike, 2026-11-29 21:28), so queued pipelines never got admission.
@@ -508,6 +511,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    const held=readPromotionHold();
    const key=held?.updateKey??updateKey;
    if(key!==undefined&&!/^[a-f0-9]{64}$/.test(key))throw Error('Invalid staged runtime identity');
+   const restartOnExpiry=Boolean(attempt&&updateKey&&updateKey===key);
    const budget=key?readPromotionBudget(key):null;
    const retryAt=budget?.retryAt??promotionBackoffUntil;
    if(!held&&Date.now()<retryAt)
@@ -556,7 +560,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    // A hold keeps the limit it started with across attempts and restarts.
    if(held&&Number.isFinite(held.limitMs)&&held.limitMs>=0)holdLimit=Math.min(held.limitMs,PROMOTION_HOLD_MS);
    // Recorded before inspecting, so a crash right after it is still bounded.
-   writePromotionHold({drainId:requested.drainId,since,askedAt:Date.now(),limitMs:holdLimit,updateKey:key});
+   writePromotionHold({drainId:requested.drainId,since,askedAt:Date.now(),limitMs:holdLimit,updateKey:key,restartOnExpiry});
    report('checking owners for drain '+requested.drainId,true);
    let proof;
    try{proof=await active.peer.call('inspectControllerDrain');}
@@ -586,6 +590,16 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
      [owner.kind,owner.pipelineId&&'pipeline '+owner.pipelineId,owner.runId&&'run '+owner.runId,'attempt '+owner.attemptId].filter(Boolean).join(' ')).join('; '):'';
     const holder=controllerName()+': '+owners+(named?'; '+named:'');
     if(Date.now()-since>=holdLimit){
+     if(restartOnExpiry&&!proof.operationInFlight&&!inFlight&&proof.restartBlockingOwners===0){
+      // Keep admission closed until the owning Desktop checkpoints and exits.
+      // Recovery retains the unresolved attempts and their original identities.
+      attempt.signal.throwIfAborted();
+      report('retiring Desktop with only unconfirmed owners under '+requested.drainId,true);
+      return {resume:()=>serialize(async()=>{
+       await active.peer.call('cancelControllerDrain',[requested.drainId]);
+       clearPromotionHold(requested.drainId);phase='active';
+      })};
+     }
      const failedAt=Date.now();
      promotionBackoffUntil=failedAt+(key?UPDATE_BACKOFF_MS:PROMOTION_BACKOFF_MS);
      report('releasing drain '+requested.drainId+'; '+holder,true);
