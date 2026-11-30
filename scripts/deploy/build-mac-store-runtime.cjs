@@ -68,6 +68,26 @@ function contract(desktop){
   const value=new Module(path.join(repo,contractPath),module);value.filename=path.join(repo,contractPath);value.paths=Module._nodeModulePaths(repo);
   value._compile(result.outputFiles[0].text,value.filename);return value.exports;
 }
+// Pipeline checkouts can be blob-filtered partial clones that hold only the file
+// versions they checked out. The history guards below read every prior catalog
+// version with lazy fetch disabled, so first fetch exactly the missing historical
+// blobs from the promisor remote. Git verifies each object against its id, so the
+// guards still compare the committed bytes.
+function backfillHistory(source){
+  const run=(args,input)=>execFileSync('/usr/bin/git',['--no-optional-locks','-C',repo,...args],{encoding:'utf8',input,stdio:['pipe','pipe','pipe'],maxBuffer:1048576,timeout:120000,env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1'}});
+  const missing=new Set();
+  for(const relative of [catalogPath,imageCatalogPaths[0]]){
+    for(const commit of run(['log','--full-history','--format=%H','--max-count=257',source,'--',relative]).trim().split('\n').filter(Boolean)){
+      let blob;try{blob=run(['rev-parse','--verify','--quiet',commit+':'+relative]).trim();}catch{continue;}
+      try{run(['cat-file','-e',blob]);}catch{missing.add(blob);}
+    }
+  }
+  if(!missing.size)return;
+  let remote;try{remote=run(['config','--get-regexp','^remote\\..*\\.promisor$']).trim().split('\n').find(line=>/ true$/.test(line))?.split(' ')[0].replace(/^remote\.|\.promisor$/g,'');}catch{}
+  if(!remote)failure();
+  run(['-c','fetch.negotiationAlgorithm=noop','fetch',remote,'--no-tags','--no-write-fetch-head','--recurse-submodules=no','--filter=blob:none','--stdin'],[...missing].join('\n')+'\n');
+  for(const blob of missing)run(['cat-file','-e',blob]);
+}
 // Build-time only: the installed controller never invokes Git or this history guard.
 function assertCatalogHistory(source,parseBaseline){
   clean(source);const deadline=performance.now()+30000;
@@ -116,7 +136,7 @@ async function build(options,desktop=false){
   for(const file of [output,nodeHeaders,guestManifestPath])if(typeof file!=='string'||!path.isAbsolute(file)||path.resolve(file)!==file||/[\x00-\x1f\x7f]/.test(file))failure();
   if(fs.existsSync(output))failure();privateDirectory(path.dirname(output));
   const sourceCommit=git(['rev-parse','HEAD']);clean(sourceCommit);const sourceInputs=pins(sourceCommit),parser=contract(desktop);
-  const dataNames=desktop?resourceNames:[...resourceNames,entryName];assertCatalogHistory(sourceCommit,parser.parseCustomerGuestBaseline);assertImageCatalogHistory(sourceCommit);
+  const dataNames=desktop?resourceNames:[...resourceNames,entryName];backfillHistory(sourceCommit);assertCatalogHistory(sourceCommit,parser.parseCustomerGuestBaseline);assertImageCatalogHistory(sourceCommit);
   // Admit the original signed guest source before creating outputs or compiling.
   // Sparse/missing or changed source must fail before spending native build work.
   const guestSource=admitCustomerMacVendorBootstrap(guestManifestPath);
@@ -150,7 +170,7 @@ function admit(manifestPath,sourceCommit,desktop=false){
   const bytes=read(manifestPath,65536),value=JSON.parse(bytes),root=path.dirname(manifestPath);privateDirectory(root);
   if(!value||Object.keys(value).sort().join(',')!=='dataFiles,guestManifestPath,kind,nativeFiles,sourceCommit,sourceInputs,version'||value.kind!==(desktop?desktopBuildKind:'aglit-mac-store-runtime-build-v1')||value.sourceCommit!==sourceCommit||
     !Array.isArray(value.nativeFiles)||value.nativeFiles.length!==nativeNames.length||!Array.isArray(value.dataFiles)||value.dataFiles.length!==dataNames.length||JSON.stringify(value.sourceInputs)!==JSON.stringify(pins(sourceCommit)))failure();
-  const parser=contract(desktop);assertCatalogHistory(sourceCommit,parser.parseCustomerGuestBaseline);assertImageCatalogHistory(sourceCommit);
+  const parser=contract(desktop);backfillHistory(sourceCommit);assertCatalogHistory(sourceCommit,parser.parseCustomerGuestBaseline);assertImageCatalogHistory(sourceCommit);
   const source=admitCustomerMacVendorBootstrap(value.guestManifestPath);
   const verifyCopied=directory=>{
     for(const [index,name] of nativeNames.entries())if(value.nativeFiles[index]?.path!==name||JSON.stringify(value.nativeFiles[index])!==JSON.stringify({path:name,...prefix(read(path.join(directory,name),8*1024**2),parser)}))failure();
@@ -172,6 +192,6 @@ if(require.main===module){
   const args=process.argv.slice(2),desktop=args[0]==='--desktop',names=['--output','--node-headers','--version','--guest-manifest'];
   if(desktop)args.shift();
   if(args.length!==8||names.some((name,index)=>args[index*2]!==name))throw Error('Usage: build-mac-store-runtime.cjs [--desktop] --output <new-absolute-directory> --node-headers <existing-include-directory> --version <version> --guest-manifest <signed-manifest>');
-  build({output:args[1],nodeHeaders:args[3],version:args[5],guestManifestPath:args[7]},desktop).then(result=>console.log(JSON.stringify(result))).catch(()=>{console.error('Mac Store runtime build is unconfirmed; preserve owned outputs.');process.exitCode=1;});
+  build({output:args[1],nodeHeaders:args[3],version:args[5],guestManifestPath:args[7]},desktop).then(result=>console.log(JSON.stringify(result))).catch(error=>{console.error('Mac Store runtime build is unconfirmed; preserve owned outputs.\nCause: '+String(error?.message||error).slice(0,600));process.exitCode=1;});
 }
 module.exports={build,admit,admitDesktop:(file,source)=>admit(file,source,true),assertCatalogHistory,assertImageCatalogHistory};
