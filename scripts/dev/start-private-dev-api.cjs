@@ -389,7 +389,9 @@ async function start() {
   // still rebuilds after five minutes of staleness.
   const envMs = (name, fallback) => { const v = Number(process.env[name]); return Number.isFinite(v) && v >= 0 ? v : fallback; };
   const SOURCE_QUIET_MS = envMs('AGLIT_DEV_API_SOURCE_QUIET_MS', 20_000);
-  const SOURCE_MIN_INTERVAL_MS = envMs('AGLIT_DEV_API_SOURCE_MIN_INTERVAL_MS', 120_000);
+  // Swarm agents edit shared source continuously; each swap reconnects every
+  // engine socket, so cap automatic swaps at one per five minutes.
+  const SOURCE_MIN_INTERVAL_MS = envMs('AGLIT_DEV_API_SOURCE_MIN_INTERVAL_MS', 300_000);
   const SOURCE_MAX_STALE_MS = 5 * 60_000, SOURCE_IDLE_MS = 10 * 60_000;
   let sourceStaleSince, lastSourceChangeAt = 0, lastReplaceAt = 0, lastRequestAt = performance.now(), sourceTimer;
   const scheduleSourceReplace = () => {
@@ -581,7 +583,8 @@ async function start() {
   initialHealthTimer.unref();
   watcher = require('chokidar').watch([path.join(packageRoot, 'src'), path.join(root, 'packages/types/src'),
     path.join(root, 'packages/types/schema/public-api.openapi.yaml'),
-    path.join(packageRoot, 'wrangler.toml'), path.join(packageRoot, 'wrangler.public-api.dev.toml')], {ignoreInitial: true});
+    path.join(packageRoot, 'wrangler.toml'), path.join(packageRoot, 'wrangler.public-api.dev.toml')],
+    {ignoreInitial: true, ignored: (p) => /\.(test|spec)\.[cm]?[jt]sx?$|[\\/]__tests__[\\/]/.test(p)});
   watcher.on('all', () => {
     lastSourceChangeAt = performance.now();
     sourceStaleSince ??= lastSourceChangeAt;
