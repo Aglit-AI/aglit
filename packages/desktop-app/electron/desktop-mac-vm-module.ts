@@ -110,9 +110,12 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
       stage = 'save readiness';
       await context.storage.put(namespace,bootstrapKey,options.vmId);
       return success(undefined);
-    }catch{
-      console.error(`[Desktop macOS VM] Startup failed: ${stage}`);
-      return failed('The macOS VM or its guest runtime could not finish starting. The original files were preserved.');
+    }catch(error){
+      // Name the failed step and its cause in the result: main-process console
+      // output is not captured in the Desktop logs, so a bare message hid it.
+      const detail=(error instanceof Error?error.message:String(error)).replace(/\s+/g,' ').slice(0,240);
+      console.error(`[Desktop macOS VM] Startup failed: ${stage}: ${detail}`);
+      return failed(`The macOS VM or its guest runtime could not finish starting (${stage}: ${detail}). The original files were preserved.`);
     }
   }
 
