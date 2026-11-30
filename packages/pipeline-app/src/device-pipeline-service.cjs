@@ -646,16 +646,17 @@ function createDevicePipelineService(options = {}) {
     }
     return false;
   }
-  function laneHeld(directory,exceptRunId,forRelease=false){
+  function laneHeld(directory,exceptRunId,publisher){
     const reusable=require('./pipeline-build-source.cjs');
     for(const value of Object.values(state.pipelines))for(const runId of openRunIds(value)){
       if(runId===exceptRunId)continue;
-      let run;try{run=getRunRecord(value.id,runId);}catch{if(forRelease)return true;continue;}
+      let run;try{run=getRunRecord(value.id,runId);}catch{if(publisher)return true;continue;}
       const admittedSource=run.cacheReuse?.source?.layout==='reusable-v1'?run.buildDirectory:undefined;
       for(const command of run.commands){
-        const node=run.nodes.find(item=>item.key===command.key);
+        const node=run.nodes.find(item=>item.key===command.id);
         const selected=node?.branch?reusable.buildSourceDirectory(branchCache(run,node.branch),admittedSource):run.buildDirectory;
-        if(forRelease&&selected===directory&&(command.status==='pending'||command.status==='running'||
+        if(publisher&&selected===directory&&stepRelease.mayUsePublisherRunner(publisher,node,command)&&
+          (command.status==='pending'||command.status==='running'||
           command.attempts.some(attempt=>attempt.closureConfirmed!==true)))return true;
         if(selected===directory&&command.attempts.some(attempt=>attempt.kind!=='remote'&&['running','interrupted'].includes(attempt.status)&&attempt.closureConfirmed!==true))return true;
       }
@@ -667,20 +668,15 @@ function createDevicePipelineService(options = {}) {
   function releasePublishedLanes(run){
     if(run.cacheReuse?.source?.layout!=='reusable-v1'||run.cancelRequestedAt)return;
     const reusable=require('./pipeline-build-source.cjs');
-    const nodeOf=command=>run.nodes.find(node=>node.key===command.key);
+    const nodeOf=command=>run.nodes.find(node=>node.key===command.id);
     const laneOf=node=>node?.branch?reusable.buildSourceDirectory(branchCache(run,node.branch),run.buildDirectory):run.buildDirectory;
-    const settled=new Set(['succeeded','skipped','superseded']);
     for(const command of run.commands){
       const attempt=command.attempts.at(-1),node=nodeOf(command);
       if(command.status!=='succeeded'||attempt?.kind!=='command'||attempt.closureConfirmed!==true||
         attempt.outputRelease||!stepRelease.isPublishStep(node))continue;
       try{
         const lane=laneOf(node);
-        const laneSettled=run.commands.every(other=>{
-          const otherNode=nodeOf(other);
-          return otherNode&&(laneOf(otherNode)!==lane||settled.has(other.status)&&
-            other.attempts.every(item=>item.closureConfirmed===true));
-        });
+        const laneSettled=stepRelease.publisherLaneSettled(run,node,laneOf);
         if(!laneSettled)continue;
         const directory=attemptDirectory(run,attempt);
         const launch=read(path.join(directory,'launch.json'),null);
@@ -694,7 +690,8 @@ function createDevicePipelineService(options = {}) {
         // A different source projection may have reused this lane at the same SHA.
         if(source.sourceCommit!==run.sourceCommit||!(Date.parse(source.completedAt)<=Date.parse(receipt.startedAt)))continue;
         const result=stepRelease.releasePublishedOutputs({lane,node,attempt,receipt,runId:run.id,
-          sourceCommit:run.sourceCommit,laneSettled,laneHeld:laneHeld(lane,run.id,true)});
+          sourceCommit:run.sourceCommit,laneSettled,laneHeld:laneHeld(lane,run.id,node)});
+        if(result.reason==='lane-in-use')continue;
         attempt.outputRelease={state:result.state,reason:result.reason,removed:result.removed.length,
           freedKilobytes:result.freedKilobytes,pressure:result.pressure};
       }catch(error){attempt.outputRelease={state:'retained',reason:'release-error',error:String(error?.message||error).slice(0,200)};}

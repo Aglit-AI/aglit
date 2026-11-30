@@ -34,6 +34,7 @@ const PUBLISH_SHELL = new Set([
 // Regenerable build outputs only. Dependency installs (node_modules, Pods) and
 // toolchain caches are pruned under measured pressure by the storage collector instead.
 const OUTPUT_NAMES = new Set(['build', 'dist', 'out', '.build', 'target', 'DerivedData', '.cxx', '.next', '.turbo', '.expo', '.output', 'coverage', 'release-output', 'intermediates']);
+const OUTPUT_PATHS = new Set(['packages/desktop-app/dist-remote-access', 'packages/public-api/remote-access-dist']);
 const KEEP_SEGMENTS = new Set(['node_modules', '.git', '.pnpm-store', 'Pods', '.gradle']);
 // Lane-local caches every build can recreate. Removed only below PRESSURE_FREE_BYTES.
 const PRESSURE_CACHES = ['.nx', '.gradle-local/caches/build-cache-1', '.gradle-local/caches/*/transforms'];
@@ -50,6 +51,24 @@ function publishConfirmed(receipt, attempt) {
   return !!receipt && typeof receipt === 'object' && receipt.status === 'succeeded' && receipt.closureConfirmed === true &&
     typeof attempt?.token === 'string' && receipt.token === attempt.token &&
     receipt.executionStarted === true && receipt.exitCode === 0;
+}
+
+// The publisher ran locally. A step explicitly assigned to a different
+// employee uses its own checkout. Keep ambiguous placements and any step
+// that already used this controller's local checkout.
+function mayUsePublisherRunner(publisher, other, command) {
+  return !publisher?.employeeId || !other?.employeeId || publisher.employeeId === other.employeeId ||
+    command.attempts.some(attempt => attempt.kind !== 'remote');
+}
+
+function publisherLaneSettled(run, publisher, laneOf) {
+  const lane = laneOf(publisher);
+  const settled = new Set(['succeeded', 'skipped', 'superseded']);
+  return run.commands.every(command => {
+    const node = run.nodes.find(item => item.key === command.id);
+    return node && (laneOf(node) !== lane || !mayUsePublisherRunner(publisher, node, command) ||
+      settled.has(command.status) && command.attempts.every(attempt => attempt.closureConfirmed === true));
+  });
 }
 
 function git(lane, args) {
@@ -71,7 +90,7 @@ function outputDirectories(lane, run = git) {
     if (!entry.endsWith('/')) continue;
     const parts = entry.slice(0, -1).split('/');
     if (entry.includes('\\') || parts.some(part => !part || part === '.' || part === '..' || KEEP_SEGMENTS.has(part))) continue;
-    if (!OUTPUT_NAMES.has(parts.at(-1))) continue;
+    if (!OUTPUT_NAMES.has(parts.at(-1)) && !OUTPUT_PATHS.has(parts.join('/'))) continue;
     rows.push(parts.join('/'));
   }
   return rows;
@@ -199,4 +218,5 @@ function releasePublishedOutputs(input) {
   return result;
 }
 
-module.exports = { KIND, OUTPUT_NAMES, PRESSURE_FREE_BYTES, isPublishStep, publishConfirmed, outputDirectories, pressureCacheDirectories, releasePublishedOutputs };
+module.exports = { KIND, OUTPUT_NAMES, PRESSURE_FREE_BYTES, isPublishStep, publishConfirmed, mayUsePublisherRunner,
+  publisherLaneSettled, outputDirectories, pressureCacheDirectories, releasePublishedOutputs };

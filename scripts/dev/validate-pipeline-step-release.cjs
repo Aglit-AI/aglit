@@ -58,6 +58,35 @@ const survivors = lane => ['node_modules/left-pad/build/index.js', '.env', 'rele
 const outputs = lane => ['android/app/build', 'android/app/.cxx', 'dist'].filter(dir => fs.existsSync(path.join(lane, dir)));
 const caches = lane => ['.nx', '.gradle-local/caches/build-cache-1', '.gradle-local/caches/8.14.3/transforms'].filter(dir => fs.existsSync(path.join(lane, dir)));
 
+check('Public API Staging releases Mike’s outputs while Production on Agle awaits approval', () => {
+  const { lane, commit } = fixture('public-api-on-mike');
+  const node = { key: 'staging', employeeId: 'mike', shellCommand: 'node ../cli/bin/aglit.cjs server deploy staging --apply' };
+  const production = { key: 'default', employeeId: 'agle', command: 'deploy:production:fresh' };
+  const published = key => ({ id: key, status: 'succeeded', attempts: [{ kind: 'command', closureConfirmed: true }] });
+  const pending = { id: production.key, status: 'pending', attempts: [] };
+  const run = { nodes: [{ key: 'build', employeeId: 'mike' }, node, production], commands: [published('build'), published(node.key), pending] };
+  const laneOf = () => lane;
+  assert.equal(release.publisherLaneSettled(run, node, laneOf), true);
+  for (const employeeId of [undefined, 'mike']) {
+    assert.equal(release.publisherLaneSettled({ ...run, nodes: [...run.nodes.slice(0, 2), { ...production, employeeId }] }, node, laneOf), false);
+  }
+  pending.attempts.push({ kind: 'command', closureConfirmed: false });
+  assert.equal(release.publisherLaneSettled(run, node, laneOf), false, 'an existing local attempt holds its lane');
+  pending.attempts.pop();
+  const built = ['packages/public-api/dist', 'packages/public-api/remote-access-dist', 'packages/desktop-app/dist-remote-access'];
+  const keep = ['packages/another/remote-access-dist', 'packages/public-api/release-retention/current', 'packages/public-api/release-retention/previous'];
+  fs.appendFileSync(path.join(lane, '.gitignore'), 'remote-access-dist/\ndist-remote-access/\nrelease-retention/\n');
+  for (const dir of [...built, ...keep]) write(path.join(lane, dir, 'bundle.tgz'), MB);
+  const releaseInput = { ...base, lane, runId: 'public-api-staging', sourceCommit: commit, node,
+    laneSettled: release.publisherLaneSettled(run, node, laneOf) };
+  assert.equal(release.releasePublishedOutputs({ ...releaseInput, receipt: { ...confirmed, closureConfirmed: false } }).state, 'retained');
+  for (const dir of built) assert.ok(fs.existsSync(path.join(lane, dir)), `kept unpublished ${dir}`);
+  const result = release.releasePublishedOutputs(releaseInput);
+  assert.equal(result.state, 'released');
+  for (const dir of built) assert.ok(!fs.existsSync(path.join(lane, dir)), `released ${dir}`);
+  for (const dir of keep) assert.ok(fs.existsSync(path.join(lane, dir)), `kept ${dir}`);
+});
+
 check('recognizes publication commands and excludes destination names and checks', () => {
   const table = [
     // packages/mobile-app/.aglit/pipelines.yaml
