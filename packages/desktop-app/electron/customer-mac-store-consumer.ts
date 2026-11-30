@@ -98,7 +98,16 @@ export class CustomerMacStoreConsumer {
       try{await fs.promises.lstat(path.join(this.root,id));return 'unresolved' as const;}
       catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return 'unallocated' as const;throw error;}
     }
-    if(!record.configurationSha256||this.busy||this.pending||this.diskOperation)return 'unresolved' as const;
+    if(this.busy||this.pending||this.diskOperation)return 'unresolved' as const;
+    if(!record.configurationSha256){
+      if(record.state!=='interrupted'||record.bootstrapStarted||record.bootstrapReceipt||
+        record.identitySha256||record.knownHostsSha256||this.vm||this.children.size)return 'unresolved' as const;
+      const directory=this.directory(record);
+      await this.privateDirectory(this.root);
+      try{await this.privateDirectory(directory)}
+      catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return 'unallocated' as const;throw error;}
+      return (await fs.promises.readdir(directory)).length===0?'setup-stopped' as const:'unresolved' as const;
+    }
     if(record.state!=='enrolled'&&record.state!=='interrupted')return 'unresolved' as const;
     if(this.vm){
       if(record.state!=='enrolled')return 'unresolved' as const;
