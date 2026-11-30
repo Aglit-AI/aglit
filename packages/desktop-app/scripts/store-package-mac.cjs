@@ -30,6 +30,10 @@ function retainIncompleteNativeBuild(work,controller){
  if(!outputs.length)return;
  const parent=path.join(work,'incomplete-attempts');
  if(!fs.existsSync(parent))files.exclusiveDirectory(parent);else files.directory(parent,true);
+ // Keep the two newest failed attempts for diagnosis. Refusing at three
+ // wedged the lane forever after transient (e.g. low-disk) failures.
+ const previous=fs.readdirSync(parent).map(name=>path.join(parent,name)).filter(file=>{const s=fs.lstatSync(file);return s.isDirectory()&&!s.isSymbolicLink();}).sort((a,b)=>fs.statSync(b).mtimeMs-fs.statSync(a).mtimeMs);
+ for(const stale of previous.slice(1))fs.rmSync(stale,{recursive:true,force:true});
  need(fs.readdirSync(parent).length<3);
  const retained=path.join(parent,randomUUID());files.exclusiveDirectory(retained);
  files.exclusive(path.join(retained,'retained-inputs.json'),JSON.stringify({outputs,createdAt:new Date().toISOString()})+'\n');

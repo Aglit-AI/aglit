@@ -207,8 +207,12 @@ function admitCanonicalQueues(repo) {
   const temporary = fs.realpathSync(native('/usr/bin/getconf',['DARWIN_USER_TEMP_DIR']));
   const finiteRoot = fs.realpathSync(process.env.AGLIT_LOW_RESOURCE_LOCK_ROOT || os.tmpdir());
   const finiteBase = path.dirname(finiteRoot);
-  need(finiteRoot === temporary || finiteRoot === '/private/tmp' ||
-    ((finiteBase === temporary || finiteBase === '/private/tmp') && /^aglit-work-invocation-[A-Za-z0-9]{6}$/.test(path.basename(finiteRoot))));
+  // Pipeline commands run with TMPDIR set to their own private attempt
+  // scratch folder; low-resource-run creates its invocation lock there.
+  const ownTemporary = fs.realpathSync(os.tmpdir());
+  const allowedBases = [temporary, '/private/tmp', ownTemporary];
+  need(allowedBases.includes(finiteRoot) ||
+    (allowedBases.includes(finiteBase) && /^aglit-work-invocation-[A-Za-z0-9]{6}$/.test(path.basename(finiteRoot))));
   directory(finiteRoot,true);
   let finitePid;
   for (const slot of [0,1]) {
