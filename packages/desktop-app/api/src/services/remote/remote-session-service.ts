@@ -1486,6 +1486,9 @@ export class RemoteSessionService {
 
   /**
    * Revoke all active sessions and cancel pending challenges.
+   * Turning Anywhere Access off only ends sessions: it leaves no per-key
+   * revocation, so turning it back on restores devices as if access had never
+   * been off. While it is off, enrollment restore is already refused.
    */
   async revokeAllSessions(by = 'revoke_all'): Promise<RemoteSessionSummary> {
     await this.ensureInitialized();
@@ -1493,11 +1496,13 @@ export class RemoteSessionService {
 
     const now = this.now();
     let modified = false;
+    const keepKeysTrusted = by === 'anywhere_access_disabled';
 
     for (const session of this.sessions.values()) {
       if (session.status === 'active') {
         this.auditRevoked(session, by);
-        await this.revokeClientEnrollment(session);
+        if (keepKeysTrusted) markRemoteClientLeaseRevoked(this.storageManager.userDataPath, session.sessionId);
+        else await this.revokeClientEnrollment(session);
         session.status = 'revoked';
         session.revokedAt = now;
         this.clearNoncesForSession(session.sessionId);
