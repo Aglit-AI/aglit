@@ -3093,7 +3093,29 @@ this.notifyTaskCreated(
     const orphanCancelled = schedulerCancelled
       ? false
       : await scheduler.reconcileOrphanedRunningRunCancellation(task);
-    const cancelled = schedulerCancelled || orphanCancelled;
+    let cancelled = schedulerCancelled || orphanCancelled;
+
+    // A manager's cancel of its delegated task is final. The receiver used to refuse it
+    // while the idle resident Codex owner was still registered after the turn
+    // ("active_run_provider_preserved"), answer cancelled:false and leave the task active
+    // on both computers (AGLE-341 probe AGLI-98, EFTO-439). Stop the run's providers,
+    // cancel the run and close the task, and report only what was verified.
+    if (!terminatingSession && task.delegatedExecution?.role === 'employee' &&
+        task.status !== 'completed' && task.status !== 'cancelled') {
+      const reason = 'Cancelled by the managing employee.';
+      if (!cancelled) {
+        const latestRun = (await this.taskService.listTaskRuns(task.id))[0] as { chatSessionId?: unknown } | undefined;
+        const sessions = new Set([latestRun?.chatSessionId, task.latestRunChatSessionId, task.chatSessionId]
+          .filter((id): id is string => typeof id === 'string' && id.length > 0));
+        for (const sessionId of sessions) await releaseProviderInvocationsForSession(sessionId, { reason, pausedByUser: true });
+        cancelled = await scheduler.reconcileOrphanedRunningRunCancellation(task, { explicit: true });
+      }
+      const closed = await this.taskService.updateTask(task.id, { status: 'cancelled', nextRunAt: null, resolution: 'cancelled', resolutionNote: reason });
+      if (closed.status !== 'cancelled') return this.createErrorResult('The task could not be verified as cancelled.');
+      this.notifyTaskUpdated(materializeTaskForOutput(closed), args._publicApiAccessToken);
+      return this.createSuccessResult({ success: true, action: 'cancel', taskId: task.id, cancelled: true,
+        ...(cancelled ? {} : { runCancelled: false, advisory: 'The task is closed; its last run had no active work to stop.' }) });
+    }
 
     if (terminatingSession && employeeId) {
       const resolution = args.resolution === 'duplicate' || args.resolution === 'wont_do' ? args.resolution : 'cancelled';

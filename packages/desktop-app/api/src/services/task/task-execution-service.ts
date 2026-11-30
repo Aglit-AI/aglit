@@ -4993,7 +4993,7 @@ export class TaskExecutionService {
 
   public async reconcileOrphanedRunningRunCancellation(
     task: Task,
-    options: { expectedRunId?: string } = {}
+    options: { expectedRunId?: string; explicit?: boolean } = {}
   ): Promise<boolean> {
     const singleFlightKey = this.getTaskSingleFlightKey(task.id);
     const hasActiveRun = this.hasActiveRun(task.id);
@@ -5022,8 +5022,9 @@ export class TaskExecutionService {
 
     const startedAtMs = Date.parse(latestRun.startedAt);
     if (
+      !options.explicit && (
       !Number.isFinite(startedAtMs) ||
-      Date.now() - startedAtMs < DEFAULT_TASK_TICK_STALE_TIMEOUT_MS
+      Date.now() - startedAtMs < DEFAULT_TASK_TICK_STALE_TIMEOUT_MS)
     ) {
       appendTaskSchedulerDebugLog('task.run.orphan_cancel_rejected', {
         taskId: task.id,
