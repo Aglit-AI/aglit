@@ -15,7 +15,7 @@ import { claudeCodeEnvironment, resolveClaudeCodeCli } from './claude-code-invoc
  * runtime-api/provider/provider-sharing.cjs).
  *
  * A computer without its own Claude sign-in runs Claude Code against the loopback model
- * broker. The broker wraps each Anthropic Messages request in the existing Responses
+ * broker, for an account another computer shares directly or through an account pool. The broker wraps each Anthropic Messages request in the existing Responses
  * envelope and sends it over the private encrypted device channel (`POST /models/responses`)
  * to the account host. The host attaches its own Claude Code sign-in, calls Anthropic and
  * streams the reply back. The credential never leaves the host: it is not sent to, logged
@@ -255,10 +255,14 @@ export async function forwardSharedClaudeRequest(req: IncomingMessage, res: Serv
     ...(one('user-agent') ? { user_agent: one('user-agent') } : {}),
     ...(one('x-app') ? { x_app: one('x-app') } : {}),
   };
+  // One Claude Code conversation stays on one pool account, which keeps its prompt cache.
+  const session = one('x-claude-code-session-id');
   let result: ModelDispatch;
   try {
     result = await options.dispatch({ connection_id: options.connectionId, model: options.model, input,
-      stream: !options.countTokens && input.stream === true, metadata } as unknown as ModelResponseRequest);
+      stream: !options.countTokens && input.stream === true, metadata,
+      ...(session && /^[A-Za-z0-9._:-]{1,128}$/.test(session) ? { prompt_cache_key: 'claude-code:' + session } : {}),
+    } as unknown as ModelResponseRequest);
     options.hold(result);
   } catch (error) {
     if (options.signal.aborted || res.destroyed) return;
