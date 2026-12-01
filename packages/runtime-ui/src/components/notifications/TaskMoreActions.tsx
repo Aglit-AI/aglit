@@ -81,12 +81,9 @@ export function useTaskMoreActions({ row, disabled = false, onResolved }: {
           ))}
           {back}
         </div>}
-        {step === 'reassign' && <div className="space-y-2">
-          <TaskReassignForm scope={scope} taskId={taskId} disabled={disabled || Boolean(busy && busy !== 'reassign')}
+        {step === 'reassign' && <TaskReassignForm inline trailing={back} scope={scope} taskId={taskId} disabled={disabled || Boolean(busy && busy !== 'reassign')}
             onBusyChange={value => { inFlight.current = value; setBusy(value ? 'reassign' : null); }}
-            onCompleted={() => { setOpen(false); onResolved(); }} ticket={ticket} onOutcome={setOutcome} />
-          <div className={rowClass}>{back}</div>
-        </div>}
+            onCompleted={() => { setOpen(false); onResolved(); }} ticket={ticket} onOutcome={setOutcome} />}
       </div>}
       <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />
   </>;
