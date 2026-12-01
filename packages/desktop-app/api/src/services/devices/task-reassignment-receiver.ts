@@ -17,11 +17,13 @@ import { TaskExecutionService } from '../task/task-execution-service';
 import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { admitNativeSessionHistory, nativeHistoryExecutable, persistNativeSessionHistory, withNativeSessionHistory } from '../provider/codex-session-history';
 import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
-import { parseTaskReassignmentHistory, readReassignmentModel } from './task-reassignment-state';
+import { parseTaskReassignmentHistory, readReassignmentModel, SINGLE_STAGE_BYTES, STAGE_PART_BYTES,
+  MAX_CHUNKED_SNAPSHOT_BYTES, MAX_STAGE_PARTS } from './task-reassignment-state';
 import { parseReassignmentProject, resolveReassignmentProject, REASSIGNMENT_PROJECT_NOT_READY, type ReassignmentProject } from './task-reassignment-project';
 
-type ExchangeInput = { version: 1; operation: 'preflight' | 'stage' | 'activate' | 'status' | 'abandon';
-  request_id: string; task_id: string; employee_id: string; bundle?: string; sha256?: string; project?: ReassignmentProject };
+type ExchangeInput = { version: 1; operation: 'preflight' | 'stage' | 'stage_part' | 'activate' | 'status' | 'abandon';
+  request_id: string; task_id: string; employee_id: string; bundle?: string; sha256?: string; project?: ReassignmentProject;
+  part_index?: number; part_count?: number };
 type Incoming = { version: 1; requestId: string; taskId: string; sourceDeviceId: string;
   employeeId: string; status: 'staging' | 'staged' | 'activating' | 'activated' | 'abandoned'; sha256: string;
   originalStatus: string; reason: string; project?: ReassignmentProject; activationRunId?: string;
@@ -77,8 +79,12 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
     if (saved && (saved.requestId !== body.request_id || saved.taskId !== body.task_id ||
         saved.sourceDeviceId !== principal.deviceId || saved.employeeId !== employee.id))
       throw fail('Reassignment source or destination changed');
-    if (body.operation !== 'stage' && (body.bundle !== undefined || body.sha256 !== undefined))
+    if (body.operation !== 'stage' && body.operation !== 'stage_part' && (body.bundle !== undefined || body.sha256 !== undefined))
       throw fail('Snapshot is accepted only during staging');
+    if (body.operation !== 'stage' && body.operation !== 'stage_part' && (body.part_index !== undefined || body.part_count !== undefined))
+      throw fail('Snapshot parts are accepted only during staging');
+    const partsDirectory = path.join(directory, body.request_id + '.parts');
+    const removeParts = () => fs.rmSync(partsDirectory, { recursive: true, force: true });
     const project = parseReassignmentProject(body.project);
     const resolveProject = async () => project && resolveReassignmentProject(storage, employee.id, project)
       .catch(error => {
@@ -100,7 +106,7 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
       await resolveProject();
       // Provider admission remains canonical at activation; a full provider pool
       // queues this task rather than starting a duplicate provider.
-      return { ...reply('ready'), model_settings_supported: true };
+      return { ...reply('ready'), model_settings_supported: true, text_history_supported: true, chunked_stage_supported: true };
     }
     if (body.operation === 'status') return reply(saved?.status === 'activated' ? 'activated' :
       saved?.status === 'staged' || saved?.status === 'activating' ? 'staged' :
@@ -108,7 +114,8 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
     if (saved?.status === 'abandoned' && body.operation !== 'abandon') throw fail('The source abandoned this reassignment');
     if (body.operation === 'abandon') {
       // The source never committed, so this staged copy never owned the task.
-      if (!saved) return reply('missing');
+      // Uploaded parts exist before anything is staged; drop them too.
+      if (!saved) { removeParts(); return reply('missing'); }
       if (saved.status === 'activating' || saved.status === 'activated') throw fail('The destination already owns this task');
       if (saved.status !== 'abandoned') {
         const staged = await tasks.getTaskForLifecycle(body.task_id);
@@ -119,17 +126,59 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
         await replaceJsonFileDurably(file, JSON.stringify({ ...saved, status: 'abandoned' }));
         if (staged) await tasks.deleteTask(staged.id);
       }
+      removeParts();
       return reply('abandoned');
     }
-    if (body.operation === 'stage') {
-      if (!body.bundle || !body.sha256 || body.bundle.length > 22369624) throw fail('Full bounded task snapshot required');
-      const compressed = Buffer.from(body.bundle, 'base64');
-      if (compressed.length > 16 * 1024 * 1024 || createHash('sha256').update(compressed).digest('hex') !== body.sha256)
-        throw fail('Task snapshot integrity failure');
-      if (saved && saved.sha256 !== body.sha256) throw fail('Conflicting task snapshot');
+    const partCount = body.part_count;
+    if (partCount !== undefined && (!Number.isInteger(partCount) || partCount < 2 || partCount > MAX_STAGE_PARTS))
+      throw fail('Invalid task snapshot part count');
+    if (body.operation === 'stage_part') {
+      // Store one verified part durably. Nothing is imported until 'stage' reassembles every
+      // part and verifies the whole-snapshot digest, so a partial upload never owns the task.
+      const index = body.part_index;
       if (saved?.status === 'staged' || saved?.status === 'activated') return reply(saved.status);
       if (saved?.status === 'activating') return reply('staged');
-      const snapshot = JSON.parse(gunzipSync(compressed, { maxOutputLength: 96 * 1024 * 1024 }).toString('utf8')) as {
+      if (partCount === undefined || index === undefined || !Number.isInteger(index) || index < 0 || index >= partCount ||
+          !body.bundle || !body.sha256 || body.bundle.length > Math.ceil(STAGE_PART_BYTES / 3) * 4)
+        throw fail('Bounded task snapshot part required');
+      const part = Buffer.from(body.bundle, 'base64');
+      if (!part.length || part.length > STAGE_PART_BYTES || createHash('sha256').update(part).digest('hex') !== body.sha256)
+        throw fail('Task snapshot part integrity failure');
+      fs.mkdirSync(partsDirectory, { recursive: true, mode: 0o700 });
+      if (fs.realpathSync(partsDirectory) !== partsDirectory) throw fail('Canonical transfer directory required');
+      const target = path.join(partsDirectory, String(index));
+      const temporary = target + '.tmp';
+      const descriptor = fs.openSync(temporary, 'w', 0o600);
+      try { fs.writeFileSync(descriptor, part); fs.fsyncSync(descriptor); } finally { fs.closeSync(descriptor); }
+      fs.renameSync(temporary, target);
+      return reply('ready');
+    }
+    if (body.operation === 'stage') {
+      if (!body.sha256 || (partCount === undefined) === !body.bundle || (body.bundle && body.bundle.length > 22369624))
+        throw fail('Full bounded task snapshot required');
+      if (saved && saved.sha256 !== body.sha256) throw fail('Conflicting task snapshot');
+      if (saved?.status === 'staged' || saved?.status === 'activated') { removeParts(); return reply(saved.status); }
+      if (saved?.status === 'activating') return reply('staged');
+      let compressed: Buffer;
+      if (partCount === undefined) compressed = Buffer.from(body.bundle!, 'base64');
+      else {
+        const parts: Buffer[] = [];
+        let total = 0;
+        for (let index = 0; index < partCount; index += 1) {
+          const partFile = path.join(partsDirectory, String(index));
+          let stat: fs.Stats;
+          try { stat = fs.lstatSync(partFile); } catch { throw fail('Task snapshot part ' + (index + 1) + ' of ' + partCount + ' is missing'); }
+          if (!stat.isFile() || stat.isSymbolicLink() || stat.size > STAGE_PART_BYTES || (total += stat.size) > MAX_CHUNKED_SNAPSHOT_BYTES)
+            throw fail('Invalid task snapshot part');
+          parts.push(fs.readFileSync(partFile));
+        }
+        compressed = Buffer.concat(parts);
+      }
+      if (compressed.length > (partCount === undefined ? SINGLE_STAGE_BYTES : MAX_CHUNKED_SNAPSHOT_BYTES) ||
+          createHash('sha256').update(compressed).digest('hex') !== body.sha256)
+        throw fail('Task snapshot integrity failure');
+      // A 64 MiB native history grows when JSON-escaped (text) or base64-encoded (legacy).
+      const snapshot = JSON.parse(gunzipSync(compressed, { maxOutputLength: 160 * 1024 * 1024 }).toString('utf8')) as {
         version: 1; requestId: string; task: Task; sourceEmployeeId: string; sourceSessionId: string;
         reason: string; history: CodexHistorySnapshot | null; todos: { items?: unknown[] } | null;
         reassignmentHistory?: unknown; project?: unknown; useModelProxy?: unknown;
@@ -239,6 +288,7 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
         throw fail('Destination task owner changed', 'task_identity');
       await principal.assertCurrent();
       await replaceJsonFileDurably(file, JSON.stringify({ ...saved, status: 'staged' }));
+      removeParts();
       return reply('staged');
     }
     if (!saved || saved.status === 'staging') throw fail('A verified staged task is required');

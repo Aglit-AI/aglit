@@ -32,8 +32,11 @@ function parseHeader(bytes) {
   return { header, end };
 }
 /** Call only after the source execution has released its writer. The runtime,
- * not a tool argument or saved pointer, supplies this original-owner capability. */
-async function exportCodexHistory(scope, binding) {
+ * not a tool argument or saved pointer, supplies this original-owner capability.
+ * `text` sends UTF-8 JSONL as-is so the outer snapshot gzip can compress it; base64
+ * defeats gzip and made long chats exceed the bounded transfer. Only receivers that
+ * advertise text history support get it; byte identity is still proven by sha256. */
+async function exportCodexHistory(scope, binding, options = {}) {
   const before = await checkCodexHistoryTransfer(scope, binding);
   const fd = fs.openSync(binding.rolloutPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
   let bytes;
@@ -48,6 +51,11 @@ async function exportCodexHistory(scope, binding) {
   const { header } = parseHeader(bytes);
   if (header.payload.id !== binding.threadId) throw Error('Native thread identity changed');
   await scope.assertCurrent();
+  if (options.text) {
+    const text = bytes.toString('utf8');
+    if (Buffer.from(text, 'utf8').equals(bytes))
+      return { version: 1, sourceThreadId: binding.threadId, sha256: sha(bytes), text };
+  }
   return { version: 1, sourceThreadId: binding.threadId, sha256: sha(bytes), bytes: bytes.toString('base64') };
 }
 /** Install an independent fork into a freshly admitted destination chat home.
@@ -57,9 +65,10 @@ async function importCodexHistory(scope, snapshot, threadId) {
   await scope.assertCurrent();
   if (!uuid(threadId) || !snapshot || snapshot.version !== 1 || !uuid(snapshot.sourceThreadId) ||
       threadId === snapshot.sourceThreadId || !/^[a-f0-9]{64}$/.test(snapshot.sha256) ||
-      typeof snapshot.bytes !== 'string' || snapshot.bytes.length > Math.ceil(MAX_HISTORY_BYTES / 3) * 4)
+      (typeof snapshot.text === 'string' ? snapshot.bytes !== undefined || snapshot.text.length > MAX_HISTORY_BYTES
+        : typeof snapshot.bytes !== 'string' || snapshot.bytes.length > Math.ceil(MAX_HISTORY_BYTES / 3) * 4))
     throw Error('Invalid native history transfer');
-  const bytes = Buffer.from(snapshot.bytes, 'base64');
+  const bytes = typeof snapshot.text === 'string' ? Buffer.from(snapshot.text, 'utf8') : Buffer.from(snapshot.bytes, 'base64');
   if (!bytes.length || bytes.length > MAX_HISTORY_BYTES || sha(bytes) !== snapshot.sha256)
     throw Error('Native history transfer integrity failure');
   const { header, end } = parseHeader(bytes);
