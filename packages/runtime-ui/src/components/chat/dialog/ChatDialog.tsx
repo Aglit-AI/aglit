@@ -6937,6 +6937,31 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   });
 
   const [suggestionContainer, setSuggestionContainer] = useState<HTMLDivElement | null>(null);
+  const timelineSessionId = sessionIdForStreams ?? sessionForTimeline.id;
+  const timelineExecutionStatus = chatActiveSessionEntry?.executionStatus ?? null;
+  const timelineUserStopped = locallyAborted || wasManuallyStoppedSession || Boolean(chatActiveSessionEntry?.recentStopAt);
+  const taskTriggerBanner = useMemo(() => linkedTaskId ? (
+    <TaskTriggerSettingsCard taskId={linkedTaskId} sessionId={timelineSessionId}
+      employeeId={employeeId} deviceId={effectiveRemoteDeviceId} />
+  ) : null, [linkedTaskId, timelineSessionId, employeeId, effectiveRemoteDeviceId]);
+  const taskActionCard = useMemo(() => linkedTaskId ? (
+    <TaskAdmissionBanner taskId={linkedTaskId} sessionId={timelineSessionId} employeeId={employeeId}
+      executionStatus={timelineExecutionStatus} userStopped={timelineUserStopped}
+      awaitingClarification={awaitingUserMessage} deviceId={effectiveRemoteDeviceId} />
+  ) : null, [linkedTaskId, timelineSessionId, employeeId, timelineExecutionStatus, timelineUserStopped,
+    awaitingUserMessage, effectiveRemoteDeviceId]);
+  const taskReviewCard = useMemo(() => !nativeHistoryReadOnly && !stopAvailable && !isChatActive && !localSendPending && !shouldShowHydrationAsInputLoading && linkedTaskId && (
+    (persistedTaskMetadata?.status === 'ready_for_review' &&
+      (ratingTaskId === linkedTaskId || hasReviewableTodos(queuedMessages))) ||
+    (persistedTaskMetadata?.status === 'completed' && ratingTaskId === linkedTaskId)
+  ) ? (
+    <TaskReviewCompletion key={linkedTaskId} verified={ratingTaskId === linkedTaskId} taskId={linkedTaskId} employeeId={employeeId} deviceId={effectiveRemoteDeviceId}
+      onVerified={() => setRatingTaskId(linkedTaskId)}
+      onCompleted={() => { setRatingTaskId(null); void refreshReviewStatus(); }}
+      onError={message => { setRatingTaskId(null); showError(message); }} />
+  ) : null, [nativeHistoryReadOnly, stopAvailable, isChatActive, localSendPending, shouldShowHydrationAsInputLoading,
+    linkedTaskId, persistedTaskMetadata?.status, ratingTaskId, queuedMessages, employeeId, effectiveRemoteDeviceId,
+    setRatingTaskId, refreshReviewStatus, showError]);
   const timelinePane = (
     <NativeUserInputResourceContext.Provider value={pendingNativeInput?.sessionId ? {
       resource: pendingNativeInput.approvalResource,
@@ -6955,16 +6980,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           ? setSuggestionContainer : undefined}
         followUpHelperText={!nativeHistoryReadOnly && canReplyToNativeInput && (pendingNativeInput?.userInputRequest?.questions.length ?? 0) > 1
           ? nativeReplyQuestion?.question : undefined}
-        taskTriggerBanner={
-          linkedTaskId ? (
-            <TaskTriggerSettingsCard
-              taskId={linkedTaskId}
-              sessionId={sessionIdForStreams ?? sessionForTimeline.id}
-              employeeId={employeeId}
-              deviceId={effectiveRemoteDeviceId}
-            />
-          ) : null
-        }
+        taskTriggerBanner={taskTriggerBanner}
         sessionProp={sessionForTimeline}
         pendingToolApproval={effectivePendingApproval}
         pendingNativeInput={pendingNativeInput ?? null}
@@ -6972,16 +6988,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         onReviewPendingApproval={handleAvatarViewApprovalDetails}
         pendingApprovalCard={pendingApprovalCard}
         showTaskCompletionSummary={Boolean(linkedTaskId && persistedTaskMetadata?.status === 'completed')}
-        taskReviewCard={!nativeHistoryReadOnly && !stopAvailable && !isChatActive && !localSendPending && !shouldShowHydrationAsInputLoading && linkedTaskId && (
-          (persistedTaskMetadata?.status === 'ready_for_review' &&
-            (ratingTaskId === linkedTaskId || hasReviewableTodos(queuedMessages))) ||
-          (persistedTaskMetadata?.status === 'completed' && ratingTaskId === linkedTaskId)
-        ) ? (
-          <TaskReviewCompletion key={linkedTaskId} verified={ratingTaskId === linkedTaskId} taskId={linkedTaskId} employeeId={employeeId} deviceId={effectiveRemoteDeviceId}
-            onVerified={() => setRatingTaskId(linkedTaskId)}
-            onCompleted={() => { setRatingTaskId(null); void refreshReviewStatus(); }}
-            onError={message => { setRatingTaskId(null); showError(message); }} />
-        ) : null}
+        taskReviewCard={taskReviewCard}
         todos={queuedMessages}
         agentOverride={agent ?? undefined}
         conversationOnly={props.conversationOnly}
@@ -7002,23 +7009,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         hasOlderHistory={hasOlderHistory}
         loadingOlderHistory={loadingOlderHistory}
         onLoadOlderHistory={loadOlderHistory}
-        taskActionCard={
-          linkedTaskId ? (
-            <TaskAdmissionBanner
-              taskId={linkedTaskId}
-              sessionId={sessionIdForStreams ?? sessionForTimeline.id}
-              employeeId={employeeId}
-              executionStatus={chatActiveSessionEntry?.executionStatus ?? null}
-              userStopped={
-                locallyAborted ||
-                wasManuallyStoppedSession ||
-                Boolean(chatActiveSessionEntry?.recentStopAt)
-              }
-              awaitingClarification={awaitingUserMessage}
-              deviceId={effectiveRemoteDeviceId}
-            />
-          ) : null
-        }
+        taskActionCard={taskActionCard}
       />
     </div>
     </NativeUserInputResourceContext.Provider>
