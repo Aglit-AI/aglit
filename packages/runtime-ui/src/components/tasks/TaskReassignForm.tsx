@@ -291,7 +291,8 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
       </button>
     </div>
     {directory.isError && !listing && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">Could not load employees.</p>}
-    {!onOutcome && <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />}
+    {/* No reserved line here: the bar is a popover, so an empty result would only add height. */}
+    {!onOutcome && outcome && <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />}
   </form>;
   return <form className={className ?? 'space-y-2 rounded-xl border border-neutral-200 bg-white/70 p-2 dark:border-white/10 dark:bg-white/5'}
     onSubmit={event => { event.preventDefault(); void reassign(); }}>
