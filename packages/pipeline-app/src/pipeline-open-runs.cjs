@@ -92,8 +92,14 @@ function isParkedRun(value, run, {isRunPromoted, isRepairActive}) {
 }
 function busySteps(value, run, {isRunPromoted, isRepairActive}) {
   const held = gatedSteps(value, run, isRunPromoted);
+  // A cancelled run starts nothing new. An interrupted attempt the controller
+  // already released (closure unconfirmed, nothing running locally) must not
+  // hold its lane forever when the runner can never confirm it, or the
+  // platform lane wedges for every newer commit.
+  const unclosed = attempt => attempt.closureConfirmed !== true &&
+    !(attempt.status === 'interrupted' && attempt.closureReleased);
   return run.commands.filter(command => run.cancelRequestedAt
-    ? command.status === 'running' || command.attempts.some(attempt => attempt.closureConfirmed !== true) || isRepairActive(command.repair)
+    ? command.status === 'running' || command.attempts.some(unclosed) || isRepairActive(command.repair)
     : activeStep(command, isRepairActive) || command.status === 'pending' && !held.has(command.id));
 }
 
