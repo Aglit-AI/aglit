@@ -1,7 +1,7 @@
 import { watch, type FSWatcher } from 'node:fs';
 import { ensureProjectCredentialFolder } from './credential-folder-files';
 import { projectFolderName, type AglitProjectDrive } from './aglit-project-drive.cjs';
-import { realpath } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { createHash, createPublicKey, randomUUID } from 'node:crypto';
 import Ajv from 'ajv';
@@ -430,6 +430,8 @@ export class AccountFolderSync {
       }
       let failure:unknown;
       for(const batch of batches.values()){
+        // A follow record opens its source's share; a replica folder that is gone is not kept on it.
+        for(const folder of batch.folders)if(folder.role==='follow'&&folder.path&&await lstat(folder.path).then(()=>false,error=>error.code==='ENOENT'))delete folder.path;
         const prior=records.filter(r=>r.scope.ownerId===batch.scope.ownerId&&r.employeeId===batch.scope.employeeId&&r.scope.employeeId===batch.scope.employeeId).map(r=>config(r.folder));
         // One employee's rejected configuration must not hold back the others.
         if(JSON.stringify(prior)!==JSON.stringify(batch.folders))await this.engine.configure(batch.scope,batch.folders).catch(error=>{failure??=error;});
