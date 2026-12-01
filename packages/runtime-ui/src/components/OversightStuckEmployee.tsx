@@ -22,9 +22,9 @@ import type { SendMessageAttachmentInput } from '../api/runtime-api';
 
 /** Progress and failure wording for the result line: "Cancelling EFTO-1…", "Cancel failed: …". */
 const ACTION_WORDS = { send: ['Sending to', 'Send failed'], cancel: ['Cancelling', 'Cancel failed'], reassign: ['Reassigning', 'Reassign failed'], complete: ['Completing', 'Completion failed'] } as const;
-const taskActionClass = `${glassButtonClass} min-h-11 min-w-0 whitespace-nowrap !px-2 !text-[11px] sm:!text-xs`;
+export const taskActionClass = `${glassButtonClass} min-h-11 min-w-0 whitespace-nowrap !px-2 !text-[11px] sm:!text-xs`;
 
-function TaskActionPopup({ label, disabled, wide = false, children }: {
+export function TaskActionPopup({ label, disabled, wide = false, children }: {
   label: string;
   disabled: boolean;
   wide?: boolean;
@@ -224,8 +224,9 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
       onSendClick={() => void send()}
       followUpDisabled={locked} isLoadingOverride={busy === 'send'} placeholder="Tell it what to do…" /></div>
     {taskId ? <div className="space-y-2">
-      <div className="flex flex-wrap items-center justify-end gap-1 sm:gap-2">
-        <TaskContinueButton disabled={locked} className={taskActionClass} onClick={sendContinue} />
+      {/* One line at every width: a short Continue label and no wrapping. */}
+      <div className="flex flex-nowrap items-center justify-end gap-1 sm:gap-2">
+        <TaskContinueButton disabled={locked} className={taskActionClass} onClick={sendContinue} label="Continue" />
         <TaskActionPopup label={busy === 'cancel' ? 'Cancelling…' : 'Cancel Task'} disabled={locked}>
           {close => taskCancellationReasons.map(({ resolution, label }) => (
             <button key={resolution} type="button"
@@ -239,7 +240,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
             onPendingChange={setTransferPending} onCompleted={() => { close(); confirmThenLeave(); }}
             ticket={ticket} onOutcome={setOutcome} />}
         </TaskActionPopup>
-        <button type="button" disabled={locked} className={`${taskActionClass} ${glassPrimaryClass} gap-1.5`}
+        <button type="button" disabled={locked} className={`${taskActionClass} ${glassPrimaryClass} shrink-0 gap-1.5`}
           onClick={completeTask}><Check size={15} className="shrink-0" aria-hidden="true" />{busy === 'complete' ? 'Completing…' : 'Complete Task'}</button>
       </div>
       <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />

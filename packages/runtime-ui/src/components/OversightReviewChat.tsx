@@ -1,5 +1,5 @@
 import { NotificationActions } from './notifications/NotificationActions';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useNotificationTodo } from './notifications/ChatTodoButton';
 import { useQuery } from '@tanstack/react-query';
@@ -17,10 +17,12 @@ import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import type { ReviewChat } from './approvalOversightModel';
 import { normalizeTodos } from './chat/dialog/useChatTodo';
-import { TaskCompletionIndicator } from './tasks/TaskCompletionIndicator';
+import { TodoChecklistButton } from './chat/shared/TodoChecklistButton';
 import { hasReviewableTodos, humanReviewCompletion } from './tasks/taskStatus';
 import { Check } from 'lucide-react';
 import { glassButtonClass, glassPrimaryClass } from './glass/LiquidGlass';
+
+const TodoListDialog = lazy(() => import('./chat/shared/TodoListDialog').then(module => ({ default: module.TodoListDialog })));
 
 const changeRequest = (reason: string) => [
   'I reviewed your results and they are not right yet.',
@@ -44,6 +46,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   onSend?: (task: () => Promise<void>) => void;
 }) {
   const todo = useNotificationTodo(row);
+  const [todosOpen, setTodosOpen] = useState(false);
   const { deviceId, employeeId, sessionId, taskId } = row;
   const identity = useTaskQueryIdentity(deviceId);
   const draftKey = `review:${row.sessionId}`;
@@ -183,8 +186,9 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     {(canDecide || completedAt) && <div className="space-y-2">
       {/* The decision this card waits for: two buttons, the filled one completes. */}
       <div className="flex items-center justify-end gap-2">
-        <TaskCompletionIndicator taskId={taskId} humanCompletedAt={completedAt ?? todo?.humanCompletedAt}
-          progress={checklist.length ? 1 - unfinished.length / checklist.length : 0} sizeClass="h-5 w-5" iconSize={13} />
+        {/* The same to-do button as beside a chat input: it opens the to-do list. */}
+        <TodoChecklistButton todos={todoItems} taskId={taskId} humanCompletedAt={completedAt ?? todo?.humanCompletedAt}
+          expanded={todosOpen} sizeClass="h-9 w-9" iconSize={18} onClick={() => setTodosOpen(true)} />
         <button type="button" disabled={busy} aria-expanded={changesOpen} onClick={() => {
           if (changesOpen) {
             setChangesOpen(false);
@@ -207,6 +211,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
         followUpDisabled={busy} isLoadingOverride={busy}
         placeholder="What should change?" /></div>}
     </div>}
+    {todosOpen && <Suspense fallback={null}><TodoListDialog isOpen onClose={() => setTodosOpen(false)} todos={todoItems} sessionId={sessionId} /></Suspense>}
     {notice && <p role="status" className="text-xs font-medium text-[var(--aglit-color-secondary)]">{notice}</p>}
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
     </NotificationActions>
