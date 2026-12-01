@@ -245,11 +245,6 @@ select an account pool. The shared local signer preserves these request headers 
 longer overwrites them from one process-wide session/workspace environment. Account
 affinity continues using prompt_cache_key when present.
 
-September7 account audit: a bounded Mike log sample contained27 successful Agle-device
-Astra requests using the private-relay account, latest21:32:59UTC. Missing session and
-workspace attribution prevented assigning those requests to named tasks. Private-relay
-is included in the default pool; another account's quota failures concentrate ordered
-fallback traffic on Shiki. This evidence does not establish per-task balancing.
 # Internal coordination visibility (2026-09-08)
 
 Cross-session agent coordination uses the existing `agent_coordination` source.
@@ -259,17 +254,6 @@ input path. History reads classify existing coordination entries as hidden too;
 the shared timeline respects that source during rolling upgrades and never
 selects a hidden coordination entry as the fallback human request. Records remain
 available through the existing hidden-message/audit view.
-
-The reported AGLE-2189 message beginning “AGLE-2190 local changes ready for
-combined validation” was persisted at 2026-09-08T18:49:35.829Z with source
-`agent_coordination` and an Agle author, but no hidden flag. This confirmed the
-visibility bug without inferring intent from the message text.
-
-Local product validation: the real hosted AGLE-2189 chat rendered 31 cards, retained
-the original and latest human requests, and omitted that exact coordination message.
-An actual local SDK `queue_message` call between existing agents omitted `hidden`
-and returned `hiddenFromConversation: true`, without resuming the target provider
-(execution `c235cfa7-8b64-4c9e-a147-4d254d4c6f1c`). No unit tests were run.
 
 ## Durable task exit recovery consolidation (local candidate, September 12)
 
