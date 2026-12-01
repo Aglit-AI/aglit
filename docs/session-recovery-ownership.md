@@ -174,30 +174,13 @@ AGLE-2153 exposed this by reading five hours-old completed results during recove
 Four focused checks pass. A real local view of execution eb3a7d16-a8f9-4423-8844-90e5de5355ac
 recorded delivery at 2026-09-07T09:23:13.860Z without changing its original response.
 
-## Current serial audit
-
-AGLE-2135's original Windows dispatch records and chronological proof images were
-independently inspected. Its run succeeded and provider exited; the task projection still
-said active and was reconciled through the task tool. The observed 681–887 ms differences
-span uncalibrated viewer/host clocks and do not measure native helper execution time.
-This recovery means the two-task concurrency gate is still unmet.
-
-AGLE-2153 is paused and incomplete after its bounded follow-up audit. Its original
-25-second video remains evidence of visible chat behavior, but recursive capture and
-competing build work prevent attributing resource usage to ten chats alone. The follow-up
-recording did not pass the synchronized interaction gate. Its exact provider tree and
-owned viewer tab were cleaned up; persisted runtime state is paused with no provider PID.
-AGLE-1962 is now the sole resumed backlog task, validating physical Android/iPhone Metro
-and mobile lifecycle. AGLE-2152 and AGLE-2154 remain incomplete and paused.
-
 ## Automatic recovery uses the native session queue
 
 Legacy automatic resume sent a fresh HTTP chat stream and could launch another native
 writer alongside the durable task owner. Recovery now submits `p1_chat queue_message`
 through the existing tools service with inactive-session resume enabled. The shared queue
 owns delivery and provider continuation instead of a separate raw HTTP resume path.
-Errors from the queue remain failures. Two focused regression tests pass; live
-approval/recovery and provider ownership gates remain open before rollout.
+Errors from the queue remain failures.
 
 ## Chat task ownership and refresh checkpoints
 
@@ -217,16 +200,8 @@ new application generations can be promoted. Only explicitly disruptive maintena
 may replace the supervisor, whose restart currently closes long-lived client connections.
 A staged controller update must not be reported as running or as zero-downtime handoff proof.
 
-September 7 runtime rollout evidence: the first supervisor-replacing rollout recorded four
-failed health samples. After normal rollouts were changed to preserve the supervisor,
-`deploy-20260907-131255-dev-base` completed with 22 stable-alias samples and zero failures;
-PID 5050 retained the stable listener. Sampling does not prove an uninterrupted SSE socket.
-The extension updater serves 1.2.44, but the live native connection still reports Web Store
-1.2.34, so the new extension's concurrent-tab queue remains unverified in Chrome.
-
-The real local chat `5f626f36-0820-4f49-9c3c-9698200fdfa5` restored after a page refresh:
-the session-storage cache contained 21 messages before and 23 after fresh hydration, and
-the chat title was visible. This is refresh-restoration evidence, not a streaming-load benchmark.
+Health samples do not prove an uninterrupted SSE connection. Verify live extension
+behavior against the connected version, not the version offered by the updater.
 
 
 ## Canonical task execution (September 7 simplification)
