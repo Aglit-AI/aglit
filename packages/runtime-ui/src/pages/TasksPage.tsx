@@ -2582,6 +2582,13 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     search: taskQuerySearch,
     kind: 'task',
     dateField: 'activity',
+    // Board and list show exactly the chosen range, so the device's indexed SQL list
+    // filters it (drafts stay in Backlog) and every column fills from one bounded query.
+    // The calendar pages back through older weeks itself.
+    ...(tasksView === 'timeline' ? {} : {
+      rangeStart: new Date(taskRangeStartMs).toISOString(),
+      rangeEnd: new Date(taskRangeEndMs).toISOString(),
+    }),
   });
   const parentTasksQuery = useTasks({
     enabled: shouldLoadTasks && newTaskDialogOpen,
