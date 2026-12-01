@@ -78,6 +78,18 @@ export class StreamStateRepository {
   // Least recently used first. Idle sessions beyond this bound are dropped and later
   // reloaded from their stream records through the same path a cold start uses.
   private static readonly MAX_CACHED_IDLE_SESSIONS = 12;
+  // Sanitized entries of unchanged stream records, keyed by session and record
+  // path and validated by file identity. Chat lists touch more sessions than the
+  // idle bound, and reparsing every evicted record dominated main-process CPU.
+  // Entries are shared read-only: writers replace state entries, never mutate them.
+  private static readonly MAX_LOADED_RECORD_BYTES = 24 * 1024 * 1024;
+  private static readonly MAX_LOADED_RECORD_ENTRY_BYTES = 512 * 1024;
+  private readonly loadedRecords = new Map<string, {
+    version: string;
+    bytes: number;
+    loaded: { streamId: string; entry: Record<string, any> } | null;
+  }>();
+  private loadedRecordBytes = 0;
   private static readonly ACTIVE_STREAM_STATUSES = new Set([
     'running',
     'starting',
@@ -1021,15 +1033,57 @@ export class StreamStateRepository {
     return parsed as StreamRecord;
   }
 
-  private assembleSessionState(records: Array<StreamRecord | null>, session: string): Record<string, any> {
+  private loadRecord(raw: string, fileName: string, session: string): { streamId: string; entry: Record<string, any> } | null {
+    const record = this.parseStreamRecord(raw, fileName);
+    if (!record) return null;
+    const entry = this.sanitizeEntryForLoad(record.entry, session);
+    if (typeof entry.streamId !== 'string' || entry.streamId.length === 0) {
+      entry.streamId = record.streamId;
+    }
+    return { streamId: record.streamId, entry };
+  }
+
+  private static recordVersion(stat: fs.BigIntStats): string {
+    return `${stat.ino}/${stat.size}/${stat.mtimeNs}/${stat.ctimeNs}`;
+  }
+
+  private cachedRecord(key: string, version: string) {
+    const cached = this.loadedRecords.get(key);
+    if (!cached || cached.version !== version) return undefined;
+    this.loadedRecords.delete(key);
+    this.loadedRecords.set(key, cached);
+    return cached.loaded;
+  }
+
+  private rememberRecord(
+    key: string,
+    version: string,
+    bytes: number,
+    loaded: { streamId: string; entry: Record<string, any> } | null
+  ): void {
+    const previous = this.loadedRecords.get(key);
+    if (previous) {
+      this.loadedRecords.delete(key);
+      this.loadedRecordBytes -= previous.bytes;
+    }
+    if (bytes > StreamStateRepository.MAX_LOADED_RECORD_ENTRY_BYTES) return;
+    this.loadedRecords.set(key, { version, bytes, loaded });
+    this.loadedRecordBytes += bytes;
+    for (const [oldest, value] of this.loadedRecords) {
+      if (this.loadedRecordBytes <= StreamStateRepository.MAX_LOADED_RECORD_BYTES) break;
+      this.loadedRecords.delete(oldest);
+      this.loadedRecordBytes -= value.bytes;
+    }
+  }
+
+  private assembleSessionState(
+    records: Array<{ streamId: string; entry: Record<string, any> } | null>
+  ): Record<string, any> {
     const state: Record<string, any> = {};
     for (const record of records) {
       if (!record) continue;
-      const entry = this.sanitizeEntryForLoad(record.entry, session);
-      if (typeof entry.streamId !== 'string' || entry.streamId.length === 0) {
-        entry.streamId = record.streamId;
-      }
-      state[record.streamId] = entry;
+      // Shallow copy so a caller replacing a top-level field cannot change the cached load.
+      state[record.streamId] = { ...record.entry };
     }
     return state;
   }
@@ -1061,14 +1115,22 @@ export class StreamStateRepository {
       return {};
     }
     const records = names.map(name => {
+      const filePath = path.join(streamsDir, name);
+      const key = `${session}\0${filePath}`;
       try {
-        return this.parseStreamRecord(fs.readFileSync(path.join(streamsDir, name), 'utf-8'), name);
+        const version = StreamStateRepository.recordVersion(fs.statSync(filePath, { bigint: true }));
+        const cached = this.cachedRecord(key, version);
+        if (cached !== undefined) return cached;
+        const raw = fs.readFileSync(filePath, 'utf-8');
+        const loaded = this.loadRecord(raw, name, session);
+        this.rememberRecord(key, version, raw.length, loaded);
+        return loaded;
       } catch (error) {
         console.warn(`⚠️ [StreamStateRepository] Skipping unreadable live stream ${name} for ${agent}/${session}:`, error);
         return null;
       }
     });
-    return this.assembleSessionState(records, session);
+    return this.assembleSessionState(records);
   }
 
   private async readSessionFromDiskAsync(agent: string, session: string): Promise<Record<string, any>> {
@@ -1091,18 +1153,23 @@ export class StreamStateRepository {
     }
     const records = await Promise.all(
       names.map(async name => {
+        const filePath = path.join(streamsDir, name);
+        const key = `${session}\0${filePath}`;
         try {
-          return this.parseStreamRecord(
-            await fs.promises.readFile(path.join(streamsDir, name), 'utf-8'),
-            name
-          );
+          const version = StreamStateRepository.recordVersion(await fs.promises.stat(filePath, { bigint: true }));
+          const cached = this.cachedRecord(key, version);
+          if (cached !== undefined) return cached;
+          const raw = await fs.promises.readFile(filePath, 'utf-8');
+          const loaded = this.loadRecord(raw, name, session);
+          this.rememberRecord(key, version, raw.length, loaded);
+          return loaded;
         } catch (error) {
           console.warn(`⚠️ [StreamStateRepository] Skipping unreadable live stream ${name} for ${agent}/${session}:`, error);
           return null;
         }
       })
     );
-    return this.assembleSessionState(records, session);
+    return this.assembleSessionState(records);
   }
 
   persistLiveStreamSnapshot(
