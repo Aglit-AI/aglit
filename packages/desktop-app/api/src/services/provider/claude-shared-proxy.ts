@@ -31,6 +31,8 @@ export const CLAUDE_SHARED_PROTOCOL = 'anthropic-messages';
 export const CLAUDE_SHARED_MAX_REQUEST_BYTES = 32 * 1024 * 1024;
 /** Upstream calls the host runs at once for other computers. Further requests get 429 and Claude Code retries. */
 export const CLAUDE_SHARED_MAX_CONCURRENT = 8;
+/** Waits before the second and third try when the account host cannot be reached for a moment. */
+const RETRY_DELAYS_MS = [1500, 4000];
 /** Every message this module shows in a chat starts with this, so the chat can drop Claude Code's own prefix. */
 export const CLAUDE_SHARED_MESSAGE_PREFIX = 'Shared Claude account: ';
 const ANTHROPIC_ORIGIN = 'https://api.anthropic.com';
@@ -261,30 +263,40 @@ export async function forwardSharedClaudeRequest(req: IncomingMessage, res: Serv
   };
   // One Claude Code conversation stays on one pool account, which keeps its prompt cache.
   const session = one('x-claude-code-session-id');
-  let result: ModelDispatch;
-  try {
-    result = await options.dispatch({ connection_id: options.connectionId, model: options.model, input,
-      stream: !options.countTokens && input.stream === true, metadata,
-      ...(session && /^[A-Za-z0-9._:-]{1,128}$/.test(session) ? { prompt_cache_key: 'claude-code:' + session } : {}),
-    } as unknown as ModelResponseRequest);
-    options.hold(result);
-  } catch (error) {
-    if (options.signal.aborted || res.destroyed) return;
-    const message = error instanceof Error ? error.message : '';
-    console.error('[ClaudeSharedProxy] Account host request failed', message.slice(0, 200));
-    const signIn = (error as { status?: number } | null)?.status === 401 || /sign[- ]in (again|required)|session expired/i.test(message);
-    const pairing = (error as { code?: string } | null)?.code === 'MODEL_AUTHENTICATION_REQUIRED' || /unauthorized|authentication denied/i.test(message);
-    await send(errorResponse(403, 'permission_error',
-      signIn ? 'your Aglit sign-in on this computer has expired. Sign in again to use shared model accounts.'
-      : pairing ? `${await host()} no longer accepts this computer. Connect the two computers again in Aglit, or choose another model account for this chat.`
-      : `${await host()} did not answer. ${check}, or choose another model account for this chat.`));
-    return;
-  }
-  const response = result.response;
-  if (!response.ok) {
+  const request = { connection_id: options.connectionId, model: options.model, input,
+    stream: !options.countTokens && input.stream === true, metadata,
+    ...(session && /^[A-Za-z0-9._:-]{1,128}$/.test(session) ? { prompt_cache_key: 'claude-code:' + session } : {}),
+  } as unknown as ModelResponseRequest;
+  // A host or relay that has just restarted answers 502, 503 or 504 (or drops the request)
+  // for a few seconds without reaching Anthropic. Try again briefly before failing the turn.
+  for (let attempt = 0; ; attempt += 1) {
+    const last = attempt >= RETRY_DELAYS_MS.length;
+    const again = async () => {
+      await new Promise(resolve => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
+      return !options.signal.aborted && !res.destroyed;
+    };
+    let result: ModelDispatch;
+    try {
+      result = await options.dispatch(request);
+    } catch (error) {
+      if (options.signal.aborted || res.destroyed) return;
+      const message = error instanceof Error ? error.message : '';
+      console.error('[ClaudeSharedProxy] Account host request failed', message.slice(0, 200));
+      const signIn = (error as { status?: number } | null)?.status === 401 || /sign[- ]in (again|required)|session expired/i.test(message);
+      const pairing = (error as { code?: string } | null)?.code === 'MODEL_AUTHENTICATION_REQUIRED' || /unauthorized|authentication denied/i.test(message);
+      if (!signIn && !pairing && !last) { if (await again()) continue; return; }
+      await send(errorResponse(403, 'permission_error',
+        signIn ? 'your Aglit sign-in on this computer has expired. Sign in again to use shared model accounts.'
+        : pairing ? `${await host()} no longer accepts this computer. Connect the two computers again in Aglit, or choose another model account for this chat.`
+        : `${await host()} did not answer. ${check}, or choose another model account for this chat.`));
+      return;
+    }
+    const response = result.response;
+    if (response.ok) { options.hold(result); await send(response); return; }
     // Anthropic's own errors (rate limit, overload, invalid request) pass through unchanged so
     // Claude Code handles them as usual. Anything else came from the relay or the host itself.
     const text = Buffer.from(await response.arrayBuffer().catch(() => new ArrayBuffer(0))).subarray(0, 65536).toString('utf8');
+    await result.release().catch(() => undefined);
     let parsed: unknown; try { parsed = JSON.parse(text); } catch { parsed = undefined; }
     if (isAnthropicError(parsed)) {
       const error = (parsed as { error: { message: string } }).error;
@@ -293,9 +305,9 @@ export async function forwardSharedClaudeRequest(req: IncomingMessage, res: Serv
       await send(new Response(named ? JSON.stringify(parsed) : text, { status: response.status, headers: { 'content-type': 'application/json' } })); return;
     }
     console.error('[ClaudeSharedProxy] Account host answered', response.status);
+    if ([502, 503, 504].includes(response.status) && !last) { if (await again()) continue; return; }
     await send(errorResponse(403, 'permission_error',
       `${await host()} could not serve this request (HTTP ${response.status}). ${check}, or choose another model account for this chat.`));
     return;
   }
-  await send(response);
 }

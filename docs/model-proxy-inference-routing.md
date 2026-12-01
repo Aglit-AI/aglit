@@ -129,6 +129,9 @@ pool, with the pool's membership, selection, stickiness and failover.
   is cancelled, the loopback request closes, the channel request aborts and the host
   aborts the Anthropic call. The host re-checks publication every second and aborts on
   revocation.
+- **Brief outages.** When the host or the relay answers 502, 503 or 504 without an
+  Anthropic error, or the request is dropped, the requesting computer tries again after
+  1.5 s and 4 s before it reports a failure. Sign-in and pairing failures are not retried.
 - **Failures the requester shows.** Each is one sentence starting with
   `Shared Claude account:` in the chat. Host offline or not answering: "… did not answer.
   Check that Aglit is open and online on that computer, or choose another model account

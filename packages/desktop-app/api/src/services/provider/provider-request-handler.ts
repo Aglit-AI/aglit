@@ -4591,8 +4591,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
         followUpDelivery = takeProviderFollowUps(pendingUserMessageService, actualSessionId);
         userQuery = followUpDelivery.appendTo(userQuery);
-        // Claude Code reads the entire turn from stdin and cannot drain the mailbox itself.
-        if (effectiveProviderForAgent === 'claude') invocationPromptForAttempt = buildAttemptPrompt();
+        // Claude Code reads the entire turn from stdin, and the Gemini (Antigravity) turn is one
+        // request; neither can drain the mailbox itself, so the queued input goes in the prompt.
+        if (effectiveProviderForAgent === 'claude' || effectiveProviderForAgent === 'gemini') invocationPromptForAttempt = buildAttemptPrompt();
 
         let launchClaimReleased = false;
         releaseInvocationLaunchClaim = (): void => {
