@@ -45,7 +45,7 @@ import { homeMarketing } from '../content/marketingSeo';
 import { HomeSectionDepth } from './HomeSectionDepth';
 import { HomeTeamPreview } from './HomeTeamPreviews';
 import { COMPUTER_PREVIEW, PRODUCT_SCENES, ProductPreview, type ProductScene } from './HomeProductPreviews';
-import { HomeHeroInstallCommand, HomeHeroNavigation, HomeNextSection, HomeSandboxDownload } from '../components/HomeHeroActions';
+import { HomeHeroInstallCommand, HomeHeroNavigation, HomeNextSection } from '../components/HomeHeroActions';
 import {
   APP_CHAT_BASE_URL,
   API_BASE_URL,
@@ -612,7 +612,6 @@ function CapabilityMachine({ visual }: { visual: ProductScene['visual'] }) {
 }
 
 const HomeProductTour = lazy(() => import('./HomeProductTour').then(module => ({ default: module.HomeProductTour })));
-const HomeSandboxPreview = lazy(() => import('./HomeProductTour').then(module => ({ default: module.HomeSandboxPreview })));
 
 const requestConsoleEligibility = () => webPublicApiClient.invoke('/users/me/demo-eligibility', {});
 const CONSOLE_ELIGIBILITY_TTL_MS = 10_000;
@@ -2012,7 +2011,6 @@ function MarketingHomePage() {
               {PRODUCT_SCENES.map((scene, index) => (
                 <article
                   key={scene.id}
-                  id={scene.id === 'download-sandbox' ? scene.id : undefined}
                   className={scene.preview || scene.id === 'team-management' || scene.id === 'team-sync' ? 'home-capability-with-preview' : undefined}
                 >
                   <span>{String(index + 1).padStart(2, '0')}</span>
@@ -2025,8 +2023,6 @@ function MarketingHomePage() {
                     <HomeTeamPreview kind={scene.id} />
                   ) : scene.id === 'multi-chat' ? (
                     <HomeHeroDepth />
-                  ) : scene.id === 'download-sandbox' ? (
-                    <div className="home-sandbox-call-to-action"><HomeSandboxDownload /></div>
                   ) : scene.preview ? (
                     <ProductPreview image={scene.preview} />
                   ) : (
@@ -2183,18 +2179,7 @@ function MarketingHomePage() {
                 </div>
                 <HomeHeroInstallCommand />
               </div>
-              <div className="flex flex-col items-start gap-4 rounded-2xl border border-black/10 bg-white p-6 md:p-8">
-                <h3 className="text-2xl font-semibold tracking-tight">Try Aglit in a sandbox</h3>
-                <p className="text-neutral-600">Prefer to start with limited access? Give your employee a separate workspace with the apps and files it needs.</p>
-                <HomeSandboxDownload />
-                <details id="download-sandbox" className="w-full min-w-0">
-                  <summary className="cursor-pointer text-sm font-semibold">Preview sandboxed computers</summary>
-                  <div className="home-product-tour home-tour-sandbox-inset">
-                    <Suspense fallback={null}><HomeSandboxPreview /></Suspense>
-                  </div>
-                </details>
-              </div>
-              <div id="request-a-demo" className="flex flex-col items-start gap-4 rounded-2xl border border-black/10 bg-white p-6 md:p-8">
+              <div id="request-a-demo" className="flex flex-col items-start gap-4 rounded-2xl border border-black/10 bg-white p-6 md:col-span-2 md:p-8">
                 <h3 id="enterprise-solutions" className="text-2xl font-semibold tracking-tight">Request a custom demo</h3>
                 <p className="text-neutral-600">Tell us what you want to run and what your team needs from an enterprise deployment.</p>
                 <Link to="/docs#self-hosting" className="text-sm font-semibold underline underline-offset-4">Self-hosting guide</Link>

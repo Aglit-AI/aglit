@@ -6,14 +6,14 @@ import { nativeAppRouteLink } from '../../runtime-ui/src/utils/nativeAppLinks';
 import { useState } from 'react';
 import {getCustomerLocalSetupBridge} from '../../host-setup-shared/src/ui/customerSetupBridge';
 import { type ComponentProps, Suspense, lazy, useEffect, useMemo } from 'react';
-import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
+import { Navigate, Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
 import { matchRemoteBrowserRoute, parseTeamInvitationUrl, REMOTE_ROUTE_PATTERNS } from '@aglit-ai/types';
 
 import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { SeoHead } from './components/SeoHead';
 import { APP_ORIGIN, HOME_ORIGIN, isLocalWebAppHost, isLocalWebDevHost } from './config';
 import { BLOG_POSTS, BLOG_POSTS_BY_SLUG, BLOG_TOPICS_BY_SLUG } from './content/blogPosts';
-import { buildHomeStructuredData, downloadMarketing, homeMarketing, webMarketingHeadline } from './content/marketingSeo';
+import { buildHomeStructuredData, homeMarketing, webMarketingHeadline } from './content/marketingSeo';
 import { useTypedTranslation } from './i18n';
 import { HomePage } from './pages/HomePage';
 import AppWelcomePage from './pages/AppWelcomePage';
@@ -49,9 +49,6 @@ const TermsOfServicePage = lazy(() =>
 );
 const DocsPage = lazy(() => import('./pages/DocsPage'));
 const SubscriptionCancelledPage = lazy(() => import('./pages/SubscriptionCancelledPage'));
-const DownloadPage = lazy(() =>
-  import('./pages/DownloadPage').then(module => ({ default: module.DownloadPage }))
-);
 const SubscriptionSuccessPage = lazy(() => import('./pages/SubscriptionSuccessPage'));
 
 const HOME_DESCRIPTION = homeMarketing.description;
@@ -220,20 +217,6 @@ function SeoListener() {
         robots={APP_NOINDEX_ROBOTS}
         ogImage={HOME_OG_IMAGE}
         ogImageAlt={t('webApp.seo.app.ogImageAlt')}
-      />
-    );
-  }
-
-  if (path === '/download' || path === downloadMarketing.path) {
-    return (
-      <LocalizedSeoHead
-        title={downloadMarketing.title}
-        description={downloadMarketing.description}
-        canonicalUrl={`${HOME_ORIGIN}${downloadMarketing.path}`}
-        robots={INDEX_ROBOTS}
-        ogImage={HOME_OG_IMAGE}
-        ogImageAlt="Aglit AI logo"
-        twitterCard="summary"
       />
     );
   }
@@ -510,7 +493,7 @@ function App() {
           <Routes>
             {/* Landing page routes (aglit.ai) */}
             <Route path="/" element={<HomePage />} />
-            <Route path="/download" element={<DownloadPage />} />
+            <Route path="/download" element={<Navigate to="/" replace />} />
             <Route path="/security" element={<HomePage />} />
             <Route path="/blog" element={<BlogIndexPage />} />
             <Route path="/blog/topic/:topicSlug" element={<BlogTopicPage />} />
