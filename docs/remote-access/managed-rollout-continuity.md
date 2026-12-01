@@ -28,6 +28,11 @@ sequenceDiagram
 Operational invariants:
 
 - UI/API-only fast rollouts do not restart an unchanged stable supervisor.
+- Routine promotion is not controller maintenance. A healthy live macOS generation can be
+  promoted from a separate signed ASAR bundle without replacing the canonical app or controller.
+  Canonical replacement and missing-active recovery require immutable recovery capability v2.
+  Where preserving controller adoption is required but unsupported, stop; do not restart to
+  bypass the gate.
 - Canonical macOS app replacement uses an atomic directory swap; the canonical path is never
   absent or populated by an in-place copy.
 - Every managed macOS promotion derives TCC code requirements from the team-signed staged bundle,
@@ -40,6 +45,11 @@ Operational invariants:
 - Windows has no TCC-equivalent approval store. Its deploy-time input/capture boundary is the
   interactive desktop: the canonical app must run as the runtime user in active console session 1
   with the highest interactive task principal, never in SSH/service session 0.
+- On Windows, stage routine updates from the active generation using native archive copying.
+  Verify the new generation ID and the original supervisor PID. Legacy supervisors that cannot
+  preserve that boundary require explicitly authorized maintenance. Use authenticated runtime
+  readiness checks and verify the live Chrome extension identity and version, not just installer
+  completion.
 - Changed supervisor code may require a launchd handoff, but rollback keeps a complete previous
   app bundle available. A handoff is successful only when the relaunched controller reports the
   requested active generation (not merely any active generation), the expected supervisor build
@@ -89,7 +99,10 @@ Operational invariants:
   existing signed bundle even when not every host was promoted. Resumable host transfers continue
   from their partial archives instead of rebuilding or retransmitting completed bytes.
 - Canary continuity validation samples the stable `/health` listener throughout build and
-  promotion; deploy completion alone is not continuity proof.
+  promotion. After a healthy baseline, a failed sample stays failed even if the final probe
+  recovers; a degraded response does not count as healthy. Deploy completion alone is not
+  continuity proof. For probe troubleshooting, see
+  [managed deploy health diagnostics](../operations/managed-deploy-health-diagnostics.md).
 - If guest promotion succeeds but the nested Public API publish fails, rerun the managed command
   with `--managed-public-api-only` and `AGLIT_DEPLOY_SOURCE_REVISION` set to the pushed commit. The
   parent command materializes committed source and retains the heavy-deploy lease; the child
