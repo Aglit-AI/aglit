@@ -17,5 +17,6 @@ export interface ConversationSearchBindings {
   isChatDiscoverable?(sessionId: string, employeeId: string): boolean;
   nativeSearch(employeeId: string, query: string, limit: number): Promise<Array<{
     id: string; title: string; preview: string; lastActivity: string | Date;
+    sessionContext?: unknown;
   }>>;
 }
