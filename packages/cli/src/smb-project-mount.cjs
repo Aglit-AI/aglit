@@ -57,11 +57,29 @@ async function clearStaleProjectMounts(log = message => process.stderr.write(mes
   return cleared;
 }
 
-async function mountProject(args, port, share, user, secretFile) {
+async function forceEject(directory) {
+  const eject = spawn('/sbin/umount', ['-f', directory], { stdio: 'ignore', signal: AbortSignal.timeout(EJECT_TIMEOUT_MS) });
+  eject.on('error', () => {});
+  try { return (await once(eject, 'close'))[0] === 0; } finally { eject.unref(); }
+}
+
+// `reuseDirectory` keeps one mount point across reconnects, so a running agent's
+// working directory survives a dropped tunnel (EFTO-503: Mike lost aglit-smb-x1RbS6
+// mid-task with ENOTCONN and nothing remounted it). The result reports whether the
+// person ejected the volume ('ejected') or the connection dropped ('disconnected').
+async function mountProject(args, port, share, user, secretFile, reuseDirectory) {
   await clearStaleProjectMounts().catch(error => process.stderr.write('Stale project mount check failed: ' + (error?.message || error) + '\n'));
   // Use a fresh, private directory so mounting cannot hide a replica or build outputs.
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-smb-'));
-  let ssh, mount, mounted = false;
+  let directory;
+  if (reuseDirectory) {
+    directory = reuseDirectory;
+    // A dropped session leaves a dead smbfs mount here; clear it before remounting.
+    await forceEject(directory).catch(() => false);
+    await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+  } else {
+    directory = await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-smb-'));
+  }
+  let ssh, mount, mounted = false, reason = 'disconnected';
   const stop = () => { mount?.kill('SIGTERM'); ssh?.kill('SIGTERM'); };
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   for (const signal of signals) process.once(signal, stop);
@@ -98,33 +116,39 @@ async function mountProject(args, port, share, user, secretFile) {
     if (process.send) process.send({ directory });
     else process.stdout.write(directory + '\n');
     // Finder eject or a lost enrolled connection ends this mount session.
-    while (ssh.exitCode === null && !ssh.signalCode && (await fs.stat(directory)).dev === volume) {
+    // A stat error (ENOTCONN, ETIMEDOUT) means the SMB session died behind a live forward.
+    while (ssh.exitCode === null && !ssh.signalCode) {
+      const current = await fs.stat(directory).then(stat => stat.dev, () => undefined);
+      if (current === undefined) break;
+      if (current !== volume) { reason = 'ejected'; break; }
       await delay(2000);
     }
   } finally {
-    let canRemoveDirectory = !mounted;
     try {
-      if (mounted && (await fs.stat(directory)).dev !== (await fs.stat(path.dirname(directory))).dev) {
-        const eject = spawn('/sbin/umount', [directory], {
-          stdio: 'inherit', signal: AbortSignal.timeout(EJECT_TIMEOUT_MS),
-        });
-        try {
-          if ((await once(eject, 'close'))[0] !== 0) throw Error('macOS could not eject ' + directory);
-        } finally {
+      if (mounted) {
+        const [own, parent] = await Promise.all([fs.stat(directory), fs.stat(path.dirname(directory))])
+          .then(([a, b]) => [a.dev, b.dev], () => [undefined, undefined]);
+        // A dead session cannot be stat'ed; force-eject it so the folder can be reused.
+        // A dropped forward cannot complete a polite eject; force it so reconnects are quick.
+        if (own === undefined || (own !== parent && (ssh?.exitCode !== null || ssh?.signalCode))) {
+          if (!(await forceEject(directory).catch(() => false))) process.stderr.write('macOS could not eject ' + directory + '\n');
+        } else if (own !== parent) {
+          const eject = spawn('/sbin/umount', [directory], { stdio: 'ignore', signal: AbortSignal.timeout(EJECT_TIMEOUT_MS) });
+          eject.on('error', () => {});
+          let ok = false;
           // After abort, a stalled system eject must not retain the Dev mount worker.
-          eject.unref();
+          try { ok = (await once(eject, 'close'))[0] === 0; } finally { eject.unref(); }
+          if (!ok && !(await forceEject(directory).catch(() => false)))
+            process.stderr.write('macOS could not eject ' + directory + '\n');
         }
       }
-      canRemoveDirectory = true;
     } finally {
       stop();
       for (const signal of signals) process.removeListener(signal, stop);
-      if (canRemoveDirectory) {
-        await fs.rmdir(directory).catch(error => { if (!['EBUSY','ENOTEMPTY','ENOENT'].includes(error.code)) throw error; });
-      }
+      if (!reuseDirectory) await fs.rmdir(directory).catch(() => {});
     }
   }
-  return { closed: true, exit_code: 0 };
+  return { closed: true, exit_code: 0, reason, directory };
 }
 // OpenSSH performs the final exclusive bind with ExitOnForwardFailure.
 async function availablePort() {
