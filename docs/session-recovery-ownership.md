@@ -71,45 +71,6 @@ sequenceDiagram
     Harness-->>Native: Resolve the same tool call
 ```
 
-Validation remains open. Ten clarification checks, eleven mailbox checks, fifty-two
-provider-handler checks, and the native approval test passed. The approval test required its
-storage mock to supply the canonical user-data path; it then preserved the outstanding MCP
-call until approval. Two targeted terminal-hint checks also passed after removing post-handoff
-progress/resource hints.
-
-Live Codex clarified and exited at 07:00:11 UTC, then the shared mailbox resumed the same native
-thread (`01a07a26-215c-7362-a55a-48a85677cc46`) with the operator reply. A local product screenshot
-shows the question, reply, and persisted completed todo. The final response was delivered, but
-no final exit marker was captured, so this is not a complete process-lifecycle gate.
-
-Grok started native thread `01a07ab4-052d-7f51-a38e-7fa686d072cf` but failed before its first tool
-with repeated HTTP 500 responses: `internal: Failed to parse internal headers.` Six retries
-were observed against a native maximum of fifteen. The attempt was stopped and its PID was
-confirmed absent. This blocks Grok lifecycle proof and deployment.
-
-Additional observed overhead: a todo persisted completion at 07:02:46 while its post-completion
-proof review held the tool open until the 45-second recovery timeout reported an error. The
-provider needed extra status calls to discover the already-completed todo. Browser capture also
-completed and persisted its screenshot despite the SDK caller losing its response. These are
-recorded findings, not fixed by the handoff change. OS swap use was approximately 1.85 GB during
-the check; that supports low concurrency but does not identify the cause of each timeout.
-
-Current backlog state is recorded in
-`~/.aglit-ai/maintenance/lifecycle-pause-20260907/lifecycle-validation.json`, not inferred from
-process counts. AGLE-2146 completed its six todos with image/video evidence, but capture recovery
-and an unrelated rollout-induced provider restart failed the clean-concurrency gate. AGLE-2154
-was subsequently resumed alone to address the outstanding verifier correction. After repairing
-its local proxy blocker, it yielded for its exact AGLE-2152 dependency; AGLE-2152 is now running
-alone and AGLE-2154 remains open/paused for the final continuation audit. Continue one at a time; two are allowed only after a
-whole task completes with accepted real proof and no stalls or recovery failures. No lifecycle
-rollout has been performed by this maintenance work.
-
-A direct, authenticated read of xAI's model catalog using the existing local Grok account
-returned HTTP 403, `personal-team-blocked:spending-limit` (credits/subscription unavailable).
-This is a separate diagnostic from the public proxy's HTTP 500; it does not prove that the
-proxy uses that local account. Provider access and the proxy error remain unresolved.
-
-
 ## Audit-driven terminal and todo simplification
 
 AGLE-2154 exposed misleading terminal output during its September 7 continuation. The
