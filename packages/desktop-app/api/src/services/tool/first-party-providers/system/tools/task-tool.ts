@@ -3085,8 +3085,11 @@ this.notifyTaskCreated(
         requiredTaskId: task.id, requirePersistedScope: true,
       });
       assertTaskNotReassigning(userDataPath, task.id, terminatingSession);
+      // Already ended: the person's goal (this task closed) holds, so answer success
+      // and say so instead of cancelled:false, which Notifications showed as a failure.
       if (task.status === 'completed' || task.status === 'cancelled') return this.createSuccessResult({
-        success: true, action: 'cancel', taskId: task.id, cancelled: task.status === 'cancelled',
+        success: true, action: 'cancel', taskId: task.id, cancelled: task.status === 'cancelled', alreadyClosed: true,
+        ...(task.resolution ? { alreadyResolved: task.resolution } : {}),
       });
     }
     const schedulerCancelled = scheduler.requestCancel(task.id);

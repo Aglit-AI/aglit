@@ -506,14 +506,14 @@ export function NotificationAttentionDialog({
           }
           if (selected.kind === 'stuck') {
             const stuck = selected;
-            const sendStuck = (task: () => Promise<void>) => {
+            const sendStuck = (task: () => Promise<void>, failureLabel = 'Not sent') => {
               handled.current.add(stuck.key);
               setHiddenStuck(previous => new Set(previous).add(stuck.key));
               setSelectedKey(adjacentRequest(1)?.key);
               task().then(() => onTodoChatChanged?.(), failure => {
                 handled.current.delete(stuck.key);
                 setHiddenStuck(previous => { const next = new Set(previous); next.delete(stuck.key); return next; });
-                attentionNotice.flash(`Not sent (${failure instanceof Error ? failure.message : 'unknown error'}). It is back in the list.`);
+                attentionNotice.flash(`${failureLabel} (${failure instanceof Error ? failure.message : 'unknown error'}). It is back in the list.`);
               });
             };
             return <OversightStuckEmployee key={currentKey} row={stuck.row} onSend={sendStuck}

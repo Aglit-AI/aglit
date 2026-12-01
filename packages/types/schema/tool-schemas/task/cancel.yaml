@@ -41,6 +41,9 @@ $defs:
       cancelled:
         type: boolean
         description: Whether cancellation was requested.
+      alreadyClosed:
+        type: boolean
+        description: True when the task had already ended before this request, so nothing new was closed.
       alreadyResolved:
         type: string
         description: Resolution the receiving computer had already recorded, when the task had ended there first.

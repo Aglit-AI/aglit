@@ -1023,9 +1023,15 @@ export function useCancelTaskChat(scope?: TaskActionScope, ready = true, directo
             code: result.code ?? (result.success ? 'unconfirmed' : undefined),
           });
         }
-        if (result.data.cancelled !== true || result.data.closedOnThisComputerOnly === true) {
+        // The person's goal is a closed task: an earlier resolution, or this computer's
+        // record closed while the receiving copy did not answer, both meet it.
+        const closed = result.data.cancelled === true || result.data.alreadyClosed === true ||
+          typeof result.data.alreadyResolved === 'string' || result.data.closedOnThisComputerOnly === true;
+        if (!closed) {
           throw Object.assign(new Error(result.data.advisory || 'Task cancellation could not be confirmed.'), { code: 'unconfirmed' });
         }
+        if (result.data.closedOnThisComputerOnly === true) console.warn('[aglit-action-failed]', JSON.stringify({
+          action: 'cancel', taskId, partial: true, advisory: result.data.advisory }));
       } finally {
         window.clearTimeout(timer);
       }

@@ -61,8 +61,8 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   row: OpenTodoChat;
   chrome?: StageChrome;
   onResolved: () => void;
-  /** Sends behind the next card instead of waiting here. */
-  onSend?: (task: () => Promise<void>) => void;
+  /** Runs behind the next card instead of waiting here; a failure brings the card back. */
+  onSend?: (task: () => Promise<void>, failureLabel?: string) => void;
 }) {
   const todo = useNotificationTodo(row);
   const draftKey = `stuck:${row.sessionId}`;
@@ -74,8 +74,8 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   const continueRequest = useRef<string | null>(null);
   const inFlight = useRef(false);
   const continueSubmitted = useRef(false);
-  // Cancel and Reassign keep the card until the computer confirms, show the result
-  // under the actions, and only then move on.
+  // Without a queue, Cancel, Complete and Reassign keep the card until the computer
+  // confirms. In the notification queue, Cancel and Complete leave at once (onSend).
   const [confirmed, setConfirmed] = useState(false);
   const leaveTimer = useRef<number | undefined>(undefined);
   const leave = useRef<{ moveOn: () => void; resolved: () => void }>({ moveOn: () => undefined, resolved: () => undefined });
@@ -186,7 +186,26 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   };
   const cancelTask = (resolution: TaskCancellationResolution = 'cancelled') => {
     if (!taskId || transferPending || confirmed || inFlight.current) return;
+    // Fire and forget: with a queue the card leaves at once and the cancel runs behind
+    // the next card; a refusal brings the card back with the reason.
+    if (onSend) {
+      playHaptic('success');
+      onSend(async () => { await cancel(resolution); clearCardDraft(draftKey); }, `${label} was not cancelled`);
+      return;
+    }
     void runAction('cancel', async () => { await cancel(resolution); confirmThenLeave({ action: 'cancel', result: 'ok', message: `Cancelled ${label}. Its remaining to-dos were cancelled.` }); });
+  };
+  const completeTask = () => {
+    if (!taskId || transferPending || confirmed || inFlight.current) return;
+    const work = async () => {
+      await updateTask.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
+      clearCardDraft(draftKey);
+    };
+    if (onSend) { playHaptic('success'); onSend(work, `${label} was not completed`); return; }
+    void runAction('complete', async () => {
+      await work();
+      confirmThenLeave({ action: 'complete', result: 'ok', message: `Marked ${label} complete.` });
+    });
   };
 
   const locked = Boolean(busy || transferPending || confirmed);
@@ -225,11 +244,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
             ticket={ticket} onOutcome={setOutcome} />}
         </TaskActionPopup>
         <button type="button" disabled={locked} className={`${taskActionClass} ${glassPrimaryClass} gap-1.5`}
-          onClick={() => void runAction('complete', async () => {
-            await updateTask.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
-            clearCardDraft(draftKey);
-            confirmThenLeave({ action: 'complete', result: 'ok', message: `Marked ${label} complete.` });
-          })}><Check size={15} className="shrink-0" aria-hidden="true" />{busy === 'complete' ? 'Completing…' : 'Complete Task'}</button>
+          onClick={completeTask}><Check size={15} className="shrink-0" aria-hidden="true" />{busy === 'complete' ? 'Completing…' : 'Complete Task'}</button>
       </div>
       <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />
     </div> : <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />}
