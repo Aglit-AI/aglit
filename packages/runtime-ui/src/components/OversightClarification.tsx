@@ -11,6 +11,9 @@ import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import { submitNativeInputAnswer } from './chat/nativeUserInputReply';
 import { NativeUserInputQuestion, NativeUserInputTakeover } from './chat/NativeUserInputResource';
 import { SuggestedReplyChip } from './chat/shared/SuggestedReplyChip';
+import { useCancelTaskChat } from '../hooks/useTasks';
+import { taskCancellationReasons, type TaskCancellationResolution } from './tasks/taskStatus';
+import { TaskActionPopup } from './OversightStuckEmployee';
 
 export function OversightClarification({ row, action, onBusyChange, onAnswered, onSkip, onSend }: {
   row: Extract<OversightItem, { kind: 'clarification' }>;
@@ -22,6 +25,7 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
   onSend?: (task: () => Promise<void>) => void;
 }) {
   const todo = useNotificationTodo(row);
+  const cancelTaskChat = useCancelTaskChat(row.deviceId ? { deviceId: row.deviceId, employeeId: row.employeeId } : undefined);
   const [busy, setBusy] = useState(false);
   const draftKey = `clarify:${row.sessionId}`;
   const [answer, setAnswer] = useCardDraft(draftKey);
@@ -94,15 +98,21 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
       setAnswer('');
     }
   };
+  // A question does not take away the decision to end the task: cancelling answers the card.
+  const cancelTask = (resolution: TaskCancellationResolution) => {
+    const taskId = row.taskId;
+    if (!taskId) return;
+    void submit(async () => {
+      await cancelTaskChat.mutateAsync({ taskId, deviceId: row.deviceId, employeeId: row.employeeId, sessionId: row.sessionId, resolution, authenticate: false });
+    });
+  };
   if (sent) return null;
   if (!question) return null;
+  const suggestions = !question.isSecret && options.length > 0;
   const resourceScope = { employeeId: row.employeeId, sessionId: row.sessionId, deviceId: row.deviceId ?? undefined };
   return <div className="space-y-3">
       {questions.length > 1 && <p className="text-xs text-[var(--aglit-color-secondary)]">Question {questionIndex + 1} of {questions.length}</p>}
       <p className="whitespace-pre-wrap break-words text-sm font-semibold leading-snug text-[var(--aglit-color-text)]"><NativeUserInputQuestion text={question.question} scope={resourceScope} /></p>
-      {!question.isSecret && options.length > 0 && <div data-swipe-ignore role="group" aria-label="Answer options" className="flex flex-wrap gap-2">
-        {options.map(option => <SuggestedReplyChip key={option.label} label={option.shown} title={option.description} disabled={busy} onClick={() => void submitReply(option.shown)} />)}
-      </div>}
       {action.approvalResource && <div data-swipe-ignore><NativeUserInputTakeover resource={action.approvalResource} scope={resourceScope} /></div>}
     <NotificationActions>
     <form className="space-y-2" onSubmit={event => {
@@ -122,6 +132,22 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
       onSendClick={override => void submitReply(override ?? answer)}
       followUpDisabled={busy} isLoadingOverride={busy}
       placeholder={options.length ? 'Or write an answer…' : lastQuestion ? 'Answer…' : 'Answer, then next question…'} /></div>}
+    {/* Under the input, where every other card has its actions: the suggested answers,
+        then the task action, so the place to act never moves between cards. */}
+    {(suggestions || row.taskId) && <div data-swipe-ignore className="flex flex-wrap items-center gap-2">
+      {suggestions && <div role="group" aria-label="Answer options" className="flex min-w-0 flex-1 flex-wrap gap-2">
+        {options.map(option => <SuggestedReplyChip key={option.label} label={option.shown} title={option.description} disabled={busy} onClick={() => void submitReply(option.shown)} />)}
+      </div>}
+      {row.taskId && <div className="ml-auto flex shrink-0 items-center">
+        <TaskActionPopup label={busy ? 'Working…' : 'Cancel Task'} disabled={busy}>
+          {close => taskCancellationReasons.map(({ resolution, label }) => (
+            <button key={resolution} type="button"
+              className="min-h-11 rounded-lg px-3 text-left text-xs font-medium hover:bg-current/10 focus-visible:outline focus-visible:outline-2"
+              onClick={() => { close(); cancelTask(resolution); }}>{label}</button>
+          ))}
+        </TaskActionPopup>
+      </div>}
+    </div>}
     {error && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>}
     </NotificationActions>
   </div>;

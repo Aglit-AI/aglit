@@ -15,12 +15,15 @@ export async function sendTaskContinue(
   if (!result.success || result.sessionId !== sessionId) throw new Error('The message could not be confirmed.');
 }
 
-export function TaskContinueButton({ onClick, disabled, className }: {
+export function TaskContinueButton({ onClick, disabled, className, label = TASK_CONTINUE_MESSAGE }: {
   onClick: () => void;
   disabled?: boolean;
   className: string;
+  /** A shorter button label where the row must fit on one line; the message sent is unchanged. */
+  label?: string;
 }) {
-  return <button type="button" onClick={onClick} disabled={disabled} className={className}>{TASK_CONTINUE_MESSAGE}</button>;
+  return <button type="button" onClick={onClick} disabled={disabled} className={className}
+    title={TASK_CONTINUE_MESSAGE} aria-label={TASK_CONTINUE_MESSAGE}>{label}</button>;
 }
 
 export function TaskContinueSuggestion({ disabled, onSend, onError }: {
