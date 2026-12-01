@@ -1882,7 +1882,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     ? notificationChatTarget.sessionId?.trim() || null : null;
   useEffect(() => {
     const target = notificationChatTarget;
-    if (!pendingNotificationChatSessionId || !target || !isMobileWebDocumentLoaded ||
+    // Not gated on the document-loaded flag: a navigation WebKit starts but never
+    // finishes (same-document or cancelled) leaves that flag false for good, and
+    // the script below already refuses to act on a handoff document.
+    if (!pendingNotificationChatSessionId || !target ||
         !mobileWebChatDeviceId || target.deviceId?.trim() !== mobileWebChatDeviceId) return;
     const deviceId = mobileWebChatDeviceId;
     const path = buildMobileRemoteChatPath(target.employeeId ?? effectiveMobileWebRouteEmployeeId, {
@@ -1900,17 +1903,20 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
             (location.pathname === '/' && new URLSearchParams(location.search).get('client') !== 'mobile')) return;
         var target = new URL(${JSON.stringify(path)}, location.href);
         var current = new URL(location.href);
-        if (current.pathname === target.pathname &&
-            current.searchParams.get('sessionId') === target.searchParams.get('sessionId')) return;
-        history.pushState({ aglitRemoteRouteScope: {
+        var onRoute = current.pathname === target.pathname &&
+          current.searchParams.get('sessionId') === target.searchParams.get('sessionId');
+        // The URL can already name the chat while the Console never heard about
+        // it; tell it again either way until it confirms the chat.
+        if (!onRoute) history.pushState({ aglitRemoteRouteScope: {
           deviceId: ${JSON.stringify(deviceId)},
           employeeId: target.searchParams.get('employeeId'), sessionId: target.searchParams.get('sessionId'),
         } }, '', target.pathname + target.search + target.hash);
         window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+        window.dispatchEvent(new Event('aglitMobileBridgeRuntimeUpdated'));
       `);
     }, 1500);
     return () => clearInterval(timer);
-  }, [pendingNotificationChatSessionId, notificationLaunchRouteKey, isMobileWebDocumentLoaded, mobileWebChatDeviceId, effectiveMobileWebRouteEmployeeId]);
+  }, [pendingNotificationChatSessionId, notificationLaunchRouteKey, mobileWebChatDeviceId, effectiveMobileWebRouteEmployeeId]);
 
   const acceptWebSessionSnapshot = useCallback(
     async (value: unknown): Promise<boolean> => {
