@@ -17,7 +17,7 @@ const rowClass = 'flex flex-nowrap items-center justify-end gap-1 sm:gap-2';
 const noTask = 'This chat has no task to complete or cancel.';
 
 /**
- * "More Actions" for the task behind a card that asks for something else (an approval or a
+ * "Task Actions" for the task behind a card that asks for something else (an approval or a
  * question, a stopped task, a review). The link sits at the bottom left and expands in place, under the card's own actions, into the same row a
  * stopped task shows: Cancel Task, Reassign, Mark Complete. Nothing floats over the card.
  * Cancel Task then asks why, and Reassign shows its form, in that same place.
@@ -25,12 +25,10 @@ const noTask = 'This chat has no task to complete or cancel.';
  * Returns the link and the expanding panel separately: the host puts the link in its action
  * row and the panel directly under that row.
  */
-export function useTaskMoreActions({ row, disabled = false, onResolved, extra }: {
+export function useTaskMoreActions({ row, disabled = false, onResolved }: {
   row: { deviceId: string; employeeId: string; sessionId: string; taskId?: string; ticketId?: string };
   disabled?: boolean;
   onResolved: () => void;
-  /** A card's own extra action, shown first in the expanded row (the review card's To-dos). */
-  extra?: ReactNode;
 }): { trigger: ReactNode; panel: ReactNode } {
   const { deviceId, employeeId, sessionId, taskId } = row;
   const scope = { deviceId, employeeId, sessionId };
@@ -64,13 +62,12 @@ export function useTaskMoreActions({ row, disabled = false, onResolved, extra }:
 
   const trigger = <button type="button" aria-expanded={open} disabled={disabled} className={linkClass}
     onClick={() => { setOpen(value => !value); setStep('actions'); }}>
-    More Actions<ChevronDown size={14} aria-hidden="true" className={`shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+    Task Actions<ChevronDown size={14} aria-hidden="true" className={`shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
   </button>;
   const panel = <>
       {open && <div data-swipe-ignore role="group" aria-label="Task actions" className="space-y-2">
         {step === 'actions' && <div className={rowClass}>
           {!taskId && <span className="mr-auto min-w-0 truncate text-[11px] text-[var(--aglit-color-secondary)]">{noTask}</span>}
-          {extra}
           <button type="button" className={taskActionClass} disabled={locked || !taskId} onClick={() => setStep('cancel')}>Cancel Task</button>
           <button type="button" className={taskActionClass} disabled={locked} onClick={() => setStep('reassign')}>Reassign</button>
           <button type="button" className={`${taskActionClass} gap-1.5`} disabled={locked || !taskId} onClick={complete}>

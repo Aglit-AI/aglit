@@ -115,7 +115,7 @@ export const ageLabel = notificationAgeLabel;
 
 function StageHeader({ chat, error, at, scope, row, status }: {
   chat: ReactNode; error?: string; at?: string;
-  scope?: { deviceId: string; employeeId: string; sessionId: string };
+  scope?: { deviceId: string; employeeId: string; sessionId: string; taskId?: string };
   row?: Parameters<typeof notificationDataAttributes>[0]; status: string;
 }) {
   return <NotificationCardHeader title={chat} status={status} at={at} scope={scope} error={error}
@@ -512,11 +512,11 @@ export function NotificationAttentionDialog({
               });
             };
             return <OversightStuckEmployee key={currentKey} row={stuck.row} onSend={sendStuck}
-              chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={stuck.row} at={stuck.row.raisedAt ?? stuck.row.lastReplyAt} status={`Stopped · ${stuck.row.openTodoCount} to-dos left`} scope={stuck.row} /> }}
+              chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={stuck.row} at={stuck.row.raisedAt ?? stuck.row.lastReplyAt} status="Employee is stuck" scope={stuck.row} /> }}
               onResolved={() => { handled.current.add(stuck.key); onTodoChatChanged?.(); }} />;
           }
           return <OversightRequest key={currentKey} row={selected.row} onClose={close} busy={busy}
-            chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={selected.row} error={error} at={selected.row.requestedAt} scope={selected.row} status={selected.row.kind === 'approval' ? selected.row.canApprove ? 'Needs approval' : 'Needs another person’s approval' : selected.row.kind === 'clarification' ? 'Asked a question' : 'Needs a reply'} /> }}
+            chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={selected.row} error={error} at={selected.row.requestedAt} scope={selected.row} status={selected.row.kind === 'approval' ? selected.row.canApprove ? 'Needs approval' : 'Needs another person’s approval' : selected.row.kind === 'clarification' ? 'Needs input' : 'Needs a reply'} /> }}
             onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected.row)}
             onSend={task => sendInBackground(selected.row, task)} />;
         })() : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-[var(--aglit-color-secondary)]">

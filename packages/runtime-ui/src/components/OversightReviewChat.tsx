@@ -1,7 +1,6 @@
 import { NotificationActions } from './notifications/NotificationActions';
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { useNotificationTodo } from './notifications/ChatTodoButton';
 import { useQuery } from '@tanstack/react-query';
 import { RuntimeAPI, type SendMessageAttachmentInput } from '../api/runtime-api';
 import { p1_todoTools } from '../generated/tool-client';
@@ -17,12 +16,10 @@ import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import type { ReviewChat } from './approvalOversightModel';
 import { normalizeTodos } from './chat/dialog/useChatTodo';
-import { taskActionClass, useTaskMoreActions } from './notifications/TaskMoreActions';
+import { useTaskMoreActions } from './notifications/TaskMoreActions';
 import { hasReviewableTodos, humanReviewCompletion } from './tasks/taskStatus';
 import { Check } from 'lucide-react';
 import { glassButtonClass, glassPrimaryClass } from './glass/LiquidGlass';
-
-const TodoListDialog = lazy(() => import('./chat/shared/TodoListDialog').then(module => ({ default: module.TodoListDialog })));
 
 const changeRequest = (reason: string) => [
   'I reviewed your results and they are not right yet.',
@@ -45,8 +42,6 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   /** Sends behind the next card instead of waiting here. */
   onSend?: (task: () => Promise<void>) => void;
 }) {
-  const todo = useNotificationTodo(row);
-  const [todosOpen, setTodosOpen] = useState(false);
   const { deviceId, employeeId, sessionId, taskId } = row;
   const identity = useTaskQueryIdentity(deviceId);
   const draftKey = `review:${row.sessionId}`;
@@ -90,10 +85,8 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   }, [todosKnown, reviewable, sending, completedAt, onUnavailable]);
 
   const busy = sending || reviewMutation.isPending;
-  // Cancel Task, Reassign and Mark Complete behind More Actions, as on every card; the
-  // to-do list opens from there too instead of an icon floating beside the buttons.
-  const more = useTaskMoreActions({ row, disabled: busy, onResolved: onCompleted,
-    extra: <button type="button" className={taskActionClass} onClick={() => setTodosOpen(true)}>To-dos</button> });
+  // Cancel Task, Reassign and Mark Complete behind Task Actions, as on every card.
+  const more = useTaskMoreActions({ row, disabled: busy, onResolved: onCompleted });
   /** False when a teammate already completed or cancelled this task. */
   const reviewOpen = async () => {
     if (!taskId) return false;
@@ -207,14 +200,13 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
         </button>
       </div>
       {more.panel}
-      {changesOpen && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={sessionId}
+      {changesOpen && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
         inputRef={changesInputRef}
         attachmentStorageKey={attachmentKey} followUpMessage={reason} onMessageChange={setReason}
         onSendClick={() => void sendChanges()}
         followUpDisabled={busy} isLoadingOverride={busy}
         placeholder="What should change?" /></div>}
     </div>}
-    {todosOpen && <Suspense fallback={null}><TodoListDialog isOpen onClose={() => setTodosOpen(false)} todos={todoItems} sessionId={sessionId} /></Suspense>}
     {notice && <p role="status" className="text-xs font-medium text-[var(--aglit-color-secondary)]">{notice}</p>}
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
     </NotificationActions>
