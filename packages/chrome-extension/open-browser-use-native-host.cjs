@@ -4,7 +4,8 @@
 // private, host-only authentication handshake. This is not an HTTP endpoint.
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const net = require('node:net'), crypto = require('node:crypto');
-const {execFileSync} = require('node:child_process');
+const {execFile, execFileSync} = require('node:child_process');
+const runFile = require('node:util').promisify(execFile);
 const HOST = 'ai.aglit.browser_use';
 const {windowsCall}=require('./open-browser-use-windows.cjs');
 const MAX_FRAME = 16 * 1024 * 1024;
@@ -63,17 +64,26 @@ function frames(stream, receive, fail) {
   });
   stream.on('error',fail);
 }
-function isMacChrome(executable) {
+const MAC_CHROME_REQUIREMENT='=anchor apple generic and identifier "com.google.Chrome" and certificate leaf[subject.OU] = "EQHXZ8M8AV"';
+function isMacChromePath(executable) {
   const suffix='Google Chrome.app/Contents/MacOS/Google Chrome';
   if(![path.join('/Applications',suffix),path.join(os.homedir(),'Applications',suffix)].includes(executable))
     return false;
   // Chrome supports both system-wide and per-user installation. A pathname
   // alone must not let a replacement executable become the original browser.
-  if(fs.realpathSync(executable)!==executable)return false;
+  return fs.realpathSync(executable)===executable;
+}
+// The same checks as isMacChrome without blocking the caller's event loop:
+// the app resolves a connection on its main thread for every browser action.
+async function isMacChromeAsync(executable) {
+  if(!isMacChromePath(executable))return false;
+  await runFile('/usr/bin/codesign',['--verify','--strict=symlinks','-R',MAC_CHROME_REQUIREMENT,executable],{timeout:3000});
+  return true;
+}
+function isMacChrome(executable) {
+  if(!isMacChromePath(executable))return false;
   // Finder metadata is outside the signature. Keep seal, symlink and signer checks.
-  execFileSync('/usr/bin/codesign',['--verify','--strict=symlinks','-R',
-    '=anchor apple generic and identifier "com.google.Chrome" and certificate leaf[subject.OU] = "EQHXZ8M8AV"',
-    executable],{stdio:'pipe',timeout:3000});
+  execFileSync('/usr/bin/codesign',['--verify','--strict=symlinks','-R',MAC_CHROME_REQUIREMENT,executable],{stdio:'pipe',timeout:3000});
   return true;
 }
 function resolveMacChromeBundle() {
@@ -145,11 +155,12 @@ async function resolveConnection(userData) {
     if(browser.appId!==value.browser.appId || browser.pid!==value.browserPid)throw Error('Original browser identity changed');
     return {socketPath:value.socketPath,token:value.token,extensionId:value.extensionId,browser:{...value.browser,pid:value.browserPid}};
   }
-  const browserUid=Number(execFileSync('/bin/ps',['-p',String(value.browserPid),'-o','uid='],{encoding:'utf8',timeout:1500}).trim());
+  const ps=async field=>(await runFile('/bin/ps',['-p',String(value.browserPid),'-o',field],{encoding:'utf8',timeout:1500})).stdout.trim();
+  const browserUid=Number(await ps('uid='));
   if(browserUid!==process.getuid())throw Error('Original browser OS user changed');
-  const executable=execFileSync('/bin/ps',['-p',String(value.browserPid),'-o','comm='],{encoding:'utf8',timeout:1500}).trim();
+  const executable=await ps('comm=');
   if(process.platform==='darwin' && (value.browser.appId!=='com.google.Chrome' ||
-      !isMacChrome(executable)) ||
+      !(await isMacChromeAsync(executable))) ||
     process.platform==='linux' && (value.browser.appId!=='google-chrome' || !/\/(?:google-chrome|chrome)$/.test(executable)))
     throw Error('Original native browser identity changed');
   const transportRoot=socketRoot(userData);

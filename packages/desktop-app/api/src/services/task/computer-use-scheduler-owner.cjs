@@ -13,7 +13,8 @@ async function occurrence(pid){
   const {stdout}=await runFile(ps,['-NoProfile','-NonInteractive','-Command',script],{encoding:'utf8',timeout:3000,maxBuffer:8192,windowsHide:true});
   return JSON.parse(stdout);
  }
- const value=execFileSync('/bin/ps',['-ww','-p',String(pid),'-o','uid=,lstart=,comm='],{encoding:'utf8',timeout:2000,maxBuffer:8192,env:{...process.env,LC_ALL:'C'}}).trim();
+ // Asynchronous: a synchronous spawn here stalled every request on the main thread.
+ const value=(await runFile('/bin/ps',['-ww','-p',String(pid),'-o','uid=,lstart=,comm='],{encoding:'utf8',timeout:2000,maxBuffer:8192,env:{...process.env,LC_ALL:'C'}})).stdout.trim();
  const match=/^(\d+)\s+(.{24})\s+(.+)$/.exec(value);
  if(!match||Number(match[1])!==process.getuid())throw Error('Original scheduler process owner required');
  return {pid,birth:match[2],executable:fs.realpathSync(match[3]),owner:Number(match[1])};

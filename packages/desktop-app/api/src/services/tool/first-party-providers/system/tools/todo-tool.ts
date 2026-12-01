@@ -647,8 +647,11 @@ export class TodoTool extends BaseTool {
         throw timelineError;
       }
 
-      try {
-        await this.notifyTodoCompleted?.({
+      // The completion is saved and on the timeline. Notification delivery waits on
+      // the account relay (up to 15 s when it is unreachable) and its failure was
+      // already only logged, so it must not hold the caller's response.
+      void Promise.resolve()
+        .then(() => this.notifyTodoCompleted?.({
           employeeId,
           sessionId,
           todoId: updatedItem.id,
@@ -664,13 +667,13 @@ export class TodoTool extends BaseTool {
           imageUrl: proof.proof?.mimeType?.startsWith('image/')
             ? proof.proof.assetUri || proofImagePath
             : proofImagePath,
+        }))
+        .catch(notificationError => {
+          console.warn(
+            '[TodoTool] Completion persisted and timeline delivered, but notification delivery failed:',
+            notificationError
+          );
         });
-      } catch (notificationError) {
-        console.warn(
-          '[TodoTool] Completion persisted and timeline delivered, but notification delivery failed:',
-          notificationError
-        );
-      }
 
       const persistedStatus = updatedItem.status;
       const persistedProof = updatedItem.proof;
@@ -727,18 +730,19 @@ export class TodoTool extends BaseTool {
       return;
     }
 
-    try {
-      await this.notifyTodoCancelled({
+    // The cancellation is already saved; do not hold the response on relay delivery.
+    void Promise.resolve()
+      .then(() => this.notifyTodoCancelled!({
         employeeId,
         sessionId,
         todoId,
         todoContent,
         cancelledReason,
         cancelledType,
+      }))
+      .catch(error => {
+        console.warn('[TodoTool] Failed to send todo cancellation notification:', error);
       });
-    } catch (error) {
-      console.warn('[TodoTool] Failed to send todo cancellation notification:', error);
-    }
   }
 
   private getNotificationImageUrl(
