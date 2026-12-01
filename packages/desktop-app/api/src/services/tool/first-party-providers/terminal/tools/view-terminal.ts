@@ -5,7 +5,7 @@ import type {
 } from '../../../../core/terminal/terminal-automation-service';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import type { TerminalEvent } from '../terminal-events';
+import { formatTerminalEvent, type TerminalEvent } from '../terminal-events';
 import { augmentResultWithTerminalHistory } from '../terminal-history-service';
 import { sanitizeTerminalPreview, trimTerminalTextForModel } from '../terminal-output-service';
 import { formatTerminalViewForModel } from './terminal-view-text';
@@ -97,27 +97,6 @@ const describeViewWait = (
     default:
       return `Wait: still running after ${waited}. The command was not stopped; view again with wait_seconds to keep waiting, or do other work.`;
   }
-};
-
-const formatTerminalEvent = (event: TerminalEvent): string | null => {
-  if (!event || !event.text) {
-    return null;
-  }
-
-  const normalized = event.text.replace(/\r/g, '').trimEnd();
-  if (!normalized) {
-    return null;
-  }
-
-  if (event.type === 'command_input') {
-    const lines = normalized.split('\n');
-    return lines
-      .map((line, index) => (index === 0 ? `$ ${line}` : line))
-      .join('\n')
-      .trimEnd();
-  }
-
-  return normalized;
 };
 
 export class ViewTerminalTool {
@@ -728,30 +707,9 @@ Run another command or wait for more output before calling \`p1_terminal\` with 
     const eventBuffer = newEventSegments.join('\n').trimEnd();
     const historyBuffer = newHistorySegments.join('\n').trimEnd();
 
-    let terminalBuffer = newEventSegments.length > 0 ? eventBuffer : historyBuffer;
-    let bufferSource: 'events' | 'command-history' | 'backlog' =
+    const terminalBuffer = newEventSegments.length > 0 ? eventBuffer : historyBuffer;
+    const bufferSource =
       newEventSegments.length > 0 ? 'events' : 'command-history';
-
-    if (!isProcessRunning) {
-      const backlogSnapshot = (await loadBacklogSnapshot())?.trimEnd() ?? '';
-      const sanitizedBacklog = sanitizeTerminalPreview(backlogSnapshot);
-      const backlogHasMeaningfulOutput =
-        sanitizedBacklog.length > 0 &&
-        (sanitizedBacklog.includes('\n') || sanitizedBacklog.length > 120);
-      const preferredNonBacklogLength = Math.max(eventBuffer.length, historyBuffer.length);
-      const shouldPreferBacklog =
-        backlogHasMeaningfulOutput &&
-        isFirstView &&
-        sanitizedBacklog.length > preferredNonBacklogLength + 80;
-
-      if (shouldPreferBacklog) {
-        terminalBuffer = sanitizedBacklog;
-        bufferSource = 'backlog';
-      } else if (historyBuffer.length > eventBuffer.length + 40) {
-        terminalBuffer = historyBuffer;
-        bufferSource = 'command-history';
-      }
-    }
 
     // Mark these buffers as delivered immediately so concurrent viewers do not re-read them.
     const nextEventIndex = events.length;

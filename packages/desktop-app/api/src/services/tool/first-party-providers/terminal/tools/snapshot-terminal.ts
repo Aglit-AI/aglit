@@ -7,7 +7,18 @@ import type { CallToolResult } from '@aglit-ai/types';
 import { PathManager } from '../../../../../utils/path-manager';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
+import { formatTerminalEvent, type TerminalEvent } from '../terminal-events';
 import { createTerminalSnapshotProofImage } from '../terminal-proof-image-service';
+
+export const getSnapshotContent = (terminalService: TerminalService, windowId: string, session: {
+  alternateScreenActive?: boolean;
+  eventHistory?: TerminalEvent[];
+}): string => {
+  const transcript = session.alternateScreenActive
+    ? ''
+    : (session.eventHistory ?? []).map(formatTerminalEvent).filter(Boolean).join('\n');
+  return transcript || terminalService.getTerminalBacklog(windowId);
+};
 
 export class SnapshotTerminalTool {
   async execute(
@@ -35,7 +46,8 @@ export class SnapshotTerminalTool {
         ? String(args.windowId).trim()
         : '';
     const windowId = requestedWindowId || terminalService.getTerminalIds(sessionId).at(-1) || '';
-    if (!windowId || !terminalService.getSession(windowId)) {
+    const session = windowId ? terminalService.getSession(windowId) : undefined;
+    if (!session) {
       return {
         content: [
           {
@@ -62,7 +74,7 @@ export class SnapshotTerminalTool {
       sessionId,
       windowId,
       executionId,
-      content: terminalService.getTerminalBacklog(windowId),
+      content: getSnapshotContent(terminalService, windowId, session),
       lastLines,
       title: typeof args.title === 'string' ? args.title : undefined,
     });

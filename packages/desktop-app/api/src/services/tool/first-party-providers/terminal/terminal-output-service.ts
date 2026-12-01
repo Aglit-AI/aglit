@@ -1,5 +1,6 @@
 export const ANSI_ESCAPE_REGEX = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 export const OSC_ESCAPE_REGEX = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
+const KEYPAD_MODE_ESCAPE_REGEX = /\u001b[=>]/g;
 export const BELL_REGEX = /\u0007/g;
 export const ZERO_WIDTH_REGEX = /\u200B/g;
 
@@ -27,6 +28,7 @@ export const stripControlSequences = (value: string): string =>
   value
     .replace(OSC_ESCAPE_REGEX, '')
     .replace(ANSI_ESCAPE_REGEX, '')
+    .replace(KEYPAD_MODE_ESCAPE_REGEX, '')
     .replace(BELL_REGEX, '')
     .replace(ZERO_WIDTH_REGEX, '');
 

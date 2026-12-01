@@ -187,7 +187,7 @@ export class CodexNativeIoService implements NativeIoBackend {
   }
   stop(): void {
     const child = this.child; this.child = undefined; this.startup = undefined;
-    for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(Object.assign(new Error('Native I/O runtime stopped'), { indeterminate: true })); }
+    for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(Object.assign(new Error('Native I/O runtime stopped'), { indeterminate: true, code: 'NATIVE_IO_STOPPED' })); }
     this.pending.clear();
     this.buffer = ''; this.wireDecoder = new StringDecoder('utf8'); this.nativeCommand = undefined; this.applyPatchAlias = undefined;
     if (this.idle) clearTimeout(this.idle);
@@ -386,7 +386,9 @@ export class CodexNativeIoService implements NativeIoBackend {
     void this.run(command, { ...options, onOutput: notifyData }, processId,
       { cols: options.cols || 120, rows: options.rows || 32 }, dispatched).then(result => complete(result.exitCode), error => {
         dispatchFailed(error);
-        notifyData(`\r\nNative terminal startup failed: ${error.message}\r\n`);
+        if (error.code !== 'NATIVE_IO_STOPPED') {
+          notifyData(`\r\nNative terminal startup failed: ${error.message}\r\n`);
+        }
         complete(1);
       });
     const terminal: NativeTerminal = {

@@ -101,7 +101,7 @@ export class TerminalStreamParser {
       return [];
     }
 
-    const displayText = line.replace(/\r/g, '').trimEnd();
+    const displayText = stripControlSequences(line).replace(/\r/g, '').trimEnd();
 
     const baseEvent = {
       id: generateEventId('evt'),
@@ -166,3 +166,8 @@ export class TerminalStreamParser {
     return false;
   }
 }
+export const formatTerminalEvent = (event: TerminalEvent): string | null => {
+  const text = stripControlSequences(event?.text ?? '').replace(/\r/g, '').trimEnd();
+  if (!text) return null;
+  return event.type === 'command_input' ? `$ ${text}` : text;
+};

@@ -112,6 +112,8 @@ export interface TerminalSession {
   networkAccess?: 'proxy' | 'host' | 'none';
   /** True after the currently attached PTY has emitted its first non-empty chunk. */
   initialPtyOutputSeen?: boolean;
+  zshPromptMarkerSeen?: boolean;
+  pendingZshCommandMarker?: string;
   workingDirectory: string;
   executionMode: 'unrestricted';
   commandHistory: CommandHistoryEntry[];
@@ -2291,7 +2293,10 @@ export class TerminalService {
     session.isActive = true;
     session.pty = pty;
     session.initialPtyOutputSeen = false;
+    session.zshPromptMarkerSeen = false;
+    session.pendingZshCommandMarker = undefined;
     session.ptyBacklog = session.ptyBacklog || '';
+    const hasPreviousPtyOutput = Boolean(session.rawPtyBacklog);
     pty.onData(data => {
       // BUGFIX: Add validation to prevent processing empty or invalid data
       // that can cause terminal corruption like "eecho" instead of "echo"
@@ -2299,7 +2304,9 @@ export class TerminalService {
         return;
       }
 
+      const startsNewPty = hasPreviousPtyOutput && !session.initialPtyOutputSeen;
       session.initialPtyOutputSeen = true;
+      if (startsNewPty) session.alternateScreenActive = false;
 
       // Detect alternate screen mode (vim, emacs, less, htop, nano, etc.)
       // Enter: \x1b[?1049h or \x1b[?47h  Exit: \x1b[?1049l or \x1b[?47l
@@ -2328,10 +2335,11 @@ export class TerminalService {
       if (!normalized) {
         return;
       }
-      this.notifyRawStreamSubscribers(session.windowId, data);
+      const rawData = startsNewPty ? `\x1b[?1049l\x1b[?47l\x1b[!p\x1b>${data}` : data;
+      this.notifyRawStreamSubscribers(session.windowId, rawData);
       const sequence = this.appendToBacklog(session, normalized, true);
       session.lastActivity = new Date();
-      this.broadcastToSubscribers(session, normalized, true, sequence, data);
+      this.broadcastToSubscribers(session, normalized, true, sequence, rawData);
       void this.processPtyDataForCommandState(session, normalized, data);
     });
 
@@ -2781,11 +2789,24 @@ export class TerminalService {
     rawChunk: string
   ): Promise<void> {
     const activeCommandId = session.activeCommandEntryId;
-
-    if (normalizedChunk) {
-      await this.processTerminalChunk(session, normalizedChunk, activeCommandId);
+    const isZsh = detectTerminalShellKind(session.shell ?? '') === 'zsh';
+    const startMarker = '\x1b]133;C\x07';
+    if (isZsh && rawChunk.includes('\x1b]133;A\x07')) {
+      session.zshPromptMarkerSeen = true;
     }
-
+    if (session.zshPromptMarkerSeen && activeCommandId && !session.activeCommandStarted) {
+      const boundary = (session.pendingZshCommandMarker ?? '') + rawChunk;
+      const markerIndex = boundary.indexOf(startMarker);
+      if (markerIndex < 0) {
+        session.pendingZshCommandMarker = boundary.slice(-(startMarker.length - 1));
+        return;
+      }
+      session.pendingZshCommandMarker = undefined;
+      session.streamParser.flush();
+      rawChunk = boundary.slice(markerIndex);
+      normalizedChunk = this.normalizeTerminalChunk(rawChunk);
+    }
+    const events = session.streamParser.processChunk(normalizedChunk, activeCommandId);
     const hasPromptMarker = rawChunk.includes('\x1b]133;A');
     const hasCommandStartMarker = rawChunk.includes('\x1b]133;C');
     const hasCommandEndMarker = rawChunk.includes('\x1b]133;D;');
@@ -2794,29 +2815,21 @@ export class TerminalService {
       session.activeCommandStarted = true;
     }
 
-    if (!hasPromptMarker && !hasCommandEndMarker) {
-      return;
+    if (hasPromptMarker || hasCommandEndMarker) {
+      events.push(...session.streamParser.flush(activeCommandId));
+      if (!activeCommandId || hasCommandEndMarker) {
+        events.push({
+          id: `evt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          timestamp: Date.now(),
+          type: 'prompt',
+          text: '',
+          raw: rawChunk,
+          commandId: activeCommandId,
+        });
+      }
     }
 
-    const flushEvents = session.streamParser.flush(activeCommandId);
-    if (flushEvents.length) {
-      await this.recordTerminalEvents(session, flushEvents);
-    }
-
-    if (session.activeCommandEntryId && !hasCommandEndMarker) {
-      return;
-    }
-
-    await this.recordTerminalEvents(session, [
-      {
-        id: `evt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        timestamp: Date.now(),
-        type: 'prompt',
-        text: '',
-        raw: rawChunk,
-        commandId: activeCommandId,
-      },
-    ]);
+    await this.recordTerminalEvents(session, events);
   }
 
   private async processTerminalChunk(
@@ -2870,6 +2883,7 @@ export class TerminalService {
       return;
     }
 
+    const changedEntries = new Set<CommandHistoryEntry>();
     for (const event of events) {
       session.eventHistory.push(this.compactTerminalEvent(event));
 
@@ -2879,7 +2893,8 @@ export class TerminalService {
             session.activeCommandStarted = true;
           }
           if (event.commandId && event.text.trim().length > 0) {
-            await this.appendOutputToCommandEntry(session, event.commandId, event.text, event.raw);
+            const entry = this.appendOutputToCommandEntry(session, event.commandId, event.text, event.raw);
+            if (entry) changedEntries.add(entry);
           }
           break;
         case 'job_status':
@@ -2935,18 +2950,21 @@ export class TerminalService {
         session.sessionId,
         session.windowId
       );
-      await this.storageManager.put(baseKey, 'event-history', session.eventHistory);
+      await Promise.all([
+        this.storageManager.put(baseKey, 'event-history', session.eventHistory),
+        ...Array.from(changedEntries, entry => this.saveTerminalBufferEntry(session, entry)),
+      ]);
     } catch (error) {
       console.warn(`⚠️ [TerminalService] Failed to persist terminal events:`, error);
     }
   }
 
-  private async appendOutputToCommandEntry(
+  private appendOutputToCommandEntry(
     session: TerminalSession,
     commandId: string,
     text: string,
     raw?: string
-  ): Promise<void> {
+  ): CommandHistoryEntry | undefined {
     if (!session.commandHistory.length) {
       return;
     }
@@ -2990,11 +3008,7 @@ export class TerminalService {
       TerminalService.MAX_PTY_BACKLOG_CHARS
     );
 
-    if (session.privacyMode === 'private') {
-      return;
-    }
-
-    await this.saveTerminalBufferEntry(session, entry);
+    return entry;
   }
 
   private async recordCommandInputEvent(
