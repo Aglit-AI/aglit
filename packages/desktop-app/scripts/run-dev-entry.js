@@ -3,7 +3,9 @@
 
 if (process.platform === 'darwin') {
   process.env.AGLIT_SKIP_LEAN_VM = '1';
-  process.env.CSC_NAME ||= '-';
+  // Sign the Dev app with the stable local identity, not ad hoc: macOS binds
+  // Screen Recording and Accessibility grants to an ad hoc cdhash, so every
+  // re-sign silently revoked them. The VM engine signs itself ad hoc separately.
 }
 
 const fs = require('fs');
