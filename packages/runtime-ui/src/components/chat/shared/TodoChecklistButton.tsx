@@ -3,9 +3,10 @@ import { Check, ListChecks } from 'lucide-react';
 import type { SessionTodoItem } from '@aglit-ai/types';
 import { useTypedTranslation } from '@/i18n';
 
-/** The chat's to-do checklist button: progress ring, check when done, and a splash when the list completes. */
-export function TodoChecklistButton({ todos, sessionId, dialogOpen, onClick, sizeClass, iconSize, buttonRef, expanded }: {
+/** Shows checklist progress and a completion check. Task chats use the saved task status. */
+export function TodoChecklistButton({ todos, taskCompleted, sessionId, dialogOpen, onClick, sizeClass, iconSize, buttonRef, expanded }: {
   todos?: readonly SessionTodoItem[];
+  taskCompleted?: boolean;
   sessionId: string;
   /** The splash waits while the checklist dialog is open. */
   dialogOpen: boolean;
@@ -21,15 +22,15 @@ export function TodoChecklistButton({ todos, sessionId, dialogOpen, onClick, siz
     item => item.status === 'completed' || item.status === 'cancelled',
   ).length;
   const todoProgress = checklistTodos.length ? resolvedTodos / checklistTodos.length : 0;
-  const checklistComplete = todoProgress === 1;
+  const showCompletionCheck = taskCompleted ?? todoProgress === 1;
   const completionSplashRef = useRef<SVGSVGElement>(null);
   const previousChecklistRef = useRef<{ sessionId: string; incomplete: boolean } | null>(null);
   const completionSplashPendingRef = useRef(false);
-  const checklistIncomplete = checklistTodos.length > 0 && !checklistComplete;
+  const completionPending = !showCompletionCheck && (taskCompleted !== undefined || checklistTodos.length > 0);
   useEffect(() => {
     const previous = previousChecklistRef.current;
-    previousChecklistRef.current = { sessionId, incomplete: checklistIncomplete };
-    if (previous?.sessionId !== sessionId || !checklistComplete) {
+    previousChecklistRef.current = { sessionId, incomplete: completionPending };
+    if (previous?.sessionId !== sessionId || !showCompletionCheck) {
       completionSplashPendingRef.current = false;
       return;
     }
@@ -47,7 +48,7 @@ export function TodoChecklistButton({ todos, sessionId, dialogOpen, onClick, siz
       { duration: 480, easing: 'ease-out' },
     );
     return () => splash?.cancel();
-  }, [checklistComplete, checklistIncomplete, dialogOpen, sessionId]);
+  }, [showCompletionCheck, completionPending, dialogOpen, sessionId]);
 
   return (
     <button
@@ -58,10 +59,10 @@ export function TodoChecklistButton({ todos, sessionId, dialogOpen, onClick, siz
       aria-expanded={expanded}
       title={t('chat.viewChecklist')}
       onClick={onClick}
-      data-complete={checklistComplete ? 'true' : 'false'}
+      data-complete={showCompletionCheck ? 'true' : 'false'}
       className={`aglit-todo-button relative inline-flex ${sizeClass} items-center justify-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 `}
     >
-      {!checklistComplete && (
+      {!showCompletionCheck && (
         <svg viewBox="0 0 32 32" className="pointer-events-none absolute inset-0 h-full w-full -rotate-90" fill="none" aria-hidden="true">
           <circle cx="16" cy="16" r="14.5" stroke="currentColor" strokeWidth="2.5" className="aglit-todo-track" />
           {todoProgress > 0 && (
@@ -74,8 +75,8 @@ export function TodoChecklistButton({ todos, sessionId, dialogOpen, onClick, siz
           )}
         </svg>
       )}
-      {checklistComplete ? <Check size={iconSize} aria-hidden="true" /> : <ListChecks size={iconSize} aria-hidden="true" />}
-      {checklistComplete && (
+      {showCompletionCheck ? <Check size={iconSize} aria-hidden="true" /> : <ListChecks size={iconSize} aria-hidden="true" />}
+      {showCompletionCheck && (
         <svg
           ref={completionSplashRef}
           viewBox="0 0 32 32"

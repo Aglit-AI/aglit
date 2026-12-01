@@ -3026,7 +3026,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         const statusUpdate = draft.status === 'completed' && getTaskStatusBucket(taskSettingsSummary) === 'ready_for_review'
           ? humanReviewCompletion
           : { status };
-        await updateTaskMutation.mutateAsync({
+        const updatedTask = await updateTaskMutation.mutateAsync({
           taskId,
           updates:
             taskRecord.isSystemTask === true || taskSettingsIntent === 'complete_task'
@@ -3046,7 +3046,12 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           ...(deviceId ? { deviceId } : {}),
           ...(employeeId ? { employeeId } : {}),
         });
-        await handleTasksChanged();
+        if (taskSettingsIntent === 'complete_task') {
+          if (updatedTask.status !== 'completed') throw new Error('Task completion was not confirmed.');
+          void handleTasksChanged().catch(error => console.warn('Could not refresh completed task:', error));
+        } else {
+          await handleTasksChanged();
+        }
         setTaskSettingsSummary(null);
         showSuccess(taskSettingsIntent === 'complete_task' ? 'Task completed.' : 'Task settings saved.');
       } catch (error) {

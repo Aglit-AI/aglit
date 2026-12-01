@@ -53,7 +53,7 @@ export function TaskReviewCompletion({ taskId, employeeId, deviceId, verified, o
   /** The task is completed and the rating step is showing. */
   verified: boolean;
   onVerified: () => void;
-  /** Rated (or the rating could not be saved); the review is over. */
+  /** The rating was saved and the review is over. */
   onCompleted?: () => void;
   onError?: (message: string) => void;
   className?: string;
@@ -87,33 +87,31 @@ export function TaskReviewCompletion({ taskId, employeeId, deviceId, verified, o
   const save = (updates: Record<string, unknown>) => reviewMutation.mutateAsync(
     { taskId, employeeId, deviceId: deviceId || undefined, updates } as Parameters<typeof reviewMutation.mutateAsync>[0]);
   const fail = (error: unknown) => onError?.(error instanceof Error ? error.message : 'Could not complete the task.');
-  // Completing runs in the background: the reviewer moves on at once, and the rating waits for it.
-  const completion = useRef<Promise<unknown> | null>(null);
-  const complete = () => {
-    if (completion.current) return;
-    completion.current = (async () => {
-      // Accepting the work closes its checklist first, so the completed task has no open todos.
-      const sessionId = proofQuery.data?.sessionId ?? await loadSessionId();
-      if (sessionId) {
-        const scope = { deviceId: deviceId || undefined, employeeId, sessionId, source: 'user' as const, userInitiated: true };
-        const checklist = await executeTool({ ...scope, toolName: 'p1_todo', args: { action: 'view', statusFilter: 'unresolved' }, x_aglit_ai_tool_reason: 'Read outstanding checklist items' });
-        const items = checklist.success && Array.isArray(checklist.data?.items) ? checklist.data.items as { id: string; type?: string }[] : null;
-        if (!items) throw new Error(checklist.error || 'Could not load the task checklist.');
-        for (const item of items) {
-          if (item.type && item.type !== 'todo') continue;
-          const result = await executeTool({ ...scope, toolName: 'p1_todo', args: { action: 'mark_done', todoId: item.id, manualCompletion: true }, x_aglit_ai_tool_reason: 'Complete checklist item' });
-          if (!result.success) throw new Error(result.error || 'Could not complete a checklist item.');
-        }
-      }
-      await save(humanReviewCompletion);
-    })();
-    completion.current.catch(error => { completion.current = null; fail(error); });
-    onVerified();
+  const saving = useRef(false);
+  const complete = async () => {
+    if (saving.current) return;
+    saving.current = true;
+    try {
+      const task = await save(humanReviewCompletion);
+      if (task.status !== 'completed') throw new Error('Task completion was not confirmed.');
+      onVerified();
+    } catch (error) {
+      fail(error);
+    } finally {
+      saving.current = false;
+    }
   };
-  const rate = (good: boolean) => {
-    const pending = completion.current ?? Promise.resolve();
-    void pending.then(() => save({ resolutionNote: ratingNote(good) })).catch(fail);
-    onCompleted?.();
+  const rate = async (good: boolean) => {
+    if (saving.current) return;
+    saving.current = true;
+    try {
+      await save({ resolutionNote: ratingNote(good) });
+      onCompleted?.();
+    } catch (error) {
+      fail(error);
+    } finally {
+      saving.current = false;
+    }
   };
   return <div className={`space-y-2 rounded-xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] p-3 ${className}`}>
     {!verified && !!proofQuery.data?.proofs.length && (
@@ -121,7 +119,7 @@ export function TaskReviewCompletion({ taskId, employeeId, deviceId, verified, o
     )}
     {!verified && proofQuery.isError && <p role="alert" className="text-xs">Completion proof could not be loaded.</p>}
     {verified
-      ? <ReviewRating onRate={rate} />
-      : <ReviewVerify onComplete={complete} />}
+      ? <ReviewRating busy={reviewMutation.isPending} onRate={rate} />
+      : <ReviewVerify busy={reviewMutation.isPending} onComplete={complete} />}
   </div>;
 }

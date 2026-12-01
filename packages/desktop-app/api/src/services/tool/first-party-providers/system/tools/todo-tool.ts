@@ -315,7 +315,7 @@ export class TodoTool extends BaseTool {
       });
     }
     const trimmedCompletionSummary = manualCompletion
-      ? `${manualActorEmail} marked task as complete`
+      ? `${manualActorEmail} marked this todo complete`
       : completionSummary?.trim();
 
     if (proofToolExecutionId && proofToolExecutionId === completionExecutionId) {

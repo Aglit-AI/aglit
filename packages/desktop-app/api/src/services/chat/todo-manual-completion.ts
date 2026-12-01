@@ -12,7 +12,7 @@ export async function createManualTodoProof(
   sessionId: string,
   actorEmail: string
 ): Promise<SessionTodoProof> {
-  const caption = `${actorEmail} marked task as complete`;
+  const caption = `${actorEmail} marked this todo complete`;
   const id = `user-completed-${randomUUID()}`;
   const filename = `${id}.png`;
   const segments = ['assets', 'todos', filename];
@@ -30,7 +30,7 @@ export async function createManualTodoProof(
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
   <rect width="${width}" height="${height}" fill="#edf8f2"/>
     ${textLines}
-  <text x="16" y="${height - 60}" fill="#29624f" font-family="sans-serif" font-size="30">marked task as</text>
+  <text x="16" y="${height - 60}" fill="#29624f" font-family="sans-serif" font-size="30">marked todo</text>
   <text x="16" y="${height - 24}" fill="#29624f" font-family="sans-serif" font-size="30">complete</text>
   </svg>`;
   const { default: sharp } = await import('sharp');
