@@ -150,12 +150,19 @@ export class AccountFolderSync {
     if(!devices.some(d=>d.device_id===device&&d.identity_fingerprint===identity.fingerprint))throw Error('Original enrolled account computer required');
     const enrolled=new Map(devices.map(d=>[d.device_id,d.identity_fingerprint]));
     const groups=new Map<string,Group>();
+    // Two computers can hold one project id (a copy left by the replication era).
+    // One computer's removal must not delete the project the other still shares.
+    const put=(group:Group)=>{
+      const held=groups.get(group.id);
+      if(held&&held.source.device_id!==group.source.device_id&&held.deleted!==group.deleted){if(group.deleted)return;}
+      groups.set(group.id,group);
+    };
     for(const [peer,known] of this.peers){
       if(known.owner!==owner.ownerId||!enrolled.has(peer))continue;
       // A computer vouches only for projects whose original source it is.
-      for(const group of known.groups)if(group.source.device_id===peer&&group.source.identity_fingerprint===enrolled.get(peer))groups.set(group.id,group);
+      for(const group of known.groups)if(group.source.device_id===peer&&group.source.identity_fingerprint===enrolled.get(peer))put(group);
     }
-    for(const group of await this.ownGroups())groups.set(group.id,group);
+    for(const group of await this.ownGroups())put(group);
     const registry:Registry={groups:[...groups.values()],devices,
       teams:[...teams].map(([team_id,device_ids])=>({team_id,device_ids}))};
     const current=await currentModelOwner(this.storage);
