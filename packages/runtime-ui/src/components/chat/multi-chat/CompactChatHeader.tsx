@@ -3,9 +3,6 @@ import { type KeyboardEvent } from 'react';
 import { ChevronLeft, Maximize2, Minimize2, X } from 'lucide-react';
 
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
-import { useSessionTodoProgress } from '../../../stores/sessionTodoProgressStore';
-import { resolveTaskPresentationLookupId } from '../../../utils/persistedTaskTitle';
-import { TaskCompletionIndicator } from '../../tasks/TaskCompletionIndicator';
 import { formatTaskConversationTitle } from '../../../utils/conversationDisplayTitle';
 import {
   type MiniChatDescriptor,
@@ -57,9 +54,6 @@ export function CompactChatHeader({
   const employeeName =
     chat.participants.find(participant => participant.id === chat.employeeId)?.name?.trim() || '';
   const taskIcon = persistedTaskMetadata?.icon;
-  const taskId = resolveTaskPresentationLookupId(chat);
-  const todoCounts = useSessionTodoProgress(chat.employeeId, chat.sessionId);
-  const humanCompletedAt = persistedTaskMetadata?.humanCompletedAt;
   const title = formatTaskConversationTitle(
     persistedTaskMetadata?.ticketLabel || chat.ticketLabel || '',
     persistedTaskMetadata?.title?.trim() || chat.title.trim()
@@ -147,10 +141,6 @@ export function CompactChatHeader({
                   <TaskHeaderIcon icon={taskIcon} />
                 ) : null}
                 <HoverScrollTitle>{title}</HoverScrollTitle>
-                {taskId && persistedTaskMetadata?.kind !== 'chat' && (todoCounts?.total || humanCompletedAt) ? (
-                  <TaskCompletionIndicator taskId={taskId} humanCompletedAt={humanCompletedAt}
-                    progress={todoCounts?.total ? todoCounts.completed / todoCounts.total : 0} sizeClass="h-4 w-4" iconSize={11} />
-                ) : null}
               </button>
             )}
           </div>
