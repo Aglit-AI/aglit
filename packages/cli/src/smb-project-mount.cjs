@@ -66,7 +66,7 @@ async function clearStaleProjectMounts(log = message => process.stderr.write(mes
     } finally {
       eject.unref();
     }
-    await fs.rmdir(directory).catch(() => {});
+    await releaseMountPoint(directory);
     log('Ejected stale project mount ' + directory + ' (forward 127.0.0.1:' + port + ' closed)');
     cleared.push(directory);
   }
@@ -77,6 +77,36 @@ async function forceEject(directory) {
   const eject = spawn('/sbin/umount', ['-f', directory], { stdio: 'ignore', signal: AbortSignal.timeout(EJECT_TIMEOUT_MS) });
   eject.on('error', () => {});
   try { return (await once(eject, 'close'))[0] === 0; } finally { eject.unref(); }
+}
+
+// While no volume is mounted, the mount point is an ordinary local folder. Agents whose
+// shell re-enters it during a reconnect gap wrote there and the remount hid their work
+// (EFTO-503: Mike's docs/delegation-probes/mike-2026-12-01.md never reached the source).
+// The user-immutable flag makes those writes fail with EPERM. It is set only while the
+// share is unmounted between reconnects and cleared just before mount_smbfs runs.
+async function sealMountPoint(directory, sealed) {
+  const flags = spawn('/usr/bin/chflags', [sealed ? 'uchg' : 'nouchg', directory], { stdio: 'ignore', signal: AbortSignal.timeout(EJECT_TIMEOUT_MS) });
+  flags.on('error', () => {});
+  const [code] = await once(flags, 'close');
+  if (code !== 0) throw Error('Could not ' + (sealed ? 'seal' : 'unseal') + ' project mount point ' + directory);
+}
+
+// Never mount over local files: move anything written into an unmounted mount point
+// aside, loudly, so it can be recovered instead of silently disappearing under the share.
+async function setAsideStrandedWrites(directory, log = message => process.stderr.write(message + '\n')) {
+  const entries = await fs.readdir(directory).catch(() => []);
+  if (!entries.length) return undefined;
+  const aside = directory + '.stranded-' + new Date().toISOString().replace(/[:.]/g, '-');
+  await sealMountPoint(directory, false);
+  await fs.rename(directory, aside);
+  await fs.mkdir(directory, { mode: 0o700 });
+  log('Project files written while the share was disconnected were moved to ' + aside + ': ' + entries.join(', '));
+  return aside;
+}
+
+async function releaseMountPoint(directory) {
+  await sealMountPoint(directory, false).catch(() => {});
+  await fs.rmdir(directory).catch(() => {});
 }
 
 // `reuseDirectory` keeps one mount point across reconnects, so a running agent's
@@ -92,6 +122,8 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
     // A dropped session leaves a dead smbfs mount here; clear it before remounting.
     await forceEject(directory).catch(() => false);
     await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+    await sealMountPoint(directory, false);
+    await setAsideStrandedWrites(directory);
   } else {
     directory = await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-smb-'));
   }
@@ -162,7 +194,15 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
     } finally {
       stop();
       for (const signal of signals) process.removeListener(signal, stop);
-      if (!reuseDirectory) await fs.rmdir(directory).catch(() => {});
+      if (reuseDirectory || (mounted && reason === 'disconnected')) {
+        // A reconnect will remount here: keep the folder (an agent's `mkdir -p` would
+        // recreate a removed one) and seal it until then. Never flag a live mount.
+        const [own, parent] = await Promise.all([respondingDevice(directory), respondingDevice(path.dirname(directory))]);
+        if (own !== undefined && own === parent)
+          await sealMountPoint(directory, true).catch(error => process.stderr.write(error.message + '\n'));
+      } else {
+        await releaseMountPoint(directory);
+      }
     }
   }
   return { closed: true, exit_code: 0, reason, directory };
@@ -176,4 +216,7 @@ async function availablePort() {
   await new Promise((resolve, reject) => listener.close(error => error ? reject(error) : resolve()));
   return port;
 }
-module.exports = { mountProject, availablePort, clearStaleProjectMounts, parseProjectMounts, respondingDevice };
+module.exports = {
+  mountProject, availablePort, clearStaleProjectMounts, parseProjectMounts, respondingDevice,
+  sealMountPoint, setAsideStrandedWrites, releaseMountPoint,
+};
