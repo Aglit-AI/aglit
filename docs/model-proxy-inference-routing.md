@@ -104,15 +104,17 @@ request. Team pools do not carry it.
   `https://api.anthropic.com`. The reply (JSON or SSE) streams back through the
   encrypted channel unchanged. A request without the envelope marker is refused, so
   the Responses broker cannot use a Claude login.
-- **Host credential.** The host owner creates a sharing credential once with Claude
-  Code's own `claude setup-token` (a long-lived, inference-only token for the
-  subscription) or uses an Anthropic API key, and saves it in the login keychain:
-  `security add-generic-password -U -s "Aglit Claude Sharing" -a claude -w`
-  (the command asks for the value). Aglit reads only that item, keeps it in memory for
-  one minute, and never reads, renews or rotates Claude Code's stored sign-in. The
-  credential is never sent to, logged on or stored on the requesting computer. Without
-  it the host's Claude connection is not shareable: it is left out of the catalog other
-  computers receive and requests for it are refused. Hosting is macOS only for now.
+- **Host credential.** The host uses its own Claude Code sign-in, found where Claude
+  Code keeps it: the macOS login keychain item `Claude Code-credentials` (with Claude
+  Code's suffix for a non-default Claude home), or `.credentials.json` in the Claude
+  home on every platform. No setup step. Only the current access token is used, for the
+  upstream call only, and it is held in memory for at most one minute. Aglit never uses
+  the refresh token and never writes either store; renewal stays with Claude Code. When
+  the token is within two minutes of expiry the host runs `claude auth status` once so
+  Claude Code can renew, then reads again. The token is never sent to, logged on or
+  stored on the requesting computer. While no current sign-in is found, the host's
+  Claude connection is not shareable: it is left out of the catalog other computers
+  receive and requests for it are refused.
 - **Bounds.** Request body: 32 MB (answered 413). The host runs at most 8 shared Claude
   requests at once (answered 429; Claude Code retries). One request lasts at most five
   minutes, the existing bound of the device channel. When Claude Code stops or the chat
@@ -122,9 +124,9 @@ request. Team pools do not carry it.
 - **Failures the requester shows.** Each is one sentence starting with
   `Shared Claude account:` in the chat. Host offline or not answering: "… did not answer.
   Check that Aglit is open and online on that computer, or choose another model account
-  for this chat." Host credential expired or revoked (Anthropic 401 on the host): "…
-  Anthropic rejected the Claude credential that <host> shares (expired or revoked). On
-  <host>, run `claude setup-token` again and save the new token …". Host not set up, this
+  for this chat." Host sign-in expired or revoked (Anthropic 401 on the host): "…
+  Anthropic rejected the Claude Code sign-in on <host> (expired or revoked). On <host>,
+  open Claude Code and sign in again …". Host without a sign-in, this
   computer no longer accepted by the host, and an expired Aglit sign-in each have their
   own sentence. These use HTTP 403 on the loopback so Claude Code reports them once
   instead of retrying. Anthropic's own errors (rate limit, overload) pass through.

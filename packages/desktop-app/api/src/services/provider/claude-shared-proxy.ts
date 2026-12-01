@@ -1,8 +1,14 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { promisify } from 'node:util';
 import type { RuntimeApi } from '@aglit-ai/types';
 import type { ModelDispatch } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
+import { PathManager } from '../../utils/path-manager';
+import { claudeCodeEnvironment, resolveClaudeCodeCli } from './claude-code-invocation';
 
 /**
  * Full proxy for a shared Claude account (provider row `claude` in
@@ -11,7 +17,7 @@ import type { ModelDispatch } from '@aglit-ai/runtime-api/node/providers/model-c
  * A computer without its own Claude sign-in runs Claude Code against the loopback model
  * broker. The broker wraps each Anthropic Messages request in the existing Responses
  * envelope and sends it over the private encrypted device channel (`POST /models/responses`)
- * to the account host. The host attaches its own Claude credential, calls Anthropic and
+ * to the account host. The host attaches its own Claude Code sign-in, calls Anthropic and
  * streams the reply back. The credential never leaves the host: it is not sent to, logged
  * on or stored on the requesting computer.
  *
@@ -27,10 +33,6 @@ export const CLAUDE_SHARED_MAX_REQUEST_BYTES = 32 * 1024 * 1024;
 export const CLAUDE_SHARED_MAX_CONCURRENT = 8;
 /** Every message this module shows in a chat starts with this, so the chat can drop Claude Code's own prefix. */
 export const CLAUDE_SHARED_MESSAGE_PREFIX = 'Shared Claude account: ';
-/** Where the host owner saves the credential used for other computers (macOS login keychain). */
-export const CLAUDE_SHARING_KEYCHAIN = { service: 'Aglit Claude Sharing', account: 'claude' } as const;
-const SAVE_COMMAND = `security add-generic-password -U -s "${CLAUDE_SHARING_KEYCHAIN.service}" -a ${CLAUDE_SHARING_KEYCHAIN.account} -w`;
-
 const ANTHROPIC_ORIGIN = 'https://api.anthropic.com';
 const OAUTH_BETA = 'oauth-2025-04-20';
 const header = (value: unknown, limit = 1024): value is string =>
@@ -60,27 +62,65 @@ export function sharedClaudeFailureText(failure: string): string {
 // ---------------------------------------------------------------------------
 
 /**
- * The host's credential for calls made on behalf of its owner's other computers.
+ * The host's own Claude Code sign-in, found where Claude Code keeps it on this computer:
+ * the macOS login keychain item `Claude Code-credentials` (with Claude Code's suffix for a
+ * non-default Claude home), or `.credentials.json` in the Claude home on every platform.
  *
- * The host owner creates it with Claude Code's own `claude setup-token` (a long-lived,
- * inference-only token for a Claude subscription) or uses an Anthropic API key, and saves
- * it in the login keychain. Aglit does not read Claude Code's stored sign-in and never
- * renews or rotates anything. The value is held in memory for one minute at a time.
+ * Only the current access token is used, and only for the upstream call. Aglit never uses
+ * the refresh token and never writes either store: renewal stays with Claude Code. When the
+ * token is about to expire, Claude Code on this computer is asked for its status once, which
+ * lets it renew its own sign-in, and the stores are read again. The token is held in memory
+ * for at most one minute and never leaves this computer.
  */
+type StoredLogin = { token: string; expiresAt: number };
+const EXPIRY_MARGIN_MS = 2 * 60_000;
+function parseStoredLogin(raw: string): StoredLogin | null {
+  try {
+    const oauth = (JSON.parse(raw) as { claudeAiOauth?: { accessToken?: unknown; expiresAt?: unknown } }).claudeAiOauth;
+    if (typeof oauth?.accessToken !== 'string' || !/^sk-ant-[A-Za-z0-9_-]{20,4000}$/.test(oauth.accessToken)) return null;
+    return { token: oauth.accessToken, expiresAt: typeof oauth.expiresAt === 'number' ? oauth.expiresAt : Infinity };
+  } catch { return null; }
+}
+async function readStoredLogins(): Promise<StoredLogin[]> {
+  const home = PathManager.getProviderHomes().claude;
+  const configDir = home.source === 'user' ? path.join(os.homedir(), '.claude') : home.configDir;
+  const found: StoredLogin[] = [];
+  if (process.platform === 'darwin') {
+    const service = 'Claude Code-credentials' +
+      (home.source === 'user' ? '' : '-' + createHash('sha256').update(configDir).digest('hex').slice(0, 8));
+    try {
+      const { stdout } = await execute('/usr/bin/security', ['find-generic-password', '-s', service, '-w'],
+        { timeout: 5000, maxBuffer: 65536, windowsHide: true });
+      const login = parseStoredLogin(stdout.trim());
+      if (login) found.push(login);
+    } catch { /* No keychain item, or the keychain is locked. */ }
+  }
+  try {
+    const login = parseStoredLogin(await readFile(path.join(configDir, '.credentials.json'), 'utf8'));
+    if (login) found.push(login);
+  } catch { /* No credentials file. */ }
+  return found;
+}
 let cached: { value: string | null; until: number } | undefined;
+let renewing: Promise<void> | undefined;
 async function readSharingCredential(): Promise<string | null> {
   if (cached && cached.until > Date.now()) return cached.value;
-  let value: string | null = null;
-  if (process.platform === 'darwin') {
-    try {
-      const { stdout } = await execute('/usr/bin/security',
-        ['find-generic-password', '-s', CLAUDE_SHARING_KEYCHAIN.service, '-a', CLAUDE_SHARING_KEYCHAIN.account, '-w'],
-        { timeout: 5000, maxBuffer: 16384, windowsHide: true });
-      const read = stdout.trim();
-      if (/^sk-ant-[A-Za-z0-9_-]{20,4000}$/.test(read)) value = read;
-    } catch { /* No saved credential, or the keychain is locked. */ }
+  const current = async () => (await readStoredLogins())
+    .filter(login => login.expiresAt - EXPIRY_MARGIN_MS > Date.now())
+    .sort((a, b) => b.expiresAt - a.expiresAt)[0];
+  let login = await current();
+  if (!login) {
+    // Claude Code renews its own sign-in when it runs; ask it once, then look again.
+    renewing ??= (async () => {
+      const { cli } = await resolveClaudeCodeCli();
+      if (cli) await execute(cli.command, [...cli.prefixArgs, 'auth', 'status'],
+        { timeout: 20000, maxBuffer: 65536, windowsHide: true, env: claudeCodeEnvironment() }).catch(() => undefined);
+    })().finally(() => { renewing = undefined; });
+    await renewing;
+    login = await current();
   }
-  cached = { value, until: Date.now() + (value ? 60_000 : 15_000) };
+  const value = login?.token ?? null;
+  cached = { value, until: value ? Math.min(Date.now() + 60_000, login!.expiresAt - EXPIRY_MARGIN_MS) : Date.now() + 15_000 };
   return value;
 }
 /** Whether this computer can serve its Claude account to the owner's other computers. */
@@ -113,7 +153,7 @@ export async function dispatchSharedClaudeRequest(body: ModelResponseRequest, si
     return done(errorResponse(400, 'invalid_request_error', 'the request from the other computer is not a valid Claude Code request.'));
   const credential = await readSharingCredential();
   if (!credential) return done(errorResponse(403, 'permission_error',
-    `${hostName()} is not set up to share its Claude account. On ${hostName()}, run "claude setup-token" and save the token with: ${SAVE_COMMAND}`));
+    `${hostName()} has no current Claude Code sign-in to share. On ${hostName()}, open Claude Code and sign in again (run "claude", then /login).`));
   if (active >= CLAUDE_SHARED_MAX_CONCURRENT) return done(errorResponse(429, 'rate_limit_error',
     `${hostName()} is already serving ${CLAUDE_SHARED_MAX_CONCURRENT} Claude requests for other computers.`));
   const oauth = credential.startsWith('sk-ant-oat');
@@ -137,12 +177,12 @@ export async function dispatchSharedClaudeRequest(body: ModelResponseRequest, si
   try {
     const response = await fetch(url, { method: 'POST', redirect: 'error', headers, body: JSON.stringify(input), signal });
     if (response.status === 401) {
-      // The private device channel reads 401 as its own sign-in failure, and the saved
-      // credential may have just been replaced: answer 403 and read the keychain again next time.
+      // The private device channel reads 401 as its own sign-in failure, and Claude Code may
+      // have just renewed its sign-in: answer 403 and read the stores again next time.
       await response.body?.cancel().catch(() => undefined);
       cached = undefined; free();
       return done(errorResponse(403, 'permission_error',
-        `Anthropic rejected the Claude credential that ${hostName()} shares (expired or revoked). On ${hostName()}, run "claude setup-token" again and save the new token with: ${SAVE_COMMAND}`));
+        `Anthropic rejected the Claude Code sign-in on ${hostName()} (expired or revoked). On ${hostName()}, open Claude Code and sign in again (run "claude", then /login).`));
     }
     return { response, release: async () => { try { await response.body?.cancel().catch(() => undefined); } finally { free(); } } };
   } catch (error) {

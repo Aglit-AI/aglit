@@ -11,14 +11,14 @@ import { claudeSharingConfigured, dispatchSharedClaudeRequest } from '../api/src
  * It exists in every Aglit profile on a computer where Anthropic's Claude Code CLI is
  * present and signed in, because the sign-in lives in the user's own Claude home, not
  * in an Aglit profile. Chats on its models run through the CLI as their agent loop
- * (see claude-code-invocation.ts). Aglit only asks the CLI whether it is signed in;
- * it never reads, copies or renews the credential.
+ * (see claude-code-invocation.ts). For chats on this computer Aglit only asks the CLI
+ * whether it is signed in. It never copies the credential to another computer and never renews it.
  *
  * Sharing follows the provider row `claude` in runtime-api/provider/provider-sharing.cjs:
  * full proxy, never a pool member. The owner's other computers run Claude Code themselves
- * and send its Anthropic requests here; this computer attaches the credential its owner
- * saved for sharing (see claude-shared-proxy.ts). Until that credential exists the
- * connection is not shareable and serves this computer only.
+ * and send its Anthropic requests here; this computer attaches its own Claude Code
+ * sign-in for the upstream call only (see claude-shared-proxy.ts). While no current
+ * sign-in can be found the connection is not shareable and serves this computer only.
  */
 const NAME = 'Claude Code on this computer';
 
