@@ -167,19 +167,19 @@ Each phase ends with the local release check below, on Mac first and then Window
 ## Phase 3 engine handoff
 
 - **Mac:** Start from the signed helper admission in
-  [`customer-controller-main.ts`](../../packages/host-app/electron/customer-controller-main.ts)
+  [`customer-vm-controller-main.ts`](../../packages/desktop-app/electron/customer-vm-controller-main.ts)
   and the per-VM lifecycle in
-  [`customer-mac-store-runtime.ts`](../../packages/host-app/electron/customer-mac-store-runtime.ts).
+  [`customer-mac-store-runtime.ts`](../../packages/desktop-app/electron/customer-mac-store-runtime.ts).
   Keep helper signature, entitlement, source revision, and guest archive checks.
   The [native executable](../../packages/desktop-app/native/mac-store-vm-engine.swift)
   also derives the Host-owned VM directory itself. Bind the Desktop helper to its
   own signed application/container identity, rather than accepting an arbitrary
   directory from Desktop or assuming a catalog record grants custody of an old VM.
 - **Windows:** Use the OpenVMM engine and custody wiring in
-  [`customer-windows-custody.ts`](../../packages/host-app/electron/customer-windows-custody.ts),
+  [`customer-windows-custody.ts`](../../packages/desktop-app/electron/customer-windows-custody.ts),
   following its caller in
-  [`customer-windows-setup.ts`](../../packages/host-app/electron/customer-windows-setup.ts).
-  The [OpenVMM implementation](../../packages/host-app/electron/customer-windows-openvmm-custody.ts)
+  [`customer-windows-setup.ts`](../../packages/desktop-app/electron/customer-windows-setup.ts).
+  The [OpenVMM implementation](../../packages/desktop-app/electron/customer-windows-openvmm-custody.ts)
   has one `current.json` per custody root. For Desktop, isolate that root per
   catalog VM and bind the engine receipt to the catalog ID. A missing current
   record alone is not a never-created proof; check for partial allocation too.
