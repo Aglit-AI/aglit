@@ -232,7 +232,7 @@ async function start({ports = {app: 58888, website: 58889, desktop: 58884}, requ
         order: 'post', handler: () => [{tag: 'script', injectTo: 'head-prepend', children:
           `(()=>{const Native=window.WebSocket,LIMIT=30;let applied=0,stale=false;const held=[];
           const hidden=()=>document.visibilityState==='hidden';
-          document.addEventListener('visibilitychange',()=>{if(hidden())return;if(stale){location.reload();return;}held.splice(0).forEach(run=>run());});
+          document.addEventListener('visibilitychange',()=>{if(hidden())return;if(stale){(window.__aglitDevReload||(()=>location.reload()))();return;}held.splice(0).forEach(run=>run());});
           const isHmr=p=>p==='vite-hmr'||(Array.isArray(p)&&p.includes('vite-hmr'));
           function BudgetedSocket(url,protocols){const socket=protocols===undefined?new Native(url):new Native(url,protocols);
           if(!isHmr(protocols))return socket;const add=socket.addEventListener.bind(socket);

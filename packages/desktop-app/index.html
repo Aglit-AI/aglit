@@ -625,6 +625,14 @@ html, body { background-color: var(--aglit-color-canvas); color: var(--aglit-col
               ['inactive', 'background'].includes(window.__AGLIT_MOBILE_APP_STATE__) ||
               (active && (active.matches('input,textarea') || active.isContentEditable))) return;
           retryStartupPending = false;
+          // Agents edit the shared checkout constantly; when startup keeps
+          // failing (host under load, a mid-edit file), retrying on every hot
+          // update turned into a reload loop. Retry automatically at most once
+          // per two minutes and otherwise leave the Retry button in place.
+          var lastRetry = 0;
+          try { lastRetry = Number(sessionStorage.getItem('aglit-startup-auto-retry') || 0); } catch (_) {}
+          if (Date.now() - lastRetry < 120000) return;
+          try { sessionStorage.setItem('aglit-startup-auto-retry', String(Date.now())); } catch (_) {}
           window.location.reload();
         };
         ['visibilitychange', 'focusout', 'aglitMobileAppStateChange'].forEach(function(type) {
