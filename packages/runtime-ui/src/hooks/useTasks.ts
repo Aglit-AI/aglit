@@ -170,7 +170,7 @@ export const dedupeTasks = (tasks: Task[]): Task[] => {
     'taskId',
     'originSessionId',
   ] as const;
-  return scopedTasks.filter(task => {
+  const visibleTasks = scopedTasks.filter(task => {
     const execution = task.delegatedExecution;
     if (execution?.role !== 'employee' || execution.taskId !== task.id) return true;
     const manager = managers.get(task.id);
@@ -187,6 +187,16 @@ export const dedupeTasks = (tasks: Task[]): Task[] => {
       )
     );
   });
+  // A shared team task has one canonical id even when several teammates' devices
+  // list it. Show it once (newest copy); delegated manager/employee pairs are
+  // resolved above and keep their own records.
+  const sharedById = new Map<string, Task>();
+  for (const task of visibleTasks) {
+    if (task.delegatedExecution) continue;
+    const existing = sharedById.get(task.id);
+    if (!existing || shouldPreferTask(task, existing)) sharedById.set(task.id, task);
+  }
+  return visibleTasks.filter(task => task.delegatedExecution || sharedById.get(task.id) === task);
 };
 
 const syncTaskListCaches = (queryClient: QueryClient, task?: Task): void => {
@@ -464,7 +474,7 @@ export function useTasks(options?: {
   const boardEmployeeId = boardScope?.resolvedEmployeeId;
   const boardPrincipal = remoteWorkspaceAuthReady && options?.paginate && options.kind === 'task' &&
     (options.dateField ?? 'activity') === 'activity' &&
-    !category && !parentTaskId && !originSessionId && !search && !options.rangeStart && !options.rangeEnd
+    !category && !parentTaskId && !originSessionId && !search
       ? identity.principal : null;
   const boardSnapshotKey = boardDeviceId && boardEmployeeId && boardPrincipal
     ? getRemoteTasksStorageKey(boardDeviceId, boardEmployeeId, boardPrincipal, 'board') : null;
@@ -614,6 +624,9 @@ export function useTasks(options?: {
           // Revalidate only the range the user has loaded. Keep the current rows
           // visible until that range is authoritative, including removals.
           const refreshCount = Math.max(CONSOLE_LIST_PAGE_SIZE, previousTasks.length);
+          // A date-bounded board read is one filtered SQL result: load all of it so
+          // closed columns are not starved behind actionable pages. Cap runaway ranges.
+          const loadWholeRange = Boolean(options?.paginate && options.rangeStart && options.rangeEnd);
           const loadedTasks: Task[] = [];
           const seenCursors = new Set<string>();
           let cursor: string | undefined;
@@ -668,7 +681,7 @@ export function useTasks(options?: {
               seenCursors.add(nextCursor);
               cursor = nextCursor;
             }
-          } while (cursor && (!options?.paginate || loadedTasks.length < refreshCount));
+          } while (cursor && (!options?.paginate || loadedTasks.length < (loadWholeRange ? 1000 : refreshCount)));
           if (options?.paginate) {
             const cursorKey = [...queryKey, 'next-page'];
             if (!search) queryClient.setQueryDefaults(cursorKey, { gcTime: Infinity });
