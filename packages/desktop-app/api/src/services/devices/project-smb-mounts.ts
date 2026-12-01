@@ -110,9 +110,10 @@ export class ProjectSmbMounts {
     });
     const mount: Mount = { ready };
     // Later directory messages are reconnects of the same folder on a new SMB volume.
-    child.on('message', (message: { directory?: string }) => {
-      if (mount.volume === undefined || message.directory !== mount.directory) return;
-      void stat(message.directory).then(volume => { mount.volume = volume.dev; }, () => undefined);
+    child.on('message', message => {
+      const directory = (message as { directory?: unknown } | null)?.directory;
+      if (mount.volume === undefined || typeof directory !== 'string' || directory !== mount.directory) return;
+      void stat(directory).then(volume => { mount.volume = volume.dev; }, () => undefined);
     });
     this.mounts.set(key, mount);
     child.send({ groupId: record.folder.account_group_id, authentication });
