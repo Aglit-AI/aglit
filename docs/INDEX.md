@@ -197,7 +197,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 ## chrome-extension
 
 - [Chrome Web Store publishing](chrome-extension/HOW-TO-PUBLISH-CHROME-EXTENSION.md) — Update the existing Aglit AI item only:
-- [Chrome Extension Test Results](chrome-extension/verify-extension-functionality.md) — ✅ Chrome extension successfully loaded and ready for testing
 
 ## development
 
@@ -272,7 +271,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Managed deployment health diagnostics](operations/managed-deploy-health-diagnostics.md) — The managed deployment sampler records healthStatus and generationHealth alongside HTTP status, timing, and availability.
 - [Managed rollout continuity](operations/managed-rollout-continuity.md) — Iris's ordinary promotion failed before candidate startup because Electron's virtual ASAR filesystem rejected resources/app.asar during the generation copy.
 - [Merged worktree retention on the Dev Box](operations/merged-worktree-retention.md) — scripts/deploy/prune-merged-worktrees.py inventories local Git worktrees.
-- [Sev-0 coordination: CD, disk, Dev/Staging reliability (2026-11-19)](operations/sev0-coordination.md) — Live ownership board shared by Codex and the Claude sessions.
 - [Windows Artifact Signing (Smart App Control)](operations/windows-artifact-signing.md) — Windows Smart App Control (SAC) and WDAC check every PE image Windows loads (exe, dll, .node, .pyd), whenever and however it reached the disk.
 
 ## performance
