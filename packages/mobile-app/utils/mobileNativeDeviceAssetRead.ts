@@ -46,6 +46,53 @@ export async function cancelMobileNativeDeviceTask(input: ReturnType<typeof pars
   }, getContext);
 }
 
+const TASK_LIST_STRINGS = ['range_start', 'range_end', 'kind', 'category', 'parent_task_id', 'origin_session_id', 'search', 'cursor'];
+
+/** Read-only task list for another verified device; a strict allowlist, never a general tool proxy. */
+export function parseMobileNativeTaskList(input: unknown) {
+  const value = record(input);
+  const body = record(value.body);
+  const params = record(body.params);
+  const args = record(params.arguments);
+  const context = record(body.context);
+  const sessionId = context.sessionId;
+  const allowed = ['action', 'prioritize_actionable', 'limit', 'date_field', 'x_aglit_ai_tool_reason', '__userInitiated', ...TASK_LIST_STRINGS];
+  if (value.type !== 'nativeDeviceTaskList' || !identifier(value.deviceId) || !identifier(value.scopeId) ||
+      Object.keys(value).some(key => !['type', 'id', 'scopeId', 'deviceId', 'body'].includes(key)) ||
+      !identifier(body.id) || body.jsonrpc !== '2.0' || body.method !== 'tools/call' ||
+      params.name !== 'p1_task' || args.action !== 'list' ||
+      Object.keys(args).some(key => !allowed.includes(key)) ||
+      (args.prioritize_actionable !== undefined && typeof args.prioritize_actionable !== 'boolean') ||
+      (args.limit !== undefined && (!Number.isInteger(args.limit) || (args.limit as number) < 1 || (args.limit as number) > 100)) ||
+      (args.date_field !== undefined && !['activity', 'created', 'updated'].includes(args.date_field as string)) ||
+      TASK_LIST_STRINGS.some(key => args[key] !== undefined && (typeof args[key] !== 'string' || (args[key] as string).length > 1024)) ||
+      (sessionId !== undefined && sessionId !== null && !identifier(sessionId)) ||
+      (context.employeeId !== undefined && !identifier(context.employeeId))) {
+    throw denied('invalid_device_task_list', 400);
+  }
+  const list: Record<string, unknown> = { action: 'list' };
+  for (const key of ['prioritize_actionable', 'limit', 'date_field', ...TASK_LIST_STRINGS])
+    if (args[key] !== undefined) list[key] = args[key];
+  const session = typeof sessionId === 'string' ? sessionId : undefined;
+  return { deviceId: value.deviceId, scopeId: value.scopeId, body: {
+    jsonrpc: '2.0', id: body.id, method: 'tools/call',
+    params: { name: 'p1_task', arguments: { ...list, __userInitiated: args.__userInitiated === true,
+      x_aglit_ai_tool_reason: 'List tasks from Console' } },
+    context: { sessionId: session, ...(context.employeeId ? { employeeId: context.employeeId } : {}), userHidden: true },
+    _meta: { source: 'user', stream: false, persistExecution: false, sessionId: session, conversationSessionId: session },
+  } };
+}
+
+export async function listMobileNativeDeviceTasks(input: ReturnType<typeof parseMobileNativeTaskList>,
+  getContext: () => NativeDeviceAssetContext) {
+  const context = getContext();
+  const client = createRuntimeApiClient({ baseUrl: context.runtimeBaseUrl, context: 'remote' });
+  return performVerifiedMobileDeviceRequest(input.scopeId, input.deviceId, {
+    method: 'POST', path: client.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, { query: { deviceId: input.deviceId } }),
+    body: input.body,
+  }, getContext);
+}
+
 /** This capability reads authorized images; it never exposes keys or a general HTTP proxy. */
 export async function readMobileNativeDeviceRequest(
   input: unknown,

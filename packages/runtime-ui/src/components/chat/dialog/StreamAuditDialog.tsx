@@ -100,7 +100,8 @@ export const StreamAuditDialog = memo(function StreamAuditDialog({
       onClose();
     } catch (error) {
       setFocusError('Unable to focus this target. It may have closed.');
-      console.warn('[StreamAuditDialog] Failed to focus stream target:', error);
+      console.warn('[StreamAuditDialog] Failed to focus stream target:',
+        error instanceof Error ? error.message : String(error));
     } finally {
       setFocusing(false);
     }

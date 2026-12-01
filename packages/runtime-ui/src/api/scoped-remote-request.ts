@@ -7,7 +7,7 @@ import { getRemoteDeviceId } from '../config/api';
 import { localDeviceId } from './local-device-transport';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { bindScopedRemoteDevicePath, createScopedRemoteTransport, waitForScopedRequest } from './scoped-remote-transport';
-import { hasNativeDeviceTaskCancel, isNativeRemoteSessionContext, requestNativeDeviceTaskCancel } from '@aglit-ai/public-api-client/browser-native-bootstrap';
+import { hasNativeDeviceTaskCancel, hasNativeDeviceTaskList, isNativeRemoteSessionContext, requestNativeDeviceTaskCancel, requestNativeDeviceTaskList } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { buildRuntimeApiPath, RuntimeApiEndpoint } from '@aglit-ai/types';
 
 const transport = createScopedRemoteTransport({
@@ -53,6 +53,16 @@ export const requestScopedRemoteJson: typeof transport.requestScopedRemoteJson =
     if (target.origin === window.location.origin && !target.hash &&
         target.pathname === buildRuntimeApiPath(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, 'remote')) {
       return requestNativeDeviceTaskCancel({ deviceId: scope.deviceId, body, signal: options?.signal });
+    }
+  }
+  // Other verified devices' task lists use the native-held device session; the
+  // WebView never opens its own scoped connection.
+  if (method === 'POST' && request?.params?.name === 'p1_task' && request.params.arguments?.action === 'list' &&
+      isNativeRemoteSessionContext() && hasNativeDeviceTaskList() && !selectedConnection(scope.deviceId)) {
+    const target = new URL(bindScopedRemoteDevicePath(scope.deviceId, path, body, options?.headers), window.location.origin);
+    if (target.origin === window.location.origin && !target.hash &&
+        target.pathname === buildRuntimeApiPath(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, 'remote')) {
+      return requestNativeDeviceTaskList({ deviceId: scope.deviceId, body, signal: options?.signal });
     }
   }
   const assertCurrent = selectedConnection(scope.deviceId);

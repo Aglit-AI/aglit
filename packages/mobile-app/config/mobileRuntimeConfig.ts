@@ -1,5 +1,5 @@
 import { mobileComputerTerms } from '../../host-setup-shared/src/contracts/mobile-computer-terms';
-import {MOBILE_OAUTH_DEEP_LINK_PREFIX, MOBILE_PINNED_APP_ORIGIN} from './mobileAppIdentity';
+import {MOBILE_DEEP_LINK_SCHEME, MOBILE_OAUTH_DEEP_LINK_PREFIX, MOBILE_PINNED_APP_ORIGIN} from './mobileAppIdentity';
 import {mobileAccountServerAllowsLoopback, readMobileAccountServer} from './accountServerSelection';
 import { NativeModules, Platform } from 'react-native';
 import { resolvePublicRuntimeEnvironment, type PublicRuntimeEnvironmentKey } from './publicRuntimeEnvironment';
@@ -50,6 +50,13 @@ export const REMOTE_ACCESS_API_URL = selectedAccountServer
   ? endpoint(`${selectedAccountServer}/remote-access/api`, mobileAccountServerAllowsLoopback)
   : endpoint(resolvePlatformEnv('REMOTE_ACCESS_API_URL', `${APP_HOST_URL}/remote-access/api`));
 export const REMOTE_SURFACE_HOST_URL = origin(resolvePlatformEnv('REMOTE_SURFACE_HOST_URL', APP_HOST_URL));
+// A Dev app whose bundle lacks Dev endpoints (e.g. Android Metro started
+// without the Dev env) must fail clearly instead of silently using production,
+// where its sign-in approvals reach production devices, never Dev computers.
+if (MOBILE_DEEP_LINK_SCHEME === 'aglit-ai-dev' && !MOBILE_PINNED_APP_ORIGIN &&
+    [DEFAULT_ACCOUNT_SERVER_ORIGIN, REMOTE_SURFACE_HOST_URL].includes(new URL(DEFAULT_PUBLIC_API_BASE_URL).origin)) {
+  throw new Error('Aglit (Dev) was bundled with production endpoints. Restart Metro with the Dev environment (EXPO_PUBLIC_* from the Dev metro.env).');
+}
 export const getRemoteSurfaceHostUrl = (): string => REMOTE_SURFACE_HOST_URL;
 export const MOBILE_TERMS_URL = mobileComputerTerms.documents.find(document => document.id === 'terms')!.url;
 export const MOBILE_PRIVACY_URL = mobileComputerTerms.documents.find(document => document.id === 'privacy')!.url;

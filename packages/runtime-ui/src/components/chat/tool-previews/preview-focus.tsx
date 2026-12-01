@@ -49,7 +49,17 @@ const assertNativeFocusSucceeded = (result: unknown, target: {
   const record = (value: unknown): Record<string, unknown> | undefined =>
     value && typeof value === 'object' ? value as Record<string, unknown> : undefined;
   const outer = record(result);
-  const envelopes = [outer, record(outer?.data), record(outer?.raw)];
+  // A proxied device (mobile) can return the receipt only as JSON text content.
+  const textReceipt = (value: Record<string, unknown> | undefined) => {
+    const content = Array.isArray(value?.content) ? value.content : [];
+    return content.flatMap(item => {
+      const text = record(item)?.type === 'text' ? record(item)?.text : undefined;
+      if (typeof text !== 'string') return [];
+      try { return [record(JSON.parse(text))]; } catch { return []; }
+    });
+  };
+  const base = [outer, record(outer?.data), record(outer?.raw)];
+  const envelopes = [...base, ...base.flatMap(textReceipt)];
   const receipts = envelopes.flatMap(value => [value, record(value?.structuredContent)]).filter(Boolean);
   if (receipts.some(value => value?.isError === true || value?.success === false) ||
       !receipts.some(value => value?.success === true &&

@@ -35,7 +35,8 @@ async function requestNativeDeviceRead(
 ): Promise<unknown> {
   if (!isNativeRemoteSessionContext()) throw Object.assign(new Error('Native device read unavailable'), { status: 403 });
   const target = window as any;
-  const action = fields.type === 'nativeDeviceTaskCancel';
+  // Task calls name their own verified device; they do not depend on the selected one.
+  const action = fields.type === 'nativeDeviceTaskCancel' || fields.type === 'nativeDeviceTaskList';
   if (target.__AGLIT_NATIVE_DEVICE_READ_VERSION__ !== 1) {
     throw Object.assign(new Error('Update Aglit to load other employees on this phone'), { status: 403 });
   }
@@ -142,6 +143,18 @@ export async function requestNativeDeviceTaskCancel<T>(input: NativeDeviceReadIn
       status: (error as { status?: number })?.status,
     });
   }
+}
+
+export function hasNativeDeviceTaskList(): boolean {
+  return typeof window !== 'undefined' && (window as any).__AGLIT_NATIVE_DEVICE_TASK_LIST_VERSION__ === 1;
+}
+
+/** Read-only task list on another verified device through the native-held session. */
+export async function requestNativeDeviceTaskList<T>(input: NativeDeviceReadInput & { body: unknown }): Promise<T> {
+  if (!hasNativeDeviceTaskList()) {
+    throw Object.assign(new Error('Update Aglit to load tasks from other verified devices.'), { status: 403 });
+  }
+  return await requestNativeDeviceRead(input, { type: 'nativeDeviceTaskList', body: input.body }) as T;
 }
 
 function captureNativeScope(requireSelectedDevice = true): () => void {

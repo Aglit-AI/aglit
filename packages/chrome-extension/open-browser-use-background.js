@@ -724,10 +724,15 @@ class BrowserBackend {
     const original = await chrome.tabs.get(id);
     await chrome.tabs.update(id, {active:true});
     await chrome.windows.update(original.windowId, {focused:true});
-    const [tab, window] = await Promise.all([chrome.tabs.get(id), chrome.windows.get(original.windowId)]);
-    if (tab.id !== id || tab.windowId !== original.windowId || !tab.active || !window.focused)
-      throw new Error("Original native tab focus could not be verified");
-    return {success:true,tabId:id};
+    // macOS activates the app asynchronously; confirm within a bounded window.
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const [tab, window] = await Promise.all([chrome.tabs.get(id), chrome.windows.get(original.windowId)]);
+      if (tab.id !== id || tab.windowId !== original.windowId || !tab.active)
+        throw new Error("Original native tab focus could not be verified");
+      if (window.focused) return {success:true,tabId:id};
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
+    throw new Error("Chrome activated the tab, but macOS did not bring its window to the front");
   }
 
   async markHandoff(params) {

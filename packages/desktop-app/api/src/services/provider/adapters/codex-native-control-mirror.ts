@@ -1,5 +1,6 @@
 import { buildPresentationToolReason } from '../../tool/tool-reason';
 import { createHash } from 'crypto';
+import { execFile } from 'child_process';
 import { bindOpenAutomationTarget, type OpenAutomationNativeCall } from '../../core/open-automation-evidence';
 import { openAutomationInventoryPreview } from '../../core/open-automation-inventory-preview';
 import { openAutomationErrorPreview } from '../../core/open-automation-error-preview';
@@ -61,6 +62,16 @@ export function getCodexNativeControlService(): CodexNativeControlService {
     },
     async focusChromeTab() {
       return { success: false, error: 'Use the scoped open browser focus adapter.' };
+    },
+    async activateApp(appId) {
+      // Explicit user focus only. LaunchServices may activate an app on the user's
+      // behalf; the extension still verifies the exact tab and window afterwards.
+      if (process.platform !== 'darwin') return;
+      if (!/^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$/.test(appId)) throw new Error('Invalid native browser app identity.');
+      await new Promise<void>((resolve, reject) => {
+        execFile('/usr/bin/open', ['-b', appId], { timeout: 5_000 }, error =>
+          error ? reject(new Error(`Could not bring ${appId} to the front: ${error.message}`)) : resolve());
+      });
     },
     async focusAppWindow(windowId, appId, assertCurrent) {
       const { DesktopService } = await import('../../core/desktop-automation-service');

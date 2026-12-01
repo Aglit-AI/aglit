@@ -42,6 +42,10 @@ export interface NativeControlPorts {
   record(context: NativeControlContext, projection: NativeControlProjection): Promise<void>;
   focusChromeTab(tabId: number, assertCurrent?: () => Promise<void>): Promise<{ success: boolean; error?: string; targetUnavailable?: boolean }>;
   focusAppWindow?(windowId: number, appId: string, assertCurrent?: () => Promise<void>): Promise<void>;
+  /** Bring the exact browser app forward before the extension verifies window focus.
+   *  macOS refuses self-activation by a background browser, so a remote thumbnail tap
+   *  would otherwise leave the window unfocused. */
+  activateApp?(appId: string): Promise<void>;
   /** Resolve only a unique OS window for the native app selector; never choose frontmost. */
   resolveAppCaptureWindow?(appId: string, capturedWindowName?: string): Promise<{ windowId: NativeWindowId; windowName: string } | null>;
   resolveAppIcon?(appId: string): Promise<string | null>;
@@ -292,6 +296,7 @@ export class CodexNativeControlService {
     await assertTargetCurrent();
     if (target.streamType === 'browser') {
       if (target.key.startsWith('open-automation:') && !focusTab) throw new Error('Scoped open browser focus adapter required.');
+      if (target.appId && this.ports.activateApp) await this.ports.activateApp(target.appId);
       const result = focusTab?await focusTab(target):await this.ports.focusChromeTab(Number(target.tabId),assertTargetCurrent);
       await assertTargetCurrent();
       if (!result.success) {

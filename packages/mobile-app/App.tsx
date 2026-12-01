@@ -32,7 +32,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { PublicApiClientError } from '@aglit-ai/public-api-client';
-import { cancelMobileNativeDeviceTask, parseMobileNativeTaskCancel, readMobileNativeDeviceRequest, type NativeDeviceAssetContext } from './utils/mobileNativeDeviceAssetRead';
+import { cancelMobileNativeDeviceTask, listMobileNativeDeviceTasks, parseMobileNativeTaskCancel, parseMobileNativeTaskList, readMobileNativeDeviceRequest, type NativeDeviceAssetContext } from './utils/mobileNativeDeviceAssetRead';
 import type WebView from 'react-native-webview';
 
 import {
@@ -3222,8 +3222,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     const timer = setTimeout(() => controller.abort(), 15000);
     const getRequestContext = () => ({ ...getNativeDeviceReadContext(), signal: controller.signal });
     try {
-    if ((message as { type?: unknown })?.type === 'nativeDeviceTaskCancel') {
-      const action = parseMobileNativeTaskCancel(message);
+    const messageType = (message as { type?: unknown })?.type;
+    if (messageType === 'nativeDeviceTaskCancel' || messageType === 'nativeDeviceTaskList') {
+      const list = messageType === 'nativeDeviceTaskList';
+      const action = list ? parseMobileNativeTaskList(message) : parseMobileNativeTaskCancel(message);
       const original = getRequestContext();
       if (!nativeEmployeeTool || original.scopeId !== action.scopeId || !original.deviceIds.includes(action.deviceId)) {
         throw Object.assign(new Error('Verified device action unavailable'), { status: 403 });
@@ -3234,7 +3236,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           current.signing !== original.signing || current.encryption !== original.encryption) {
         throw Object.assign(new Error('Verified device action account changed'), { status: 403 });
       }
-      return await cancelMobileNativeDeviceTask(action, getRequestContext);
+      return list
+        ? await listMobileNativeDeviceTasks(action as ReturnType<typeof parseMobileNativeTaskList>, getRequestContext)
+        : await cancelMobileNativeDeviceTask(action as ReturnType<typeof parseMobileNativeTaskCancel>, getRequestContext);
     }
     const target = message as { deviceId?: unknown; scopeId?: unknown };
     const originalSession = typeof target?.deviceId === 'string'

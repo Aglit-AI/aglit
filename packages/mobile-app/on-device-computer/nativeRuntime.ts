@@ -126,7 +126,8 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     // The Console's device-change subscription adds these to the active chats stream. The
     // desktop route tolerates unknown query keys; this closed admission must name them.
     // getChat: the Console asks for a compact first page; this phone always returns the paged history.
-    const changeStream = input.operationId === 'activeChatsStream' ? ['changes', 'after', 'topics']
+    // follow: the notification badge asks for a held stream; this phone answers once, so the Console falls back.
+    const changeStream = input.operationId === 'activeChatsStream' ? ['changes', 'after', 'topics', 'follow']
       : input.operationId === 'getChat' ? ['compactHistory'] : [];
     const queryParams: readonly string[] = projectTransport ? ['deviceId', 'teamId'] : pipelineTransport || peerTransport ? ['deviceId']
       : [...route.queryParams, ...changeStream, ...(toolCall ? ['deviceId'] : [])];
