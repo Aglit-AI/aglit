@@ -1,3 +1,5 @@
+import { isHostedEnvironmentAppHostname } from './local-dev-origins';
+
 /** Invitation identifiers select a team; they never grant access or choose the recipient. */
 export function parseTeamInvitationUrl(value: string): string | null {
   try {
@@ -5,7 +7,8 @@ export function parseTeamInvitationUrl(value: string): string | null {
     if (url.username || url.password || url.port) return null;
     const native = ['aglit-ai:', 'aglit-ai-dev:'].includes(url.protocol) && url.hostname === 'invitations';
     const web = url.protocol === 'https:' &&
-      ['console.aglit.ai', 'console.aglit.app'].includes(url.hostname);
+      (['console.aglit.ai', 'console.aglit.app'].includes(url.hostname) ||
+        isHostedEnvironmentAppHostname(url.hostname));
     if (!native && !web) return null;
     const path = native ? url.pathname : url.pathname.replace(/^\/invitations(?=\/)/, '');
     const teamId = web && url.pathname === '/'

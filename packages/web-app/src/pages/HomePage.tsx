@@ -30,6 +30,7 @@ import {
   getLocalDesktopRuntimeOrigin,
   isLoopbackHostname,
   isChatRoutePath,
+  parseTeamInvitationUrl,
 } from '@aglit-ai/types';
 
 import { Footer } from '../components/Footer';
@@ -655,6 +656,8 @@ function MarketingHomePage() {
         ) ?? readStoredPostLoginRedirect())
   );
   const [isCompletingPostLoginRedirect, setIsCompletingPostLoginRedirect] = useState(false);
+  const isInvitationLogin = pendingPostLoginRedirect !== null &&
+    parseTeamInvitationUrl(pendingPostLoginRedirect) !== null;
   const isSignInPage =
     (loginRequested && (authLoading || !user || Boolean(pendingPostLoginRedirect))) ||
     isCompletingPostLoginRedirect ||
@@ -1432,8 +1435,12 @@ function MarketingHomePage() {
 
   const cancelLoginDialog = useCallback(() => {
     closeLoginDialog();
+    if (isInvitationLogin) {
+      writeStoredPostLoginRedirect(null);
+      setPendingPostLoginRedirect(null);
+    }
     if (isSignInPage) navigate('/', { replace: true });
-  }, [closeLoginDialog, isSignInPage, navigate]);
+  }, [closeLoginDialog, isInvitationLogin, isSignInPage, navigate]);
 
   const openMarketingLoginDialog = useCallback(() => {
     trackEvent('login_click', {
@@ -2210,7 +2217,7 @@ function MarketingHomePage() {
                 isOpen
                 title="Email"
                 emailPromptText={
-                  ('Enter your email to receive a one-time verification code.')
+                  isInvitationLogin ? 'To accept this invite, login below' : 'Enter your email to receive a one-time verification code.'
                 }
                 emailPlaceholder={
                   ('name@example.com')
@@ -2234,7 +2241,8 @@ function MarketingHomePage() {
             ) : (
               <>
                 <AuthenticationDialogHeader title="Sign in or sign up"
-                  description="Continue with your preferred sign-in method." onClose={cancelLoginDialog} />
+                  description={isInvitationLogin ? 'To accept this invite, login below' : 'Continue with your preferred sign-in method.'}
+                  onClose={cancelLoginDialog} />
                 <div className="space-y-3 bg-white px-8 pb-8 text-black">
                   {loginOptions.loading ? <p role="status">Loading sign-in options…</p> : null}
                   {loginOptions.error ? <p role="alert">{loginOptions.error} <button type="button" onClick={loginOptions.reload}>Retry</button></p> : null}

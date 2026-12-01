@@ -7,7 +7,7 @@ import { useState } from 'react';
 import {getCustomerLocalSetupBridge} from '../../host-setup-shared/src/ui/customerSetupBridge';
 import { type ComponentProps, Suspense, lazy, useEffect, useMemo } from 'react';
 import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
-import { matchRemoteBrowserRoute, REMOTE_ROUTE_PATTERNS } from '@aglit-ai/types';
+import { matchRemoteBrowserRoute, parseTeamInvitationUrl, REMOTE_ROUTE_PATTERNS } from '@aglit-ai/types';
 
 import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { SeoHead } from './components/SeoHead';
@@ -27,6 +27,7 @@ import {
 } from './utils/seoLocalization';
 
 const CustomerHostConsolePage=lazy(()=>import('./pages/CustomerHostConsolePage'));
+const TeamInvitationPage = lazy(() => import('../../runtime-ui/src/components/settings/TeamInvitationPage').then(module => ({ default: module.TeamInvitationPage })));
 
 const BlogIndexPage = lazy(() =>
   import('./pages/BlogIndexPage').then(module => ({ default: module.BlogIndexPage }))
@@ -462,6 +463,12 @@ function SeoListener() {
 function App() {
   const [continueInBrowser, setContinueInBrowser] = useState(false);
   const params = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
+  const inviteTeamId = typeof window !== 'undefined' && window.location.pathname.startsWith('/invitations/')
+    ? parseTeamInvitationUrl(window.location.href)
+    : null;
+  if (inviteTeamId) {
+    return <Suspense fallback={APP_ROUTE_FALLBACK}><TeamInvitationPage teamId={inviteTeamId} /></Suspense>;
+  }
   const iosBrowser = typeof navigator !== 'undefined' && (/iPhone|iPad|iPod/.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
   let handoff: { href: string; destination: URL } | null = null;

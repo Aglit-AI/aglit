@@ -49,6 +49,9 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
     void load(controller.signal);
     return () => controller.abort();
   }, [load]);
+  useEffect(() => {
+    if (login) window.location.replace(buildRemoteWorkspaceHomepageLoginUrl(window.location.href));
+  }, [login]);
   const accept = async () => {
     setBusy(true);
     setError(null);
@@ -107,7 +110,7 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
     <main className="flex min-h-screen items-center justify-center bg-[#f8f8f5] px-5 text-neutral-900">
       {login ? (
         <section className="w-full max-w-md space-y-5 rounded-3xl bg-white p-7 shadow-lg">
-          <h1 className="text-2xl font-semibold">Sign in to review your invitation</h1>
+          <h1 className="text-2xl font-semibold">To accept this invite, login below</h1>
           <p className="text-sm text-neutral-600">Use the account that was invited. You can accept or reject after signing in.</p>
           <a className="block rounded-xl bg-neutral-900 px-4 py-3 text-center text-white" href={buildRemoteWorkspaceHomepageLoginUrl(window.location.href)}>Sign in</a>
           {openInApp}
