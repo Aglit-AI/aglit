@@ -7,6 +7,22 @@ const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const EJECT_TIMEOUT_MS = 15_000;
 const PROBE_TIMEOUT_MS = 2_000;
+// A wedged smbfs session can block stat/readdir indefinitely instead of failing with
+// ENOTCONN, so every health check on the mount must be time-bounded.
+const HEALTH_TIMEOUT_MS = Number(process.env.AGLIT_SMB_HEALTH_TIMEOUT_MS) || 10_000;
+
+// Returns the volume's device number, or undefined when the volume errors or does not
+// answer within HEALTH_TIMEOUT_MS. Listing the root forces a server round trip; a bare
+// stat of the mount root can be answered from cache while every other path is dead.
+async function respondingDevice(directory, { list = false } = {}) {
+  let timer;
+  const timeout = new Promise(resolve => { timer = setTimeout(resolve, HEALTH_TIMEOUT_MS, undefined); timer.unref?.(); });
+  const check = (async () => {
+    if (list) await fs.readdir(directory);
+    return (await fs.stat(directory)).dev;
+  })().catch(() => undefined);
+  try { return await Promise.race([check, timeout]); } finally { clearTimeout(timer); }
+}
 
 // `//user@127.0.0.1:PORT/share on /private/var/.../aglit-smb-XXXX (smbfs, ...)`
 function parseProjectMounts(mountOutput) {
@@ -116,9 +132,11 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
     if (process.send) process.send({ directory });
     else process.stdout.write(directory + '\n');
     // Finder eject or a lost enrolled connection ends this mount session.
-    // A stat error (ENOTCONN, ETIMEDOUT) means the SMB session died behind a live forward.
+    // An error or a hang (EFTO-503: Mike's aglit-smb-BN6Qap returned ENOTCONN on writes
+    // while `ls` of the root blocked) means the SMB session died behind a live forward;
+    // returning 'disconnected' lets the mount worker force-eject and remount in place.
     while (ssh.exitCode === null && !ssh.signalCode) {
-      const current = await fs.stat(directory).then(stat => stat.dev, () => undefined);
+      const current = await respondingDevice(directory, { list: true });
       if (current === undefined) break;
       if (current !== volume) { reason = 'ejected'; break; }
       await delay(2000);
@@ -126,8 +144,7 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
   } finally {
     try {
       if (mounted) {
-        const [own, parent] = await Promise.all([fs.stat(directory), fs.stat(path.dirname(directory))])
-          .then(([a, b]) => [a.dev, b.dev], () => [undefined, undefined]);
+        const [own, parent] = await Promise.all([respondingDevice(directory), respondingDevice(path.dirname(directory))]);
         // A dead session cannot be stat'ed; force-eject it so the folder can be reused.
         // A dropped forward cannot complete a polite eject; force it so reconnects are quick.
         if (own === undefined || (own !== parent && (ssh?.exitCode !== null || ssh?.signalCode))) {
@@ -159,4 +176,4 @@ async function availablePort() {
   await new Promise((resolve, reject) => listener.close(error => error ? reject(error) : resolve()));
   return port;
 }
-module.exports = { mountProject, availablePort, clearStaleProjectMounts, parseProjectMounts };
+module.exports = { mountProject, availablePort, clearStaleProjectMounts, parseProjectMounts, respondingDevice };
