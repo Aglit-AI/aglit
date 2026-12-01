@@ -83,7 +83,8 @@ export function createFolderSyncCatalogRouter(storage: FileStorageManager) {
       if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId) throw Error('Account changed');
       res.setHeader('Cache-Control', 'no-store');
       return res.json(catalog);
-    })().catch(() => {
+    })().catch(error => {
+      console.warn('[folder-sync-catalog] peer catalog request denied', { reason: error instanceof Error ? error.message : String(error) });
       if (res.headersSent) res.destroy();
       else if (!res.destroyed) res.status(403).json({ error: 'Folder catalog access denied' });
     });

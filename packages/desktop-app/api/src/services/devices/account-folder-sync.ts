@@ -179,17 +179,21 @@ export class AccountFolderSync {
           const response=await requestPrivateDevice(privateAccountDeviceChannel(this.storage,
             {device_id:peer.device_id,identity_fingerprint:peer.identity_fingerprint},undefined,undefined,roster),
             'listFolderSyncCatalog',{version:1},AbortSignal.timeout(PEER_TIMEOUT_MS));
-          if(!response.ok){await response.body?.cancel().catch(()=>undefined);continue;}
+          if(!response.ok){console.warn('[account-folder-sync] peer catalog refused',{peer:peer.device_id,status:response.status});await response.body?.cancel().catch(()=>undefined);continue;}
           const data:unknown=await response.json();
-          if(!validCatalog(data))continue;
+          if(!validCatalog(data)){console.warn('[account-folder-sync] peer catalog invalid',{peer:peer.device_id});continue;}
           const groups=(data as {groups:Group[]}).groups;
-          if(groups.some(group=>group.source.device_id!==peer.device_id||group.source.identity_fingerprint!==peer.identity_fingerprint))continue;
+          if(groups.some(group=>group.source.device_id!==peer.device_id||group.source.identity_fingerprint!==peer.identity_fingerprint)){console.warn('[account-folder-sync] peer catalog source mismatch',{peer:peer.device_id});continue;}
           const current=await currentModelOwner(this.storage);
           if(current.ownerId!==owner.ownerId||current.sessionId!==owner.sessionId)return;
           this.peers.set(peer.device_id,{owner:owner.ownerId,groups});answered.add(peer.device_id);
-        }catch{/* An offline or older computer keeps its last known catalog. */}
+        }catch(error){
+          // An offline or older computer keeps its last known catalog, but say why.
+          console.warn('[account-folder-sync] peer catalog unavailable',{peer:peer.device_id,error:error instanceof Error?error.message:String(error)});
+        }
       }
     };
+    if(!peers.length)console.warn('[account-folder-sync] no online enrolled peers',{registryDevices:registry.devices.length,roster:roster.length,online:online.size});
     await Promise.all([worker(),worker(),worker(),worker()]);
     for(const id of [...this.peers.keys()])if(!registry.devices.some(d=>d.device_id===id))this.peers.delete(id);
     this.cache=undefined;
@@ -419,7 +423,7 @@ export class AccountFolderSync {
         if(JSON.stringify(prior)!==JSON.stringify(batch.folders))await this.engine.configure(batch.scope,batch.folders);
       }
       this.error=undefined;
-    }).catch(error=>{this.error=error instanceof Error?error.message:'Account folder synchronization unavailable';throw error;});
+    }).catch(error=>{this.error=error instanceof Error?error.message:'Account folder synchronization unavailable';console.warn('[account-folder-sync] reconcile failed',{error:this.error});throw error;});
   }
   async admission(groupId:string){
     const registry=await this.snapshot(),scope=await this.localScope();
