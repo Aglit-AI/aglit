@@ -19,7 +19,7 @@ import { resolveSessionPath } from './session-path-resolver';
 import { withColdCodexHistoryHome, registerColdCodexHistoryCloser, isCodexHistoryHomeBusy, whenCodexHistoryHomeIdle } from '../../../provider/codex-history-custody.cjs';
 import { createCodexHistoryIndexReader, createCodexHistoryListProjection } from '../../../provider/codex-history-index.cjs';
 import { readNativeTaskCreationMessage } from './native-task-lifecycle';
-import { countSessionTimelineToolExecutions, readRecentSessionTimelineEntries } from './session-timeline-log';
+import { countSessionTimelineToolExecutions, scanSessionTimelineMessages } from './session-timeline-log';
 import { readCodexTurnSettings } from './codex-turn-settings';
 import { readTodoSummaryContext } from './chat-history-service';
 
@@ -1451,26 +1451,33 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
     agentName: conversation.agentName, title: conversation.title, messages: [], toolExecutions: [],
     sessionContext: { deviceId: scope.originalDeviceId } };
   const assistantSettings = new Map<string, { model?: string; reasoningEffort?: string }>();
-  const nativeInputReceipts = ownsDelivery && options.includeMessages ? readRecentSessionTimelineEntries(scope.sessionPath, {
-    roles: ['user', 'assistant'],
-    predicate: entry => {
+  const nativeInputReceipts: any[] = [];
+  if (ownsDelivery && options.includeMessages) {
+    // Each journal byte is read once per thread; reopening a chat parses only
+    // lines appended since the previous open.
+    const found = await scanSessionTimelineMessages<
+      { receipt: any } | { settings: [string, { model?: string; reasoningEffort?: string }] }
+    >(scope.sessionPath, `native-receipts:${binding.threadId}`, entry => {
       const details = entry.metadata as Record<string, unknown> | undefined;
-      // Collect settings during the existing journal scan. Older native pages
-      // can join the same receipts even if the renderer loads no delivery messages.
+      // Settings ride the same journal scan. Older native pages can join the
+      // same receipts even if the renderer loads no delivery messages.
       if (entry.role === 'assistant' && details?.providerThreadId === binding.threadId &&
           typeof details.providerTurnId === 'string' && typeof details.providerItemId === 'string') {
         const model = typeof details.model === 'string' ? details.model : undefined;
         const reasoningEffort = typeof details.reasoningEffort === 'string' ? details.reasoningEffort : undefined;
-        const key = JSON.stringify([details.providerTurnId, details.providerItemId]);
-        if ((model || reasoningEffort) && !assistantSettings.has(key)) {
-          assistantSettings.set(key, {
-            ...(model ? { model } : {}), ...(reasoningEffort ? { reasoningEffort } : {}),
-          });
-        }
+        if (!model && !reasoningEffort) return undefined;
+        return { settings: [JSON.stringify([details.providerTurnId, details.providerItemId]),
+          { ...(model ? { model } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) }] };
       }
-      return details?.source === 'native_user_input' && details.nativeThreadId === binding.threadId;
-    },
-  }).map(entry => ({ ...entry, id: entry.metadata?.messageId })) : [];
+      return details?.source === 'native_user_input' && details.nativeThreadId === binding.threadId
+        ? { receipt: { ...entry, id: entry.metadata?.messageId } } : undefined;
+    });
+    // The newest settings for an item win, as in the former newest-first scan.
+    for (const item of found) {
+      if ('settings' in item) assistantSettings.set(item.settings[0], item.settings[1]);
+      else nativeInputReceipts.push(structuredClone(item.receipt));
+    }
+  }
   const pageLimit = Math.min(50, options.messageLimit);
   // Title-only reads (star buttons, starred and dock lists, approval links) share
   // the same reuse: each one used to start its own cold reader.

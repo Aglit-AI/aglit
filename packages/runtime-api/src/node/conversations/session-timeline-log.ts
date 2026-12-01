@@ -392,7 +392,68 @@ export function readSessionSearchChunk(chunkPath: string): SessionTimelineLogEnt
   } finally { reader.close(); }
 }
 
-const toolChunkIds = new Map<string, { version: string; ids: Set<string> }>();
+type IncrementalChunkScan<T> = { ino: bigint; size: number; head: Buffer; state: T };
+type IncrementalLine = { line: string; raw: any; start: number; end: number };
+const SCAN_HEAD_BYTES = 256;
+const INCREMENTAL_SCAN_CACHE_LIMIT = 512;
+const incrementalScans = new Map<string, IncrementalChunkScan<unknown>>();
+const incrementalScanTails = new Map<string, Promise<unknown>>();
+
+/** Scan one append-only chunk, parsing only lines written since the last scan
+ * of the same key. Chunk files are only created empty and appended, so a
+ * larger file with the same inode, head bytes and line boundary extends the
+ * cached state; anything else rescans the whole chunk. Scans of one key run
+ * in order so concurrent readers never fold the same bytes twice. */
+function scanChunkIncrementally<T>(cacheKey: string, chunkPath: string, init: () => T,
+  onLine: (state: T, line: IncrementalLine) => void): Promise<T> {
+  const key = `${cacheKey}\0${chunkPath}`;
+  const run = (incrementalScanTails.get(key) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+    const handle = await fs.promises.open(chunkPath, 'r');
+    try {
+      const stat = await handle.stat({ bigint: true });
+      const size = Number(stat.size);
+      const head = Buffer.alloc(Math.min(size, SCAN_HEAD_BYTES));
+      if (head.length) await handle.read(head, 0, head.length, 0);
+      let cached = incrementalScans.get(key) as IncrementalChunkScan<T> | undefined;
+      if (cached && (cached.ino !== stat.ino || size < cached.size || !head.subarray(0, cached.head.length).equals(cached.head))) cached = undefined;
+      if (cached && cached.size > 0) {
+        const boundary = Buffer.alloc(1);
+        await handle.read(boundary, 0, 1, cached.size - 1);
+        if (boundary[0] !== 0x0a) cached = undefined;
+      }
+      const state = cached ? cached.state : init();
+      let parsed = cached ? cached.size : 0;
+      if (size > parsed) {
+        const added = Buffer.alloc(size - parsed);
+        await handle.read(added, 0, added.length, parsed);
+        const complete = added.lastIndexOf(0x0a) + 1;
+        let cursor = 0;
+        while (cursor < complete) {
+          const newline = added.indexOf(0x0a, cursor);
+          const text = added.toString('utf8', cursor, newline).replace(/\r$/, '');
+          if (text) {
+            let raw: any;
+            try { raw = JSON.parse(text); } catch { raw = undefined; }
+            if (raw && typeof raw === 'object') onLine(state, { line: text, raw, start: parsed + cursor, end: parsed + newline });
+          }
+          cursor = newline + 1;
+        }
+        parsed += complete;
+      }
+      incrementalScans.delete(key);
+      incrementalScans.set(key, { ino: stat.ino, size: parsed, head: parsed >= head.length ? head : head.subarray(0, parsed), state });
+      if (incrementalScans.size > INCREMENTAL_SCAN_CACHE_LIMIT) incrementalScans.delete(incrementalScans.keys().next().value!);
+      return state;
+    } catch (error) {
+      // A partly folded state must never be extended again.
+      incrementalScans.delete(key);
+      throw error;
+    } finally { await handle.close(); }
+  });
+  incrementalScanTails.set(key, run);
+  void run.finally(() => { if (incrementalScanTails.get(key) === run) incrementalScanTails.delete(key); }).catch(() => undefined);
+  return run;
+}
 
 export async function countSessionTimelineToolExecutions(sessionPath: string): Promise<number> {
   const ids = new Set<string>();
@@ -400,45 +461,78 @@ export async function countSessionTimelineToolExecutions(sessionPath: string): P
   return ids.size;
 }
 
-/** Exact lookup in the original session. Keep only IDs, never full tool bodies.
- * The cold path indexes index lines once. Warm misses open no transcript bodies. */
+type ToolLineIndex = Map<string, Array<[number, number]>>;
+
+/** Exact lookup in the original session. Keep only IDs and line offsets, never
+ * full tool bodies. Each chunk byte is indexed once; a hit reads only its lines. */
 export async function readSessionExecutionEntries(sessionPath: string, executionId: string | null, allIds?: Set<string>) {
   const manifest = await loadSessionTimelineManifestAsync(sessionPath);
   const entries: SessionTimelineLogEntry[] = [];
   for (const chunk of manifest.chunks) {
     if (!chunk.counts.tool) continue;
     const chunkPath = getSessionTimelineChunkPath(sessionPath, chunk.chunkId);
-    const stat = await fs.promises.stat(chunkPath, { bigint: true });
-    const version = [stat.ino, stat.ctimeNs, stat.size, chunk.lastSequence].join('/');
-    const previous = toolChunkIds.get(chunkPath);
-    if (previous?.version === version && (executionId === null || !previous.ids.has(executionId))) {
-      if (allIds) for (const id of previous.ids) allIds.add(id);
-      continue;
+    let index: ToolLineIndex;
+    try {
+      index = await scanChunkIncrementally<ToolLineIndex>('tool-ids', chunkPath, () => new Map(), (state, { line, raw, start, end }) => {
+        if (raw.role !== 'tool') return;
+        // Legacy large receipts can carry the camel-case ID only in the lossless body.
+        let id = raw.tool_use_id ?? raw.toolUseId;
+        if (id == null && raw.timelineToolEntryDigest) {
+          const entry = parseTimelineLine(line, chunkPath);
+          id = entry && (entry.tool_use_id ?? (entry as { toolUseId?: string }).toolUseId);
+        }
+        if (typeof id !== 'string') return;
+        const lines = state.get(id);
+        if (lines) lines.push([start, end]); else state.set(id, [[start, end]]);
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') continue;
+      throw error;
     }
-    const ids = new Set<string>();
-    for (const line of (await fs.promises.readFile(chunkPath, 'utf8')).split('\n')) {
-      let raw;
-      try { raw = JSON.parse(line); } catch { continue; }
-      if (raw?.role !== 'tool') continue;
-      // Legacy large receipts can carry the camel-case ID only in the lossless body.
-      let id = raw.tool_use_id ?? raw.toolUseId;
-      let entry: SessionTimelineLogEntry | null = null;
-      if (id == null && raw.timelineToolEntryDigest) {
-        entry = parseTimelineLine(line, chunkPath);
-        id = entry && (entry.tool_use_id ?? (entry as { toolUseId?: string }).toolUseId);
+    if (allIds) for (const id of index.keys()) allIds.add(id);
+    const hits = executionId === null ? undefined : index.get(executionId);
+    if (!hits?.length) continue;
+    const handle = await fs.promises.open(chunkPath, 'r');
+    try {
+      for (const [start, end] of hits) {
+        const buffer = Buffer.alloc(end - start);
+        await handle.read(buffer, 0, buffer.length, start);
+        const entry = parseTimelineLine(buffer.toString('utf8').replace(/\r$/, ''), chunkPath);
+        if (entry) entries.push(entry);
       }
-      if (typeof id !== 'string') continue;
-      ids.add(id);
-      allIds?.add(id);
-      if (id !== executionId) continue;
-      entry ??= parseTimelineLine(line, chunkPath);
-      if (entry) entries.push(entry);
-    }
-    toolChunkIds.delete(chunkPath);
-    toolChunkIds.set(chunkPath, { version, ids });
-    if (toolChunkIds.size > 512) toolChunkIds.delete(toolChunkIds.keys().next().value!);
+    } finally { await handle.close(); }
   }
   return entries;
+}
+
+/** Incrementally scan user and assistant lines across a session timeline.
+ * `select` sees each parsed entry once per appended byte range and its
+ * results are cached per chunk, so repeated chat opens reread nothing. Callers
+ * must treat returned values as read-only; they are shared with the cache. */
+export async function scanSessionTimelineMessages<T>(sessionPath: string, cacheKey: string,
+  select: (entry: SessionTimelineLogEntry) => T | undefined): Promise<T[]> {
+  const manifest = await loadSessionTimelineManifestAsync(sessionPath);
+  const results: T[] = [];
+  for (const chunk of manifest.chunks) {
+    if (!chunk.counts.user && !chunk.counts.assistant) continue;
+    const chunkPath = getSessionTimelineChunkPath(sessionPath, chunk.chunkId);
+    let reader: ReturnType<typeof createCodexTranscriptReader> | undefined;
+    try {
+      const selected = await scanChunkIncrementally<T[]>(`messages:${cacheKey}`, chunkPath, () => [], (state, { line, raw }) => {
+        if (raw.role !== 'user' && raw.role !== 'assistant') return;
+        reader ??= createCodexTranscriptReader(path.dirname(path.dirname(chunkPath)));
+        const entry = parseTimelineLine(line, chunkPath, reader.read);
+        const value = entry ? select(entry) : undefined;
+        if (value !== undefined) state.push(value);
+      });
+      results.push(...selected);
+    } catch (error) {
+      if (error instanceof TimelineMessageIntegrityError) throw error;
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') continue;
+      throw error;
+    } finally { reader?.close(); }
+  }
+  return results;
 }
 
 export const readAllSessionTimelineEntries = (sessionPath: string): SessionTimelineLogEntry[] => {
