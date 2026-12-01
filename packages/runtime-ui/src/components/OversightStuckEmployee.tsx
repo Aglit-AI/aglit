@@ -24,10 +24,12 @@ import type { SendMessageAttachmentInput } from '../api/runtime-api';
 const ACTION_WORDS = { send: ['Sending to', 'Send failed'], cancel: ['Cancelling', 'Cancel failed'], reassign: ['Reassigning', 'Reassign failed'], complete: ['Completing', 'Completion failed'] } as const;
 export const taskActionClass = `${glassButtonClass} min-h-11 min-w-0 whitespace-nowrap !px-2 !text-[11px] sm:!text-xs`;
 
-export function TaskActionPopup({ label, disabled, wide = false, children }: {
+export function TaskActionPopup({ label, disabled, wide = false, buttonClassName = taskActionClass, children }: {
   label: string;
   disabled: boolean;
   wide?: boolean;
+  /** The trigger's look; a quieter one where the card's own decision must stand out. */
+  buttonClassName?: string;
   children: (close: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -40,7 +42,7 @@ export function TaskActionPopup({ label, disabled, wide = false, children }: {
 
   return <>
     <button ref={anchor} type="button" aria-haspopup="dialog" aria-expanded={show}
-      disabled={disabled} onClick={() => setOpen(value => !value)} className={`${taskActionClass} gap-1`}>
+      disabled={disabled} onClick={() => setOpen(value => !value)} className={`${buttonClassName} gap-1`}>
       {label}<ChevronDown size={14} className="shrink-0" aria-hidden="true" />
     </button>
     <AnchoredMenu isOpen={show} onClose={close} anchorRef={anchor} side="top" align="end"
