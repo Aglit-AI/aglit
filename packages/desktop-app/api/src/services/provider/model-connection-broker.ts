@@ -8,6 +8,7 @@ import { userModelConnections, currentModelOwner } from './user-model-connection
 import { selectedConsumerVoiceConnection } from './consumer-voice-connections';
 import { validateNativeModelResponse } from '../../routers/model-connections-router';
 import { createModelConnectionRealtimeBroker } from './model-connection-realtime-broker';
+import { forwardSharedClaudeRequest, sharedClaudeRoute } from './claude-shared-proxy';
 import { hasSourceDevelopmentModelCatalog } from '../../../source-development-model-catalog';
 import { codexCompactionEvents, codexCompactionHandoff, codexCompactionSummaryRequest, isCodexRemoteCompaction, readCodexCompactionSummary, restoreCodexCompactionInput } from './codex-compaction-compat';
 
@@ -138,6 +139,17 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
       const pathname = routed ? '/v1/' + routed[2] : url.pathname;
       if (connectionId !== undefined && (typeof connectionId !== 'string' || !/^[A-Za-z0-9._:-]{1,200}$/.test(connectionId))) throw Error('Invalid model connection');
       if (isTeamPoolConnectionId(connectionId)) scopedPoolId = connectionId;
+      // Claude Code on this computer using a Claude account another computer shares (full proxy).
+      const sharedClaude = req.method === 'POST' ? sharedClaudeRoute(url.pathname) : null;
+      if (sharedClaude) {
+        if (headerId !== undefined && headerId !== sharedClaude.connectionId || ![ '', '?beta=true' ].includes(url.search)) throw Error('Invalid shared Claude request');
+        await forwardSharedClaudeRequest(req, res, { ...sharedClaude, betaQuery: url.search === '?beta=true', signal: caller.signal,
+          dispatch: body => service.dispatch(body, caller.signal),
+          hold: value => { result = value; },
+          hostLabel: async () => (await service.snapshot(sharedClaude.model, { connectionId: sharedClaude.connectionId })).connections
+            .find((value: { id: string; name: string; connection_ids?: string[] }) => value.id === sharedClaude.connectionId || value.connection_ids?.includes(sharedClaude.connectionId))?.name });
+        return;
+      }
       if (req.method === 'GET' && pathname === '/v1/models') {
         const model = req.headers['x-aglit-catalog-model'];
         if (model !== undefined && (!connectionId || !isCustomerCatalogModelId(model))) {

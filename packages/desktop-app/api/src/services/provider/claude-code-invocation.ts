@@ -149,6 +149,12 @@ export interface ClaudeCodeInvocationOptions {
   env?: NodeJS.ProcessEnv;
   /** Invocation-scoped connection to Desktop's approval-aware tool registry. */
   mcpServer?: { command: string; args: string[]; env: Record<string, string> };
+  /**
+   * A Claude account shared by another computer (full proxy). The CLI sends its Anthropic
+   * requests to this loopback broker address instead of using a sign-in on this computer;
+   * the token only admits the request to the broker and is not a provider credential.
+   */
+  sharedAccount?: { baseUrl: string; token: string };
 }
 
 export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOptions): Promise<ProviderInvocationHandle> {
@@ -176,6 +182,14 @@ export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOpt
   }
   const env = claudeCodeEnvironment(options.env);
   env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+  if (options.sharedAccount) {
+    const base = new URL(options.sharedAccount.baseUrl);
+    if (base.protocol !== 'http:' || base.hostname !== '127.0.0.1' || !base.port) throw new Error('Shared Claude account needs the local model broker');
+    env.ANTHROPIC_BASE_URL = base.href.replace(/\/$/, '');
+    env.ANTHROPIC_AUTH_TOKEN = options.sharedAccount.token;
+    // Only model requests go through the account host; nothing else is sent to Anthropic without a sign-in here.
+    env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
+  }
   if (options.mcpServer) env.MCP_TOOL_TIMEOUT = '2147483647';
   const child = spawn(cli.command, args, {
     cwd: options.workingDirectory, env,

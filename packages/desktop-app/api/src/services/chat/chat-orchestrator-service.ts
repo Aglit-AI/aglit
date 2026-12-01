@@ -172,7 +172,8 @@ import type {
 } from '@aglit-ai/runtime-api/provider/contracts';
 import { DesktopCodexAdapter as CodexAdapter } from '../../runtime/desktop-codex-platform';
 import { ClaudeCodeAdapter } from '../provider/adapters/claude-code-adapter';
-import { spawnClaudeCodeInvocation } from '../provider/claude-code-invocation';
+import { CLAUDE_CODE_CONNECTION_ID, spawnClaudeCodeInvocation } from '../provider/claude-code-invocation';
+import { sharedClaudeBaseUrl } from '../provider/claude-shared-proxy';
 import { spawnGeminiAntigravityInvocation } from '../provider/gemini-antigravity-invocation';
 import { resolveCodexNativeReadBinaries } from '../provider/adapters/codex-native-read';
 import {
@@ -4854,7 +4855,17 @@ export class ChatOrchestratorService {
       if (typeof request.prompt !== 'string' || !request.prompt.trim()) throw new Error('Claude Code needs the turn text');
       appendProviderStartupStage(sessionPath, 'start_invocation_entered', { provider: request.provider, sessionId });
       try {
+        // A Claude account shared by another computer: Claude Code runs here and its
+        // requests go through the loopback broker to that computer (full proxy).
+        const sharedConnectionId = request.additionalEnv?.AGLIT_MODEL_CONNECTION_ID;
+        let sharedAccount: { baseUrl: string; token: string } | undefined;
+        if (sharedConnectionId && sharedConnectionId !== CLAUDE_CODE_CONNECTION_ID) {
+          if (!request.model) throw new Error('A shared Claude account needs the chat\'s model');
+          const broker = resolveNativeModelConnection(process.env);
+          sharedAccount = { baseUrl: sharedClaudeBaseUrl(broker.baseUrl, sharedConnectionId, request.model), token: broker.token };
+        }
         const handle = await spawnClaudeCodeInvocation({
+          sharedAccount,
           sessionPath,
           workingDirectory: resolveProviderWorkingDirectoryForTest(workingDirectory, sessionPath),
           prompt: request.prompt,

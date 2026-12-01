@@ -3695,6 +3695,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         provider: geminiModelRequested ? 'gemini' : effectiveProviderForAgent,
         model: sourceModel,
         connectionId: directCodexConnectionId,
+        sourceConnectionId: selectedConnection?.source_connection_id,
       });
       if (catalogSelection) {
         selectedAccountProvider=catalogSelection.accountProvider as Provider;

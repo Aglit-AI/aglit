@@ -48,6 +48,10 @@
       "types": "./provider/account-pool.d.cts",
       "default": "./provider/account-pool.cjs"
     },
+    "./provider/provider-sharing": {
+      "types": "./provider/provider-sharing.d.cts",
+      "default": "./provider/provider-sharing.cjs"
+    },
     "./provider/rpc": {
       "types": "./provider/rpc.d.cts",
       "default": "./provider/rpc.cjs"
@@ -166,6 +170,7 @@
       "provider/expiring-credentials": ["provider/expiring-credentials.d.cts"],
       "provider/response-tools": ["provider/response-tools.d.cts"],
       "provider/account-pool": ["provider/account-pool.d.cts"],
+      "provider/provider-sharing": ["provider/provider-sharing.d.cts"],
       "provider/teams": ["./provider/teams.d.cts"],
       "provider/ssh-access": ["./provider/ssh-access.d.cts"],
       "provider/codex-voice": [

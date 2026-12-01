@@ -3,6 +3,7 @@ import type { LocalModelConnection } from '@aglit-ai/runtime-api/node/providers/
 import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
 import { CLAUDE_CODE_CONNECTION_ID, CLAUDE_CODE_MODELS, claudeCodeSignedIn, resolveClaudeCodeCli }
   from '../api/src/services/provider/claude-code-invocation';
+import { claudeSharingConfigured, dispatchSharedClaudeRequest } from '../api/src/services/provider/claude-shared-proxy';
 
 /**
  * "Claude Code on this computer", offered as the model connection `local:claude`.
@@ -13,8 +14,11 @@ import { CLAUDE_CODE_CONNECTION_ID, CLAUDE_CODE_MODELS, claudeCodeSignedIn, reso
  * (see claude-code-invocation.ts). Aglit only asks the CLI whether it is signed in;
  * it never reads, copies or renews the credential.
  *
- * The connection is device-only: a CLI is an agent loop, not a completion endpoint,
- * so it cannot serve another device, a team pool or the model broker.
+ * Sharing follows the provider row `claude` in runtime-api/provider/provider-sharing.cjs:
+ * full proxy, never a pool member. The owner's other computers run Claude Code themselves
+ * and send its Anthropic requests here; this computer attaches the credential its owner
+ * saved for sharing (see claude-shared-proxy.ts). Until that credential exists the
+ * connection is not shareable and serves this computer only.
  */
 const NAME = 'Claude Code on this computer';
 
@@ -39,10 +43,13 @@ export async function prepareComputerUseClaudeHomeConnection(storage: FileStorag
   mountLocalModelConnection(owner.ownerId, CLAUDE_CODE_CONNECTION_ID, async (): Promise<LocalModelConnection> => {
     await live();
     const available = Boolean((await resolveClaudeCodeCli()).cli) && await claudeCodeSignedIn();
-    return { id: CLAUDE_CODE_CONNECTION_ID, name: NAME, kind: 'local', available, deviceOnly: true,
+    return { id: CLAUDE_CODE_CONNECTION_ID, name: NAME, kind: 'local', available,
+      shareable: available && await claudeSharingConfigured(),
       models: available ? CLAUDE_CODE_MODELS.map(id => ({ id, name: id, provider: 'claude' as const })) : [],
       native_voice: false,
-      dispatch: async () => { throw Error('Claude models run through Claude Code on this computer, not through the model broker'); } };
+      // Only a wrapped Anthropic request from another computer's Claude Code is served;
+      // anything else (the Responses broker) is refused inside.
+      dispatch: async (body: Parameters<LocalModelConnection['dispatch']>[0], signal: AbortSignal) => { await live(); return dispatchSharedClaudeRequest(body, signal); } };
   }, lifetime.signal);
   mounted = { ...owner, lifetime };
 }
