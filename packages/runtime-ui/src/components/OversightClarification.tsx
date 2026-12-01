@@ -169,7 +169,7 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
             onCompleted={() => { close(); setSent(true); onAnswered(); }} />}
         </TaskActionPopup>
         <button type="button" disabled={busy} className={`${taskActionClass} ${glassPrimaryClass} shrink-0 gap-1.5`}
-          onClick={completeTask}><Check size={15} className="shrink-0" aria-hidden="true" />Complete Task</button>
+          onClick={completeTask}><Check size={15} className="shrink-0" aria-hidden="true" />Mark Complete</button>
       </div>
       <ActionResultLine outcome={outcome} ticket={ticket} deviceId={row.deviceId} />
     </div>}

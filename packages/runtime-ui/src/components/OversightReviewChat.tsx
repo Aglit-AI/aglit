@@ -201,7 +201,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
           Request changes
         </button>
         <button type="button" disabled={busy} onClick={complete} className={`${glassButtonClass} ${glassPrimaryClass} shrink-0 gap-1.5`}>
-          <Check size={15} aria-hidden="true" />Mark complete
+          <Check size={15} aria-hidden="true" />Mark Complete
         </button>
       </div>
       {changesOpen && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={sessionId}

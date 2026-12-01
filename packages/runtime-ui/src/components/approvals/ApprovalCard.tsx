@@ -34,7 +34,7 @@ const muted = 'text-[var(--aglit-color-secondary)]';
  */
 export function ApprovalCard({
   approval, question, preview, showPreview = 'always', header, canDecide, busy, denialReason,
-  onApprove, onReject, onDetails, frame = defaultFrame,
+  onApprove, onReject, onDetails, moreActions, frame = defaultFrame,
 }: {
   approval: SessionPausedAction;
   question: string;
@@ -48,6 +48,8 @@ export function ApprovalCard({
   onApprove: () => void;
   onReject: (reason: string) => void;
   onDetails?: () => void;
+  /** Shown beside Details, e.g. a host's "More Actions" for the task behind the request. */
+  moreActions?: ReactNode;
   frame?: (card: ReactNode) => ReactNode;
 }) {
   const [rejecting, setRejecting] = useState(false);
@@ -64,8 +66,11 @@ export function ApprovalCard({
   const [failedFrame, setFailedFrame] = useState<string>();
   const target = preview?.frameSrc && preview.frameSrc !== failedFrame
     && (showPreview === 'always' || (showPreview === 'click' && preview.overlay)) ? preview : null;
-  const details = onDetails && <button type="button" onClick={onDetails}
-    className={`mr-auto text-xs font-medium ${muted} underline-offset-4 hover:underline`}>Details</button>;
+  const details = (onDetails || moreActions) && <div className="mr-auto flex min-w-0 items-center gap-3">
+    {onDetails && <button type="button" onClick={onDetails}
+      className={`text-xs font-medium ${muted} underline-offset-4 hover:underline`}>Details</button>}
+    {moreActions}
+  </div>;
 
   const card = <div className="space-y-1.5">
     {header}
