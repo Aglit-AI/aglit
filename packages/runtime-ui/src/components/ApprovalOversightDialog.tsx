@@ -9,7 +9,6 @@ import type { useTeamInvitations } from '../hooks/useTeamInvitations';
 
 import { runtimeAPI } from '../api/runtime-api';
 import { NotificationChatLink } from './NotificationChatLink';
-import { buildExecutionFromPendingApprovalModel } from '../stores/toolPresentationStore';
 import { pendingApprovalItems } from '../utils/pendingApprovalGroups';
 import { CountBadge } from './CountBadge';
 import { Dialog } from './Dialog';
@@ -33,7 +32,6 @@ import {
   type OversightResult,
   oversightKey,
 } from './approvalOversightModel';
-import { ToolDetailDialog } from './chat/ToolDetailDialog';
 import { resolvePendingApprovalRequest } from './chat/utils/toolReason';
 import { resolveApprovalPreview } from './chat/dialog/approvalPreview';
 import { ApprovalCard } from './approvals/ApprovalCard';
@@ -231,7 +229,6 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
   const [read, setRead] = useState<PendingRead>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
-  const [details, setDetails] = useState(false);
 
   useEffect(() => {
     if (kind === 'reply') return;
@@ -264,7 +261,7 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
   if (!read) return stage(<>{chrome.header}<p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Loading request…</p>
     <NotificationActions><div aria-busy="true" className="flex flex-wrap items-center justify-end gap-2">
       <Loader2 size={16} className="mr-auto animate-spin" aria-label="Loading actions" />
-      {(row.kind === 'approval' ? ['Details', 'Reject', 'Approve'] : ['Answer']).map(label =>
+      {(row.kind === 'approval' ? ['Reject', 'Approve'] : ['Answer']).map(label =>
         <button key={label} type="button" disabled className={button}>{label}</button>)}
     </div></NotificationActions></>);
   const pending = read.approval;
@@ -279,12 +276,8 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
     <ApprovalCard approval={pending} question={question} preview={preview} header={chrome.header}
       canDecide busy={busy}
       onApprove={() => void onDecision(row, 'approve')} onReject={reason => void onDecision(row, 'reject', reason)}
-      moreActions={<TaskMoreActions row={row} disabled={Boolean(busy)} onResolved={onResolved} onDetails={() => setDetails(true)} />}
+      moreActions={<TaskMoreActions row={row} disabled={Boolean(busy)} onResolved={onResolved} />}
       frame={stage} />
-    {details && <ToolDetailDialog execution={buildExecutionFromPendingApprovalModel(pending)}
-      pendingApproval={pending} approvalRequest={question} sessionId={sessionId} employeeId={employeeId} deviceId={deviceId}
-      onClose={() => setDetails(false)} canDecide={false} resolveAssetUrl={scopeAsset}
-      streamPreview={preview ? { ...preview } : null} />}
   </>;
 }
 
