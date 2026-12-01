@@ -2,12 +2,12 @@ import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { executeTool } from '../../../hooks/useToolsAPI';
-import { SessionDetailsTab } from './SessionDetailsTab';
 
 type ConversationType = 'chat' | 'task';
 
+/** The Type row of the chat Settings list. */
 export function SessionTypeTab({
-  sessionId, taskId, employeeId, deviceId, kind, loading, onSaved,
+  sessionId, employeeId, deviceId, kind, loading, onSaved,
 }: {
   sessionId?: string | null;
   taskId?: string;
@@ -49,31 +49,26 @@ export function SessionTypeTab({
   };
 
   return (
-    <div className="space-y-4">
-      <div className="rounded-lg border border-neutral-200 bg-white p-3">
-        <label htmlFor="conversation-type" className="mb-2 block text-xs font-semibold">Type</label>
-        <select
-          id="conversation-type"
-          value={kind === 'chat' ? 'chat' : 'task'}
-          disabled={loading || saving || !sessionId || !employeeId}
-          onChange={event => void changeType(event.target.value as ConversationType)}
-          className="min-h-10 w-full rounded-lg border border-neutral-300 bg-white px-3 text-sm text-neutral-950 disabled:opacity-60"
-        >
-          <option value="chat">Chat</option>
-          <option value="task">Task</option>
-        </select>
-        <p className="mt-2 text-xs leading-5 text-neutral-500">
-          {kind === 'chat'
-            ? 'Keep this as a conversation, or turn it into tracked work.'
-            : 'Track this work on the Tasks board.'}
+    <div className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <label htmlFor="conversation-type" className="block text-xs font-semibold text-neutral-950">Type</label>
+        <p className="text-[11px] leading-5 text-neutral-500">
+          {saving ? 'Saving…' : saved ? 'Saved' : kind === 'chat'
+            ? 'A conversation. Switch to Task to track it on the board.'
+            : 'Tracked on the Tasks board.'}
         </p>
-        {saving ? <p role="status" className="mt-2 text-xs text-neutral-500">Saving…</p> :
-          saved ? <p role="status" className="mt-2 text-xs text-neutral-600">Saved</p> : null}
-        {error ? <p role="alert" className="mt-2 text-xs text-red-700">{error}</p> : null}
+        {error ? <p role="alert" className="text-xs text-red-700">{error}</p> : null}
       </div>
-      {sessionId ? (
-        <SessionDetailsTab taskId={taskId} displaySessionId={sessionId} employeeId={employeeId} deviceId={deviceId} />
-      ) : null}
+      <select
+        id="conversation-type"
+        value={kind === 'chat' ? 'chat' : 'task'}
+        disabled={loading || saving || !sessionId || !employeeId}
+        onChange={event => void changeType(event.target.value as ConversationType)}
+        className="min-h-9 w-full rounded-lg border border-neutral-300 bg-white px-3 text-xs text-neutral-950 disabled:opacity-60 sm:w-40"
+      >
+        <option value="chat">Chat</option>
+        <option value="task">Task</option>
+      </select>
     </div>
   );
 }

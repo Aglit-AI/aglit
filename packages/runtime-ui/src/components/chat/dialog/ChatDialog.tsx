@@ -7425,7 +7425,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 <div role="group" aria-label="Quick Actions" className="flex flex-wrap items-center gap-2 text-xs">
                   {(['cancel', 'complete'] as const).map(action => (
                     <button key={action} type="button" disabled={checklistAction !== null}
-                      className="rounded-md border border-current/25 px-2 py-1 hover:bg-current/10 disabled:opacity-50"
+                      className="rounded-md border border-neutral-200 px-2 py-1 text-neutral-700 transition-colors hover:border-neutral-300 hover:bg-neutral-100 disabled:opacity-50 dark:border-white/10 dark:text-neutral-300 dark:hover:border-white/15 dark:hover:bg-white/5"
                       onClick={async () => {
                         if (checklistActionLock.current) return;
                         checklistActionLock.current = true;

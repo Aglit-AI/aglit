@@ -1,10 +1,15 @@
 import type { SessionModelUsage } from '@aglit-ai/types';
+import { ChevronDown } from 'lucide-react';
 
 export const formatUsageCost = (cost: number | null) =>
   cost == null ? 'Unavailable' : cost > 0 && cost < 0.0001 ? '< $0.0001' :
     new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 4 })
       .format(cost);
 
+const compactNumber = (value: number) =>
+  new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
+
+/** One settings row: a short token/cost summary that expands into the full breakdown. */
 export function UsageSummary({ title, usage }: { title: string; usage: SessionModelUsage }) {
   const metrics = [
     ['Input tokens', usage.inputTokens.toLocaleString()],
@@ -21,15 +26,29 @@ export function UsageSummary({ title, usage }: { title: string; usage: SessionMo
     ...(usage.approvalsApproved == null ? [] : [['Approvals approved', usage.approvalsApproved.toLocaleString()]]),
     ...(usage.approvalsRejected == null ? [] : [['Approvals rejected', usage.approvalsRejected.toLocaleString()]]),
   ];
+  const summary = [
+    `${compactNumber(usage.inputTokens)} in`,
+    `${compactNumber(usage.outputTokens)} out`,
+    ...(usage.estimatedCostUsd == null ? [] : [formatUsageCost(usage.estimatedCostUsd)]),
+  ].join(' · ');
 
   return (
-    <section className="min-w-0 rounded-lg border border-border p-3" aria-label={title}>
-      <h3 className="text-sm font-semibold">{title}</h3>
-      <dl className="mt-2 grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
+    <details className="group min-w-0 p-3" aria-label={title}>
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs [&::-webkit-details-marker]:hidden">
+        <span className="font-semibold text-neutral-950">{title}</span>
+        <span className="flex min-w-0 items-center gap-1 text-neutral-500 tabular-nums">
+          <span className="truncate">{summary}</span>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 transition-transform group-open:rotate-180" aria-hidden />
+        </span>
+      </summary>
+      <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-1.5 text-[11px] sm:grid-cols-2">
         {metrics.map(([label, value]) => (
-          <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+          <div key={label} className="flex items-baseline justify-between gap-3">
+            <dt className="text-neutral-500">{label}</dt>
+            <dd className="tabular-nums text-neutral-950">{value}</dd>
+          </div>
         ))}
       </dl>
-    </section>
+    </details>
   );
 }

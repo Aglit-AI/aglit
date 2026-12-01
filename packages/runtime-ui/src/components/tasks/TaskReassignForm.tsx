@@ -165,25 +165,27 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
     : directory.isPending ? 'Loading employees…'
     : directory.isError ? 'Could not load employees'
     : directory.data?.employees.length ? compactLabel : 'No eligible employees';
+  // The chat's employee stays changeable: only an in-flight request blocks another pick.
+  const compactDisabled = locked;
+  const pickEmployee = (destinationId: string) => {
+    setDestination(destinationId);
+    void reassign(destinationId);
+  };
+  const compactOutcome = outcome && <>
+    <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />
+    {pending && <button type="button" className="text-xs underline" disabled={locked} onClick={() => void reassign()}>Check status</button>}
+    {!pending && !busy && <button type="button" className="text-xs underline" onClick={() => show(null)}>Dismiss</button>}
+  </>;
   if (compact) return <div className="relative inline-flex min-w-0 max-w-[min(11rem,45%)] shrink-0 items-center">
     <select aria-label="Current employee" title={compactStatus} onFocus={() => { if (directory.isError || directory.isStale) void directory.refetch(); }} className="h-8 min-w-0 max-w-full rounded-md border border-[var(--aglit-line-soft)] bg-white px-2 text-xs shadow-sm [field-sizing:content] dark:bg-neutral-900"
-      value={compactEmployeeId} disabled={locked}
-      onChange={event => {
-        const destinationId = event.target.value;
-        setDestination(destinationId);
-        void reassign(destinationId);
-      }}>
+      value={compactEmployeeId} disabled={compactDisabled} onChange={event => pickEmployee(event.target.value)}>
       <option value={compactEmployeeId}>{compactLabel}</option>
       {directory.data?.employees.filter(([id]) => id !== compactEmployeeId).map(([id, employee]) => <option key={id} value={id}>{employee.name}</option>)}
       {directory.data?.blocked.filter(([id]) => id !== compactEmployeeId).map(([id, employee]) => <option key={'blocked:' + id} value={'blocked:' + id} disabled>{employee.name} — {employee.reason}</option>)}
       {directory.data?.unavailable.map(([id, computer]) => <option key={'offline:' + id} value={'offline:' + id} disabled>{computer.name} — {computer.reason}</option>)}
       {directory.isError && <option value="" disabled>Could not load employees</option>}
     </select>
-    {outcome && <div className="absolute bottom-full right-0 z-20 mb-2 w-max max-w-56 rounded-xl border border-neutral-200 bg-white p-2 dark:border-white/10 dark:bg-neutral-900">
-      <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />
-      {pending && <button type="button" className="text-xs underline" disabled={locked} onClick={() => void reassign()}>Check status</button>}
-      {!pending && !busy && <button type="button" className="text-xs underline" onClick={() => show(null)}>Dismiss</button>}
-    </div>}
+    {compactOutcome && <div className="absolute bottom-full right-0 z-20 mb-2 w-max max-w-56 rounded-xl border border-neutral-200 bg-white p-2 dark:border-white/10 dark:bg-neutral-900">{compactOutcome}</div>}
   </div>;
   return <form className={className ?? 'space-y-2 rounded-xl border border-neutral-200 bg-white/70 p-2 dark:border-white/10 dark:bg-white/5'}
     onSubmit={event => { event.preventDefault(); void reassign(); }}>

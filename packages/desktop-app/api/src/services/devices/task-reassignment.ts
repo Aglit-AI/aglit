@@ -234,8 +234,11 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
     void notifyTaskHandoff(storage, value, 'requested');
     await container.resolve(TaskExecutionService).pauseTaskRunForProviderRelease(sourceSessionId, 'Reassigning task: ' + value.reason);
     await tasks.updateTask(task.id, { status: 'paused', nextRunAt: null, waitingReason: 'Reassigning task: ' + value.reason });
+    // A person reassigning from the chat UI is not this turn's own tool call, so
+    // stop the running turn now instead of waiting for it to finish by itself.
+    const userInitiated = (context.metadata as { userInitiated?: unknown } | undefined)?.userInitiated === true;
     await releaseProviderInvocationsForSession(sourceSessionId, {
-      reason: 'Task reassignment', pausedByUser: context.sessionId !== sourceSessionId,
+      reason: 'Task reassignment', pausedByUser: userInitiated || context.sessionId !== sourceSessionId,
     });
     // A self-handoff must let this exact native tool response finish before its
     // original writer exits. Recovery observes that release; it never forks live bytes.

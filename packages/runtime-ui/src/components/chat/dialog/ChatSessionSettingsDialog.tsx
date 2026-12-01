@@ -14,7 +14,7 @@ import { SecureImage } from '../../shared/SecureMedia';
 import { SessionSubtasksTab } from '../SessionSubtasksTab';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
-import type { SessionConfigSummary } from './SessionDetailsTab';
+import { SessionDetailsTab, type SessionConfigSummary } from './SessionDetailsTab';
 import { SessionTypeTab } from './SessionTypeTab';
 import { SessionNameTab } from './SessionNameTab';
 import { SessionParticipantsTab } from './SessionParticipantsTab';
@@ -289,47 +289,45 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
 
         <section className="min-w-0 text-neutral-950">
           {selectedTab === 'settings' ? (
-            <div className="space-y-5">
+            <div className="space-y-3">
               {identity.error ? <p role="alert" className="mb-3 text-xs text-red-700">
                 Unable to load settings. <button type="button" className="underline" onClick={() => void identity.refetch()}>Retry</button>
               </p> : null}
-              <section aria-labelledby="chat-settings-type" className="space-y-2">
-                <h3 id="chat-settings-type" className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Type</h3>
+              <div className="divide-y divide-[var(--appearance-border,#e5e5e5)] rounded-lg border border-neutral-200 bg-white">
                 <SessionTypeTab key={`${deviceId}:${identity.employeeId}:${sessionId}`}
                   taskId={identity.taskId}
                   sessionId={sessionId} employeeId={identity.employeeId} deviceId={deviceId}
                   kind={identity.kind} loading={identity.isLoading || Boolean(identity.error)}
                   onSaved={taskId => { if (sessionId && taskId) setSavedTask({ scope: identityScope, taskId }); }}
                 />
-              </section>
-              {chatModelPicker ? (
-                <section aria-labelledby="chat-settings-model" className="space-y-2">
-                  <h3 id="chat-settings-model" className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Model</h3>
-                  <p className="text-[11px] leading-5 text-neutral-500">
-                    Changing the model during a turn stops it and continues the chat on the new model.
-                  </p>
-                  <div className="rounded-lg border border-neutral-200 bg-white p-3">
+                {chatModelPicker ? (
+                  <div className="space-y-2 p-3">
                     <ChatModelFields key={identityScope} {...chatModelPicker} />
-                  </div>
-                </section>
-              ) : null}
-              {onDeleteChat ? (
-                <section aria-labelledby="chat-settings-delete" className="space-y-2">
-                  <h3 id="chat-settings-delete" className="text-[11px] font-semibold uppercase tracking-wide text-rose-700">Delete</h3>
-                  <div className="flex flex-col gap-3 rounded-lg border border-rose-200 bg-rose-50/40 p-3 sm:flex-row sm:items-center sm:justify-between">
-                    <p className="text-xs leading-5 text-neutral-600">
-                      Permanently remove this {identity.label.toLowerCase()} and its message history.
+                    <p className="text-[11px] leading-5 text-neutral-500">
+                      Changing the model mid-turn stops the turn and continues on the new model.
                     </p>
-                    <button
-                      type="button"
-                      onClick={handleDeleteChatClick}
-                      disabled={deleteDisabled}
-                      className="min-h-9 shrink-0 self-start rounded-lg bg-rose-700 px-4 text-xs font-semibold text-white transition hover:bg-rose-800 disabled:opacity-50 sm:self-auto"
-                    >
-                      Delete {identity.label.toLowerCase()}
-                    </button>
                   </div>
-                </section>
+                ) : null}
+                {sessionId ? (
+                  <SessionDetailsTab key={`details:${deviceId}:${identity.employeeId}:${sessionId}`}
+                    taskId={identity.taskId} displaySessionId={sessionId}
+                    employeeId={identity.employeeId} deviceId={deviceId} />
+                ) : null}
+              </div>
+              {onDeleteChat ? (
+                <div className="flex items-center justify-between gap-3 px-1">
+                  <p className="text-[11px] leading-5 text-neutral-500">
+                    Permanently removes this {identity.label.toLowerCase()} and its history.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleDeleteChatClick}
+                    disabled={deleteDisabled}
+                    className="min-h-8 shrink-0 rounded-lg border border-neutral-200 bg-white px-3 text-xs font-medium text-rose-700 transition hover:bg-rose-50 disabled:opacity-50"
+                  >
+                    Delete {identity.label.toLowerCase()}
+                  </button>
+                </div>
               ) : null}
             </div>
           ) : null}

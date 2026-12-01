@@ -60,11 +60,12 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
   const usage = currentSession?.sessionContext?.usage;
 
   return (
-    <div className="space-y-4">
-      {usage && <UsageSummary title="Chat usage" usage={usage} />}
+    <>
       {linkedTaskId && taskEmployeeId && (
-        <TaskSettingsCard taskId={linkedTaskId} sessionId={displaySessionId} employeeId={taskEmployeeId} deviceId={deviceId} />
+        <TaskSettingsCard taskId={linkedTaskId} sessionId={displaySessionId} employeeId={taskEmployeeId}
+          deviceId={deviceId} chatUsage={usage} />
       )}
-    </div>
+      {usage && <UsageSummary title="Chat usage" usage={usage} />}
+    </>
   );
 });
