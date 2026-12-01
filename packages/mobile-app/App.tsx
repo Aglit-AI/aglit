@@ -1818,7 +1818,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           nativeSessionScopeRef.current.scopeId !== receipt.scopeId ||
           (activeRemoteDeviceIdRef.current && activeRemoteDeviceIdRef.current !== mobileWebChatDeviceId)) return;
       injectSafeMobileJavaScript(chatWebViewRef.current, 'external-chat-navigation', `
-        if (location.pathname === '/' || location.pathname === ${JSON.stringify(ACCOUNT_SESSION_SYNC_PATH)}) return;
+        // Skip only the session handoff documents. The Console landing page is
+        // also at "/" (with client=mobile) and must accept the route.
+        if (location.pathname === ${JSON.stringify(ACCOUNT_SESSION_SYNC_PATH)} ||
+            (location.pathname === '/' && new URLSearchParams(location.search).get('client') !== 'mobile')) return;
         var target = new URL(${JSON.stringify(path)}, location.href);
         // Employee routes take their device from the history scope, not the query;
         // without it a root-agent chat resolves to whichever computer the roster picks.

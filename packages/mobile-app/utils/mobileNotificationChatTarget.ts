@@ -23,7 +23,12 @@ export const isSessionHandoffDocument = (url: string | null | undefined): boolea
   if (!url) return false;
   try {
     const parsed = new URL(url);
-    return parsed.href === 'about:blank' || parsed.pathname === '/' ||
+    // The Console's own landing page (This Phone, or no employee selected yet)
+    // also lives at "/", marked with client=mobile. Only the bare root is the
+    // inline handoff form; treating the landing page as a handoff left
+    // notification taps on the new chat page.
+    return parsed.href === 'about:blank' ||
+      (parsed.pathname === '/' && parsed.searchParams.get('client') !== 'mobile') ||
       parsed.pathname === ACCOUNT_SESSION_SYNC_PATH;
   } catch {
     return true;
