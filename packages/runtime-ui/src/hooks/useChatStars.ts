@@ -1,7 +1,7 @@
 import { readChatStarMetadata } from './chatStarMetadata';
 import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
 import { isMobileNativeRuntimeView, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { P1ChatConversationSummary, P1ChatConversation } from '@aglit-ai/types';
@@ -63,6 +63,22 @@ function readNativeStarChoices(deviceId: string): Choice[] {
 }
 const STARS_CHANGED = 'aglit-chat-stars-changed';
 const ACKNOWLEDGED_CHOICE_GRACE_MS = 10_000;
+const noPendingStars: ReadonlyMap<string, Choice> = new Map();
+const pendingStarsByAccount = new Map<string, ReadonlyMap<string, Choice>>();
+const pendingStarListeners = new Set<() => void>();
+const subscribePendingStars = (listener: () => void) => {
+  pendingStarListeners.add(listener);
+  return () => { pendingStarListeners.delete(listener); };
+};
+const readPendingStars = (accountKey: string) => pendingStarsByAccount.get(accountKey) ?? noPendingStars;
+const setPendingStar = (accountKey: string, key: string, choice?: Choice) => {
+  const next = new Map(readPendingStars(accountKey));
+  if (choice) next.set(key, choice);
+  else next.delete(key);
+  if (next.size) pendingStarsByAccount.set(accountKey, next);
+  else pendingStarsByAccount.delete(accountKey);
+  for (const listener of pendingStarListeners) listener();
+};
 // Every chat header and the recent-chats panel mount this hook, and each mount,
 // focus and visibility change used to read the list again. Share one read per
 // account and reuse it briefly; local star changes clear it via STARS_CHANGED.
@@ -319,7 +335,12 @@ export function useChatStars(
     key: string;
     summaries: P1ChatConversationSummary[];
   } | null>(null);
-  const [pending, setPending] = useState<string[]>([]);
+  const pendingChoices = useSyncExternalStore(
+    subscribePendingStars,
+    () => readPendingStars(accountKey),
+    () => noPendingStars,
+  );
+  const pending = useMemo(() => [...pendingChoices.keys()], [pendingChoices]);
   const [error, setError] = useState<string | null>(null);
   const [loadingAccountKey, setLoadingAccountKey] = useState<string | null>(null);
   const generation = useRef(0);
@@ -388,7 +409,6 @@ export function useChatStars(
   }, [enabled, accountKey, localDeviceId, targetKey, viewerEmail, scope.sessionId]);
   useEffect(() => {
     setHydration(null);
-    setPending([]);
     setError(null);
     setLoadingAccountKey(null);
     acknowledged.current.clear();
@@ -405,26 +425,25 @@ export function useChatStars(
     const changed = (event: Event) => {
       const detail = (event as CustomEvent<{ accountKey: string; choice: Choice }>).detail;
       if (!detail || detail.accountKey !== accountKey) return;
-      for (const key of sharedReads.keys()) {
-        if ((JSON.parse(key) as [string, string])[0] === accountKey) sharedReads.delete(key);
-      }
-      for (const key of targetReads.keys()) {
-        if ((JSON.parse(key) as [string])[0] === accountKey) targetReads.delete(key);
-      }
       acknowledged.current.set(chatStarIdentity(detail.choice), {
         choice: detail.choice,
         at: Date.now(),
       });
-      setState(current => ({
-        accountKey,
-        ready: current.accountKey === accountKey && current.ready,
-        choices: [
-          ...(current.accountKey === accountKey ? current.choices : []).filter(
-            choice => chatStarIdentity(choice) !== chatStarIdentity(detail.choice)
-          ),
-          detail.choice,
-        ],
-      }));
+      setState(current => {
+        const loaded = current.accountKey === accountKey && current.ready;
+        const cached = loaded || localDeviceId ? undefined : cachedRemoteStarChoices(
+          accountKey, JSON.parse(targetKey) as DeviceScope[], viewerEmail, scope.sessionId ?? undefined
+        );
+        const previous = loaded ? current.choices : cached ?? [];
+        return {
+          accountKey,
+          ready: loaded || Boolean(cached),
+          choices: [
+            ...previous.filter(choice => chatStarIdentity(choice) !== chatStarIdentity(detail.choice)),
+            detail.choice,
+          ],
+        };
+      });
     };
     window.addEventListener('focus', resume);
     document.addEventListener('visibilitychange', resume);
@@ -437,14 +456,21 @@ export function useChatStars(
       document.removeEventListener('visibilitychange', resume);
       window.removeEventListener(STARS_CHANGED, changed);
     };
-  }, [accountKey, enabled, hydrateMissing, scope.sessionId, refresh]);
+  }, [accountKey, enabled, hydrateMissing, localDeviceId, scope.sessionId, targetKey, viewerEmail, refresh]);
   const currentReady = state.accountKey === accountKey && state.ready;
   const validTargets = useMemo(() => new Set((JSON.parse(targetKey) as DeviceScope[]).map(deviceScopeKey)), [targetKey]);
-  const choices = useMemo(() => currentReady
-    ? state.choices.filter(choice => (localDeviceId || validTargets.has(deviceScopeKey(choice))) &&
-        (!scope.sessionId || choice.sessionId === scope.sessionId))
-    : snapshotChoices ?? [], [currentReady, state.choices, snapshotChoices, localDeviceId, validTargets, scope.sessionId]);
   const ready = enabled && Boolean(accountKey) && (currentReady || Boolean(snapshotChoices));
+  const choices = useMemo(() => {
+    const matchesScope = (choice: Choice) =>
+      (localDeviceId ? choice.deviceId === localDeviceId : validTargets.has(deviceScopeKey(choice))) &&
+      (!scope.sessionId || choice.sessionId === scope.sessionId);
+    const saved = (currentReady ? state.choices : snapshotChoices ?? []).filter(matchesScope);
+    if (!ready || !pendingChoices.size) return saved;
+    return [
+      ...saved.filter(choice => !pendingChoices.has(chatStarIdentity(choice))),
+      ...[...pendingChoices.values()].filter(matchesScope),
+    ];
+  }, [ready, currentReady, state.choices, snapshotChoices, pendingChoices, localDeviceId, validTargets, scope.sessionId]);
   const deviceId = scope.deviceId;
   const summaryIds = useMemo(
     () =>
@@ -523,8 +549,8 @@ export function useChatStars(
     async (ref: Ref, starred: boolean) => {
       if (!ready) return;
       const key = chatStarIdentity(ref);
-      if (pending.includes(key)) return;
-      setPending(items => [...items, key]);
+      if (readPendingStars(accountKey).has(key)) return;
+      setPendingStar(accountKey, key, { ...ref, starred, changedAt: Date.now() });
       setError(null);
       try {
         let response: Choice;
@@ -536,18 +562,27 @@ export function useChatStars(
         } else {
           const { deviceId, employeeId, sessionId } = ref;
           const result = await getRuntimeAPI().setDeviceChatStar({ deviceId, employeeId, chatId: sessionId, starred });
-          if (!('starred' in result)) throw new Error('Invalid star choice response');
+          if (!('starred' in result) || chatStarIdentity(result) !== key || result.starred !== starred) {
+            throw new Error('Invalid star choice response');
+          }
           response = result;
+          const sourceKey = targetReadKey(accountKey, ref);
+          targetReads.delete(sourceKey);
+          const source = targetSnapshots.get(sourceKey);
+          if (source) {
+            targetSnapshots.set(sourceKey, {
+              ...source,
+              choices: [...source.choices.filter(choice => chatStarIdentity(choice) !== key), response],
+            });
+          }
+          const target = deviceScopeKey(ref);
+          for (const readKey of sharedReads.keys()) {
+            const [readAccount, readTargets] = JSON.parse(readKey) as [string, string];
+            if (readAccount === accountKey && (JSON.parse(readTargets) as DeviceScope[]).some(item => deviceScopeKey(item) === target)) {
+              sharedReads.delete(readKey);
+            }
+          }
         }
-        if (accountRef.current !== accountKey) return;
-        setState(current => ({
-          accountKey,
-          ready: true,
-          choices: [
-            ...current.choices.filter(choice => chatStarIdentity(choice) !== key),
-            response,
-          ],
-        }));
         // Share the acknowledged choice with mounted menus without a stale read.
         window.dispatchEvent(
           new CustomEvent(STARS_CHANGED, { detail: { accountKey, choice: response } })
@@ -555,11 +590,10 @@ export function useChatStars(
       } catch {
         if (accountRef.current === accountKey) setError('Could not save your star. Try again.');
       } finally {
-        if (accountRef.current === accountKey)
-          setPending(items => items.filter(item => item !== key));
+        setPendingStar(accountKey, key);
       }
     },
-    [ready, pending, accountKey, localDeviceId]
+    [ready, accountKey, localDeviceId]
   );
   const loading = enabled && Boolean(accountKey) && loadingAccountKey === accountKey;
   const currentHydration = hydration?.accountKey === accountKey ? hydration : null;
