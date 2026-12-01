@@ -139,7 +139,6 @@ import {
   normalizeProviderReasoningEffort,
   providerDisplayLabel,
   resolveProviderModelSelection,
-  resolveProviderVisionModelSelection,
 } from '@aglit-ai/types';
 import { PathManager } from '../../utils/path-manager';
 
@@ -1235,16 +1234,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     model: string | null;
     provider: Provider | null;
     reasoningEffort: ProviderReasoningEffort | null;
-    visionModel: string | null;
-    visionProvider: Provider | null;
   }
 
   const fallbackSystemDefaults = (): SystemDefaults => ({
     model: resolveProviderModelSelection('codex', null) ?? null,
     provider: 'codex',
     reasoningEffort: null,
-    visionModel: resolveProviderVisionModelSelection('codex', null) ?? null,
-    visionProvider: 'codex',
   });
   let cachedSystemDefaults: {
     value: SystemDefaults;
@@ -1269,8 +1264,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           const providerSettings = settings.providerSettings;
           const provider =
             normalizeProvider(providerSettings?.chatProvider ?? undefined) ?? 'codex';
-          const visionProvider =
-            normalizeProvider(providerSettings?.visionProvider ?? undefined) ?? provider;
           return {
             model:
               typeof providerSettings?.chatModel === 'string' &&
@@ -1279,12 +1272,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 : (resolveProviderModelSelection(provider, null) ?? null),
             provider,
             reasoningEffort: normalizeProviderReasoningEffort(providerSettings?.reasoningEffort),
-            visionModel:
-              typeof providerSettings?.visionModel === 'string' &&
-              providerSettings.visionModel.length > 0
-                ? providerSettings.visionModel
-                : (resolveProviderVisionModelSelection(visionProvider, null) ?? null),
-            visionProvider,
           } satisfies SystemDefaults;
         }),
         fallbackSystemDefaults(),
@@ -1308,10 +1295,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     (await getSystemDefaults()).provider;
   const getSystemDefaultReasoningEffort = async (): Promise<ProviderReasoningEffort | null> =>
     (await getSystemDefaults()).reasoningEffort;
-  const getSystemDefaultVisionModel = async (): Promise<string | null> =>
-    (await getSystemDefaults()).visionModel;
-  const getSystemDefaultVisionProvider = async (): Promise<Provider | null> =>
-    (await getSystemDefaults()).visionProvider;
 
   const broadcastQueueState = async (employeeId: string, sessionId: string) => {
     try {
@@ -3877,77 +3860,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           : await buildNativeModelConnectionEnvironment();
       }
 
-      // Vision Provider/Model Resolution (same precedence as chat)
-      const agentVisionProvider = effectiveAgentProviderSettings?.visionProvider as
-        | Provider
-        | undefined;
-      const agentVisionModel = effectiveAgentProviderSettings?.visionModel;
-      const systemDefaultVisionModel = taskBackedInvocation
-        ? null
-        : await getSystemDefaultVisionModel();
-      const systemDefaultVisionProvider = taskBackedInvocation
-        ? null
-        : await getSystemDefaultVisionProvider();
-
-      let effectiveVisionProvider: Provider | null = null;
-      let visionProviderSource: 'agent' | 'system' | 'chat' = 'chat';
-      if (agentVisionProvider) {
-        effectiveVisionProvider = normalizeProvider(agentVisionProvider) as Provider;
-        visionProviderSource = 'agent';
-        verboseLog(
-          `â„¹ï¸ [ProviderInvocationRouter] Using agent vision provider: ${effectiveVisionProvider}`
-        );
-      } else if (systemDefaultVisionProvider) {
-        effectiveVisionProvider = systemDefaultVisionProvider;
-        visionProviderSource = 'system';
-        verboseLog(
-          `â„¹ï¸ [ProviderInvocationRouter] Using system default vision provider: ${systemDefaultVisionProvider}`
-        );
-      } else {
-        // Fall back to chat provider if no vision provider configured
-        effectiveVisionProvider = effectiveProviderForAgent;
-        visionProviderSource = 'chat';
-        verboseLog(
-          `â„¹ï¸ [ProviderInvocationRouter] Using chat provider for vision: ${effectiveProviderForAgent}`
-        );
-      }
-
-      let effectiveVisionModel: string | null = null;
-      if (visionProviderSource === 'agent' && agentVisionModel) {
-        effectiveVisionModel = agentVisionModel;
-        verboseLog(
-          `â„¹ï¸ [ProviderInvocationRouter] Using agent vision model: ${agentVisionModel}`
-        );
-      } else if (visionProviderSource === 'system' && systemDefaultVisionModel) {
-        effectiveVisionModel = systemDefaultVisionModel;
-        verboseLog(
-          `â„¹ï¸ [ProviderInvocationRouter] Using system default vision model: ${systemDefaultVisionModel}`
-        );
-      } else if (visionProviderSource === 'chat' && effectiveModelForAgent) {
-        effectiveVisionModel = effectiveModelForAgent;
-      }
-
-      const preferredVisionModel = normalizeRequestedProviderModel(
-        effectiveVisionProvider,
-        effectiveVisionModel
-      );
-      effectiveVisionModel = preferredVisionModel;
-
-      const resolvedVisionModel = resolveProviderVisionModelSelection(
-        effectiveVisionProvider,
-        effectiveVisionModel
-      );
-      const preferredResolvedVisionModel = normalizeRequestedProviderModel(
-        effectiveVisionProvider,
-        resolvedVisionModel
-      );
-      if (preferredResolvedVisionModel && preferredResolvedVisionModel !== effectiveVisionModel) {
-        verboseLog(
-          `ℹ️ [ProviderInvocationRouter] Resolved vision model ${effectiveVisionModel ?? '<default>'} -> ${preferredResolvedVisionModel}`
-        );
-      }
-      effectiveVisionModel = preferredResolvedVisionModel ?? null;
-
       // PREWARM MODE: Use minimal context for fast greeting generation
       // This reduces UPL from ~60s to ~5s by skipping expensive operations
       let memoryText: string | null = null;
@@ -4222,15 +4134,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     chatModel: selectedModelForSession ?? effectiveModelForAgent,
                   }),
               ...(effectiveReasoningEffort ? { reasoningEffort: effectiveReasoningEffort } : {}),
-              visionProvider: effectiveVisionProvider,
-              visionModel: effectiveVisionModel,
             },
             providerSource: inheritsChatModel ? 'session' : providerSource,
             ...(normalizedRequestBodyReasoningEffort
               ? { reasoningEffortOverride: normalizedRequestBodyReasoningEffort }
               : {}),
             ...(selectedProviderTransport ? {providerTransport:selectedProviderTransport} : {}),
-            visionProviderSource,
             ...(snapshotToolIds.length > 0 ? { toolIds: snapshotToolIds } : {}),
             ...(snapshotProfiles ? { profiles: snapshotProfiles } : {}),
             ...(securitySnapshot ? { securitySnapshot } : {}),
@@ -4258,7 +4167,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
           await writeSessionConfigFile(sessionConfigPath, updatedConfig);
           console.log(
-            `âœ… [ProviderInvocationRouter] Updated session-config.json with chat=${selectedProviderForSession ?? effectiveProviderForAgent}/${selectedModelForSession ?? effectiveModelForAgent ?? 'not recorded'}, vision=${effectiveVisionProvider}/${effectiveVisionModel ?? 'not recorded'}`
+            `âœ… [ProviderInvocationRouter] Updated session-config.json with chat=${selectedProviderForSession ?? effectiveProviderForAgent}/${selectedModelForSession ?? effectiveModelForAgent ?? 'not recorded'}`
           );
         } catch (writeError) {
           console.warn(

@@ -241,7 +241,7 @@ import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/se
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 import { getTaskContinuationAuthor } from '../../../../chat/task-continuation-author';
 import { resolveMessageOrigin } from '../../../../chat/message-origin-runtime';
-import { buildTaskMessagePresentation } from '@aglit-ai/runtime-api/node/conversations/task-message-presentation';
+import { buildTaskMessagePresentation, buildTaskMessageReceipt } from '@aglit-ai/runtime-api/node/conversations/task-message-presentation';
 import { getScheduledTaskOrigin } from '../../../../chat/scheduled-task-dispatch';
 import { RemoteAccessService } from '../../../../remote/remote-access-service';
 import {
@@ -257,6 +257,7 @@ import {
   wasSessionUserCancelled,
   isSessionActive,
   invokeSession,
+  isRequestFromOutsideSession,
   releaseProviderInvocationsForSession,
   markSessionAsFinalized,
   subscribeToGlobalSessionEvents,
@@ -1059,7 +1060,8 @@ export class ChatTool extends ChatInvocationTool {
    */
   private async sendMessage(
     args: SendMessageInput,
-    context?: ToolExecutionContext
+    context?: ToolExecutionContext,
+    presentation?: Record<string, unknown>
   ): Promise<CallToolResult> {
     const hasAudioPath = this.isAudioSendMessage(args);
     const hasMessage = this.isTextSendMessage(args);
@@ -1119,6 +1121,16 @@ export class ChatTool extends ChatInvocationTool {
     const sessionPathForProvider =
       resolvedExistingSession?.sessionPath ??
       (sessionId && sessionId !== 'hidden' ? this.getSessionPath(employeeId, sessionId) : null);
+    // Once a chat has its own model, only set_provider_settings changes it. Schedules and
+    // task definitions keep the model they were created with, and used to switch it back.
+    if (sessionPathForProvider && this.sessionExists(sessionPathForProvider)) {
+      const saved = readSessionConfig(sessionPathForProvider);
+      if (saved?.providerSource === 'session' && saved.providerSettings?.chatProvider) {
+        args = { ...args };
+        for (const key of ['provider', 'chat_model', 'reasoning_effort', 'model_connection_source'])
+          delete (args as Record<string, unknown>)[key];
+      }
+    }
     const provider = await this.resolveChatProvider({
       requestedProvider: args.provider,
       agentConfig,
@@ -1180,7 +1192,8 @@ export class ChatTool extends ChatInvocationTool {
         awaitFinalMessage,
         awaitResponse,
         focusRequested,
-        requestedMode
+        requestedMode,
+        presentation
       );
     } else {
       return this.createChat(
@@ -1295,19 +1308,12 @@ export class ChatTool extends ChatInvocationTool {
         resolvedAgentProviderSettings.chatModel ??
         agentConfig.providerSettings?.chatModel ??
         null;
-      const visionProviderForSession = ((resolvedAgentProviderSettings.visionProvider as
-        | Provider
-        | null
-        | undefined) ?? providerForSession) as Provider;
-      const visionModelForSession = resolvedAgentProviderSettings.visionModel;
 
       await this.persistSessionContext(
         sessionPath,
         providerForSession,
         modelForSession,
         normalizedSessionContext,
-        visionProviderForSession,
-        visionModelForSession,
         agentConfig.version ?? null,
         undefined, undefined, undefined, args.model_connection_source
       );
@@ -1513,11 +1519,6 @@ export class ChatTool extends ChatInvocationTool {
       resolvedAgentProviderSettings.chatModel ??
       agentConfig.providerSettings?.chatModel ??
       null;
-    const visionProviderForSession = ((resolvedAgentProviderSettings.visionProvider as
-      | Provider
-      | null
-      | undefined) ?? providerForSession) as Provider;
-    const visionModelForSession = resolvedAgentProviderSettings.visionModel;
     const reasoningEffortForSession = this.resolveReasoningEffort(args, agentConfig);
     const requestReasoningEffort = normalizeReasoningEffortInput(args.reasoning_effort);
 
@@ -1526,8 +1527,6 @@ export class ChatTool extends ChatInvocationTool {
       providerForSession,
       modelForSession,
       normalizedSessionContext,
-      visionProviderForSession,
-      visionModelForSession,
       agentConfig.version ?? null,
       normalizeExplicitToolIds(agentConfig.toolIds),
       reasoningEffortForSession,
@@ -1861,7 +1860,8 @@ export class ChatTool extends ChatInvocationTool {
     awaitFinalMessageOverride: boolean = false,
     awaitResponseOverride?: boolean,
     focusRequested: boolean = false,
-    focusMode: 'text' | 'voice' = 'text'
+    focusMode: 'text' | 'voice' = 'text',
+    presentation?: Record<string, unknown>
   ): Promise<CallToolResult> {
     const message = args.message;
     const sessionPath = this.assertSessionExists(employeeId, sessionId);
@@ -1904,14 +1904,11 @@ export class ChatTool extends ChatInvocationTool {
       readSessionConfig(sessionPath)?.providerSettings?.chatProvider
     );
     if (sessionProvider !== provider || explicitModel || args.model_connection_source) {
-      const resolvedAgentProviderSettings = resolveAgentProviderSettings(agentConfig);
       await this.persistSessionContext(
         sessionPath,
         provider,
         model,
         null,
-        (resolvedAgentProviderSettings.visionProvider as Provider | null | undefined) ?? provider,
-        resolvedAgentProviderSettings.visionModel,
         agentConfig.version ?? null,
         normalizeExplicitToolIds(agentConfig.toolIds),
         reasoningEffort,
@@ -1965,6 +1962,7 @@ export class ChatTool extends ChatInvocationTool {
         imageAttachment: imageAttachment
           ? { path: imageAttachment.path, mimeType: imageAttachment.mimeType }
           : undefined,
+        ...presentation,
       },
     });
     void this.publishChatStreamSnapshot({
@@ -3875,8 +3873,6 @@ export class ChatTool extends ChatInvocationTool {
     provider: Provider,
     model: string | null,
     context: string | null,
-    visionProvider?: Provider | null,
-    visionModel?: string | null,
     agentVersion?: number | null,
     toolIds?: string[] | null,
     reasoningEffort?: ProviderReasoningEffort | null,
@@ -3902,8 +3898,6 @@ export class ChatTool extends ChatInvocationTool {
       ...existingProviderSettings,
       chatProvider: provider,
       chatModel: model ?? null,
-      visionProvider: visionProvider ?? null,
-      visionModel: visionModel ?? null,
     };
     if (reasoningEffort) {
       nextProviderSettings.reasoningEffort = reasoningEffort;
@@ -3914,7 +3908,6 @@ export class ChatTool extends ChatInvocationTool {
       providerSettings: nextProviderSettings,
       ...(reasoningEffortOverride ? { reasoningEffortOverride } : {}),
       providerSource: 'session',
-      visionProviderSource: 'session',
       ...(modelConnectionSource ? { modelConnectionSource } : {}),
       createdAt: existing?.createdAt ?? timestamp,
       updatedAt: timestamp,
@@ -4351,14 +4344,6 @@ export class ChatTool extends ChatInvocationTool {
       return this.createErrorResult(`Unknown chatProvider "${updates.chatProvider}".`);
     }
 
-    const normalizedVisionProvider =
-      typeof updates.visionProvider === 'string'
-        ? normalizeProviderInput(updates.visionProvider)
-        : (updates.visionProvider ?? null);
-    if (typeof updates.visionProvider === 'string' && !normalizedVisionProvider) {
-      return this.createErrorResult(`Unknown visionProvider "${updates.visionProvider}".`);
-    }
-
     const normalizeModelValue = (value?: string | null) => {
       if (typeof value !== 'string') {
         return value ?? null;
@@ -4377,8 +4362,6 @@ export class ChatTool extends ChatInvocationTool {
       ...(Object.prototype.hasOwnProperty.call(updates, 'reasoningEffort') || chatEndpointId !== undefined
         ? { reasoningEffort: normalizeReasoningEffortInput(updates.reasoningEffort) ?? undefined }
         : {}),
-      ...('visionProvider' in updates ? { visionProvider: normalizedVisionProvider ?? undefined } : {}),
-      ...('visionModel' in updates ? { visionModel: normalizeModelValue(updates.visionModel) ?? undefined } : {}),
     };
 
     const resolvedSession = this.resolveExistingSession(employeeId, sessionId);
@@ -4388,6 +4371,18 @@ export class ChatTool extends ChatInvocationTool {
       );
     }
     const { sessionPath } = resolvedSession;
+
+    // An account belongs to the model it was chosen with. Keeping it after a model
+    // change pinned chats to an account that cannot serve the new model.
+    const previousSettings = readSessionConfig(sessionPath)?.providerSettings;
+    if (
+      chatEndpointId === undefined &&
+      ((cleanedSettings.chatProvider &&
+        cleanedSettings.chatProvider !== normalizeProviderInput(previousSettings?.chatProvider ?? undefined)) ||
+        (cleanedSettings.chatModel && cleanedSettings.chatModel !== previousSettings?.chatModel))
+    ) {
+      cleanedSettings.chatEndpointId = '';
+    }
 
     // The receiving employee decides which account serves an explicit model. A sender's
     // catalog or a chat's earlier provider label must not pin a provider that cannot run it.
@@ -4452,26 +4447,57 @@ export class ChatTool extends ChatInvocationTool {
       // Mid-turn change: release the running turn on its old model before saving,
       // then continue the same chat on the new one.
       const interruptedTurn = isSessionActive(sessionId) || hasProviderInvocationOwnerForSession(sessionId);
+      // Resolve the sender first, so a failed lookup leaves the running turn untouched.
+      const sender = interruptedTurn
+        ? (await this.getMessageAuthorMetadata(employeeId, context, sessionId)).author : null;
       if (interruptedTurn) {
-        const release = await releaseProviderInvocationsForSession(sessionId, { reason: 'Chat model changed' });
+        const stopNow = isRequestFromOutsideSession(sessionId, context);
+        const release = await releaseProviderInvocationsForSession(sessionId, {
+          reason: 'Chat model changed',
+          stopNow,
+        });
         if (!release.success) {
           return this.createErrorResult(release.failureCode === 'pending_tool_approval'
             ? 'Resolve the pending tool approval before changing this chat’s model. The model was not changed.'
             : `Could not stop the running turn to change the model: ${release.errors?.join('; ') || 'unknown error'}. The model was not changed.`);
         }
+        if (stopNow) this.agentService.cancelActiveToolExecutions(sessionId, 'Chat model changed', context?.id);
       }
       await updateSessionProviderSettings(sessionPath, cleanedSettings, {
         requireSaved: true,
         modelConnectionSource: admittedDeviceRoute ? 'device' : undefined,
       });
       if (interruptedTurn) {
-        await this.sendMessage({
-          action: 'send_message',
-          employee_id: employeeId,
-          session_id: sessionId,
-          message: 'The chat’s model was changed. Continue this chat’s remaining work.',
-          completion_mode: 'queued',
-        } as SendMessageInput, context);
+        const message = `${cleanedSettings.chatModel
+          ? `The model is now ${cleanedSettings.chatModel}.` : 'The chat’s model was changed.'} Continue this chat’s remaining work.`;
+        // These only label the card; the chat must continue even if a lookup fails.
+        const [recipient, task] = await Promise.all([
+          this.agentService.getAgent(employeeId, { skipProviderHydration: true }).catch(() => null),
+          this.resolveTaskService()?.resolveTaskBySessionId(sessionId).catch(() => null),
+        ]);
+        const continued = await this.sendMessage(
+          {
+            action: 'send_message',
+            employee_id: employeeId,
+            session_id: sessionId,
+            message,
+            completion_mode: 'queued',
+          } as SendMessageInput,
+          context,
+          buildTaskMessageReceipt(
+            !sender || sender.role === 'operator' ? 'User' : sender.displayName,
+            recipient?.name ?? employeeId,
+            task?.ticketId,
+            message
+          )
+        );
+        if (continued.isError) {
+          const detail = continued.content.find(item => item.type === 'text');
+          return this.createErrorResult(
+            `The chat's model was changed and its running turn was stopped, but the chat could not continue: ${
+              detail?.type === 'text' ? detail.text : 'unknown error'}. Send it a message to continue.`
+          );
+        }
       }
 
       return {

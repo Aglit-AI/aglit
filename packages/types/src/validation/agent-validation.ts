@@ -71,8 +71,6 @@ export interface PublishableAgentInfo extends Pick<
   providerSettings?: {
     chatProvider?: string;
     chatModel?: string;
-    visionProvider?: string;
-    visionModel?: string;
   };
   /** Cross-session memories for the agent (up to 5KB) */
   memories?: string;
@@ -675,8 +673,6 @@ export function extractPublishableInfo(
     providerSettings?: {
       chatProvider?: string;
       chatModel?: string;
-      visionProvider?: string;
-      visionModel?: string;
     };
   },
   profiles: {
@@ -744,13 +740,11 @@ export function extractPublishableInfo(
   } else if (agentConfig.provider) {
     info.provider = agentConfig.provider;
   }
-  // Extract provider settings (chat and vision)
+  // Extract provider settings (chat)
   if (agentConfig.providerSettings) {
     info.providerSettings = {
       chatProvider: agentConfig.providerSettings.chatProvider,
       chatModel: agentConfig.providerSettings.chatModel,
-      visionProvider: agentConfig.providerSettings.visionProvider,
-      visionModel: agentConfig.providerSettings.visionModel,
     };
   }
   if (agentConfig.startDirectory) {

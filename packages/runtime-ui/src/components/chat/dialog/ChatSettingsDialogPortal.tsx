@@ -148,8 +148,6 @@ export function ChatSettingsDialogPortal({
     const providerSettings = currentSession?.sessionContext?.providerSettings;
     const hasChatProvider = providerSettings && 'chatProvider' in providerSettings;
     const hasChatModel = providerSettings && 'chatModel' in providerSettings;
-    const hasVisionProvider = providerSettings && 'visionProvider' in providerSettings;
-    const hasVisionModel = providerSettings && 'visionModel' in providerSettings;
 
     return {
       chatProvider: hasChatProvider
@@ -158,19 +156,11 @@ export function ChatSettingsDialogPortal({
       chatModel: hasChatModel
         ? (providerSettings?.chatModel ?? undefined)
         : normalizeModelValue(sessionConfigSummary.model),
-      visionProvider: hasVisionProvider
-        ? (providerSettings?.visionProvider ?? undefined)
-        : (sessionConfigSummary.visionProviderRaw ?? undefined),
-      visionModel: hasVisionModel
-        ? (providerSettings?.visionModel ?? undefined)
-        : normalizeModelValue(sessionConfigSummary.visionModel),
     };
   }, [
     currentSession?.sessionContext?.providerSettings,
     sessionConfigSummary.model,
     sessionConfigSummary.providerRaw,
-    sessionConfigSummary.visionModel,
-    sessionConfigSummary.visionProviderRaw,
     sessionProviderSettings,
   ]);
   const effectiveProviderSettingsDisabled =
@@ -285,14 +275,10 @@ export function ChatSettingsDialogPortal({
       const cleanedSettings: ProviderModelSettings = {
         chatProvider: nextSettings.chatProvider ?? undefined,
         chatModel: normalizeModelValue(nextSettings.chatModel) ?? undefined,
-        visionProvider: nextSettings.visionProvider ?? undefined,
-        visionModel: normalizeModelValue(nextSettings.visionModel) ?? undefined,
       };
       const previousSettings: ProviderModelSettings = {
         chatProvider: effectiveSessionProviderSettings.chatProvider ?? undefined,
         chatModel: normalizeModelValue(effectiveSessionProviderSettings.chatModel) ?? undefined,
-        visionProvider: effectiveSessionProviderSettings.visionProvider ?? undefined,
-        visionModel: normalizeModelValue(effectiveSessionProviderSettings.visionModel) ?? undefined,
       };
       const setProviderSettingsArgs: SetProviderSettingsInput = {
         action: 'set_provider_settings',
@@ -325,9 +311,7 @@ export function ChatSettingsDialogPortal({
 
       const changed =
         previousSettings.chatProvider !== cleanedSettings.chatProvider ||
-        previousSettings.chatModel !== cleanedSettings.chatModel ||
-        previousSettings.visionProvider !== cleanedSettings.visionProvider ||
-        previousSettings.visionModel !== cleanedSettings.visionModel;
+        previousSettings.chatModel !== cleanedSettings.chatModel;
 
       if (changed) {
         analyticsService.trackEvent('session_provider_settings_changed', {
@@ -335,12 +319,8 @@ export function ChatSettingsDialogPortal({
           session_id: resolvedSessionId,
           previous_chat_provider: previousSettings.chatProvider ?? undefined,
           previous_chat_model: previousSettings.chatModel ?? undefined,
-          previous_vision_provider: previousSettings.visionProvider ?? undefined,
-          previous_vision_model: previousSettings.visionModel ?? undefined,
           chat_provider: cleanedSettings.chatProvider ?? undefined,
           chat_model: cleanedSettings.chatModel ?? undefined,
-          vision_provider: cleanedSettings.visionProvider ?? undefined,
-          vision_model: cleanedSettings.visionModel ?? undefined,
         });
       }
     },
@@ -349,8 +329,6 @@ export function ChatSettingsDialogPortal({
       currentSession,
       effectiveSessionProviderSettings.chatModel,
       effectiveSessionProviderSettings.chatProvider,
-      effectiveSessionProviderSettings.visionModel,
-      effectiveSessionProviderSettings.visionProvider,
       onProviderSettingsChange,
       resolvedSessionId,
       sessionIsActive,

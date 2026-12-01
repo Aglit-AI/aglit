@@ -16,9 +16,6 @@ interface ProviderSettingsState {
   chatProvider: Provider | null;
   chatModel: string | null;
   chatEndpointId: string | null;
-  visionProvider: Provider | null;
-  visionModel: string | null;
-  visionEndpointId: string | null;
 
   // TTS (Text-to-Speech) settings
   ttsProvider: TTSProvider | null;
@@ -169,9 +166,6 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     chatProvider: null,
     chatModel: null,
     chatEndpointId: null,
-    visionProvider: null,
-    visionModel: null,
-    visionEndpointId: null,
 
     // TTS settings - defaults
     ttsProvider: 'cartesia',
@@ -235,9 +229,6 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           chatProvider: settings.chatProvider,
           chatModel: settings.chatModel ?? null,
           chatEndpointId: (settings as any).chatEndpointId ?? null,
-          visionProvider: settings.visionProvider,
-          visionModel: settings.visionModel ?? null,
-          visionEndpointId: (settings as any).visionEndpointId ?? null,
           // TTS settings
           ttsProvider: (settings as any).ttsProvider ?? 'cartesia',
           ttsModel: (settings as any).ttsModel ?? 'sonic-3.5',

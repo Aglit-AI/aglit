@@ -3107,7 +3107,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // selected scene mounted; the existing voice hook remains disabled until the
   // account advertises voice capability. A loading check must not erase mode.
 
-  const systemVisionProvider = useProviderSettingsStore(state => state.visionProvider);
   const setPreferredUIMode = useProviderSettingsStore(state => state.setPreferredUIMode);
   const remoteCameraControlsRef = useRef<RemoteCameraApprovalControls | null>(null);
   const localOptimisticTextMessageTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>(
@@ -5993,7 +5992,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     employeeId,
     sessionId,
     systemChatProvider,
-    systemVisionProvider,
   });
 
   useEffect(() => {

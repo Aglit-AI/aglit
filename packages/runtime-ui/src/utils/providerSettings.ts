@@ -4,11 +4,8 @@ import {
   ProviderModelSettings,
   normalizeProviderInput,
   Provider,
-  getVisionModels,
-  getDefaultVisionModel,
   isProviderDefaultModelSelection,
   resolveProviderModelSelection,
-  resolveProviderVisionModelSelection,
 } from '@aglit-ai/types';
 import { typedApi } from '../api/desktop-api';
 import { runtimeAPI } from '../api/runtime-api';
@@ -17,8 +14,6 @@ import { getRemoteRuntime } from '../config/remote-runtime';
 type ProviderSettings = ProviderModelSettings & {
   chatProvider: Provider;
   chatModel?: string;
-  visionProvider: Provider;
-  visionModel?: string;
   developerModeEnabled?: boolean;
   isDemoComputer?: boolean;
   demoModeEnabled?: boolean;
@@ -46,59 +41,7 @@ export function getResolvedDefaultModelForProvider(provider?: Provider | null): 
   return getDefaultModelForProvider(provider);
 }
 
-function getDefaultVisionModelForProviderFromTypes(provider?: Provider | null): string | null {
-  if (!provider) return null;
-  const defaultVisionModel = getDefaultVisionModel(provider);
-  return defaultVisionModel?.id ?? null;
-}
-
-export function providerSupportsVision(provider?: Provider | null): boolean {
-  if (!provider) return false;
-  const visionModels = getVisionModels(provider);
-  return visionModels.length > 0;
-}
-
-export function getDefaultVisionModelForProvider(provider?: Provider | null): string | undefined {
-  if (!provider) return undefined;
-  const visionModel = getDefaultVisionModelForProviderFromTypes(provider);
-  return visionModel ?? undefined;
-}
-
-export function getResolvedDefaultVisionModelForProvider(
-  provider?: Provider | null
-): string | undefined {
-  return getDefaultVisionModelForProvider(provider);
-}
-
-export function resolveVisionModelRecommendation(
-  provider: Provider | null | undefined,
-  model: string | null | undefined
-): string | undefined {
-  if (!providerSupportsVision(provider)) {
-    return undefined;
-  }
-  const trimmed = model?.trim();
-  if (trimmed && modelSupportsVision(provider, trimmed)) {
-    return trimmed;
-  }
-  return getDefaultVisionModelForProvider(provider);
-}
-
-export function modelSupportsVision(provider: Provider | null | undefined, model?: string | null) {
-  if (!provider) return false;
-  const visionModels = getVisionModels(provider);
-  if (visionModels.length === 0) return false;
-  if (!model) return false;
-  if (isProviderDefaultModelSelection(model)) {
-    return Boolean(getDefaultVisionModel(provider));
-  }
-  const resolved = resolveProviderVisionModelSelection(provider, model);
-  if (!resolved) return false;
-  return visionModels.some(m => m.id.toLowerCase() === resolved.toLowerCase());
-}
-
 let lastProvider: Provider | null = null;
-let lastVisionProvider: Provider | null = null;
 
 const isBootstrappedDemoComputer = (): boolean =>
   typeof window !== 'undefined' &&
@@ -107,8 +50,6 @@ const isBootstrappedDemoComputer = (): boolean =>
 const buildDefaultProviderSettings = (): ProviderSettings => ({
   chatProvider: DEFAULT_PROVIDER,
   chatModel: DEFAULT_MODEL_SELECTION,
-  visionProvider: DEFAULT_PROVIDER,
-  visionModel: DEFAULT_MODEL_SELECTION,
   developerModeEnabled: false,
   isDemoComputer: isBootstrappedDemoComputer(),
   demoModeEnabled: false,
@@ -131,7 +72,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
     const agent = await runtimeAPI.getAgent(nativeEmployeeId);
     const provider = normalizeProviderInput(agent?.providerSettings?.chatProvider) ?? DEFAULT_PROVIDER;
     const mode = localStorage.getItem(`aglit.native.preferred-ui-mode:${mobileNativeRuntimeDeviceId()}`);
-    return { ...buildDefaultProviderSettings(), chatProvider: provider, visionProvider: provider,
+    return { ...buildDefaultProviderSettings(), chatProvider: provider,
       chatModel: agent?.providerSettings?.chatModel ?? DEFAULT_MODEL_SELECTION,
       preferredUIMode: mode === 'voice' ? 'voice' : 'text' };
   }
@@ -163,61 +104,19 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
               response.settings.chatModel.trim().length > 0
             ? response.settings.chatModel.trim()
             : null;
-      const visionProviderCandidate =
-        typeof providerSettings?.visionProvider === 'string'
-          ? (providerSettings.visionProvider as string)
-          : (response.settings as any).visionProvider;
-      const visionProvider = normalizeProviderInput(visionProviderCandidate) ?? null;
-      let visionModel =
-        typeof providerSettings?.visionModel === 'string' &&
-        providerSettings.visionModel.trim().length > 0
-          ? providerSettings.visionModel.trim()
-          : typeof response.settings.visionModel === 'string' &&
-              response.settings.visionModel.trim().length > 0
-            ? response.settings.visionModel.trim()
-            : null;
 
       if (lastProvider && normalized !== lastProvider) {
         model = null;
       }
-      if (lastVisionProvider && visionProvider && visionProvider !== lastVisionProvider) {
-        visionModel = null;
-      }
 
       lastProvider = normalized;
-      if (visionProvider) {
-        lastVisionProvider = visionProvider;
-      }
 
-      const resolvedVisionProvider =
-        visionProvider ?? (providerSupportsVision(normalized) ? normalized : normalized);
       if (normalized && model) {
         model = isProviderDefaultModelSelection(model)
           ? DEFAULT_MODEL_SELECTION
           : (resolveProviderModelSelection(normalized, model) ?? model);
       }
-      if (resolvedVisionProvider && visionModel) {
-        visionModel = isProviderDefaultModelSelection(visionModel)
-          ? DEFAULT_MODEL_SELECTION
-          : (resolveProviderVisionModelSelection(resolvedVisionProvider, visionModel) ??
-            visionModel);
-      }
       const resolvedChatModel = model ?? DEFAULT_MODEL_SELECTION;
-      let resolvedVisionModel = visionModel ?? DEFAULT_MODEL_SELECTION;
-      if (
-        resolvedVisionProvider &&
-        resolvedVisionProvider !== normalized &&
-        resolvedVisionModel &&
-        resolvedVisionModel === (visionModel ?? model ?? resolvedChatModel ?? null)
-      ) {
-        resolvedVisionModel = DEFAULT_MODEL_SELECTION;
-      }
-      if (resolvedVisionProvider && resolvedVisionModel) {
-        const supported = modelSupportsVision(resolvedVisionProvider, resolvedVisionModel);
-        if (!supported) {
-          resolvedVisionModel = DEFAULT_MODEL_SELECTION;
-        }
-      }
 
       const toolApprovalMode =
         response.settings.toolApprovalMode === 'all' ||
@@ -256,8 +155,6 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
       return {
         chatProvider: normalized,
         chatModel: resolvedChatModel ?? undefined,
-        visionProvider: resolvedVisionProvider ?? normalized,
-        visionModel: resolvedVisionModel ?? undefined,
         developerModeEnabled,
         isDemoComputer,
         demoModeEnabled,

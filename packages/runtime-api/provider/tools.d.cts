@@ -97,10 +97,6 @@ export type ToolExecutionContext = {
     provider?: Provider;
     /** Model used for this session */
     model?: string;
-    /** Vision-capable provider for this session (e.g., 'gemini', 'claude', 'qwen') */
-    visionProvider?: Provider;
-    /** Vision model to use for this session */
-    visionModel?: string | null;
     /**
      * Maximum size (in bytes) tools should target when producing large textual output.
      * Defaults to 20KB (20480 bytes). Set to null for no limit.

@@ -421,25 +421,6 @@ export async function dispatchEmployeeTool(
 
     // Use cached session config (already read at start of this request)
     const sessionConfig = cachedSessionConfig;
-    let systemVisionProvider: string | undefined;
-    let systemVisionModel: string | null | undefined;
-    if (this.ports.systemSettingsService) {
-      try {
-        const settings = await this.ports.systemSettingsService.getSettings();
-        systemVisionProvider =
-          typeof settings.providerSettings?.visionProvider === 'string'
-            ? settings.providerSettings.visionProvider
-            : undefined;
-        systemVisionModel =
-          typeof settings.providerSettings?.visionModel === 'string' ||
-          settings.providerSettings?.visionModel === null
-            ? (settings.providerSettings?.visionModel ?? undefined)
-            : undefined;
-      } catch {
-        systemVisionProvider = undefined;
-        systemVisionModel = undefined;
-      }
-    }
     const resolvedProviderSettings =
       sessionConfig?.providerSettings && typeof sessionConfig.providerSettings === 'object'
         ? (sessionConfig.providerSettings as any)
@@ -497,15 +478,6 @@ export async function dispatchEmployeeTool(
       publicApiAccessToken: requestScopedUserToken,
       provider: resolvedChatProvider,
       model: resolvedChatModel,
-      visionProvider:
-        typeof resolvedProviderSettings?.visionProvider === 'string'
-          ? (resolvedProviderSettings.visionProvider as any)
-          : systemVisionProvider,
-      visionModel:
-        typeof resolvedProviderSettings?.visionModel === 'string' ||
-        resolvedProviderSettings?.visionModel === null
-          ? (resolvedProviderSettings.visionModel as any)
-          : systemVisionModel,
       timeoutMs: toolTimeoutMs ?? undefined,
       abortSignal,
       displayName: toolDisplayName,

@@ -27,16 +27,6 @@ $defs:
           - xhigh
           - null
         description: Provider-agnostic reasoning effort.
-      visionProvider:
-        type:
-          - string
-          - 'null'
-        description: Vision provider.
-      visionModel:
-        type:
-          - string
-          - 'null'
-        description: Vision model.
   P1ChatSessionContext:
     type: object
     additionalProperties: true

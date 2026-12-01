@@ -53,10 +53,6 @@ export interface AgentPreviewTabsProps {
   provider?: string;
   /** Chat model name */
   model?: string;
-  /** Vision provider ID */
-  visionProvider?: string;
-  /** Vision model name */
-  visionModel?: string;
   /** Categories for the agent */
   categories?: string[];
   /** Cross-session memories for the agent */
@@ -100,8 +96,6 @@ export function AgentPreviewTabs({
   examplePhrases,
   provider,
   model,
-  visionProvider,
-  visionModel,
   categories,
   memories,
   assets,
@@ -296,8 +290,6 @@ export function AgentPreviewTabs({
               examplePhrases={examplePhrases}
               provider={provider}
               model={model}
-              visionProvider={visionProvider}
-              visionModel={visionModel}
               categories={categories}
               assets={assets}
               sourceUrl={sourceUrl}

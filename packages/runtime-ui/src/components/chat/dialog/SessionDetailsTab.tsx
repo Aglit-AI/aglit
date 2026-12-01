@@ -16,9 +16,6 @@ export interface SessionConfigSummary {
   /** Raw provider type for logo lookup (e.g., "gemini", "claude") */
   providerRaw: Provider | null;
   model: string | null;
-  visionProvider: string | null;
-  visionProviderRaw: Provider | null;
-  visionModel: string | null;
   agentVersion: string | null;
   agentName: string | null;
   teamEnergy?: TeamEnergySummary | null;

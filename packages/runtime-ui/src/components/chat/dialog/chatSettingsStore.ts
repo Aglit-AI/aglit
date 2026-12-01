@@ -39,9 +39,6 @@ export const DEFAULT_SESSION_CONFIG_SUMMARY: SessionConfigSummary = {
   provider: null,
   providerRaw: null,
   model: null,
-  visionProvider: null,
-  visionProviderRaw: null,
-  visionModel: null,
   agentVersion: null,
   agentName: null,
 };

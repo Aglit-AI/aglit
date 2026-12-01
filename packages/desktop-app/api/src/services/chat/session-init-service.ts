@@ -363,12 +363,9 @@ export async function initializeAgentSession(
       providerSettings: {
         chatProvider: normalizedProvider,
         chatModel: normalizedModel,
-        visionProvider: normalizedProvider,
-        visionModel: normalizedModel,
       },
       providerSource,
       ...(useDeviceModelConnection ? { modelConnectionSource: 'device' as const } : {}),
-      visionProviderSource: providerSource,
       createdAt: now,
       updatedAt: now,
       context: sessionContext,

@@ -369,7 +369,6 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
   const [, setRemoteAccessDeviceId] = useState('');
   const [appVersion, setAppVersion] = useState<string | null>(null);
-  const showVisionProviderCard = import.meta.env.VITE_SHOW_VISION_PROVIDER_SETTINGS === '1';
   const isMacDesktop = typeof window !== 'undefined' && window.electronAPI?.platform === 'darwin';
   const associatedCompany = useMemo(() => getUserCompanyAssociation(user), [user]);
   const persistedCompanySelection = useMemo(() => readPersistedCompanySelection(), []);
@@ -478,7 +477,7 @@ export const SettingsDialog = memo(function SettingsDialog({
       {
         id: 'ai',
         label: 'AI Models',
-        description: 'Choose providers and default chat or vision models.',
+        description: 'Choose providers and default chat models.',
         Icon: BrainCircuit,
       },
       {
@@ -526,8 +525,6 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   const chatProvider = providerSetupStatus?.providerSettings?.chatProvider;
   const chatModel = providerSetupStatus?.providerSettings?.chatModel;
-  const visionProvider = providerSetupStatus?.providerSettings?.visionProvider;
-  const visionModel = providerSetupStatus?.providerSettings?.visionModel;
 
   // Sync settings tab when modal opens with a specific tab
   useEffect(() => {
@@ -1101,19 +1098,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             Icon: Bot,
             status: chatProvider ? providerDisplayLabel(chatProvider) : t('settings.notConfigured'),
           },
-          ...(showVisionProviderCard
-            ? [
-                {
-                  id: 'ai-vision',
-                  label: t('settings.visionAi'),
-                  description: 'Provider and default model for vision.',
-                  Icon: Eye,
-                  status: visionProvider
-                    ? providerDisplayLabel(visionProvider)
-                    : t('settings.notConfigured'),
-                },
-              ]
-            : []),
           {
             id: 'ai-tts',
             label: t('settings.textToSpeech'),
@@ -2434,46 +2418,6 @@ export const SettingsDialog = memo(function SettingsDialog({
               className="mt-5 w-full rounded-lg border border-slate-600/40 bg-slate-700/50 px-3 py-2 text-sm font-medium text-slate-200 transition-colors hover:bg-slate-700/70"
             >
               {chatProvider ? t('settings.configure') : t('settings.setup')}
-            </button>
-          </div>
-        );
-      case 'ai-vision':
-        return (
-          <div className={settingsCardClassName}>
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl bg-white">
-                {visionProvider ? (
-                  <img
-                    src={getAssetPath(getProviderLogoFile(visionProvider))}
-                    alt={visionProvider}
-                    className="h-5 w-5 object-contain"
-                  />
-                ) : (
-                  <Bot size={18} className="text-purple-400" />
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-slate-100">{t('settings.visionAi')}</p>
-                <p className="mt-1 text-[11px] leading-5 text-slate-400">
-                  {visionProvider
-                    ? `${providerDisplayLabel(visionProvider)}${visionModel ? ` (${visionModel})` : ''}`
-                    : t('settings.notConfigured')}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={async () => {
-                const allowed = await requireSettingsAuth(
-                  t('settingsDialog.authReasonUpdateVisionModel')
-                );
-                if (allowed) {
-                  await openSetupStepper('vision-provider');
-                }
-              }}
-              className="mt-5 w-full rounded-lg border border-slate-600/40 bg-slate-700/50 px-3 py-2 text-sm font-medium text-slate-200 transition-colors hover:bg-slate-700/70"
-            >
-              {visionProvider ? t('settings.configure') : t('settings.setup')}
             </button>
           </div>
         );

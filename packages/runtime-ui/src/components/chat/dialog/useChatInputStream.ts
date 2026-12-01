@@ -344,8 +344,6 @@ export const useChatInputStream = (
         currentSession?.sessionContext?.providerSettings?.chatProvider ?? undefined
       );
       const invocationProvider: Provider = normalizedSessionProvider ?? 'claude';
-      const agentVisionProvider = resolvedApiAgent?.providerSettings?.visionProvider;
-      const agentVisionModel = resolvedApiAgent?.providerSettings?.visionModel;
 
       sessionEndedRef.current = false;
       // The owning runtime accepts and persists attachment follow-ups before
@@ -498,8 +496,6 @@ export const useChatInputStream = (
               providerSettings: {
                 chatProvider: sessionProvider,
                 chatModel: sessionModel,
-                visionProvider: agentVisionProvider,
-                visionModel: agentVisionModel,
               },
             },
             pausedAction: null,
@@ -689,8 +685,6 @@ export const useChatInputStream = (
               providerSettings: {
                 chatProvider: invocationProvider,
                 chatModel: effectiveModel ?? undefined,
-                visionProvider: agentVisionProvider,
-                visionModel: agentVisionModel,
               },
             },
           };

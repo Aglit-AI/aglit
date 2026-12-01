@@ -464,8 +464,8 @@ Use `models setup` to choose the provider account and model for this
 computer’s assistant. To add an account or API key, follow the setup
 prompt to Desktop’s AI Models settings. `models list` shows model
 connections, including those available through enrolled devices, and the local
-employee’s configured `default_chat_model` and `default_vision_model`. A `null`
-value means no model is explicitly configured for that role.
+employee’s configured `default_chat_model`. A `null` value means no model is
+explicitly configured.
 `models accounts` shows the connected local accounts. On the original computer, use the account’s local connection ID and the enrolled recipient’s device ID and SHA-256 key fingerprint to grant or revoke use on that computer.
 
 ```sh

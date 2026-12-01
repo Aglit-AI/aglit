@@ -12,9 +12,7 @@ export type ModelPolicy = components['schemas']['ModelPolicy'];
 export interface ProviderModelInfo {
   id: string;
   name: string;
-  supportsVision?: boolean;
   isDefault?: boolean;
-  isDefaultVision?: boolean;
 }
 
 /**
@@ -40,94 +38,83 @@ export function normalizeProviderReasoningEffort(
 
 /**
  * Supported models for each provider.
- * Models marked with supportsVision: true can be used for vision tasks.
  */
 export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
   claude: [
-    { id: 'claude-opus-4-6', name: 'claude-opus-4-6', supportsVision: true },
-    { id: 'claude-sonnet-4-6', name: 'claude-sonnet-4-6', supportsVision: true, isDefault: true },
-    { id: 'claude-haiku-4-6', name: 'claude-haiku-4-6', supportsVision: true },
+    { id: 'claude-opus-4-6', name: 'claude-opus-4-6' },
+    { id: 'claude-sonnet-4-6', name: 'claude-sonnet-4-6', isDefault: true },
+    { id: 'claude-haiku-4-6', name: 'claude-haiku-4-6' },
   ],
   codex: [
-    { id: 'gpt-6-astra', name: 'gpt-6-astra', supportsVision: true },
-    { id: 'gpt-6-sol', name: 'gpt-6-sol', supportsVision: true },
-    { id: 'gpt-6-luna', name: 'gpt-6-luna', supportsVision: true },
+    { id: 'gpt-6-astra', name: 'gpt-6-astra' },
+    { id: 'gpt-6-sol', name: 'gpt-6-sol' },
+    { id: 'gpt-6-luna', name: 'gpt-6-luna' },
     {
       id: DEFAULT_CODEX_MODEL,
       name: DEFAULT_CODEX_MODEL,
-      supportsVision: true,
       isDefault: true,
-      isDefaultVision: true,
     },
     {
       id: 'gpt-5.6',
       name: 'gpt-5.6',
-      supportsVision: true,
     },
     {
       id: 'gpt-5.5',
       name: 'gpt-5.5',
-      supportsVision: true,
     },
     {
       id: 'gpt-5.4',
       name: 'gpt-5.4',
-      supportsVision: true,
     },
     {
       id: 'gpt-5.3-codex',
       name: 'gpt-5.3-codex',
-      supportsVision: true,
     },
     {
       id: 'gpt-5.3-codex-spark',
       name: 'gpt-5.3-codex-spark',
-      supportsVision: true,
     },
-    { id: 'gpt-5.1-codex-max', name: 'gpt-5.1-codex-max', supportsVision: true },
-    { id: 'gpt-5.1-codex', name: 'gpt-5.1-codex', supportsVision: true },
-    { id: 'gpt-5.1-codex-mini', name: 'gpt-5.1-codex-mini', supportsVision: true },
-    { id: 'gpt-5.1', name: 'gpt-5.1', supportsVision: true },
+    { id: 'gpt-5.1-codex-max', name: 'gpt-5.1-codex-max' },
+    { id: 'gpt-5.1-codex', name: 'gpt-5.1-codex' },
+    { id: 'gpt-5.1-codex-mini', name: 'gpt-5.1-codex-mini' },
+    { id: 'gpt-5.1', name: 'gpt-5.1' },
   ],
   grok: [
     {
       id: 'grok-4.6',
       name: 'grok-4.6',
-      supportsVision: true,
       isDefault: true,
-      isDefaultVision: true,
     },
-    { id: 'grok-4.5', name: 'grok-4.5', supportsVision: true },
+    { id: 'grok-4.5', name: 'grok-4.5' },
   ],
   gemini: [], // Legacy persisted provider; no executable models remain.
   qwen: [
-    { id: 'coder-model', name: 'coder-model', supportsVision: false, isDefault: true },
-    { id: 'vision-model', name: 'vision-model', supportsVision: true },
+    { id: 'coder-model', name: 'coder-model', isDefault: true },
+    { id: 'vision-model', name: 'vision-model' },
   ],
   copilot: [
     {
       id: 'claude-sonnet-4.5',
       name: 'claude-sonnet-4.5',
-      supportsVision: false,
       isDefault: true,
     },
-    { id: 'claude-sonnet-4.6', name: 'claude-sonnet-4.6', supportsVision: false },
-    { id: 'claude-haiku-4.5', name: 'claude-haiku-4.5', supportsVision: false },
-    { id: 'claude-opus-4.6', name: 'claude-opus-4.6', supportsVision: false },
-    { id: 'gpt-5.4', name: 'gpt-5.4', supportsVision: false },
-    { id: 'gpt-5.3-codex', name: 'gpt-5.3-codex', supportsVision: false },
-    { id: 'gpt-5.2', name: 'gpt-5.2', supportsVision: false },
-    { id: 'gpt-4.1', name: 'gpt-4.1', supportsVision: false },
+    { id: 'claude-sonnet-4.6', name: 'claude-sonnet-4.6' },
+    { id: 'claude-haiku-4.5', name: 'claude-haiku-4.5' },
+    { id: 'claude-opus-4.6', name: 'claude-opus-4.6' },
+    { id: 'gpt-5.4', name: 'gpt-5.4' },
+    { id: 'gpt-5.3-codex', name: 'gpt-5.3-codex' },
+    { id: 'gpt-5.2', name: 'gpt-5.2' },
+    { id: 'gpt-4.1', name: 'gpt-4.1' },
   ],
   ollama: [
-    { id: 'qwen3.5:9b', name: 'Qwen3.5 9B', supportsVision: false },
-    { id: 'qwen3:14b', name: 'Qwen3 14B', supportsVision: false },
-    { id: 'qwen3:4b-instruct', name: 'Qwen3 4B Instruct', supportsVision: false, isDefault: true },
-    { id: 'llama3.3:latest', name: 'Llama 3.3', supportsVision: false },
-    { id: 'llama3.2-vision:11b', name: 'Llama 3.2 Vision 11B', supportsVision: true },
-    { id: 'mistral:latest', name: 'Mistral', supportsVision: false },
+    { id: 'qwen3.5:9b', name: 'Qwen3.5 9B' },
+    { id: 'qwen3:14b', name: 'Qwen3 14B' },
+    { id: 'qwen3:4b-instruct', name: 'Qwen3 4B Instruct', isDefault: true },
+    { id: 'llama3.3:latest', name: 'Llama 3.3' },
+    { id: 'llama3.2-vision:11b', name: 'Llama 3.2 Vision 11B' },
+    { id: 'mistral:latest', name: 'Mistral' },
   ],
-  mock: [{ id: 'mock-model', name: 'mock-model', supportsVision: true, isDefault: true }],
+  mock: [{ id: 'mock-model', name: 'mock-model', isDefault: true }],
   custom: [], // Custom endpoints define their own models
 };
 
@@ -462,33 +449,6 @@ export function getDefaultModel(
   return models.find(m => m.isDefault) ?? models[0];
 }
 
-/**
- * Get models that support vision for a provider
- */
-export function getVisionModels(provider: Provider | null | undefined): ProviderModelInfo[] {
-  return getProviderModels(provider).filter(m => m.supportsVision);
-}
-
-/**
- * Get the default vision model for a provider
- */
-export function getDefaultVisionModel(
-  provider: Provider | null | undefined
-): ProviderModelInfo | undefined {
-  const visionModels = getVisionModels(provider);
-  // First try to find a vision model explicitly marked as default for vision
-  const explicitDefaultVision = visionModels.find(m => m.isDefaultVision);
-  if (explicitDefaultVision) return explicitDefaultVision;
-  // Then try to find a vision model marked as default
-  const defaultVision = visionModels.find(m => m.isDefault);
-  if (defaultVision) return defaultVision;
-  // Otherwise, check if the provider's default model supports vision
-  const defaultModel = getDefaultModel(provider);
-  if (defaultModel?.supportsVision) return defaultModel;
-  // Fall back to first vision model
-  return visionModels[0];
-}
-
 export function isProviderDefaultModelSelection(value?: string | null): boolean {
   if (typeof value !== 'string') {
     return false;
@@ -523,36 +483,6 @@ export function resolveProviderModelSelection(
   selectedModel?: string | null
 ): string | undefined {
   return getProviderModelCandidates(provider, selectedModel)[0];
-}
-
-/**
- * Resolve a provider vision model selection to a concrete vision-capable runtime model.
- */
-export function resolveProviderVisionModelSelection(
-  provider: Provider | null | undefined,
-  selectedModel?: string | null
-): string | undefined {
-  if (!provider) {
-    return undefined;
-  }
-
-  const visionModels = getVisionModels(provider);
-  if (visionModels.length === 0) {
-    return undefined;
-  }
-
-  if (!selectedModel?.trim() || isProviderDefaultModelSelection(selectedModel)) {
-    return getDefaultVisionModel(provider)?.id;
-  }
-
-  const candidates = getProviderModelCandidates(provider, selectedModel);
-  const visionIds = new Set(visionModels.map(model => model.id.toLowerCase()));
-  for (const candidate of candidates) {
-    if (visionIds.has(candidate.toLowerCase())) {
-      return candidate;
-    }
-  }
-  return getDefaultVisionModel(provider)?.id;
 }
 
 /**

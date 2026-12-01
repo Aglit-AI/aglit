@@ -15,6 +15,28 @@ const text = (value: unknown, limit = 8000): string | undefined =>
     ? value.trim().slice(0, limit)
     : undefined;
 
+/** The stored form of an "X says to Y: message" card. */
+export function buildTaskMessageReceipt(
+  sender: unknown,
+  recipient: unknown,
+  ticketId: unknown,
+  message: unknown,
+): Record<string, unknown> {
+  const senderName = text(sender, 300);
+  const recipientName = text(recipient, 300);
+  const body = text(message);
+  if (!senderName || !recipientName || !body) return {};
+  const ticket = text(ticketId, 300);
+  return {
+    source: "task_message",
+    taskMessage: {
+      senderName,
+      destinationLabel: `${recipientName}${ticket ? ` (${ticket})` : ""}`,
+      message: body,
+    } satisfies NonNullable<ToolResultMeta["taskMessage"]>,
+  };
+}
+
 /** Call only after delivery acceptance, with resolved sender and exact destination scope. */
 export function buildTaskMessagePresentation(
   author: unknown,
@@ -39,13 +61,11 @@ export function buildTaskMessagePresentation(
       origin.sessionId === destination.sessionId)
   )
     return {};
-  const ticketId = text(destination.ticketId, 300);
+  const { taskMessage } = buildTaskMessageReceipt(
+    senderName, recipient, destination.ticketId, body,
+  );
   return {
-    taskMessage: {
-      senderName,
-      destinationLabel: `${recipient}${ticketId ? ` (${ticketId})` : ""}`,
-      message: body,
-    } satisfies NonNullable<ToolResultMeta["taskMessage"]>,
+    taskMessage,
     navigation: {
       kind: "chat",
       path: buildEmployeeChatPath(destination.employeeId, destination),

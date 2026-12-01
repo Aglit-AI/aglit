@@ -179,14 +179,6 @@ export function createUserSettingsRouter(
                 typeof requestProviderSettings.chatModel === 'string'
                   ? requestProviderSettings.chatModel
                   : undefined,
-              visionProvider:
-                typeof requestProviderSettings.visionProvider === 'string'
-                  ? (normalizeProviderInput(requestProviderSettings.visionProvider) ?? undefined)
-                  : undefined,
-              visionModel:
-                typeof requestProviderSettings.visionModel === 'string'
-                  ? requestProviderSettings.visionModel
-                  : undefined,
             }
           : undefined;
 

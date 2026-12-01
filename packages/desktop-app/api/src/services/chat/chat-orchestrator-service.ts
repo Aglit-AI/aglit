@@ -1717,12 +1717,25 @@ export const deferNativePendingTodoReply = async (
   return readPendingTodoFollowUpState(entry.sessionPath) !== null;
 };
 
+/**
+ * A turn may only be left to finish by itself when it made the request: killing it
+ * would truncate its own tool call. Anyone else must stop it before reporting success.
+ */
+export const isRequestFromOutsideSession = (
+  sessionId: string,
+  context?: { sessionId?: string; metadata?: unknown }
+): boolean =>
+  context?.sessionId !== sessionId ||
+  (context.metadata as { userInitiated?: unknown } | undefined)?.userInitiated === true;
+
 export const releaseProviderInvocationsForSession = async (
   sessionId: string,
   options: {
     reason?: string;
     disposition?: 'paused' | 'completed';
     pausedByUser?: boolean;
+    /** Stop the process before returning. Defaults to pausedByUser; never marks a pause. */
+    stopNow?: boolean;
     gracefulTimeoutMs?: number;
     forceTimeoutMs?: number;
   } = {}
@@ -1836,7 +1849,7 @@ export const releaseProviderInvocationsForSession = async (
       )
     )
   );
-  if (options.pausedByUser !== true) {
+  if (!(options.stopNow ?? options.pausedByUser === true)) {
     // The caller may be this provider's in-flight MCP tool. Killing it here
     // truncates native tool history and corrupts the next resume. Let the
     // one-shot native turn record the result and exit; keep its launch claim

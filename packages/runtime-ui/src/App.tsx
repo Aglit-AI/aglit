@@ -1721,7 +1721,7 @@ function AppShell({
     }
 
     (window as any).openSetupStepper = async (options?: { step?: SetupStepKey }) => {
-      if (options?.step && !['provider', 'vision-provider'].includes(options.step)) return;
+      if (options?.step && options.step !== 'provider') return;
       try {
         const employeeId = isPrivateNativeRuntimeView()
           ? await privateNativeRuntimeConfiguredAgent()

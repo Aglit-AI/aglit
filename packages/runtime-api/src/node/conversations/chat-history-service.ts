@@ -5167,19 +5167,6 @@ ${toolsList}
       typeof sessionConfig?.title === 'string' && sessionConfig.title.trim().length > 0
         ? stripPastedTags(sessionConfig.title).trim()
         : null;
-    const rawVisionProvider =
-      typeof sessionConfig?.providerSettings?.visionProvider === 'string' &&
-      sessionConfig.providerSettings.visionProvider.trim().length > 0
-        ? sessionConfig.providerSettings.visionProvider.trim()
-        : undefined;
-    const visionProvider = rawVisionProvider
-      ? (normalizeProviderInput(rawVisionProvider) ?? undefined)
-      : undefined;
-    const visionModel =
-      typeof sessionConfig?.providerSettings?.visionModel === 'string' &&
-      sessionConfig.providerSettings.visionModel.trim().length > 0
-        ? sessionConfig.providerSettings.visionModel.trim()
-        : undefined;
     const autoApproveTools =
       typeof sessionConfig?.autoApproveTools === 'boolean'
         ? sessionConfig.autoApproveTools
@@ -5250,8 +5237,6 @@ ${toolsList}
               ? { reasoningEffort: sessionConfig.providerSettings.reasoningEffort }
               : {}),
             ...(model ? { chatModel: model } : {}),
-            ...(visionProvider ? { visionProvider } : {}),
-            ...(visionModel ? { visionModel } : {}),
           },
           ...(agentVersion ? { agentVersion } : {}),
           ...(taskId ? { taskId } : {}),
@@ -5338,8 +5323,6 @@ ${toolsList}
                 providerSettings: {
                   chatProvider: normalizedProvider,
                   chatModel: metaModel,
-                  visionProvider,
-                  visionModel,
                 },
                 ...(taskId ? { taskId } : {}),
                 ...(ticketId ? { ticketId } : {}),
@@ -5387,8 +5370,6 @@ ${toolsList}
             coverImageAssetUri: coverImageAssetUri ?? null,
             providerSettings: {
               chatProvider: undefined,
-              ...(visionProvider ? { visionProvider } : {}),
-              ...(visionModel ? { visionModel } : {}),
             },
             ...(taskId ? { taskId } : {}),
             ...(ticketId ? { ticketId } : {}),
@@ -5435,8 +5416,6 @@ ${toolsList}
       coverImageAssetUri: coverImageAssetUri ?? null,
       providerSettings: {
         chatProvider: undefined,
-        ...(visionProvider ? { visionProvider } : {}),
-        ...(visionModel ? { visionModel } : {}),
       },
       ...(taskId ? { taskId } : {}),
       ...(ticketId ? { ticketId } : {}),
@@ -6151,8 +6130,6 @@ export interface SessionProviderSettingsPayload {
   chatEndpointId?: string;
   useModelProxy?: boolean;
   reasoningEffort?: ProviderModelSettings['reasoningEffort'] | null;
-  visionProvider?: ProviderModelSettings['visionProvider'] | null;
-  visionModel?: string | null;
 }
 
 export async function updateSessionProviderSettings(
@@ -6200,17 +6177,13 @@ export async function updateSessionProviderSettings(
       nextProviderSettings.reasoningEffort = providerSettings.reasoningEffort ?? null;
       config.reasoningEffortOverride = providerSettings.reasoningEffort ?? null;
     }
-    if (Object.prototype.hasOwnProperty.call(providerSettings, 'visionProvider')) {
-      nextProviderSettings.visionProvider = providerSettings.visionProvider ?? null;
-    }
-    if (Object.prototype.hasOwnProperty.call(providerSettings, 'visionModel')) {
-      nextProviderSettings.visionModel = providerSettings.visionModel ?? null;
-    }
+    // Images use the chat's own model; drop the retired separate setting.
+    delete nextProviderSettings.visionProvider;
+    delete nextProviderSettings.visionModel;
 
     const now = new Date().toISOString();
     config.providerSettings = nextProviderSettings as ProviderModelSettings;
     config.providerSource = 'session';
-    if ('visionProvider' in providerSettings || 'visionModel' in providerSettings) config.visionProviderSource = 'session';
     config.updatedAt = now;
     if (!config.createdAt) {
       config.createdAt = now;

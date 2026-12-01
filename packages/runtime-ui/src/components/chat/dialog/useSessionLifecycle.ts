@@ -977,8 +977,6 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
             chatProvider:
               normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? undefined,
             chatModel: resolvedAgent?.providerSettings?.chatModel ?? undefined,
-            visionProvider: resolvedAgent?.providerSettings?.visionProvider ?? undefined,
-            visionModel: resolvedAgent?.providerSettings?.visionModel ?? undefined,
           },
         },
       };
@@ -1020,8 +1018,6 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
     resolvedAgent?.name,
     resolvedAgent?.providerSettings?.chatModel,
     resolvedAgent?.providerSettings?.chatProvider,
-    resolvedAgent?.providerSettings?.visionModel,
-    resolvedAgent?.providerSettings?.visionProvider,
     sessionApiConfig?.buildInitSessionPath,
     sessionId,
     windowed,

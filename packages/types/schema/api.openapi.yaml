@@ -944,10 +944,6 @@ paths:
                         type: string
                       chatModel:
                         type: string
-                      visionProvider:
-                        type: string
-                      visionModel:
-                        type: string
                       enableAnywhereAccess:
                         type: boolean
                       remoteAccessDeviceId:
@@ -4557,12 +4553,6 @@ components:
         chatEndpointId:
           type: string
           description: Configured model connection ID or legacy custom endpoint ID. The original device validates account ownership and model access.
-        visionProvider:
-          $ref: '#/components/schemas/Provider'
-        visionModel:
-          type: string
-        visionEndpointId:
-          type: string
         ttsProvider:
           $ref: '#/components/schemas/TTSProvider'
         ttsModel:

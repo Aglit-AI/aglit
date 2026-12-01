@@ -401,8 +401,6 @@ export const queuedTodoRefreshCache = new Map<string, QueuedTodoSnapshot>();
 const normalizeProviderSettings = (settings?: ProviderModelSettings | null) => ({
   chatProvider: settings?.chatProvider ?? null,
   chatModel: settings?.chatModel ?? null,
-  visionProvider: settings?.visionProvider ?? null,
-  visionModel: settings?.visionModel ?? null,
 });
 
 export const areProviderSettingsEqual = (
@@ -413,9 +411,7 @@ export const areProviderSettingsEqual = (
   const b = normalizeProviderSettings(right);
   return (
     a.chatProvider === b.chatProvider &&
-    a.chatModel === b.chatModel &&
-    a.visionProvider === b.visionProvider &&
-    a.visionModel === b.visionModel
+    a.chatModel === b.chatModel
   );
 };
 

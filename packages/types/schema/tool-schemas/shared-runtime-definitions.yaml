@@ -359,15 +359,6 @@ $defs:
       chatEndpointId:
         type: string
         description: Custom endpoint ID when chatProvider is.
-      visionProvider:
-        $ref: "#/$defs/Provider"
-        description: Provider for vision/multimodal tasks.
-      visionModel:
-        type: string
-        description: Model ID for vision tasks.
-      visionEndpointId:
-        type: string
-        description: Custom endpoint ID when visionProvider is.
       ttsProvider:
         $ref: "#/$defs/TTSProvider"
         description: Provider for text-to-speech.

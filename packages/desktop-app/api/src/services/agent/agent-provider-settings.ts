@@ -3,8 +3,6 @@ import { DEFAULT_CHAT_PROVIDER, type AgentConfig } from '@aglit-ai/types';
 export interface ResolvedAgentProviderSettings {
   chatProvider: string | null;
   chatModel: string | null;
-  visionProvider: string | null;
-  visionModel: string | null;
 }
 
 const normalizeSetting = (value: unknown): string | null => {
@@ -28,19 +26,9 @@ export function resolveAgentProviderSettings(
   const chatModel =
     normalizeSetting(providerSettings?.chatModel) ??
     normalizeSetting(providerModelSettings?.chatModel);
-  const visionProvider =
-    normalizeSetting(providerSettings?.visionProvider) ??
-    normalizeSetting(providerModelSettings?.visionProvider) ??
-    chatProvider;
-  const visionModel =
-    normalizeSetting(providerSettings?.visionModel) ??
-    normalizeSetting(providerModelSettings?.visionModel) ??
-    chatModel;
 
   return {
     chatProvider,
     chatModel,
-    visionProvider,
-    visionModel,
   };
 }

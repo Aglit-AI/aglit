@@ -23,10 +23,6 @@ export interface OverviewTabProps {
   provider?: string;
   /** Chat model name */
   model?: string;
-  /** Vision provider ID */
-  visionProvider?: string;
-  /** Vision model name */
-  visionModel?: string;
   /** Categories for the agent */
   categories?: string[];
   /** Assets list */
@@ -42,8 +38,6 @@ export function OverviewTab({
   examplePhrases,
   provider,
   model,
-  visionProvider,
-  visionModel,
   categories,
   assets,
   sourceUrl,
@@ -55,7 +49,6 @@ export function OverviewTab({
     phrase: sanitizeDisplayText(p.phrase, 200),
   }));
   const safeModel = sanitizeDisplayText(model, 128);
-  const safeVisionModel = sanitizeDisplayText(visionModel, 128);
   const safeCategories = categories?.map(c => sanitizeDisplayText(c, 64));
   const safeAssets = assets?.map(a => ({
     ...a,
@@ -64,7 +57,6 @@ export function OverviewTab({
   }));
 
   const providerName = provider ? PROVIDER_NAMES[provider] || sanitizeDisplayText(provider, 64) : null;
-  const visionProviderName = visionProvider ? PROVIDER_NAMES[visionProvider] || sanitizeDisplayText(visionProvider, 64) : null;
 
   return (
     <div className={`grid grid-cols-1 lg:grid-cols-3 gap-4 ${className}`}>
@@ -222,7 +214,7 @@ export function OverviewTab({
         })()}
 
         {/* Configuration Info */}
-        {(providerName || safeModel || visionProviderName || safeVisionModel) && (
+        {(providerName || safeModel) && (
           <section className="rounded-xl border border-slate-700/50 bg-slate-800/30 overflow-hidden">
             <div className="px-4 py-3 border-b border-slate-700/50 flex items-center gap-2.5">
               <Settings className="h-4 w-4 text-slate-400" />
@@ -245,28 +237,6 @@ export function OverviewTab({
                         <span className="text-xs text-slate-400">Model</span>
                         <span className="text-xs text-white font-mono truncate ml-2">
                           {safeModel}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-              {/* Vision Model */}
-              {(visionProviderName || safeVisionModel) && (
-                <div className="space-y-1.5">
-                  <div className="text-[10px] uppercase tracking-wider text-slate-500 font-medium">Vision</div>
-                  <div className="space-y-1">
-                    {visionProviderName && (
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs text-slate-400">Provider</span>
-                        <span className="text-xs text-white font-medium">{visionProviderName}</span>
-                      </div>
-                    )}
-                    {safeVisionModel && (
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs text-slate-400">Model</span>
-                        <span className="text-xs text-white font-mono truncate ml-2">
-                          {safeVisionModel}
                         </span>
                       </div>
                     )}

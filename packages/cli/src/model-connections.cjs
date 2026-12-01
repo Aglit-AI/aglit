@@ -144,8 +144,7 @@ async function modelCommand(control, command, id, values, question, selectChoice
     if (typeof employee !== 'string' || !/^[A-Za-z0-9._-]+$/.test(employee)) throw Error('Installed employee is unavailable.');
     const {agent} = await require('./management.cjs').callInstalledTool(request,employee,'CLI models list','p1_system',
       {action:'get_agent_settings',section:'overview',employee_id:employee});
-    return {...catalog,default_chat_model:agent?.providerSettings?.chatModel ?? null,
-      default_vision_model:agent?.providerSettings?.visionModel ?? null};
+    return {...catalog,default_chat_model:agent?.providerSettings?.chatModel ?? null};
   }
   if(command==='login'||command==='login-status')return control(command==='login'?'models-login':'models-login-status',{provider_id:id,...(command==='login-status'?{attempt_id:values.attempt}:values.reauth?{reauth:'true'}:{})});
   if (command === 'test') {

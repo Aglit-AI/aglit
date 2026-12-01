@@ -1539,11 +1539,6 @@ export function createSystemRouter(
                   typeof providerSettings.chatModel === 'string'
                     ? providerSettings.chatModel
                     : undefined,
-                visionProvider: normalizeProvider(providerSettings.visionProvider),
-                visionModel:
-                  typeof providerSettings.visionModel === 'string'
-                    ? providerSettings.visionModel
-                    : undefined,
               }
             : undefined;
 

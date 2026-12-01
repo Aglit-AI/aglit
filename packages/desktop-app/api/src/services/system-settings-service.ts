@@ -303,22 +303,12 @@ export class SystemSettingsService {
       sanitizedUpdates.providerSettings ?? {},
       'chatProvider'
     );
-    const visionProviderChangeRequested = Object.prototype.hasOwnProperty.call(
-      sanitizedUpdates.providerSettings ?? {},
-      'visionProvider'
-    );
 
     if (
       providerChangeRequested &&
       !Object.prototype.hasOwnProperty.call(sanitizedUpdates.providerSettings ?? {}, 'chatModel')
     ) {
       providerSettings.chatModel = undefined;
-    }
-    if (
-      visionProviderChangeRequested &&
-      !Object.prototype.hasOwnProperty.call(sanitizedUpdates.providerSettings ?? {}, 'visionModel')
-    ) {
-      providerSettings.visionModel = undefined;
     }
 
     const newSettings: SystemSettings = {
@@ -512,20 +502,6 @@ export class SystemSettingsService {
       if ('chatEndpointId' in updates.providerSettings) {
         const val = updates.providerSettings.chatEndpointId;
         ps.chatEndpointId = typeof val === 'string' ? val : undefined;
-      }
-
-      // Vision provider settings
-      if ('visionProvider' in updates.providerSettings) {
-        const val = updates.providerSettings.visionProvider;
-        ps.visionProvider = typeof val === 'string' ? (val as Provider) : undefined;
-      }
-      if ('visionModel' in updates.providerSettings) {
-        const val = updates.providerSettings.visionModel;
-        ps.visionModel = typeof val === 'string' ? val : undefined;
-      }
-      if ('visionEndpointId' in updates.providerSettings) {
-        const val = updates.providerSettings.visionEndpointId;
-        ps.visionEndpointId = typeof val === 'string' ? val : undefined;
       }
 
       // TTS provider settings

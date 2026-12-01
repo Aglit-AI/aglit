@@ -662,10 +662,6 @@
                         type: string
                       chatModel:
                         type: string
-                      visionProvider:
-                        type: string
-                      visionModel:
-                        type: string
                       enableAnywhereAccess:
                         type: boolean
                       remoteAccessDeviceId:
