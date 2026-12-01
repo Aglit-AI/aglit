@@ -15,9 +15,11 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 // Vite generations are not the only thing a backend retains: dependency
 // optimizer runs and module graphs still pile up between generation budgets
 // (measured 1.5 GB after 4.4 h, 4.4 GB after 30 h on Agle, mostly compressed).
+// A freshly warmed backend is already about 1 GB, so the ceiling sits above
+// that baseline and recycles roughly every six hours at the observed growth.
 // RSS hides compressed and swapped pages, so read the macOS footprint that
 // top reports and recycle through the same warm flip above a ceiling.
-const MEMORY_CEILING_MB = Number(process.env.AGLIT_DEV_WEB_MAX_MB) || 1024;
+const MEMORY_CEILING_MB = Number(process.env.AGLIT_DEV_WEB_MAX_MB) || 1800;
 const MEMORY_CHECK_MS = 2 * 60_000;
 const parseTopMemory = value => {
   const match = /^([\d.]+)([BKMG])/.exec(String(value || '').trim());
