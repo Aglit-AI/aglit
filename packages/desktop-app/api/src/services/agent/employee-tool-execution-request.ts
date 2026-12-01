@@ -114,6 +114,13 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
         typeof (req.body as any)?.context?.sessionId === 'string'
           ? (req.body as any).context.sessionId
           : undefined;
+      const callerSessionIds = new Set(
+        [sessionIdFromMeta, sessionIdFromParamsContext, sessionIdFromBodyContext, _meta.conversationSessionId]
+          .filter((value): value is string => typeof value === 'string')
+          .map(value => value.trim())
+          .filter(value => value && value !== 'hidden' && value.length <= 256),
+      );
+      const callerSessionId = callerSessionIds.size === 1 ? callerSessionIds.values().next().value : undefined;
       requestSessionId =
         sessionIdFromMeta || sessionIdFromParamsContext || sessionIdFromBodyContext;
       if (!requestSessionId) {
@@ -953,6 +960,7 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
         toolName,
         args,
         requestSessionId,
+        callerSessionId,
         sessionPath,
         _meta,
         tool,
