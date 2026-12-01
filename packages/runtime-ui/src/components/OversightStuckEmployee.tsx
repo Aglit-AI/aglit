@@ -224,9 +224,9 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
       onSendClick={() => void send()}
       followUpDisabled={locked} isLoadingOverride={busy === 'send'} placeholder="Tell it what to do…" /></div>
     {taskId ? <div className="space-y-2">
-      {/* One line at every width: a short Continue label and no wrapping. */}
+      {/* One line at every width: a short label and no wrapping. */}
       <div className="flex flex-nowrap items-center justify-end gap-1 sm:gap-2">
-        <TaskContinueButton disabled={locked} className={taskActionClass} onClick={sendContinue} label="Continue" />
+        <TaskContinueButton disabled={locked} className={taskActionClass} onClick={sendContinue} label="Continue Task" />
         <TaskActionPopup label={busy === 'cancel' ? 'Cancelling…' : 'Cancel Task'} disabled={locked}>
           {close => taskCancellationReasons.map(({ resolution, label }) => (
             <button key={resolution} type="button"
