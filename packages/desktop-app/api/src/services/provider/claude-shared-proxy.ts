@@ -1,5 +1,4 @@
 import { execFile } from 'node:child_process';
-import os from 'node:os';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { promisify } from 'node:util';
 import type { RuntimeApi } from '@aglit-ai/types';
@@ -38,7 +37,10 @@ const header = (value: unknown, limit = 1024): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= limit && /^[\x20-\x7e]+$/.test(value);
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
-const hostName = () => os.hostname().replace(/\.(?:local|lan)$/i, '') || 'the account host';
+/** Stands for the account host in a sentence the host writes. The requesting computer puts in
+ * the name it shows for that computer; the host's own network name means nothing to a person there. */
+const HOST = '{{account-host}}';
+const hostName = () => HOST;
 
 function errorResponse(status: number, type: string, message: string): Response {
   return new Response(JSON.stringify({ type: 'error', error: { type, message: CLAUDE_SHARED_MESSAGE_PREFIX + message } }),
@@ -236,7 +238,12 @@ export async function forwardSharedClaudeRequest(req: IncomingMessage, res: Serv
     // Claude Code handles them as usual. Anything else came from the relay or the host itself.
     const text = Buffer.from(await response.arrayBuffer().catch(() => new ArrayBuffer(0))).subarray(0, 65536).toString('utf8');
     let parsed: unknown; try { parsed = JSON.parse(text); } catch { parsed = undefined; }
-    if (isAnthropicError(parsed)) { await send(new Response(text, { status: response.status, headers: { 'content-type': 'application/json' } })); return; }
+    if (isAnthropicError(parsed)) {
+      const error = (parsed as { error: { message: string } }).error;
+      const named = error.message.includes(HOST);
+      if (named) error.message = error.message.split(HOST).join(await host());
+      await send(new Response(named ? JSON.stringify(parsed) : text, { status: response.status, headers: { 'content-type': 'application/json' } })); return;
+    }
     console.error('[ClaudeSharedProxy] Account host answered', response.status);
     await send(errorResponse(403, 'permission_error',
       `${await host()} could not serve this request (HTTP ${response.status}). Check that Aglit is open and online on that computer and that it still shares its Claude account, or choose another model account for this chat.`));
