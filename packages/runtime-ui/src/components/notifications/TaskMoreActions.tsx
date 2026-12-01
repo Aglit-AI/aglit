@@ -5,8 +5,10 @@ import { ActionResultLine, failedOutcome, type ActionOutcome } from './ActionRes
 import { useCancelTaskChat, useUpdateTask } from '../../hooks/useTasks';
 import { humanReviewCompletion, taskCancellationReasons, type TaskCancellationResolution } from '../tasks/taskStatus';
 import { TaskReassignForm } from '../tasks/TaskReassignForm';
-import { taskActionClass } from '../OversightStuckEmployee';
+import { glassButtonClass } from '../glass/LiquidGlass';
 
+/** The compact button every card's task actions use. */
+export const taskActionClass = `${glassButtonClass} min-h-11 min-w-0 whitespace-nowrap !px-2 !text-[11px] sm:!text-xs`;
 /** A text link, so the card's own decision stays the only prominent control. */
 const linkClass = 'inline-flex min-h-9 items-center gap-1 whitespace-nowrap text-xs font-medium ' +
   'text-[var(--aglit-color-secondary)] underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 ' +
@@ -16,17 +18,19 @@ const noTask = 'This chat has no task to complete or cancel.';
 
 /**
  * "More Actions" for the task behind a card that asks for something else (an approval or a
- * question). The link expands in place, under the card's own actions, into the same row a
+ * question, a stopped task, a review). The link sits at the bottom left and expands in place, under the card's own actions, into the same row a
  * stopped task shows: Cancel Task, Reassign, Mark Complete. Nothing floats over the card.
  * Cancel Task then asks why, and Reassign shows its form, in that same place.
  *
  * Returns the link and the expanding panel separately: the host puts the link in its action
  * row and the panel directly under that row.
  */
-export function useTaskMoreActions({ row, disabled = false, onResolved }: {
+export function useTaskMoreActions({ row, disabled = false, onResolved, extra }: {
   row: { deviceId: string; employeeId: string; sessionId: string; taskId?: string; ticketId?: string };
   disabled?: boolean;
   onResolved: () => void;
+  /** A card's own extra action, shown first in the expanded row (the review card's To-dos). */
+  extra?: ReactNode;
 }): { trigger: ReactNode; panel: ReactNode } {
   const { deviceId, employeeId, sessionId, taskId } = row;
   const scope = { deviceId, employeeId, sessionId };
@@ -66,6 +70,7 @@ export function useTaskMoreActions({ row, disabled = false, onResolved }: {
       {open && <div data-swipe-ignore role="group" aria-label="Task actions" className="space-y-2">
         {step === 'actions' && <div className={rowClass}>
           {!taskId && <span className="mr-auto min-w-0 truncate text-[11px] text-[var(--aglit-color-secondary)]">{noTask}</span>}
+          {extra}
           <button type="button" className={taskActionClass} disabled={locked || !taskId} onClick={() => setStep('cancel')}>Cancel Task</button>
           <button type="button" className={taskActionClass} disabled={locked} onClick={() => setStep('reassign')}>Reassign</button>
           <button type="button" className={`${taskActionClass} gap-1.5`} disabled={locked || !taskId} onClick={complete}>
