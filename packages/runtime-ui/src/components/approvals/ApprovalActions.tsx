@@ -1,8 +1,9 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { glassButtonClass, glassFieldClass, glassPrimaryClass, glassSecondaryClass } from '../glass/LiquidGlass';
+import { glassButtonClass, glassFieldClass, glassPrimaryClass } from '../glass/LiquidGlass';
 
 // Keep the shared touch target while giving approval actions a lighter footprint.
-const approvalButtonClass = `${glassButtonClass} !px-2.5 !text-xs`;
+// The same pair every notification card uses: plain glass, and primary glass for the main action.
+const approvalButtonClass = `${glassButtonClass} shrink-0`;
 
 /**
  * Reject and Approve for one pending approval, shared by the approval card and
@@ -48,7 +49,7 @@ export function ApprovalActions({
       }}
       className={`${glassFieldClass} resize-none`} />
     <div className="flex items-center justify-end gap-2">
-      <button type="button" className={`${approvalButtonClass} ${glassSecondaryClass}`} disabled={busy === 'reject'}
+      <button type="button" className={approvalButtonClass} disabled={busy === 'reject'}
         onClick={() => onRejectingChange(false)}>Cancel</button>
       <button type="submit" className={`${approvalButtonClass} ${glassPrimaryClass}`} disabled={!enabled || reasonMissing}>
         {busy === 'reject' ? 'Rejecting…' : rejectLabel}
@@ -59,7 +60,7 @@ export function ApprovalActions({
   return <div className="flex items-center justify-end gap-2">
     {leading}
     {extra}
-    <button type="button" data-testid="tool-approval-reject-button" className={`${approvalButtonClass} ${glassSecondaryClass}`}
+    <button type="button" data-testid="tool-approval-reject-button" className={approvalButtonClass}
       disabled={!enabled} onClick={() => onRejectingChange(true)}>{rejectLabel}</button>
     <button type="button" data-testid="tool-approval-approve-button" className={`${approvalButtonClass} ${glassPrimaryClass}`}
       disabled={!enabled} onClick={onApprove}>{busy === 'approve' ? 'Approving…' : approveLabel}</button>

@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { NotificationActions } from './notifications/NotificationActions';
-import { glassPrimaryClass } from './glass/LiquidGlass';
+import { glassButtonClass, glassPrimaryClass } from './glass/LiquidGlass';
 import { useNotificationTodo } from './notifications/ChatTodoButton';
 import { RuntimeAPI } from '../api/runtime-api';
 import { playHaptic } from '../utils/haptics';
-import { taskActionClass, useTaskMoreActions } from './notifications/TaskMoreActions';
+import { useTaskMoreActions } from './notifications/TaskMoreActions';
 import { sendTaskContinue, TaskContinueButton } from './tasks/TaskContinueButton';
 import { ActionResultLine, failedOutcome, type ActionOutcome } from './notifications/ActionResultLine';
 import type { OpenTodoChat } from './approvalOversightModel';
@@ -160,13 +160,13 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
           the person chooses Send Message, like Request changes on a review. */}
       <div className="flex flex-nowrap items-center gap-2">
         {more.trigger}
-        <button type="button" disabled={locked} aria-expanded={messageOpen} className={`${taskActionClass} ml-auto shrink-0`}
+        <button type="button" disabled={locked} aria-expanded={messageOpen} className={`${glassButtonClass} ml-auto shrink-0`}
           onClick={() => {
             if (messageOpen) { setMessageOpen(false); return; }
             flushSync(() => setMessageOpen(true));
             messageInputRef.current?.focus();
           }}>Send Message</button>
-        {taskId && <TaskContinueButton disabled={locked} className={`${taskActionClass} ${glassPrimaryClass} shrink-0`} onClick={sendContinue} label="Continue Task" />}
+        {taskId && <TaskContinueButton disabled={locked} className={`${glassButtonClass} ${glassPrimaryClass} shrink-0`} onClick={sendContinue} label="Continue Task" />}
       </div>
       {more.panel}
       {messageOpen && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
