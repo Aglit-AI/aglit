@@ -21,7 +21,7 @@ import { OversightClarification } from './OversightClarification';
 import { OversightReply } from './OversightReply';
 import { OversightReviewChat } from './OversightReviewChat';
 import { OversightStuckEmployee } from './OversightStuckEmployee';
-import { TaskActionsRow } from './notifications/TaskActionsRow';
+import { TaskMoreActions } from './notifications/TaskMoreActions';
 import { ChatScreenStage, glassPillClass, type StageChrome } from './notifications/ChatScreenStage';
 import { playHaptic } from '../utils/haptics';
 import { secondaryApprovalActionClass } from './approvalActionStyles';
@@ -280,9 +280,8 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
       canDecide busy={busy}
       onApprove={() => void onDecision(row, 'approve')} onReject={reason => void onDecision(row, 'reject', reason)}
       onDetails={() => setDetails(true)}
+      moreActions={<TaskMoreActions row={row} disabled={Boolean(busy)} onResolved={onResolved} />}
       frame={stage} />
-    {/* Same place as on every other card, kept quiet so Approve and Reject lead. */}
-    <TaskActionsRow row={row} disabled={Boolean(busy)} onResolved={onResolved} />
     {details && <ToolDetailDialog execution={buildExecutionFromPendingApprovalModel(pending)}
       pendingApproval={pending} approvalRequest={question} sessionId={sessionId} employeeId={employeeId} deviceId={deviceId}
       onClose={() => setDetails(false)} canDecide={false} resolveAssetUrl={scopeAsset}

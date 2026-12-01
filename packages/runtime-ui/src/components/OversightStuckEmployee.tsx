@@ -243,7 +243,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
             ticket={ticket} onOutcome={setOutcome} />}
         </TaskActionPopup>
         <button type="button" disabled={locked} className={`${taskActionClass} ${glassPrimaryClass} shrink-0 gap-1.5`}
-          onClick={completeTask}><Check size={15} className="shrink-0" aria-hidden="true" />{busy === 'complete' ? 'Completing…' : 'Complete Task'}</button>
+          onClick={completeTask}><Check size={15} className="shrink-0" aria-hidden="true" />{busy === 'complete' ? 'Completing…' : 'Mark Complete'}</button>
       </div>
       <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />
     </div> : <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />}
