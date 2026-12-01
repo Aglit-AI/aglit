@@ -279,8 +279,7 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
     <ApprovalCard approval={pending} question={question} preview={preview} header={chrome.header}
       canDecide busy={busy}
       onApprove={() => void onDecision(row, 'approve')} onReject={reason => void onDecision(row, 'reject', reason)}
-      onDetails={() => setDetails(true)}
-      moreActions={<TaskMoreActions row={row} disabled={Boolean(busy)} onResolved={onResolved} />}
+      moreActions={<TaskMoreActions row={row} disabled={Boolean(busy)} onResolved={onResolved} onDetails={() => setDetails(true)} />}
       frame={stage} />
     {details && <ToolDetailDialog execution={buildExecutionFromPendingApprovalModel(pending)}
       pendingApproval={pending} approvalRequest={question} sessionId={sessionId} employeeId={employeeId} deviceId={deviceId}
