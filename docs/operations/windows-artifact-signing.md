@@ -1,15 +1,12 @@
 # Windows Artifact Signing (Smart App Control)
 
-Windows Smart App Control (SAC) and WDAC check **every PE image Windows loads**
-(exe, dll, `.node`, `.pyd`), whenever and however it reached the disk. An
-unsigned Aglit Desktop runtime is blocked at its first image: on Iris (SAC On)
-CodeIntegrity events 3033/3077/3118 block `Aglit Computer Use (Staging).exe`
-5.0.21801, its helpers, Python and native addons, and the CLI launcher fails with
-`spawn UNKNOWN`. Self-signed certificates do not satisfy SAC.
+Windows Smart App Control (SAC) and WDAC check every PE image Windows loads,
+including executables, DLLs, `.node` and `.pyd` files. If the runtime fails
+with `spawn UNKNOWN`, check Windows Code Integrity events 3033, 3077 and 3118
+for blocked images. Self-signed certificates do not satisfy SAC.
 
-Allen chose **Azure Artifact Signing** (formerly Trusted Signing, Basic plan) on
-2026-11-24. The code path is in place but turned off by default. Windows builds
-stay unsigned (`unsigned-build-only`) until a runner's native input selects a
+Windows signing uses **Azure Artifact Signing** (formerly Trusted Signing).
+Windows builds stay unsigned (`unsigned-build-only`) until a runner's native input selects a
 certificate profile ([Switching a lane to signed](#switching-a-lane-to-signed)).
 
 ## 1. Azure setup (Allen; human-only)
@@ -27,9 +24,7 @@ Azure portal:
    costs about $0.005. Billing starts when the account is created and stops when
    it is deleted. Pick a region; the account's **Account URI** (for example
    `https://eus.codesigning.azure.net/`) is the endpoint.
-   Budget: one Desktop build signs about 90 files (see the
-   [inventory](#pe-inventory)), so 5,000 signatures covers about 50 Windows builds
-   a month. Check usage in the first week of continuous Staging builds.
+   Track actual signature usage during Staging builds before estimating capacity.
 4. **Grant yourself the `Artifact Signing Identity Verifier` role** on the account
    (Access control (IAM)). Without it the next step is greyed out.
 5. **Identity validation → Public Trust → Organization** for Aglit AI, Inc.
@@ -154,36 +149,6 @@ and `.ps1`, wired into `electron-builder.config.cjs` by `configure()`.
 - **No thumbprint pins.** Artifact Signing certificates last about 3 days and
   rotate, so this path pins publisher plus issuer, never a thumbprint. The older
   certificate-store path (`publisher.certificateThumbprint`) is unchanged.
-
-## PE inventory
-
-This is Desktop Staging 5.0.21801 on Iris (`…\runtimes\5.0.21801-ixU2V4\runtime`),
-130 PE files. 89 are unsigned; Aglit signs those. 41 already carry a vendor
-signature and are kept as they are.
-
-| Files (relative to the runtime) | Count | How it is signed |
-| --- | --- | --- |
-| `Aglit Computer Use (Staging).exe` | 1 | electron-builder pass (after icon/version edit) |
-| `ffmpeg.dll`, `libEGL.dll`, `libGLESv2.dll`, `vk_swiftshader.dll`, `vulkan-1.dll`, `dxcompiler.dll` (Electron) | 6 | tree pass |
-| `resources\elevate.exe` (NSIS helper) | 1 | electron-builder pass |
-| `resources\cli-proxy-api\cli-proxy-api.exe` (pinned OAuth proxy) | 1 | electron-builder pass; pin check allows the signature |
-| `resources\open-computer-use\dist\windows\amd64\open-computer-use.exe` (pinned) | 1 | tree pass; pin check allows the signature |
-| `resources\windows-system-prompt\PromptBroker.exe` | 1 | tree pass |
-| `resources\python-standalone\python\` `python.exe`, `pythonw.exe`, `python3.dll`, `python312.dll`, `vcruntime140*.dll`, venv launchers, `DLLs\*.pyd` (31), `DLLs\*.dll` incl. `sqlite3.dll` (6), Tcl DLLs (3), pip `distlib` launchers (6) | 54 | tree pass |
-| `app.asar.unpacked\dist-electron\desktop-app\{bin,native}\Windows*Helper.exe` (camera, audio, input, window enumeration) | 4 | electron-builder pass |
-| `app.asar.unpacked\node_modules\open-computer-use\dist\windows\{amd64,arm64}\open-computer-use.exe` | 2 | electron-builder pass |
-| `@ffmpeg-installer\win32-x64\ffmpeg.exe`, `@openai\codex…\codex-path\rg.exe`, `@qwen-code\…\ripgrep\x64-win32\rg.exe` | 3 | electron-builder pass |
-| Native addons: robotjs (2), sharp `.node` + libvips DLLs (4), node-pty `conpty*.node` (2), qwen audio-capture, wrtc, teddyzhu clipboard, better-sqlite3 (x64, arm64), classic-level (x64, ia32) | 15 | tree pass |
-| **Already vendor-signed (kept):** OpenJS `node.exe`; Anthropic `claude.exe`; OpenAI Codex exes/DLLs (30); Cloudflare `cloudflared.exe`; Google/Microsoft `gl` DLLs; Microsoft `d3dcompiler_47.dll`, `dxil.dll`, `conpty.dll`, `OpenConsole.exe`, `vcruntime140.dll` | 41 | none needed; still checked `Valid` |
-
-The tree pass doesn't go by this list: it signs whatever PE files the build
-contains, so files added later are covered too. The list is here to explain the
-signature count.
-
-To use fewer signatures, ship less instead of signing more: drop the arm64/ia32
-prebuilds and the duplicate `robotjs` build, which an x64 runtime never loads
-(about 6), and the pip `distlib` launchers. A PSF-signed python.org build in
-place of `python-standalone` would remove about 54.
 
 ## Known gaps
 
