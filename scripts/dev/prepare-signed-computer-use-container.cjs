@@ -7,6 +7,12 @@ const reviewed=require('../../packages/desktop-app/scripts/customer-dev-electron
 const {verifyElectronVendor}=require('../../packages/desktop-app/scripts/utils/electron-vendor-inventory.cjs');
 const {sha,privateDirectory}=require('./computer-use-native-selection.cjs');
 function containerPath(root=sourceRoot){return path.join(root,'packages/desktop-app/.cache/source-computer-use/dev/darwin-arm64',identity.productName+'.app');}
+// Same usage strings as the packaged Desktop build. Without NSLocalNetworkUsageDescription macOS never
+// prompts and silently denies local-network sockets (EHOSTUNREACH), which blocks guest VM SSH in Dev.
+const usageDescriptions=Object.freeze({NSLocalNetworkUsageDescription:require('../../packages/desktop-app/package.json').build.mac.extendInfo.NSLocalNetworkUsageDescription});
+function readInfo(app){return JSON.parse(cp.execFileSync('/usr/bin/plutil',['-convert','json','-o','-',path.join(app,'Contents/Info.plist')],{encoding:'utf8',timeout:10000}));}
+function missingUsageDescriptions(app){const info=readInfo(app);return Object.entries(usageDescriptions).filter(([key,value])=>info[key]!==value);}
+function writeUsageDescriptions(app){for(const [key,value]of Object.entries(usageDescriptions))cp.execFileSync('/usr/bin/plutil',['-replace',key,'-string',value,path.join(app,'Contents/Info.plist')],{stdio:'pipe',timeout:10000});}
 const requirement='=identifier "'+identity.appId+'" and anchor apple generic and certificate leaf[subject.OU] = "JXF6MR68Q8"';
 function verifyContainer(app=containerPath()){
  if(process.platform!=='darwin'||process.arch!=='arm64'||app!==containerPath()||fs.realpathSync(app)!==app)throw Error('Fixed original-host Dev arm64 container required');
@@ -44,11 +50,13 @@ async function refreshSignedContainerIcon(){
  if(process.env.AGLIT_MANAGED_DEVICE==='1'||process.env.AGLIT_LOCAL_GUEST==='1'||process.env.SKIP_CODE_SIGNING||process.env.CSC_NAME==='-')throw Error('Original-host company signed Dev container required');
  const app=containerPath();verifyContainer(app);assertNotInUse(app);
  const icon=path.join(sourceRoot,'assets/icons/icon-dev.icns'),target=path.join(app,'Contents/Resources/icon.icns');
- if(sha(fs.readFileSync(icon))===sha(fs.readFileSync(target)))return verifyContainer(app);
+ const missing=missingUsageDescriptions(app);
+ if(sha(fs.readFileSync(icon))===sha(fs.readFileSync(target))&&!missing.length)return verifyContainer(app);
+ if(missing.length)console.error('[dev-container] adding usage descriptions: '+missing.map(([key])=>key).join(', '));
  const lock=path.join(path.dirname(app),'.producer.lock'),backup=app+'.icon-backup-'+process.pid;fs.mkdirSync(lock,{mode:0o700});
  try{
   assertNotInUse(app);cp.execFileSync('/bin/cp',['-cR',app,backup],{stdio:'pipe',timeout:120000});
-  try{fs.copyFileSync(icon,target);await signContainer(app);return verifyContainer(app);}
+  try{fs.copyFileSync(icon,target);writeUsageDescriptions(app);await signContainer(app);return verifyContainer(app);}
   catch(error){assertNotInUse(app);const failed=app+'.icon-failed-'+process.pid;fs.renameSync(app,failed);fs.renameSync(backup,app);fs.rmSync(failed,{recursive:true,force:true});throw error;}
  }finally{fs.rmSync(backup,{recursive:true,force:true});fs.rmdirSync(lock);}
 }
@@ -77,6 +85,7 @@ async function prepareSignedContainer(){
   }
   fs.copyFileSync(path.join(sourceRoot,'assets/icons/icon-dev.icns'),path.join(app,'Contents/Resources/icon.icns'));
   cp.execFileSync('/usr/bin/plutil',['-replace','CFBundleIconFile','-string','icon.icns',info],{stdio:'pipe',timeout:10000});
+  writeUsageDescriptions(app);
   await signContainer(app);
   return verifyContainer(app);
  }finally{fs.rmdirSync(allocation);}

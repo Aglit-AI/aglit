@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp, Clock3, Loader2, Play, X } from 'lucide-react';
 
 import { executeTool } from '../../hooks/useToolsAPI';
+import { useChatCardOnScreen } from '../../hooks/useChatCardOnScreen';
 import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
 import { useTaskScheduleClock } from '../../hooks/useTaskScheduleClock';
 import { useLiveTaskChanges } from '../../hooks/internal/useLiveTaskChanges';
@@ -69,6 +70,14 @@ export function TaskAdmissionBanner({
   const [reviewOpen, setReviewOpen] = useState(false);
   const queryClient = useQueryClient();
   const identity = useTaskQueryIdentity();
+  const onScreen = useChatCardOnScreen(sessionId);
+  const canRead = Boolean(taskId) && identity.ready && onScreen;
+  const scope = {
+    employeeId,
+    ...(sessionId ? { sessionId } : {}),
+    ...(deviceId ? { deviceId } : {}),
+    persistExecution: false,
+  };
   const queryKey = taskId
     ? taskAdmissionKey(taskId, deviceId, sessionId, identity.key, employeeId)
     : ['task-admission', 'disabled'];
@@ -81,7 +90,7 @@ export function TaskAdmissionBanner({
   // reads every ten minutes on Agle, most taking over 2s, and approvals queued behind
   // them. Refresh from the task stream at most once a minute.
   useLiveTaskChanges(
-    Boolean(taskId) && identity.ready,
+    canRead,
     identity.key,
     // A pending reassignment re-reads on the next task notice instead of every 2.5s.
     [{ deviceId: deviceId || '', queryKey, minIntervalMs: reassigning ? 0 : 60_000 }],
@@ -89,47 +98,32 @@ export function TaskAdmissionBanner({
   );
   const query = useQuery({
     queryKey,
-    enabled: Boolean(taskId) && identity.ready,
+    enabled: canRead,
     staleTime: 60_000,
     retry: 1,
     queryFn: async () => {
       if (!taskId) return null;
-      const scope = {
-        employeeId,
-        ...(sessionId ? { sessionId } : {}),
-        ...(deviceId ? { deviceId } : {}),
-        persistExecution: false,
-      };
-      const [taskResult, runsResult, capacityResult] = await Promise.all([
-        executeTool({
-          toolName: 'p1_task',
-          args: { action: 'get', taskId },
-          ...scope,
-          x_aglit_ai_tool_reason: 'Read queued task status from Console',
-        }),
-        executeTool({
+      const taskResult = await executeTool({
+        toolName: 'p1_task',
+        args: { action: 'get', taskId },
+        ...scope,
+        x_aglit_ai_tool_reason: 'Read queued task status from Console',
+      });
+      if (!taskResult.success) throw new Error(taskResult.error || 'Unable to read task admission');
+      const task = record(record(taskResult.data).task);
+      const moved = ['committed', 'completed'].includes(record(task.reassignment).status);
+      const runsResult = moved
+        ? null
+        : await executeTool({
           toolName: 'p1_task',
           args: { action: 'list_runs', taskId },
           ...scope,
           x_aglit_ai_tool_reason: 'Read queued task runs from Console',
-        }),
-        executeTool({
-          toolName: 'p1_task',
-          args: { action: 'get_active_count' },
-          ...scope,
-          x_aglit_ai_tool_reason: 'Read employee capacity blockers from Console',
-        }),
-      ]);
-      if (!taskResult.success) throw new Error(taskResult.error || 'Unable to read task admission');
-      const task = record(record(taskResult.data).task);
-      const moved = ['committed', 'completed'].includes(record(task.reassignment).status);
-      if (!moved) {
-        for (const result of [runsResult, capacityResult]) {
-          if (!result.success) throw new Error(result.error || 'Unable to read task admission');
-        }
-      }
-      const runs = Array.isArray(record(runsResult.data).runs)
-        ? (record(runsResult.data).runs as Array<Record<string, any>>)
+        });
+      if (runsResult && !runsResult.success) throw new Error(runsResult.error || 'Unable to read task admission');
+      const runData = record(runsResult?.data).runs;
+      const runs = Array.isArray(runData)
+        ? (runData as Array<Record<string, any>>)
         : [];
       const sortedRuns = [...runs].sort(
         (left, right) => Date.parse(String(right.startedAt)) - Date.parse(String(left.startedAt))
@@ -150,7 +144,6 @@ export function TaskAdmissionBanner({
         durableState = record(record(detail.data).durable_state);
         activity = record(record(detail.data).activity);
       }
-      const capacity = record(capacityResult.data);
       return {
         task,
         durableState,
@@ -164,9 +157,6 @@ export function TaskAdmissionBanner({
           sessionId,
         }),
         retryingAfterFailure: String(sortedRuns[1]?.status).toLowerCase() === 'failed',
-        activeTasks: (Array.isArray(capacity.tasks) ? capacity.tasks : []) as ActiveTask[],
-        activeProviderCount: Number(capacity.activeProviderCount) || 0,
-        maxConcurrentProviders: Number(capacity.maxConcurrentProviders) || 0,
       };
     },
   });
@@ -203,12 +193,30 @@ export function TaskAdmissionBanner({
     .toLowerCase();
   const taskPaused = taskStatus === 'paused';
   const delegation = record(task.delegatedExecution) as DelegatedExecution;
-  const currentActive = query.data?.activeTasks.find(item => item.taskId === taskId);
   const durableState = query.data?.durableState ?? {};
-  const state = String(durableState.status ?? currentActive?.state ?? '');
-  const waitReason = String(durableState.wait_reason ?? currentActive?.waitReason ?? '');
+  const state = String(durableState.status ?? '');
+  const waitReason = String(durableState.wait_reason ?? '');
   const blockedForCapacity = state === 'waiting' && waitReason === 'max_concurrency';
   const blockedForResource = state === 'waiting' && waitReason === 'exclusive_resource_busy';
+  const capacityKey = ['task-admission-capacity', identity.key, employeeId, deviceId || 'local'];
+  const needsCapacity = canRead && (blockedForCapacity || blockedForResource);
+  useLiveTaskChanges(needsCapacity, identity.key,
+    [{ deviceId: deviceId || '', queryKey: capacityKey, minIntervalMs: 60_000 }], queryClient);
+  const capacity = useQuery({
+    queryKey: capacityKey,
+    enabled: needsCapacity,
+    staleTime: 60_000,
+    queryFn: async () => {
+      const result = await executeTool({
+        toolName: 'p1_task',
+        args: { action: 'get_active_count' },
+        ...scope,
+        x_aglit_ai_tool_reason: 'Read employee capacity blockers from Console',
+      });
+      if (!result.success) throw new Error(result.error || 'Unable to read employee capacity');
+      return record(result.data);
+    },
+  }).data;
   const hasPauseCondition = Boolean(durableState.wait_condition);
   const pauseCondition = record(durableState.wait_condition);
   const pauseActor = record(pauseCondition.pause_actor);
@@ -231,7 +239,8 @@ export function TaskAdmissionBanner({
       waitReason
     );
   const queued = state === 'waiting' || state === 'starting';
-  const otherActiveTasks = (query.data?.activeTasks ?? []).filter(
+  const activeTasks = (Array.isArray(capacity?.tasks) ? capacity.tasks : []) as ActiveTask[];
+  const otherActiveTasks = activeTasks.filter(
     item => item.taskId !== taskId && (item.state === 'running' || item.state === 'starting')
   );
 
@@ -373,9 +382,9 @@ export function TaskAdmissionBanner({
                   <X className="h-4 w-4" aria-hidden />
                 </button>
               </div>
-              {blockedForCapacity && query.data?.maxConcurrentProviders ? (
+              {blockedForCapacity && capacity?.maxConcurrentProviders ? (
                 <p className="mt-3 text-xs text-neutral-600">
-                  {query.data.activeProviderCount} of {query.data.maxConcurrentProviders} task slots
+                  {capacity.activeProviderCount} of {capacity.maxConcurrentProviders} task slots
                   are occupied. Running work will not be interrupted.
                 </p>
               ) : null}

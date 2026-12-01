@@ -18,7 +18,11 @@ function openOrangeTools() {
     try {
       fs.copyFileSync(lockFile, path.join(temp, 'package-lock.json'));
       fs.writeFileSync(path.join(temp, 'package.json'), JSON.stringify(lock.packages['']));
-      execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['ci', '--prefer-offline', '--no-audit', '--no-fund'], {
+      // Node refuses to spawn .cmd files without a shell (EINVAL), so Windows runs npm's JS entry with this Node.
+      const npmCli = path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js');
+      if (process.platform === 'win32' && !fs.existsSync(npmCli)) throw Error(`npm is not installed beside Node.js (${npmCli})`);
+      const [command, prefix] = process.platform === 'win32' ? [process.execPath, [npmCli]] : ['npm', []];
+      execFileSync(command, [...prefix, 'ci', '--prefer-offline', '--no-audit', '--no-fund'], {
         cwd: temp, stdio: 'inherit', env: { ...process.env, PATH: path.dirname(process.execPath) + path.delimiter + process.env.PATH },
       });
       try { fs.renameSync(temp, install); }

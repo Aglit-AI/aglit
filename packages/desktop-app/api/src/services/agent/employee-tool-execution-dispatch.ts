@@ -162,8 +162,11 @@ export async function dispatchEmployeeTool(
     crypto.randomUUID();
   state.toolStartTimeMs = Date.now();
   const preExecMs = state.toolStartTimeMs - executeStart;
+  const taskCaller = toolName === 'p1_task'
+    ? `, sessionId=${JSON.stringify(requestSessionId ?? null)}, employeeId=${JSON.stringify(employeeId)}`
+    : '';
   // Log ALL tool timings to file for debugging (async to not block)
-  const perfLog = `[${new Date().toISOString()}] ${toolPerformanceLabel(toolName, args)}: preExec=${preExecMs}ms\n`;
+  const perfLog = `[${new Date().toISOString()}] ${toolPerformanceLabel(toolName, args)}: preExec=${preExecMs}ms${taskCaller}\n`;
   appendToolPerformanceLog(perfLog);
   const toolExecutionId = state.toolExecutionIdForNonStreaming;
   const toolStartIso = new Date(state.toolStartTimeMs).toISOString();
@@ -569,7 +572,7 @@ export async function dispatchEmployeeTool(
     const execMs = Date.now() - state.toolStartTimeMs;
     // Log tool execution time to file (async to not block)
     appendToolPerformanceLog(
-      `[${new Date().toISOString()}] ${toolPerformanceLabel(toolName, args)}: exec=${execMs}ms, total=${Date.now() - executeStart}ms\n`
+      `[${new Date().toISOString()}] ${toolPerformanceLabel(toolName, args)}: exec=${execMs}ms, total=${Date.now() - executeStart}ms${taskCaller}\n`
     );
     return executionResult;
   }, {
@@ -616,9 +619,6 @@ export async function dispatchEmployeeTool(
       : toolDisplayName;
 
   const toolDurationMs = Date.now() - state.toolStartTimeMs;
-  console.log(
-    `[ToolLatency] tool_complete session=${requestSessionId ?? 'unknown'} tool=${toolName} durationMs=${toolDurationMs} toolExecutionId=${toolExecutionId}`
-  );
   emitToolEvent('tool_complete', {
     id: toolExecutionId,
     toolName,

@@ -10,6 +10,7 @@ import { RuntimeAPI } from '../api/runtime-api';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import { submitNativeInputAnswer } from './chat/nativeUserInputReply';
 import { NativeUserInputQuestion, NativeUserInputTakeover } from './chat/NativeUserInputResource';
+import { SuggestedReplyChip } from './chat/shared/SuggestedReplyChip';
 
 export function OversightClarification({ row, action, onBusyChange, onAnswered, onSkip, onSend }: {
   row: Extract<OversightItem, { kind: 'clarification' }>;
@@ -99,6 +100,9 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
   return <div className="space-y-3">
       {questions.length > 1 && <p className="text-xs text-[var(--aglit-color-secondary)]">Question {questionIndex + 1} of {questions.length}</p>}
       <p className="whitespace-pre-wrap break-words text-sm font-semibold leading-snug text-[var(--aglit-color-text)]"><NativeUserInputQuestion text={question.question} scope={resourceScope} /></p>
+      {!question.isSecret && options.length > 0 && <div data-swipe-ignore role="group" aria-label="Answer options" className="flex flex-wrap gap-2">
+        {options.map(option => <SuggestedReplyChip key={option.label} label={option.shown} title={option.description} disabled={busy} onClick={() => void submitReply(option.shown)} />)}
+      </div>}
       {action.approvalResource && <div data-swipe-ignore><NativeUserInputTakeover resource={action.approvalResource} scope={resourceScope} /></div>}
     <NotificationActions>
     <form className="space-y-2" onSubmit={event => {
@@ -115,7 +119,7 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
     </form>
     {!question.isSecret && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={row.sessionId}
       attachmentStorageKey={attachmentKey} followUpMessage={answer} onMessageChange={setAnswer}
-      suggestedFollowUps={options.map(option => option.shown)} onSendClick={override => void submitReply(override ?? answer)}
+      onSendClick={override => void submitReply(override ?? answer)}
       followUpDisabled={busy} isLoadingOverride={busy}
       placeholder={options.length ? 'Or write an answer…' : lastQuestion ? 'Answer…' : 'Answer, then next question…'} /></div>}
     {error && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>}

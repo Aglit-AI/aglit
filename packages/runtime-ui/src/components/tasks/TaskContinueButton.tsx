@@ -1,13 +1,17 @@
 import { useRef, useState } from 'react';
 import type { RuntimeAPI } from '../../api/runtime-api';
+import { SuggestedReplyChip } from '../chat/shared/SuggestedReplyChip';
+
+export const TASK_CONTINUE_MESSAGE = 'Continue task';
 
 export async function sendTaskContinue(
   client: Pick<RuntimeAPI, 'sendMessage'>,
   scope: { employeeId: string; sessionId: string; deviceId?: string | null },
   clientMessageId: string,
+  message = TASK_CONTINUE_MESSAGE,
 ) {
   const { employeeId, sessionId, deviceId } = scope;
-  const result = await client.sendMessage('Continue', employeeId, sessionId, { deviceId, clientMessageId });
+  const result = await client.sendMessage(message, employeeId, sessionId, { deviceId, clientMessageId });
   if (!result.success || result.sessionId !== sessionId) throw new Error('The message could not be confirmed.');
 }
 
@@ -16,10 +20,10 @@ export function TaskContinueButton({ onClick, disabled, className }: {
   disabled?: boolean;
   className: string;
 }) {
-  return <button type="button" onClick={onClick} disabled={disabled} className={className}>Continue</button>;
+  return <button type="button" onClick={onClick} disabled={disabled} className={className}>{TASK_CONTINUE_MESSAGE}</button>;
 }
 
-export function TaskChatContinueButton({ disabled, onSend, onError }: {
+export function TaskContinueSuggestion({ disabled, onSend, onError }: {
   disabled?: boolean;
   onSend: (clientMessageId: string) => Promise<void>;
   onError: (message: string) => void;
@@ -40,6 +44,5 @@ export function TaskChatContinueButton({ disabled, onSend, onError }: {
       onError(error instanceof Error ? error.message : 'Continue could not be sent.');
     }
   };
-  return <TaskContinueButton disabled={disabled || locked} onClick={() => void send()}
-    className="mb-2 min-h-9 rounded-full border border-[var(--aglit-color-border)] px-3 text-xs font-medium text-[var(--aglit-color-text)] disabled:opacity-50" />;
+  return <SuggestedReplyChip label={TASK_CONTINUE_MESSAGE} disabled={disabled || locked} onClick={() => void send()} />;
 }

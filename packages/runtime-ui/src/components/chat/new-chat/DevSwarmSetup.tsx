@@ -239,7 +239,7 @@ function DevSwarmChecklist({ employeeId, deviceId, teamId, path, onStartProjectC
           {(step.actions || step.ok === false && step.agent && onStartProjectChat) && <div className="flex shrink-0 flex-wrap items-center gap-2">
             {step.actions}
             {step.ok === false && step.agent && onStartProjectChat && <button type="button" className={small} disabled={!!busy}
-              title="Starts a chat that fixes this step" onClick={() => void startChat(setupBrief(path, setup, [step]), step.id)}>{busy === `chat:${step.id}` ? 'Starting…' : 'Fix'}</button>}
+              title="Opens a chat with a request to fix this step" onClick={() => void startChat(setupBrief(path, setup, [step]), step.id)}>{busy === `chat:${step.id}` ? 'Starting…' : 'Fix'}</button>}
           </div>}
         </div>
       </li>)}

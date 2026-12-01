@@ -310,7 +310,14 @@ async function retire(beforePrepare){
     // 'building' keeps the project page's reader working; the message says why it waits.
     writeStatus({state:'building',deferred_since:new Date(deferredSince).toISOString(),message:'Built; waiting for the running Dev app: '+reason});
     await wait(2000);continue;}
-   const deadline=Date.now()+60000;for(;;){if(closing)throw Error('Watcher closing');try{process.kill(pid,0);}catch(e){if(e.code==='ESRCH')break;throw e;}if(Date.now()>deadline)throw Error('Normal shutdown pending; preserving original process');await wait(250);}break;
+   // update-prepare confirmed no active work and agreed to quit. If its own
+   // shutdown path then hangs or throws (an old build's bug), waiting forever
+   // pins every future update to that old build. Send SIGTERM once after the
+   // grace period, then fail loudly instead of retrying silently.
+   const deadline=Date.now()+60000;let terminatedAt=0;for(;;){if(closing)throw Error('Watcher closing');try{process.kill(pid,0);}catch(e){if(e.code==='ESRCH')break;throw e;}
+    if(!terminatedAt&&Date.now()>deadline){log('Original process '+pid+' confirmed quit but did not exit in 60s; sending SIGTERM');try{process.kill(pid,'SIGTERM');}catch(e){if(e.code!=='ESRCH')throw e;}terminatedAt=Date.now();}
+    if(terminatedAt&&Date.now()-terminatedAt>30000){writeStatus({state:'error',message:'Running Dev app (pid '+pid+') agreed to quit but did not exit after SIGTERM; update blocked'});throw Error('Original process '+pid+' did not exit after SIGTERM; update blocked');}
+    await wait(250);}break;
   }
  }
  const survivingOriginals=originalPids().filter(alive);
@@ -492,16 +499,19 @@ async function rebuild(){
   catch(error){
    if(values.once||closing||error.code!=='AGLIT_SOURCE_COMPILE_FAILED')throw error;
    workingTreeFailed=true;workingTreeDetail=error.detail;
+   if(servingGeneration){
+    const commit=servingGeneration.sourceEntry&&committedSourceOf(path.resolve(path.dirname(servingGeneration.sourceEntry),'../..'));
+    const message='Working-tree build failed; running generation preserved until a source change';
+    writeStatus({state:'serving',serving:commit?'committed':'working-tree',commit:commit??undefined,app_pid:servingGeneration.pid,message,detail:error.detail});
+    throw Object.assign(Error(message),{code:'AGLIT_WORKING_TREE_BUILD_REJECTED'});
+   }
    // A follower folder (push-dev-source.cjs) already is committed source and has no
    // Git to take a snapshot from: wait for the next pushed commit instead of retrying.
    if(!fs.existsSync(path.join(source,'.git')))
     throw Object.assign(Error('Source compilation failed; this folder follows commits, so there is no committed fallback. Waiting for a source change'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT',detail:error.detail});
-   // One agent's broken uncommitted work must not hold every committed change
-   // back from Dev. The working-tree build is retried on the next change.
+   // Cold start can still use committed source. The working-tree build is
+   // retried on the next change.
    const commit=execFileSync('/usr/bin/git',['-C',source,'rev-parse','--verify','HEAD^{commit}'],{encoding:'utf8'}).trim();
-   const selectedEntry=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
-   if(committedSourceOf(path.resolve(path.dirname(selectedEntry),'../..'))===commit)
-    throw Object.assign(Error('Working-tree build failed; committed source '+commit.slice(0,10)+' already serving'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT',detail:error.detail,commit,serving:true});
    fs.rmSync(inputFile,{force:true});
    if(commit===failedCommittedSource)
     throw Object.assign(Error('Working-tree build failed; committed source '+commit.slice(0,10)+' also fails to build; waiting for a source change'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT',detail:error.detail,commit});
@@ -559,11 +569,13 @@ async function rebuild(){
   nativeSelection.withNativeSelection(root,()=>nativeSelection.assertReceipt(root,receipt));
   prepared=true;await command([...args,'--prepare-only'],launchEnv);
   assertCandidateCurrent();const relaunched=await retire(async pid=>{
+   if(pid!==originalNative?.pid)throw Error('Serving generation changed before native retirement');
    // Preparation and active work can outlast a later Show/Hide request.
    // Capture the exact retiring owner's latest intent immediately before quit.
    const latestWindow=await control(config,'status');
    if(latestWindow.pid!==pid||!['headed','headless'].includes(latestWindow.mode))throw Error('Original native window state changed');
    requestedWindowMode=latestWindow.mode;lastVerifiedWindowMode=latestWindow.mode;
+   assertCandidateCurrent();
   });
   if(!relaunched)await replacementAdmission();
   if(closing)return;
@@ -593,9 +605,9 @@ async function rebuild(){
    catch(error){log('Retired generation cleanup deferred; running app preserved: '+error.message);break;}
   }
  }catch(e){log(e.message);
-  if(e.code!=='AGLIT_NATIVE_UPDATE_DEFERRED'&&e.code!=='AGLIT_CANDIDATE_NEVER_READY')writeStatus({state:e.serving?'serving':'failed',serving:e.serving?'committed':undefined,commit:e.commit,message:e.message,detail:e.detail});
+  if(!['AGLIT_NATIVE_UPDATE_DEFERRED','AGLIT_CANDIDATE_NEVER_READY','AGLIT_WORKING_TREE_BUILD_REJECTED'].includes(e.code))writeStatus({state:'failed',commit:e.commit,message:e.message,detail:e.detail});
   // Nothing new to serve: stay armed for the next source change, no retry loop.
-  if(['AGLIT_NATIVE_UPDATE_DEFERRED','AGLIT_COMMITTED_SOURCE_CURRENT','AGLIT_CANDIDATE_NEVER_READY'].includes(e.code)){nativeReloadRequested=followNativeChanges;pending=false;}
+  if(['AGLIT_NATIVE_UPDATE_DEFERRED','AGLIT_COMMITTED_SOURCE_CURRENT','AGLIT_CANDIDATE_NEVER_READY','AGLIT_WORKING_TREE_BUILD_REJECTED'].includes(e.code)){nativeReloadRequested=followNativeChanges;pending=false;}
   else if(!values.once&&!closing){pending=true;retryDelay=Math.min(60000,Math.max(5000,retryDelay*2));log('Retrying source update in '+retryDelay+'ms');}
   // A compiler failure before preparation cannot have selected this payload.
   try{const selected=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;

@@ -89,26 +89,24 @@ export function ResponsiveOverlayMenuItem({
   icon,
   label,
   subtitle,
+  href,
   onClick,
   danger = false,
 }: {
   icon?: ReactNode;
   label: ReactNode;
   subtitle?: ReactNode;
+  href?: string;
   onClick: () => void;
   danger?: boolean;
 }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`group flex min-h-12 w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-950/70 ${
-        danger
-          ? 'text-rose-700 hover:bg-rose-50'
-          : 'text-neutral-700 hover:bg-neutral-100 hover:text-neutral-950'
-      }`}
-      data-responsive-overlay-menu-item="true"
-    >
+  const className = `group flex min-h-12 w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left no-underline transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-950/70 ${
+    danger
+      ? 'text-rose-700 hover:bg-rose-50'
+      : 'text-neutral-700 hover:bg-neutral-100 hover:text-neutral-950'
+  }`;
+  const content = (
+    <>
       {icon ? (
         <span
           className={`flex h-9 w-9 flex-none items-center justify-center rounded-xl border ${
@@ -124,6 +122,34 @@ export function ResponsiveOverlayMenuItem({
         <span className="truncate text-sm font-semibold">{label}</span>
         {subtitle ? <span className="truncate text-xs text-neutral-500">{subtitle}</span> : null}
       </span>
+    </>
+  );
+  if (href) {
+    return (
+      <a
+        href={href}
+        role="menuitem"
+        onClick={event => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+          event.preventDefault();
+          onClick();
+        }}
+        className={className}
+        data-responsive-overlay-menu-item="true"
+      >
+        {content}
+      </a>
+    );
+  }
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={onClick}
+      className={className}
+      data-responsive-overlay-menu-item="true"
+    >
+      {content}
     </button>
   );
 }

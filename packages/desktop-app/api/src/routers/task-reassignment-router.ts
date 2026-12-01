@@ -7,6 +7,7 @@ import type { FileStorageManager } from '../services/core/file-storage-manager';
 import { currentModelOwner } from '../services/provider/user-model-connections';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
 import { readEnrolledAccountDevices, personalDeviceEnrollmentTeam } from '../services/remote/personal-device-enrollment';
+import { readNativeMemoryClientEnrollment } from '../services/remote/native-memory-client-enrollment';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { receiveTaskReassignment } from '../services/devices/task-reassignment-receiver';
 import { REASSIGNMENT_PROJECT_NOT_READY } from '../services/devices/task-reassignment-project';
@@ -52,10 +53,19 @@ export function createTaskReassignmentRouter(storage: FileStorageManager) {
         const team = await personalDeviceEnrollmentTeam(storage, getLocalSessionDeviceId(), devices);
         const peers = devices.filter(device => device.publicKeyFingerprint === fingerprint &&
           team?.computers.some(peer => peer.deviceId === device.deviceId));
-        if (peers.length !== 1 || peers[0].deviceId === getLocalSessionDeviceId() ||
-            sourceDeviceId && sourceDeviceId !== peers[0].deviceId)
+        // Computers sign with either their device key or a team client certificate
+        // issued by that computer (same admission as employee task create).
+        let source = peers.length === 1 ? peers[0].deviceId : undefined;
+        if (!source && !peers.length && team) {
+          let failure = 'unknown';
+          const certificate = await readNativeMemoryClientEnrollment(storage, remote.remoteSession!, reason => { failure = reason; });
+          const issuer = certificate && team.computers.find(peer => peer.deviceId === certificate.issuerDeviceId);
+          if (issuer) source = issuer.deviceId;
+          else console.warn('[TaskReassignment] Source denied: signer is neither a team computer nor an enrolled team client (' + failure + ')');
+        }
+        if (!source || source === getLocalSessionDeviceId() || sourceDeviceId && sourceDeviceId !== source)
           throw Error('Original enrolled source computer required');
-        sourceDeviceId = peers[0].deviceId;
+        sourceDeviceId = source;
         abort.signal.throwIfAborted();
       };
       // Identity failures are access denials. Everything else in a transfer is a
@@ -78,6 +88,7 @@ export function createTaskReassignmentRouter(storage: FileStorageManager) {
           return void res.status(500).json({ error: 'Task reassignment failed on the destination',
             code: failure.name === 'AbortError' ? 'source_disconnected' : 'destination_failed' });
         }
+        if (!conflict) console.warn('[TaskReassignment] Access denied: ' + (error instanceof Error ? error.message : String(error)));
         res.status(conflict ? 409 : 403).json({
           error: conflict ? 'Task reassignment conflict or resources unavailable' : 'Task reassignment access denied',
           ...(conflict && failure.code === REASSIGNMENT_PROJECT_NOT_READY ? { code: REASSIGNMENT_PROJECT_NOT_READY } : {}),

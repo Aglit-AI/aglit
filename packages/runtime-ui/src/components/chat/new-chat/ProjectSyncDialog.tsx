@@ -14,6 +14,7 @@ import { ProjectDirectoryPicker } from './ProjectDirectoryPicker';
 import { ProjectRemoval } from './ProjectRemoval';
 import { projectName } from './projectDirectory';
 import { rememberProjectsHost } from '../../../utils/appNavigation';
+import { AskOncallButton } from './AskOncallButton';
 
 type Props = {
   employeeId: string | null;
@@ -29,14 +30,20 @@ type Props = {
   onSelect(path: string): void;
   onCommitLocalChanges?(path: string): Promise<void>;
   onStartProjectChat?: import('./ReviewChatProgress').StartReviewChat;
+  /** Opens a new fullscreen chat with the message in the composer, unsent. */
+  onPrefillProjectChat?(path: string, message: string): Promise<void>;
+  onAskOncall?(): void;
+  askingOncall?: boolean;
+  // Beside a chat the tab is not part of the chat URL; start on this ?view= value instead.
+  besideChatView?: string;
   onClose(): void;
 };
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--aglit-color-border)] px-3 py-2 text-sm text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500';
 const projectViews = ['Setup', 'Review', 'Pipelines', 'Wiki', 'Incidents'] as const;
 
-function readProjectView(): typeof projectViews[number] {
-  const view = new URLSearchParams(window.location.search).get('view');
+function readProjectView(requested?: string | null): typeof projectViews[number] {
+  const view = requested ?? new URLSearchParams(window.location.search).get('view');
   if (view === 'pipelines') return 'Pipelines';
   if (view === 'wiki') return 'Wiki';
   if (view === 'incidents') return 'Incidents';
@@ -44,11 +51,12 @@ function readProjectView(): typeof projectViews[number] {
   return 'Review';
 }
 
-export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectLabel, projects = [], preferenceError, supported = true, standalone = false, employeeSelector, onSelect, onCommitLocalChanges, onStartProjectChat, onClose }: Props) {
-  const [projectView, setProjectView] = useState(readProjectView);
+export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectLabel, projects = [], preferenceError, supported = true, standalone = false, employeeSelector, onSelect, onCommitLocalChanges, onStartProjectChat, onPrefillProjectChat, onAskOncall, askingOncall = false, besideChatView, onClose }: Props) {
+  const [projectView, setProjectView] = useState(() => readProjectView(besideChatView));
+  const urlScoped = standalone && besideChatView === undefined;
   const [projectPicker, setProjectPicker] = useState<'select' | 'add' | null>(null);
   useEffect(() => {
-    if (!standalone) return;
+    if (!urlScoped) return;
     // Notification taps and Back can change tabs while this page stays mounted.
     const syncProjectView = () => {
       if (/^\/projects\/*$/.test(window.location.pathname)) {
@@ -59,27 +67,27 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
     };
     window.addEventListener('popstate', syncProjectView);
     return () => window.removeEventListener('popstate', syncProjectView);
-  }, [standalone]);
+  }, [urlScoped]);
   useEffect(() => {
     if (standalone && employeeId && deviceId && path && !preferenceError) rememberProjectsHost(deviceId);
   }, [standalone, employeeId, deviceId, path, preferenceError]);
   useEffect(() => {
     // /projects?project=<path> (from Notifications → Deploys) opens that project once.
-    if (!standalone || !employeeId) return;
+    if (!urlScoped || !employeeId) return;
     const url = new URL(window.location.href), requested = url.searchParams.get('project');
     if (!requested) return;
     url.searchParams.delete('project');
     window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
     if (requested !== path) onSelect(requested);
-  }, [standalone, employeeId, path, onSelect]);
+  }, [urlScoped, employeeId, path, onSelect]);
   useEffect(() => {
     // Chats started from a tab return to it with Back, so the tab lives in the URL.
-    if (!standalone) return;
+    if (!urlScoped) return;
     const url = new URL(window.location.href), value = projectView.toLowerCase();
     if (url.searchParams.get('view') === value) return;
     url.searchParams.set('view', value);
     window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
-  }, [standalone, projectView]);
+  }, [urlScoped, projectView]);
   const [view, setView] = useState<'changes' | 'projects' | 'new'>(path ? 'changes' : 'projects');
   const [previousView, setPreviousView] = useState<'changes' | 'projects'>(path ? 'changes' : 'projects');
   useEffect(() => {
@@ -110,7 +118,7 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
       {standalone && <MergeSteps key={`steps:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path}
         active={projectView === 'Review'} onStartProjectChat={onStartProjectChat}
         review={<DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded collapseLocalChanges onCommitLocalChanges={onCommitLocalChanges}
-          onDemonstrate={onStartProjectChat ? (feature, onStarted) => onStartProjectChat(path, demoMessage(path, feature), `Demonstrate ${feature.title}`, onStarted, true) : undefined} />} />}
+          onDemonstrate={onStartProjectChat ? (feature, onStarted) => onStartProjectChat(path, demoMessage(path, feature), `Oncall · Demonstrate ${feature.title}`, onStarted, 'beside-projects') : undefined} />} />}
       {!standalone && <DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded />}
     </div>;
   const picker = view !== 'changes' && employeeId && <div className="px-4 py-4 sm:px-6">
@@ -122,6 +130,7 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
       {projectView !== 'Pipelines' && <div className="flex items-center gap-2 px-4 py-3 sm:px-6" role="group" aria-label="Project context">
         <div className="min-w-0"><ProjectPickerButton path={path} label={projectLabel} disabled={!employeeId} open={projectPicker === 'select'} onClick={() => setProjectPicker('select')} /></div>
         <button type="button" className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)]" onClick={() => setProjectPicker('add')}><Plus size={15} aria-hidden="true" />Add project</button>
+        {onAskOncall && path ? <AskOncallButton className="ml-auto" busy={askingOncall} onClick={onAskOncall} /> : null}
       </div>}
       <div className="px-4 sm:px-6">
         <DialogTabs label="Project views" value={projectView}
@@ -131,7 +140,7 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
       {projectView !== 'Pipelines' && !employeeId && <p role="status" className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Connecting to your projects…</p>}
       {projectView !== 'Pipelines' && employeeId && !path && !preferenceError && <p className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Select a project to see its views.</p>}
       {employeeId && path && projectView === 'Setup' && <DevSwarmSetup key={`setup:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path}
-        onStartProjectChat={onStartProjectChat} onOpenView={setProjectView} />}
+        onStartProjectChat={onPrefillProjectChat} onOpenView={setProjectView} />}
       {employeeId && path && projectView === 'Setup' && <ProjectRemoval key={`remove:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} name={projectLabel || projectName(path)} />}
       {projectView === 'Pipelines' && <div className="py-4"><ManagementSettings view="pipelines" /></div>}
       {employeeId && path && projectView === 'Wiki' && <ProjectWiki key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} />}

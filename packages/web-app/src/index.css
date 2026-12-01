@@ -32,7 +32,7 @@
 
 html,
 body {
-  background-color: #fff;
+  background-color: var(--aglit-color-canvas, #fff);
   background-image: none;
   background-position: top center;
   background-repeat: no-repeat;

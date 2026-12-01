@@ -71,6 +71,8 @@ import { useWebChatAttentionNotifications } from './hooks/useWebChatAttentionNot
 import { useWebPushNotifications } from './hooks/useWebPushNotifications';
 import { NewChatPage } from './pages/NewChatPage';
 import { DeferredTasksPage, preloadTasksPage } from './components/tasks/DeferredTasksPage';
+import { useChatCompanionPageStore } from './stores/chatCompanionPageStore';
+import { PageStreamThumbnailLabel, pageStreamFrameProps, usePageStreamFrame } from './components/chat/live-stream/PageStream';
 import { useAgentStore } from './stores/agentStore';
 import { View, resolveActiveView, usePageStore } from './stores/pageStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
@@ -213,6 +215,8 @@ export default function App(props: AppProps = {}) {
         window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
       } else if (requested === 'teams') {
         useSettingsStore.getState().openSettings('teams');
+      } else if (requested === 'account') {
+        useSettingsStore.getState().openSettings('account');
       } else if (requested === 'devices') {
         useSettingsStore.getState().openSettings('devices');
       }
@@ -423,6 +427,11 @@ function AppShell({
   const effectiveView = remoteScoped ? effectiveRemoteView : currentView;
   const isTasksSurface = effectiveView === 'tasks';
   const isChatSurface = ['new-chat', 'home', 'chat'].includes(effectiveView);
+  // A chat opened from Tasks shows the board as a page stream: the mounted Tasks page is laid
+  // over the chat's stage, or scaled into its thumbnail, instead of being rendered twice.
+  const tasksPageStream = usePageStreamFrame('tasks', isChatSurface);
+  const showTasksBesideChat = Boolean(isChatSurface && tasksPageStream);
+  const setPageStreamLayer = useChatCompanionPageStore(state => state.setLayer);
   // Defer the unused Tasks graph on first launch, then retain its mounted state.
   const [hasMountedTasksOnce, setHasMountedTasksOnce] = useState(isTasksSurface);
   useEffect(() => { if (isTasksSurface) setHasMountedTasksOnce(true); }, [isTasksSurface]);
@@ -1849,12 +1858,25 @@ function AppShell({
                   className="relative z-10 h-full w-full"
                   style={usesWindowsDragRegions ? undefined : { WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                 >
-                  {(isTasksSurface || hasMountedTasksOnce) && <div
-                    aria-hidden={!isTasksSurface || undefined}
-                    className={`absolute inset-0 ${isTasksSurface ? '' : 'invisible pointer-events-none'}`}
-                  >
-                    <DeferredTasksPage active={isTasksSurface} />
-                  </div>}
+                  {(isTasksSurface || hasMountedTasksOnce || showTasksBesideChat) && (() => {
+                    // Beside the chat, the board is a page stream: over the stage, or scaled into its thumbnail.
+                    const besideChat = showTasksBesideChat && tasksPageStream ? pageStreamFrameProps(tasksPageStream) : null;
+                    return <div
+                      {...besideChat}
+                      aria-hidden={besideChat ? besideChat['aria-hidden'] : !isTasksSurface || undefined}
+                      className={besideChat
+                        // The chat page already shows the workspace header, so the board drops its own copy.
+                        ? `${besideChat.className} [&_.aglit-tasks-surface]:!min-h-0 [&_.aglit-remote-workspace-header]:hidden`
+                        : `absolute inset-0 ${isTasksSurface ? '' : 'invisible pointer-events-none'}`}
+                    >
+                      <div className="flex h-full w-full min-h-0 flex-col" style={besideChat ? tasksPageStream?.inner : undefined}>
+                        <DeferredTasksPage active={isTasksSurface || showTasksBesideChat} />
+                      </div>
+                      {besideChat && !tasksPageStream?.onStage && <PageStreamThumbnailLabel page="tasks" />}
+                    </div>;
+                  })()}
+                  {/* Page streams owned by the chat page (Projects) portal here so they never remount. */}
+                  <div ref={setPageStreamLayer} className="contents" />
                   {(isChatSurface || isTasksSurface || hasMountedNewChatOnce) && (
                     <div
                       data-aglit-persistent-chat-spa-surface="true"

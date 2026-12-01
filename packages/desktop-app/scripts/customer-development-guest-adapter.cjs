@@ -23,11 +23,28 @@ async function readBytes(file,maximum=128*1024**2){
 function directory(file,native=true){if(windows){if(native)windowsCustody.admitWindowsDirectory(file,false);else{const s=fs.lstatSync(file);if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync.native(file).toLowerCase()!==file.toLowerCase())throw Error('Canonical Desktop output required')}return}const s=fs.lstatSync(file);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||s.mode&0o022||fs.realpathSync(file)!==file)throw Error('Owned Desktop output is required');}
 async function closeNativeSnapshots(){if(nativeSnapshots){const previous=nativeSnapshots;nativeSnapshots=undefined;nativeSnapshotCount=0;await previous.close()}}
 
+// Synced projects intentionally omit .git, so enumerate the same public paths
+// from disk. Excluded segments match the git-based selection below.
+const excludedSegment=s=>/^(?:node_modules|dist(?:-.*)?|\.cache|\.git|coverage|proof|workspaces|\.build|\.dev|\.turbo|\.nx)$/.test(s)||s.startsWith('.env');
+function listSyncedSource(){
+ const out=[];const visit=relative=>{const full=path.join(root,relative);let s;try{s=fs.lstatSync(full)}catch{return}
+  if(s.isSymbolicLink())return;if(s.isFile()){out.push(relative);return}if(!s.isDirectory())return;
+  for(const name of fs.readdirSync(full)){if(excludedSegment(name))continue;visit(relative+'/'+name);if(out.length>10000)return}};
+ for(const p of [...exact,...prefixes])visit(p);return out;
+}
 async function prepareDevelopmentSource(){
- const baseCommit=cp.execFileSync(windows?'git':'/usr/bin/git',['-C',root,'rev-parse','HEAD'],{encoding:'utf8',timeout:5000}).trim();if(!/^[a-f0-9]{40}$/.test(baseCommit))throw Error('Source checkout required');
- const deleted=new Set(cp.execFileSync(windows?'git':'/usr/bin/git',['-C',root,'ls-files','--deleted','-z','--',...exact,...prefixes],{timeout:10000,maxBuffer:16*1024**2}).toString('utf8').split('\0').filter(Boolean));
- const selected=cp.execFileSync(windows?'git':'/usr/bin/git',['-C',root,'ls-files','--cached','--others','--exclude-standard','-z','--',...exact,...prefixes],{timeout:10000,maxBuffer:16*1024**2}).toString('utf8').split('\0').filter(Boolean).filter(p=>
-  !deleted.has(p)&&!p.split('/').some(s=>/^(?:node_modules|dist(?:-.*)?|\.cache|\.git|coverage|proof|workspaces|\.build|\.dev)$/.test(s)||s.startsWith('.env'))&&!/[\\\r\n\x00]/.test(p)&&!p.split('/').some(s=>!s||s==='.'||s==='..')).sort();
+ const synced=!fs.existsSync(path.join(root,'.git'));let baseCommit,selected;
+ const admit=p=>!p.split('/').some(excludedSegment)&&!/[\\\r\n\x00]/.test(p)&&!p.split('/').some(s=>!s||s==='.'||s==='..');
+ if(synced){
+  selected=listSyncedSource().filter(admit).sort();
+  const declared=String(process.env.AGLIT_DEPLOY_SOURCE_COMMIT||'').trim().toLowerCase();
+  baseCommit=/^[a-f0-9]{40}$/.test(declared)?declared:sha(Buffer.from(selected.join('\0'))).slice(0,40);
+  console.warn('[dev] Synced project has no .git; selected '+selected.length+' Desktop source files from disk and using '+(declared===baseCommit?'AGLIT_DEPLOY_SOURCE_COMMIT':'a source-listing digest')+' as the development base commit.');
+ }else{
+  baseCommit=cp.execFileSync(windows?'git':'/usr/bin/git',['-C',root,'rev-parse','HEAD'],{encoding:'utf8',timeout:5000}).trim();if(!/^[a-f0-9]{40}$/.test(baseCommit))throw Error('Source checkout required');
+  const deleted=new Set(cp.execFileSync(windows?'git':'/usr/bin/git',['-C',root,'ls-files','--deleted','-z','--',...exact,...prefixes],{timeout:10000,maxBuffer:16*1024**2}).toString('utf8').split('\0').filter(Boolean));
+  selected=cp.execFileSync(windows?'git':'/usr/bin/git',['-C',root,'ls-files','--cached','--others','--exclude-standard','-z','--',...exact,...prefixes],{timeout:10000,maxBuffer:16*1024**2}).toString('utf8').split('\0').filter(Boolean).filter(p=>!deleted.has(p)&&admit(p)).sort();
+ }
  if(!selected.length||selected.length>10000)throw Error('Bounded public Desktop source required');let total=0;
  const files=[];for(const p of selected){const b=await readBytes(path.join(root,p));if((total+=b.length)>512*1024**2)throw Error('Desktop source budget exceeded');files.push({path:p,bytes:b.length,sha256:sha(b)})}
  const raw=Buffer.from(JSON.stringify({kind:'aglit-local-development-source-v1',baseCommit,files})),base=path.join(root,'packages/desktop-app/.dev'),out=path.join(base,'source-manifests');

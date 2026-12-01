@@ -171,7 +171,20 @@ function storeBuildCache(key) {
 
 async function main() {
   const skipObfuscation = process.argv.includes('--skip-obfuscation');
-  const sourceCommit = git(['rev-parse', 'HEAD']);
+  // Synced Dev followers (push-dev-source) intentionally have no .git; only the
+  // desktop Dev build may take the commit from the follower marker, and its
+  // receipt is always dirty so SDK publication still rejects it.
+  const desktopBuild = process.argv.includes('--desktop-build-cache');
+  const followMarker = path.join(ROOT_DIR, '..', '..', '.aglit-dev-follow.json');
+  const hasGit = (() => { try { git(['rev-parse', '--git-dir']); return true; } catch { return false; } })();
+  let sourceCommit;
+  if (hasGit) sourceCommit = git(['rev-parse', 'HEAD']);
+  else {
+    const marker = desktopBuild && fs.existsSync(followMarker) ? JSON.parse(fs.readFileSync(followMarker, 'utf8')) : null;
+    if (marker?.kind !== 'aglit-dev-follow-v1' || !/^[a-f0-9]{40}$/.test(marker.commit || '')) throw new Error('SDK build needs a git checkout, or a desktop Dev build in a push-dev-source follower');
+    sourceCommit = marker.commit;
+    console.log('SDK build in a synced Dev follower at ' + sourceCommit.slice(0, 10) + ' (receipt marked dirty)');
+  }
 
   console.log('Building SDK for production...');
 
@@ -261,9 +274,9 @@ async function main() {
   if (cacheKey && buildCacheKey(skipObfuscation) === cacheKey) storeBuildCache(cacheKey);
   }
 
-  if (git(['rev-parse', 'HEAD']) !== sourceCommit) throw new Error('SDK source changed during its build');
+  if (hasGit && git(['rev-parse', 'HEAD']) !== sourceCommit) throw new Error('SDK source changed during its build');
   const scopedPaths = SOURCE_PATHS.map(name => '../../' + name);
-  const sourceDirty = Boolean(git(['diff', 'HEAD', '--name-only', '--', ...scopedPaths]) || git(['ls-files', '--others', '--exclude-standard', '--', ...scopedPaths]));
+  const sourceDirty = !hasGit || Boolean(git(['diff', 'HEAD', '--name-only', '--', ...scopedPaths]) || git(['ls-files', '--others', '--exclude-standard', '--', ...scopedPaths]));
   const files = {};
   function inventory(directory) {
     for (const item of fs.readdirSync(directory, {withFileTypes: true})) {

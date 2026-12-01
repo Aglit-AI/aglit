@@ -6,7 +6,9 @@ import { MarkdownRenderer } from '../../MarkdownRenderer';
 import { appendSessionAssetDeviceScope } from '../../shared/secureMediaRouting';
 import { useProjectReadScope } from './project-read-cache';
 
-export type StartReviewChat = (path: string, message: string, title?: string, onStarted?: (sessionId: string) => void, stayOnReview?: boolean) => Promise<void>;
+/** Where the started chat appears: the chat page, inline on the review, or fullscreen beside Projects. */
+export type ProjectChatView = 'chat' | 'review' | 'beside-projects';
+export type StartReviewChat = (path: string, message: string, title?: string, onStarted?: (sessionId: string) => void, view?: ProjectChatView) => Promise<void>;
 
 type Props = {
   employeeId: string;

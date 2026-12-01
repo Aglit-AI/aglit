@@ -26,6 +26,7 @@ import {
   Maximize2,
   Paperclip,
   Play,
+  RotateCcw,
   Video,
 } from 'lucide-react';
 
@@ -359,6 +360,25 @@ export const resolveMessageContentText = (content: unknown, depth = 0): string =
     return resolveMessageContentText(record.parts, depth + 1);
   }
   return '';
+};
+
+const DESKTOP_RESTART_NOTICE =
+  'A Desktop restart interrupted this turn. Continue the unfinished work in this chat. Check the existing conversation and the results of in-progress tools before repeating an operation. Check current approval and question requests; if a request was lost during restart, ask again. A restart does not grant approval.';
+
+// The provider prompt module is Node CommonJS and cannot load in the browser;
+// the suffix match below already tolerates an attribution prefix.
+const visibleDesktopRestartText = (value: string): string =>
+  typeof value === 'string' ? value.trim() : '';
+
+export const isDesktopRestartNotice = (message: {
+  role?: string;
+  content?: unknown;
+}): boolean => {
+  if (message.role !== 'user') return false;
+  const text = visibleDesktopRestartText(resolveMessageContentText(message.content));
+  if (text === DESKTOP_RESTART_NOTICE) return true;
+  const notice = text.indexOf(DESKTOP_RESTART_NOTICE);
+  return notice >= 0 && text.slice(notice + DESKTOP_RESTART_NOTICE.length).trim() === '';
 };
 
 const formatAttachmentUrl = (
@@ -820,6 +840,15 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   if (isTaskAutomation) {
     return (
       <AgentHintCard text={stripPastedTags(resolveMessageContentText(message.content))} />
+    );
+  }
+  if (isDesktopRestartNotice(message)) {
+    return (
+      <div className="px-1 sm:px-3" data-desktop-restart-entry>
+        <TaskActivityCard icon={RotateCcw} navigation={null}>
+          <span className="whitespace-pre-wrap">{DESKTOP_RESTART_NOTICE}</span>
+        </TaskActivityCard>
+      </div>
     );
   }
   if (props.item.data.metadata?.source === 'task_message') {
@@ -1334,7 +1363,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
               className={`${isTodoCompletedOnlyCard ? '' : 'mt-3 '}rounded-lg border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-raised)] px-3 py-2 text-xs text-[var(--aglit-color-text)]`}
             >
               <ul className="space-y-1">
-                {completedTodoProofItems.map(storedItem => {
+                {completedTodoProofItems.map((storedItem, proofIndex) => {
                   const proofExecution = session.toolExecutions?.find(tool => tool.id === storedItem.proofExecutionId);
                   const imagePath = storedItem.proofImagePath ?? resolveTodoProofImagePath(proofExecution, Object.values(completionProofStreams ?? {}));
                   const item = { ...storedItem, proofImagePath: imagePath };
@@ -1343,7 +1372,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                       proofExecution.toolName === 'mini_computer.local_tool' && proofExecution.arguments?.action === 'terminal_execute');
                   return (
                   <li
-                    key={item.id}
+                    key={`${item.id}:${proofIndex}`}
                     data-completion-kind={item.kind ?? 'todo'}
                     className="flex items-start gap-2"
                   >

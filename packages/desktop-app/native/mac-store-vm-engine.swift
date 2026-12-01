@@ -22,6 +22,15 @@ func emit(_ phase: String, _ code: EngineFailure? = nil) {
     if let code { value["code"] = code.rawValue }
     if let data = try? JSONSerialization.data(withJSONObject:value,options:[.sortedKeys]) { FileHandle.standardOutput.write(data + Data([10])) }
 }
+// Recovery notes go to a private append-only log inside the VM directory.
+// stdout carries only the event contract and any stderr byte is a contract
+// violation for the Electron owner, so neither stream is used for diagnostics.
+func note(_ directory: String, _ message: String) {
+    let fd = open(directory + "/engine-recovery.log",O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW,0o600)
+    guard fd >= 0 else { return }; defer { close(fd) }
+    let line = Data((ISO8601DateFormatter().string(from:Date()) + " " + message + "\n").utf8)
+    _ = line.withUnsafeBytes { write(fd,$0.baseAddress,line.count) }
+}
 // Reuses the repository's flat-string native-frame parser. Unknown and decoded
 // duplicate keys are rejected before any native identity or filesystem access.
 func frame(_ data: Data, keys: Set<String>) throws -> [String: String] {
@@ -623,6 +632,14 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
             do { try self.startAgentListener() } catch { emit("failed",.custody) }
         }
         let savedPath = directory + "/state.vzvmsave"
+        // A suspend writes the saved state before committing state.json. If the
+        // engine was killed between the two, the save was never committed and the
+        // disk is still authoritative, so discard it and cold-start visibly.
+        var uncommitted = stat()
+        if lstat(savedPath,&uncommitted) == 0 && !FileManager.default.fileExists(atPath:directory + "/state.json") {
+            try require(uncommitted.st_mode & S_IFMT == S_IFREG && uncommitted.st_uid == getuid() && unlink(savedPath) == 0,.custody)
+            note(directory,"discarded uncommitted saved state (no state.json); cold-starting from disk")
+        }
         if FileManager.default.fileExists(atPath:savedPath) {
             let metadata = try Held(directory + "/state.json",maximum:8192); defer { close(metadata.fd) }
             let saved = try frame(metadata.bytes(maximum:8192),keys:["kind","vmId","configurationSha256","stateSha256"])
@@ -673,7 +690,17 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
         // Relative socket names avoid the Darwin Unix path bound, with cwd fixed
         // inside this private VM process, never the Electron main process.
         try require(FileManager.default.changeCurrentDirectoryPath(directory),.custody)
-        var existing = stat(); try require(lstat("agent.sock",&existing) != 0 && errno == ENOENT,.custody)
+        var existing = stat()
+        if lstat("agent.sock",&existing) == 0 {
+            // Only remove our own private socket that nothing is listening on.
+            try require(existing.st_mode & S_IFMT == S_IFSOCK && existing.st_uid == getuid() && existing.st_mode & 0o077 == 0,.custody)
+            let probe = socket(AF_UNIX,SOCK_STREAM,0); try require(probe >= 0,.custody)
+            var probeAddress = agentAddress()
+            let connected = withUnsafePointer(to:&probeAddress) { $0.withMemoryRebound(to:sockaddr.self,capacity:1) { Darwin.connect(probe,$0,socklen_t(MemoryLayout<sockaddr_un>.size)) } }
+            let refused = connected != 0 && errno == ECONNREFUSED; close(probe)
+            try require(refused && unlink("agent.sock") == 0,.custody)
+            note(directory,"removed stale agent socket left by a previous engine")
+        } else { try require(errno == ENOENT,.custody) }
         let fd = socket(AF_UNIX,SOCK_STREAM,0); try require(fd >= 0,.custody)
         var address = agentAddress()
         let result = withUnsafePointer(to:&address) { $0.withMemoryRebound(to:sockaddr.self,capacity:1) { Darwin.bind(fd,$0,socklen_t(MemoryLayout<sockaddr_un>.size)) } }

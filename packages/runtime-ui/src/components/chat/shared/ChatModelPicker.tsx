@@ -447,7 +447,11 @@ export function ChatModelPicker({ compact = false, leadingControl, ...props }: C
     const timer = window.setTimeout(() => catalog.refresh(), 5000);
     return () => window.clearTimeout(timer);
   }, [awaitingAccount, newAccount, catalog.data]);
-  const close = () => { setOpen(false); setOpenCatalog(undefined); trigger.current?.focus({ preventScroll: true }); };
+  const close = (restoreFocus = true) => {
+    setOpen(false);
+    setOpenCatalog(undefined);
+    if (restoreFocus) trigger.current?.focus({ preventScroll: true });
+  };
   return <div className={compact
     ? `absolute bottom-full right-0 z-40 flex max-w-full items-center gap-1 pb-1 ${open || setupTarget !== null ? '' : 'invisible group-focus-within/model-shortcut:visible'}`
     : 'relative min-w-0'}>

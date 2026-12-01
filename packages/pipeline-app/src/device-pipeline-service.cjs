@@ -1148,7 +1148,7 @@ function createDevicePipelineService(options = {}) {
     // Capture the controller owner before dispatch, including remote steps.
     // Notification availability never gates an admitted build.
     if(options.agentAdapter?.notifyStepCompleted && options.agentAdapter.getStepNotificationScope) {
-      try { attempt.notificationScope=await options.agentAdapter.getStepNotificationScope(); }
+      try { attempt.notificationScope=await options.agentAdapter.getStepNotificationScope({repositoryUrl:repo(run.repositoryId).repositoryUrl}); }
       catch { /* No audience is safer than sending to a later signed-in account. */ }
     }
     // Recheck after awaited preparation/notification work, before recording admission.

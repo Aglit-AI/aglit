@@ -8,7 +8,7 @@ import { createCustomerLocalOsOwner } from './customer-local-os-owner';
 import { LocalMacGuestController } from './local-mac-guest';
 import { CustomerMacStoreCustody } from './customer-mac-store-custody';
 import { admitDesktopMacVmRuntime } from './customer-mac-store-runtime';
-import { describeVmErrorChain } from './vm-error-chain';
+import { describeVmErrorChain, userFacingVmMessage } from './vm-error-chain';
 
 const namespace = 'customer-mac-store-guest-v1';
 const bootstrapKey = 'desktop-runtime-ready';
@@ -82,40 +82,51 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
       if(state==='unallocated'||state==='unresolved')return success(state);
       if(state==='setup-stopped')return success(state);
       return success(await context.ready()?state:state==='stopped'?'setup-stopped':'unresolved');
-    }catch{return success('unresolved');}
+    }catch(error){
+      console.warn(`[Desktop macOS VM] Inspect failed: ${describeVmErrorChain(error)}`);
+      return success('unresolved');
+    }
   }
 
   async function connect(computer:VmComputer,provision:boolean):Promise<VmResult> {
     let stage = 'open profile';
+    const started = Date.now();
+    const label = `[Desktop macOS VM] ${computer.id.slice(0, 8)}`;
+    const elapsed = () => `${((Date.now() - started) / 1000).toFixed(1)}s`;
+    const step = (next: string) => { stage = next; console.info(`${label} ${provision ? 'setup' : 'start'}: ${next} (${elapsed()})`); };
+    console.info(`${label} ${provision ? 'setup' : 'start'}: ${stage}`);
     try{
       const context=await open(computer,provision);
       if(!context)return failed('The original macOS VM profile is unavailable.');
       if (provision) {
-        stage = 'reconcile setup';
+        step('reconcile setup');
         const original = await context.custody.current();
         if (original.state === 'new' || (original.state === 'setup' && await context.custody.inspectDesktop() === 'setup-stopped')) {
-          stage = 'prepare native VM and enroll guest';
+          step('prepare native VM and enroll guest');
           await context.custody.create(computer.resources);
         } else if (original.state !== 'enrolled' || await context.custody.inspectDesktop() !== 'stopped')
           return failed('The original macOS VM could not confirm it was safe to resume setup.');
       } else if(!await context.ready())return failed('Finish setup for the original macOS VM before restarting it.');
-      stage = 'load enrolled guest options';
+      step('load enrolled guest options');
       const options=await context.custody.options();
       if (provision) {
-        stage = 'verify disk capacity';
+        step('verify disk capacity');
         await context.custody.ensureDesktopDisk(computer.resources.diskGB);
       }
-      stage = 'verify original VM identity';
+      step('verify original VM identity');
       if(options.vmId!==`aglit-${computer.id}`)throw Error('Original Desktop VM identity changed');
-      stage = 'start guest runtime';
+      step('start guest runtime');
       const runtime=await context.controller.start(options);
       if(runtime.status.state!=='ready'||runtime.status.vmId!==options.vmId)throw Error('Original VM runtime has not started');
-      stage = 'save readiness';
+      step('save readiness');
       await context.storage.put(namespace,bootstrapKey,options.vmId);
+      console.info(`${label} ready after ${elapsed()}`);
       return success(undefined);
     }catch(error){
-      console.error(`[Desktop macOS VM] Startup failed: ${stage}: ${describeVmErrorChain(error)}`);
-      return failed(`The macOS VM or its guest runtime could not finish starting (${stage}). The original files were preserved.`);
+      console.error(`[Desktop macOS VM] Startup failed: ${stage} after ${elapsed()}: ${describeVmErrorChain(error)}`);
+      const detail=userFacingVmMessage(error);
+      return failed(detail?`${detail} The original files were preserved.`
+        :`The macOS VM or its guest runtime could not finish starting (${stage}). The original files were preserved.`);
     }
   }
 
@@ -125,7 +136,8 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
         input.assertRuntime();
         await admit();
         return success(undefined);
-      } catch {
+      } catch (error) {
+        console.warn(`[Desktop macOS VM] Unavailable: ${describeVmErrorChain(error)}`);
         return unavailable();
       }
     },

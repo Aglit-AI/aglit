@@ -150,14 +150,14 @@ export function EmployeePageHeader({
       window.dispatchEvent(new PopStateEvent('popstate', { state }));
     });
   };
-  const moreItems: { id: string; label: string; icon: React.ReactNode; run: () => void; active?: boolean }[] = [];
+  const moreItems: { id: string; label: string; icon: React.ReactNode; href?: string; run: () => void; active?: boolean }[] = [];
   moreItems.push({
     id: 'account', label: 'Account',
-    icon: <User className="h-4 w-4" aria-hidden="true" />, run: openAccount,
+    icon: <User className="h-4 w-4" aria-hidden="true" />, href: '/?settings=account', run: openAccount,
   });
   moreItems.push({
     id: 'teams', label: 'Teams',
-    icon: <Users className="h-4 w-4" aria-hidden="true" />, run: () => openSettings('teams'),
+    icon: <Users className="h-4 w-4" aria-hidden="true" />, href: '/?settings=teams', run: () => openSettings('teams'),
   });
   if (onNewTask || newTaskHref) {
     moreItems.push({
@@ -168,12 +168,14 @@ export function EmployeePageHeader({
   if (onToggleTasks || tasksHref) {
     moreItems.push({
       id: 'tasks', label: 'Tasks', icon: <ListTodo className="h-4 w-4" aria-hidden="true" />, active: tasksOpen,
-      run: () => onToggleTasks ? onToggleTasks() : navigateTo(tasksHref!),
+      href: tasksHref || '/tasks',
+      run: () => onToggleTasks ? onToggleTasks() : navigateTo(tasksHref || '/tasks'),
     });
   }
   if (showProjects) {
     moreItems.push({
       id: 'projects', label: 'Projects', icon: <FolderOpen className="h-4 w-4" aria-hidden="true" />,
+      href: '/projects',
       run: () => navigateTo('/projects'),
     });
   }
@@ -181,7 +183,12 @@ export function EmployeePageHeader({
     moreItems.push({
       id: 'virtual-machines', label: 'Virtual machines',
       icon: <Monitor className="h-4 w-4" aria-hidden="true" />,
-      run: () => window.location.assign('/setup/local-employee'),
+      // Route in place: a document reload re-enters startup before auth settles
+      // and the setup view was redirected back to New chat.
+      run: () => {
+        window.history.pushState(window.history.state, '', '/setup/local-employee');
+        window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+      },
     });
   }
 
@@ -331,7 +338,7 @@ export function EmployeePageHeader({
       >
         <div role="menu" aria-label="Menu">
           {moreItems.map(item => (
-            <ResponsiveOverlayMenuItem key={item.id} icon={item.icon} label={item.label}
+            <ResponsiveOverlayMenuItem key={item.id} icon={item.icon} label={item.label} href={item.href}
               onClick={() => {
                 setMoreOpen(false);
                 item.run();

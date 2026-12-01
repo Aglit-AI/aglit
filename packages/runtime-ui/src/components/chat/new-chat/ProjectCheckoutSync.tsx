@@ -178,7 +178,7 @@ function ScopedProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStart
   const conflictRef = result?.merging ?? `origin/${status?.base_branch ?? 'master'}`;
   const resolve = () => run('resolve', async () => {
     if (!status || !onStartProjectChat) return;
-    await onStartProjectChat(path, resolvePrompt(status, conflicts, conflictRef), 'Resolve sync conflicts', setResolutionChat, true);
+    await onStartProjectChat(path, resolvePrompt(status, conflicts, conflictRef), 'Resolve sync conflicts', setResolutionChat, 'review');
   });
   if (!status) return error ? <p role="alert" className="text-xs text-[var(--aglit-color-secondary)]">Checkout status unavailable: {error}</p>
     : <div aria-hidden="true" className="h-[74px] animate-pulse rounded-lg bg-[var(--aglit-color-raised)]" />;

@@ -1,5 +1,6 @@
 'use strict';
 const { spawn } = require('node:child_process');
+const { existsSync } = require('node:fs');
 const path = require('node:path');
 
 async function setupSsh(control, ui) {
@@ -19,7 +20,12 @@ async function sshCommand(control, command, values, question, input, authenticat
   if (command === 'list') return control('ssh-discover');
   if (['on','off'].includes(command)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
   if (command === 'status') return control('ssh-status');
-  if (process.platform !== 'darwin') throw Error('Aglit SSH connections require a macOS client. Run this command from an authorized Mac.');
+  const windows = process.platform === 'win32';
+  if (!windows && process.platform !== 'darwin') throw Error('Aglit SSH connections require a macOS or Windows client.');
+  const ssh = windows
+    ? path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'OpenSSH', 'ssh.exe')
+    : '/usr/bin/ssh';
+  if (windows && !existsSync(ssh)) throw Error('Microsoft OpenSSH Client is missing. Ask your device administrator to make the Windows optional feature available.');
   const port = values['smb-port'];
   if (port !== undefined && (!/^[1-9][0-9]{3,4}$/.test(port) || Number(port) < 1024 || Number(port) > 65535 ||
     values.command || input !== undefined)) throw Error('Use --smb-port with a local port from 1024 to 65535 and no SSH command');
@@ -32,6 +38,8 @@ async function sshCommand(control, command, values, question, input, authenticat
   const projectId = values['smb-project'];
   if (projectId !== undefined && (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(projectId) ||
       !port || share !== undefined || user !== undefined)) throw Error('Use --smb-project PROJECT_ID with --smb-port PORT');
+  if (windows && (projectId !== undefined || share !== undefined))
+    throw Error('SSH-based SMB mounting requires macOS. On Windows, use project Sync to mount a registered project.');
   const endpoint = { device_id: command, ...(projectId ? { project_id: projectId } : {}), ...(port === undefined ? {} : { purpose: 'smb3' }) };
   let connection = await control('ssh-connect', { ...endpoint, ...authentication });
   if (connection.authentication_required) {
@@ -43,11 +51,11 @@ async function sshCommand(control, command, values, question, input, authenticat
   if (connection.authentication_required || !/^[a-f0-9-]{36}$/.test(connection.tunnel_id ?? '')) throw Error('SSH authentication did not complete');
   // ProxyCommand is interpreted by the local OpenSSH shell. Quote fixed local
   // executable paths; no user command/device value is interpolated into it.
-  const quote = value => "'" + value.replace(/%/g, '%%').replace(/'/g, "'\\''") + "'";
+  const quote = value => windows ? '"' + value.replace(/%/g, '%%') + '"' : "'" + value.replace(/%/g, '%%').replace(/'/g, "'\\''") + "'";
   const proxy = [process.execPath, path.join(__dirname, 'ssh-proxy.cjs'), connection.tunnel_id].map(quote).join(' ');
-  const configPath = value => '"' + value.replace(/%/g, '%%').replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
-  const args = ['-F','/dev/null','-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','StrictHostKeyChecking=yes',
-    '-o','UserKnownHostsFile='+configPath(connection.known_hosts_file),'-o','GlobalKnownHostsFile=/dev/null',
+  const configPath = value => '"' + (windows ? value.replace(/\\/g, '/') : value.replace(/\\/g, '\\\\')).replace(/%/g, '%%').replace(/"/g, '\\"') + '"';
+  const args = ['-F',windows ? 'NUL' : '/dev/null','-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','StrictHostKeyChecking=yes',
+    '-o','UserKnownHostsFile='+configPath(connection.known_hosts_file),'-o',windows ? 'GlobalKnownHostsFile=none' : 'GlobalKnownHostsFile=/dev/null',
     '-o','IdentityAgent=none','-o','ForwardAgent=no',
     // The source closes a private stream after 30s without bytes, and the account
     // relay does not forward WebSocket pings. Encrypted OpenSSH keepalives are
@@ -74,7 +82,7 @@ async function sshCommand(control, command, values, question, input, authenticat
       return await require('./smb-project-mount.cjs').mountProject(args, port, mount.share, mount.user, mount.secret_file);
     }
     if (share !== undefined) return await require('./smb-project-mount.cjs').mountProject(args, port, share, user);
-    const child = spawn('/usr/bin/ssh', args, { stdio: [input === undefined ? 'inherit' : 'pipe', 'inherit', 'inherit'] });
+    const child = spawn(ssh, args, { stdio: [input === undefined ? 'inherit' : 'pipe', 'inherit', 'inherit'] });
     if (input !== undefined) {
       // The chat body stays out of the remote command and process arguments.
       child.stdin.on('error', () => {});

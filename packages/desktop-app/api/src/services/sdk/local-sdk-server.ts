@@ -92,6 +92,16 @@ const ensureIpcDir = (dirPath: string): void => {
     fs.mkdirSync(dirPath, { recursive: true, mode: 0o700 });
     if (process.platform !== 'win32') {
       fs.chmodSync(dirPath, 0o700);
+      // The bootstrap token reader also requires a private profile directory.
+      // Electron creates userData as 0755, which made every authenticated
+      // readiness probe fail until the candidate timed out.
+      const profileDir = path.dirname(dirPath);
+      const profile = fs.lstatSync(profileDir);
+      if (profile.isDirectory() && !profile.isSymbolicLink() &&
+          profile.uid === process.getuid?.() && (profile.mode & 0o077)) {
+        fs.chmodSync(profileDir, 0o700);
+        console.info('[LocalSDK] Restricted profile directory to owner-only access');
+      }
     }
   } catch (error) {
     console.warn('⚠️ [LocalSDK] Failed to create IPC directory:', error);

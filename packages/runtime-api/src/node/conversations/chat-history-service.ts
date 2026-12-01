@@ -3,7 +3,12 @@ import { isBackgroundChatFailure, messageIdentityKey, paginateFromNewest, pagina
 import { employeeStoragePath, readInstalledEmployeeIdentity } from '../identity/installed-employee-identity';
 import { NativeSessionStore } from '../../../provider/session-store.cjs';
 import { assertCanonicalChatScope } from './canonical-chat-scope';
-import { readSessionConfigText, readSessionConfigTextAsync, readSessionFileTextAsync } from './session-config-cache';
+import {
+  invalidateSessionDirectory,
+  readSessionConfigText,
+  readSessionConfigTextAsync,
+  readSessionFileTextAsync,
+} from './session-config-cache';
 import { projectTaskMessageTimelineEntry } from './task-message-presentation';
 import { readCanonicalStandupSessionNames } from './canonical-standup-chat';
 import {
@@ -5520,6 +5525,7 @@ ${toolsList}
       }
       await this.runtime.closeTerminalSession(sessionId);
       fs.rmSync(sessionPath, { recursive: true, force: true });
+      invalidateSessionDirectory(sessionPath);
       this.invalidateRecentConversationResponses();
       this.clearCache();
       verboseLog(`🗑️  [SessionHistoryService] Deleted session: ${sessionId}`);
@@ -5694,6 +5700,7 @@ ${toolsList}
         await this.runtime.closeTerminalSession(path.basename(sessionPath));
         // Delete the session directory recursively
         fs.rmSync(sessionPath, { recursive: true, force: true });
+        invalidateSessionDirectory(sessionPath);
         if (this.isWarmSessionStub(sessionPath)) {
           stubCount++;
         } else {

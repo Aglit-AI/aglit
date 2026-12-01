@@ -1601,6 +1601,7 @@ try {
   // Only import Electron if we're in an Electron context
   const electron = require('electron');
   BrowserWindow = electron.BrowserWindow;
+  nativeTheme = electron.nativeTheme;
   Menu = electron.Menu;
   Notification = electron.Notification;
   Tray = electron.Tray;
@@ -8252,6 +8253,10 @@ async function initializeServices() {
             if (isFrameAsset && res.statusCode >= 200 && res.statusCode < 400) {
               return;
             }
+            // Health checks are polled continuously and are not read by agents.
+            if (req.method === 'GET' && req.path === '/health' && res.statusCode < 400) {
+              return;
+            }
             console.log(`📋 ${req.method} ${req.path} ${res.statusCode} ${duration}ms`);
           });
           next();
@@ -8405,8 +8410,8 @@ async function initializeServices() {
       }) ? await import('./customer-host-session') : undefined;
       const customerRuntime = customerHostModule?.isCustomerHostRuntime();
       const profile = process.env.AGLIT_USER_DATA_PATH;
-      const isDirectVmOwner = () => (app.isPackaged || (process.platform === 'darwin' &&
-        process.arch === 'arm64' && process.env.AGLIT_LOCAL_DESKTOP_VM === '1')) &&
+      // Every Desktop build (Store or downloaded) owns VM setup; local Dev opts in.
+      const isDirectVmOwner = () => (app.isPackaged || process.env.AGLIT_LOCAL_DESKTOP_VM === '1') &&
         !customerHostModule && !isCustomerVmOnlyHost() &&
         process.env.AGLIT_LOCAL_GUEST !== '1' && process.env.AGLIT_MANAGED_RUNTIME !== '1' &&
         !parseBoolEnv(process.env.AGLIT_MANAGED_DEVICE, false) && !process.env.AGLIT_MANAGED_DEVICE_ID?.trim() &&
@@ -8421,8 +8426,7 @@ async function initializeServices() {
           },
         }));
       }
-      if (profile && isDirectVmOwner() && process.platform === 'win32' && process.arch === 'x64' &&
-          !(process as NodeJS.Process & { windowsStore?: boolean }).windowsStore) {
+      if (profile && isDirectVmOwner() && process.platform === 'win32' && process.arch === 'x64') {
         const { hasDesktopWindowsVmManifest } = await import('./desktop-windows-vm-runtime');
         if (hasDesktopWindowsVmManifest()) {
           const { createDesktopWindowsVmModule } = await import('./desktop-windows-vm-module');
@@ -8432,7 +8436,7 @@ async function initializeServices() {
               if (!isDirectVmOwner()) throw new Error('Original Desktop VM owner required');
             },
           }));
-        }
+        } else console.warn('[Desktop VM] Windows VM engine manifest is missing from this build');
       }
       const customerAccounts = customerRuntime && customerHostModule
         ? (await import('./customer-local-accounts')).mountCustomerLocalAccounts(storageManager, () => {
@@ -9217,10 +9221,17 @@ async function initializeServices() {
       BaseRouter.registerGlobalIPCHandler(isOwnedLocalProductFrame);
       ipcMain.removeHandler('desktop-vm:available');
       ipcMain.handle('desktop-vm:available', async (event: IpcMainInvokeEvent) => {
-        if (process.platform !== 'darwin' || !profile || !isDirectVmOwner() ||
-            !isOwnedLocalProductFrame(event.sender, event.senderFrame)) return false;
+        const vmPlatform = process.platform === 'darwin' || process.platform === 'win32' ? process.platform : null;
+        const gate = !vmPlatform ? 'platform' : !profile ? 'profile' : !isDirectVmOwner() ? 'owner'
+          : !isOwnedLocalProductFrame(event.sender, event.senderFrame) ? 'frame' : null;
+        if (gate || !vmPlatform || !profile) {
+          console.warn(`[Desktop VM] Setup unavailable: ${gate} check failed`);
+          return false;
+        }
         const { desktopVmModule } = await import('../api/src/services/computers/vm');
-        const admission = await desktopVmModule(profile, 'darwin')?.checkAvailability?.();
+        const module = desktopVmModule(profile, vmPlatform);
+        if (!module) console.warn(`[Desktop VM] Setup unavailable: no ${vmPlatform} VM engine registered`);
+        const admission = await module?.checkAvailability?.();
         return admission?.ok === true && isDirectVmOwner() &&
           isOwnedLocalProductFrame(event.sender, event.senderFrame);
       });
@@ -9229,7 +9240,7 @@ async function initializeServices() {
         const sender = event.sender;
         const frame = event.senderFrame;
         const assertFrame = () => {
-          if (process.platform !== 'darwin' || !isDirectVmOwner() || !isOwnedLocalProductFrame(sender, frame) ||
+          if ((process.platform !== 'darwin' && process.platform !== 'win32') || !isDirectVmOwner() || !isOwnedLocalProductFrame(sender, frame) ||
               !frame || new URL(frame.url).pathname !== '/setup/local-employee')
             throw Error('Virtual machine controls require the original Desktop setup window.');
         };
@@ -10863,9 +10874,12 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     show: !startHidden,
     width: 900,
     height: 700,
-    // Match the light application shell so native rounded window corners never
-    // reveal a dark backing layer before or around the renderer surface.
-    backgroundColor: managedHostOnlyWindow ? '#000000' : '#fbfbfc',
+    // Match the device theme so native window corners do not flash the opposite color.
+    backgroundColor: managedHostOnlyWindow
+      ? '#000000'
+      : nativeTheme?.shouldUseDarkColors
+        ? '#161617'
+        : '#ffffff',
     title: windowTitle,
     // Keep Windows caption buttons in the system title bar, outside the renderer's toolbar.
     ...(process.platform === 'win32'

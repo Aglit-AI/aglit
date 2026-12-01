@@ -12,6 +12,7 @@ import { ROOT_EMPLOYEE_ID } from '@aglit-ai/types/root-agent-contexts';
 import { resolveLocalAttentionOwner } from '../remote/notification-session-scope';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { ChatHistoryService } from '../chat/chat-history-service';
+import { pipelineIncidentProject, recordPipelineFailure } from '../chat/chat-incidents';
 import { getActiveProviderInvocations, getResidentProviderInvocations, getSessionPauseState, releaseProviderInvocationsForSession, hasProviderInvocationOwnerForSession } from '../chat/chat-orchestrator-service';
 import { readTaskRunActivity } from '../task/task-run-activity';
 import { SystemSettingsService } from '../system-settings-service';
@@ -293,16 +294,22 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         throw Error('Original Pipeline task admission differs');
       return { taskId: run.taskId, runId: run.id, ...(run.sessionId ? { sessionId: run.sessionId } : {}), ...owner };
     },
-    async getStepNotificationScope() {
+    async getStepNotificationScope(input?: { repositoryUrl: string }) {
       const owner = await localOwner(), account = await currentModelOwner(storage);
       if (account.email !== owner.ownerEmail) throw Error('Original Pipeline notification owner differs');
-      return { ...owner, ownerId: account.ownerId };
+      const incidentProject = input && await pipelineIncidentProject(storage, account, input.repositoryUrl).catch(() => undefined);
+      return { ...owner, ownerId: account.ownerId, ...(incidentProject ? { incidentProject } : {}) };
     },
     async notifyStepCompleted(input: PipelineStepCompletion) {
       const owner = await localOwner(), account = await currentModelOwner(storage);
       if (input.scope.deviceId !== owner.deviceId || input.scope.employeeId !== owner.employeeId ||
           input.scope.ownerEmail !== owner.ownerEmail || input.scope.ownerId !== account.ownerId ||
           account.email !== owner.ownerEmail) throw Error('Original Pipeline notification owner differs');
+      if (input.status === 'failed' && input.scope.incidentProject) {
+        await recordPipelineFailure(storage, account, input).catch(() => {
+          console.warn('[Pipelines] Failed to record the team incident for a confirmed step failure');
+        });
+      }
       const { PushNotificationService } = await import('../remote/push-notification-service');
       const query = new URLSearchParams({
         settings: 'pipelines', deviceId: owner.deviceId, employeeId: owner.employeeId,

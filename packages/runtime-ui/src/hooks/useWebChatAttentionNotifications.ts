@@ -118,7 +118,7 @@ export function useWebChatAttentionNotifications(options: {
         return;
       }
 
-      const { sessionId, employeeId, deviceId } = target;
+      const { sessionId, employeeId } = target;
       const receivedAt = Date.now();
       const parsedOccurredAt = Date.parse(
         readString(data.createdAt) || readString(notification.createdAt)
@@ -141,7 +141,7 @@ export function useWebChatAttentionNotifications(options: {
       const taskId = readString(data.taskId) || null;
       const taskName = readString(data.taskName);
       const notificationTitle = readString(notification.title);
-      const outcome = useWebChatDockStore.getState().openAttentionChat(
+      useWebChatDockStore.getState().openAttentionChat(
         {
           ...target,
           title: taskName || notificationTitle,
@@ -163,14 +163,6 @@ export function useWebChatAttentionNotifications(options: {
           occurredAt,
         }
       );
-      console.info('[WebChatAttention] Processed notification for the chat dock', {
-        notificationType,
-        attentionKind,
-        eventId: readString(data.eventId) || undefined,
-        outcome,
-        sessionId,
-        deviceId,
-      });
     };
 
     window.addEventListener(ATTENTION_EVENT_NAME, handleAttentionNotification);

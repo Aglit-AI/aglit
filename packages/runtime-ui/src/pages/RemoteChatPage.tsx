@@ -1489,10 +1489,18 @@ function ResolvedRemoteChatPage({
             ),
     }
   );
+  const implicitRouteDockMatches = remoteRouteDeviceId || !authenticatedScopeEmployeeId
+    ? []
+    : dockChats.filter(chat =>
+        chat.sessionId === sessionIdParam && chat.employeeId === authenticatedScopeEmployeeId
+      );
+  const routeConversationDeviceId = remoteRouteDeviceId ?? (implicitRouteDockMatches.length === 1
+    ? implicitRouteDockMatches[0]?.deviceId
+    : undefined);
   const sessionConversation = useSessionConversationStore(state =>
     sessionIdParam && authenticatedScopeEmployeeId
       ? selectScopedConversation(state.conversations, sessionIdParam, {
-          deviceId: remoteRouteDeviceId,
+          deviceId: routeConversationDeviceId,
           employeeId: authenticatedScopeEmployeeId,
         })
       : undefined
@@ -1573,12 +1581,13 @@ function ResolvedRemoteChatPage({
       conversationRecord?.sessionContext,
       { taskId, messages: conversationRecord?.messages }
     );
-    const existing = dockChats.find(
+    const scopedDockChats = dockChats.filter(
       chat =>
         chat.sessionId === sessionId &&
-        chat.deviceId === remoteRouteDeviceId &&
-        chat.employeeId === authenticatedScopeEmployeeId
+        chat.employeeId === (authenticatedScopeEmployeeId ?? conversationRecord?.employeeId) &&
+        (!remoteRouteDeviceId || chat.deviceId === remoteRouteDeviceId)
     );
+    const existing = scopedDockChats.length === 1 ? scopedDockChats[0] : undefined;
     const ownerEmployeeId = existing?.employeeId || (remoteRouteDeviceId
       ? authenticatedScopeEmployeeId
       : conversationRecord?.employeeId);
@@ -1645,6 +1654,16 @@ function ResolvedRemoteChatPage({
     sessionIdParam,
     floatingChatViewport,
   ]);
+  const activeChatTitle = compactDockChat?.title?.trim();
+  useEffect(() => {
+    if (!activeChatTitle) return;
+    const previousTitle = document.title;
+    const chatDocumentTitle = `${activeChatTitle} · Aglit`;
+    document.title = chatDocumentTitle;
+    return () => {
+      if (document.title === chatDocumentTitle) document.title = previousTitle;
+    };
+  }, [activeChatTitle]);
   useChatViewedUpdate(compactDockChat);
   const handleMinimizeCompactChat = useCallback((chat: MiniChatDescriptor) => {
     minimizeMiniChatSession(chat);

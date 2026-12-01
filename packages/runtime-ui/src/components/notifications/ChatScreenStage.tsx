@@ -107,7 +107,7 @@ export async function readChatActivity(scope: ChatScope, signal?: AbortSignal): 
 /** Props every Notifications card gives the shared chat input: files and camera, no queue, voice or screen capture. */
 export const notificationComposerProps = {
   showUnsafeWarning: false, layout: 'default', voiceAvailable: false, voiceModeActiveOverride: false,
-  showEnqueueButtonOverride: false, awaitingSuggestedReply: true,
+  showEnqueueButtonOverride: false,
 } as const;
 
 const cardDrafts = new Map<string, string>();

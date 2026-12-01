@@ -127,6 +127,7 @@ export const TodoListSnapshot = memo(({ todos, maxItems = 10, changes }: TodoLis
     ? [...changed, ...todos.filter(todo => !changes?.[todo.id])]
     : todos;
   const displayTodos = ordered.slice(0, maxItems);
+  const seenTodoKeys = new Map<string, number>();
   const hiddenCount = todos.length - displayTodos.length;
 
   if (todos.length === 0) {
@@ -140,9 +141,17 @@ export const TodoListSnapshot = memo(({ todos, maxItems = 10, changes }: TodoLis
   return (
     <div className="overflow-hidden rounded border tool-preview-border tool-preview-raised tool-preview-text">
       <ul className="divide-y tool-preview-divide" aria-label="Checklist">
-        {displayTodos.map(todo => (
-          <TodoItemRow key={todo.id} item={todo} change={changes?.[todo.id]} />
-        ))}
+        {displayTodos.map((todo, index) => {
+          const count = seenTodoKeys.get(todo.id) ?? 0;
+          seenTodoKeys.set(todo.id, count + 1);
+          return (
+            <TodoItemRow
+              key={count === 0 ? todo.id : `${todo.id}:${index}`}
+              item={todo}
+              change={changes?.[todo.id]}
+            />
+          );
+        })}
       </ul>
       {hiddenCount > 0 && (
         <p className="border-t tool-preview-border px-2 py-1 text-[10px] tool-preview-secondary">

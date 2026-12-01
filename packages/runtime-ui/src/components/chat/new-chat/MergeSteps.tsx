@@ -4,15 +4,18 @@ import { Check, GitMerge, Play } from 'lucide-react';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { p1_chatTools } from '../../../generated/tool-client';
 import { navigateToRemoteScopedChatSession } from '../../../utils/remoteScopedNavigation';
+import { useChatCompanionPageStore } from '../../../stores/chatCompanionPageStore';
 import { NativeUserInputCard } from '../NativeUserInputCard';
 import { getPendingNativeInput, submitNativeInputAnswer } from '../nativeUserInputReply';
+import { ASK_ONCALL_TITLE } from './AskOncallButton';
+import type { StartReviewChat } from './ReviewChatProgress';
 
 export type ReviewFeature = { title: string; overview: string; files: { path: string }[] };
 type Props = {
   employeeId: string; deviceId?: string; teamId?: string; path: string;
   review?: ReactNode;
   active: boolean;
-  onStartProjectChat?(path: string, message: string, title?: string, onStarted?: (sessionId: string) => void): Promise<void>;
+  onStartProjectChat?: StartReviewChat;
 };
 
 const action = 'inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-full border border-[var(--aglit-color-border)] px-3 text-sm font-medium hover:enabled:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
@@ -66,9 +69,11 @@ export function MergeSteps({ employeeId, deviceId, path, review, active, onStart
     catch (failure) { setError(failure instanceof Error ? failure.message : 'Couldn’t start the chat.'); }
     finally { setBusy(''); }
   };
+  // Freeze and merge run in an Oncall chat opened fullscreen beside Projects, so the user
+  // watches the features being merged in.
   const projectChat = (message: string, onStarted: (sessionId: string) => void) => {
     if (!onStartProjectChat) throw Error('Open this project on the Projects page to start its chats.');
-    return onStartProjectChat(path, message, 'Merge features', onStarted);
+    return onStartProjectChat(path, message, `${ASK_ONCALL_TITLE} · Code freeze`, onStarted, 'beside-projects');
   };
   // Freeze and merge go to the same chat for this project; a new one starts if that chat
   // cannot take the message. Whichever employee the page is on runs it.
@@ -132,16 +137,18 @@ export function MergeSteps({ employeeId, deviceId, path, review, active, onStart
           'Continue the project merge chat', { employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false });
         if (!reply.success) throw Error(reply.error ? String(reply.error) : 'The merge chat did not take the message.');
         remember(existing, step, auditId ?? coordinator?.auditId);
+        useChatCompanionPageStore.getState().setPage(existing, 'projects', new URLSearchParams(window.location.search).get('view'));
         navigateToRemoteScopedChatSession(existing, { mode: 'text', employeeId, deviceId: deviceId ?? null,
-          fullScreen: /^\/projects\/*$/.test(window.location.pathname) });
+          fullScreen: true });
         return;
       } catch { try { window.localStorage.removeItem(chatKey); } catch { /* Start a new chat below. */ } }
     }
     await projectChat(message, sessionId => remember(sessionId, step, auditId));
   };
+  // Each freeze starts a fresh Oncall chat; the merge step then continues that same chat.
   const freeze = () => run('freeze', () => {
     const auditId = crypto.randomUUID();
-    return mergeChat(freezeMessage(path, auditId), 'freeze', auditId);
+    return projectChat(freezeMessage(path, auditId), sessionId => remember(sessionId, 'freeze', auditId));
   });
   const question = (waitingStep: 'freeze' | 'merge') => {
     if (coordinator?.step !== waitingStep || pendingInput?.sessionId !== coordinator.id ||
@@ -164,8 +171,8 @@ export function MergeSteps({ employeeId, deviceId, path, review, active, onStart
     <h2 className="flex items-center gap-2 text-sm font-semibold"><GitMerge size={15} aria-hidden="true" />Merge features</h2>
     <ol className="space-y-4">
       <li className="flex flex-wrap items-center gap-3">
-        {step(1, 'Freeze code & sync from base branch', 'The agent asks project chats to commit, push and wait, then syncs the integration branch from the base branch and reports whether it’s ready for review.')}
-        <button type="button" className={action} disabled={Boolean(busy)} onClick={() => void freeze()}>{icon('freeze', Play)}{label('freeze', 'Start code freeze chat')}</button>
+        {step(1, 'Freeze code & sync from base branch', 'Oncall asks project chats to commit, push and wait, then syncs the integration branch from the base branch and reports whether it’s ready for review.')}
+        <button type="button" className={action} disabled={Boolean(busy)} onClick={() => void freeze()}>{icon('freeze', Play)}{label('freeze', 'Start code freeze')}</button>
         {question('freeze')}
         {auditSummary && auditSummary.auditId === coordinator?.auditId && <div className="w-full min-w-0 text-xs sm:pl-9">
           <h4 className="font-semibold">Resource cleanup</h4>
@@ -177,7 +184,7 @@ export function MergeSteps({ employeeId, deviceId, path, review, active, onStart
         {active && review && <div className="min-w-0">{review}</div>}
       </li>
       <li className="flex flex-wrap items-center gap-3">
-        {step(3, 'Merge and resume', 'When the review looks right, this tells the same chat to merge and to let the other chats continue.')}
+        {step(3, 'Merge and resume', 'When the review looks right, this tells the same Oncall chat to merge and to let the other chats continue.')}
         <button type="button" className={action} disabled={Boolean(busy)} onClick={() => void run('merge', () => mergeChat(mergeMessage(path), 'merge'))}>{icon('merge', GitMerge)}{label('merge', 'Looks good to merge')}</button>
         {question('merge')}
       </li>

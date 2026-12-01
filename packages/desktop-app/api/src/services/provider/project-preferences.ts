@@ -187,7 +187,8 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
           return { action, success: true, projects: [], swarm_setup: { automation: await setDevSwarmAutomation(projectPath, { auto_sync: args.auto_sync, stress_every_hours: args.stress_every_hours }) } };
         }
         if (action === 'list_project_incidents') {
-          const incidents = await listChatIncidents(storage, owner.ownerId, folder.account_group_id);
+          if (teamId && folder.team_id !== teamId) throw Error('Choose a registered project in this team.');
+          const incidents = await listChatIncidents(storage, owner, folder.account_group_id, folder.team_id);
           await assertOwner();
           return { action, success: true, incidents };
         }

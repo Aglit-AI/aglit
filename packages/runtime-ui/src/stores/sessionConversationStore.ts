@@ -436,6 +436,9 @@ export const areConversationsEquivalent = (
   if (!left || !right || left.id !== right.id) {
     return false;
   }
+  if (left.title !== right.title || left.sessionContext?.titleSource !== right.sessionContext?.titleSource) {
+    return false;
+  }
   if (
     hydrationContextFields.some(
       field => left.sessionContext?.[field] !== right.sessionContext?.[field]

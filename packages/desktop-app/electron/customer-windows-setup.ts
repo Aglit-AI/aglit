@@ -74,7 +74,8 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       await live();
       const signal=operation?.signal;if(!signal)throw Error('Owned native media setup required');
       const media=await deps.installationMedia?.selectInstallationMedia(signal);
-      await live();if(media){if(media.platform!=='windows'||media.sha256!==CUSTOMER_WINDOWS_ISO_SHA256||media.bytes!==9047330816)throw Error('Reviewed official Windows media required');return{path:media.path,sha256:media.sha256};}
+      const acquired=()=>{downloadingWindows=false;reportActivation('Creating your mini computer…');};
+      await live();if(media){if(media.platform!=='windows'||media.sha256!==CUSTOMER_WINDOWS_ISO_SHA256||media.bytes!==9047330816)throw Error('Reviewed official Windows media required');acquired();return{path:media.path,sha256:media.sha256};}
       const selected=imageSource==='downloaded'?await deps.selectWindowsIso():null;
       if(selected)reportActivation('Verifying your Windows download…');
       const file = imageSource === 'downloaded' ? selected&&await rememberCustomerWindowsIso({
@@ -84,6 +85,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
         signal: operation!.signal, progress: bytes => { downloadedBytes = bytes; deps.onDownloadProgress?.(bytes); },
         download:deps.downloadWindowsIso,
       });
+      if(file)acquired();
       return file ? {path:file,sha256:CUSTOMER_WINDOWS_ISO_SHA256} : null;
     }});
   const runtime=new CustomerWindowsGuestRuntime({developmentApplication:deps.developmentApplication,developmentSource:deps.developmentSource,custody,storage:deps.protectedStorage,assertRuntime:() => {deps.assertRuntime();if(nativeVmControl)deps.assertControlActive?.();if(operation?.signal.aborted)throw new Error('Mini computer setup cancelled');}});

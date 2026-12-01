@@ -14,6 +14,7 @@ type Observation={kind:'customer-mac-store-enrollment-observation-v1';guestUuid:
 const unavailable=()=>Error('Original mini computer enrollment is unavailable; existing guest data is preserved');
 const probeStages={40:'guest request or user check',41:'guest hardware identity check',42:'guest profile directory check',43:'guest owner record check',44:'guest response write'} as const;
 type ProbeStage=typeof probeStages[keyof typeof probeStages]|'local SSH options check'|'SSH launch or I/O'|'SSH timeout or cancellation'|
+ 'macOS Local Network access denied (allow Aglit in System Settings > Privacy & Security > Local Network)'|
  'SSH connection, host identity or authentication'|'guest observation command'|'guest response size'|'guest response validation';
 export class CustomerMacStoreEnrollmentProbeError extends Error{
  constructor(readonly stage:ProbeStage){super(unavailable().message);}
@@ -83,17 +84,19 @@ export async function readCustomerMacStoreEnrollment(deps:{options:Readonly<Loca
  const signal=AbortSignal.any([deps.signal,AbortSignal.timeout(30000)]);
  const raw=await new Promise<string>((resolve,reject)=>{
   const command='/usr/bin/perl -MJSON::PP -MCwd=realpath -MFcntl=O_RDONLY,O_NOFOLLOW,S_ISREG,S_ISDIR -MTime::HiRes=stat,lstat -MErrno=ENOENT -e '+shellQuote(customerMacStoreEnrollmentObservationProgram);
-  const child=spawn('/usr/bin/ssh',[...customerGuestSshOptions(deps.options), 'admin@'+deps.guestIp,command],{stdio:['pipe','pipe','ignore']});
-  let output='',failure:ProbeStage|undefined,kill:NodeJS.Timeout|undefined;
+  const child=spawn('/usr/bin/ssh',[...customerGuestSshOptions(deps.options), 'admin@'+deps.guestIp,command],{stdio:['pipe','pipe','pipe']});
+  let output='',diagnostic='',failure:ProbeStage|undefined,kill:NodeJS.Timeout|undefined;
   const stop=(stage:ProbeStage)=>{failure??=stage;child.kill('SIGTERM');kill??=setTimeout(()=>child.kill('SIGKILL'),2000);};
   const abort=()=>stop('SSH timeout or cancellation');
   signal.addEventListener('abort',abort,{once:true});if(signal.aborted)abort();
   const ioError=()=>stop('SSH launch or I/O');
   child.on('error',ioError);child.stdin.on('error',ioError);child.stdout.on('data',bytes=>{output+=bytes.toString();if(Buffer.byteLength(output)>4096)stop('guest response size');});
+  // Bounded SSH client diagnostics only classify the failure; they are never logged or returned.
+  child.stderr.on('data',bytes=>{if(diagnostic.length<2048)diagnostic+=bytes.toString().slice(0,2048-diagnostic.length);});
   child.once('close',code=>{
    if(kill)clearTimeout(kill);signal.removeEventListener('abort',abort);
    if(!failure&&!signal.aborted&&code===0){resolve(output);return;}
-   const stage=code===255?'SSH connection, host identity or authentication':probeStages[code as keyof typeof probeStages];
+   const stage=code===255?(/No route to host/i.test(diagnostic)?'macOS Local Network access denied (allow Aglit in System Settings > Privacy & Security > Local Network)':'SSH connection, host identity or authentication'):probeStages[code as keyof typeof probeStages];
    reject(new CustomerMacStoreEnrollmentProbeError(failure??stage??'guest observation command'));
   });
   child.stdin.end(JSON.stringify({installationId:deps.installationId,hostBinding:deps.hostBinding,vmId:deps.options.vmId,guestUuid:deps.guestUuid}));

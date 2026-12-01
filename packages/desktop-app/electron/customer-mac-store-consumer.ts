@@ -100,13 +100,24 @@ export class CustomerMacStoreConsumer {
     }
     if(this.busy||this.pending||this.diskOperation)return 'unresolved' as const;
     if(!record.configurationSha256){
-      if(record.state!=='interrupted'||record.bootstrapStarted||record.bootstrapReceipt||
-        record.identitySha256||record.knownHostsSha256||this.vm||this.children.size)return 'unresolved' as const;
+      // No operation is live in this process, so a pre-import record left in
+      // downloading or importing was interrupted by an app exit. create()
+      // re-verifies the cached image and refuses an uncertain import itself.
+      if(!['interrupted','downloading','importing'].includes(record.state)||record.bootstrapStarted||record.bootstrapReceipt||
+        record.identitySha256||record.knownHostsSha256||this.vm||this.children.size){
+        console.warn(`[Desktop macOS VM] Setup state unresolved: state=${record.state} bootstrapStarted=${record.bootstrapStarted} vm=${!!this.vm} children=${this.children.size}`);
+        return 'unresolved' as const;
+      }
       const directory=this.directory(record);
       await this.privateDirectory(this.root);
       try{await this.privateDirectory(directory)}
       catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return 'unallocated' as const;throw error;}
-      return (await fs.promises.readdir(directory)).length===0?'setup-stopped' as const:'unresolved' as const;
+      const entries=await fs.promises.readdir(directory);
+      if(entries.includes('image-import-attempt.json')&&!entries.includes('image-import-closed.json')){
+        console.warn('[Desktop macOS VM] Setup state unresolved: an image import attempt was not closed');
+        return 'unresolved' as const;
+      }
+      return 'setup-stopped' as const;
     }
     const canResumeSetup=record.state==='interrupted'||
       record.state==='bootstrapping'&&!record.bootstrapStarted&&!record.bootstrapReceipt;
@@ -258,28 +269,37 @@ export class CustomerMacStoreConsumer {
    * keeps the original size and leaves setup to continue; a queued request is
    * applied on the next start.
    */
-  private async growNewDisk(record:Readonly<MacStoreGuestRecord>,diskGB=computerSetupDefaultDiskGB){
+  /** Returns why growth was skipped or failed, so callers that require the size can report it. */
+  private async growNewDisk(record:Readonly<MacStoreGuestRecord>,diskGB=computerSetupDefaultDiskGB):Promise<string|undefined>{
+    let reason:string|undefined;
     try{
       const state=await this.diskState();
-      if(!state.canResize||state.pendingDiskGB||state.diskGB>=diskGB)return;
+      if(state.diskGB>=diskGB)return;
+      if(!state.canResize)return reason=`disk resize unavailable (running=${!!this.vm}, current=${state.diskGB} GB)`;
+      if(state.pendingDiskGB)return reason=`a ${state.pendingDiskGB} GB resize is already pending (current=${state.diskGB} GB)`;
       // The image is sparse, but never promise more than the host can hold with 20 GB to spare.
-      if((await this.physicalCapacity()).freeBytes<(diskGB-state.diskGB+20)*1000**3)return;
+      const freeBytes=(await this.physicalCapacity()).freeBytes,neededBytes=(diskGB-state.diskGB+20)*1000**3;
+      if(freeBytes<neededBytes)return reason=`host has ${Math.floor(freeBytes/1000**3)} GB free; growing ${state.diskGB}→${diskGB} GB needs ${Math.ceil(neededBytes/1000**3)} GB`;
       this.deps.progress({vmId:record.vmId,phase:'Making room for your apps…'});
       await this.queueDiskGrowth(diskGB,randomUUID());
       const guest=await this.diskGuest(record);
       await this.coldCloseOriginal(record,issued=>shutdownOriginalGuestForResize(guest,issued));
       await this.start(record);
-    }catch{
-      if(!this.vm&&!this.closed&&!this.cancellation.signal.aborted)try{await this.start(record)}catch{ /* Activation starts the preserved mini computer. */ }
+    }catch(error){
+      reason=`growth failed: ${error instanceof Error?error.message:String(error)}`;
+      if(!this.vm&&!this.closed&&!this.cancellation.signal.aborted)try{await this.start(record)}catch(restart){reason+=`; restart failed: ${restart instanceof Error?restart.message:String(restart)}`}
+    }finally{
+      if(reason)console.warn(`[mac-vm] disk growth to ${diskGB} GB skipped for ${record.vmId}: ${reason}`);
     }
+    return reason;
   }
   async ensureDesktopDisk(diskGB:number) {
     if(!this.deps.catalogId)throw denied();
     const record=await this.current();
     if(!record||record.state!=='enrolled')throw denied();
-    await this.growNewDisk(record,diskGB);
+    const reason=await this.growNewDisk(record,diskGB);
     const disk=await this.diskState();
-    if(disk.pendingDiskGB||disk.diskGB<diskGB)throw Error('Requested macOS VM disk size could not be verified');
+    if(disk.pendingDiskGB||disk.diskGB<diskGB)throw Error(`Requested macOS VM disk size could not be verified (wanted ${diskGB} GB, have ${disk.diskGB} GB${disk.pendingDiskGB?`, ${disk.pendingDiskGB} GB pending`:''})${reason?`: ${reason}`:''}`);
   }
   private async finishDiskGrowth(record:Readonly<MacStoreGuestRecord>){
     const owner=this.diskOwner(record),operationId=pendingMacDiskFilesystem(owner);if(!operationId)return;

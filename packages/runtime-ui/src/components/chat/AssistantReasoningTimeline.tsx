@@ -517,6 +517,7 @@ export const AssistantReasoningTimeline = memo(
 
     const rows = useMemo<TimelineRow[]>(() => {
       const flattened: TimelineRow[] = [];
+      const renderedToolKeys = new Set<string>();
       const finiteMaxRows =
         typeof maxRows === 'number' && Number.isFinite(maxRows) && maxRows > 0
           ? Math.floor(maxRows)
@@ -587,6 +588,11 @@ export const AssistantReasoningTimeline = memo(
             break;
           }
           const tool = tools[toolIndex];
+          const reasonKey = resolveToolExecutionKey(tool, `${baseKey}-tool-${toolIndex}`);
+          if (renderedToolKeys.has(reasonKey)) {
+            continue;
+          }
+          renderedToolKeys.add(reasonKey);
           const normalizedToolId = normalizeToolIdentifier(
             ((tool.metadata as Record<string, unknown>)?.resolvedToolId as string) ??
               tool.toolName ??
@@ -647,7 +653,6 @@ export const AssistantReasoningTimeline = memo(
           const baseToolDisplayName = fallbackToolDisplayName;
           const toolDisplayName = baseToolDisplayName;
           const rowText = toolReason || presentation.actionTitle;
-          const reasonKey = resolveToolExecutionKey(tool, `${baseKey}-tool-${toolIndex}`);
           const resolvedStreamId =
             candidateStream?.streamId ??
             preview.streamId ??

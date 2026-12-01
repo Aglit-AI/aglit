@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 
 import { typedApi } from '../api/desktop-api';
+import { runtimeAPI } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { useEmployeeConnectionWarnings } from '../hooks/useEmployeeConnectionWarnings';
@@ -42,6 +43,7 @@ import { TaskListPanel } from '../components/tasks/TaskListPanel';
 import { TaskFilterPanel } from '../components/tasks/TaskFilterPanel';
 import { TaskReassignForm, type TaskReassignScope } from '../components/tasks/TaskReassignForm';
 import { FleetHealthButton } from '../components/tasks/FleetHealthDialog';
+import { AskOncallButton, seedAskOncallPhrases } from '../components/chat/new-chat/AskOncallButton';
 import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
 import { taskMatchesCreator } from '../components/tasks/projectUserFilter';
 import {
@@ -96,6 +98,7 @@ import {
   useAttachmentStorageKey,
 } from '../stores/attachmentStore';
 import { usePageStore } from '../stores/pageStore';
+import { useChatCompanionPageStore } from '../stores/chatCompanionPageStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
@@ -2324,6 +2327,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     setTaskFilter(filterScopeKey, { range });
   const { startMs: taskRangeStartMs, endMs: taskRangeEndMs } = taskRangeBoundsMs(taskRange);
   const [chatsOpen, setChatsOpen] = React.useState(false);
+  const [askOncallBusy, setAskOncallBusy] = React.useState(false);
   const [mobileTaskSearchOpen, setMobileTaskSearchOpen] = React.useState(false);
   const currentWeekStart = calendarWeekStart(new Date(calendarClock));
   const [notificationRecipientOptions, setNotificationRecipientOptions] = React.useState<
@@ -2900,6 +2904,40 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     },
     [pushRemoteRoute, setCurrentView, taskEmployeeId, taskDeviceId]
   );
+  // Open a new fullscreen chat with the Ask Oncall examples in the composer, ready to edit.
+  const handleAskOncall = React.useCallback(async () => {
+    if (askOncallBusy || !taskEmployeeId) return;
+    setAskOncallBusy(true);
+    try {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const result = await Promise.race([
+        runtimeAPI.initSession({
+          employeeId: taskEmployeeId,
+          userInitiated: true,
+          autoApproveTools: false,
+          focus: false,
+        }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('The computer didn’t create the Oncall chat within 45 seconds. Try again.')), 45_000);
+        }),
+      ]).finally(() => clearTimeout(timer));
+      const sessionId = result.sessionId?.trim();
+      if (!result.success || !sessionId) throw new Error(result.error || 'Could not open an Oncall chat.');
+      seedAskOncallPhrases(sessionId);
+      useChatCompanionPageStore.getState().setPage(sessionId, 'tasks');
+      navigateToRemoteScopedChatSession(sessionId, {
+        fullScreen: true,
+        mode: 'text',
+        employeeId: taskEmployeeId,
+        deviceId: taskDeviceId,
+      });
+      setCurrentView('new-chat');
+    } catch (error) {
+      showError(error instanceof Error ? error.message : 'Could not open an Oncall chat.');
+    } finally {
+      setAskOncallBusy(false);
+    }
+  }, [askOncallBusy, setCurrentView, showError, taskDeviceId, taskEmployeeId]);
 
   const handleTasksChanged = React.useCallback(async () => {
     await Promise.all([
@@ -3450,7 +3488,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
             </div>
           ) : null}
           <div className="aglit-tasks-header flex shrink-0 flex-col gap-3 pb-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-4 sm:pb-5">
-            <div className="aglit-tasks-actions relative flex w-full min-w-0 flex-wrap items-center gap-2 lg:w-auto">
+            <div className="aglit-tasks-actions relative flex w-full min-w-0 flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setMobileTaskSearchOpen(open => !open)}
@@ -3525,7 +3563,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
               />
               <nav
                 aria-label="Task views"
-                className="ml-auto inline-flex h-9 shrink-0 items-center rounded-lg border border-neutral-200 bg-white p-0.5 sm:h-10"
+                className="inline-flex h-9 shrink-0 items-center rounded-lg border border-neutral-200 bg-white p-0.5 sm:h-10"
               >
                 {(
                   [
@@ -3547,10 +3585,15 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                   </button>
                 ))}
               </nav>
+              <AskOncallButton className="ml-auto" busy={askOncallBusy} onClick={() => { void handleAskOncall(); }} />
             </div>
           </div>
           <section className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
-            {tasksView !== 'timeline' && !tasksLoading && tasksQuery.hasNextPage && statusFilteredTaskSummaries.length === 0 ? (
+            {tasksView === 'board' && tasksLoading ? (
+              <p role="status" className="px-4 py-8 text-center text-sm text-neutral-500">
+                Loading tasks…
+              </p>
+            ) : tasksView !== 'timeline' && !tasksLoading && tasksQuery.hasNextPage && statusFilteredTaskSummaries.length === 0 ? (
               <p role="status" className="px-4 py-8 text-center text-sm text-neutral-500">
                 {shouldLookAheadForTasks ? 'Looking for matching tasks…' : 'No tasks on this page match the selected filters.'}
               </p>

@@ -2,7 +2,8 @@
 export * from '../../../../host-setup-shared/src/ui/customerSetupBridge';
 
 export function getDesktopVmSetupBridge() {
-  if (typeof window === 'undefined' || window.electronAPI?.platform !== 'darwin') return null;
+  const platform = typeof window === 'undefined' ? undefined : window.electronAPI?.platform;
+  if (platform !== 'darwin' && platform !== 'win32') return null;
   const bridge = (window.electronAPI as { desktopVm?: {
     available(): Promise<boolean>;
     control(request: Record<string, string>): Promise<unknown>;

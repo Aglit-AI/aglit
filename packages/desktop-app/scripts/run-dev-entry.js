@@ -50,6 +50,17 @@ if (process.platform === 'darwin' && process.arch === 'arm64' && !electronExplic
   try {
     process.env.AGLIT_LOCAL_DESKTOP_VM_RESOURCES = require('./build-local-mac-vm.cjs').buildLocalMacVm();
     process.env.AGLIT_LOCAL_DESKTOP_VM = '1';
+    // The guest bootstrap must be the signed original; Dev reuses the one shipped
+    // in the installed Desktop app unless a directory is supplied explicitly.
+    if (!process.env.AGLIT_DEV_MAC_BOOTSTRAP_RESOURCES) {
+      const installed = '/Applications/Aglit.app/Contents/Resources';
+      const names = ['customer-vendor-bootstrap.zip', 'customer-vendor-bootstrap-archive.json'];
+      if (!names.every(name => fs.existsSync(path.join(installed, name)))) {
+        throw new Error(`Local macOS VM setup needs the signed guest bootstrap. Install Aglit Desktop in /Applications or set AGLIT_DEV_MAC_BOOTSTRAP_RESOURCES (missing in ${installed}).`);
+      }
+      process.env.AGLIT_DEV_MAC_BOOTSTRAP_RESOURCES = installed;
+    }
+    console.log(`[dev] Signed guest bootstrap: ${process.env.AGLIT_DEV_MAC_BOOTSTRAP_RESOURCES}`);
     delete process.env.AGLIT_RUNTIME_ROOT;
     delete process.env.AGLIT_DESKTOP_DIST_DIR;
     delete process.env.AGLIT_DESKTOP_ENVIRONMENT;

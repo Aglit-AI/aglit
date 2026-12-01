@@ -1,9 +1,11 @@
 import { AssignedDeviceIcon } from './CurrentDevicePill';
 import { deviceDesktopPreviewSource } from './deviceDesktopPreview';
 import {
+  type ComponentType,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
+  type Ref,
   type RefCallback,
   memo,
   useCallback,
@@ -145,6 +147,40 @@ const EMPHASIZED_SCALE = 0.92;
 const COLLAPSED_PREVIEW_HEIGHT = Math.ceil(INNER_HEIGHT * DEFAULT_SCALE);
 const ICON_BOX_SIZE_PX = 14;
 const stableCollapsedPreviewFrames = new Map<string, { path: string; src: string | null }>();
+
+/**
+ * Thumbnail for a page stream (Tasks, Projects). The live page draws itself over `frameRef`
+ * as a scaled preview; the icon shows until it does.
+ */
+export function PagePreviewCard({
+  label,
+  icon: Icon,
+  selected,
+  onSelect,
+  frameRef,
+}: {
+  label: string;
+  icon: ComponentType<{ className?: string }>;
+  selected: boolean;
+  onSelect: () => void;
+  frameRef?: Ref<HTMLDivElement>;
+}) {
+  return (
+    <StreamPreviewInteractiveCard onExpand={onSelect} selected={selected}>
+      <StreamPreviewThumbnailFrame
+        label={label}
+        icon={<CollapsedPreviewIconBox><Icon className="h-full w-full shrink-0 text-slate-100" /></CollapsedPreviewIconBox>}
+        selected={selected}
+        style={{ width: Math.ceil(INNER_WIDTH * EMPHASIZED_SCALE), height: COLLAPSED_PREVIEW_HEIGHT }}
+        frameRef={frameRef}
+      >
+        <div className="flex h-full w-full items-center justify-center bg-white">
+          <Icon className="h-8 w-8 text-slate-500" />
+        </div>
+      </StreamPreviewThumbnailFrame>
+    </StreamPreviewInteractiveCard>
+  );
+}
 
 const resolveCollapsedPreviewToolId = (
   entry: NonNullable<SessionStreamMap[string]> | null

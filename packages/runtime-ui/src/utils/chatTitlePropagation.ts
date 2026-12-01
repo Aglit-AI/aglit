@@ -1,3 +1,4 @@
+import type { SessionConversation } from '@aglit-ai/types';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
@@ -7,7 +8,8 @@ export function propagateChatTitle(
   employeeId: string,
   title: string,
   taskId?: string | null,
-  scope?: { deviceId?: string | null }
+  scope?: { deviceId?: string | null },
+  currentSession?: SessionConversation | null
 ) {
   const dock = useWebChatDockStore.getState();
   const owners = dock.chats.filter(
@@ -46,14 +48,22 @@ export function propagateChatTitle(
     ...(taskId ? { taskTitle: title, taskName: title } : {}),
   });
   const store = useSessionConversationStore.getState();
-  for (const conversation of Object.values(store.conversations)) {
-    if (matches(conversation.id, conversation.employeeId, conversation.sessionContext)) {
-      store.updateConversation(conversation.id, {
-        ...conversation,
-        title,
-        sessionContext: patchContext(conversation.sessionContext),
-      });
-    }
+  const conversations = Object.values(store.conversations).filter(conversation =>
+    matches(conversation.id, conversation.employeeId, conversation.sessionContext)
+  );
+  if (
+    currentSession?.id === sessionId && currentSession.employeeId === employeeId &&
+    matches(sessionId, employeeId, currentSession.sessionContext) &&
+    !conversations.some(conversation => conversation.id === sessionId && conversation.employeeId === employeeId)
+  ) {
+    conversations.push(currentSession);
+  }
+  for (const conversation of conversations) {
+    store.updateConversation(conversation.id, {
+      ...conversation,
+      title,
+      sessionContext: patchContext(conversation.sessionContext),
+    });
   }
   useSessionHistoryStore.setState(state => ({
     summaries: state.summaries.map(summary =>

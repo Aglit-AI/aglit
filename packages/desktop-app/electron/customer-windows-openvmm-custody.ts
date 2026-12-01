@@ -44,7 +44,7 @@ const live=new Map<string,OwnedEngine>();
 const sourceConsoleOwnership=new WeakMap<OwnedEngine,{record:Buffer;settings:Buffer;diskDev:bigint;diskIno:bigint}>();
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 type Settings={kind:'aglit-openvmm-development-v1'|'aglit-windows-openvmm-v1';user:CustomerWindowsGuestUser;sshPort:number;vncPort:number;prepared:boolean;installed:boolean;resources:CustomerVmResources;revision:number};
-async function digest(file:string,signal?:AbortSignal){signal?.throwIfAborted();const h=createHash('sha256');for await(const b of fs.createReadStream(file,{signal}))h.update(b);signal?.throwIfAborted();return h.digest('hex');}
+async function digest(file:string,signal?:AbortSignal){signal?.throwIfAborted();const h=createHash('sha256');for await(const b of fs.createReadStream(file,{signal,highWaterMark:4*1024**2}))h.update(b);signal?.throwIfAborted();return h.digest('hex');}
 async function port(){const s=net.createServer();await new Promise<void>((r,j)=>{s.once('error',j);s.listen(0,'127.0.0.1',r);});const a=s.address();if(!a||typeof a==='string')throw Error('Loopback port unavailable');await new Promise<void>(r=>s.close(()=>r()));return a.port;}
 async function command(exe:string,args:string[],input?:Buffer,timeout=30000,signal?:AbortSignal):Promise<string>{
  return new Promise((resolve,reject)=>{const c=spawn(exe,args,{windowsHide:true,stdio:'pipe',signal});let out=Buffer.alloc(0),error='';let failed:Error|undefined;
@@ -86,19 +86,27 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
   if(!this.desktop&&await this.record())throw Error('Existing VM preserved');
   const f=await this.native();
   if(this.desktop)await this.assertNeverCreated();
+  const stage=(name:string)=>console.log(JSON.stringify({kind:'aglit-windows-vm-create-stage-v1',stage:name,at:new Date().toISOString()}));
+  stage('select-media');
   const media=await this.deps.selectWindowsImage();if(!media)return null;
-  if(await digest(media.path,signal)!==media.sha256)throw Error('Verified original Windows ISO required');
+  // selectWindowsImage only returns media that acquire/remember just hashed
+  // against the pinned SHA-256 (verifyWindowsIso). A second full 9 GB hash
+  // here kept setup on "Checking your computer" for 10+ minutes on slow hosts.
+  stage('media-verified');
   this.deps.assertRuntime();signal?.throwIfAborted();
   const assets=await this.assetsVerified();
   const record:CustomerWindowsGuestRecord={kind:'customer-windows-guest-v1',sid:f.sid,hostBinding:f.hostBinding,installationId:randomUUID(),vmId:this.desktop?.catalogId??randomUUID(),phase:'setup',imageSha256:media.sha256};
   await this.deps.assertConsent('create-mini-computer',record.vmId);
+  stage('consent');
   this.deps.assertRuntime();signal?.throwIfAborted();
   const machine=path.join(this.root,'machines',record.installationId);
   await ensureCustomerWindowsPrivateDirectory(path.join(this.root,'machines'));await ensureCustomerWindowsPrivateDirectory(machine,true);
   this.deps.assertRuntime();signal?.throwIfAborted();
   await command(assets.diskTool,['create',path.join(machine,'system.vhdx'),'--format','vhdx','--size',chosen.diskGB+'G'],undefined,30000,signal);
+  stage('disk-created');
   this.deps.assertRuntime();signal?.throwIfAborted();
   await command(assets.stateTool,['create','--file-path',path.join(machine,'state.vmgs')],undefined,30000,signal);
+  stage('vmgs-created');
   this.deps.assertRuntime();signal?.throwIfAborted();
   fs.writeFileSync(path.join(machine,'vmgs-initialized.json'),JSON.stringify({vmId:record.vmId}),{flag:'wx',mode:0o600});
   fs.writeFileSync(path.join(this.root,'media.json'),JSON.stringify({path:media.path,sha256:media.sha256}),{flag:'wx',mode:0o600});

@@ -119,7 +119,7 @@ import { openRegisteredDeviceStream } from '../live-stream/registeredDeviceStrea
 import { ChatInputPanel } from '../shared/ChatInputPanel';
 import { saveChatModelSelection, type ChatModelPickerProps } from '../shared/ChatModelPicker';
 import { TaskReassignForm } from '../../tasks/TaskReassignForm';
-import { sendTaskContinue, TaskChatContinueButton } from '../../tasks/TaskContinueButton';
+import { sendTaskContinue, TaskContinueSuggestion } from '../../tasks/TaskContinueButton';
 import {
   SKETCH_APP_ICON,
   SKETCH_APP_ID,
@@ -219,6 +219,7 @@ import { useChatSessionEventCache } from './useChatSessionEventCache';
 import { useChatTitleRename } from './useChatTitleRename';
 import { TaskReviewCompletion } from '../../tasks/TaskReviewCompletion';
 import { hasReviewableTodos, humanReviewCompletion } from '../../tasks/taskStatus';
+import { isTodoPendingLikeStatus } from './todoPendingCount';
 import { useUpdateTask } from '../../../hooks/useTasks';
 import { useChatTodo } from './useChatTodo';
 import { useDialogState } from './useDialogState';
@@ -470,6 +471,8 @@ function createPlaceholderSession({
     pausedAction: null,
   };
 }
+
+const NO_SEEDED_EXAMPLE_PHRASES: string[] = [];
 
 export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const {
@@ -3176,6 +3179,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const sessionTitleSource = currentSession ?? initialSession;
   const linkedTaskId = resolveSessionTaskId(sessionTitleSource);
+  const todosAreComplete = queuedMessages.some(item => !item.type || item.type === 'todo') &&
+    queuedMessages.every(item => (item.type && item.type !== 'todo') || !isTodoPendingLikeStatus(item.status));
   const updateChecklistTask = useUpdateTask(effectiveRemoteDeviceId ? { deviceId: effectiveRemoteDeviceId } : undefined);
   const checklistActionLock = useRef(false);
   const [checklistAction, setChecklistAction] = useState<'cancel' | 'complete' | null>(null);
@@ -4513,7 +4518,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setLoading: setVoiceLoading,
     setStreamingOutput: setVoiceStoreStreamingOutput,
     setTextTimelineStreaming,
-    setTextTimelineExamplePhrases,
     setTextTimelineHistoryState,
     setPendingApproval,
     clearSession: clearVoiceSession,
@@ -5094,10 +5098,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   ]);
   useEffect(() => {
     if (!voiceStoreSessionId) return;
-    setTextTimelineExamplePhrases(voiceStoreSessionId, []);
-  }, [voiceStoreSessionId, setTextTimelineExamplePhrases]);
-  useEffect(() => {
-    if (!voiceStoreSessionId) return;
     setTextTimelineHistoryState(voiceStoreSessionId, {
       hasOlderHistory,
       loadingOlderHistory,
@@ -5126,6 +5126,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [isVoiceMode, voiceSessionId, setVoiceStoreMode]);
 
   const voiceSessionKey = approvalDialogSessionId ?? '';
+  // Phrases seeded for this chat (for example by Ask Oncall) win over the agent's defaults.
+  const seededExamplePhrases = useVoiceSessionStore(
+    state => state.sessions[voiceStoreSessionId]?.textTimelineExamplePhrases ?? NO_SEEDED_EXAMPLE_PHRASES
+  );
   const voiceCommand = useVoiceSessionStore(
     state => state.sessions[voiceSessionKey]?.voiceCommand ?? null
   );
@@ -6937,6 +6941,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   });
 
   const [suggestionContainer, setSuggestionContainer] = useState<HTMLDivElement | null>(null);
+  const taskContinueSuggestion = linkedTaskId && settingsSessionId && employeeId && canUseSessionActions && isStoppedSession &&
+    (!isPublicLayout || isMobileEmbeddedPublicChat) && !nativeHistoryReadOnly && !pendingNativeInput && !hasPendingApprovalSignal &&
+    persistedTaskMetadata?.status !== 'completed' && persistedTaskMetadata?.status !== 'cancelled' && !todosAreComplete ? (
+      <TaskContinueSuggestion
+        key={JSON.stringify([effectiveRemoteDeviceId, employeeId, settingsSessionId])}
+        disabled={effectiveLoading || localSendPending || modelSavePending || isConnectionDegraded}
+        onSend={async clientMessageId => {
+          const deviceId = resolveSessionActionDeviceId(sessionForTimeline, null, effectiveRemoteDeviceId);
+          if ((runtimeAPI.hasScopedRemoteContext() || runtimeAPI.isSharedRemoteContext()) && !deviceId) {
+            throw new Error('Unable to send because the session device could not be resolved.');
+          }
+          await sendTaskContinue(runtimeAPI.instance, { deviceId, employeeId, sessionId: settingsSessionId }, clientMessageId);
+          void hydrateSession(settingsSessionId, { force: true });
+        }}
+        onError={showError}
+      />
+    ) : undefined;
   const timelineSessionId = sessionIdForStreams ?? sessionForTimeline.id;
   const timelineExecutionStatus = chatActiveSessionEntry?.executionStatus ?? null;
   const timelineUserStopped = locallyAborted || wasManuallyStoppedSession || Boolean(chatActiveSessionEntry?.recentStopAt);
@@ -6976,7 +6997,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         deviceId={effectiveRemoteDeviceId}
         sessionId={sessionIdForStreams ?? sessionForTimeline.id}
         employeeId={employeeId}
-        followUpSuggestionsRef={!nativeHistoryReadOnly && (canReplyToNativeInput || canShowStoredSuggestions)
+        followUpSuggestionsRef={!nativeHistoryReadOnly && (canReplyToNativeInput || canShowStoredSuggestions || taskContinueSuggestion)
           ? setSuggestionContainer : undefined}
         followUpHelperText={!nativeHistoryReadOnly && canReplyToNativeInput && (pendingNativeInput?.userInputRequest?.questions.length ?? 0) > 1
           ? nativeReplyQuestion?.question : undefined}
@@ -7002,9 +7023,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         userMessageSentCounter={userMessageSentCounter}
         isDialogOpen={isOpen}
         hidePrewarmGreeting={hidePrewarmGreeting}
-        filteredExamplePhrases={isMiniChatDialog ? examplePhrases : undefined}
-        onExamplePhraseSelect={isMiniChatDialog ? handleExamplePhraseClick : undefined}
-        showExampleChipsInEmptyState={isMiniChatDialog}
+        filteredExamplePhrases={
+          seededExamplePhrases.length > 0 ? seededExamplePhrases : examplePhrases
+        }
+        onExamplePhraseSelect={handleExamplePhraseClick}
+        showExampleChipsInEmptyState
         compactSizing={useUniversalWindowedSizing}
         hasOlderHistory={hasOlderHistory}
         loadingOlderHistory={loadingOlderHistory}
@@ -7346,23 +7369,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {audioPlayback ? (
           <SessionAudioPlayer playback={audioPlayback} onDismiss={dismissAudioPlayback} />
         ) : null}
-        {linkedTaskId && settingsSessionId && employeeId && canUseSessionActions && isStoppedSession &&
-          (!isPublicLayout || isMobileEmbeddedPublicChat) && !nativeHistoryReadOnly && !pendingNativeInput && !hasPendingApprovalSignal &&
-          persistedTaskMetadata?.status !== 'completed' && persistedTaskMetadata?.status !== 'cancelled' && (
-            <TaskChatContinueButton
-              key={JSON.stringify([effectiveRemoteDeviceId, employeeId, settingsSessionId])}
-              disabled={effectiveLoading || localSendPending || modelSavePending || isConnectionDegraded}
-              onSend={async clientMessageId => {
-                const deviceId = resolveSessionActionDeviceId(sessionForTimeline, null, effectiveRemoteDeviceId);
-                if ((runtimeAPI.hasScopedRemoteContext() || runtimeAPI.isSharedRemoteContext()) && !deviceId) {
-                  throw new Error('Unable to send because the session device could not be resolved.');
-                }
-                await sendTaskContinue(runtimeAPI.instance, { deviceId, employeeId, sessionId: settingsSessionId }, clientMessageId);
-                void hydrateSession(settingsSessionId, { force: true });
-              }}
-              onError={showError}
-            />
-          )}
         <ChatInputPanel
           sessionId={sessionIdForStreams ?? voiceSessionId}
           attachmentStorageKey={attachmentKey}
@@ -7370,6 +7376,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           followUpMessage={message}
           awaitingSuggestedReply={canReplyToNativeInput}
           suggestedFollowUpsContainer={suggestionContainer}
+          suggestedFollowUpAction={taskContinueSuggestion}
           suggestedFollowUps={nativeHistoryReadOnly ? undefined : canReplyToNativeInput
             ? nativeReplyQuestion?.options?.map(option => option.label) : canShowStoredSuggestions
             ? (storedSuggestions?.length ? storedSuggestions :

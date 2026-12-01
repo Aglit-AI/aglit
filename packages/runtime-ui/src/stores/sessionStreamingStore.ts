@@ -846,7 +846,6 @@ const performStateUpdate = () => {
 const subscribeStoreToSseManager = () => {
   return sseSubscriptionManager.subscribe((immediate?: boolean) => {
     if (immediate) {
-      console.log('⚡ [SessionStreamingStore] Immediate state update triggered (session stop/end)');
       if (debounceTimer !== null) {
         clearTimeout(debounceTimer);
         debounceTimer = null;

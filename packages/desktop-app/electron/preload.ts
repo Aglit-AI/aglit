@@ -321,7 +321,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   }),
   // Platform info for platform-specific UI adjustments (e.g., title bar, drag regions)
   platform: process.platform,
-  ...(process.platform === 'darwin' && process.isMainFrame ? {
+  ...((process.platform === 'darwin' || process.platform === 'win32') && process.isMainFrame ? {
     desktopVm: Object.freeze({
       available: () => ipcRenderer.invoke('desktop-vm:available') as Promise<boolean>,
       control: (request: unknown) => ipcRenderer.invoke('desktop-vm:control', request),

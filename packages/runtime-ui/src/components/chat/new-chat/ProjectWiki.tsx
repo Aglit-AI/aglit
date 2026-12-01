@@ -146,6 +146,7 @@ export function ProjectWiki({ employeeId, deviceId, teamId, path }: Props) {
   const [requested, setRequested] = useState<string | undefined>();
   const [heading, setHeading] = useState<string | undefined>();
   const [pages, setPages] = useState<WikiPage[]>([]);
+  const [query, setQuery] = useState('');
   const [current, setCurrent] = useState<WikiDocument | undefined>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -160,6 +161,7 @@ export function ProjectWiki({ employeeId, deviceId, teamId, path }: Props) {
     setRequested(undefined);
     setHeading(undefined);
     setCurrent(undefined);
+    setQuery('');
     setReaderOpen(false);
   }
 
@@ -246,7 +248,10 @@ export function ProjectWiki({ employeeId, deviceId, teamId, path }: Props) {
   }), []);
 
   const groups = new Map<string, WikiPage[]>();
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   for (const page of pages) {
+    const searchable = [page.title, page.path, page.description, ...page.tags].join(' ').toLowerCase();
+    if (terms.some(term => searchable.includes(term) === false)) continue;
     const group = groupOf(page.path);
     groups.set(group, [...(groups.get(group) ?? []), page]);
   }
@@ -273,7 +278,11 @@ export function ProjectWiki({ employeeId, deviceId, teamId, path }: Props) {
   </article>;
 
   return <div className="grid gap-6 px-4 py-4 sm:px-6 md:grid-cols-[15rem_minmax(0,1fr)]">
-    <nav aria-label="Wiki pages" className="md:sticky md:top-0 md:max-h-[calc(100vh-8rem)] md:self-start md:overflow-y-auto">
+    <nav aria-label="Wiki pages" className="min-w-0 md:sticky md:top-0 md:max-h-[calc(100vh-8rem)] md:self-start md:overflow-y-auto">
+      {pages.length > 0 && <input type="search" aria-label="Search wiki pages" placeholder="Search wiki pages"
+        value={query} onChange={event => setQuery(event.currentTarget.value)}
+        className="mb-4 min-h-11 w-full rounded-md border border-[var(--aglit-color-border)] bg-transparent px-2 text-base text-[var(--aglit-color-text)]" />}
+      {pages.length > 0 && groups.size === 0 && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">No matching wiki pages.</p>}
       {!splitLayout && !showReader && pages.length === 0 && status}
       {pages.length === 0 && !loading && !error && <p className="text-sm text-[var(--aglit-color-secondary)]">No pages in .aglit/wiki yet.</p>}
       {orderedGroups.map(group => <div key={group || 'start'} className="mb-4">

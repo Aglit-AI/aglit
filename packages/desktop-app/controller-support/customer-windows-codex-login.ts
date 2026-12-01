@@ -10,6 +10,14 @@ import {ensureCustomerWindowsPrivateDirectory} from '../electron/customer-window
 import {openCustomerWindowsCodexResource} from './customer-windows-codex-resource';
 
 type WindowsCodexLoginOptions={profile:string;assertOwner():Promise<unknown>;signal:AbortSignal};
+/** Stage log for ChatGPT sign-in diagnosis. Records only stage names, timings and
+ * error classes: never the OAuth URL, codes, tokens or CLI output. */
+const logStage=(profile:string,stage:string,detail?:Record<string,string|number|boolean|null>)=>{
+ const line=JSON.stringify({kind:'aglit-windows-codex-sign-in-v1',at:new Date().toISOString(),stage,...detail});
+ console.warn(line);
+ try{fs.appendFileSync(path.win32.join(profile,'codex-sign-in.log'),line+'\n',{mode:0o600});}catch{}
+};
+const errorName=(error:unknown)=>error instanceof Error?`${error.name}: ${error.message}`.slice(0,200):'unknown';
 /** Resolve the pinned signed dependency into
  * this private app profile. Does not register an app or open a browser. */
 export async function resolveCustomerWindowsCodexCommand(options:WindowsCodexLoginOptions,mode:'automatic'|'dependency'='dependency'):Promise<string>{
@@ -23,10 +31,13 @@ export async function resolveCustomerWindowsCodexCommand(options:WindowsCodexLog
  const stat=await fs.promises.lstat(helper);
  if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||!(await fs.promises.readFile(helper)).equals(bytes))throw Error('Original native Codex dependency worker required');
  const sourceResource=!app.isPackaged&&process.env.NODE_ENV==='development'&&(openCustomerWindowsCodexResource as typeof openCustomerWindowsCodexResource&{readonly sourceDevelopment?:true}).sourceDevelopment===true;
+ logStage(options.profile,'resource-open-start',{packaged:app.isPackaged,sourceResource});
  const packaged=app.isPackaged||sourceResource?await openCustomerWindowsCodexResource(options.signal):undefined;
+ logStage(options.profile,'resource-open-done',{hasPackage:Boolean(packaged)});
  let command:string;
  try{
  await packaged?.assertCurrent();
+ logStage(options.profile,'dependency-worker-start',{mode});
  command=await new Promise<string>((resolve,reject)=>{
   // Windows PowerShell cannot open a -File path longer than MAX_PATH. Execute
   // the same closed, byte-verified worker without resolving its long filename.
@@ -34,7 +45,7 @@ export async function resolveCustomerWindowsCodexCommand(options:WindowsCodexLog
   const child=spawn(customerWindowsPowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-EncodedCommand',program],{windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','ignore'],signal:options.signal});
   let result='',failed=false;const timeout=setTimeout(()=>{failed=true;child.kill();},300000);
   child.stdout.on('data',bytes=>{result+=bytes.toString();if(result.length>4096){failed=true;child.kill();}});child.stdin.on('error',()=>{});
-  child.on('error',()=>{failed=true;});child.once('close',code=>{clearTimeout(timeout);if(failed||code!==0||options.signal.aborted)reject(Error('Official Codex sign-in dependency unavailable'));else resolve(result.trim());});
+  child.on('error',error=>{failed=true;logStage(options.profile,'dependency-worker-spawn-error',{error:errorName(error)});});child.once('close',code=>{clearTimeout(timeout);logStage(options.profile,'dependency-worker-closed',{code:code??null,failed,aborted:options.signal.aborted});if(failed||code!==0||options.signal.aborted)reject(Error('Official Codex sign-in dependency unavailable'));else resolve(result.trim());});
   child.stdin.end(JSON.stringify({root,mode,packagePath:packaged?.path??null}));
  });
  await packaged?.assertCurrent();
@@ -46,8 +57,12 @@ export async function resolveCustomerWindowsCodexCommand(options:WindowsCodexLog
 /** Host login uses only its scoped verified official CLI dependency. No shell,
  * inherited Codex profile, token output or renderer-provided executable. */
 export async function loginCustomerWindowsCodex(options:{profile:string;assertOwner():Promise<unknown>;signal:AbortSignal}):Promise<Buffer>{
+ logStage(options.profile,'login-start');
  await options.assertOwner();options.signal.throwIfAborted();
- const command=await resolveCustomerWindowsCodexCommand(options,'dependency');
+ let command:string;
+ try{command=await resolveCustomerWindowsCodexCommand(options,'dependency');}
+ catch(error){logStage(options.profile,'dependency-failed',{error:errorName(error)});throw error;}
+ logStage(options.profile,'dependency-ready');
  await options.assertOwner();options.signal.throwIfAborted();
  const directory=path.join(options.profile,'codex-login-'+randomUUID());
  await ensureCustomerWindowsPrivateDirectory(directory,true);
@@ -60,6 +75,7 @@ export async function loginCustomerWindowsCodex(options:{profile:string;assertOw
   USERPROFILE:home,HOME:home,CODEX_HOME:codex,APPDATA:home,LOCALAPPDATA:home,TEMP:directory,TMP:directory,
   PATH:path.win32.join(process.env.SystemRoot!,'System32')};
  const run=(args:string[])=>new Promise<void>((resolve,reject)=>{
+  logStage(options.profile,'cli-start',{step:args.join(' ')});
   const child=spawn(command,['--config','cli_auth_credentials_store="file"','--config','forced_login_method="chatgpt"',...args],{cwd:home,env,windowsHide:true,shell:false,stdio:['ignore','pipe','pipe'],signal:controller.signal});
   let failed=false,output='',opening:Promise<void>|undefined;
   const observe=(bytes:Buffer)=>{
@@ -76,21 +92,33 @@ export async function loginCustomerWindowsCodex(options:{profile:string;assertOw
       !/^[A-Za-z0-9_-]{1,256}$/.test(url.searchParams.get('state')??''))throw Error('Closed native OAuth URL required');
     // The isolated CLI HOME must not choose the user's browser. Let the native
     // Host open only the signed CLI's validated OAuth URL; never log that URL.
-    opening=(async()=>{await options.assertOwner();controller.signal.throwIfAborted();await shell.openExternal(url.toString());})();
-    void opening.catch(()=>{failed=true;controller.abort();});output='';
-   }catch{failed=true;output='';controller.abort();}
+    opening=(async()=>{await options.assertOwner();controller.signal.throwIfAborted();await shell.openExternal(url.toString());logStage(options.profile,'browser-opened');})();
+    void opening.catch(error=>{logStage(options.profile,'browser-open-failed',{error:errorName(error)});failed=true;controller.abort();});output='';
+   }catch{logStage(options.profile,'oauth-url-rejected');failed=true;output='';controller.abort();}
   };
   child.stdout.on('data',observe);child.stderr.on('data',observe);
-  child.on('error',()=>{failed=true;});child.once('close',code=>{output='';void Promise.resolve(opening).then(()=>{if(failed||code!==0||controller.signal.aborted)reject(Error('Codex sign-in did not finish'));else resolve();},()=>reject(Error('Codex sign-in did not finish')));});
+  child.on('error',error=>{failed=true;logStage(options.profile,'cli-spawn-error',{error:errorName(error)});});child.once('exit',code=>{
+   // A browser launched for OAuth can inherit the CLI's stdout/stderr pipes and
+   // keep them open after the CLI exits, so 'close' may never fire. Settle on
+   // process exit and release the pipes explicitly.
+   output='';child.stdout.destroy();child.stderr.destroy();logStage(options.profile,'cli-closed',{step:args.join(' '),code:code??null,failed,aborted:controller.signal.aborted});void Promise.resolve(opening).then(()=>{if(failed||code!==0||controller.signal.aborted)reject(Error('Codex sign-in did not finish'));else resolve();},()=>reject(Error('Codex sign-in did not finish')));});
  });
  let bytes:Buffer|undefined;
  try{
   await run(['login']);await run(['login','status']);await options.assertOwner();options.signal.throwIfAborted();
   const file=path.join(codex,'auth.json'),stat=await fs.promises.lstat(file);
   if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size<1||stat.size>65536)throw Error('Codex login unavailable');
-  bytes=await fs.promises.readFile(file);return Buffer.from(bytes);
+  bytes=await fs.promises.readFile(file);logStage(options.profile,'login-saved');return Buffer.from(bytes);
+ }catch(error){logStage(options.profile,'login-failed',{error:errorName(error)});throw error;
  }finally{bytes?.fill(0);clearTimeout(timeout);options.signal.removeEventListener('abort',abort);
   // Exclusively created, canonical, private test/login directory only.
-  if((await fs.promises.realpath(directory)).toLowerCase()===directory.toLowerCase()&&!(await fs.promises.lstat(directory)).isSymbolicLink())await fs.promises.rm(directory,{recursive:true});
+  // The CLI's OAuth browser keeps its profile (under home) locked after the
+  // CLI exits. The token file must go; the browser profile is removed when
+  // possible and a failure there is logged rather than discarding the login.
+  if((await fs.promises.realpath(directory)).toLowerCase()===directory.toLowerCase()&&!(await fs.promises.lstat(directory)).isSymbolicLink()){
+   await fs.promises.rm(path.join(codex,'auth.json'),{force:true});
+   try{await fs.promises.rm(directory,{recursive:true,maxRetries:5,retryDelay:400});}
+   catch(error){logStage(options.profile,'cleanup-deferred',{error:errorName(error)});}
+  }
  }
 }

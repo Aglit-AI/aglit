@@ -42,6 +42,11 @@ const classifyStorageRequest = require('./sqlite-storage-request-scope.cjs') as 
   operation: StorageOperation; namespace: string; action?: unknown; payload?: unknown;
 }) => { read: boolean; scope: string; additionalScopes?: string[] };
 
+// Hot, rarely-written namespaces whose point reads are served from a short in-process cache.
+// Every local write and every worker change notification invalidates the cache immediately.
+const BULK_SNAPSHOT_NAMESPACES = new Set(['security/remote-access']);
+const BULK_SNAPSHOT_CACHE_MS = 5000;
+
 type PendingRequest = {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
@@ -326,30 +331,69 @@ export class SqliteStorageBackend {
   }
 
   async get<T>(namespace: string, key: string, observe?: (value: T | null, bytes: number) => void): Promise<T | null> {
-    const serialized = await this.request('get', namespace, { key });
+    const serialized = await this.getSerialized(namespace, key);
     const value = typeof serialized === 'string' ? JSON.parse(serialized) as T : null;
     if (observe) observe(value, typeof serialized === 'string' ? serialized.length * 2 : 0);
     return value;
   }
 
+  private readonly snapshotCache = new Map<string, { serialized: unknown; expiresAt: number }>();
+  private snapshotGeneration = 0;
+
+  private async getSerialized(namespace: string, key: string): Promise<unknown> {
+    if (!BULK_SNAPSHOT_NAMESPACES.has(namespace)) return this.request('get', namespace, { key });
+    const cacheKey = `${namespace}\u0000${key}`;
+    const cached = this.snapshotCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) return cached.serialized;
+    const generation = this.snapshotGeneration;
+    const serialized = await this.request('get', namespace, { key });
+    if (generation === this.snapshotGeneration) {
+      this.snapshotCache.set(cacheKey, { serialized, expiresAt: Date.now() + BULK_SNAPSHOT_CACHE_MS });
+    }
+    return serialized;
+  }
+
+  private invalidateSnapshot(namespace: string): void {
+    if (!BULK_SNAPSHOT_NAMESPACES.has(namespace)) return;
+    this.snapshotGeneration++;
+    for (const cacheKey of this.snapshotCache.keys()) {
+      if (cacheKey.startsWith(`${namespace}\u0000`)) this.snapshotCache.delete(cacheKey);
+    }
+  }
+
   async put<T>(namespace: string, key: string, value: T): Promise<number> {
     const serialized = JSON.stringify(value) ?? 'null';
-    await this.request('put', namespace, {
-      key,
-      value: serialized,
-      updatedAt: Date.now(),
-    });
+    this.invalidateSnapshot(namespace);
+    try {
+      await this.request('put', namespace, {
+        key,
+        value: serialized,
+        updatedAt: Date.now(),
+      });
+    } finally {
+      this.invalidateSnapshot(namespace);
+    }
     return serialized.length * 2;
   }
 
   async putIfAbsent<T>(namespace: string, key: string, value: T): Promise<void> {
-    await this.request('put-if-absent', namespace, {
-      key, value: JSON.stringify(value) ?? 'null', updatedAt: Date.now(),
-    });
+    this.invalidateSnapshot(namespace);
+    try {
+      await this.request('put-if-absent', namespace, {
+        key, value: JSON.stringify(value) ?? 'null', updatedAt: Date.now(),
+      });
+    } finally {
+      this.invalidateSnapshot(namespace);
+    }
   }
 
   async delete(namespace: string, key: string): Promise<void> {
-    await this.request('delete', namespace, { key, updatedAt: Date.now() });
+    this.invalidateSnapshot(namespace);
+    try {
+      await this.request('delete', namespace, { key, updatedAt: Date.now() });
+    } finally {
+      this.invalidateSnapshot(namespace);
+    }
   }
 
   async list(namespace: string, prefix?: string): Promise<string[]> {
@@ -547,6 +591,7 @@ export class SqliteStorageBackend {
 
   private handleResponse(response: WorkerResponse): void {
     if (response.change) {
+      this.invalidateSnapshot(response.change.namespace);
       for (const listener of this.changeListeners.get(response.change.namespace) ?? []) {
         try {
           listener();

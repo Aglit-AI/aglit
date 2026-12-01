@@ -28,7 +28,11 @@ async function prepareWindowsStoreDevelopment(electron,host){
  selected.identityName=selection.identity?selection.identity.name:selected.identityName+'.Dev.'+sha(Buffer.from(fs.realpathSync(host))).slice(0,8);selected.publisher='CN=Aglit Source Development';
  const electronRoot=fs.realpathSync(path.dirname(electron));
  const {ICON_SCRIPT}=require('../scripts/store-package-windows.cjs');
- const iconBytes=execFileSync('git',['-c','maintenance.auto=false','-c','gc.auto=0','show','HEAD:assets/icons/windows-icon-256x256.png'],{cwd:root,windowsHide:true,maxBuffer:1048576});
+ // A synced project intentionally has no .git; use its checked-out icon and say so.
+ const iconRelative='assets/icons/windows-icon-256x256.png';
+ const iconBytes=fs.existsSync(path.join(root,'.git'))
+  ?execFileSync('git',['-c','maintenance.auto=false','-c','gc.auto=0','show','HEAD:'+iconRelative],{cwd:root,windowsHide:true,maxBuffer:1048576})
+  :(console.warn('[dev] Synced project has no .git; using the checked-out '+iconRelative+' for the development package icon.'),fs.readFileSync(path.join(root,iconRelative)));
  const storeManifest=path.join(desktop,'resources/windows-store-manifest.xml');
  const envelopeInputs=['windows-store-development-priconfig.xml','windows-store-billing.cpp','windows-store-billing.manifest'];
  const runtimeKey=sha(Buffer.concat([fs.readFileSync(electron),Buffer.from('native-package-v6|'+JSON.stringify(selected)+'|'+fs.realpathSync(host)),Buffer.from(ICON_SCRIPT),iconBytes,fs.readFileSync(storeManifest),...envelopeInputs.map(file=>fs.readFileSync(path.join(__dirname,file))),fs.readFileSync(path.join(desktop,'scripts/windows-host-execution.cjs'))])).slice(0,20);

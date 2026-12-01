@@ -1,4 +1,4 @@
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { isDeviceMaintenanceTask } from './default-device-tasks';
 import { persistTaskLifecycleEvent } from '../chat/task-lifecycle-presentation';
 import * as fs from 'fs';
@@ -517,12 +517,22 @@ const getTaskAwareLatestRun = (task: Task, run: TaskRunDetail): TaskRunDetail =>
   };
 };
 
+const corruptTodoSummaries = new Map<string, string>();
+const todoSummaryFingerprint = (raw: string) => createHash('sha256').update(raw).digest('hex');
+
 const readTodoSummaryForSessionPath = async (
   sessionPath: string
 ): Promise<Record<string, unknown> | null> => {
   const todoPath = path.join(sessionPath, 'todo-list.json');
+  let raw: string | undefined;
+  let fingerprint: string | undefined;
   try {
-    const raw = await fs.promises.readFile(todoPath, 'utf8');
+    raw = await fs.promises.readFile(todoPath, 'utf8');
+    const previousCorruption = corruptTodoSummaries.get(todoPath);
+    if (previousCorruption !== undefined) {
+      fingerprint = todoSummaryFingerprint(raw);
+      if (fingerprint === previousCorruption) return null;
+    }
     const parsed = JSON.parse(raw) as
       | { items?: TodoFileItem[]; todos?: TodoFileItem[] }
       | TodoFileItem[];
@@ -534,6 +544,7 @@ const readTodoSummaryForSessionPath = async (
           ? parsed.todos
           : [];
     const todoItems = rawItems.filter(item => !item.type || item.type === 'todo');
+    corruptTodoSummaries.delete(todoPath);
     if (todoItems.length === 0) {
       return null;
     }
@@ -572,7 +583,20 @@ const readTodoSummaryForSessionPath = async (
       unresolvedIds,
     };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      corruptTodoSummaries.delete(todoPath);
+    } else if (raw !== undefined) {
+      const corruptFingerprint = fingerprint ?? todoSummaryFingerprint(raw);
+      if (corruptTodoSummaries.get(todoPath) !== corruptFingerprint) {
+        corruptTodoSummaries.delete(todoPath);
+        if (corruptTodoSummaries.size >= 256) {
+          const oldest = corruptTodoSummaries.keys().next().value;
+          if (oldest !== undefined) corruptTodoSummaries.delete(oldest);
+        }
+        corruptTodoSummaries.set(todoPath, corruptFingerprint);
+        console.warn('[TaskService] Skipping corrupt task session todo summary:', todoPath);
+      }
+    } else {
       console.warn('[TaskService] Failed to read task session todo summary:', error);
     }
     return null;

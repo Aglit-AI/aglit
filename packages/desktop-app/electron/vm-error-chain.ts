@@ -15,6 +15,23 @@ export function describeVmErrorChain(error:unknown, maxDepth=6):string {
   return parts.join(' <- caused by: ');
 }
 
+/** A VM setup failure whose message is safe and useful to show the person,
+ * such as a disk shortfall. Everything else stays diagnostic-only. */
+export class VmUserFacingError extends Error {
+  readonly userFacing = true;
+  constructor(message:string) { super(message); this.name = 'VmUserFacingError'; }
+}
+
+/** First user-facing message in the cause chain, if any. */
+export function userFacingVmMessage(error:unknown, maxDepth=6):string|undefined {
+  let current:unknown=error;
+  for(let depth=0;depth<maxDepth&&current instanceof Error;depth++){
+    if((current as Partial<VmUserFacingError>).userFacing===true)return current.message;
+    current=(current as Error&{cause?:unknown}).cause;
+  }
+  return undefined;
+}
+
 function redact(text:string):string {
   return text
     .replace(/-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g,'[redacted key]')

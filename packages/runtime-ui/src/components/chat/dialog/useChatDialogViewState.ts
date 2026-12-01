@@ -98,6 +98,22 @@ const persistSessionDraft = (
   persistMobileComposerDraftToNative(storageKey, stored);
 };
 
+/**
+ * Prefill the composer of a chat before it opens. The fullscreen chat binds its device scope
+ * only after the conversation hydrates, so seed both the unscoped and device-scoped drafts.
+ */
+export const seedChatComposerDraft = (
+  sessionId: string,
+  employeeId: string,
+  deviceId: string | null | undefined,
+  message: string
+): void => {
+  const mobileEmbedded = detectMobileEmbed();
+  for (const scope of new Set([null, deviceId ?? null])) {
+    persistSessionDraft(chatDraftStorageKey(sessionId, employeeId, scope), message, mobileEmbedded);
+  }
+};
+
 type GlobalWithApprovalNotificationCache = typeof globalThis & {
   [approvalNotificationCacheGlobalKey]?: Set<string>;
 };

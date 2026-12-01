@@ -34,6 +34,34 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
     );
     CREATE INDEX IF NOT EXISTS chat_incidents_project ON chat_incidents(owner_id, project_id, recorded_at DESC, id DESC);
     CREATE INDEX IF NOT EXISTS chat_incidents_evaluation ON chat_incidents(owner_id, recorded_at);
+    CREATE TABLE IF NOT EXISTS team_incidents (
+      team_id TEXT NOT NULL CHECK(length(team_id) > 0),
+      project_id TEXT NOT NULL CHECK(length(project_id) > 0),
+      id TEXT NOT NULL,
+      source TEXT NOT NULL CHECK(source IN ('chat', 'pipeline', 'custom')),
+      source_key TEXT NOT NULL CHECK(length(source_key) > 0),
+      severity TEXT NOT NULL CHECK(severity IN ('high', 'low')),
+      status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued', 'in_review', 'pending_verification', 'resolved')),
+      summary TEXT NOT NULL CHECK(length(summary) BETWEEN 1 AND 1000),
+      reporter_owner_id TEXT,
+      reporter_device_id TEXT,
+      reporter_employee_id TEXT,
+      reporter_session_id TEXT,
+      reporter_task_id TEXT,
+      model TEXT,
+      effort TEXT,
+      cause_task_id TEXT,
+      pipeline_run_id TEXT,
+      recorded_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY(team_id, project_id, id),
+      UNIQUE(team_id, project_id, source, source_key),
+      CHECK(source <> 'chat' OR (reporter_owner_id IS NOT NULL AND reporter_device_id IS NOT NULL
+        AND reporter_employee_id IS NOT NULL AND reporter_session_id IS NOT NULL AND model IS NOT NULL AND effort IS NOT NULL)),
+      CHECK(source <> 'pipeline' OR pipeline_run_id IS NOT NULL)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS team_incidents_project ON team_incidents(team_id, project_id, recorded_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS team_incidents_benchmark ON team_incidents(reporter_owner_id, recorded_at) WHERE source = 'chat';
     CREATE TABLE IF NOT EXISTS chat_session_input_waits (
       employee_id TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL,
       request_id TEXT NOT NULL,
@@ -81,8 +109,31 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
   const incidentList = database.prepare(`SELECT id, employee_id AS employeeId, session_id AS sessionId,
     task_id AS taskId, model, severity, summary, recorded_at AS recordedAt FROM chat_incidents
     WHERE owner_id = @ownerId AND project_id = @projectId ORDER BY recorded_at DESC, id DESC LIMIT 200`);
-  const incidentCounts = database.prepare(`SELECT employee_id AS employeeId, model, effort, severity, COUNT(*) AS count
-    FROM chat_incidents WHERE owner_id = @ownerId AND recorded_at >= @since GROUP BY employee_id, model, effort, severity`);
+  const insertTeamIncident = database.prepare(`INSERT INTO team_incidents
+    (team_id, project_id, id, source, source_key, severity, summary, reporter_owner_id, reporter_device_id,
+      reporter_employee_id, reporter_session_id, reporter_task_id, model, effort, cause_task_id, pipeline_run_id,
+      recorded_at, updated_at)
+    VALUES (@teamId, @projectId, @id, @source, @sourceKey, @severity, @summary, @ownerId, @deviceId,
+      @employeeId, @sessionId, @taskId, @model, @effort, @causeTaskId, @pipelineRunId, @recordedAt, @recordedAt)
+    ON CONFLICT(team_id, project_id, source, source_key) DO NOTHING`);
+  const teamIncidentBySource = database.prepare(`SELECT id FROM team_incidents
+    WHERE team_id = @teamId AND project_id = @projectId AND source = @source AND source_key = @sourceKey`);
+  const recordTeamIncident = runTransaction(input => {
+    const { teamId, projectId, source, sourceKey } = input;
+    insertTeamIncident.run(input);
+    return teamIncidentBySource.get({ teamId, projectId, source, sourceKey }).id;
+  });
+  const teamIncidentList = database.prepare(`SELECT id, reporter_device_id AS deviceId, reporter_employee_id AS employeeId,
+    reporter_session_id AS sessionId, reporter_task_id AS taskId, model, severity, summary, status, source,
+    cause_task_id AS causeTaskId, pipeline_run_id AS pipelineRunId, recorded_at AS recordedAt, updated_at AS updatedAt
+    FROM team_incidents WHERE team_id = @teamId AND project_id = @projectId ORDER BY recorded_at DESC, id DESC LIMIT 200`);
+  const incidentCounts = database.prepare(`SELECT employeeId, model, effort, severity, COUNT(*) AS count FROM (
+    SELECT employee_id AS employeeId, model, effort, severity
+    FROM chat_incidents WHERE owner_id = @ownerId AND recorded_at >= @since
+    UNION ALL
+    SELECT reporter_employee_id AS employeeId, model, effort, severity
+    FROM team_incidents WHERE source = 'chat' AND reporter_owner_id = @ownerId AND recorded_at >= @since
+  ) GROUP BY employeeId, model, effort, severity`);
   const get = database.prepare('SELECT * FROM chat_session_lifecycle WHERE employee_id = ? AND session_id = ?');
   const workStates = new Set(['unfinished', 'user_paused', 'cancelled', 'completed', 'waiting', 'review']);
   const upsertWork = database.prepare(`INSERT INTO chat_work_state VALUES (?, ?, ?, ?, ?)
@@ -351,6 +402,8 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       return null;
     }
     if (action === 'session.lifecycle.recordIncident') { insertIncident.run(input); return input.id; }
+    if (action === 'session.lifecycle.recordTeamIncident') return recordTeamIncident(input);
+    if (action === 'session.lifecycle.listTeamIncidents') return teamIncidentList.all(input);
     if (action === 'session.lifecycle.listIncidents') return incidentList.all(input);
     if (action === 'session.lifecycle.incidentCounts') return incidentCounts.all(input);
     if (action === 'session.lifecycle.benchmarkBackfill') return benchmarkBackfill(input);

@@ -21,6 +21,7 @@ import {
   REMOTE_SESSION_CLIENT_ID_STORAGE_KEY,
 } from '../config/api-auth-storage';
 import { type MiniChatDescriptor, miniChatIdentityKey, requiresDockChatRead, useWebChatDockStore } from '../stores/webChatDockStore';
+import { readDocumentVisibility, useDocumentVisibility } from './useDocumentVisibility';
 
 function waitForRestoreRetry(signal: AbortSignal, delayMs: number): Promise<void> {
   if (signal.aborted) return Promise.resolve();
@@ -41,13 +42,14 @@ export function useRestoredDockChatState(
   accountScopeKey: string | null,
   layoutRestoring = false
 ): { authorizedChatKeys: string[]; restoring: boolean; retry: () => void } {
+  const isDocumentVisible = useDocumentVisibility();
   const [verified, setVerified] = useState<{ account: string | null; keys: string[] }>({
     account: null,
     keys: [],
   });
   const [refreshEpoch, setRefreshEpoch] = useState(0);
   const [retryRevision, setRetryRevision] = useState(0);
-  const [deviceQueues] = useState(() => new Map<string, IdentitySingleFlight>());
+  const [restoreReads] = useState(() => new IdentitySingleFlight());
   const generation = useRef(0);
   const nativeOwnerGeneration = useRef(0);
   const restorationInFlight = useRef(false);
@@ -65,9 +67,7 @@ export function useRestoredDockChatState(
     const refresh = () => {
       // Focus is not a principal change. Keep already verified surfaces mounted while the
       // server rechecks them; only confirmed deletion or access denial revokes visibility.
-      // Let the current batch finish: repeatedly changing foreground must not abort and
-      // restart otherwise healthy employee reads before they can authorize their chats.
-      if (restorationInFlight.current) return;
+      if (!readDocumentVisibility() || restorationInFlight.current) return;
       setRefreshEpoch(epoch => epoch + 1);
     };
     const resetCredentials = (event: Event) => {
@@ -124,7 +124,7 @@ export function useRestoredDockChatState(
     // Descriptors remain hidden until that exact read succeeds.
     // Resolve the account layout before reading individual saved chats. Otherwise
     // the cached layout starts a batch that the server snapshot immediately aborts.
-    if (!accountScopeKey || layoutRestoring) return;
+    if (!accountScopeKey || layoutRestoring || !isDocumentVisible || !readDocumentVisibility()) return;
     if (reconnectAttempts.current.account !== accountScopeKey) {
       reconnectAttempts.current = { account: accountScopeKey, counts: new Map() };
     }
@@ -137,13 +137,16 @@ export function useRestoredDockChatState(
     const requestGeneration = ++generation.current;
     const ownerGeneration = nativeOwnerGeneration.current;
     const nativeBridge = privateNativeRuntimeBridge();
-    const currentRequest = () => !cancelled && accountRef.current === accountScopeKey &&
+    const currentRequest = () => !cancelled && readDocumentVisibility() && accountRef.current === accountScopeKey &&
       generation.current === requestGeneration && nativeOwnerGeneration.current === ownerGeneration &&
       privateNativeRuntimeBridge() === nativeBridge;
     restorationInFlight.current = true;
     const current = verifiedRef.current;
     const savedChats = chatsRef.current.filter(requiresDockChatRead);
     const identities = new Set(savedChats.map(miniChatIdentityKey));
+    for (const key of retryCounts.keys()) {
+      if (!identities.has(key)) retryCounts.delete(key);
+    }
     const keys = new Set(
       current.account === accountScopeKey ? current.keys.filter(key => identities.has(key)) : []
     );
@@ -192,12 +195,6 @@ export function useRestoredDockChatState(
       await Promise.all(prioritized.map(chat => {
         // One read per chat at a time, shared across effects; chats load in parallel.
         const deviceKey = chat.deviceId || `native-layout:${legacyScope?.namespace}`;
-        let queue = deviceQueues.get(deviceKey);
-        if (!queue) {
-          queue = new IdentitySingleFlight();
-          deviceQueues.set(deviceKey, queue);
-        }
-        const deviceQueue = queue;
         return (async () => {
           if (!currentRequest()) return;
           const key = miniChatIdentityKey(chat);
@@ -219,7 +216,7 @@ export function useRestoredDockChatState(
             ? useWebChatDockStore.getState().refreshViewedUpdate(chat).then(result => result.closed, () => false)
             : null;
           let silentReconnect = false;
-          const readQueued = () => deviceQueue.run(
+          const readQueued = () => restoreReads.run(
             JSON.stringify([accountScopeKey, key, requestGeneration]),
             async () => {
               if (!currentRequest()) return null;
@@ -271,7 +268,7 @@ export function useRestoredDockChatState(
               includeFirstPage = false;
               silentReconnect = true;
               await waitForRestoreRetry(controller.signal, delayMs);
-              if (!currentRequest() || document.visibilityState === 'hidden') throw error;
+              if (!currentRequest()) throw error;
               result = await readQueued();
             }
             if (!currentRequest()) return;
@@ -425,10 +422,6 @@ export function useRestoredDockChatState(
       if (currentRequest() && retryKeys.size) {
         const retry = () => {
           if (!currentRequest()) return;
-          if (document.visibilityState === 'hidden') {
-            retryTimer = setTimeout(retry, 30_000);
-            return;
-          }
           for (const key of retryKeys) checkedKeys.delete(key);
           setRetryRevision(value => value + 1);
         };
@@ -441,12 +434,12 @@ export function useRestoredDockChatState(
       if (generation.current === requestGeneration) restorationInFlight.current = false;
       controller.abort();
     };
-  }, [accountScopeKey, savedIdentityKey, refreshEpoch, retryRevision, deviceQueues, layoutRestoring]);
+  }, [accountScopeKey, savedIdentityKey, refreshEpoch, retryRevision, restoreReads, layoutRestoring, isDocumentVisible]);
 
   return {
     // Retry the authenticated reads; cached layout never grants access to content.
     retry: () => {
-      if (restorationInFlight.current) return;
+      if (!readDocumentVisibility() || restorationInFlight.current) return;
       checked.current.keys.clear();
       setRefreshEpoch(epoch => epoch + 1);
     },

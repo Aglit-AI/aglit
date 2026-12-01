@@ -24,6 +24,9 @@ try{
   throw Error('Native source package context differs from the Store desktop model');
  }
  app.setAppUserModelId(native.familyName+'!Aglit');
+ // Source development only: opt-in loopback renderer debugging for remote QA when no Console desktop view is reachable.
+ const debugPort=String(process.env.AGLIT_DEV_REMOTE_DEBUGGING_PORT||'');
+ if(debugPort){if(!/^[1-9][0-9]{3,4}$/.test(debugPort)||Number(debugPort)>65535)throw Error('Invalid AGLIT_DEV_REMOTE_DEBUGGING_PORT');app.commandLine.appendSwitch('remote-debugging-address','127.0.0.1');app.commandLine.appendSwitch('remote-debugging-port',debugPort);console.warn('WARNING: source development renderer debugging enabled on loopback port '+debugPort+' (AGLIT_DEV_REMOTE_DEBUGGING_PORT)');}
  const probeDirectory=path.join(app.getPath('appData'),'Aglit Source Development','probe-'+crypto.randomUUID());fs.mkdirSync(probeDirectory,{recursive:true});
  const probe=path.join(probeDirectory,'state.json');fs.writeFileSync(probe,JSON.stringify({kind:'aglit-source-private-data-probe-v1'}),{flag:'wx'});
  const physicalProbe=fs.realpathSync.native(probe),privateRoot=path.join(process.env.LOCALAPPDATA,'Packages',native.familyName);

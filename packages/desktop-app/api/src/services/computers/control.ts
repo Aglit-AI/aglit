@@ -72,7 +72,7 @@ export async function executeComputerCatalogControl(input: Record<string, string
   const store = new ComputerStore(profile);
   const scopedCatalog = (catalog: ReturnType<ComputerStore['list']>) => scope ? {
     ...catalog,
-    computers: catalog.computers.filter(entry => entry.kind === 'vm' && entry.platform === 'darwin' && entry.employeeId === scope.employeeId),
+    computers: catalog.computers.filter(entry => entry.kind === 'vm' && entry.platform === process.platform && entry.employeeId === scope.employeeId),
   } : catalog;
   if (input.action === 'computers-list') {
     await scope?.assertCurrent();

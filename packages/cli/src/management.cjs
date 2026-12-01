@@ -599,6 +599,8 @@ async function managementCommand(configPath, control, command, argument, values,
       const page=await call('p1_pipeline',{action:'list_runs',pipelineId:argument});
       const runs=Array.isArray(page)?page:page.runs||page.items||[];
       run=runs.find(fits);
+      // list_runs is one recent page; an exact --run older than it is read directly.
+      if(!run&&values.run!==undefined){const read=await call('p1_pipeline',{action:'get_run',pipelineId:argument,runId:values.run});run=read.run||read;}
       if(run&&!Array.isArray(run.commands)){const read=await call('p1_pipeline',{action:'get_run',pipelineId:argument,runId:run.id});run=read.run||read;}
     }
     if(!fits(run))throw Error('No Pipeline run for that candidate. Check pipelines candidates, or pass --run RUN_ID.');

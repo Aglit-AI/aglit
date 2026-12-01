@@ -9,6 +9,7 @@
  * Extracted from ChatDialog.tsx to reduce component complexity.
  */
 import { useCallback, useEffect, useState } from 'react';
+import type { SessionConversation } from '@aglit-ai/types';
 
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
@@ -27,6 +28,7 @@ interface UseChatTitleRenameOptions {
   deviceId?: string | null;
   /** Current session ID (from controller or props) */
   sessionId: string | null;
+  currentSession?: SessionConversation | null;
   /** Current session title to display */
   sessionTitle: string;
   /** Function to reconnect/refresh the current session */
@@ -66,6 +68,7 @@ export function useChatTitleRename({
   employeeId,
   deviceId: explicitDeviceId,
   sessionId,
+  currentSession,
   sessionTitle,
   reconnectSession: _reconnectSession,
   showError,
@@ -107,7 +110,9 @@ export function useChatTitleRename({
     deviceId ? { deviceId, employeeId: employeeId ?? undefined } : undefined
   );
   const [optimisticSessionTitle, setOptimisticSessionTitle] = useState<string | null>(null);
-  const displaySessionTitle = optimisticSessionTitle ?? sessionTitle;
+  const storedTitle = context?.titleSource === 'explicit' ? conversation?.title : undefined;
+  const resolvedSessionTitle = storedTitle || sessionTitle;
+  const displaySessionTitle = optimisticSessionTitle ?? resolvedSessionTitle;
 
   // Sync rename value when dialog opens
   useEffect(() => {
@@ -121,10 +126,10 @@ export function useChatTitleRename({
     if (!optimisticSessionTitle) {
       return;
     }
-    if (stripPastedTags(sessionTitle).trim() === optimisticSessionTitle) {
+    if (stripPastedTags(resolvedSessionTitle).trim() === optimisticSessionTitle) {
       setOptimisticSessionTitle(null);
     }
-  }, [optimisticSessionTitle, sessionTitle]);
+  }, [optimisticSessionTitle, resolvedSessionTitle]);
 
   // Session switched; discard prior optimistic rename state.
   useEffect(() => {
@@ -150,6 +155,7 @@ export function useChatTitleRename({
       try {
         setRenameSubmitting(true);
         setOptimisticSessionTitle(trimmedTitle);
+        let savedTitle = trimmedTitle;
         if (taskId) {
           await updateTask.mutateAsync({ taskId, updates: { name: trimmedTitle } });
         } else {
@@ -168,11 +174,21 @@ export function useChatTitleRename({
           if (!result.success) {
             throw new Error(result.error || 'Failed to rename chat');
           }
+          if (typeof result.data?.title === 'string' && result.data.title.trim()) {
+            savedTitle = result.data.title.trim();
+            setOptimisticSessionTitle(savedTitle);
+          }
         }
-        if (employeeId)
-          propagateChatTitle(targetSessionId, employeeId, trimmedTitle, taskId, {
-            deviceId,
-          });
+        if (employeeId) {
+          propagateChatTitle(
+            targetSessionId,
+            employeeId,
+            savedTitle,
+            taskId,
+            deviceId ? { deviceId } : undefined,
+            currentSession
+          );
+        }
         void refreshSessionHistory(undefined, employeeId ?? undefined, undefined, {
           force: true,
         }).catch(() => {});
@@ -188,6 +204,7 @@ export function useChatTitleRename({
     [
       employeeId,
       deviceId,
+      currentSession,
       taskId,
       updateTask,
       refreshSessionHistory,

@@ -15,7 +15,7 @@ import { CUSTOMER_WINDOWS_ISO_SHA256 } from './customer-windows-acquisition';
 import { CustomerWindowsGuestRuntime } from './customer-windows-guest-runtime';
 import { CustomerWindowsOpenVmmCustody } from './customer-windows-openvmm-custody';
 import { admitDesktopWindowsVm } from './desktop-windows-vm-runtime';
-import { describeVmErrorChain } from './vm-error-chain';
+import { describeVmErrorChain, userFacingVmMessage } from './vm-error-chain';
 
 const success = <T>(value: T): VmResult<T> => ({ ok: true, value });
 const failed = (reason: string): Extract<VmResult, { ok: false }> => ({ ok: false, code: 'engine-failed', reason });
@@ -196,7 +196,10 @@ export function createDesktopWindowsVmModule(input: {
       return success(undefined);
     } catch (error) {
       console.error(`[Desktop Windows VM] Startup failed: ${stage}: ${describeVmErrorChain(error)}`);
-      return failed(`The Windows VM or its guest runtime could not finish starting (${stage}). The original files were preserved.`);
+      const detail = userFacingVmMessage(error);
+      return failed(detail
+        ? `${detail} The original files were preserved.`
+        : `The Windows VM or its guest runtime could not finish starting (${stage}). The original files were preserved.`);
     }
   }
 

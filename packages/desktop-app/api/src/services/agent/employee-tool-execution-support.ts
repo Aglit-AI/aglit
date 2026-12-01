@@ -5,6 +5,7 @@ import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversation
 export { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { currentModelOwner } from '../provider/user-model-connections';
 import { personalDeviceEnrollmentTeam } from '../remote/personal-device-enrollment';
+import { readNativeMemoryClientEnrollment } from '../remote/native-memory-client-enrollment';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import { appendProxyDebugLog } from '../../utils/proxy-debug-log';
@@ -23,29 +24,46 @@ import { SystemSettingsServiceLike, normalizeToolIdentifier } from './employee-t
 export async function isEnrolledEmployeeTaskSource(req: RemoteAccessRequest, storage: FileStorageManager) {
   return (await enrolledEmployeeTaskSourceDeviceId(req, storage)) !== null;
 }
-/** The enrolled computer of this team that signed the request, or null. */
+
+let lastSourceDenialLog = '';
+function denySource(reason: string): null {
+  // Name the failed condition once per change so a 403 is never unexplained.
+  if (reason !== lastSourceDenialLog) {
+    lastSourceDenialLog = reason;
+    console.warn('[EmployeeTaskSource] enrolled source denied:', reason);
+  }
+  return null;
+}
+
+/** The enrolled computer of this team that signed the request, or null.
+ * A peer signs either with its native device key or with the team client key
+ * whose certificate it issued; the certificate is re-verified against today's
+ * Personal roster and its issuer is the source computer. */
 export async function enrolledEmployeeTaskSourceDeviceId(req: RemoteAccessRequest, storage: FileStorageManager): Promise<string | null> {
-  if (
-    getAuthenticatedRemoteChannel(req)?.kind !== 'viewer' ||
-    !req.encryptionKey ||
-    !req.remoteSession?.signingPublicKey ||
-    !req.remoteUser?.email
-  ) return null;
+  if (getAuthenticatedRemoteChannel(req)?.kind !== 'viewer') return denySource('not an encrypted viewer channel');
+  if (!req.encryptionKey || !req.remoteSession?.signingPublicKey || !req.remoteUser?.email)
+    return denySource('session has no encryption, signing key or account');
 
   const deviceId = getLocalSessionDeviceId();
   const owner = await currentModelOwner(storage);
   const team = await personalDeviceEnrollmentTeam(storage, deviceId);
-  if (typeof team?.account !== 'string' ||
-      owner.email.trim().toLowerCase() !== req.remoteUser.email.trim().toLowerCase() ||
+  if (typeof team?.account !== 'string') return denySource('this computer has no Personal enrollment team');
+  if (owner.email.trim().toLowerCase() !== req.remoteUser.email.trim().toLowerCase() ||
       owner.email.trim().toLowerCase() !== team.account.trim().toLowerCase())
-    return null;
+    return denySource('request account does not match this computer\'s account');
   const signingKey = crypto.createPublicKey({
     key: Buffer.from(req.remoteSession.signingPublicKey, 'base64'),
     format: 'der',
     type: 'spki',
   }).export({ type: 'spki', format: 'pem' }).toString();
   const peers = team.computers.filter(peer => peer.publicKey === signingKey);
-  return peers.length === 1 && peers[0].deviceId !== deviceId ? peers[0].deviceId : null;
+  if (peers.length === 1) return peers[0].deviceId !== deviceId ? peers[0].deviceId : denySource('request signed by this computer');
+  let failure = 'unknown';
+  const certificate = await readNativeMemoryClientEnrollment(storage, req.remoteSession, reason => { failure = reason; });
+  if (!certificate) return denySource('signing key is neither a team computer key nor an enrolled team client (' + failure + ')');
+  const issuer = team.computers.find(peer => peer.deviceId === certificate.issuerDeviceId);
+  if (!issuer || issuer.deviceId === deviceId) return denySource('team client certificate was not issued by another team computer');
+  return issuer.deviceId;
 }
 
 export class DuplicateToolExecutionIdError extends Error {

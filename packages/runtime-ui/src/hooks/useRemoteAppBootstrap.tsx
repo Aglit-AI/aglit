@@ -39,6 +39,9 @@ import {
   peekRemoteDeviceInventory,
 } from '../stores/remoteDeviceInventory';
 import { runtimeAPI } from '../api/runtime-api';
+import { localDeviceId } from '../api/local-device-transport';
+import { useLocalDeviceId } from './useLocalDevice';
+import { getMobileComputersBridge } from '../../../host-setup-shared/src/contracts/mobile-computers';
 import type { CompanyEmailLoginSuccessPayload } from '../components/CompanyEmailLoginDialog';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { ROOT_EMPLOYEE_ID } from '../components/chat/dialog/types';
@@ -1493,6 +1496,20 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     }
 
     const effectiveDeviceId = currentEffectiveDeviceId;
+    if (effectiveDeviceId && effectiveDeviceId === localDeviceId()) {
+      // This phone's own employee answers in this document through
+      // window.aglitLocalDevice; it has no relay session to authenticate.
+      lastAuthenticatedScopeRef.current = { deviceId: effectiveDeviceId };
+      setError(null);
+      setTransientBootstrapError(null);
+      setShowLoginDialog(false);
+      setShowTwoFactorPage(false);
+      setIsAuthenticated(true);
+      setRemoteRuntimeAuthReady(true);
+      setIsInitializing(false);
+      logHydrationPhase('local-device-ready', { deviceId: effectiveDeviceId });
+      return;
+    }
     const authScopeKey = [
       effectiveDeviceId ?? '',
       routeEmployeeId ?? '',
@@ -2844,10 +2861,17 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     }
   }, [clearRemoteResolvedContext, isCanonicalDeviceSurface]);
 
-  const effectiveRemoteHeaderDevices = useMemo(
-    () => applyRemoteUserDeviceNames(remoteHeaderDevices, remoteUserDeviceNameById),
-    [remoteHeaderDevices, remoteUserDeviceNameById]
-  );
+  const phoneDeviceId = useLocalDeviceId();
+  const effectiveRemoteHeaderDevices = useMemo(() => {
+    const named = applyRemoteUserDeviceNames(remoteHeaderDevices, remoteUserDeviceNameById);
+    if (!phoneDeviceId) return named;
+    // This phone's own employee is one more device in the same Console document.
+    const phone: RemoteHeaderDeviceOption = {
+      deviceId: phoneDeviceId,
+      deviceName: getMobileComputersBridge()?.initialLocalEmployee?.name?.trim() || 'This phone',
+    };
+    return [phone, ...named.filter(device => device.deviceId !== phoneDeviceId)];
+  }, [remoteHeaderDevices, remoteUserDeviceNameById, phoneDeviceId]);
   const effectiveRemoteHeaderSelectedDeviceId =
     deviceId || remoteHeaderSelectedDeviceId || effectiveRemoteHeaderDevices[0]?.deviceId || null;
   const bootstrapError = isRemoteScopeSwitching || isInitializing ? null : error;

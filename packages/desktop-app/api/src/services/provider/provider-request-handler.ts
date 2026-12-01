@@ -915,6 +915,9 @@ export interface ProviderRequestHandlerDependencies {
 }
 
 const NATIVE_TIMING_DIAGNOSTIC = /^\s*\{"type":"native\.[a-z_]+_timing"/;
+// Codex CLI prints config warnings on stderr before real errors. They are not
+// the failure reason and must not replace the actual provider or pool error.
+const CODEX_CONFIG_WARNING = /unrecognized configuration|check for typos or deprecated settings|more ignored settings?\.?\s*$|`[^`]+` is ignored|^\W*ignored settings?:/i;
 
 const isDesktopAppQuitting = (): boolean => {
   // The updater stops providers before it quits; see computer-use-update.ts.
@@ -2651,7 +2654,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const recordProviderErrorDetailHint = (candidate: string | null) => {
         // Native timing diagnostics share stderr with real errors; keep them
         // from becoming a task's recorded failure reason.
-        if (!candidate || NATIVE_TIMING_DIAGNOSTIC.test(candidate)) {
+        if (!candidate || NATIVE_TIMING_DIAGNOSTIC.test(candidate) || CODEX_CONFIG_WARNING.test(candidate)) {
           return;
         }
         providerErrorDetailHint = candidate;

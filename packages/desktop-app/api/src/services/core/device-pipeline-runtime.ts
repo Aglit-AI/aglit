@@ -178,7 +178,7 @@ export function getDevicePipelineRuntime(): Service {
         agentAdapter: {
           tracksSubmission: true,
           getRepairScope: () => agentRuntime().getRepairScope(),
-          getStepNotificationScope: () => agentRuntime().getStepNotificationScope(),
+          getStepNotificationScope: input => agentRuntime().getStepNotificationScope(input),
           notifyStepCompleted: input => agentRuntime().notifyStepCompleted(input),
           start: input => agentRuntime().start(input),
           recoverAdmission: input => agentRuntime().recoverAdmission(input),
@@ -255,7 +255,7 @@ export function getDevicePipelineRuntime(): Service {
     agentAdapter: {
       tracksSubmission: true,
       getRepairScope: () => agentRuntime().getRepairScope(),
-      getStepNotificationScope: () => agentRuntime().getStepNotificationScope(),
+      getStepNotificationScope: input => agentRuntime().getStepNotificationScope(input),
       notifyStepCompleted: input => agentRuntime().notifyStepCompleted(input),
       start: input => agentRuntime().start(input),
       recoverAdmission: input => agentRuntime().recoverAdmission(input),

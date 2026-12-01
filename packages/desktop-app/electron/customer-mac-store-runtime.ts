@@ -14,6 +14,7 @@ import {promisify} from 'node:util';
 import {app} from 'electron';
 import {parseComputerSetupResources,type ComputerSetupResources} from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import {macStoreEngineCodePrefix,parseMacStoreEnginePackage,parseMacStoreEngineEvent,parseMacStoreImageImport,parseMacStoreImageRecovery} from '../../host-setup-shared/src/contracts/customer-mac-store-engine';
+import {VmUserFacingError} from './vm-error-chain';
 
 export const isCustomerMacStoreRuntime = () => process.platform === 'darwin' && (process as NodeJS.Process & {readonly mas?:boolean}).mas === true;
 const execute = promisify(execFile);
@@ -162,7 +163,9 @@ export async function assertCustomerMacStoreImageCapacity(admission:Readonly<Adm
       throw failure;
     }
     const value=parseFactoryJson(output.toString('utf8').trim()) as {pid:number;importantUsageBytes:number;requiredBytes:number;imageDigest:string};validateCustomerMacFactorySourceValue(value,engineSchema.$defs.imageCapacityResult);
-    if(value.pid!==child.pid||value.imageDigest!==options.imageDigest)throw denied();const required=value.requiredBytes-(options.preparedCompressedBytes??0);if(value.importantUsageBytes<required)throw Error('More Mac storage is needed to continue setup');
+    if(value.pid!==child.pid||value.imageDigest!==options.imageDigest)throw denied();const required=value.requiredBytes-(options.preparedCompressedBytes??0);
+    if(value.importantUsageBytes<required){const gb=(bytes:number)=>Math.ceil(bytes/1e9);
+      throw new VmUserFacingError(`More Mac storage is needed to set up this VM: about ${gb(required)} GB must be free, but only ${gb(value.importantUsageBytes)} GB is available. Free about ${gb(required-value.importantUsageBytes)} GB and try again.`);}
   }finally{output.fill(0)}
 }
 
@@ -204,7 +207,7 @@ export async function importCustomerMacStoreImage(admission:Readonly<AdmittedMac
       let failure:Error|undefined;
       try{const event=parseMacStoreEngineEvent(parseFactoryJson(output.toString('utf8').trim()));
         if(event.pid===child.pid&&event.phase==='refused'){
-          if(event.code==='MAS_VM_STORAGE_REQUIRED')failure=Error('More Mac storage is needed to continue setup');
+          if(event.code==='MAS_VM_STORAGE_REQUIRED')failure=new VmUserFacingError('More Mac storage is needed to continue setting up this VM. Free some space on this Mac, then choose Resume setup.');
         }
       }catch{ /* Only a closed native event may select a public explanation. */ }
       if(failure)throw failure;
@@ -352,7 +355,9 @@ export class CustomerMacStoreVm {
         }
       } catch {invalid=true;rejectReady(denied())}
     });
-    child.stderr.on('data',(chunk:Buffer)=>{invalid=true;stderrBytes+=chunk.length;chunk.fill(0);rejectReady(denied())});
+    child.stderr.on('data',(chunk:Buffer)=>{
+      if(!stderrBytes)console.error(JSON.stringify({kind:'aglit-mac-store-vm-stderr-violation-v1',pid:this.pid,vmId:this.identity.vmId,phase:this.phase,bytes:chunk.length}));
+      invalid=true;stderrBytes+=chunk.length;chunk.fill(0);rejectReady(denied())});
     child.stdin.on('error',()=>rejectReady(denied()));
     child.stdin.write(JSON.stringify(request)+'\n',error=>{if(error)rejectReady(denied())});
   }

@@ -2475,7 +2475,7 @@ async function main() {
 main().catch(async error => {
   await orangeWorkers?.close();
   clearPublicApiDevLock();
-  fs.writeSync(2, `\nDev server failed: ${error.message}\n`);
+  fs.writeSync(2, `\nDev server failed: ${error?.stack || error?.message || error}\n`);
   process.exit(1);
 });
 

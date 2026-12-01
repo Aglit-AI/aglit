@@ -26,7 +26,7 @@ type AnchoredMenuAlign = 'start' | 'end';
 
 interface AnchoredMenuProps {
   isOpen: boolean;
-  onClose: () => void;
+  onClose: (restoreFocus?: boolean) => void;
   anchorRef: RefObject<HTMLElement | null>;
   side?: AnchoredMenuSide;
   align?: AnchoredMenuAlign;
@@ -42,12 +42,14 @@ interface AnchoredMenuProps {
   children: ReactNode;
   zIndex?: number;
   mobilePresentation?: 'page' | 'popover';
+  avoidOverlapRef?: RefObject<HTMLElement | null>;
 }
 
 interface MenuPosition {
   left: number;
   top: number;
   side: AnchoredMenuSide;
+  maxHeight?: number;
 }
 
 const clamp = (value: number, min: number, max: number): number =>
@@ -71,6 +73,7 @@ export function AnchoredMenu({
   children,
   zIndex = 100120,
   mobilePresentation = 'page',
+  avoidOverlapRef,
 }: AnchoredMenuProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   // Stay mounted briefly after closing so the menu can animate out.
@@ -159,12 +162,27 @@ export function AnchoredMenu({
       );
       const left = clamp(leftBase, minLeft, maxLeft);
 
+      const protectedRect = avoidOverlapRef?.current?.getBoundingClientRect();
+      if (protectedRect) {
+        const topEdge = Math.min(rect.top, protectedRect.top) - offset;
+        const bottomEdge = Math.max(rect.bottom, protectedRect.bottom) + offset;
+        const above = Math.max(0, topEdge - viewportTop - viewportPadding);
+        const below = Math.max(0, viewportTop + viewportHeight - viewportPadding - bottomEdge);
+        const preferred = side === 'top' ? above : below;
+        const alternate = side === 'top' ? below : above;
+        const resolvedSide = preferred >= 160 || preferred >= alternate
+          ? side : side === 'top' ? 'bottom' : 'top';
+        const maxHeight = resolvedSide === 'top' ? above : below;
+        const top = resolvedSide === 'top' ? topEdge - Math.min(panel.offsetHeight, maxHeight) : bottomEdge;
+        setPosition({ left, top, side: resolvedSide, maxHeight });
+        return;
+      }
+
       const preferredTop = side === 'top' ? rect.top - panelHeight - offset : rect.bottom + offset;
       const fallbackTop = side === 'top' ? rect.bottom + offset : rect.top - panelHeight - offset;
       const minTop = viewportTop + viewportPadding;
       const maxTop = Math.max(minTop, viewportTop + viewportHeight - panelHeight - viewportPadding);
-      const fitsPreferred =
-        preferredTop >= minTop &&
+      const fitsPreferred = preferredTop >= minTop &&
         preferredTop + panelHeight <= viewportTop + viewportHeight - viewportPadding;
       const resolvedSide = fitsPreferred ? side : side === 'top' ? 'bottom' : 'top';
       const top = clamp(fitsPreferred ? preferredTop : fallbackTop, minTop, maxTop);
@@ -175,6 +193,7 @@ export function AnchoredMenu({
     const observer =
       typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updatePosition);
     if (anchorRef.current) observer?.observe(anchorRef.current);
+    if (avoidOverlapRef?.current) observer?.observe(avoidOverlapRef.current);
     if (panelRef.current) observer?.observe(panelRef.current);
     window.addEventListener('resize', updatePosition);
     window.addEventListener('scroll', updatePosition, true);
@@ -187,7 +206,7 @@ export function AnchoredMenu({
       window.visualViewport?.removeEventListener('resize', updatePosition);
       window.visualViewport?.removeEventListener('scroll', updatePosition);
     };
-  }, [align, anchorRef, isMobileSheet, present, offset, side, viewportPadding]);
+  }, [align, anchorRef, avoidOverlapRef, isMobileSheet, present, offset, side, viewportPadding]);
 
   if (!present || typeof document === 'undefined') {
     return null;
@@ -245,7 +264,7 @@ export function AnchoredMenu({
           // Mobile WebViews may not synthesize a click for the empty backdrop.
           // Consume the completed tap so it cannot activate the page underneath.
           event.preventDefault();
-          onClose();
+          onClose(avoidOverlapRef ? false : undefined);
         }
       }}
       onClick={event => {
@@ -253,7 +272,7 @@ export function AnchoredMenu({
         // Keep the overlay mounted through pointerup/click. Closing on
         // pointerdown lets the same tap activate a control underneath.
         if (!isMobileSheet && event.target === event.currentTarget) {
-          onClose();
+          onClose(avoidOverlapRef ? false : undefined);
         }
       }}
     >
@@ -269,7 +288,7 @@ export function AnchoredMenu({
             : {
                 left: position?.left ?? -9999,
                 top: position?.top ?? -9999,
-                maxHeight: `${Math.max(0, (window.visualViewport?.height ?? window.innerHeight) - viewportPadding * 2)}px`,
+                maxHeight: `${position?.maxHeight ?? Math.max(0, (window.visualViewport?.height ?? window.innerHeight) - viewportPadding * 2)}px`,
                 visibility: position ? 'visible' : 'hidden',
               }
         }

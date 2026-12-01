@@ -392,21 +392,42 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       if(creationController||continuation)throw Error('Wait for mini computer setup before signing in');
       const controller=new AbortController();continuation=controller;
       const abort=()=>controller.abort();window.webContents.once('destroyed',abort);
-      try{const current=await setup.getState();
+      // Stage log for diagnosis: stage names and error text only, no credentials.
+      const stage=(name:string,detail?:Record<string,string|number|boolean|null>)=>{
+        const line=JSON.stringify({kind:'aglit-windows-setup-codex-connect-v1',at:new Date().toISOString(),stage:name,...detail});
+        console.warn(line);try{fs.appendFileSync(path.join(app.getPath('userData'),'setup-diagnostics.jsonl'),line+'\n',{mode:0o600});}catch{}
+      };
+      try{stage('get-state');const current=await setup.getState();stage('state',{vm:current.vm.state,power:current.vm.guestPower??null});
         if(current.vm.state==='enrolled'){
           if(!current.providerChoicesEditable)throw Error('Keep your mini computer’s existing AI choices');
           if(current.vm.guestPower==='running'){
-            if(await setup.hasCodexLogin(controller.signal))throw Error('Your mini computer keeps its existing Codex login');
+            // The guest check needs a live guest connection, which can hang when the
+            // guest runtime is down. Bound it so sign-in cannot stall forever; an
+            // unreachable guest is logged loudly and Host sign-in continues, since
+            // it only saves the Host's own login and never overwrites the guest's.
+            const probe=AbortSignal.any([controller.signal,AbortSignal.timeout(20000)]);
+            let guestHasLogin=false;
+            try{guestHasLogin=await setup.hasCodexLogin(probe);}
+            catch(error){if(controller.signal.aborted)throw error;stage('guest-login-check-unavailable',{error:error instanceof Error?`${error.name}: ${error.message}`.slice(0,200):'unknown'});}
+            if(guestHasLogin)throw Error('Your mini computer keeps its existing Codex login');
           }else if(current.vm.guestPower!=='stopped')throw Error('Original mini computer power state unavailable');
         }
-        await accounts.signIn(controller.signal);assertWindow();detectedAccounts=[...detectedAccounts.filter(account=>account.provider!=='codex'),...await setup.detectAccounts()];recordModelAccount(await accounts.codexModels(controller.signal));return{success:true};}
+        stage('host-sign-in');await accounts.signIn(controller.signal);assertWindow();stage('detect');detectedAccounts=[...detectedAccounts.filter(account=>account.provider!=='codex'),...await setup.detectAccounts()];recordModelAccount(await accounts.codexModels(controller.signal));stage('done');return{success:true};}
+      catch(error){stage('failed',{error:error instanceof Error?`${error.name}: ${error.message}`.slice(0,200):'unknown'});throw error;}
       finally{window.webContents.removeListener('destroyed',abort);if(continuation===controller)continuation=undefined;}
     }
     if (fields.action === 'detect-accounts') {
       detectedAccounts = await setup.detectAccounts(); modelAccounts = [];
       if (detectedAccounts.some(account => account.provider === 'codex' && account.status === 'available')) {
-        try { modelAccounts = [await accounts.codexModels(AbortSignal.timeout(20000))]; }
-        catch { modelAccounts = [{ provider: 'codex', status: 'unavailable', models: [] }]; }
+        try { recordModelAccount(await accounts.codexModels(AbortSignal.timeout(20000))); }
+        catch (error) {
+          // A detected login without a readable model catalogue cannot finish setup.
+          // Record it as unavailable (not silently "available") so the page offers
+          // a fresh ChatGPT sign-in, and log why for diagnosis. No credential data.
+          console.warn(JSON.stringify({ kind: 'aglit-windows-setup-codex-models-v1', outcome: 'unavailable',
+            error: error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 300) : 'unknown' }));
+          recordModelAccount({ provider: 'codex', status: 'unavailable', models: [] });
+        }
       }
       const current=await setup.getState();
       for(const account of await oauthAccounts.list()){if(account.provider==='codex'||account.provider==='gemini'||current.vm.vmId&&await accounts.hasProviderSelection(current.vm.vmId,account.provider))continue;try{recordModelAccount(await providerModels(account.provider,AbortSignal.timeout(120000)));}catch{recordModelAccount({provider:account.provider,status:'unavailable',models:[]});}}

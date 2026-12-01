@@ -283,7 +283,7 @@ export const buildTimelineItemKey = (
     candidate => typeof candidate === 'string' && candidate.trim().length > 0
   ) as string | undefined;
   if (stableId) {
-    return `${keyPrefix}-${sessionId}-${stableId.trim()}`;
+    return `${keyPrefix}-${sessionId}-${item.type}-${stableId.trim()}`;
   }
   const todoId = typeof metadata.todoId === 'string' ? metadata.todoId.trim() : '';
   if (todoId && (metadata.fromTodoCompletedTool === true || metadata.source === 'todo_completed')) {
@@ -2807,10 +2807,15 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const contentResizeFrameRef = useRef<number | null>(null);
   const smoothScrollFrameRef = useRef<number | null>(null);
   const olderHistoryLoadPendingRef = useRef(false);
-  const timelineKeys = useMemo(
-    () => displayItems.map((item, index) => buildTimelineItemKey(session.id, item, index)),
-    [displayItems, session.id]
-  );
+  const timelineKeys = useMemo(() => {
+    const seen = new Map<string, number>();
+    return displayItems.map((item, index) => {
+      const base = buildTimelineItemKey(session.id, item, index);
+      const count = seen.get(base) ?? 0;
+      seen.set(base, count + 1);
+      return count === 0 ? base : `${base}-dup-${count}`;
+    });
+  }, [displayItems, session.id]);
   // Row window (TIMELINE_ROW_WINDOW): the key of the first mounted row. Keyed by
   // row, so streamed rows append inside the window and fetched pages prepend
   // above it without moving what is mounted.

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
+import { Activity, lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { ChatReconnectBoundary } from './ChatReconnectBoundary';
 
@@ -6,6 +6,7 @@ import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
 import { retryTransientModuleLoad } from '../../../config/stale-chunk-recovery';
 
 import { useOpenedChatLayout } from '../../../hooks/useOpenedChatLayout';
+import { useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { useRestoredDockChatState } from '../../../hooks/useRestoredDockChats';
 import { useRemoteRouteStore } from '../../../stores/remoteRouteStore';
 import {
@@ -31,6 +32,12 @@ export function UniversalChatDock({
   const layoutRestoring = useOpenedChatLayout(accountScopeKey);
   const dockChats = useWebChatDockStore(state => state.chats);
   const activeAccountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
+  const isDocumentVisible = useDocumentVisibility();
+  const presentedAccountRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (activeAccountScopeKey !== accountScopeKey) presentedAccountRef.current = null;
+    else if (isDocumentVisible) presentedAccountRef.current = accountScopeKey;
+  }, [accountScopeKey, activeAccountScopeKey, isDocumentVisible]);
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
   const routeView = useRemoteRouteStore(state => state.view);
   const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
@@ -66,28 +73,31 @@ export function UniversalChatDock({
     expandMiniChat(chat);
   }, []);
 
-  if (activeAccountScopeKey !== accountScopeKey || !accountScopeKey) return null;
+  if (activeAccountScopeKey !== accountScopeKey || !accountScopeKey ||
+      (!isDocumentVisible && presentedAccountRef.current !== accountScopeKey)) return null;
 
   return (
     <ChatReconnectBoundary
       key={accountScopeKey}
       onRetry={() => setLoadAttempt(attempt => attempt + 1)}
     >
-      <Suspense fallback={null}>
-        <WebChatDock
-          key={accountScopeKey ?? 'unscoped'}
-          chats={visibleDockChats}
-          reservePendingPositions={restoring || layoutRestoring || dockChats.some(chat =>
-            miniChatIdentityKey(chat) !== (excludedIdentity ? miniChatIdentityKey(excludedIdentity) : null) &&
-            !visibleDockChats.some(visible => miniChatIdentityKey(visible) === miniChatIdentityKey(chat)))}
-          restoringSavedChats={restoring || layoutRestoring}
-          onRetryRestore={retry}
-          layoutChats={dockChats}
-          excludedChatKey={excludedIdentity ? miniChatIdentityKey(excludedIdentity) : null}
-          onClose={handleCloseDockChat}
-          onExpand={handleExpandDockChat}
-        />
-      </Suspense>
+      <Activity mode={isDocumentVisible ? 'visible' : 'hidden'}>
+        <Suspense fallback={null}>
+          <WebChatDock
+            key={accountScopeKey}
+            chats={visibleDockChats}
+            reservePendingPositions={restoring || layoutRestoring || dockChats.some(chat =>
+              miniChatIdentityKey(chat) !== (excludedIdentity ? miniChatIdentityKey(excludedIdentity) : null) &&
+              !visibleDockChats.some(visible => miniChatIdentityKey(visible) === miniChatIdentityKey(chat)))}
+            restoringSavedChats={restoring || layoutRestoring}
+            onRetryRestore={retry}
+            layoutChats={dockChats}
+            excludedChatKey={excludedIdentity ? miniChatIdentityKey(excludedIdentity) : null}
+            onClose={handleCloseDockChat}
+            onExpand={handleExpandDockChat}
+          />
+        </Suspense>
+      </Activity>
     </ChatReconnectBoundary>
   );
 }

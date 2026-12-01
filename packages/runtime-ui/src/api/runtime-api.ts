@@ -4084,13 +4084,6 @@ export class RuntimeAPI {
 
     const request = (async (): Promise<Record<string, any> | null> => {
       try {
-        if (isScopedRemoteAccessRoute && typeof window !== 'undefined') {
-          console.log('[RuntimeAPI] getLiveStreamState scoped request', {
-            sessionId,
-            employeeId: targetEmployeeId,
-            path,
-          });
-        }
         const scopedStatePath = appendQueryParamIfMissing(path, 'employeeId', targetEmployeeId);
         return await makeRequest<Record<string, any>>(
           this.context,

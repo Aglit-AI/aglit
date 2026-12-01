@@ -357,12 +357,6 @@ export class BaseRouter {
                 throw new Error('Change Anywhere Access in local user settings.');
               desktopSettingsRequests.add(request);
             }
-            if (request.path.includes('tools/execute')) {
-              const toolName = (request.body?.params?.name as string) || 'unknown';
-              console.log(
-                `🔧 [IPC] Handling tool execution via IPC: ${toolName} on ${request.path}`
-              );
-            }
             const args = request.body?.params?.arguments;
             const sessionId = request.body?.context?.sessionId;
             const employeeId = request.body?.context?.employeeId;
@@ -383,9 +377,6 @@ export class BaseRouter {
             // Only the app window's own top frame speaks for the person at the keyboard.
             const renderer = Boolean(event.senderFrame) && event.senderFrame === event.sender.mainFrame;
             const result = await BaseRouter.handleApiRequest(request, { isIpc: true, review, renderer });
-            if (request.path.includes('tools/execute')) {
-              console.log(`✅ [IPC] Tool execution completed for path: ${request.path}`);
-            }
             return result;
           } catch (error) {
             const errorMessage = error instanceof Error ? error.message : String(error);

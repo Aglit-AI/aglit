@@ -131,7 +131,9 @@ const signing={identity:mode==='distribution'?team:identity,provisioningProfile:
 module.exports={appId:bundle,productName:'Aglit',executableName:'Aglit',buildVersion:buildNumber,electronVersion:'43.4.1',artifactName:'Aglit-${version}-${arch}.${ext}',forceCodeSigning:true,asar:true,asarUnpack:[],publish:null,
   extraMetadata:{version:entry.version},directories:{app:controller.app,output},files:[{from:controller.app,to:'.',filter:controller.manifest.files.map(row=>row.path)}],
   mac:{target:[{target:mode==='development'?'mas-dev':'mas',arch:['arm64']}],category:'public.app-category.productivity',icon:path.join(repo,'assets/icons/icon.icns'),minimumSystemVersion:'14.0',bundleVersion:buildNumber,bundleShortVersion:entry.version,
-    extendInfo:{CFBundleName:'Aglit',CFBundleDisplayName:'Aglit',CFBundleDevelopmentRegion:'en',ElectronTeamID:team,LSUIElement:false,ITSAppUsesNonExemptEncryption:false}},
+    extendInfo:{CFBundleName:'Aglit',CFBundleDisplayName:'Aglit',CFBundleDevelopmentRegion:'en',ElectronTeamID:team,LSUIElement:false,ITSAppUsesNonExemptEncryption:false,
+      // Guest SSH to the user's own mini computer on the private vmnet; macOS denies it (EHOSTUNREACH) without this prompt text.
+      NSLocalNetworkUsageDescription:'Aglit connects to your mini computer on this Mac.'}},
   mas:{...signing,type:'distribution'},masDev:{...signing,type:'development',timestamp:'none'},
   beforeBuild:async options=>{
     if(options.appDir!==controller.app||options.electronVersion!=='43.4.1'||options.platform?.nodeName!=='darwin'||options.arch!=='arm64')throw Error('Admitted thin MAS controller build required');

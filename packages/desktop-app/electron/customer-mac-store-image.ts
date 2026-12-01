@@ -12,6 +12,19 @@ import {isAdmittedMacVmRuntime,isCustomerMacStoreRuntime,type AdmittedMacStoreRu
 
 const registry='https://ghcr.io';
 const refused=()=>Error('Verified App Store macOS image is unavailable');
+const transientNetworkCodes=new Set(['UND_ERR_CONNECT_TIMEOUT','UND_ERR_SOCKET','UND_ERR_HEADERS_TIMEOUT','ECONNRESET','ECONNREFUSED','ETIMEDOUT','EAI_AGAIN','ENETUNREACH','EHOSTUNREACH','EPIPE']);
+// A multi-gigabyte image download must survive a single dropped connection; retry only
+// connection-level failures (never HTTP responses) and stop immediately on abort.
+async function fetchWithRetry(url:string|URL,init:RequestInit&{signal:AbortSignal}):Promise<Response> {
+  for(let attempt=1;;attempt++){
+    try{return await fetch(url,init)}catch(error){
+      const cause=(error as {cause?:{code?:string}})?.cause,code=cause?.code??(error as NodeJS.ErrnoException)?.code??'';
+      if(init.signal.aborted||!transientNetworkCodes.has(code)||attempt>=6)throw error;
+      console.warn(`[Desktop macOS VM] Image request to ${new URL(String(url)).hostname} failed with ${code}; retrying (${attempt}/5)`);
+      await new Promise<void>((resolve,reject)=>{const t=setTimeout(resolve,attempt*2000);init.signal.addEventListener('abort',()=>{clearTimeout(t);reject(init.signal.reason)},{once:true})});
+    }
+  }
+}
 function localImageRuntime(admission?:Readonly<AdmittedMacStoreRuntime>):boolean {
   return app?.isPackaged===false&&process.env.AGLIT_LOCAL_DESKTOP_VM==='1'&&isAdmittedMacVmRuntime(admission)&&admission.mode==='desktop';
 }
@@ -136,6 +149,17 @@ async function cleanupInterruptedLayer(source:string,layer:Layer,assertLive:()=>
   const partial=path.join(source,layer.digest.slice(7)+'.blob.partial'),record=partial+'.interrupted.json';
   let stat:fs.Stats;
   try{stat=await fs.promises.lstat(partial)}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;try{await fs.promises.lstat(record);throw refused()}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e}return}
+  // An app exit or crash can kill the stream before its custody record is
+  // written. Setup holds the VM's exclusive live lease here, so no other
+  // transfer owns this partial; discard the orphan instead of refusing resume.
+  let hasRecord=true;try{await fs.promises.lstat(record)}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;hasRecord=false}
+  if(!hasRecord){
+    if(!stat.isFile()||stat.isSymbolicLink()||stat.uid!==process.getuid?.()||stat.nlink!==1||stat.size>layer.size)throw refused();
+    await assertLive();await directory(source);
+    if(fileStamp(await fs.promises.lstat(partial))!==fileStamp(stat))throw refused();
+    console.warn(`[Desktop macOS VM] Discarding orphaned partial layer ${layer.digest.slice(7,19)} (${stat.size}/${layer.size} bytes) left by an earlier interrupted setup`);
+    await fs.promises.unlink(partial);return;
+  }
   const value=await interruptedRecord(record);
   if(!value||Object.keys(value).sort().join(',')!=='digest,expectedBytes,kind,partialStamp,source'||value.kind!=='aglit-mac-store-interrupted-layer-v1'||value.source!==source||value.digest!==layer.digest||value.expectedBytes!==layer.size||value.partialStamp!==fileStamp(stat)||!stat.isFile()||stat.isSymbolicLink()||stat.uid!==process.getuid?.()||stat.nlink!==1||(stat.mode&0o077)||stat.size>layer.size)throw refused();
   await assertLive();await directory(source);
@@ -279,7 +303,7 @@ export async function acquireCustomerMacStoreImage(options:Readonly<{
       options.progress(image.compressedBytes,'verify');
       options.signal.throwIfAborted();await options.assertLive();await options.importImage();return;
     }
-    const auth=await fetch(`${registry}/token?service=ghcr.io&scope=repository:${repository}:pull`,{redirect:'error',credentials:'omit',signal:options.signal,headers:{'Accept-Encoding':'identity'}});
+    const auth=await fetchWithRetry(`${registry}/token?service=ghcr.io&scope=repository:${repository}:pull`,{redirect:'error',credentials:'omit',signal:options.signal,headers:{'Accept-Encoding':'identity'}});
     const authBytes=await bytes(auth,32768);
     let token:string;
     try{const value=parseFactoryJson(authBytes.toString('utf8')) as Record<string,unknown>;if(!value||Object.keys(value).some(k=>!['token','expires_in','issued_at'].includes(k))||typeof value.token!=='string'||!/^[-A-Za-z0-9._~+/=]{1,16384}$/.test(value.token))throw refused();token=value.token}finally{authBytes.fill(0)}
@@ -288,7 +312,7 @@ export async function acquireCustomerMacStoreImage(options:Readonly<{
       for(let redirects=0;redirects<=4;redirects++){
         await options.assertLive();
         if(url.protocol!=='https:'||url.username||url.password||url.hash||url.href.length>16384||!['ghcr.io','pkg-containers.githubusercontent.com'].includes(url.hostname))throw refused();
-        const response=await fetch(url,{redirect:'manual',credentials:'omit',signal:options.signal,headers:{'Accept-Encoding':'identity',...(url.hostname==='ghcr.io'?{Authorization:`Bearer ${token}`,Accept:'application/vnd.oci.image.manifest.v1+json'}:{})}});
+        const response=await fetchWithRetry(url,{redirect:'manual',credentials:'omit',signal:options.signal,headers:{'Accept-Encoding':'identity',...(url.hostname==='ghcr.io'?{Authorization:`Bearer ${token}`,Accept:'application/vnd.oci.image.manifest.v1+json'}:{})}});
         if([301,302,303,307,308].includes(response.status)){
           const location=response.headers.get('location');await response.body?.cancel();if(!location||redirects===4)throw refused();url=new URL(location,url);continue;
         }

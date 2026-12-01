@@ -48,6 +48,12 @@ function prepareWindowsStoreSourceNative(host){
   const relative='packages/desktop-app/'+leaf;
   const current=read(path.join(root,relative),1048576);
   // Installed Store builds before the move pinned the same bytes under Host.
+  // A synced project intentionally has no .git; it cannot read the frozen
+  // commit, so it says so and records the LF-normalized checked-out source.
+  if(!fs.existsSync(path.join(root,'.git'))){
+   console.warn('[dev] Synced project has no .git; skipping the frozen-source comparison for '+relative+' (Store native bytes are still verified against their pins).');
+   need(isUtf8(current));sources[key]=hash(Buffer.from(current.toString('utf8').replace(/\r\n/g,'\n'),'utf8'));continue;
+  }
   const original=git(['ls-tree',entry.sourceCommit,'--',relative]).length?relative:'packages/host-app/'+leaf;
   const frozen=git(['show',entry.sourceCommit+':'+original]);
   need(matchesStoreNativeSource(current,frozen));sources[key]=hash(frozen);

@@ -796,38 +796,6 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       reliable: webRtcInputReliableChannelRef.current?.readyState === 'open',
     });
   }, [isRtcInteractive, canDispatchDesktopInput, inputSessionId, webRtcConnected, webRtcInputReady]);
-  useEffect(() => {
-    if (streamType !== 'desktop' || !shouldAttachOwnedDedicatedWebRtc) {
-      return;
-    }
-    console.info('[WebRTCLiveStreamWindow] Desktop input surface', {
-      sessionId,
-      streamId,
-      webRtcConnected,
-      webRtcInputReady,
-      hasControl: desktopInputControl.hasControl,
-      ownerEmail: desktopInputControl.ownerEmail,
-      connectedEmails: desktopInputControl.connectedEmails,
-      canDispatchDesktopInput,
-      isRtcInteractive,
-      interactionBlocked,
-      hasInteractionContext,
-    });
-  }, [
-    canDispatchDesktopInput,
-    desktopInputControl.connectedEmails,
-    desktopInputControl.hasControl,
-    desktopInputControl.ownerEmail,
-    hasInteractionContext,
-    interactionBlocked,
-    isRtcInteractive,
-    sessionId,
-    shouldAttachOwnedDedicatedWebRtc,
-    streamId,
-    streamType,
-    webRtcConnected,
-    webRtcInputReady,
-  ]);
 
   // Viewer input time, so stream quality warnings judge activity by real input.
   const lastViewerInputAtRef = useRef(0);

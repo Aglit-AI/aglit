@@ -2564,11 +2564,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   : getConversationHref?.(summary, context);
 
                 return (
-                  <div key={summary.id} className="flex flex-col items-center">
+                  <div key={JSON.stringify([summary.sessionContext?.deviceId, summary.employeeId, summary.id])} className="flex flex-col items-center">
                     {React.createElement(
                       conversationHref ? 'a' : 'button',
                       {
-                        key: summary.id,
                         'data-testid': 'recent-conversation-row',
                         'data-focused-conversation': isHighlightedConversation ? 'true' : undefined,
                         'data-open-in-dock': isOpenInDock ? 'true' : undefined,
@@ -3128,11 +3127,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   : getConversationHref?.(summary, context);
 
                 return (
-                  <div key={summary.id} className="flex items-center">
+                  <div key={JSON.stringify([summary.sessionContext?.deviceId, summary.employeeId, summary.id])} className="flex items-center">
                     {React.createElement(
                       conversationHref ? 'a' : 'button',
                       {
-                        key: summary.id,
                         'data-testid': 'recent-conversation-row',
                         'data-focused-conversation': isHighlightedConversation ? 'true' : undefined,
                         'data-open-in-dock': isOpenInDock ? 'true' : undefined,

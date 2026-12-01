@@ -363,6 +363,9 @@ function updateDevInfoPlist({ infoPlistPath, appName, bundleId, appScheme: reque
 
   const iconName = 'icon.icns';
   updatedPlist = setPlistString(updatedPlist, 'CFBundleIconFile', iconName);
+  // Without this key macOS Local Network privacy silently denies the app's
+  // SSH connection to its mini computer on the private VM network.
+  updatedPlist = setPlistString(updatedPlist, 'NSLocalNetworkUsageDescription', 'Aglit connects to your mini computer on this Mac.');
 
   if (updatedPlist !== originalPlist) {
     fs.writeFileSync(infoPlistPath, updatedPlist, 'utf8');

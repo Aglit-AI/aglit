@@ -1,12 +1,21 @@
 $defs:
   P1SystemRecordIncidentInput:
     type: object
-    description: Record an incident from the current chat or task. Attribution is captured from the runtime, not supplied by the caller.
+    description: Record an incident from the current chat or task. Provide either a manual summary or a categorized GA4 report signal, never both. Attribution is captured from the runtime.
     properties:
       action: {type: string, const: record_incident}
       severity: {type: string, enum: [high, low]}
       summary: {type: string, minLength: 1, maxLength: 1000, description: Briefly describe what happened and its impact. Do not include secrets or private message contents.}
-    required: [action, severity, summary]
+      analytics_error:
+        type: object
+        description: Aggregate GA4 report signal for the current team project. Do not send raw errors or user data.
+        properties:
+          code: {type: string, enum: [provider_error, provider_quota_exceeded]}
+          platform: {type: string, enum: [web, ios, android]}
+          day: {type: string, pattern: '^\d{4}-\d{2}-\d{2}$'}
+        required: [code, platform, day]
+        additionalProperties: false
+    required: [action, severity]
     additionalProperties: false
   P1SystemRecordIncidentOutput:
     type: object
@@ -36,13 +45,19 @@ $defs:
           type: object
           properties:
             id: {type: string}
-            employeeId: {type: string}
-            sessionId: {type: string}
+            deviceId: {type: [string, 'null']}
+            employeeId: {type: [string, 'null']}
+            sessionId: {type: [string, 'null']}
             taskId: {type: [string, 'null']}
-            model: {type: string}
+            model: {type: [string, 'null']}
             severity: {type: string, enum: [high, low]}
             summary: {type: string}
+            status: {type: string, enum: [queued, in_review, pending_verification, resolved]}
+            source: {type: string, enum: [chat, pipeline, custom]}
+            causeTaskId: {type: [string, 'null']}
+            pipelineRunId: {type: [string, 'null']}
             recordedAt: {type: integer}
+            updatedAt: {type: integer}
           required: [id, employeeId, sessionId, taskId, model, severity, summary, recordedAt]
           additionalProperties: false
     required: [action, success, incidents]

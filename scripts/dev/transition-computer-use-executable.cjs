@@ -6,7 +6,7 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),cp=r
 const {parseArgs}=require('node:util');
 const selection=require('./computer-use-native-selection.cjs');
 const {control}=require('../../packages/cli/src/control.cjs');
-const {verifyContainer}=require('./prepare-signed-computer-use-container.cjs');
+const {verifyContainer,refreshSignedContainerIcon}=require('./prepare-signed-computer-use-container.cjs');
 const sourceRoot=path.resolve(__dirname,'../..');
 function need(v,message){if(!v)throw Error(message||'Exact original offline executable transition required');}
 function validateDrain(drain,now=Date.now()){
@@ -55,10 +55,15 @@ async function liveDrain(configPath,expectedConfig){
  need(response.ok,'Original live drain unavailable');const text=await response.text();need(Buffer.byteLength(text)<=1024*1024,'Bounded live drain required');
  const value=JSON.parse(text);validateDrain(value);need(selection.privateBytes(configPath).equals(expectedConfig),'Original SDK configuration changed');return value;
 }
-async function transitionExecutable({root,expectedReceiptSHA256,candidateExecutable,expectedCandidateSHA256}){
- need(process.platform==='darwin'&&process.arch==='arm64'&&typeof root==='string'&&path.isAbsolute(root)&&/^[a-f0-9]{64}$/.test(expectedReceiptSHA256||'')&&/^[a-f0-9]{64}$/.test(expectedCandidateSHA256||''));
+// refreshInPlace re-signs the selected container itself (new Info.plist usage
+// descriptions or icon) only after the original app has quit normally, then
+// records the re-signed executable's hash. Every live/offline guard still applies.
+async function transitionExecutable({root,expectedReceiptSHA256,candidateExecutable,expectedCandidateSHA256,refreshInPlace=false}){
+ need(process.platform==='darwin'&&process.arch==='arm64'&&typeof root==='string'&&path.isAbsolute(root)&&/^[a-f0-9]{64}$/.test(expectedReceiptSHA256||'')&&(refreshInPlace||/^[a-f0-9]{64}$/.test(expectedCandidateSHA256||'')));
  const original=selection.withNativeSelection(root,()=>originalReceipt(root,expectedReceiptSHA256)),binding=enrollment(original.receipt);
- const candidate=verifyContainer();need(candidate.executable===candidateExecutable&&candidate.sha256===expectedCandidateSHA256,'Exact reviewed signed candidate required');
+ const candidate=verifyContainer();
+ if(refreshInPlace){need(candidate.executable===original.receipt.executable&&candidate.sha256===original.receipt.sha256,'In-place refresh requires the selected signed container');candidateExecutable=candidate.executable;}
+ else need(candidate.executable===candidateExecutable&&candidate.sha256===expectedCandidateSHA256,'Exact reviewed signed candidate required');
  assertSupervisorAndObserverAbsent(root);
  const configPath=path.join(original.receipt.profile,'ipc/sdk-ipc.json'),config=selection.privateBytes(configPath);
  const status=await control(configPath,'status'),update=await control(configPath,'update-status');
@@ -73,10 +78,12 @@ async function transitionExecutable({root,expectedReceiptSHA256,candidateExecuta
  need(prepared.pid===status.pid&&prepared.quitting===true&&prepared.activeProviderInvocations===0&&prepared.activeWebRtcSessions===0&&prepared.activeFolderSyncTransfers===0,'Supported acknowledged normal shutdown required; receipt preserved');
  const deadline=Date.now()+60000;
  for(;;){try{assertOffline(root,original.receipt,status.pid);break;}catch(error){if(Date.now()>=deadline)throw error;await new Promise(resolve=>setTimeout(resolve,250));}}
+ if(refreshInPlace){await refreshSignedContainerIcon();expectedCandidateSHA256=verifyContainer().sha256;}
  const checked=verifyContainer();need(checked.executable===candidateExecutable&&checked.sha256===expectedCandidateSHA256,'Candidate changed before CAS');
  const candidateStat=fs.lstatSync(candidateExecutable);
  return selection.withNativeSelection(root,()=>{
-  const current=originalReceipt(root,expectedReceiptSHA256);need(current.bytes.equals(original.bytes)&&current.stat.dev===original.stat.dev&&current.stat.ino===original.stat.ino,'Original receipt changed before CAS');
+  const current=refreshInPlace?{...selection.readSelection(root),stat:fs.lstatSync(path.join(root,'installation.json'))}:originalReceipt(root,expectedReceiptSHA256);
+  need(current.sha256===expectedReceiptSHA256&&current.bytes.equals(original.bytes)&&current.stat.dev===original.stat.dev&&current.stat.ino===original.stat.ino,'Original receipt changed before CAS');
   assertOffline(root,original.receipt,status.pid);need(selection.privateBytes(binding.file).equals(binding.bytes),'Original enrollment changed');
   const now=fs.lstatSync(candidateExecutable);need(['dev','ino','size','mtimeMs','ctimeMs'].every(key=>now[key]===candidateStat[key])&&selection.sha(fs.readFileSync(candidateExecutable))===expectedCandidateSHA256,'Candidate changed before CAS');
   const file=path.join(root,'installation.json'),backup=file+'.executable-'+original.sha256+'.bak';
@@ -91,4 +98,4 @@ async function transitionExecutable({root,expectedReceiptSHA256,candidateExecuta
  });
 }
 module.exports={transitionExecutable,validateDrain,originalReceipt,assertSupervisorAndObserverAbsent,assertOffline};
-if(require.main===module){const {values}=parseArgs({options:{root:{type:'string'},'expected-receipt-sha256':{type:'string'},'candidate-executable':{type:'string'},'expected-candidate-sha256':{type:'string'}}});transitionExecutable({root:values.root,expectedReceiptSHA256:values['expected-receipt-sha256'],candidateExecutable:values['candidate-executable'],expectedCandidateSHA256:values['expected-candidate-sha256']}).then(result=>console.log(JSON.stringify(result))).catch(error=>{console.error(error.message);process.exitCode=1;});}
+if(require.main===module){const {values}=parseArgs({options:{root:{type:'string'},'expected-receipt-sha256':{type:'string'},'candidate-executable':{type:'string'},'expected-candidate-sha256':{type:'string'},'refresh-in-place':{type:'boolean'}}});transitionExecutable({root:values.root,expectedReceiptSHA256:values['expected-receipt-sha256'],candidateExecutable:values['candidate-executable'],expectedCandidateSHA256:values['expected-candidate-sha256'],refreshInPlace:values['refresh-in-place']===true}).then(result=>console.log(JSON.stringify(result))).catch(error=>{console.error(error.message);process.exitCode=1;});}

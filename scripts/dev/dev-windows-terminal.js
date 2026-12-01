@@ -237,9 +237,18 @@ async function isServiceReady(service) {
       const title = fs
         .readFileSync(path.join(root, service.cwd, indexFile), 'utf8')
         .match(/<title>[^<]*<\/title>/)?.[0];
-      return Boolean(
+      // Vite substitutes %ENV% placeholders in the served title, so match them as wildcards.
+      const titlePattern =
         title &&
-        html.includes(title) &&
+        new RegExp(
+          title
+            .split(/%[A-Z0-9_]+%/)
+            .map(part => part.replace(/[.*+?^{}()|[\]\\]/g, char => '\\' + char).replace(/\x24/g, '\\x24'))
+            .join('[^<]*')
+        );
+      return Boolean(
+        titlePattern &&
+        titlePattern.test(html) &&
         html.includes('/src/main.tsx') &&
         html.includes('/@vite/client') &&
         client.includes('createHotContext')
@@ -343,7 +352,7 @@ async function main() {
       args: [vite, '--host', '127.0.0.1', '--port', String(rendererPort), '--strictPort'],
     },
     {
-      enabled: true,
+      enabled: process.env.AGLIT_DEV_WITH_WEB !== '0',
       name: 'Hosted web',
       ports: [webPort],
       cwd: 'packages/web-app',
@@ -359,14 +368,18 @@ async function main() {
       ],
     },
     {
-      enabled: true,
+      // The lean preset uses a remote account server; the local Hosted API also needs a Rivet engine with no Windows npm build.
+      enabled: process.env.AGLIT_DEV_WITH_PUBLIC_API !== '0',
       name: 'Hosted API and local proxy',
       ports: [8787, 8788, 8789],
       reservedPorts: [9229, 9230],
       cwd: 'packages/public-api',
       args: [path.join(root, 'packages/public-api/infra/scripts/dev-local.js'), '--local'],
     },
-  ].filter(service => service.enabled !== false);
+  ];
+  for (const service of services.filter(service => service.enabled === false))
+    console.log(`[dev] Skipping ${service.name} (disabled by the selected preset).`);
+  services.splice(0, services.length, ...services.filter(service => service.enabled !== false));
   const existing = listeners();
   for (const service of services) {
     const occupied = existing.filter(listener =>
@@ -430,9 +443,11 @@ async function main() {
   host.once('exit',code=>{children.delete(host);if(!stopping)void stopOwnedServices(code===0?0:1)});
   await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Native Host setup did not become ready within ten minutes')),600000);const done=error=>{clearTimeout(timer);host.removeListener('message',message);host.removeListener('error',done);host.removeListener('exit',exit);if(error)reject(error);else resolve()};const message=value=>{if(value&&Object.keys(value).sort().join(',')==='kind,pid'&&value.kind==='aglit-native-development-host-ready-v1'&&Number.isSafeInteger(value.pid)&&value.pid>0){admittedPid=value.pid;done()}};const exit=()=>done(Error('Native Host exited before its setup was ready'));host.on('message',message);host.once('error',done);host.once('exit',exit)});
   desktopWatcher=require('../../packages/desktop-app/scripts/dev-electron-watcher.js').runDevElectronWatcher({...process.env},{guestAdapter:require('../../packages/desktop-app/scripts/customer-development-guest-adapter.cjs').createCustomerDevelopmentGuestAdapter({sourceTransport})});
-  console.log(
-    '[dev] Hosted stack listening at http://localhost:8788/ — sign in using the configured Google account.'
-  );
+  if (services.some(service => service.name === 'Hosted API and local proxy'))
+    console.log(
+      '[dev] Hosted stack listening at http://localhost:8788/ — sign in using the configured Google account.'
+    );
+  else console.log('[dev] Desktop Dev is running without the local Hosted API; choose the account server in the app.');
 }
 
 module.exports = {

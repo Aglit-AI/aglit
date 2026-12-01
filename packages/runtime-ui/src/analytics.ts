@@ -757,7 +757,7 @@ class AnalyticsService {
 
   /**
    * Track provider errors for error rate metrics.
-   * Sends 'provider_error' events to GA4 with provider name, model, and error type.
+   * Sends only an allowlisted error category to GA4.
    */
   trackProviderError(
     provider: string,
@@ -777,41 +777,15 @@ class AnalyticsService {
   ) {
     if (!this.isEnabled) return;
 
-    // Truncate error payloads to prevent huge analytics events.
-    const truncatedMessage = options?.message?.slice(0, 200);
-    const truncatedDetail = options?.detail?.slice(0, 240);
-    const errorCode = options?.errorCode?.slice(0, 120);
-    const errorReason = options?.errorReason?.slice(0, 120);
-
-    this.sendToGtag('provider_error', {
-      provider_name: provider,
-      model_name: options?.model,
-      error_type: errorType,
-      error_message: truncatedMessage,
-      error_detail: truncatedDetail,
-      error_code: errorCode,
-      error_reason: errorReason,
-      error_status: options?.errorStatus,
-      has_error_detail: truncatedDetail ? 1 : 0,
-      has_error_code: errorCode ? 1 : 0,
-      employee_id: options?.employeeId,
-      session_id: options?.sessionId,
-      session_duration_ms: options?.sessionDurationMs,
-      message_count: options?.messageCount,
-    });
+    const category = errorType === 'provider_quota_exceeded' ? errorType : 'provider_error';
+    this.sendToGtag('provider_error', { error_type: category });
 
     if (isAnalyticsDebugLoggingEnabled()) {
       console.log('Analytics:', {
         type: 'provider_error',
         provider,
         model: options?.model,
-        errorType,
-        message: truncatedMessage,
-        detail: truncatedDetail,
-        errorCode,
-        errorReason,
-        errorStatus: options?.errorStatus,
-        sessionId: options?.sessionId,
+        errorType: category,
       });
     }
   }

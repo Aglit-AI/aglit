@@ -19,6 +19,7 @@ export interface ChatDeleteDialogProps {
   /** Session ID to delete; dialog guards against null */
   sessionId: string | null;
   employeeId?: string;
+  deviceId?: string | null;
   onDeleted?: () => void;
   /** Optional hook to run before deletion (e.g., abort streaming) */
   beforeDelete?: () => Promise<void> | void;
@@ -31,6 +32,7 @@ export const ChatDeleteDialog = memo(function ChatDeleteDialog({
   onClose,
   sessionId,
   employeeId,
+  deviceId,
   onDeleted,
   beforeDelete,
   sessionTitle,
@@ -58,19 +60,19 @@ export const ChatDeleteDialog = memo(function ChatDeleteDialog({
       if (beforeDelete) {
         await beforeDelete();
       }
-      const args: any = employeeId
-        ? { action: 'delete', sessionId: targetSessionId, employeeId }
-        : { action: 'delete', sessionId: targetSessionId };
+      if (!employeeId) throw new Error(t('chat.deleteDialog.errors.failedDeleteChat'));
+      const args = { action: 'delete' as const, session_id: targetSessionId, employee_id: employeeId };
       const result = await executeTool({
         toolName: 'p1_chat',
         args,
         employeeId,
+        deviceId: deviceId ?? undefined,
         x_aglit_ai_tool_reason: 'Delete chat session from Console',
       });
       if (!result.success) {
         throw new Error(result.error || t('chat.deleteDialog.errors.failedDeleteChat'));
       }
-      await refreshHistory(undefined, employeeId).catch(() => {});
+      void refreshHistory(undefined, employeeId, undefined, { force: true }).catch(() => {});
       showSuccess(t('chat.deleteDialog.success.chatDeleted'));
       onClose();
       onDeleted?.();
@@ -82,6 +84,7 @@ export const ChatDeleteDialog = memo(function ChatDeleteDialog({
     }
   }, [
     employeeId,
+    deviceId,
     beforeDelete,
     onClose,
     onDeleted,
@@ -111,21 +114,16 @@ export const ChatDeleteDialog = memo(function ChatDeleteDialog({
       }}
       title={dialogTitle}
       maxWidth="sm"
-    >
-      <div className="space-y-4 text-sm text-slate-200">
-        <p>{t('chat.deleteDialog.description')}</p>
-        <div className="rounded-lg border border-slate-700/60 bg-slate-800/70 px-3 py-2 text-sm font-semibold text-white">
-          {sessionTitle || t('chat.deleteDialog.thisChat')}
-        </div>
-        <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-100">
-          {t('chat.deleteDialog.warningCannotUndo')}
-        </div>
+      showHeaderIcon={false}
+      sheetOnCompact
+      footer={
         <div className="flex justify-end gap-2">
           <button
             type="button"
+            autoFocus
             onClick={onClose}
             disabled={submitting}
-            className="rounded-lg border border-slate-700/70 px-3 py-2 text-sm text-slate-200 transition hover:bg-slate-800/80 disabled:opacity-60"
+            className="min-h-11 rounded-lg border border-neutral-300 px-4 text-sm font-medium text-neutral-800 hover:bg-neutral-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60"
           >
             {t('common.action.cancel')}
           </button>
@@ -133,11 +131,16 @@ export const ChatDeleteDialog = memo(function ChatDeleteDialog({
             type="button"
             onClick={handleDelete}
             disabled={submitting}
-            className="rounded-lg bg-rose-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-rose-500 disabled:opacity-60"
+            className="min-h-11 rounded-lg bg-rose-700 px-4 text-sm font-semibold text-white hover:bg-rose-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-700 disabled:opacity-60"
           >
-            {submitting ? t('chat.deleteDialog.deleting') : t('common.action.delete')}
+            {submitting ? t('chat.deleteDialog.deleting') : 'Delete chat'}
           </button>
         </div>
+      }
+    >
+      <div className="space-y-2 text-sm leading-6 text-neutral-700">
+        <p>This permanently removes the chat and its message history.</p>
+        <p className="font-semibold">{t('chat.deleteDialog.warningCannotUndo')}</p>
       </div>
     </Dialog>
   );
