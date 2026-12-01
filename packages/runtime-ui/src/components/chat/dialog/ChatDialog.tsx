@@ -7428,6 +7428,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               initialSelection={chatModelPicker.value}
               modelDefaults={chatModelPicker.defaults}
               onSaveModel={chatModelPicker.onChange}
+              currentCompaction={(chatModelSettings as { autoCompactTokens?: number | null } | undefined)?.autoCompactTokens}
               disabled={chatModelPicker.disabled}
               currentEmployeeName={resolvedAgentName}
               taskId={linkedTaskId ?? undefined}

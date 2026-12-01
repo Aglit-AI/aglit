@@ -12,6 +12,13 @@ import { ActionResultLine, actionFailure, failedOutcome, type ActionOutcome } fr
 
 const selectClass = 'mt-1 block min-h-11 w-full rounded-md border border-[var(--aglit-color-border)] bg-[rgb(var(--aglit-color-surface-rgb))] px-2 text-sm text-[var(--aglit-color-text)] [color-scheme:light] dark:[color-scheme:dark]';
 
+// The bar's dropdowns draw their own arrow, so it has room on its right; the native one touches the border.
+const barSelectClass = 'h-8 min-w-0 appearance-none rounded-md border border-[var(--aglit-line-soft)] bg-white pl-2 pr-6 text-xs shadow-sm [field-sizing:content] dark:bg-neutral-900';
+const barSelectArrow = {
+  backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23888' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E")`,
+  backgroundRepeat: 'no-repeat', backgroundPosition: 'right 0.45rem center', backgroundSize: '0.7rem',
+} as const;
+
 export type TaskReassignScope = { deviceId: string; employeeId: string; sessionId: string };
 
 /** Why a computer that did not answer the employee list cannot take work, in plain words. */
@@ -26,7 +33,7 @@ const unavailableReason = (advisory: unknown) => {
  * Hands a task, or a plain chat without one, to another employee: pick who,
  * optionally a model and effort. Shared by the stuck-employee notification and chat settings.
  */
-export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled = false, reason, onBusyChange, onPendingChange, onCompleted, ticket, onOutcome, onSend, className, compact = false, inline = false, trailing, initialSelection, modelDefaults, onSaveModel }: {
+export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled = false, reason, onBusyChange, onPendingChange, onCompleted, ticket, onOutcome, onSend, className, compact = false, inline = false, trailing, initialSelection, modelDefaults, onSaveModel, currentCompaction }: {
   scope: Omit<TaskReassignScope, 'deviceId'> & { deviceId?: string };
   currentEmployeeName?: string;
   /** Absent for a plain chat: the chat in scope is reassigned as its own task. */
@@ -51,6 +58,8 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
   /** The chat's current model and reasoning level, shown before anything is picked. */
   initialSelection?: ProviderModelSettings | null;
   modelDefaults?: ProviderModelSettings | null;
+  /** The chat's saved compaction window in tokens; absent means the provider default. */
+  currentCompaction?: number | null;
   /** The chat's own model save (it also updates the open chat); the bar saves directly without it. */
   onSaveModel?: (selection: ProviderModelSettings) => Promise<void>;
 }) {
@@ -61,8 +70,10 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
   const [selection, setSelection] = useState<ProviderModelSettings>(initialSelection ?? {});
   const [savedSelection, setSavedSelection] = useState(JSON.stringify(initialSelection ?? {}));
   const modelChanged = JSON.stringify(selection) !== savedSelection;
-  // '' keeps the chat's current compaction window; 'default' clears it; otherwise tokens.
-  const [compaction, setCompaction] = useState('');
+  // The compaction window in tokens; '' is the provider default.
+  const [compaction, setCompaction] = useState(currentCompaction ? String(currentCompaction) : '');
+  const [savedCompaction, setSavedCompaction] = useState(compaction);
+  const compactionChanged = compaction !== savedCompaction;
   const model = selection.chatModel ?? '';
   const effort = selection.reasoningEffort;
   const [busy, setBusy] = useState(false);
@@ -198,9 +209,9 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
     show({ action: 'reassign', result: 'pending', message: 'Saving the model…' });
     try {
       // Only what was picked is sent, so an untouched dropdown leaves that setting as it is.
-      const compactionPatch = compaction ? { autoCompactTokens: compaction === 'default' ? null : Number(compaction) } : {};
+      const compactionPatch = compactionChanged ? { autoCompactTokens: compaction ? Number(compaction) : null } : {};
       if (modelChanged && onSaveModel) await onSaveModel(selection);
-      if ((modelChanged && !onSaveModel) || compaction) {
+      if ((modelChanged && !onSaveModel) || compactionChanged) {
         const result = await executeTool({ toolName: 'p1_chat', args: {
           action: 'set_provider_settings', employee_id: employeeId, session_id: scope.sessionId,
           provider_settings: { ...(modelChanged && !onSaveModel ? selection : {}), ...compactionPatch },
@@ -208,7 +219,7 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
         if (!result.success) throw new Error(result.error || 'Could not save chat model settings.');
       }
       setSavedSelection(JSON.stringify(selection));
-      setCompaction('');
+      setSavedCompaction(compaction);
       show({ action: 'reassign', result: 'ok', message: 'Settings updated for this chat.' });
     } catch (failure) {
       show(failedOutcome('reassign', 'Model change failed', failure));
@@ -252,7 +263,7 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
     {/* The same two chips the chat input shows: employee, then model and reasoning. Nothing is sent until Confirm. */}
     <div className="flex flex-nowrap items-center justify-start gap-1 overflow-x-auto">
       <select aria-label="Employee" value={destination} disabled={locked || pending}
-        className="h-8 min-w-0 max-w-[45%] rounded-md border border-[var(--aglit-line-soft)] bg-white px-2 text-xs shadow-sm [field-sizing:content] dark:bg-neutral-900"
+        className={`${barSelectClass} max-w-[45%]`} style={barSelectArrow}
         onChange={event => { setDestination(event.target.value); setSelection(event.target.value === employeeId ? JSON.parse(savedSelection) as ProviderModelSettings : {}); }}>
         <option value={employeeId}>{listing?.currentEmployeeName?.trim() || currentEmployeeName?.trim() || 'Current employee'}</option>
         {listing?.employees.map(([id, employee]) => <option key={id} value={id}>{employee.name}</option>)}
@@ -265,8 +276,8 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
           disabled={locked} value={selection} onChange={async next => setSelection(next)} />
         : target && <ChatModelPicker key={destination} inline modelOnly forReassignment employeeId={destination} deviceId={target.deviceId}
           disabled={locked || pending} value={selection} onChange={async next => setSelection(next)} />}
-      <select aria-label="Reasoning level" value={selection.reasoningEffort ?? ''} disabled={locked || pending || (!keepsEmployee && !target)}
-        className="h-8 min-w-0 rounded-md border border-[var(--aglit-line-soft)] bg-white px-2 text-xs shadow-sm [field-sizing:content] dark:bg-neutral-900"
+      <select aria-label="Reasoning level" value={selection.reasoningEffort ?? (keepsEmployee ? modelDefaults?.reasoningEffort : undefined) ?? ''} disabled={locked || pending || (!keepsEmployee && !target)}
+        className={barSelectClass} style={barSelectArrow}
         onChange={event => setSelection((current: ProviderModelSettings) => ({ ...current, reasoningEffort: (event.target.value || undefined) as ProviderModelSettings['reasoningEffort'] }))}>
         <option value="">Reasoning</option>
         <option value="low">Low</option>
@@ -275,18 +286,17 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
         <option value="xhigh">Extra high</option>
       </select>
       {/* A hand-off does not carry the compaction window yet, so it is shown but not editable for another employee. */}
-      <select aria-label="Compaction window" value={keepsEmployee ? compaction : ''} disabled={locked || !keepsEmployee}
+      <select aria-label="Compaction window" value={keepsEmployee ? compaction : savedCompaction} disabled={locked || !keepsEmployee}
         title={keepsEmployee ? 'Context size at which this chat compacts' : 'Set after the hand-off: a reassignment does not carry the compaction window yet'}
-        className="h-8 min-w-0 rounded-md border border-[var(--aglit-line-soft)] bg-white px-2 text-xs shadow-sm [field-sizing:content] dark:bg-neutral-900"
+        className={barSelectClass} style={barSelectArrow}
         onChange={event => setCompaction(event.target.value)}>
-        <option value="">Compaction</option>
-        <option value="default">Default</option>
-        {[100_000, 150_000, 200_000, 300_000, 500_000, 1_000_000].map(tokens =>
+        <option value="">Default compaction</option>
+        {[...new Set([100_000, 150_000, 200_000, 300_000, 500_000, 1_000_000, ...(Number(savedCompaction) ? [Number(savedCompaction)] : [])])].sort((left, right) => left - right).map(tokens =>
           <option key={tokens} value={tokens}>{tokens >= 1_000_000 ? '1M' : `${tokens / 1000}K`} tokens</option>)}
       </select>
       {trailing}
-      <button type="submit" className={`${glassButtonClass} ${glassPrimaryClass} ml-auto shrink-0`}
-        disabled={locked || (keepsEmployee ? !modelChanged && !compaction : !target)}>
+      <button type="submit" className={`${glassButtonClass} ${glassPrimaryClass} ml-1 shrink-0`}
+        disabled={locked || (keepsEmployee ? !modelChanged && !compactionChanged : !target)}>
         {busy ? (keepsEmployee ? 'Saving…' : pending ? 'Checking…' : 'Reassigning…') : pending ? 'Check status' : 'Reassign'}
       </button>
     </div>
