@@ -144,14 +144,10 @@ const MAX_METRO_PROXY_LISTENERS = Math.max(
 );
 let metroProxyRestoreStarted = false;
 const appiumIphoneBackend = new AppiumIphoneBackend({
-  bootstrapWda: async (udid, bundleId) => {
+  bootstrapWda: async udid => {
     // Mount once when starting/recovering WDA, never before each warm input.
     await mountDeveloperImage(udid);
-    return await runWdaAction(udid, {
-      action: 'windowSize',
-      bundleId: bundleId || undefined,
-      timeoutMs: WDA_TIMEOUT_MS,
-    });
+    return await withWdaRunner(udid, () => ({ ok: true }), '');
   },
 });
 
@@ -1582,7 +1578,7 @@ async function getWdaRsdArguments(udid) {
   return ['--rsd', usb[0]['tunnel-address'], String(usb[0]['tunnel-port'])];
 }
 
-async function waitForWda(udid, startedAt, passcode, getRunnerLogText = () => '') {
+async function waitForWda(udid, state, passcode, getRunnerLogText) {
   let passcodeAttempt = null;
   let lastStatus = null;
   const runnerLogShowsStartup = () => {
@@ -1591,7 +1587,7 @@ async function waitForWda(udid, startedAt, passcode, getRunnerLogText = () => ''
       logText
     );
   };
-  while (Date.now() - startedAt < WDA_RUNNER_TIMEOUT_MS) {
+  while (!state.stopping && Date.now() - state.startedAt < WDA_RUNNER_TIMEOUT_MS) {
     const runnerLog = String(getRunnerLogText() || '').slice(-16000);
     if (runnerLog.includes('Failed to initialize for UI testing:') &&
         runnerLog.includes('Timed out while enabling automation mode.')) {
@@ -1605,6 +1601,7 @@ async function waitForWda(udid, startedAt, passcode, getRunnerLogText = () => ''
       // the full 15-minute runner budget.
       timeoutMs: Math.min(6000, WDA_TIMEOUT_MS),
     }) : { code: 1, stdout: '', stderr: 'Exact USB developer tunnel is unavailable' };
+    if (state.stopping) break;
     const status = resultPayload(rawStatus);
     try {
       const parsed = JSON.parse(rawStatus.stdout);
@@ -1620,14 +1617,25 @@ async function waitForWda(udid, startedAt, passcode, getRunnerLogText = () => ''
       // Keep the structured result below.
     }
     lastStatus = status;
-    if (!passcodeAttempt && Date.now() - startedAt > 2500 && passcode) {
+    if (state.child.exitCode !== null || state.child.signalCode !== null) {
+      return {
+        ok: false,
+        error: 'WebDriverAgent launcher exited before control became ready',
+        lastStatus,
+        runnerLogShowsStartup: runnerLogShowsStartup(),
+        passcodeAttempt,
+      };
+    }
+    if (!passcodeAttempt && Date.now() - state.startedAt > 2500 && passcode) {
       passcodeAttempt = await enterPasscodeWithHidKeyboard(udid, passcode);
     }
     await sleep(300);
   }
   return {
     ok: false,
-    error: 'WebDriverAgent did not become reachable before timeout',
+    error: state.stopping
+      ? 'WebDriverAgent startup was stopped'
+      : 'WebDriverAgent did not become reachable before timeout',
     lastStatus,
     runnerLogShowsStartup: runnerLogShowsStartup(),
     passcodeAttempt,
@@ -1638,6 +1646,7 @@ async function stopWdaRunner(udid, expectedState) {
   const state = wdaRunnerByUdid.get(udid);
   if (!state || (expectedState && state !== expectedState)) return;
   wdaRunnerByUdid.delete(udid);
+  state.stopping = true;
   if (state.idleTimer) clearTimeout(state.idleTimer);
   signalChildTree(state.child, 'SIGTERM');
   const waitForExit = timeoutMs =>
@@ -1713,6 +1722,7 @@ async function startWdaRunner(udid, passcode) {
     inUse: 0,
     idleTimer: null,
     readyPromise: null,
+    stopping: false,
     sessionId: null,
     sessionTarget: null,
   };
@@ -1733,7 +1743,7 @@ async function startWdaRunner(udid, passcode) {
     }
     if (state.idleTimer) clearTimeout(state.idleTimer);
   });
-  state.readyPromise = waitForWda(udid, state.startedAt, passcode, () =>
+  state.readyPromise = waitForWda(udid, state, passcode, () =>
     [
       state.stdout,
       state.stderr,
@@ -1748,8 +1758,8 @@ async function startWdaRunner(udid, passcode) {
 async function withWdaRunner(udid, fn, passcode) {
   let state = wdaRunnerByUdid.get(udid);
   const reused = Boolean(
-    state &&
-    ((state.child.exitCode === null && !state.child.killed) ||
+    state && !state.stopping &&
+    ((state.child.exitCode === null && state.child.signalCode === null && !state.child.killed) ||
       (state.sessionId && state.sessionTarget))
   );
   if (!reused) {
@@ -4663,7 +4673,26 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (req.method === 'POST' && url.pathname === '/mobile-action') {
-      sendJson(res, 200, await mobileAction(await readJson(req)));
+      const payload = await readJson(req);
+      const inputDebugId = payload.action === 'tap' && typeof payload.inputDebugId === 'string' &&
+        /^(?:click|mouseUp)-[a-z0-9]{1,16}-\d{1,16}$/.test(payload.inputDebugId)
+        ? payload.inputDebugId
+        : null;
+      if (inputDebugId) console.info('[host-ios-device-bridge] Tap received', { inputDebugId });
+      let result;
+      try {
+        result = await mobileAction(payload);
+      } catch (error) {
+        if (inputDebugId) console.info('[host-ios-device-bridge] Tap failed', { inputDebugId });
+        throw error;
+      }
+      if (inputDebugId) {
+        console.info('[host-ios-device-bridge] Tap finished', {
+          inputDebugId,
+          ok: result.ok === true && !result.error,
+        });
+      }
+      sendJson(res, 200, result);
       return;
     }
     if (req.method === 'POST' && url.pathname === '/mobile-action-code') {

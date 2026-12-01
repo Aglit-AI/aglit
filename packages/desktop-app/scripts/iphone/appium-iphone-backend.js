@@ -45,9 +45,6 @@ const parseElementUuid = result => {
   );
 };
 
-const parseActiveBundleId = source =>
-  String(source || '').match(/XCUIElementTypeApplication[^>]*\sbundleId="([^"]+)"/)?.[1] || null;
-
 const isRecoverableSessionError = error =>
   /fetch failed|ECONNRESET|ECONNREFUSED|socket|connection (?:closed|reset)|invalid session|no active driver session|session (?:does not exist|not found)|could not proxy command|timed out|timeout|aborted/i.test(
     error?.message || String(error)
@@ -256,19 +253,6 @@ class AppiumIphoneBackend {
     throw new Error(`WDA proxy did not become ready: ${lastError?.message || 'timeout'}`);
   }
 
-  async releaseBootstrapSession(port, sessionId) {
-    if (!sessionId) return;
-    try {
-      await fetch(`http://127.0.0.1:${port}/session/${encodeURIComponent(sessionId)}`, {
-        method: 'DELETE',
-        signal: AbortSignal.timeout(5_000),
-      });
-    } catch {
-      // WDA may close the response socket after deleting a session. Readiness below is authoritative.
-    }
-    await this.waitForWda(port);
-  }
-
   async ensureSession(udid, requestedBundleId) {
     const existing = this.sessions.get(udid);
     // The native session follows the foreground app. A bundle hint must not
@@ -291,7 +275,6 @@ class AppiumIphoneBackend {
     await this.invalidate(udid);
     const port = deterministicProxyPort(udid);
     await this.ensureProxy(udid, port);
-    let bootstrap = null;
     if (options.reuseRunningWda) {
       await this.waitForWda(port, 1_500);
     } else {
@@ -307,12 +290,11 @@ class AppiumIphoneBackend {
         try { await this.waitForWda(port, 1_500); running = true; } catch {}
       }
       if (!running) {
-        bootstrap = await this.bootstrapWda(udid, requestedBundleId);
-        if (!bootstrap?.ok || !bootstrap.sessionId) {
+        const bootstrap = await this.bootstrapWda(udid);
+        if (!bootstrap?.ok) {
           throw new Error(bootstrap?.error || 'Unable to bootstrap the installed WebDriverAgent');
         }
         await this.waitForWda(port);
-        await this.releaseBootstrapSession(port, bootstrap.sessionId);
       }
     }
 
@@ -325,7 +307,6 @@ class AppiumIphoneBackend {
     const selectError = resultError(selected);
     if (selectError) throw new Error(selectError);
 
-    const bundleId = requestedBundleId || parseActiveBundleId(bootstrap?.source) || undefined;
     const capabilities = {
       'appium:udid': udid,
       'appium:deviceName': 'iPhone',
@@ -356,7 +337,7 @@ class AppiumIphoneBackend {
     if (!wdaSessionId) {
       throw new Error('WDA did not report the Appium proxy session identity');
     }
-    const session = { sessionId, wdaSessionId, bundleId: bundleId || null, port };
+    const session = { sessionId, wdaSessionId, bundleId: requestedBundleId || null, port };
     this.sessions.set(udid, session);
     this.lastCommands.set(udid, new Date().toISOString());
     return session;
@@ -847,7 +828,6 @@ module.exports = {
   AppiumIphoneBackend,
   contentText,
   deterministicProxyPort,
-  parseActiveBundleId,
   parseElementUuid,
   parsePageSource,
   parseSessionId,

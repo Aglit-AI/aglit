@@ -41,7 +41,7 @@ Android device authorization and secure lock-screen credentials remain device-co
 
 The host bridge pins `appium-mcp@1.92.2` and keeps one Appium XCUITest session per physical iPhone. Screenshots, page source, taps, long presses, swipes, pinch gestures, orientation, and text entry all use that session. There is no per-action Python/WDA or HID typing fallback. If the Appium session becomes invalid, the bridge discards it, reconnects to the already-installed WebDriverAgent through a deterministic `iproxy` port, and retries once against the same device.
 
-Hosts without full Xcode use the signed WebDriverAgent already installed on the phone. The bridge launches it once when Appium needs a session and then releases the bootstrap session before Appium attaches through `appium:webDriverAgentUrl`. This bootstrap is startup plumbing; it is not an alternate interactive automation backend.
+Hosts without full Xcode use the signed WebDriverAgent already installed on the phone. The bridge launches the runner when needed and waits for readiness without opening a temporary XCTest session. Appium owns the interactive session and attaches through the existing USB forwarder using `appium:webDriverAgentUrl`.
 
 Managed macOS deployment stages the host bridge from the installer's exported
 `requiredRuntimeSources()` list. This includes the video adapter, native capture and launcher

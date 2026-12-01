@@ -143,10 +143,19 @@ export async function dispatchRegisteredDeviceInput(
     }
     const context = { id: randomUUID(), employeeId, sessionId: chatSessionId };
     if (connection.transport === 'ios_bridge') {
+      const inputDebugId = 'inputDebugId' in message ? message.inputDebugId : undefined;
+      const tapDebugId = action === 'tap' && !connection.simulatorRuntimeId &&
+        typeof inputDebugId === 'string' && /^(?:click|mouseUp)-[a-z0-9]{1,16}-\d{1,16}$/.test(inputDebugId)
+        ? inputDebugId
+        : undefined;
+      if (tapDebugId) {
+        console.info('[registered-device-input] Dispatching iPhone tap', { registeredDeviceId, inputDebugId: tapDebugId });
+      }
       await new RegisteredIphoneAdapter().executeRegisteredAction(
         action,
         {
           ...args,
+          ...(tapDebugId ? { inputDebugId: tapDebugId } : {}),
           ...(dimensions
             ? { coordinateSpaceWidth: dimensions.width, coordinateSpaceHeight: dimensions.height }
             : {}),
