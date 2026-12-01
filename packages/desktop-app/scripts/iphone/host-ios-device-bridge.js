@@ -144,10 +144,10 @@ const MAX_METRO_PROXY_LISTENERS = Math.max(
 );
 let metroProxyRestoreStarted = false;
 const appiumIphoneBackend = new AppiumIphoneBackend({
-  bootstrapWda: async udid => {
+  bootstrapWda: async (udid, readStatus) => {
     // Mount once when starting/recovering WDA, never before each warm input.
     await mountDeveloperImage(udid);
-    return await withWdaRunner(udid, () => ({ ok: true }), '');
+    return await withWdaRunner(udid, () => ({ ok: true }), '', readStatus);
   },
 });
 
@@ -1578,7 +1578,28 @@ async function getWdaRsdArguments(udid) {
   return ['--rsd', usb[0]['tunnel-address'], String(usb[0]['tunnel-port'])];
 }
 
-async function waitForWda(udid, state, passcode, getRunnerLogText) {
+async function readWdaRunnerStatus(udid, readStatus) {
+  if (readStatus) {
+    try {
+      const parsed = await readStatus();
+      return parsed ? { ok: true, parsed } : { ok: false, error: 'WDA USB proxy returned no status' };
+    } catch (error) {
+      return { ok: false, error: error?.cause?.message || error?.message || String(error) };
+    }
+  }
+  const rsdArguments = await getWdaRsdArguments(udid);
+  const rawStatus = rsdArguments ? await runPymobiledevice3(['developer', 'wda', 'status', ...rsdArguments], {
+    timeoutMs: Math.min(6000, WDA_TIMEOUT_MS),
+  }) : { code: 1, stdout: '', stderr: 'Exact USB developer tunnel is unavailable' };
+  const status = resultPayload(rawStatus);
+  try {
+    return { ...status, parsed: JSON.parse(rawStatus.stdout) };
+  } catch {
+    return status;
+  }
+}
+
+async function waitForWda(udid, state, passcode, getRunnerLogText, readStatus) {
   let passcodeAttempt = null;
   let lastStatus = null;
   const runnerLogShowsStartup = () => {
@@ -1594,27 +1615,11 @@ async function waitForWda(udid, state, passcode, getRunnerLogText) {
       return { ok: false, error: 'WebDriverAgent failed to enable automation mode',
         runnerLogShowsStartup: runnerLogShowsStartup(), passcodeAttempt };
     }
-    const rsdArguments = await getWdaRsdArguments(udid);
-    const rawStatus = rsdArguments ? await runPymobiledevice3(['developer', 'wda', 'status', ...rsdArguments], {
-      // A healthy physical USB status probe takes ~3.4s on this host. The old
-      // 3s deadline killed every successful probe and left this loop running for
-      // the full 15-minute runner budget.
-      timeoutMs: Math.min(6000, WDA_TIMEOUT_MS),
-    }) : { code: 1, stdout: '', stderr: 'Exact USB developer tunnel is unavailable' };
+    const status = await readWdaRunnerStatus(udid, readStatus);
     if (state.stopping) break;
-    const status = resultPayload(rawStatus);
-    try {
-      const parsed = JSON.parse(rawStatus.stdout);
-      const value = parsed.value || parsed;
-      if (status.ok && value.ready === true) {
-        return {
-          ok: true,
-          status: { ...status, ok: true, parsed },
-          passcodeAttempt,
-        };
-      }
-    } catch {
-      // Keep the structured result below.
+    const value = status.parsed?.value || status.parsed;
+    if (status.ok && value?.ready === true) {
+      return { ok: true, status, passcodeAttempt };
     }
     lastStatus = status;
     if (state.child.exitCode !== null || state.child.signalCode !== null) {
@@ -1685,7 +1690,7 @@ function scheduleWdaRunnerIdleStop(udid, state) {
   state.idleTimer.unref?.();
 }
 
-async function startWdaRunner(udid, passcode) {
+async function startWdaRunner(udid, passcode, readStatus) {
   const rsdArguments = await getWdaRsdArguments(udid);
   if (!rsdArguments) throw Error('Exact USB developer tunnel is unavailable for WebDriverAgent');
   const outputLog = path.join(
@@ -1748,14 +1753,14 @@ async function startWdaRunner(udid, passcode) {
       state.stdout,
       state.stderr,
       fs.existsSync(outputLog) ? fs.readFileSync(outputLog, 'utf8') : '',
-    ].join('\n')
+    ].join('\n'), readStatus
   );
   wdaRunnerByUdid.set(udid, state);
   scheduleWdaRunnerIdleStop(udid, state);
   return state;
 }
 
-async function withWdaRunner(udid, fn, passcode) {
+async function withWdaRunner(udid, fn, passcode, readStatus) {
   let state = wdaRunnerByUdid.get(udid);
   const reused = Boolean(
     state && !state.stopping &&
@@ -1764,7 +1769,7 @@ async function withWdaRunner(udid, fn, passcode) {
   );
   if (!reused) {
     if (state) await stopWdaRunner(udid, state);
-    state = await startWdaRunner(udid, passcode);
+    state = await startWdaRunner(udid, passcode, readStatus);
   }
   state.inUse += 1;
   state.lastUsedAt = Date.now();

@@ -472,6 +472,8 @@ export const useWebRtcLiveStreamInteractions = ({
   );
   const nativeDesktopCursor = streamType === 'desktop' && !registeredDeviceId;
   const nativeMobileInput = Boolean(mobileNativeRuntimeBridge());
+  const useRegisteredIPhoneClickProxy = !nativeMobileInput &&
+    /^device-ios-[0-9a-f]{24}$/.test(registeredDeviceId ?? '');
   const preferFallbackInputTransport = !nativeMobileInput && (detectMobileEmbed() ||
     (Boolean(registeredDeviceId) && isCustomerHostGuestView()));
   const defaultMode: LiveStreamInteractionMode =
@@ -828,6 +830,7 @@ export const useWebRtcLiveStreamInteractions = ({
       },
       sendReliable: payload => {
         if (!supportsInput(payload.type)) return false;
+        if (useRegisteredIPhoneClickProxy && payload.type === 'click') return false;
         if (lastViewerInputAtRef) lastViewerInputAtRef.current = Date.now();
         const channel = webRtcInputReliableChannelRef.current;
         if (!channel || channel.readyState !== 'open') {
