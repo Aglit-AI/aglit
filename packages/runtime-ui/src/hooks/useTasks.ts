@@ -490,6 +490,10 @@ export function useTasks(options?: {
     staleTime: 30_000,
   });
   const authorizedBoardSnapshot = remoteScopeAuthReady || boardAccess.data === true ? boardSnapshot : null;
+  const boardTasksForScope = (scope: TaskEmployeeScope) =>
+    scope.deviceId === boardDeviceId && scope.employeeId === boardEmployeeId
+      ? authorizedBoardSnapshot?.tasks
+      : undefined;
 
   const availableScopes: TaskEmployeeScope[] =
     employeeScopes.length > 0
@@ -606,7 +610,7 @@ export function useTasks(options?: {
               setInvalidatedBoardSnapshot(getRemoteTasksStorageKey(scope.deviceId, scope.employeeId, boardPrincipal, 'board'));
             }
           };
-          const previousTasks = queryClient.getQueryData<Task[]>(queryKey) ?? [];
+          const previousTasks = queryClient.getQueryData<Task[]>(queryKey) ?? boardTasksForScope(scope) ?? [];
           // Revalidate only the range the user has loaded. Keep the current rows
           // visible until that range is authoritative, including removals.
           const refreshCount = Math.max(CONSOLE_LIST_PAGE_SIZE, previousTasks.length);
@@ -619,7 +623,10 @@ export function useTasks(options?: {
           do {
             const result = await readScopePage(scope, filters, cursor, signal);
             if (!result.success || !result.data) {
-              if (result.httpStatus === 401 || result.httpStatus === 403) persistBoardPage([]);
+              if (!signal.aborted && (result.httpStatus === 401 || result.httpStatus === 403)) {
+                persistBoardPage([]);
+                queryClient.setQueryData(queryKey, []);
+              }
               const toolCompletedAt =
                 typeof performance !== 'undefined' ? performance.now() : Date.now();
               if (shouldLogTaskTiming) {
@@ -733,9 +740,7 @@ export function useTasks(options?: {
       // Provide persisted data (if any) so remote workspace UIs render previous tasks list
       // right away on mount/refresh instead of starting empty/loading. Query will still
       // fetch fresh in background per staleTime/lifecycle.
-      ...(authorizedBoardSnapshot && scope.deviceId === boardDeviceId && scope.employeeId === boardEmployeeId
-        ? { placeholderData: authorizedBoardSnapshot.tasks }
-        : {}),
+      placeholderData: boardTasksForScope(scope),
       ...(remoteTasksPersisted
         ? {
             initialData: remoteTasksPersisted.tasks,

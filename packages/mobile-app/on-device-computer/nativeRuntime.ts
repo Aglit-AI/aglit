@@ -59,6 +59,8 @@ export function nativeRuntimeBase64(text: string) {
   return result;
 }
 function object(value: unknown): value is Record<string, unknown> { return Boolean(value) && typeof value === 'object' && !Array.isArray(value); }
+/** Tools the phone forwards to another employee's computer through the verified device route. */
+const PEER_TOOL_NAMES: ReadonlySet<string> = new Set(['p1_task', 'p1_todo', 'p1_system', 'p1_employee', 'p1_file', 'p1_chat']);
 function bool(value: unknown, fallback: boolean) {
   if (value === undefined) return fallback;
   if (value === 'true') return true;
@@ -113,14 +115,21 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     const projectTransport = input.operationId === 'getAgentFolderSync' || input.operationId === 'exchangeFolderSync';
     // These private selectors route through the native account's verified peer
     // adapter; they are not public endpoint query declarations or caller identity.
-    const pipelineTransport = input.operationId === 'executeAgentTool' && object(input.body) &&
-      object(input.body.params) && input.body.params.name === 'p1_pipeline';
+    const toolCall = input.operationId === 'executeAgentTool';
+    const toolName = toolCall && object(input.body) && object(input.body.params) ? input.body.params.name : undefined;
+    const pipelineTransport = toolName === 'p1_pipeline';
+    // Another employee's computer (its task board, todos, chats) is reached the
+    // same way the web Console reaches it: through the verified device route.
+    // The destination resolves its own employee and enforces its approvals.
+    const peerTransport = !pipelineTransport && typeof toolName === 'string' && PEER_TOOL_NAMES.has(toolName) &&
+      typeof input.query.deviceId === 'string' && input.query.deviceId !== sessions.deviceId;
     // The Console's device-change subscription adds these to the active chats stream. The
     // desktop route tolerates unknown query keys; this closed admission must name them.
     // getChat: the Console asks for a compact first page; this phone always returns the paged history.
     const changeStream = input.operationId === 'activeChatsStream' ? ['changes', 'after', 'topics']
       : input.operationId === 'getChat' ? ['compactHistory'] : [];
-    const queryParams: readonly string[] = projectTransport ? ['deviceId', 'teamId'] : pipelineTransport ? ['deviceId'] : [...route.queryParams, ...changeStream];
+    const queryParams: readonly string[] = projectTransport ? ['deviceId', 'teamId'] : pipelineTransport || peerTransport ? ['deviceId']
+      : [...route.queryParams, ...changeStream, ...(toolCall ? ['deviceId'] : [])];
     if (Object.keys(input.pathParams).some(key => !(route.params as readonly string[]).includes(key)) ||
         route.params.some(key => typeof input.pathParams[key] !== 'string' || !input.pathParams[key]) ||
         Object.keys(input.query).some(key => !queryParams.includes(key)) ||
@@ -131,9 +140,9 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
         ...Object.keys(input.query).filter(key => !queryParams.includes(key))].filter(key => /^[A-Za-z][A-Za-z0-9_]{0,40}$/.test(key)).slice(0, 6);
       throw new Error('Invalid native runtime selectors' + (refused.length ? ': ' + refused.join(', ') : ''));
     }
-    if (!projectTransport && ((input.pathParams.employeeId && input.pathParams.employeeId !== sessions.employeeId) ||
+    if (!projectTransport && ((!peerTransport && input.pathParams.employeeId && input.pathParams.employeeId !== sessions.employeeId) ||
         (input.query.employeeId && input.query.employeeId !== sessions.employeeId) ||
-        (!pipelineTransport && input.query.deviceId && input.query.deviceId !== sessions.deviceId) ||
+        (!pipelineTransport && !peerTransport && input.query.deviceId && input.query.deviceId !== sessions.deviceId) ||
         input.query.remoteAuthUserEmail !== undefined)) throw new Error('Foreign mobile runtime scope denied');
     if (projectTransport && input.query.remoteAuthUserEmail !== undefined) throw Error('Project caller identity is native-owned');
     // Canonical device chat reads resolve the employee from the native-owned store.
@@ -404,6 +413,23 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
               const knownNames = ['p1_terminal', 'p1_file', 'p1_desktop', 'p1_browser', 'p1_browser_use', 'p1_computer_use', 'p1_livestream'];
               const name = (params as Record<string, unknown>).name;
               throw new Error('Unsupported native tool name: ' + (typeof name === 'string' && (knownNames.includes(name) || /^(?:aglit[._])?p1_[a-z_]{1,48}$/.test(name)) ? name : typeof name));
+            }
+            const peerDeviceId = input.query.deviceId;
+            if ((params as Record<string, unknown>).name !== 'p1_pipeline' && typeof peerDeviceId === 'string' && peerDeviceId !== sessions.deviceId) {
+              if (!closed(context, ['sessionId', 'employeeId', 'userHidden'])) throw new Error('Invalid native tool context');
+              if (!closed(meta, ['sessionId', 'conversationSessionId', 'stream', 'source', 'persistExecution'])) throw new Error('Invalid native tool metadata');
+              if (!options.employeeTool || !isPipelineDeviceId(peerDeviceId)) throw Error('Select a verified computer for this employee.');
+              const controller = new AbortController(), cancel = () => controller.abort();
+              invalidationListeners.add(cancel);
+              try {
+                // Forwarded unchanged; the destination applies its own employee identity and approvals.
+                const reply = await options.employeeTool.executePipeline(peerDeviceId, body, controller.signal);
+                admit(input);
+                if (reply.jsonrpc !== '2.0' || reply.id !== body.id) throw Error('Employee tool response could not be confirmed.');
+                return response(200, reply);
+              } finally {
+                invalidationListeners.delete(cancel);
+              }
             }
             if (!closed(context, ['sessionId', 'employeeId', 'userHidden'])) throw new Error('Invalid native tool context');
             if ((context as Record<string, unknown>).employeeId !== sessions.employeeId) throw new Error('Native tool agent selectors disagree');

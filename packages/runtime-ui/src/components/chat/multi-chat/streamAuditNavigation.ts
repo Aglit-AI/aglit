@@ -2,6 +2,7 @@ import type { LiveStream } from '@aglit-ai/types';
 
 import { getVisualStreamType } from '../live-stream/useVisualStreamInteraction';
 import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
+import { openThenFocus } from './openThenFocus';
 
 export async function openStreamAuditTarget({
   stream,
@@ -33,13 +34,9 @@ export async function openStreamAuditTarget({
     onOpenAudit();
     return;
   }
-  const focused = await focusLiveStreamPreviewTarget({
-    stream,
-    employeeId,
-    sessionId,
-    deviceId,
-    reveal: false,
-  }).catch(() => false);
-  if (focused) onFocused();
-  else onFocusError?.('Unable to focus this target. Reconnect the device and try again.');
+  await openThenFocus({
+    focus: () => focusLiveStreamPreviewTarget({ stream, employeeId, sessionId, deviceId, reveal: false }),
+    onOpen: onFocused,
+    onFocusError,
+  });
 }

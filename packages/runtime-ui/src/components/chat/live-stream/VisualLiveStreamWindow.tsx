@@ -404,16 +404,20 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     setOpeningLiveDesktop(true);
     setLiveDesktopError(null);
     try {
-      if (!getRegisteredDeviceStreamId(event) && (streamType === 'app' || streamType === 'browser')) {
-        const focused = await focusLiveStreamPreviewTarget({
-          stream: event, employeeId, sessionId, deviceId, reveal: false,
-        });
-        if (!focused) throw new Error('The original target is unavailable.');
-      }
+      const needsFocus = !getRegisteredDeviceStreamId(event) && (streamType === 'app' || streamType === 'browser');
+      // Open the owning device's view at once and bring the exact tab or window forward in
+      // parallel; waiting on the remote focus first left slow phones with a dead tap and an error.
+      const focus = needsFocus
+        ? focusLiveStreamPreviewTarget({ stream: event, employeeId, sessionId, deviceId, reveal: false })
+          .catch(() => false)
+        : Promise.resolve(true);
       if (!openLiveStreamDesktop(event, { employeeId, sessionId, deviceId })) {
         throw new Error('The owning device is unavailable.');
       }
       if (showAuditFramesByDefault) (onLiveOpened ?? onClose)?.();
+      if (!(await focus)) {
+        setLiveDesktopError('Opened the device, but could not bring this target to the front. It may have closed.');
+      }
     } catch {
       setLiveDesktopError('Could not open this live target. It may have closed or disconnected.');
     } finally {

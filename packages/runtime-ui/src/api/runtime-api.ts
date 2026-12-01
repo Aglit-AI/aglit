@@ -4880,7 +4880,9 @@ export class RuntimeAPI {
       employeeId: resolvedEmployeeId!,
     });
 
-    const scopedPath = mobileNativeRuntimeBridge() && request.params.name === 'p1_pipeline' && deviceId?.trim()
+    // On the phone, another employee's computer is selected by device; the
+    // native runtime forwards it through the verified device route.
+    const scopedPath = mobileNativeRuntimeBridge() && deviceId?.trim()
       ? withRemoteDeviceContext(path, { deviceId })
       : path;
     return this.fetchJson<T>('POST', scopedPath, requestWithAgentContext, options);
