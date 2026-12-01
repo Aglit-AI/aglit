@@ -257,6 +257,7 @@ import {
   wasSessionUserCancelled,
   isSessionActive,
   invokeSession,
+  releaseProviderInvocationsForSession,
   markSessionAsFinalized,
   subscribeToGlobalSessionEvents,
   unsubscribeFromGlobalSessionEvents,
@@ -4320,7 +4321,8 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   /**
-   * Update provider settings for an existing session (inactive only).
+   * Update provider settings for an existing session. A running turn is released
+   * first and the chat continues on the new model, like a reassignment.
    */
   private async setProviderSettings(
     args: SetProviderSettingsInput,
@@ -4334,12 +4336,6 @@ export class ChatTool extends ChatInvocationTool {
     const sessionId = this.resolveSessionId(args.session_id, context);
     if (!sessionId) {
       return this.createErrorResult('Session ID is required to set provider settings.');
-    }
-
-    if (isSessionActive(sessionId)) {
-      return this.createErrorResult(
-        'Provider settings can only be updated when the session is inactive.'
-      );
     }
 
     const updates = args.provider_settings ?? null;
@@ -4453,23 +4449,42 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     try {
-      if (isSessionActive(sessionId)) {
-        return this.createErrorResult('A new turn started while checking the model. Provider settings were not changed.');
+      // Mid-turn change: release the running turn on its old model before saving,
+      // then continue the same chat on the new one.
+      const interruptedTurn = isSessionActive(sessionId) || hasProviderInvocationOwnerForSession(sessionId);
+      if (interruptedTurn) {
+        const release = await releaseProviderInvocationsForSession(sessionId, { reason: 'Chat model changed' });
+        if (!release.success) {
+          return this.createErrorResult(release.failureCode === 'pending_tool_approval'
+            ? 'Resolve the pending tool approval before changing this chat’s model. The model was not changed.'
+            : `Could not stop the running turn to change the model: ${release.errors?.join('; ') || 'unknown error'}. The model was not changed.`);
+        }
       }
       await updateSessionProviderSettings(sessionPath, cleanedSettings, {
         requireSaved: true,
         modelConnectionSource: admittedDeviceRoute ? 'device' : undefined,
       });
+      if (interruptedTurn) {
+        await this.sendMessage({
+          action: 'send_message',
+          employee_id: employeeId,
+          session_id: sessionId,
+          message: 'The chat’s model was changed. Continue this chat’s remaining work.',
+          completion_mode: 'queued',
+        } as SendMessageInput, context);
+      }
 
       return {
         content: [
           {
             type: 'text',
-            text: `Provider settings updated for session ${sessionId}.`,
+            text: interruptedTurn
+              ? `Provider settings updated for session ${sessionId}. The running turn was stopped and the chat continues on the new model.`
+              : `Provider settings updated for session ${sessionId}.`,
           },
         ],
         isError: false,
-        _meta: { sessionId, providerSettings: cleanedSettings },
+        _meta: { sessionId, providerSettings: cleanedSettings, interruptedTurn },
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

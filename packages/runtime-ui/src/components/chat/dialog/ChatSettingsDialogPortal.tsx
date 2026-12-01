@@ -174,12 +174,9 @@ export function ChatSettingsDialogPortal({
     sessionProviderSettings,
   ]);
   const effectiveProviderSettingsDisabled =
-    providerSettingsDisabled ?? Boolean(sessionIsActive || allowSessionActions === false);
+    providerSettingsDisabled ?? allowSessionActions === false;
   const effectiveProviderSettingsDisabledReason =
-    providerSettingsDisabledReason ??
-    (sessionIsActive
-      ? 'Stop the session before changing providers.'
-      : 'Session is not ready for provider updates.');
+    providerSettingsDisabledReason ?? 'Session is not ready for provider updates.';
 
   const handleClose = useCallback(() => {
     if (!resolvedSessionId) return;
@@ -280,9 +277,6 @@ export function ChatSettingsDialogPortal({
       }
       if (!resolvedSessionId) {
         throw new Error('Session must exist before updating provider settings.');
-      }
-      if (sessionIsActive) {
-        throw new Error('Stop the session before changing providers.');
       }
       const normalizedEmployeeId = currentSession?.employeeId ?? employeeId;
       if (!normalizedEmployeeId) {

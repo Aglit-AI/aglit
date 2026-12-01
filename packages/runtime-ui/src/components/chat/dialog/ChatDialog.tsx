@@ -6898,7 +6898,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       ...(hasChatModelSelection ? chatModelSettings : {}),
       reasoningEffort: currentSession?.sessionContext?.reasoningEffortOverride ?? undefined,
     },
-    disabled: !canUseSessionActions || sessionIsActive || localSendPending || modelSavePending,
+    // A running turn is released and continued on the new model by the backend.
+    disabled: !canUseSessionActions || localSendPending || modelSavePending,
     onChange: async selection => {
       if (modelSavePendingRef.current) throw new Error('Wait for the current model selection to save.');
       modelSavePendingRef.current = true;

@@ -12,7 +12,6 @@ import { Dialog } from '../../Dialog';
 import { ChatApprovalSettings } from '../ChatApprovalSettings';
 import { SecureImage } from '../../shared/SecureMedia';
 import { SessionSubtasksTab } from '../SessionSubtasksTab';
-import { TaskReassignForm } from '../../tasks/TaskReassignForm';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
 import type { SessionConfigSummary } from './SessionDetailsTab';
@@ -32,6 +31,7 @@ export type ChatSessionSettingsTab =
   | 'approval'
   | 'audit'
   | 'reassign'
+  | 'delete'
   | 'details'
   | 'models'
   | 'audio'
@@ -236,8 +236,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
     [activeTab, onTabChange, trackSettingsEvent]
   );
 
-  // A plain chat is reassigned too; the computer turns it into its own task first.
-  const canReassign = Boolean(sessionId && identity.employeeId && deviceId);
+  // Reassigning lives in the chat input's employee selector; delete lives in Settings.
   const tabs: { id: ChatSessionSettingsTab; label: string }[] = [
     { id: 'details', label: 'Name' },
     { id: 'settings', label: 'Settings' },
@@ -245,11 +244,12 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
     { id: 'participants', label: 'Participants' },
     { id: 'audit', label: 'Audit' },
     { id: 'tasks', label: 'Subtasks' },
-    ...(canReassign ? [{ id: 'reassign' as const, label: 'Reassign' }] : []),
   ];
 
   // Legacy callers and persisted selections can still request retired tabs.
-  const selectedTab = tabs.some(tab => tab.id === activeTab) ? activeTab : 'details';
+  const selectedTab = tabs.some(tab => tab.id === activeTab)
+    ? activeTab
+    : activeTab === 'delete' || activeTab === 'reassign' || activeTab === 'models' ? 'settings' : 'details';
 
   const displaySessionId = sessionId ?? t('common.sessionSettings.unavailable');
 
@@ -262,10 +262,10 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
       zIndex={100015}
       contentClassName="px-3 sm:px-4 py-3 sm:py-4"
     >
-      <div className="grid gap-4 text-xs sm:text-sm sm:min-h-[320px] sm:grid-cols-[155px_minmax(0,1fr)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] content-start gap-4 text-xs sm:min-h-[320px] sm:text-sm">
         <nav
           aria-label="Chat settings sections"
-          className="flex flex-wrap gap-1 border-b border-neutral-200 pb-2 sm:flex-col sm:flex-nowrap sm:border-b-0 sm:border-r sm:pb-0 sm:pr-3"
+          className="flex min-w-0 flex-nowrap gap-1 overflow-x-auto border-b border-neutral-200 p-1 pb-2"
         >
           {tabs.map(tab => {
             const isActive = selectedTab === tab.id;
@@ -289,19 +289,48 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
 
         <section className="min-w-0 text-neutral-950">
           {selectedTab === 'settings' ? (
-            <div>
+            <div className="space-y-5">
               {identity.error ? <p role="alert" className="mb-3 text-xs text-red-700">
                 Unable to load settings. <button type="button" className="underline" onClick={() => void identity.refetch()}>Retry</button>
               </p> : null}
-              <SessionTypeTab key={`${deviceId}:${identity.employeeId}:${sessionId}`}
-                taskId={identity.taskId}
-                sessionId={sessionId} employeeId={identity.employeeId} deviceId={deviceId}
-                kind={identity.kind} loading={identity.isLoading || Boolean(identity.error)}
-                onSaved={taskId => { if (sessionId && taskId) setSavedTask({ scope: identityScope, taskId }); }}
-              />
-              {chatModelPicker ? <div className="mt-4 rounded-lg border border-neutral-200 bg-white p-3">
-                <ChatModelFields key={identityScope} {...chatModelPicker} />
-              </div> : null}
+              <section aria-labelledby="chat-settings-type" className="space-y-2">
+                <h3 id="chat-settings-type" className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Type</h3>
+                <SessionTypeTab key={`${deviceId}:${identity.employeeId}:${sessionId}`}
+                  taskId={identity.taskId}
+                  sessionId={sessionId} employeeId={identity.employeeId} deviceId={deviceId}
+                  kind={identity.kind} loading={identity.isLoading || Boolean(identity.error)}
+                  onSaved={taskId => { if (sessionId && taskId) setSavedTask({ scope: identityScope, taskId }); }}
+                />
+              </section>
+              {chatModelPicker ? (
+                <section aria-labelledby="chat-settings-model" className="space-y-2">
+                  <h3 id="chat-settings-model" className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Model</h3>
+                  <p className="text-[11px] leading-5 text-neutral-500">
+                    Changing the model during a turn stops it and continues the chat on the new model.
+                  </p>
+                  <div className="rounded-lg border border-neutral-200 bg-white p-3">
+                    <ChatModelFields key={identityScope} {...chatModelPicker} />
+                  </div>
+                </section>
+              ) : null}
+              {onDeleteChat ? (
+                <section aria-labelledby="chat-settings-delete" className="space-y-2">
+                  <h3 id="chat-settings-delete" className="text-[11px] font-semibold uppercase tracking-wide text-rose-700">Delete</h3>
+                  <div className="flex flex-col gap-3 rounded-lg border border-rose-200 bg-rose-50/40 p-3 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-xs leading-5 text-neutral-600">
+                      Permanently remove this {identity.label.toLowerCase()} and its message history.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleDeleteChatClick}
+                      disabled={deleteDisabled}
+                      className="min-h-9 shrink-0 self-start rounded-lg bg-rose-700 px-4 text-xs font-semibold text-white transition hover:bg-rose-800 disabled:opacity-50 sm:self-auto"
+                    >
+                      Delete {identity.label.toLowerCase()}
+                    </button>
+                  </div>
+                </section>
+              ) : null}
             </div>
           ) : null}
           {selectedTab === 'participants' ? (
@@ -391,16 +420,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
               )}
             </div>
           ) : null}
-          {selectedTab === 'reassign' && canReassign && sessionId && identity.employeeId && deviceId ? (
-            <div className="space-y-2">
-              <p className="text-[11px] leading-5 text-neutral-500">
-                Hand this {identity.label.toLowerCase()} to another employee. They take over this chat with its full history and continue its remaining to-dos.
-              </p>
-              <TaskReassignForm key={identityScope} scope={{ deviceId, employeeId: identity.employeeId, sessionId }}
-                taskId={identity.taskId || undefined} reason="Reassigned from chat settings. Take over this chat and continue its remaining to-dos."
-                className="space-y-3 rounded-lg border border-neutral-200 bg-white p-3" />
-            </div>
-          ) : null}
           {selectedTab === 'tasks' && sessionId && identity.employeeId ? (
             <SessionSubtasksTab
               taskId={identity.taskId}
@@ -419,18 +438,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
                 onSaveChatTitle={onSaveChatTitle}
                 renameSaving={renameSaving}
               />
-              {onDeleteChat ? (
-                <div className="border-t border-neutral-200 pt-4">
-                  <button
-                    type="button"
-                    onClick={handleDeleteChatClick}
-                    disabled={deleteDisabled}
-                    className="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-semibold text-white transition hover:bg-neutral-800 disabled:opacity-50"
-                  >
-                    Delete
-                  </button>
-                </div>
-              ) : null}
             </div>
           ) : null}
         </section>
