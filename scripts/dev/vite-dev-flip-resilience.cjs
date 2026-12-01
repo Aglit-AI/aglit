@@ -106,7 +106,46 @@ addEventListener('DOMContentLoaded',()=>setTimeout(tick,0),{once:true});})();`;
 
 // Appended to Vite's own client module so it can reach the client's transport and message
 // handler. Every identifier is checked first, so a Vite upgrade falls back to Vite's reload.
-const CLIENT_APPEND = String.raw`
+// Every `location.reload()` in Vite's client (full-reload payload, reconnect after a lost
+// socket, circular-import HMR failure, error overlay) is routed to __aglitDevReload, which
+// shows a "Reload" banner instead of reloading under an agent mid-test. Opt back into
+// automatic reloads with AGLIT_VITE_AUTO_RELOAD=1 or localStorage aglit-dev-auto-reload=1.
+const clientAppend = autoReload => String.raw`
+function __aglitDevReload() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  let auto = ${autoReload ? 'true' : 'false'};
+  try { auto = auto || localStorage.getItem('aglit-dev-auto-reload') === '1'; } catch {}
+  if (auto) { window.__aglitDevFlip?.save?.('vite-reload'); window.location.reload(); return; }
+  window.__aglitDevFlip?.disarm?.();
+  window.__aglitDevReloadPending = (window.__aglitDevReloadPending || 0) + 1;
+  console.info('[aglit-dev] Dev code changed in a way HMR cannot apply; not reloading automatically. Use the Reload banner.');
+  if (document.getElementById('aglit-dev-reload-banner')) return;
+  const show = () => {
+    const bar = document.createElement('div');
+    bar.id = 'aglit-dev-reload-banner';
+    bar.setAttribute('role', 'status');
+    bar.setAttribute('data-aglit-dev-reload-banner', '');
+    bar.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:2147483647;display:flex;gap:8px;align-items:center;' +
+      'padding:6px 8px 6px 12px;border-radius:8px;background:rgba(24,24,27,.92);color:#fafafa;font:12px/1.4 system-ui,sans-serif;' +
+      'box-shadow:0 2px 8px rgba(0,0,0,.3);pointer-events:auto';
+    const text = document.createElement('span');
+    text.textContent = 'Dev code changed';
+    const reload = document.createElement('button');
+    reload.type = 'button';
+    reload.textContent = 'Reload';
+    reload.style.cssText = 'border:0;border-radius:6px;padding:3px 10px;background:#fafafa;color:#18181b;font:inherit;cursor:pointer';
+    reload.onclick = () => { window.__aglitDevFlip?.save?.('dev-reload-banner'); window.location.reload(); };
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.setAttribute('aria-label', 'Dismiss dev reload notice');
+    close.textContent = '×';
+    close.style.cssText = 'border:0;background:transparent;color:#a1a1aa;font:14px/1 system-ui;cursor:pointer;padding:0 4px';
+    close.onclick = () => bar.remove();
+    bar.append(text, reload, close);
+    document.body.appendChild(bar);
+  };
+  if (document.body) show(); else addEventListener('DOMContentLoaded', show, {once: true});
+}
 ;(() => {
   if (typeof window === 'undefined' || !hasDocument) return;
   const flipState = () => window.__aglitDevFlip;
@@ -155,17 +194,19 @@ const CLIENT_APPEND = String.raw`
     if (willUnload) return;
     const flip = draining;
     draining = false;
-    if (!flip || !canReconnect || !current) { flipState()?.save('vite-disconnect'); return; }
-    flipState()?.save('vite-flip');
+    if (!canReconnect || !current) { flipState()?.save('vite-disconnect'); return; }
+    flipState()?.save(flip ? 'vite-flip' : 'vite-disconnect');
     let next;
     for (let delay = 100, deadline = Date.now() + 120_000; Date.now() < deadline; delay = Math.min(delay * 2, 2000)) {
       next = await readState();
-      if (next && next.backend !== current.backend) break;
+      // A drain announces a replacement; any other loss (tunnel blip, sleep, restart)
+      // reconnects to whichever backend answers.
+      if (next && (!flip || next.backend !== current.backend)) break;
       next = undefined;
       await sleep(delay * (0.5 + Math.random()));
     }
     if (!next || next.browserHash !== current.browserHash) {
-      console.info('[aglit-dev] New dev backend serves different dependencies; reloading with saved state');
+      console.info('[aglit-dev] Dev backend serves different dependencies or did not return; reload needed');
       return;
     }
     // Each Vite server checks its own WebSocket token; adopt the new backend's.
@@ -185,10 +226,13 @@ const CLIENT_APPEND = String.raw`
       return;
     }
     connected = undefined;
+    const restarted = next.backend !== current.backend;
     current = next;
     flipState()?.disarm();
-    console.info('[aglit-dev] HMR reconnected to the new dev backend without reloading');
-    void warm().then(count => console.debug('[aglit-dev] Re-warmed', count, 'modules on the new dev backend'));
+    console.info('[aglit-dev] HMR reconnected without reloading' + (restarted ? ' to a new dev backend' : ''));
+    if (restarted) void warm().then(count => console.debug('[aglit-dev] Re-warmed', count, 'modules on the new dev backend'));
+    // An unannounced restart may have missed edits made while it was down.
+    if (restarted && !flip) __aglitDevReload();
     // Vite awaits this listener before its own reload; never settling keeps the page.
     return new Promise(() => {});
   });
@@ -230,7 +274,8 @@ function devFlipResilience() {
     transform(code, id) {
       if (!/[\\/]vite[\\/]dist[\\/]client[\\/]client\.mjs(?:\?|$)/.test(id)) return undefined;
       // The reconnect adopts the replacement backend's WebSocket token.
-      return {code: code.replace(/\bconst wsToken = /, 'let wsToken = ') + CLIENT_APPEND, map: null};
+      const patched = code.replace(/\bconst wsToken = /, 'let wsToken = ').replace(/\blocation\.reload\(\)/g, '__aglitDevReload()');
+      return {code: patched + clientAppend(process.env.AGLIT_VITE_AUTO_RELOAD === '1'), map: null};
     },
   };
 }
