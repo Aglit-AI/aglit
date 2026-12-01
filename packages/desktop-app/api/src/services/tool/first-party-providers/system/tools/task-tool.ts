@@ -844,11 +844,19 @@ export class TaskTool extends BaseTool {
         const storage = container.resolve(FileStorageManager);
         const transfer = await import('../../../../devices/task-reassignment');
         if (['committed', 'completed'].includes(requestedTask.reassignment.status)) {
-          if (!validateGeneratedToolInput('p1_task', args).ok)
-            return this.createErrorResult('Invalid forwarded task input.');
-          if (action === 'cancel' && typeof args.complete_session_id === 'string')
-            return await this.cancelReassignedTask(requestedTask, args, context, storage);
-          return transfer.forwardReassignedTaskOperation(storage, requestedTask.id, args, context);
+          // The runtime attaches private context (_contextEmployeeId, _contextSessionId,
+          // _publicApiAccessToken, _nativeConsoleAuthority) to args. Validate and forward only
+          // the public input; the receiving computer derives authority from its own channel.
+          const forwardedArgs = Object.fromEntries(
+            Object.entries(args).filter(([key]) => !key.startsWith('_'))
+          );
+          const validation = validateGeneratedToolInput('p1_task', forwardedArgs);
+          if (!validation.ok)
+            return this.createErrorResult('Invalid forwarded task input: ' +
+              validation.issues.map(issue => issue.path + ' ' + issue.message).join('; ') + '.');
+          if (action === 'cancel' && typeof forwardedArgs.complete_session_id === 'string')
+            return await this.cancelReassignedTask(requestedTask, forwardedArgs, context, storage);
+          return transfer.forwardReassignedTaskOperation(storage, requestedTask.id, forwardedArgs, context);
         }
         // Before the cutover this computer still owns the task. The same authority
         // that may cancel, resume or resolve it may abandon the unfinished transfer.
