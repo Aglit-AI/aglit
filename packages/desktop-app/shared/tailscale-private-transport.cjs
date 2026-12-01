@@ -24,12 +24,20 @@ function tailscaleCli(env) {
       throw Error('Tailscale Serve failed. Check Tailscale sign-in, HTTPS, and local Serve permissions');
     }
   };
+  // Windows tailscale.exe can prefix piped stdout with a BOM or a version warning line;
+  // parse the JSON object itself rather than requiring the whole stream to be JSON.
   const read = output => {
+    const text = String(output ?? '').replace(/^﻿/, '').trim();
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
     try {
-      const value = JSON.parse(output);
+      const value = JSON.parse(start >= 0 && end > start ? text.slice(start, end + 1) : text);
       if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error();
       return value;
-    } catch { throw Error('Tailscale returned an invalid response; check its CLI mode and signed-in state'); }
+    } catch {
+      const shape = `length ${text.length}, starts ${JSON.stringify(text.slice(0, 24).replace(/[^\x20-\x7e]/g, '?'))}`;
+      throw Error(`Tailscale returned an invalid response (${shape}); check its CLI mode and signed-in state`);
+    }
   };
   return {run, read};
 }
