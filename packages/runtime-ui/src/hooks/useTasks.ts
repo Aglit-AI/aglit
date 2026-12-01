@@ -187,14 +187,33 @@ export const dedupeTasks = (tasks: Task[]): Task[] => {
       )
     );
   });
+  // A reassigned task keeps its id on every device it passed through. The copy a
+  // later owner names as its reassignmentOrigin is superseded, so the card opens
+  // the latest agent's chat even when the old copy was touched more recently.
+  const remoteDevice = (task: Task) => (task as { __remoteDeviceId?: string }).__remoteDeviceId ?? '';
+  const remoteEmployee = (task: Task) => (task as { __remoteEmployeeId?: string }).__remoteEmployeeId ?? '';
+  const superseded = new Set<string>();
+  for (const task of visibleTasks) {
+    const origin = (task as { reassignmentOrigin?: { deviceId?: string; employeeId?: string; taskId?: string } })
+      .reassignmentOrigin;
+    if (origin?.deviceId && (!origin.taskId || origin.taskId === task.id)) {
+      superseded.add(JSON.stringify([task.id, origin.deviceId, origin.employeeId ?? '']));
+    }
+  }
+  const isSuperseded = (task: Task) =>
+    superseded.has(JSON.stringify([task.id, remoteDevice(task), remoteEmployee(task)])) ||
+    superseded.has(JSON.stringify([task.id, remoteDevice(task), '']));
   // A shared team task has one canonical id even when several teammates' devices
-  // list it. Show it once (newest copy); delegated manager/employee pairs are
-  // resolved above and keep their own records.
+  // list it. Show it once (latest owner, then newest copy); delegated
+  // manager/employee pairs are resolved above and keep their own records.
   const sharedById = new Map<string, Task>();
   for (const task of visibleTasks) {
     if (task.delegatedExecution) continue;
     const existing = sharedById.get(task.id);
-    if (!existing || shouldPreferTask(task, existing)) sharedById.set(task.id, task);
+    if (!existing) { sharedById.set(task.id, task); continue; }
+    const taskOld = isSuperseded(task);
+    const existingOld = isSuperseded(existing);
+    if (taskOld !== existingOld ? existingOld : shouldPreferTask(task, existing)) sharedById.set(task.id, task);
   }
   return visibleTasks.filter(task => task.delegatedExecution || sharedById.get(task.id) === task);
 };
