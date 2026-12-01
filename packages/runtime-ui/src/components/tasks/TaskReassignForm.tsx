@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
+import { glassButtonClass, glassPrimaryClass } from '../glass/LiquidGlass';
 import type { ProviderModelSettings } from '@aglit-ai/types';
 import { ChatModelPicker } from '../chat/shared/ChatModelPicker';
 import { useQuery } from '@tanstack/react-query';
@@ -22,7 +23,7 @@ const unavailableReason = (advisory: unknown) => {
  * Hands a task, or a plain chat without one, to another employee: pick who,
  * optionally a model and effort. Shared by the stuck-employee notification and chat settings.
  */
-export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled = false, reason, onBusyChange, onPendingChange, onCompleted, ticket, onOutcome, onSend, className, compact = false }: {
+export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled = false, reason, onBusyChange, onPendingChange, onCompleted, ticket, onOutcome, onSend, className, compact = false, inline = false, trailing }: {
   scope: Omit<TaskReassignScope, 'deviceId'> & { deviceId?: string };
   currentEmployeeName?: string;
   /** Absent for a plain chat: the chat in scope is reassigned as its own task. */
@@ -40,6 +41,10 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
   onSend?: (task: () => Promise<void>) => void;
   className?: string;
   compact?: boolean;
+  /** One row: employee, the chat input's model and reasoning picker, Confirm. Nothing is sent until Confirm. */
+  inline?: boolean;
+  /** Shown at the end of the inline row, e.g. Back. */
+  trailing?: ReactNode;
 }) {
   const { deviceId, employeeId } = scope;
   const [destination, setDestination] = useState('');
@@ -187,6 +192,27 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
     </select>
     {compactOutcome && <div className="absolute bottom-full right-0 z-20 mb-2 w-max max-w-56 rounded-xl border border-neutral-200 bg-white p-2 dark:border-white/10 dark:bg-neutral-900">{compactOutcome}</div>}
   </div>;
+  if (inline) return <form className={className ?? 'space-y-1'} onSubmit={event => { event.preventDefault(); void reassign(); }}>
+    <div className="flex flex-nowrap items-center justify-start gap-1 sm:gap-2">
+      <select aria-label="Employee" required value={destination} disabled={locked || pending || directory.isPending}
+        className="h-8 min-w-0 max-w-[10rem] shrink rounded-full border border-[var(--aglit-color-border)] bg-transparent px-2 text-xs font-medium text-[var(--aglit-color-text)] [color-scheme:light] dark:[color-scheme:dark]"
+        onChange={event => { setDestination(event.target.value); setSelection({}); }}>
+        <option value="">{directory.isPending ? 'Loading employees…' : 'Choose employee'}</option>
+        {directory.data?.employees.map(([id, employee]) => <option key={id} value={id}>{employee.name}</option>)}
+        {directory.data?.unavailable.map(([id, computer]) =>
+          <option key={'unavailable:' + id} value="" disabled>{computer.name} ({computer.reason})</option>)}
+      </select>
+      {target && <ChatModelPicker key={destination} forReassignment employeeId={destination} deviceId={target.deviceId}
+        disabled={locked || pending} value={selection} onChange={async next => setSelection(next)} />}
+      <button type="submit" disabled={locked || !destination} className={`${glassButtonClass} ${glassPrimaryClass} shrink-0`}>
+        {busy ? (pending ? 'Checking…' : 'Reassigning…') : pending ? 'Check status' : 'Confirm'}
+      </button>
+      {trailing}
+    </div>
+    {directory.isError && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">Could not load employees.</p>}
+    {directory.data?.employees.length === 0 && <p className="text-xs text-[var(--aglit-color-secondary)]">No other enrolled employees are available.</p>}
+    {!onOutcome && <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />}
+  </form>;
   return <form className={className ?? 'space-y-2 rounded-xl border border-neutral-200 bg-white/70 p-2 dark:border-white/10 dark:bg-white/5'}
     onSubmit={event => { event.preventDefault(); void reassign(); }}>
     <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300">Employee
