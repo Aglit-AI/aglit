@@ -421,10 +421,25 @@ export class AccountFolderSync {
         if(registry.groups.some(group=>group.id===id))continue;
         const batch=batchFor(record.scope);batch.folders=batch.folders.filter(folder=>folder.account_group_id!==id);
       }
+      // A computer that follows a project from another source cannot also be its source.
+      // A leftover replica folder was once registered that way, and the false record keeps
+      // advertising this computer as a second host. Keep the follow record, retire the other.
+      const retired=new Set<string>();
+      for(const record of records){
+        const id=record.folder.account_group_id;
+        if(record.scope.ownerId!==own.ownerId||record.folder.role!=='share'||!id)continue;
+        const followed=records.find(other=>other!==record&&other.scope.ownerId===own.ownerId&&other.folder.account_group_id===id&&
+          other.folder.role==='follow'&&other.folder.enabled&&other.folder.source&&other.folder.source.device_id!==own.deviceId);
+        const source=followed?.folder.source?.device_id;
+        // Only while that other source still lists the project; otherwise this record may be the real one.
+        if(!source||!this.peers.get(source)?.groups.some(group=>group.id===id&&!group.deleted))continue;
+        retired.add(record.folder.id);
+        const batch=batchFor(record.scope);batch.folders=batch.folders.filter(folder=>folder.id!==record.folder.id);
+      }
       for(const group of registry.groups){
         if(!registry.devices.some(d=>d.device_id===group.source.device_id&&d.identity_fingerprint===group.source.identity_fingerprint))continue;
         // An earlier registration can leave a second follow record for one project; keep the current one.
-        const registered=records.filter(r=>r.scope.ownerId===own.ownerId&&r.folder.account_group_id===group.id);
+        const registered=records.filter(r=>r.scope.ownerId===own.ownerId&&r.folder.account_group_id===group.id&&!retired.has(r.folder.id));
         const existing=registered.find(r=>r.folder.id===group.id+'.'+own.deviceId)??registered[0];
         if(group.source.device_id===own.deviceId&&!existing)continue; // Never invent a source path.
         if(group.deleted&&!existing)continue;
