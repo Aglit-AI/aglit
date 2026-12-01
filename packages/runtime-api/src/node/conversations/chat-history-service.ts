@@ -5236,6 +5236,9 @@ ${toolsList}
             ...(sessionConfig?.providerSettings?.reasoningEffort
               ? { reasoningEffort: sessionConfig.providerSettings.reasoningEffort }
               : {}),
+            ...(typeof sessionConfig?.providerSettings?.autoCompactTokens === 'number'
+              ? { autoCompactTokens: sessionConfig.providerSettings.autoCompactTokens }
+              : {}),
             ...(model ? { chatModel: model } : {}),
           },
           ...(agentVersion ? { agentVersion } : {}),

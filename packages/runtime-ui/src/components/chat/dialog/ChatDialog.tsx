@@ -7423,7 +7423,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           modelPicker={chatModelPicker}
           taskReassignment={chatModelPicker && canUseSessionActions && employeeId && settingsSessionId ? (
             <TaskReassignForm
-              key={`${effectiveRemoteDeviceId}:${employeeId}:${settingsSessionId}`}
+              // The chat's settings arrive after the first render; the bar restarts from them when they do.
+              key={`${effectiveRemoteDeviceId}:${employeeId}:${settingsSessionId}:${JSON.stringify([chatModelPicker.value, (chatModelSettings as { autoCompactTokens?: number | null } | undefined)?.autoCompactTokens ?? null])}`}
               inline
               initialSelection={chatModelPicker.value}
               modelDefaults={chatModelPicker.defaults}
