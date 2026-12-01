@@ -107,6 +107,10 @@ export class TodoAttentionProjection {
   private started?: Promise<void>;
   private generation = 0;
   private memo?: { generation: number; value: Promise<TodoAttention> };
+  /** The memo whose computation has finished; equal to memo.value once it settles. */
+  private settledMemo?: Promise<TodoAttention>;
+  /** Rows without card details (no reply reads): enough to count, and much cheaper. */
+  private rowsMemo?: { generation: number; value: Promise<TodoAttention> };
   private readonly todoReads = new Map<string, CachedRead<unknown>>();
   private readonly owners = new Map<string, CachedRead<boolean>>();
   private readonly replies = new Map<string, CachedRead<{ text: string; at?: string } | null>>();
@@ -126,6 +130,7 @@ export class TodoAttentionProjection {
       this.memo = { generation, value };
       value.then(result => {
         if (this.memo?.value !== value) return;
+        this.settledMemo = value;
         this.shownSessions = new Set([...result.openTodoChats, ...result.reviewChats, ...result.waitingChats]
           .map(row => row.sessionId));
       }, () => undefined);
@@ -134,6 +139,28 @@ export class TodoAttentionProjection {
       });
     }
     return this.memo.value;
+  }
+
+  /** Whether read() would answer at once with the inventory for the current state. */
+  isReady(): boolean {
+    return this.memo !== undefined && this.memo.generation === this.generation && this.settledMemo === this.memo.value;
+  }
+
+  /**
+   * The same rows as read() without the Employee's latest reply on each card. Reply reads
+   * dominate a cold inventory, so this lets a reader show counts before the cards load.
+   */
+  async readRows(): Promise<TodoAttention> {
+    await this.start();
+    const generation = this.generation;
+    if (this.rowsMemo?.generation !== generation) {
+      const value = this.compute(false);
+      this.rowsMemo = { generation, value };
+      value.catch(() => {
+        if (this.rowsMemo?.value === value) this.rowsMemo = undefined;
+      });
+    }
+    return this.rowsMemo.value;
   }
 
   /** Called (coalesced) after any change that may alter the inventory. */
@@ -301,7 +328,7 @@ export class TodoAttentionProjection {
     }
   }
 
-  private async compute(): Promise<TodoAttention> {
+  private async compute(details = true): Promise<TodoAttention> {
     const { approvals, tasks: taskService, todos } = this.deps;
     await approvals.ensureStorageLoaded();
     const tasks = await taskService.listTasks({ includeLatestRuns: false });
@@ -412,7 +439,7 @@ export class TodoAttentionProjection {
         const [items, reply] = await Promise.all([
           this.todoRead('list', candidate.employeeId, candidate.sessionId,
             () => todos.list(candidate.employeeId, candidate.sessionId)),
-          this.replyDetail(candidate.employeeId, candidate.sessionId, true),
+          details ? this.replyDetail(candidate.employeeId, candidate.sessionId, true) : Promise.resolve<CardDetail>({}),
         ]);
         const checklist = items.filter(item => !item.type || item.type === 'todo');
         if (!checklist.some(item => item.status !== 'cancelled')) return null;
@@ -444,7 +471,7 @@ export class TodoAttentionProjection {
         if (!await this.ownsConversation(employeeId, sessionId)) return;
         const open = todo.unresolvedItems.filter(item => item.type !== 'message' && item.status !== 'cancelled');
         const detail = withinBudget({
-          ...await this.replyDetail(employeeId, sessionId),
+          ...(details ? await this.replyDetail(employeeId, sessionId) : {}),
           openTodos: open.slice(0, OPEN_TODO_LIMIT).map(cardTodo),
         });
         openTodoChats.push({ ...candidate, openTodoCount, ...detail });

@@ -652,6 +652,28 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         };
         req.once('aborted', close);
         res.once('close', close);
+        // A cold inventory waits on every card's latest reply. Send the counts from the
+        // cheap rows first so the bell renders at once; the full frame follows.
+        if (!todoAttentionProjection.isReady()) {
+          try {
+            const rows = scopeTodoAttention(await todoAttentionProjection.readRows(), canDeliverSession);
+            const sessions = getActiveProviderInvocations().filter(session =>
+              canDeliverSession(session.sessionId, session.employeeId)) as Array<{
+                sessionId: string; hasPendingApproval?: boolean; awaitingUserMessage?: boolean;
+                pausedAction?: { status?: string } | null;
+              }>;
+            const requests = new Set(sessions.filter(session => session.hasPendingApproval ||
+              session.awaitingUserMessage || session.pausedAction?.status === 'pending').map(session => session.sessionId));
+            if (!closed && !lastFrame) writeRemoteSseData(remoteReq, res, {
+              type: 'attentionCount', follow: true,
+              requests: requests.size,
+              todos: rows.openTodoChats.filter(row => !requests.has(row.sessionId)).length,
+              reviews: rows.reviewChats.length,
+            });
+          } catch {
+            // The full frame reports an incomplete inventory itself.
+          }
+        }
         await push();
         return;
       }

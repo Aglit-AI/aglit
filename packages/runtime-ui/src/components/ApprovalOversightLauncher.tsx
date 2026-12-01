@@ -27,11 +27,12 @@ export function ApprovalOversightLauncher({
   // open: what another window or a teammate clears leaves the bell and the list at once.
   // A hidden tab lets go and catches up from the first frame when it is shown again.
   const visible = useDocumentVisibility();
-  const { items, todoChats, reviewChats, loading, incomplete, hasDevices, refresh, scope } =
+  const { items, todoChats, reviewChats, pendingCount, loading, incomplete, hasDevices, refresh, scope } =
     useNotificationActionCount(devices, { live: open || visible });
   const teamInvitations = useTeamInvitations();
   const attentionState = useNotificationAttention({ items, todoChats, reviewChats, teamInvitations, isOpen: open });
-  const { actionCount } = attentionState;
+  // Computers still loading their cards contribute their early counts.
+  const actionCount = (attentionState.actionCount ?? 0) + pendingCount;
   useEffect(() => setOpen(false), [scope]);
   return (
     <>

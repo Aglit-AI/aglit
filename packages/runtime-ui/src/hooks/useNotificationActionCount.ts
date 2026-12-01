@@ -51,9 +51,14 @@ function parseAttention(frame: AttentionFrame, deviceId: string): DeviceAttentio
   };
 }
 
+/** A computer's counts, sent before its first full frame while the card details load. */
+type AttentionCount = { requests: number; todos: number; reviews: number };
+const countOf = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : 0;
+
 /** Follow a computer's active-chat stream and report each full sessions frame. */
 async function followActiveSessions(
   response: Response, signal: AbortSignal, onFrame: (sessions: ActiveSession[], frame: AttentionFrame) => void,
+  onCount?: (count: AttentionCount) => void,
 ): Promise<void> {
   if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('text/event-stream'))
     throw new Error(`Active chat stream unavailable (${response.status})`);
@@ -75,8 +80,12 @@ async function followActiveSessions(
         const data = frame.split(/\r?\n/).filter(line => line.startsWith('data:'))
           .map(line => line.slice(5).trimStart()).join('\n');
         if (!data) continue;
-        let event: AttentionFrame & { type?: string };
+        let event: AttentionFrame & { type?: string; requests?: unknown; todos?: unknown; reviews?: unknown };
         try { event = JSON.parse(data); } catch { continue; }
+        if (event?.type === 'attentionCount') {
+          onCount?.({ requests: countOf(event.requests), todos: countOf(event.todos), reviews: countOf(event.reviews) });
+          continue;
+        }
         if (event?.type === 'sessions' && Array.isArray(event.sessions)) onFrame(event.sessions as ActiveSession[], event);
       }
     }
@@ -330,6 +339,10 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   const [liveAttention, setLiveAttention] = useState<{
     scope: string; devices: Record<string, { employeeId: string | null; attention: DeviceAttention }>;
   }>();
+  // Early per-computer counts; each yields to that computer's real rows as they land.
+  const [earlyCounts, setEarlyCounts] = useState<{
+    scope: string; devices: Record<string, { employeeId: string | null; count: AttentionCount }>;
+  }>();
   const dataRef = useRef(data);
   dataRef.current = data;
   useEffect(() => {
@@ -404,6 +417,11 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
             if (lastPending === undefined ? held !== pendingNow : pendingKey !== lastPending)
               scheduleRefresh(PENDING_REFRESH_MS, true);
             lastPending = pendingKey;
+          }, count => {
+            if (signal.aborted) return;
+            setEarlyCounts(previous => ({ scope, devices: {
+              ...(previous?.scope === scope ? previous.devices : {}), [deviceId]: { employeeId, count },
+            } }));
           });
         } catch {
           failures++;
@@ -440,11 +458,22 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   ].filter(row => !cleared.has(todoKey(row)));
   const reviewChats = [...(data?.reviewChats ?? []).filter(row => !isPushed(row)), ...pushed.flatMap(rows => rows.reviewChats)];
   const waitingChats = [...(data?.waitingChats ?? []).filter(row => !isPushed(row)), ...pushed.flatMap(rows => rows.waitingChats)];
+  // Until a computer's rows land, its early count stands in for them in the badge.
+  const loadedDevices = new Set(queries.flatMap((result, index) => result.data ? [deviceScopes[index]?.deviceId] : []));
+  const pendingCount = live && earlyCounts?.scope === scope
+    ? deviceScopes.reduce((total, { deviceId, employeeId }) => {
+      const entry = earlyCounts.devices[deviceId];
+      if (!entry || entry.employeeId !== employeeId) return total;
+      const rowsLoaded = loadedDevices.has(deviceId) || pushedByDevice.has(deviceId);
+      return total + (loadedDevices.has(deviceId) ? 0 : entry.count.requests) +
+        (rowsLoaded ? 0 : entry.count.todos + entry.count.reviews);
+    }, 0) : 0;
   return {
     items,
     reviewChats,
     waitingChats,
     todoChats,
+    pendingCount,
     incomplete: data?.incomplete === true || queries.some(result => result.isError) || pushed.some(rows => rows.incomplete),
     loading: queries.some(result => result.isFetching),
     hasDevices: deviceIds.length > 0,

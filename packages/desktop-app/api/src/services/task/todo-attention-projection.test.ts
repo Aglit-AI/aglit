@@ -81,3 +81,26 @@ test('a stop still recomputes the inventory', async () => {
   await subject.read();
   assert.equal(listCalls(), 2);
 });
+
+// EFTO-500: the bell counts from rows that skip reply reads, before the cards load.
+test('rows for the count skip reply reads and match the full inventory', async () => {
+  activeSessions = [];
+  let replyReads = 0;
+  const { subject } = projection();
+  const conversations = (subject as unknown as { deps: { conversations: { getConversationById: Function } } }).deps.conversations;
+  const original = conversations.getConversationById;
+  conversations.getConversationById = async (sessionId: string, employeeId: string, options: { includeMessages?: boolean }) => {
+    if (options?.includeMessages) replyReads += 1;
+    return original(sessionId, employeeId, options);
+  };
+  assert.equal(subject.isReady(), false);
+  const rows = await subject.readRows();
+  assert.equal(replyReads, 0, 'counting must not read any reply');
+  assert.equal(subject.isReady(), false, 'rows alone do not make the full inventory ready');
+  const full = await subject.read();
+  assert.ok(replyReads > 0);
+  assert.equal(subject.isReady(), true);
+  assert.deepEqual(rows.openTodoChats.map((row: { sessionId: string }) => row.sessionId),
+    full.openTodoChats.map((row: { sessionId: string }) => row.sessionId));
+  assert.equal(rows.reviewChats.length, full.reviewChats.length);
+});
