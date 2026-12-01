@@ -1,7 +1,7 @@
 'use strict';
 const net = require('node:net');
 const http = require('node:http');
-const {fork} = require('node:child_process');
+const {fork, execFile} = require('node:child_process');
 
 // Blue-green front for private Dev web. The public loopback ports live in this
 // small process and never close. Vite graphs live in a replaceable backend
@@ -11,6 +11,30 @@ const {fork} = require('node:child_process');
 // warm server instead of every surface hitting "Aglit Dev is starting".
 const SURFACES = [['app', 58888, '/'], ['website', 58889, '/'], ['desktop', 58884, '/remote-access/']];
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// Vite generations are not the only thing a backend retains: dependency
+// optimizer runs and module graphs still pile up between generation budgets
+// (measured 1.5 GB after 4.4 h, 4.4 GB after 30 h on Agle, mostly compressed).
+// RSS hides compressed and swapped pages, so read the macOS footprint that
+// top reports and recycle through the same warm flip above a ceiling.
+const MEMORY_CEILING_MB = Number(process.env.AGLIT_DEV_WEB_MAX_MB) || 1024;
+const MEMORY_CHECK_MS = 2 * 60_000;
+const parseTopMemory = value => {
+  const match = /^([\d.]+)([BKMG])/.exec(String(value || '').trim());
+  if (!match) return undefined;
+  return Number(match[1]) * {B: 1 / 1048576, K: 1 / 1024, M: 1, G: 1024}[match[2]];
+};
+const footprintMb = pid => new Promise(resolve => {
+  if (process.platform !== 'darwin') {
+    execFile('ps', ['-o', 'rss=', '-p', String(pid)], (error, stdout) => resolve(error ? undefined : Number(stdout) / 1024 || undefined));
+    return;
+  }
+  execFile('top', ['-l', '1', '-pid', String(pid), '-stats', 'pid,mem'], {timeout: 30_000}, (error, stdout) => {
+    if (error) {resolve(undefined); return;}
+    const row = stdout.split('\n').map(line => line.trim().split(/\s+/)).find(fields => fields[0] === String(pid));
+    resolve(parseTopMemory(row?.[1]));
+  });
+});
 
 async function supervise({script, startupWaitMs = 12_000, warmDeadlineMs = 4 * 60_000}) {
   const alive = new Set();
@@ -178,6 +202,17 @@ async function supervise({script, startupWaitMs = 12_000, warmDeadlineMs = 4 * 6
   // Agents swap to a fresh backend without dropping the public ports:
   // kill -USR2 <supervisor pid>
   process.on('SIGUSR2', () => {if (current && !stopping) void replace('requested');});
+  // Give each backend 20 minutes before judging it, so a fresh backend that
+  // warms above the ceiling cannot trigger back-to-back recycles.
+  let judged, judgedSince = 0;
+  setInterval(async () => {
+    const backend = current;
+    if (backend !== judged) {judged = backend; judgedSince = Date.now(); return;}
+    if (!backend || replacing || stopping || Date.now() - judgedSince < 20 * 60_000) return;
+    const megabytes = await footprintMb(backend.child.pid);
+    if (megabytes === undefined || megabytes < MEMORY_CEILING_MB || backend !== current || replacing) return;
+    void replace(`memory ceiling (${Math.round(megabytes)} MB > ${MEMORY_CEILING_MB} MB)`);
+  }, MEMORY_CHECK_MS).unref();
 }
 
-module.exports = {supervise};
+module.exports = {supervise, parseTopMemory};
