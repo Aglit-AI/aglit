@@ -695,22 +695,18 @@ async function paceAgentTaskPoll(sessionId: unknown, taskId: unknown, context?: 
   if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
 }
 /**
- * Why a task cannot be ended from this chat, or undefined when it can. The rule is
- * unchanged; each case now says what blocked it, because one shared sentence left
- * people (and us) unable to tell a stale card from a task that lives elsewhere.
+ * Why a task cannot be cancelled, or undefined when it can. Any employee chat that can
+ * see a task may cancel it: Allen, 2026-12-01, "They MUST have access to cancel each
+ * other tasks if needed". The earlier rule (only the task's own chat, only its own
+ * employee, only its latest run chat) refused teammates and audit chats and left
+ * superseded tasks open. What remains is structural, not a question of who is asking.
  */
-function terminationRefusal(task: Task, employeeId: string | undefined, contextSessionId: string | undefined,
-  sessionId: string): string | undefined {
-  if (!employeeId || contextSessionId !== sessionId)
-    return 'This task can only be ended from its own chat. Open the task chat and cancel it there.';
-  if (getTaskDefinitionEmployeeId(task) !== employeeId)
-    return 'This task belongs to another employee. Cancel it from that employee.';
+function terminationRefusal(task: Task, employeeId: string | undefined): string | undefined {
+  if (!employeeId) return 'An employee chat is required to cancel a task.';
   if (task.isSystemTask) return 'System tasks cannot be cancelled.';
   if (task.kind === 'project') return 'A project is closed from its project page, not cancelled from a chat.';
   if (task.delegatedExecution?.role === 'manager')
     return 'This task is being run by another employee. Cancel it from the chat of the employee doing the work.';
-  if (![task.chatSessionId, task.latestRunChatSessionId].includes(sessionId))
-    return 'This card is from an earlier run of the task. Open the task\'s latest chat and cancel it there.';
   return undefined;
 }
 
@@ -3012,11 +3008,12 @@ this.notifyTaskCreated(
     context: ToolExecutionContext | undefined, storage: FileStorageManager): Promise<CallToolResult> {
     const sessionId = args.complete_session_id as string;
     const employeeId = context?.employeeId;
-    const refusal = terminationRefusal(task, employeeId, context?.sessionId, sessionId);
+    const refusal = terminationRefusal(task, employeeId);
     if (refusal) return this.createErrorResult(refusal);
+    // The chat being ended must still be one of this task's chats, under the task's own employee.
     assertCanonicalChatScope({
       userDataPath: storage.userDataPath,
-      sessionId, authorizedEmployeeId: employeeId,
+      sessionId, authorizedEmployeeId: getTaskDefinitionEmployeeId(task) ?? employeeId,
       requiredTaskId: task.id, requirePersistedScope: true,
     });
     const resolution = args.resolution === 'duplicate' || args.resolution === 'wont_do' ? args.resolution : 'cancelled';
@@ -3099,13 +3096,16 @@ this.notifyTaskCreated(
     const scheduler = container.resolve(TaskExecutionService);
     const terminatingSession = args.complete_session_id;
     const employeeId = args._contextEmployeeId;
+    // The chat's to-dos and scope belong to the task's employee, who may not be the caller.
+    const taskEmployeeId = getTaskDefinitionEmployeeId(task) ?? employeeId;
     if (terminatingSession) {
-      const refusal = terminationRefusal(task, employeeId, args._contextSessionId, terminatingSession);
+      const refusal = terminationRefusal(task, employeeId);
       if (refusal) return this.createErrorResult(refusal);
       const { userDataPath } = container.resolve(FileStorageManager);
+      // The chat being ended must still be one of this task's chats, under the task's own employee.
       assertCanonicalChatScope({
         userDataPath,
-        sessionId: terminatingSession, authorizedEmployeeId: employeeId,
+        sessionId: terminatingSession, authorizedEmployeeId: taskEmployeeId,
         requiredTaskId: task.id, requirePersistedScope: true,
       });
       assertTaskNotReassigning(userDataPath, task.id, terminatingSession);
@@ -3144,14 +3144,14 @@ this.notifyTaskCreated(
         ...(cancelled ? {} : { runCancelled: false, advisory: 'The task is closed; its last run had no active work to stop.' }) });
     }
 
-    if (terminatingSession && employeeId) {
+    if (terminatingSession && taskEmployeeId) {
       const resolution = args.resolution === 'duplicate' || args.resolution === 'wont_do' ? args.resolution : 'cancelled';
       const reason = 'Terminated from Notifications; remaining work was cancelled.';
       await releaseProviderInvocationsForSession(terminatingSession, { reason, pausedByUser: true });
       const todos = container.resolve(SessionTodoService);
-      const summary = await todos.getSummary(employeeId, terminatingSession);
+      const summary = await todos.getSummary(taskEmployeeId, terminatingSession);
       for (const item of summary.unresolvedItems) {
-        if (item.type !== 'message') await todos.markCancelled(employeeId, terminatingSession, item.id, 'no_longer_needed', reason);
+        if (item.type !== 'message') await todos.markCancelled(taskEmployeeId, terminatingSession, item.id, 'no_longer_needed', reason);
       }
       const closed = await this.taskService.updateTask(task.id, { status: 'cancelled', nextRunAt: null, resolution, resolutionNote: reason });
       if (closed.status !== 'cancelled') return this.createErrorResult('The task could not be verified as cancelled.');
