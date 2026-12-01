@@ -51,7 +51,8 @@ const NOTIFICATION_RECIPIENT_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
 const NOTIFICATION_AUDIT_LOG_MAX_BYTES = 1024 * 1024;
 const NOTIFICATION_AUDIT_TEXT_MAX_LENGTH = 500;
 const NOTIFICATION_RELAY_TIMEOUT_MS = 15_000;
-const NOTIFICATION_PRESENTATION_TEXT_MAX_LENGTH = 768;
+// Upper bound only: each push is then fitted to the 4 KB provider limit below.
+const NOTIFICATION_PRESENTATION_TEXT_MAX_LENGTH = 1536;
 const NATIVE_NOTIFICATION_ACTION_CAPABILITY_KEYS = [
   'notificationActionEndpoint',
   'notificationActionToken',
@@ -1634,12 +1635,14 @@ export class PushNotificationService {
                   ),
                 };
               }
-              const encryptedPayload = this.authenticateNotificationEnvelope(
+              const recipientEncryptionKey = device.encryptionPublicKey;
+              const presentationPayload = payload.type === 'tool_approval_required'
+                ? compactNativeApprovalPayload(deviceSensitivePayload)
+                : deviceSensitivePayload;
+              const encryptPresentation = (bodyBudget: number) => this.authenticateNotificationEnvelope(
                 encryptNotificationPayload(
-                  device.encryptionPublicKey,
-                  compactSignedNativePayload(payload.type === 'tool_approval_required'
-                    ? compactNativeApprovalPayload(deviceSensitivePayload)
-                    : deviceSensitivePayload)
+                  recipientEncryptionKey,
+                  compactSignedNativePayload(presentationPayload, bodyBudget)
                 ), device, sourceDeviceId
               );
 
@@ -1655,10 +1658,19 @@ export class PushNotificationService {
                 sanitizedPayload.imageUrl = encryptedImageUrl;
               }
 
+              // Carry as much of the message as the provider budget allows: start
+              // from the full presentation text and step down only while oversized.
               let nativePayload: PushNotificationPayload = {
                 ...sanitizedPayload,
-                data: { ...baseData, encryptedPayload },
+                data: { ...baseData, encryptedPayload: encryptPresentation(NOTIFICATION_PRESENTATION_TEXT_MAX_LENGTH) },
               };
+              for (const bodyBudget of [1280, 1024, 896, 768, 640, 512]) {
+                if (Buffer.byteLength(JSON.stringify(nativePayload), 'utf8') <= 3800) break;
+                nativePayload = {
+                  ...sanitizedPayload,
+                  data: { ...baseData, encryptedPayload: encryptPresentation(bodyBudget) },
+                };
+              }
               // Leave headroom for provider-specific APS/FCM framing, including RSA proof.
               if (Buffer.byteLength(JSON.stringify(nativePayload), 'utf8') > 3800) {
                 const encryptionPublicKey = device.encryptionPublicKey;

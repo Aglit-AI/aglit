@@ -4966,12 +4966,15 @@ export class TaskExecutionService {
       const coldStoppedResidentTrees = await coldStopResidentProviderProcessesForSession(sessionId);
       providerTerminated =
         coldStoppedProviders > 0 || coldStoppedResidentTrees > 0 || providerTerminated;
-      if (wasCancelled && configuredEmployeeId) {
+      // Closing a task closes its unfinished to-dos here, silently: nobody has to resolve them
+      // one by one, and the chat gets no message that would reopen it. (Allen, 2026-12-01.)
+      if ((wasCancelled || task.status === 'completed') && configuredEmployeeId) {
         const summary = await this.sessionTodoService.getSummary(configuredEmployeeId, sessionId);
         for (const item of summary.unresolvedItems) {
           if (item.type !== 'message') {
             await this.sessionTodoService.markCancelled(
-              configuredEmployeeId, sessionId, item.id, 'no_longer_needed', 'Task was cancelled.'
+              configuredEmployeeId, sessionId, item.id, 'no_longer_needed',
+              wasCancelled ? 'Task was cancelled.' : 'Task was marked complete.'
             );
           }
         }
