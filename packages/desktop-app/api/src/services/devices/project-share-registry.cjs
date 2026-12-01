@@ -111,6 +111,8 @@ class ProjectShareRegistry {
     const operation=this.queue.catch(()=>{}).then(async()=>{
       await this.authorize(scope);
       if(!Array.isArray(folders) || new Set(folders.map(f=>f.id)).size!==folders.length) throw Error('Folders must be uniquely identified');
+      // Follow records whose leftover replica folder is gone but whose binding is unchanged.
+      const retained = new WeakSet();
       const canonicalPath = async folder => {
         try {
           return await fs.realpath(folder.path) === path.resolve(folder.path) && (await fs.lstat(folder.path)).isDirectory();
@@ -119,8 +121,10 @@ class ProjectShareRegistry {
           // Keep a missing path only when its entire registered binding is unchanged.
           // Removing or updating another project should not require restoring this path.
           const existing = await json(this.locations(scope.employeeId, folder.id).config, null);
-          return existing?.profile === this.profile && isDeepStrictEqual(existing.scope, scope) &&
+          const unchanged = existing?.profile === this.profile && isDeepStrictEqual(existing.scope, scope) &&
             isDeepStrictEqual(existing.folder, folder);
+          if (unchanged) retained.add(folder);
+          return unchanged;
         }
       };
       for(const folder of folders) {
@@ -134,6 +138,8 @@ class ProjectShareRegistry {
           if(isPrivateHomePath(path,os.homedir(),folder.path))throw Error('Private application and credential directories cannot be shared');
         } else if(folder.path!==undefined && (typeof folder.path!=='string' || !path.isAbsolute(folder.path) ||
           !(await canonicalPath(folder)) ||
+          // The layout checks read the folder, so they cannot run on one that is gone.
+          !retained.has(folder) &&
           !(this.layout && (this.layout.isReplicaPath(folder.path,scope.employeeId,folder.id) || await this.layout.groupAt(scope.ownerId,folder.path)===folder.account_group_id || this.layout.isProjectPath(folder.path,folder.name))) &&
           (path.dirname(path.dirname(path.dirname(path.resolve(folder.path))))!==this.root || path.basename(folder.path)!=='source'))) {
           throw Error('A replica path must be an existing canonical managed source directory');
