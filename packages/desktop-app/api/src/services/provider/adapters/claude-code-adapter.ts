@@ -58,7 +58,9 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     if (event.type === 'assistant' && Array.isArray(event.message?.content)) {
       for (const block of event.message.content) {
         if (block?.type !== 'text' || typeof block.text !== 'string' || !block.text.trim()) continue;
-        if (CLI_ERROR_TEXT.test(block.text.trim())) { turn.failure ??= block.text.trim(); continue; }
+        // The CLI also prints an API failure as assistant text; a shared-account failure is a failure note, not a reply.
+        const shared = sharedClaudeFailureText(block.text.trim());
+        if (shared !== block.text.trim() || CLI_ERROR_TEXT.test(block.text.trim())) { turn.failure ??= shared; continue; }
         turn.replied = true;
         const timestamp = new Date().toISOString();
         const metadata = { messageType: 'message' };

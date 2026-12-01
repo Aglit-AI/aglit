@@ -225,6 +225,8 @@ export async function forwardSharedClaudeRequest(req: IncomingMessage, res: Serv
   hold(result: ModelDispatch): void;
   /** Display name of the computer that shares the account, when it is known. */
   hostLabel(): Promise<string | undefined>;
+  /** The connection is an account pool: any member computer with a Claude sign-in may serve it. */
+  pool?: boolean;
 }): Promise<void> {
   const send = async (response: Response) => {
     res.writeHead(response.status, { 'content-type': response.headers.get('content-type') ?? 'application/json' });
@@ -237,7 +239,9 @@ export async function forwardSharedClaudeRequest(req: IncomingMessage, res: Serv
     }
     res.end();
   };
-  const host = async () => { const label = await options.hostLabel().catch(() => undefined); return label ? `"${label}"` : 'the computer that shares it'; };
+  const host = async () => { if (options.pool) return 'The account pool'; const label = await options.hostLabel().catch(() => undefined); return label ? `"${label}"` : 'The computer that shares it'; };
+  const check = options.pool ? 'Check that a computer in the pool with a Claude sign-in has Aglit open and is online'
+    : 'Check that Aglit is open and online on that computer';
   const chunks: Buffer[] = []; let size = 0;
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     size += (chunk as Buffer).byteLength;
@@ -273,7 +277,7 @@ export async function forwardSharedClaudeRequest(req: IncomingMessage, res: Serv
     await send(errorResponse(403, 'permission_error',
       signIn ? 'your Aglit sign-in on this computer has expired. Sign in again to use shared model accounts.'
       : pairing ? `${await host()} no longer accepts this computer. Connect the two computers again in Aglit, or choose another model account for this chat.`
-      : `${await host()} did not answer. Check that Aglit is open and online on that computer, or choose another model account for this chat.`));
+      : `${await host()} did not answer. ${check}, or choose another model account for this chat.`));
     return;
   }
   const response = result.response;
@@ -290,7 +294,7 @@ export async function forwardSharedClaudeRequest(req: IncomingMessage, res: Serv
     }
     console.error('[ClaudeSharedProxy] Account host answered', response.status);
     await send(errorResponse(403, 'permission_error',
-      `${await host()} could not serve this request (HTTP ${response.status}). Check that Aglit is open and online on that computer and that it still shares its Claude account, or choose another model account for this chat.`));
+      `${await host()} could not serve this request (HTTP ${response.status}). ${check}, or choose another model account for this chat.`));
     return;
   }
   await send(response);

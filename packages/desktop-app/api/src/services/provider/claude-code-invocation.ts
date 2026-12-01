@@ -21,6 +21,11 @@ const execute = promisify(execFile);
 export const CLAUDE_CODE_CONNECTION_ID = 'local:claude';
 /** Oldest CLI that serves the models offered below. */
 export const CLAUDE_CODE_MINIMUM_VERSION = '2.1.251';
+/**
+ * Oldest CLI for a Claude account that another computer shares (full proxy). The CLI
+ * bundled with the app (2.1.241) qualifies, so the requesting computer needs nothing installed.
+ */
+export const CLAUDE_CODE_SHARED_MINIMUM_VERSION = '2.1.241';
 /** Models offered for the CLI, by the ids the CLI itself accepts with --model. */
 export const CLAUDE_CODE_MODELS = ['claude-fable-5-2', 'claude-fable-5-1', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] as const;
 /**
@@ -47,12 +52,13 @@ async function cliVersion(command: string, prefixArgs: string[]): Promise<string
   } catch { return null; }
 }
 
-let resolvedCli: { value: ClaudeCodeCli | null; reason?: string; until: number } | undefined;
+const resolvedClis = new Map<string, { value: ClaudeCodeCli | null; reason?: string; until: number }>();
 /**
  * The bundled CLI when it is new enough, otherwise the one this computer's user installed.
  * Only two fixed locations are considered; nothing is searched for or downloaded.
  */
-export async function resolveClaudeCodeCli(): Promise<{ cli: ClaudeCodeCli | null; reason?: string }> {
+export async function resolveClaudeCodeCli(minimum: string = CLAUDE_CODE_MINIMUM_VERSION): Promise<{ cli: ClaudeCodeCli | null; reason?: string }> {
+  let resolvedCli = resolvedClis.get(minimum);
   if (resolvedCli && resolvedCli.until > Date.now()) return { cli: resolvedCli.value, reason: resolvedCli.reason };
   const candidates: Array<{ command: string; prefixArgs: string[]; source: 'bundled' | 'device' }> = [];
   try {
@@ -66,16 +72,18 @@ export async function resolveClaudeCodeCli(): Promise<{ cli: ClaudeCodeCli | nul
   let newest: string | null = null;
   for (const candidate of candidates) {
     const version = await cliVersion(candidate.command, candidate.prefixArgs);
-    if (version && versionAtLeast(version, CLAUDE_CODE_MINIMUM_VERSION)) {
+    if (version && versionAtLeast(version, minimum)) {
       resolvedCli = { value: { ...candidate, version }, until: Date.now() + 10 * 60_000 };
+      resolvedClis.set(minimum, resolvedCli);
       return { cli: resolvedCli.value };
     }
     if (version && (!newest || versionAtLeast(version, newest))) newest = version;
   }
   const reason = newest
-    ? `Claude Code ${newest} on this computer is older than ${CLAUDE_CODE_MINIMUM_VERSION}; update Claude Code`
+    ? `Claude Code ${newest} on this computer is older than ${minimum}; update Claude Code`
     : 'Claude Code is not installed on this computer';
   resolvedCli = { value: null, reason, until: Date.now() + 60_000 };
+  resolvedClis.set(minimum, resolvedCli);
   return { cli: null, reason };
 }
 
@@ -159,7 +167,7 @@ export interface ClaudeCodeInvocationOptions {
 
 export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOptions): Promise<ProviderInvocationHandle> {
   if (stoppingForUpdate) throw new Error('Desktop update is closing provider processes');
-  const { cli, reason } = await resolveClaudeCodeCli();
+  const { cli, reason } = await resolveClaudeCodeCli(options.sharedAccount ? CLAUDE_CODE_SHARED_MINIMUM_VERSION : CLAUDE_CODE_MINIMUM_VERSION);
   if (!cli) throw new Error(reason ?? 'Claude Code is unavailable on this computer');
   if (stoppingForUpdate) throw new Error('Desktop update is closing provider processes');
   const resumeId = readClaudeSessionId(options.sessionPath);
