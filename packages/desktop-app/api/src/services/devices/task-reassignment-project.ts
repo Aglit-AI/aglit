@@ -186,8 +186,10 @@ export async function resolveReassignmentProject(storage: FileStorageManager, em
   // An earlier registration can leave a second record for one project. Records that
   // open the same source are interchangeable, so the chat is not stopped by them.
   const enabled = matches.filter(({ folder }) => folder.enabled);
+  // A follow record's own path is a leftover replica folder; the share it opens is set by its source.
   const match = enabled.length && enabled.every(({ folder }) => folder.role === enabled[0].folder.role &&
-    folder.path === enabled[0].folder.path && JSON.stringify(folder.source) === JSON.stringify(enabled[0].folder.source))
+    (folder.role === 'follow' || folder.path === enabled[0].folder.path) &&
+    JSON.stringify(folder.source) === JSON.stringify(enabled[0].folder.source))
     ? enabled[0] : undefined;
   const directory = match
     ? await sync.engine.appliedProjectPath(match).catch(error => {
