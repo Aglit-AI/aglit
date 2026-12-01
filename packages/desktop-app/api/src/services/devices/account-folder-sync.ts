@@ -1,7 +1,7 @@
 import { watch, type FSWatcher } from 'node:fs';
 import { ensureProjectCredentialFolder } from './credential-folder-files';
 import { projectFolderName, type AglitProjectDrive } from './aglit-project-drive.cjs';
-import { lstat, realpath } from 'node:fs/promises';
+import { lstat, readFile, realpath } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { createHash, createPublicKey, randomUUID } from 'node:crypto';
 import Ajv from 'ajv';
@@ -25,6 +25,8 @@ type Registry = {
   teams: { team_id: string; device_ids: string[] }[];
 };
 type Folder = RuntimeApi.FolderSyncFolder;
+/** Skipped projects already reported, so a 30-second reconcile does not repeat the warning. */
+const skippedNoted=new Set<string>();
 type CatalogState = { updated: Record<string, { digest: string; at: string; group: Group }>; tombstones: Group[]; unfollowed: string[] };
 // Project definitions never leave the enrolled computers. The original source computer
 // is the only authority for its projects and serves them over the encrypted private
@@ -433,6 +435,19 @@ export class AccountFolderSync {
         // A follow record opens its source's share; a replica folder that is gone is not kept on it.
         for(const folder of batch.folders)if(folder.role==='follow'&&folder.path&&await lstat(folder.path).then(()=>false,error=>error.code==='ENOENT'))delete folder.path;
         const prior=records.filter(r=>r.scope.ownerId===batch.scope.ownerId&&r.employeeId===batch.scope.employeeId&&r.scope.employeeId===batch.scope.employeeId).map(r=>config(r.folder));
+        // A record left on disk by an earlier registration can name another source for the
+        // same id. configure refuses that id; skip the one project so the rest still apply.
+        const admitted:Folder[]=[];
+        for(const folder of batch.folders){
+          const saved=prior.some(known=>known.id===folder.id)?null:
+            await readFile(this.engine.locations(batch.scope.employeeId,folder.id).config,'utf8').then(text=>JSON.parse(text) as {folder?:Folder},()=>null);
+          if(saved?.folder&&(saved.folder.role!==folder.role||JSON.stringify(saved.folder.source)!==JSON.stringify(folder.source))){
+            if(!skippedNoted.has(folder.id)){skippedNoted.add(folder.id);console.warn('[account-folder-sync] project skipped: a leftover record names another source',{project:folder.account_group_id});}
+            continue;
+          }
+          admitted.push(folder);
+        }
+        batch.folders=admitted;
         // One employee's rejected configuration must not hold back the others.
         if(JSON.stringify(prior)!==JSON.stringify(batch.folders))await this.engine.configure(batch.scope,batch.folders).catch(error=>{failure??=error;});
       }
