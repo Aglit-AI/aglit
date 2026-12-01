@@ -1873,6 +1873,45 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     });
   }, [externalLaunchRevision]);
 
+  // On a cold launch the route above can reach the document before the Console
+  // has started; its startup then rewrites the URL to the default new chat and
+  // the receipt has already closed the launch. Until the web runtime confirms
+  // the tapped chat (openLoadingImmediately clears), put the route back whenever
+  // the page has left it. Bounded, so an unavailable chat cannot pin the page.
+  const pendingNotificationChatSessionId = notificationChatTarget?.openLoadingImmediately
+    ? notificationChatTarget.sessionId?.trim() || null : null;
+  useEffect(() => {
+    const target = notificationChatTarget;
+    if (!pendingNotificationChatSessionId || !target || !isMobileWebDocumentLoaded ||
+        !mobileWebChatDeviceId || target.deviceId?.trim() !== mobileWebChatDeviceId) return;
+    const deviceId = mobileWebChatDeviceId;
+    const path = buildMobileRemoteChatPath(target.employeeId ?? effectiveMobileWebRouteEmployeeId, {
+      deviceId, sessionId: pendingNotificationChatSessionId, mode: target.mode, audit: target.audit,
+    });
+    let attempts = 0;
+    const timer = setInterval(() => {
+      attempts += 1;
+      if (attempts > 12 || (activeRemoteDeviceIdRef.current && activeRemoteDeviceIdRef.current !== deviceId)) {
+        clearInterval(timer);
+        return;
+      }
+      injectSafeMobileJavaScript(chatWebViewRef.current, 'notification-chat-route-retry', `
+        if (location.pathname === ${JSON.stringify(ACCOUNT_SESSION_SYNC_PATH)} ||
+            (location.pathname === '/' && new URLSearchParams(location.search).get('client') !== 'mobile')) return;
+        var target = new URL(${JSON.stringify(path)}, location.href);
+        var current = new URL(location.href);
+        if (current.pathname === target.pathname &&
+            current.searchParams.get('sessionId') === target.searchParams.get('sessionId')) return;
+        history.pushState({ aglitRemoteRouteScope: {
+          deviceId: ${JSON.stringify(deviceId)},
+          employeeId: target.searchParams.get('employeeId'), sessionId: target.searchParams.get('sessionId'),
+        } }, '', target.pathname + target.search + target.hash);
+        window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+      `);
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [pendingNotificationChatSessionId, notificationLaunchRouteKey, isMobileWebDocumentLoaded, mobileWebChatDeviceId, effectiveMobileWebRouteEmployeeId]);
+
   const acceptWebSessionSnapshot = useCallback(
     async (value: unknown): Promise<boolean> => {
       const scope = nativeSessionScopeRef.current;
