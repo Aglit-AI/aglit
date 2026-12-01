@@ -1,10 +1,26 @@
-import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, lazy, type ReactNode, Suspense, useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { runtimeAPI } from '../../api/runtime-api';
 import { HoverScrollTitle } from '../chat/shared/HoverScrollTitle';
 import { LiquidGlass } from '../glass/LiquidGlass';
 import type { ChatScope } from './ChatScreenStage';
+import { useNotificationTodo } from './ChatTodoButton';
+import { TodoChecklistButton } from '../chat/shared/TodoChecklistButton';
+
+const TodoListDialog = lazy(() => import('../chat/shared/TodoListDialog').then(module => ({ default: module.TodoListDialog })));
+
+/** The chat's to-do list, opened from the header line of its card. Absent when the chat has no to-dos. */
+function HeaderTodos({ scope }: { scope: ChatScope & { taskId?: string } }) {
+  const todo = useNotificationTodo(scope);
+  const [open, setOpen] = useState(false);
+  if (!todo) return null;
+  return <span data-swipe-ignore className="inline-flex shrink-0 items-center">
+    <TodoChecklistButton todos={todo.queuedMessages} taskId={todo.taskId} humanCompletedAt={todo.humanCompletedAt}
+      expanded={open} sizeClass="h-7 w-7" iconSize={15} onClick={() => { setOpen(true); void todo.onOpenDialogRequest?.(); }} />
+    {open && <Suspense fallback={null}><TodoListDialog isOpen onClose={() => setOpen(false)} todos={todo.queuedMessages} {...todo.dialogProps} /></Suspense>}
+  </span>;
+}
 
 export const notificationHeadlineClass = 'whitespace-pre-wrap break-words text-sm font-semibold leading-snug text-[var(--aglit-color-text)]';
 export const notificationBodyClass = 'break-words text-sm leading-6 text-[var(--aglit-color-text)]';
@@ -48,9 +64,9 @@ function NotificationTime({ at, loading }: { at?: string; loading?: boolean }) {
   </span>;
 }
 
-/** All attention types place time on the same row as status and identity. */
+/** Every card: time, then status, then identity, with the to-do button at the end of that line. */
 export function NotificationCardHeader({ title, status, at, scope, identity, error, attributes }: {
-  title: ReactNode; status: string; at?: string; scope?: ChatScope & { employeeName?: string }; identity?: string; error?: string; attributes?: Record<string, string | number | undefined>;
+  title: ReactNode; status: string; at?: string; scope?: ChatScope & { employeeName?: string; taskId?: string }; identity?: string; error?: string; attributes?: Record<string, string | number | undefined>;
 }) {
   const chat = useQuery({
     queryKey: ['notification-header', scope?.deviceId, scope?.employeeId, scope?.sessionId],
@@ -79,6 +95,7 @@ export function NotificationCardHeader({ title, status, at, scope, identity, err
       <NotificationTime at={time} loading={chat.isLoading} />
       <span aria-hidden="true">·</span>
       <HoverScrollTitle className="flex-1" label={metadata} tapToScroll>{metadata}</HoverScrollTitle>
+      {scope && <HeaderTodos scope={scope} />}
     </div>
     {employeeUnavailable && <p className={notificationCaptionClass}>{employeeUnavailable}</p>}
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}

@@ -1,3 +1,4 @@
+import { sharedClaudeFailureText } from '../claude-shared-proxy';
 import type {
   AdapterInvocationContext,
   CommandSpec,
@@ -71,7 +72,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     if (event.type === 'result') {
       turn.sawResult = true;
       if (event.is_error === true || (typeof event.subtype === 'string' && event.subtype !== 'success')) {
-        turn.failure = typeof event.result === 'string' && event.result.trim() ? event.result.trim()
+        turn.failure = typeof event.result === 'string' && event.result.trim() ? sharedClaudeFailureText(event.result.trim())
           : turn.failure ?? `Claude Code ended the turn (${String(event.subtype ?? 'error')})`;
       }
       return { handled: true, suppressDefault: true };

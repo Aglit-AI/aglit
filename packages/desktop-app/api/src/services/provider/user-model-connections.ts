@@ -8,7 +8,7 @@ import type { EmployeeManagementService } from '../agent/employee-management-ser
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { customModelConnections } from './custom-model-connections';
 import { aglitAccountPoolConnections } from './aglit-account-pool-connection';
-import { ModelConnectionService, type ModelAccessCredential } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
+import { ModelConnectionService, localAccountHandling, type ModelAccessCredential } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
 import type { RuntimeApi } from '@aglit-ai/types';
 import { readLocalModelConnections } from '@aglit-ai/runtime-api/node/providers/local-model-connections';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-storage-schema';
@@ -69,8 +69,8 @@ export async function userModelConnections(storage: FileStorageManager, expected
     const aglitPool = options?.deviceOnly ? [] : await aglitAccountPoolConnections({ userDataPath: storage.userDataPath, assertOwner, connectionIds });
     return [...accounts, ...endpoints, ...aglitPool];
   };
-  // A device-only connection (Claude Code) is an agent loop on this computer and never joins a pool.
-  const poolLocal: typeof local = async (...args) => (await local(...args)).filter(connection => !connection.deviceOnly);
+  // Pool membership follows the declared provider row: a Claude Code login never joins a pool.
+  const poolLocal: typeof local = async (...args) => (await local(...args)).filter(connection => localAccountHandling(connection).pool);
   const catalogFolder = providerCatalogFolder(storage, owner.ownerId, owner.sessionId, undefined, {
     deviceId: getLocalSessionDeviceId(),
     changed: async () => publishProviderAccountsChanged((await identity()).token),

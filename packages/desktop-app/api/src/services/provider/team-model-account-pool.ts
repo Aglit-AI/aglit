@@ -6,6 +6,7 @@ import { createModelAccountPool, createModelAccountPoolPolicyState } from '@agli
 import type { ModelConnectionState } from '@aglit-ai/runtime-api/node/providers/model-connection-store';
 import { readModelCatalog, nativeVoiceAccountAvailable, type LocalModelConnection, type ModelAccessCredential, type NativeVoiceAccount } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
 import type { RuntimeApi } from '@aglit-ai/types';
+import { poolMemberProtocol, requestProtocol } from '@aglit-ai/runtime-api/provider/provider-sharing';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { currentEnrollmentTeam } from '../remote/team-enrollment-trust';
 import { approvedEnrollmentTeam } from '../remote/team-enrollment-state';
@@ -66,7 +67,7 @@ export function teamPoolCatalog(accounts: readonly LocalModelConnection[]): Runt
   const data = new Map<string, RuntimeApi.ModelEndpointCatalog['data'][number]>();
   const views: RuntimeApi.ModelConnection[] = [];
   for (const account of accounts) {
-    if (!account.available || (account.expiresAt ?? Infinity) <= Date.now() || !account.models.length) continue;
+    if (!account.available || account.shareable === false || (account.expiresAt ?? Infinity) <= Date.now() || !account.models.length) continue;
     const models = account.models.map(model => ({ id: model.id, name: model.name, provider: model.provider, transport: 'private-endpoint' as const }));
     for (const model of models) data.set(model.id, model);
     views.push({ id: account.id, name: account.name, kind: 'local', available: true, models });
@@ -372,7 +373,7 @@ async function resolveTeamPoolConnection(deps: TeamPoolConnectionDependencies, n
         const seen = new Set(await storage.get<string[]>('model-account-pool-discovery', seenKey) ?? []);
         const detected = (await deps.local()).filter(account => account.available &&
           (account.expiresAt ?? Infinity) > Date.now() && (account.credentialInfo || account.readCredential || account.readNativeVoice) &&
-          !seen.has(account.id));
+          account.shareable !== false && !seen.has(account.id));
         const newRefs = detected.filter(account => !snapshot.accounts.some(ref =>
           ref.deviceId === deviceId && ref.connectionId === account.id)).map(account => ({ deviceId, connectionId: account.id }));
         if (detected.length) {
@@ -457,8 +458,8 @@ async function resolveTeamPoolConnection(deps: TeamPoolConnectionDependencies, n
       const accounts = await deps.local([...ids]);
       if (!accounts.some(account => ids.has(account.id))) note?.('local-pool-account-missing');
       return accounts.filter(account => ids.has(account.id)).map(account => ({
-        key: refKey({ deviceId: target, connectionId: account.id }), models: account.models, available: account.available,
-        expiresAt: account.expiresAt, revision: account.accountRevision ?? account.id, run: account.dispatch,
+        key: refKey({ deviceId: target, connectionId: account.id }), models: account.models, available: account.available && account.shareable !== false,
+        protocol: poolMemberProtocol(account.id), expiresAt: account.expiresAt, revision: account.accountRevision ?? account.id, run: account.dispatch,
         nativeVoice: nativeVoiceAccountAvailable(account),
       }));
     }
@@ -470,7 +471,7 @@ async function resolveTeamPoolConnection(deps: TeamPoolConnectionDependencies, n
       if (!catalog.accounts?.some(account => ids.has(account.id))) note?.('member-catalog-account-missing');
       return (catalog.accounts ?? []).filter(account => ids.has(account.id)).map(account => ({
         key: refKey({ deviceId: target, connectionId: account.id }), models: account.models, available: account.available, expiresAt: undefined,
-        revision: account.id, nativeVoice: false, async run(request: RuntimeApi.ModelResponseRequest, signal: AbortSignal) {
+        protocol: poolMemberProtocol(account.id), revision: account.id, nativeVoice: false, async run(request: RuntimeApi.ModelResponseRequest, signal: AbortSignal) {
           const response = await requestRemoteModel(channel(target), 'responses', {
             ...request, connection_id: account.id, team_id: teamId,
           }, signal);
@@ -499,10 +500,17 @@ async function resolveTeamPoolConnection(deps: TeamPoolConnectionDependencies, n
   if (!accounts.size) note?.('pool-no-members-with-catalogs');
   if (deps.requestedModel && conflicts.has(deps.requestedModel)) note?.('pool-model-provider-conflict');
   const models = [...catalog.values()];
+  // Models that Claude Code logins serve run through Claude Code on the requesting computer;
+  // its Anthropic requests go only to those members (see dispatch).
+  type PoolMember = { protocol: string; available: boolean; expiresAt?: number; models: readonly { id: string }[] };
+  const claudeCodeModels: string[] = [...new Set(([...accounts.values()] as PoolMember[]).filter(account => account.protocol === 'anthropic-messages' &&
+    account.available && (account.expiresAt ?? Infinity) > Date.now()).flatMap(account => account.models.map((model: { id: string }) => model.id)))]
+    .filter(model => catalog.has(model));
   const policy = poolPolicy(owner, id);
   return {
     id, name: 'Model Account Pool', kind: 'local', available: models.length > 0 && models.length <= 512,
     models: models.length <= 512 ? models : [],
+    claudeCodeModels,
     native_voice: snapshot.accounts.some(ref => accounts.get(refKey(ref))?.nativeVoice),
     async acquireNativeVoice() {
       // Saved membership order is addition order. Remote text transport does not
@@ -528,13 +536,16 @@ async function resolveTeamPoolConnection(deps: TeamPoolConnectionDependencies, n
     },
     async dispatch(request, signal) {
       if (models.length > 512 || !catalog.has(request.model)) throw Error('Model Account Pool model unavailable');
+      // A member only receives requests in the protocol it serves: Anthropic envelopes go to
+      // Claude Code logins, Responses requests to every other account.
+      const protocol = requestProtocol(request);
       const cancellation = new AbortController();
       const combined = AbortSignal.any([signal, cancellation.signal]);
       const router = createModelAccountPool({
         ownerId: owner.ownerId, poolId: id, signal: combined, assertOwner, policyState: policy,
         readAccounts: async () => (await readPool(true)).accounts.flatMap(ref => {
           const account = accounts.get(refKey(ref));
-          return account ? [{ ownerId: owner.ownerId, id: account.key, revision: account.revision,
+          return account && (account as PoolMember).protocol === protocol ? [{ ownerId: owner.ownerId, id: account.key, revision: account.revision,
             available: account.available, expiresAt: account.expiresAt, models: account.models.map(model => model.id) }] : [];
         }),
         transport: account => ({ close() {}, async dispatch(body) {

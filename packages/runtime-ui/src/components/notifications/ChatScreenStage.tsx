@@ -1,4 +1,5 @@
 import type { LiveStream } from '@aglit-ai/types';
+import { TerminalActionTimelinePreview } from '../chat/tool-previews/terminal-previews';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { runtimeAPI, type SendMessageAttachmentInput } from '../../api/runtime-api';
@@ -195,7 +196,7 @@ export function ChatScreenStage({ scope, top, card, swipe, onOpenScreen, backgro
           onOpenScreen?.();
           if (!navigateWithinApp(screenHref)) window.location.assign(screenHref);
         }}>
-        {data?.kind === 'terminal' ? <pre className="h-full overflow-hidden whitespace-pre-wrap break-all bg-[#111214] px-3 py-3 font-mono text-[11px] leading-5 text-neutral-300 [display:flex] [flex-direction:column] [justify-content:flex-end]">{data.text}</pre>
+        {data?.kind === 'terminal' ? <TerminalActionTimelinePreview action="view" output={data.text} terminalLabel={data.label} isResponse />
           : data?.kind === 'image' ? <SecureImage src={data.src} alt="" className="h-full w-full object-cover object-top" loading="eager"
             errorFallback={<ScreenFailed onFail={() => setFailedSrc(data.src)} />} />
             : null}

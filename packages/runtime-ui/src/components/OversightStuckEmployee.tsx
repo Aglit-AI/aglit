@@ -1,16 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Check, ChevronDown } from 'lucide-react';
+import { flushSync } from 'react-dom';
 import { NotificationActions } from './notifications/NotificationActions';
-import { glassButtonClass, glassPrimaryClass } from './glass/LiquidGlass';
-import { AnchoredMenu } from './AnchoredMenu';
+import { glassPrimaryClass } from './glass/LiquidGlass';
 import { useNotificationTodo } from './notifications/ChatTodoButton';
 import { RuntimeAPI } from '../api/runtime-api';
-import { useCancelTaskChat, useUpdateTask } from '../hooks/useTasks';
-import { humanReviewCompletion, taskCancellationReasons, type TaskCancellationResolution } from './tasks/taskStatus';
 import { playHaptic } from '../utils/haptics';
-import { TaskReassignForm } from './tasks/TaskReassignForm';
+import { taskActionClass, useTaskMoreActions } from './notifications/TaskMoreActions';
 import { sendTaskContinue, TaskContinueButton } from './tasks/TaskContinueButton';
-import { ActionResultLine, failedOutcome, receiverFailure, type ActionOutcome } from './notifications/ActionResultLine';
+import { ActionResultLine, failedOutcome, type ActionOutcome } from './notifications/ActionResultLine';
 import type { OpenTodoChat } from './approvalOversightModel';
 import { ChatScreenStage, clearCardDraft, notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments, type StageChrome, useCardDraft } from './notifications/ChatScreenStage';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
@@ -22,36 +19,6 @@ import type { SendMessageAttachmentInput } from '../api/runtime-api';
 
 /** Progress and failure wording for the result line: "Cancelling EFTO-1…", "Cancel failed: …". */
 const ACTION_WORDS = { send: ['Sending to', 'Send failed'], cancel: ['Cancelling', 'Cancel failed'], reassign: ['Reassigning', 'Reassign failed'], complete: ['Completing', 'Completion failed'] } as const;
-export const taskActionClass = `${glassButtonClass} min-h-11 min-w-0 whitespace-nowrap !px-2 !text-[11px] sm:!text-xs`;
-
-export function TaskActionPopup({ label, disabled, wide = false, children }: {
-  label: string;
-  disabled: boolean;
-  wide?: boolean;
-  children: (close: () => void) => ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  const show = open && !disabled;
-  const anchor = useRef<HTMLButtonElement>(null);
-  const close = () => {
-    setOpen(false);
-    anchor.current?.focus({ preventScroll: true });
-  };
-
-  return <>
-    <button ref={anchor} type="button" aria-haspopup="dialog" aria-expanded={show}
-      disabled={disabled} onClick={() => setOpen(value => !value)} className={`${taskActionClass} gap-1`}>
-      {label}<ChevronDown size={14} className="shrink-0" aria-hidden="true" />
-    </button>
-    <AnchoredMenu isOpen={show} onClose={close} anchorRef={anchor} side="top" align="end"
-      mobilePresentation="popover" widthClassName={wide ? 'w-80' : 'w-44'} bodyClassName={wide ? 'p-3' : 'p-1.5'}>
-      <div role="dialog" aria-label={label} data-swipe-ignore className="flex flex-col gap-1">
-        {children(close)}
-      </div>
-    </AnchoredMenu>
-  </>;
-}
-
 /**
  * An employee that ended its turn with to-dos open. A typed line tells it what to
  * do; the screen opens to take over. Before acting, the
@@ -67,8 +34,10 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   const todo = useNotificationTodo(row);
   const draftKey = `stuck:${row.sessionId}`;
   const [draft, setDraft] = useCardDraft(draftKey);
+  // A saved draft reopens the input.
+  const [messageOpen, setMessageOpen] = useState(() => Boolean(draft));
+  const messageInputRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState<keyof typeof ACTION_WORDS | null>(null);
-  const [transferPending, setTransferPending] = useState(false);
   const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
   const request = useRef<{ text: string; id: string } | null>(null);
   const continueRequest = useRef<string | null>(null);
@@ -96,8 +65,6 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
     leaveTimer.current = window.setTimeout(() => { leaveTimer.current = undefined; leave.current.moveOn(); }, 1_400);
   };
   const { deviceId, employeeId, sessionId, taskId } = row;
-  const updateTask = useUpdateTask(deviceId ? { deviceId } : undefined);
-  const cancelTaskChat = useCancelTaskChat(deviceId ? { deviceId, employeeId } : undefined);
   const scope = { deviceId, employeeId, sessionId };
   const ticket = row.ticketId?.trim().toUpperCase() || undefined;
   const label = ticket ?? 'the task';
@@ -121,7 +88,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
 
   /** Sends a message to the chat behind the next card. */
   const sendBehind = (text: string, attachments?: SendMessageAttachmentInput[]) => {
-    if (!onSend || transferPending) return false;
+    if (!onSend) return false;
     const id = crypto.randomUUID();
     playHaptic('success');
     onSend(async () => {
@@ -137,7 +104,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   // teammate also nudged the employee.
   const send = async () => {
     const text = draft.trim();
-    if (inFlight.current || transferPending || confirmed || continueSubmitted.current) return;
+    if (inFlight.current || confirmed || continueSubmitted.current) return;
     const files = await readComposerAttachments(attachmentKey);
     if (inFlight.current || continueSubmitted.current) return;
     if (!text && !files.attachments.length) return;
@@ -145,7 +112,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
     await sendNow(text, files);
   };
   const sendContinue = () => {
-    if (inFlight.current || transferPending || confirmed || continueSubmitted.current) return;
+    if (inFlight.current || confirmed || continueSubmitted.current) return;
     void runAction('send', async () => {
       const clientMessageId = continueRequest.current ??= crypto.randomUUID();
       const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
@@ -170,40 +137,9 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
     onResolved();
   });
 
-  // The click is the decision: no extra confirmation. The card stays until the computer
-  // confirms, so a refused cancel is seen here instead of on another card.
-  // Cancelling is the person's decision about the task, so it is never skipped because the
-  // chat showed activity since the card appeared. (That check dismissed the card without
-  // cancelling, and the task came back: EFTO-393, 2026-11-25.)
-  const cancel = async (resolution: TaskCancellationResolution) => {
-    if (!taskId) return;
-    try {
-      await cancelTaskChat.mutateAsync({ taskId, ...scope, resolution, authenticate: false });
-    } catch (error) {
-      throw receiverFailure(error instanceof Error ? error.message : undefined, 'the cancel') ?? error;
-    }
-  };
-  const cancelTask = (resolution: TaskCancellationResolution = 'cancelled') => {
-    if (!taskId || transferPending || confirmed || inFlight.current) return;
-    // Fire and forget: with a queue the card leaves at once and the cancel runs behind
-    // the next card; a refusal brings the card back with the reason.
-    if (onSend) {
-      playHaptic('success');
-      onSend(async () => { await cancel(resolution); clearCardDraft(draftKey); }, `${label} was not cancelled`);
-      return;
-    }
-    void runAction('cancel', async () => { await cancel(resolution); confirmThenLeave({ action: 'cancel', result: 'ok', message: `Cancelled ${label}. Its remaining to-dos were cancelled.` }); });
-  };
-  const completeTask = () => {
-    if (!taskId || transferPending || confirmed || inFlight.current) return;
-    void runAction('complete', async () => {
-      await updateTask.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
-      clearCardDraft(draftKey);
-      confirmThenLeave({ action: 'complete', result: 'ok', message: `Marked ${label} complete.` });
-    });
-  };
-
-  const locked = Boolean(busy || transferPending || confirmed);
+  const locked = Boolean(busy || confirmed);
+  // Cancel Task, Reassign and Mark Complete live behind Task Actions, as on every card.
+  const more = useTaskMoreActions({ row, disabled: locked, onResolved: () => { clearCardDraft(draftKey); onResolved(); } });
   const card = (preview: ReactNode) => <>
     {chrome.header}
     <div data-swipe-ignore className={notificationMessageClass}>
@@ -219,32 +155,27 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
       {preview}
     </div>
     <NotificationActions>
-    <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={sessionId}
-      attachmentStorageKey={attachmentKey} followUpMessage={draft} onMessageChange={setDraft}
-      onSendClick={() => void send()}
-      followUpDisabled={locked} isLoadingOverride={busy === 'send'} placeholder="Tell it what to do…" /></div>
-    {taskId ? <div className="space-y-2">
-      {/* One line at every width: a short label and no wrapping. */}
-      <div className="flex flex-nowrap items-center justify-end gap-1 sm:gap-2">
-        <TaskContinueButton disabled={locked} className={taskActionClass} onClick={sendContinue} label="Continue Task" />
-        <TaskActionPopup label={busy === 'cancel' ? 'Cancelling…' : 'Cancel Task'} disabled={locked}>
-          {close => taskCancellationReasons.map(({ resolution, label }) => (
-            <button key={resolution} type="button"
-              className="min-h-11 rounded-lg px-3 text-left text-xs font-medium hover:bg-current/10 focus-visible:outline focus-visible:outline-2"
-              onClick={() => { close(); cancelTask(resolution); }}>{label}</button>
-          ))}
-        </TaskActionPopup>
-        <TaskActionPopup label="Reassign" disabled={Boolean(busy && busy !== 'reassign') || confirmed} wide>
-          {close => <TaskReassignForm scope={scope} taskId={taskId} disabled={Boolean(busy && busy !== 'reassign') || confirmed}
-            onBusyChange={value => { inFlight.current = value; setBusy(value ? 'reassign' : null); }}
-            onPendingChange={setTransferPending} onCompleted={() => { close(); confirmThenLeave(); }}
-            ticket={ticket} onOutcome={setOutcome} />}
-        </TaskActionPopup>
-        <button type="button" disabled={locked} className={`${taskActionClass} ${glassPrimaryClass} shrink-0 gap-1.5`}
-          onClick={completeTask}><Check size={15} className="shrink-0" aria-hidden="true" />{busy === 'complete' ? 'Completing…' : 'Complete Task'}</button>
+    <div className="space-y-2">
+      {/* Task Actions at the bottom left on every card. The input stays out of the way until
+          the person chooses Send Message, like Request changes on a review. */}
+      <div className="flex flex-nowrap items-center gap-2">
+        {more.trigger}
+        <button type="button" disabled={locked} aria-expanded={messageOpen} className={`${taskActionClass} ml-auto shrink-0`}
+          onClick={() => {
+            if (messageOpen) { setMessageOpen(false); return; }
+            flushSync(() => setMessageOpen(true));
+            messageInputRef.current?.focus();
+          }}>Send Message</button>
+        {taskId && <TaskContinueButton disabled={locked} className={`${taskActionClass} ${glassPrimaryClass} shrink-0`} onClick={sendContinue} label="Continue Task" />}
       </div>
+      {more.panel}
+      {messageOpen && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
+        inputRef={messageInputRef}
+        attachmentStorageKey={attachmentKey} followUpMessage={draft} onMessageChange={setDraft}
+        onSendClick={() => void send()}
+        followUpDisabled={locked} isLoadingOverride={busy === 'send'} placeholder="Tell it what to do…" /></div>}
       <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />
-    </div> : <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />}
+    </div>
     </NotificationActions>
   </>;
 

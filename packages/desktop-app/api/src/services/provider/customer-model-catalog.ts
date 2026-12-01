@@ -136,6 +136,8 @@ export async function resolveCustomerHarnessSelection(options: {
   provider: string;
   model?: string | null;
   connectionId?: string;
+  /** For a connection served by another computer: the account's id on that computer. */
+  sourceConnectionId?: string;
 }): Promise<{ provider: 'codex' | 'claude' | 'gemini'; accountProvider:string; model: string } | null> {
   if (!hasCustomerModelCatalog()) {
     if (options.provider === 'codex') return null;
@@ -166,8 +168,18 @@ export async function resolveCustomerHarnessSelection(options: {
         (owners.length?` The connection lists it under ${owners.join(', ')}; select the model again to correct the chat.`:listed)
       : `This chat's model connection${where} has no ${options.provider} model to use. Select a model for this chat.`);
   }
-  // Models of "Claude Code on this computer" run through the Claude Code CLI as their agent loop.
-  if (options.connectionId === CLAUDE_CODE_CONNECTION_ID) return {provider:'claude',accountProvider:selected.provider,model:selected.model};
+  // Models of a Claude Code login run through the Claude Code CLI as their agent loop: on this
+  // computer's own login, or through the computer that shares its login (full proxy).
+  if (options.connectionId === CLAUDE_CODE_CONNECTION_ID ||
+      options.sourceConnectionId === CLAUDE_CODE_CONNECTION_ID && selected.provider === 'claude')
+    return {provider:'claude',accountProvider:selected.provider,model:selected.model};
+  // The same through an account pool, when Claude Code logins in the pool serve the model.
+  if (selected.provider === 'claude' && options.connectionId?.startsWith('local:team-pool:')) {
+    const [{container}, {FileStorageManager}, {userModelConnections}] = await Promise.all([
+      import('tsyringe'), import('../core/file-storage-manager'), import('./user-model-connections')]);
+    if (await (await userModelConnections(container.resolve(FileStorageManager))).poolRunsClaudeCode(options.connectionId, selected.model))
+      return {provider:'claude',accountProvider:selected.provider,model:selected.model};
+  }
   // Google models stay on the signed-in Antigravity account. The broker dispatches them;
   // rewriting the provider to Codex sends the request to an OpenAI connection that cannot serve it.
   if (selected.provider === 'gemini' || selected.harnessProvider === 'gemini') {

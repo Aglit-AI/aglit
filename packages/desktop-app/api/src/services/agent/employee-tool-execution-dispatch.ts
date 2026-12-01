@@ -69,6 +69,7 @@ export async function dispatchEmployeeTool(
     toolName,
     args,
     requestSessionId,
+    callerSessionId,
     sessionPath,
     _meta,
     tool,
@@ -104,6 +105,7 @@ export async function dispatchEmployeeTool(
     toolName: string;
     args: Record<string, any>;
     requestSessionId: string | undefined;
+    callerSessionId: string | undefined;
     sessionPath: string | undefined;
     _meta: AglitToolRequestMeta;
     tool: ProviderTool;
@@ -164,7 +166,7 @@ export async function dispatchEmployeeTool(
   state.toolStartTimeMs = Date.now();
   const preExecMs = state.toolStartTimeMs - executeStart;
   const taskCaller = toolName === 'p1_task'
-    ? `, sessionId=${JSON.stringify(requestSessionId ?? null)}, employeeId=${JSON.stringify(employeeId)}`
+    ? `, routingSessionId=${JSON.stringify(requestSessionId ?? null)}, callerSessionId=${JSON.stringify(callerSessionId ?? null)}, targetEmployeeId=${JSON.stringify(employeeId)}, channel=${getAuthenticatedRemoteChannel(req)?.kind ?? (isAuthenticatedLocalSdkRequest(req) ? 'local-sdk' : 'unclassified')}`
     : '';
   // Log ALL tool timings to file for debugging (async to not block)
   const perfLog = `[${new Date().toISOString()}] ${toolPerformanceLabel(toolName, args)}: preExec=${preExecMs}ms${taskCaller}\n`;

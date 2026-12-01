@@ -1,6 +1,6 @@
 # Model proxying and device inference
 
-Current contract, November 2, 2026. “Codex” can name an account provider or the
+Current contract, December 1, 2026. “Codex” can name an account provider or the
 agent execution harness; those are separate choices. Codex is the harness for
 all supported account providers. An employee name or environment label never
 selects a provider or grants model access.
@@ -49,6 +49,99 @@ from the original GitHub account and reports the token expiry to shared clients.
 Gemini through Antigravity delegates renewal to the original signed-in CLI.
 API keys and custom endpoints use their configured authentication. An admitted
 response may finish while the same OAuth account rotates its credential.
+
+## Provider handling modes
+
+How another computer of the same owner uses a shared account is declared per provider
+in one table, `runtime-api/provider/provider-sharing.cjs`. Nothing else decides it.
+
+| Mode | What happens | Catalog `transport` |
+| --- | --- | --- |
+| `harness-credential` | The account host issues a short-lived access credential over the private device channel. The requesting computer runs the code harness and calls the provider itself. | `provider-credential` |
+| `full-proxy` | The requesting computer's harness sends its provider traffic to the account host over the private device channel. The host attaches its own login and calls the provider. No credential leaves the host. | `private-endpoint` |
+
+| Provider | Signed-in account | Account that holds an API key | Full-proxy protocol | Harness on the requester |
+| --- | --- | --- | --- | --- |
+| `codex` | `harness-credential` | `harness-credential` | — | Codex |
+| `grok` | `harness-credential` | `harness-credential` | — | Codex |
+| `copilot` | `harness-credential` (short-lived inference token) | — | — | Codex |
+| `gemini` | `full-proxy` (Antigravity helper stays on the host) | `harness-credential` | Responses | Gemini |
+| `claude` | `full-proxy` (Claude Code login) | `harness-credential` | Anthropic Messages | Claude Code |
+| custom endpoint | `full-proxy` (URL and headers stay on the host) | `harness-credential` (one bearer key on `api.openai.com` or `api.x.ai`) | Responses | Codex |
+| any other provider | `harness-credential` | `harness-credential` | — | Codex |
+
+An account that has nothing it can issue is always proxied, whatever its row says. The
+wire values `provider-credential` and `private-endpoint` are unchanged, so computers
+on an older build read a newer catalog as before. Team account pools forward
+requests to their member accounts for every provider and are not published as accounts.
+A Claude Code login is a pool member like any other account.
+
+## Claude (full proxy)
+
+A Claude Code login cannot be issued to another computer, so Claude is shared by
+proxying the traffic. It is reached like every other account: directly, by the same
+owner's enrolled computers, through the owner, enrollment, device-identity and
+publication checks of every `private-endpoint` request; or through a team account
+pool, with the pool's membership, selection, stickiness and failover.
+
+- **Requesting computer.** The chat selects the account the other computer shares
+  (`remote:<device>:<hash>`). Aglit starts Claude Code there, as for a local login, with
+  `ANTHROPIC_BASE_URL` set to the loopback model broker
+  (`http://127.0.0.1:<port>/connections/<connection>/anthropic/<chat model>`) and
+  `ANTHROPIC_AUTH_TOKEN` set to the broker's per-process token, which is not a provider
+  credential. Claude Code needs no sign-in on that computer; it must be installed
+  (bundled, or `~/.local/bin/claude`, version 2.1.251 or newer). A computer with its own
+  Claude login keeps using `local:claude` directly.
+- **Envelope.** The broker accepts `POST …/v1/messages` and `…/v1/messages/count_tokens`
+  and wraps each request in the existing `ModelResponseRequest`:
+  `{ connection_id, model: <chat model>, input: <Anthropic request body>, stream,
+  metadata: { aglit_protocol: "anthropic-messages", path, beta_query, anthropic_version,
+  anthropic_beta, user_agent, x_app } }`. It travels on the existing
+  `POST /models/responses` device operation. There is no new route, schema or Cloudflare
+  resource.
+- **Account host.** `POST /models/responses` checks the owner, the enrolled device and
+  the publication of `local:claude` for the chat model, then the Claude connection
+  validates the envelope, attaches the host's credential and calls
+  `https://api.anthropic.com`. The reply (JSON or SSE) streams back through the
+  encrypted channel unchanged. A request without the envelope marker is refused, so
+  the Responses broker cannot use a Claude login.
+- **Account pool.** A Claude Code login is detected into the pool like the computer's
+  other accounts. A chat that selects the pool and a model those logins serve runs
+  Claude Code on the requesting computer, and the pool sends its Anthropic envelopes
+  only to Claude Code logins (`local:claude` members); Responses requests go only to the
+  other accounts. One Claude Code conversation stays on one account
+  (`prompt_cache_key` from Claude Code's session id). A member that answers 403 (no
+  sign-in), 429 or 5xx is skipped for the next member, as for any provider.
+- **Host credential.** The host uses its own Claude Code sign-in, found where Claude
+  Code keeps it: the macOS login keychain item `Claude Code-credentials` (with Claude
+  Code's suffix for a non-default Claude home), or `.credentials.json` in the Claude
+  home on every platform. No setup step. Only the current access token is used, for the
+  upstream call only, and it is held in memory for at most one minute. Aglit never uses
+  the refresh token and never writes either store; renewal stays with Claude Code. When
+  the token is within two minutes of expiry the host runs `claude auth status` once so
+  Claude Code can renew, then reads again. The token is never sent to, logged on or
+  stored on the requesting computer. While no current sign-in is found, the host's
+  Claude connection is not shareable: it is left out of the catalog other computers
+  receive and requests for it are refused.
+- **Bounds.** Request body: 32 MB (answered 413). The host runs at most 8 shared Claude
+  requests at once (answered 429; Claude Code retries). One request lasts at most five
+  minutes, the existing bound of the device channel. When Claude Code stops or the chat
+  is cancelled, the loopback request closes, the channel request aborts and the host
+  aborts the Anthropic call. The host re-checks publication every second and aborts on
+  revocation.
+- **Failures the requester shows.** Each is one sentence starting with
+  `Shared Claude account:` in the chat. Host offline or not answering: "… did not answer.
+  Check that Aglit is open and online on that computer, or choose another model account
+  for this chat." Host sign-in expired or revoked (Anthropic 401 on the host): "…
+  Anthropic rejected the Claude Code sign-in on <host> (expired or revoked). On <host>,
+  open Claude Code and sign in again …". Host without a sign-in, this
+  computer no longer accepted by the host, and an expired Aglit sign-in each have their
+  own sentence. These use HTTP 403 on the loopback so Claude Code reports them once
+  instead of retrying. Anthropic's own errors (rate limit, overload) pass through.
+
+Implementation: `desktop-app/api/src/services/provider/claude-shared-proxy.ts`,
+`claude-code-invocation.ts`, `model-connection-broker.ts` and
+`desktop-app/electron/computer-use-claude-home.ts`.
 
 ## Aglit Account Pool (team grant)
 
@@ -120,8 +213,9 @@ URLs and headers are not issued as provider credentials.
 Catalog metadata explicitly distinguishes `provider-credential` from
 `private-endpoint`. A provider name, model prefix, client-supplied role, routing
 ID, or browser token cannot change that transport. Missing metadata fails closed.
-`POST /models/responses` serves published custom endpoints only; account models
-use the credential path. Unpublishing, changing the original owner, or changing
+`POST /models/responses` serves published `full-proxy` accounts only (custom
+endpoints, Gemini through Antigravity, and Claude in its Anthropic envelope);
+`harness-credential` accounts use the credential path. Unpublishing, changing the original owner, or changing
 the endpoint stops subsequent access through the existing authorization checks.
 
 ## Setup and debugging
@@ -174,7 +268,8 @@ Implementation: `runtime-api/src/node/providers/model-connection-service.ts`,
 
 Validation must separately prove direct Codex credential reuse, shared-account
 credential delivery with device-local inference, multi-account selection and
-expiry, and private custom-endpoint forwarding. A listening port, saved session
+expiry, private custom-endpoint forwarding, and a streamed Claude reply on a
+computer without a Claude login through another computer's account. A listening port, saved session
 label or successful catalog alone does not prove a completed chat response.
 
 ## One employee, one Codex harness

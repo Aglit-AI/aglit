@@ -8,6 +8,7 @@ type ModelEndpointCatalog = RuntimeApi.ModelEndpointCatalog;
 type ModelResponseRequest = RuntimeApi.ModelResponseRequest;
 import type { ModelConnectionState, RegisteredModelEndpoint } from './model-connection-store';
 import { selectModelConnection, flattenModelConnections } from '../../../provider/model-connections.cjs';
+import { sharedAccountHandling } from '../../../provider/provider-sharing.cjs';
 export const nativeVoiceAccountAvailable = (value: LocalModelConnection): boolean =>
   value.available && value.native_voice === true && Boolean(value.readCredential || value.readNativeVoice) &&
   (value.expiresAt ?? Infinity) > Date.now() && (Boolean(value.readNativeVoice) || value.models.some(model => ['codex', 'grok', 'gemini', 'claude'].includes(model.provider)));
@@ -32,7 +33,7 @@ export type ModelAccountQuotaSnapshot = {
   windows: { usedPercent: number; windowSeconds: number; resetAt?: number }[];
   checkedAt: number;
 };
-export type LocalModelConnection = ModelConnection & { /** Runs an agent loop on this computer; cannot serve another device, a pool or the broker. */ deviceOnly?: boolean; acquireNativeVoice?(): Promise<NativeVoiceAccount>; credentialInfo?: ModelCredentialInfo; quota?: ModelAccountQuotaSnapshot; readNativeVoice?(): Promise<NativeConsumerVoiceBinding>; readCredential?(model: string, requestId?: string): Promise<ModelAccessCredential>; accountRevision?: string; expiresAt?: number; dispatch(body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch> };
+export type LocalModelConnection = ModelConnection & { /** False while this computer cannot serve the account to other computers (a full-proxy account whose host has no sharing credential). */ shareable?: boolean; /** On an account pool: models served by Claude Code logins, which run through the Claude Code harness. */ claudeCodeModels?: readonly string[]; acquireNativeVoice?(): Promise<NativeVoiceAccount>; credentialInfo?: ModelCredentialInfo; quota?: ModelAccountQuotaSnapshot; readNativeVoice?(): Promise<NativeConsumerVoiceBinding>; readCredential?(model: string, requestId?: string): Promise<ModelAccessCredential>; accountRevision?: string; expiresAt?: number; dispatch(body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch> };
 export type ModelConnectionDependencies = {
   ownerId: string;
   nativeVoiceConnection?(): Promise<string | null>;
@@ -59,6 +60,10 @@ export type ModelConnectionDependencies = {
   remote(endpoint: RegisteredModelEndpoint, path: 'catalog' | 'responses', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response>;
 };
 const unavailable = () => Object.assign(Error('Model connection unavailable'), { code: 'MODEL_CONNECTION_UNAVAILABLE' });
+/** How another computer uses this account: the declared provider row (provider/provider-sharing.cjs),
+ * applied to what the account can issue. The catalog transport and publication derive from it. */
+export const localAccountHandling = (connection: Pick<LocalModelConnection, 'id' | 'models' | 'readCredential' | 'shareable'>) =>
+  sharedAccountHandling({ id: connection.id, models: connection.models, issuesCredential: Boolean(connection.readCredential), shareable: connection.shareable });
 export async function readModelCatalog(response: Response): Promise<ModelEndpointCatalog> {
     const reader = response.body?.getReader(); if (!reader) throw unavailable();
     const chunks: Uint8Array[] = []; let size = 0;
@@ -242,7 +247,7 @@ export class ModelConnectionService {
       ...(connection.account_key ? {account_key:connection.account_key} : {}),
       available:connection.available && (connection.expiresAt??Infinity)>Date.now(),
       ...(connection.native_voice!==undefined?{native_voice:connection.native_voice}:{}),
-      models:connection.models.map(model=>({id:model.id,name:model.name,provider:model.provider,transport:connection.readCredential?'provider-credential' as const:'private-endpoint' as const}))};
+      models:connection.models.map(model=>({id:model.id,name:model.name,provider:model.provider,transport:localAccountHandling(connection).transport}))};
   }
   async snapshot(model?: string, routing?: { connectionId?: string; provider?: string; configuredCodexModel?: boolean }, options?: { localOnly?: boolean; preferRequestedModel?: boolean }): Promise<ModelConnectionSnapshot> {
     const state = await this.state();
@@ -314,8 +319,8 @@ export class ModelConnectionService {
       preferred_connection_id: state.preferred_connection_id, published_models: published, connections,
       selection: selectModelConnection(connections, preferred ?? null, model) };
   }
-  private publications(local: Array<Pick<LocalModelConnection, 'id' | 'models' | 'available' | 'expiresAt' | 'deviceOnly'>>) {
-    return local.filter(value => !value.deviceOnly && value.available && (value.expiresAt ?? Infinity) > Date.now()).flatMap(value =>
+  private publications(local: Array<Pick<LocalModelConnection, 'id' | 'models' | 'available' | 'expiresAt' | 'readCredential' | 'shareable'>>) {
+    return local.filter(value => localAccountHandling(value).publish && value.available && (value.expiresAt ?? Infinity) > Date.now()).flatMap(value =>
       value.models.map(model => ({ connection_id: value.id, model_id: model.id })));
   }
   /** Explicit projection: never serialize native callbacks, bindings or tokens. */
@@ -417,17 +422,26 @@ export class ModelConnectionService {
     if (modelId && !published_models.some(value => value.model_id === modelId && (!connectionId || value.connection_id === connectionId))) throw unavailable();
     return { ...state, proxying_enabled: true, serving_enabled: published_models.length > 0, published_models };
   }
+  /** Whether this model on an account pool is served by Claude Code logins (Claude Code harness, full proxy). */
+  async poolRunsClaudeCode(connectionId: string, model: string): Promise<boolean> {
+    await this.deps.assertOwner();
+    if (!connectionId.startsWith('local:team-pool:')) return false;
+    const pool = await this.deps.teamPool?.(connectionId, model);
+    await this.deps.assertOwner();
+    return pool?.available === true && pool.claudeCodeModels?.includes(model) === true;
+  }
   async detectedAccounts(connectionIds?: readonly string[]): Promise<LocalModelConnection[]> {
     return this.readLocalAccounts(connectionIds);
   }
   async catalog(accounts?: LocalModelConnection[], includeUnavailable = false): Promise<ModelEndpointCatalog> {
     const local = accounts ?? await this.readLocalAccounts();
     await this.deps.assertOwner();
+    // Other computers see only accounts this computer can serve them; its own folder keeps every account.
     const serving = includeUnavailable ? local : local.filter(connection => connection.available && connection.models.length &&
-      (connection.expiresAt ?? Infinity) > Date.now());
+      (connection.expiresAt ?? Infinity) > Date.now() && connection.shareable !== false);
     const data = new Map<string, ModelEndpointCatalog['data'][number]>();
     for (const connection of serving) for (const model of connection.models)
-      data.set(model.id, { ...model, transport: connection.readCredential ? 'provider-credential' : 'private-endpoint' });
+      data.set(model.id, { ...model, transport: localAccountHandling(connection).transport });
     return { object:'list', ...(this.accountLabel()?{name:this.accountLabel()}:{}),
       accounts:serving.map(connection=>this.accountView(connection)), data:[...data.values()] };
   }
