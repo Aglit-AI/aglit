@@ -1910,8 +1910,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       : (viewportSize?.width ?? 0) > 720 && (viewportSize?.height ?? 0) > 560
   );
   const showDesktopControl = isFullscreenLike || showEmbeddedDesktopControl;
+  // Who holds control is shown on every desktop stream, including a window too
+  // narrow for embedded control (720 px); only the Take control button needs it.
   const showDesktopControlWarning = Boolean(
-    desktopControlBanner.warning && showDesktopControl
+    desktopControlBanner.warning &&
+      (showDesktopControl || (streamType === 'desktop' && !isPreview && !mobileClient))
   );
   const showTakeDesktopControl = Boolean(
     desktopControlBanner.showTakeControl && onTakeDesktopControl && showDesktopControl
