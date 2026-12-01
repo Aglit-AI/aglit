@@ -11,14 +11,15 @@ import { TaskActionPopup } from '../OversightStuckEmployee';
 const linkClass = 'inline-flex min-h-9 items-center gap-1 whitespace-nowrap text-xs font-medium ' +
   'text-[var(--aglit-color-secondary)] underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 ' +
   'disabled:cursor-not-allowed disabled:opacity-50';
+const noTask = 'This chat has no task to complete or cancel.';
 const itemClass = 'flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-xs font-medium ' +
   'hover:bg-current/10 focus-visible:outline focus-visible:outline-2 disabled:opacity-50';
 
 /**
  * "More Actions" for the task behind a card that asks for something else (an approval):
  * Mark Complete, Cancel Task and Reassign, two clicks away and out of the way. Stopped and
- * question cards show the same actions as a row instead. A plain chat with no task offers
- * Reassign only.
+ * question cards use it too. The three actions are always listed; a plain chat with no task
+ * shows Mark Complete and Cancel Task as unavailable.
  */
 export function TaskMoreActions({ row, disabled = false, onResolved }: {
   row: { deviceId: string; employeeId: string; sessionId: string; taskId?: string; ticketId?: string };
@@ -55,13 +56,16 @@ export function TaskMoreActions({ row, disabled = false, onResolved }: {
   return <>
     <TaskActionPopup label="More Actions" disabled={locked} wide buttonClassName={linkClass}>
       {close => <>
-        {/* A plain chat has no task to complete or cancel; it can still be handed over. */}
-        {taskId && <button type="button" className={itemClass} disabled={Boolean(busy)} onClick={() => { close(); complete(); }}>
-          <Check size={14} className="shrink-0" aria-hidden="true" />Mark Complete</button>}
-        {taskId && taskCancellationReasons.map(({ resolution, label: reason }) => (
-          <button key={resolution} type="button" className={itemClass} disabled={Boolean(busy)}
+        {/* Always the same three. A plain chat has no task to complete or cancel, so those
+            two are shown unavailable with the reason; it can still be handed over. */}
+        <button type="button" className={itemClass} disabled={!taskId || Boolean(busy)} title={taskId ? undefined : noTask}
+          onClick={() => { close(); complete(); }}>
+          <Check size={14} className="shrink-0" aria-hidden="true" />Mark Complete</button>
+        {taskCancellationReasons.map(({ resolution, label: reason }) => (
+          <button key={resolution} type="button" className={itemClass} disabled={!taskId || Boolean(busy)} title={taskId ? undefined : noTask}
             onClick={() => { close(); cancel(resolution); }}>Cancel Task: {reason}</button>
         ))}
+        {!taskId && <p className="px-3 text-[11px] text-[var(--aglit-color-secondary)]">{noTask}</p>}
         <p className="px-3 pt-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--aglit-color-secondary)]">Reassign</p>
         <TaskReassignForm scope={scope} taskId={taskId} disabled={disabled || Boolean(busy && busy !== 'reassign')}
           onBusyChange={value => { inFlight.current = value; setBusy(value ? 'reassign' : null); }}
