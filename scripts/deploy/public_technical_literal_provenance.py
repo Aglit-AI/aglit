@@ -321,8 +321,8 @@ def _member_matches(source_path, member, platform, role=None):
     if role == 'pipeline-controller-public-repository':
         return source_path == 'packages/pipeline-app/src/pipeline-controller-manifest.cjs' and member in tuple(
             root + 'dist-electron/desktop-app/electron/' + leaf for leaf in
-            ('main.js', 'pipeline-controller-manifest.json', 'pipeline-controller-worker.js', 'device-pipeline-command.js',
-             'runtime-generation-supervisor.js'))
+            ('main.js', 'pipeline-controller-manifest.json', 'pipeline-controller-worker.js', 'pipeline-controller-host.js',
+             'device-pipeline-command.js', 'runtime-generation-supervisor.js'))
     # Each measured platform/member gets only its own fixed role set. A module
     # name alone does not confer another platform or customer-module scope.
     if platform == 'win' and member in _WINDOWS_MEMBER_ROLES:
