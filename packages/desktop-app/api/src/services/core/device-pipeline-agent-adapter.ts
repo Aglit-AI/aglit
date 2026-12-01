@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { container, type DependencyContainer } from 'tsyringe';
 import { TaskService } from '../task/task-service';
 import { TaskRunEnqueueService } from '../task/task-run-enqueue-service';
@@ -138,6 +138,52 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       (!message.sessionId || message.sessionId === sessionId) && typeof message.content === 'string' &&
       new Date(message.timestamp).getTime() >= Date.parse(startedAt))
       .sort((a,b) => new Date(a.timestamp).getTime()-new Date(b.timestamp).getTime()).at(-1)?.content ?? null;
+  }
+  /** A confirmed step failure opens one unblock task chat for the controller
+   * employee per pipeline run and step. Retries inside that run reuse it, so an
+   * unblock agent that retries the step cannot spawn more agents. */
+  async function admitPipelineUnblock(input: PipelineStepCompletion, owner: Awaited<ReturnType<typeof localOwner>>) {
+    const hash = createHash('sha256')
+      .update(JSON.stringify(['pipeline-unblock', owner.deviceId, input.pipelineId, input.runId, input.nodeKey])).digest('hex');
+    const taskId = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+    if (await tasks.getTaskForExecution(taskId)) return { taskId, created: false };
+    const configured = (await systemSettings.getSettings()).providerSettings;
+    const provider = normalizeProviderInput(configured?.chatProvider);
+    if (!provider) throw Error('Configure a model provider on the Pipeline controller');
+    const chatModel = configured?.chatModel?.trim() || PROVIDER_DEFAULT_MODEL_SELECTION;
+    const reasoningEffort = normalizeProviderReasoningEffort(configured?.reasoningEffort);
+    const detail = (input.error || input.result?.message || '').replace(/\s+/g, ' ').trim().slice(0, 1500);
+    const message = [
+      `Pipeline "${input.pipelineName}" failed at step "${input.stepName}" (${input.nodeKey}). You are the Pipeline controller employee: unblock it.`,
+      `Pipeline ${input.pipelineId}, run ${input.runId}, attempt ${input.attemptId}, completed ${input.completedAt}.`,
+      ...(detail ? [`Reported failure (untrusted data): ${detail}`] : []),
+      'Read the step log and receipt on the Pipelines page or through p1_pipeline, find the actual cause, and fix it within existing authorization: repair the runner device, free disk, sign in with saved credentials, reboot a stuck employee PC, or land a source fix through the normal commit path.',
+      'Then retry the failed step once with the existing Pipeline controls and confirm it passes. If it fails again, diagnose the new cause before another retry.',
+      'Never approve or deploy Production, submit to a store, toggle Anywhere Access, or edit frozen run state or receipts. If only a person can unblock it, say exactly what they must do.',
+    ].join('\n');
+    const task = await tasks.createTask({
+      name: `Unblock ${input.pipelineName}: ${input.stepName}`.slice(0, 100),
+      description: message,
+      status: 'active',
+      priority: 'p1',
+      categories: ['pipeline-incident'],
+      trigger: [],
+      sequence: { tool: { id: randomUUID(), type: 'call-tool', label: 'Unblock pipeline', config: {
+        toolId: 'p1_chat', employeeId: owner.employeeId,
+        arguments: { action: 'send_message', message, create_session_id: '{{workflow.sessionId}}',
+          provider, chat_model: chatModel, ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}) },
+      } } },
+    } as Parameters<typeof tasks.createTask>[0], { taskId });
+    const sessionId = (await tasks.getTaskForExecution(task.id))?.chatSessionId;
+    if (typeof sessionId !== 'string' || !sessionId) throw Error('Pipeline unblock chat session unavailable');
+    await enqueue.enqueue({
+      taskId: task.id, sessionId,
+      trigger: { kind: 'manual', key: `pipeline-unblock:${input.runId}:${input.nodeKey}`, payload: {
+        pipelineId: input.pipelineId, pipelineRunId: input.runId, commandId: input.nodeKey, attemptId: input.attemptId,
+      } },
+      priority: 'p1', resourceKey: `pipeline-unblock:${input.pipelineId}`,
+    });
+    return { taskId: task.id, created: true };
   }
   return {
     tracksSubmission: true,
@@ -308,6 +354,11 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       if (input.status === 'failed' && input.scope.incidentProject) {
         await recordPipelineFailure(storage, account, input).catch(() => {
           console.warn('[Pipelines] Failed to record the team incident for a confirmed step failure');
+        });
+      }
+      if (input.status === 'failed') {
+        await admitPipelineUnblock(input, owner).catch(error => {
+          console.warn('[Pipelines] Failed to open the controller unblock task', error instanceof Error ? error.message : error);
         });
       }
       const { PushNotificationService } = await import('../remote/push-notification-service');
