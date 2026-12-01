@@ -1916,9 +1916,17 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     desktopControlBanner.warning &&
       (showDesktopControl || (streamType === 'desktop' && !isPreview && !mobileClient))
   );
+  // A web window too narrow for embedded input still offers the button; there it
+  // opens the stream in full screen, where input works, and takes control.
+  const takeControlOpensFullscreen = !showDesktopControl && streamType === 'desktop' && !isPreview && !mobileClient;
   const showTakeDesktopControl = Boolean(
-    desktopControlBanner.showTakeControl && onTakeDesktopControl && showDesktopControl
+    desktopControlBanner.showTakeControl && onTakeDesktopControl &&
+      (showDesktopControl || takeControlOpensFullscreen)
   );
+  const takeDesktopControl = () => {
+    onTakeDesktopControl?.();
+    if (takeControlOpensFullscreen) void toggleFullScreen();
+  };
   // With the button visible the short line only says who holds control;
   // without it, the line carries the whole message.
   const mobileDesktopControlNote = showTakeDesktopControl
@@ -2217,7 +2225,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 : 'inset-x-4'
             } ${
               showDesktopControlBanner
-                ? resolveDesktopControlBannerTopClassName(mobileClient)
+                ? resolveDesktopControlBannerTopClassName(mobileClient, isFullscreenLike)
                 : 'top-4'
             }`}
           >
@@ -2240,7 +2248,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               ) {
                 event.preventDefault();
                 event.stopPropagation();
-                onTakeDesktopControl();
+                takeDesktopControl();
               }
             }}
           >
@@ -2300,7 +2308,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                             pointerType: nativeEvent.pointerType,
                           })
                         ) {
-                          onTakeDesktopControl();
+                          takeDesktopControl();
                         }
                       }}
                       onPointerDown={event => {
@@ -2311,7 +2319,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                           })
                         ) {
                           event.preventDefault();
-                          onTakeDesktopControl();
+                          takeDesktopControl();
                         }
                         event.stopPropagation();
                       }}
