@@ -20,7 +20,7 @@ export function ReviewVerify({ busy = false, onComplete, className = '' }: { bus
   return <div className={`flex items-center gap-2 ${className}`}>
     <span className="min-w-0 flex-1 text-[0.625rem] text-[var(--aglit-color-text)] sm:text-[0.6875rem]">Can you verify this task is complete?</span>
     <button type="button" disabled={busy} onClick={onComplete}
-      className={`${pill} h-8 gap-1 px-3 text-xs font-medium text-[var(--aglit-color-text)] hover:enabled:border-emerald-500/60 hover:enabled:bg-emerald-500/10 hover:enabled:text-emerald-600`}>
+      className="inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-full border border-[var(--aglit-color-primary)] bg-[var(--aglit-color-primary)] px-3 text-xs font-medium text-[var(--aglit-color-on-primary)] transition-colors hover:enabled:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--aglit-color-focus)] disabled:opacity-50">
       <Check size={13} aria-hidden="true" />{busy ? 'Completing…' : 'Complete'}
     </button>
   </div>;
