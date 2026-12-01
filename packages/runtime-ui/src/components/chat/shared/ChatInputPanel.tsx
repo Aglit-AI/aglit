@@ -781,8 +781,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             </p>
           </div>
         )}
-        {/* The same Reassign bar the notification cards show: employee, model and reasoning, compaction, Reassign. */}
-        {taskReassignment ? <div data-swipe-ignore className="px-1">{taskReassignment}</div> : null}
         {/* Messenger-style input bar */}
         <div
           className={`chat-input-mobile-friendly flex ${hasContent ? 'items-end' : 'items-center'} ${isInlineLayout ? 'gap-1' : 'gap-2'}`}
@@ -820,7 +818,11 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               placeholder={resolvedPlaceholder}
               className={`${textareaBaseClasses} ${textareaSizeClasses}`}
             />
-            {modelPicker && !taskReassignment ? <ChatModelPicker key={sessionId} {...modelPicker} compact /> : null}
+            {/* The Reassign bar pops over the field while it is hovered or focused, or one of its menus is open:
+                employee, model, reasoning, compaction, Reassign. Padding, not margin, keeps the hover unbroken. */}
+            {taskReassignment ? <div data-swipe-ignore className="invisible absolute bottom-full left-0 right-0 z-40 pb-1 group-hover/model-shortcut:visible group-focus-within/model-shortcut:visible [&:has([aria-expanded=true])]:visible">
+              <div className="rounded-lg border border-[var(--aglit-line-soft)] bg-white p-1 shadow-sm dark:bg-neutral-900">{taskReassignment}</div>
+            </div> : modelPicker ? <ChatModelPicker key={sessionId} {...modelPicker} compact /> : null}
           </div>
           {/* Right buttons */}
           <div className="chat-input-mobile-actions flex items-center gap-1">

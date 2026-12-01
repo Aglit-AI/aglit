@@ -1,3 +1,4 @@
+import { TaskReassignForm } from './tasks/TaskReassignForm';
 import { NotificationActions } from './notifications/NotificationActions';
 import type { NativeUserInputAnswers, SessionPausedAction } from '@aglit-ai/types';
 import { useRef, useState } from 'react';
@@ -117,6 +118,7 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
       {onSkip && <button type="button" disabled={busy} onClick={onSkip} className={`${glassButtonClass} ${glassSecondaryClass}`}>Skip</button>}
     </form>
     {!question.isSecret && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={row.sessionId}
+        taskReassignment={<TaskReassignForm inline scope={{ deviceId: row.deviceId, employeeId: row.employeeId, sessionId: row.sessionId }} taskId={row.taskId} />}
       attachmentStorageKey={attachmentKey} followUpMessage={answer} onMessageChange={setAnswer}
       onSendClick={override => void submitReply(override ?? answer)}
       followUpDisabled={busy} isLoadingOverride={busy}

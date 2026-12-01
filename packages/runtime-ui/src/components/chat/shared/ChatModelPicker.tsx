@@ -410,7 +410,9 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
   </div>;
 }
 
-export function ChatModelPicker({ compact = false, inline = false, leadingControl, ...props }: ChatModelPickerProps & { compact?: boolean;
+export function ChatModelPicker({ compact = false, inline = false, modelOnly = false, leadingControl, ...props }: ChatModelPickerProps & { compact?: boolean;
+  /** The chip names the model alone, for a row that shows reasoning in its own control. */
+  modelOnly?: boolean;
   /** The compact chip in normal flow, for a row of controls outside the chat input. */
   inline?: boolean; leadingControl?: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -472,7 +474,7 @@ export function ChatModelPicker({ compact = false, inline = false, leadingContro
         setOpen(true);
       }}>
       <span className="min-w-0 truncate">{modelLabel}</span>
-      {effortText && <span className="shrink-0 opacity-65">{effortText}</span>}
+      {effortText && !modelOnly && <span className="shrink-0 opacity-65">{effortText}</span>}
       <ChevronDown size={14} className="shrink-0" aria-hidden="true" />
     </button>
     <AnchoredMenu isOpen={open} onClose={close} anchorRef={trigger} side="top" align={compact ? 'end' : 'start'}

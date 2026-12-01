@@ -250,7 +250,7 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
   </div>;
   if (inline) return <form className={className ?? 'space-y-1'} onSubmit={event => { event.preventDefault(); void (keepsEmployee ? changeModelHere() : reassign()); }}>
     {/* The same two chips the chat input shows: employee, then model and reasoning. Nothing is sent until Confirm. */}
-    <div className="flex flex-nowrap items-center justify-start gap-1">
+    <div className="flex flex-nowrap items-center justify-start gap-1 overflow-x-auto">
       <select aria-label="Employee" value={destination} disabled={locked || pending}
         className="h-8 min-w-0 max-w-[45%] rounded-md border border-[var(--aglit-line-soft)] bg-white px-2 text-xs shadow-sm [field-sizing:content] dark:bg-neutral-900"
         onChange={event => { setDestination(event.target.value); setSelection(event.target.value === employeeId ? JSON.parse(savedSelection) as ProviderModelSettings : {}); }}>
@@ -261,18 +261,29 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
           <option key={'unavailable:' + id} value={'unavailable:' + id} disabled>{computer.name} — {computer.reason}</option>)}
       </select>
       {keepsEmployee
-        ? <ChatModelPicker key={destination} inline employeeId={employeeId} deviceId={deviceId} defaults={modelDefaults}
+        ? <ChatModelPicker key={destination} inline modelOnly employeeId={employeeId} deviceId={deviceId} defaults={modelDefaults}
           disabled={locked} value={selection} onChange={async next => setSelection(next)} />
-        : target && <ChatModelPicker key={destination} inline forReassignment employeeId={destination} deviceId={target.deviceId}
+        : target && <ChatModelPicker key={destination} inline modelOnly forReassignment employeeId={destination} deviceId={target.deviceId}
           disabled={locked || pending} value={selection} onChange={async next => setSelection(next)} />}
-      {keepsEmployee && <select aria-label="Compaction window" title="Context size at which this chat compacts" value={compaction} disabled={locked}
+      <select aria-label="Reasoning level" value={selection.reasoningEffort ?? ''} disabled={locked || pending || (!keepsEmployee && !target)}
+        className="h-8 min-w-0 rounded-md border border-[var(--aglit-line-soft)] bg-white px-2 text-xs shadow-sm [field-sizing:content] dark:bg-neutral-900"
+        onChange={event => setSelection((current: ProviderModelSettings) => ({ ...current, reasoningEffort: (event.target.value || undefined) as ProviderModelSettings['reasoningEffort'] }))}>
+        <option value="">Reasoning</option>
+        <option value="low">Low</option>
+        <option value="medium">Medium</option>
+        <option value="high">High</option>
+        <option value="xhigh">Extra high</option>
+      </select>
+      {/* A hand-off does not carry the compaction window yet, so it is shown but not editable for another employee. */}
+      <select aria-label="Compaction window" value={keepsEmployee ? compaction : ''} disabled={locked || !keepsEmployee}
+        title={keepsEmployee ? 'Context size at which this chat compacts' : 'Set after the hand-off: a reassignment does not carry the compaction window yet'}
         className="h-8 min-w-0 rounded-md border border-[var(--aglit-line-soft)] bg-white px-2 text-xs shadow-sm [field-sizing:content] dark:bg-neutral-900"
         onChange={event => setCompaction(event.target.value)}>
         <option value="">Compaction</option>
         <option value="default">Default</option>
         {[100_000, 150_000, 200_000, 300_000, 500_000, 1_000_000].map(tokens =>
           <option key={tokens} value={tokens}>{tokens >= 1_000_000 ? '1M' : `${tokens / 1000}K`} tokens</option>)}
-      </select>}
+      </select>
       {trailing}
       <button type="submit" className={`${glassButtonClass} ${glassPrimaryClass} ml-auto shrink-0`}
         disabled={locked || (keepsEmployee ? !modelChanged && !compaction : !target)}>
