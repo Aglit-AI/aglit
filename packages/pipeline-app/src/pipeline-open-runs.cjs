@@ -79,8 +79,12 @@ function gatedSteps(value, run, isRunPromoted) {
   }
   return held;
 }
+// A released interrupted attempt (closure unconfirmed, nothing running) no
+// longer holds its lane, cancelled or not.
+const releasedInterrupt = attempt => attempt.status === 'interrupted' && Boolean(attempt.closureReleased);
 const activeStep = (command, isRepairActive) => command.status === 'running' || command.retryAt ||
-  command.attempts.some(attempt => attempt.closureConfirmed !== true) || isRepairActive(command.repair);
+  command.attempts.some(attempt => attempt.closureConfirmed !== true && !releasedInterrupt(attempt)) ||
+  isRepairActive(command.repair);
 /** True when every pending step waits behind a closed gate (manual approval or
  * paused) and nothing is running, retrying or unclosed. Such a run holds no lane. */
 function isParkedRun(value, run, {isRunPromoted, isRepairActive}) {

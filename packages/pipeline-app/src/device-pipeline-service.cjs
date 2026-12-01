@@ -1289,7 +1289,11 @@ function createDevicePipelineService(options = {}) {
     // native result from this workflow's durable history.
     if(JSON.stringify(run)!==beforeReconcile)saveRun(run);
     await notifyCompletedSteps(run);
-    const uncertain = command => command.attempts.some(attempt=>attempt.closureConfirmed!==true);
+    // An interrupted attempt the controller already released (closure could not
+    // be confirmed and nothing runs locally) is settled: otherwise its run never
+    // closes and wedges its platform lane for every newer commit (2026-12-01).
+    const uncertain = command => command.attempts.some(attempt=>attempt.closureConfirmed!==true&&
+      !(attempt.status==='interrupted'&&attempt.closureReleased));
     const unsettled = command => command.status==='running' || uncertain(command) ||
       isRepairActive(command.repair) || resourceRepair.active(state.resourceBlockages,command.resourceRepair);
     delete run.waitReason;delete value.lastError;
