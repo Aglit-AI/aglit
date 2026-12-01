@@ -2,7 +2,7 @@ import { NotificationActions } from './notifications/NotificationActions';
 import type { NativeUserInputAnswers, SessionPausedAction } from '@aglit-ai/types';
 import { useNotificationTodo } from './notifications/ChatTodoButton';
 import { useRef, useState } from 'react';
-import { glassButtonClass, glassFieldClass, glassSecondaryClass } from './glass/LiquidGlass';
+import { glassButtonClass, glassFieldClass, glassPrimaryClass, glassSecondaryClass } from './glass/LiquidGlass';
 import { clearCardDraft, notificationComposerClass, notificationComposerProps, readComposerAttachments, useCardDraft } from './notifications/ChatScreenStage';
 import type { OversightItem } from './approvalOversightModel';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
@@ -11,9 +11,13 @@ import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import { submitNativeInputAnswer } from './chat/nativeUserInputReply';
 import { NativeUserInputQuestion, NativeUserInputTakeover } from './chat/NativeUserInputResource';
 import { SuggestedReplyChip } from './chat/shared/SuggestedReplyChip';
-import { useCancelTaskChat } from '../hooks/useTasks';
-import { taskCancellationReasons, type TaskCancellationResolution } from './tasks/taskStatus';
-import { TaskActionPopup } from './OversightStuckEmployee';
+import { Check } from 'lucide-react';
+import { useCancelTaskChat, useUpdateTask } from '../hooks/useTasks';
+import { humanReviewCompletion, taskCancellationReasons, type TaskCancellationResolution } from './tasks/taskStatus';
+import { TaskActionPopup, taskActionClass } from './OversightStuckEmployee';
+import { TaskReassignForm } from './tasks/TaskReassignForm';
+import { ActionResultLine, type ActionOutcome } from './notifications/ActionResultLine';
+import { InputOptions } from './chat/NativeUserInputCard';
 
 export function OversightClarification({ row, action, onBusyChange, onAnswered, onSkip, onSend }: {
   row: Extract<OversightItem, { kind: 'clarification' }>;
@@ -26,6 +30,9 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
 }) {
   const todo = useNotificationTodo(row);
   const cancelTaskChat = useCancelTaskChat(row.deviceId ? { deviceId: row.deviceId, employeeId: row.employeeId } : undefined);
+  const updateTask = useUpdateTask(row.deviceId ? { deviceId: row.deviceId } : undefined);
+  const [reassigning, setReassigning] = useState(false);
+  const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
   const [busy, setBusy] = useState(false);
   const draftKey = `clarify:${row.sessionId}`;
   const [answer, setAnswer] = useCardDraft(draftKey);
@@ -106,9 +113,17 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
       await cancelTaskChat.mutateAsync({ taskId, deviceId: row.deviceId, employeeId: row.employeeId, sessionId: row.sessionId, resolution, authenticate: false });
     });
   };
+  const completeTask = () => {
+    const taskId = row.taskId;
+    if (!taskId) return;
+    void submit(async () => {
+      await updateTask.mutateAsync({ taskId, employeeId: row.employeeId, deviceId: row.deviceId || undefined, updates: humanReviewCompletion });
+    });
+  };
   if (sent) return null;
   if (!question) return null;
   const suggestions = !question.isSecret && options.length > 0;
+  const ticket = row.ticketId?.trim().toUpperCase() || undefined;
   const resourceScope = { employeeId: row.employeeId, sessionId: row.sessionId, deviceId: row.deviceId ?? undefined };
   return <div className="space-y-3">
       {questions.length > 1 && <p className="text-xs text-[var(--aglit-color-secondary)]">Question {questionIndex + 1} of {questions.length}</p>}
@@ -132,21 +147,31 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
       onSendClick={override => void submitReply(override ?? answer)}
       followUpDisabled={busy} isLoadingOverride={busy}
       placeholder={options.length ? 'Or write an answer…' : lastQuestion ? 'Answer…' : 'Answer, then next question…'} /></div>}
-    {/* Under the input, where every other card has its actions: the suggested answers,
-        then the task action, so the place to act never moves between cards. */}
-    {(suggestions || row.taskId) && <div data-swipe-ignore className="flex flex-wrap items-center gap-2">
-      {suggestions && <div role="group" aria-label="Answer options" className="flex min-w-0 flex-1 flex-wrap gap-2">
-        {options.map(option => <SuggestedReplyChip key={option.label} label={option.shown} title={option.description} disabled={busy} onClick={() => void submitReply(option.shown)} />)}
-      </div>}
-      {row.taskId && <div className="ml-auto flex shrink-0 items-center">
-        <TaskActionPopup label={busy ? 'Working…' : 'Cancel Task'} disabled={busy}>
+    {/* Under the input, where every other card has its actions: the suggested answers on
+        one scrolling line, then the same task actions a stopped task has. A question does
+        not take away the decision to end, hand over or complete the task. */}
+    {suggestions && <div data-swipe-ignore role="group" aria-label="Answer options"><InputOptions>
+      {options.map(option => <SuggestedReplyChip key={option.label} label={option.shown} title={option.description} disabled={busy} onClick={() => void submitReply(option.shown)} />)}
+    </InputOptions></div>}
+    {row.taskId && <div className="space-y-2">
+      <div data-swipe-ignore className="flex flex-nowrap items-center justify-end gap-1 sm:gap-2">
+        <TaskActionPopup label="Cancel Task" disabled={busy}>
           {close => taskCancellationReasons.map(({ resolution, label }) => (
             <button key={resolution} type="button"
               className="min-h-11 rounded-lg px-3 text-left text-xs font-medium hover:bg-current/10 focus-visible:outline focus-visible:outline-2"
               onClick={() => { close(); cancelTask(resolution); }}>{label}</button>
           ))}
         </TaskActionPopup>
-      </div>}
+        <TaskActionPopup label="Reassign" disabled={busy && !reassigning} wide>
+          {close => <TaskReassignForm scope={{ deviceId: row.deviceId, employeeId: row.employeeId, sessionId: row.sessionId }} taskId={row.taskId}
+            disabled={busy && !reassigning} ticket={ticket} onOutcome={setOutcome}
+            onBusyChange={value => { inFlight.current = value; setReassigning(value); setBusy(value); onBusyChange(value); }}
+            onCompleted={() => { close(); setSent(true); onAnswered(); }} />}
+        </TaskActionPopup>
+        <button type="button" disabled={busy} className={`${taskActionClass} ${glassPrimaryClass} shrink-0 gap-1.5`}
+          onClick={completeTask}><Check size={15} className="shrink-0" aria-hidden="true" />Complete Task</button>
+      </div>
+      <ActionResultLine outcome={outcome} ticket={ticket} deviceId={row.deviceId} />
     </div>}
     {error && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>}
     </NotificationActions>
