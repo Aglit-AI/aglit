@@ -14,7 +14,8 @@ type Props = {
   takeover?: ContextType<typeof NativeUserInputResourceContext>;
 };
 
-function InputOptions({ children }: { children: ReactNode }) {
+/** One row of answer options that scrolls sideways: swipe, trackpad, or the hover-revealed bar. */
+export function InputOptions({ children }: { children: ReactNode }) {
   const rowRef = useRef<HTMLDivElement>(null);
   return (
     <div className="min-w-0 [&:hover>.aglit-horizontal-scrollbar]:opacity-100 [&>.aglit-horizontal-scrollbar:disabled]:hidden">
