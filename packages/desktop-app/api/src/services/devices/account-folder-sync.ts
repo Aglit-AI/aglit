@@ -347,6 +347,10 @@ export class AccountFolderSync {
     // Apply retained-inode renames before a fresh folder reuses their old name.
     entries.sort((a,b)=>Number(Boolean(b.knownGroup))-Number(Boolean(a.knownGroup)));
     for(const entry of entries) {
+     // One drive folder that cannot be registered (a leftover copy of a project another
+     // record already owns here, a name two projects share) must not stop every other
+     // project from reconciling and make the picker report projects as unavailable.
+     try {
       // Discovery must honor an explicit unfollow for a retained folder.
       if(entry.knownGroup&&unfollowedGroups.has(entry.knownGroup))continue;
       const name=projectFolderName(await drive.discoveredName(scope.ownerId,entry.knownGroup,entry));
@@ -385,6 +389,10 @@ export class AccountFolderSync {
         path:entry.path,excludes:group?.excludes??[],...(group&&group.source.device_id!==scope.deviceId?{source:group.source}:{})};
       await this.configureNow(scope,[...records.map(record=>config(record.folder)),folder],undefined,{folderId:folder.id,registration:true});
       registry=await this.snapshot();
+     } catch(error) {
+      if(!skippedNoted.has(entry.path)){skippedNoted.add(entry.path);console.warn('[account-folder-sync] drive folder skipped',{folder:basename(entry.path),error:error instanceof Error?error.message:String(error)});}
+      registry=await this.snapshot();
+     }
     }
   }
   async reconcile(){
