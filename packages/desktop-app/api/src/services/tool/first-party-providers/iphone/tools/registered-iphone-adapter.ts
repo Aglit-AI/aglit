@@ -35,7 +35,8 @@ export class RegisteredIphoneAdapter {
       context
     );
     if (result.ok === false || result.success === false || result.error) {
-      throw new Error('Registered iPhone input was rejected');
+      const reason = typeof result.error === 'string' && result.error.trim() ? `: ${result.error.trim()}` : '';
+      throw new Error(`Registered iPhone input was rejected${reason}`);
     }
   }
 
