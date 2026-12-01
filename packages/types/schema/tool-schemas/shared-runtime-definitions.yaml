@@ -356,6 +356,11 @@ $defs:
           - high
           - xhigh
         description: Provider-agnostic reasoning effort for chat completions.
+      autoCompactTokens:
+        type: integer
+        minimum: 50000
+        maximum: 1000000
+        description: Context size in tokens at which this chat compacts its history. Omitted means the provider default.
       chatEndpointId:
         type: string
         description: Custom endpoint ID when chatProvider is.

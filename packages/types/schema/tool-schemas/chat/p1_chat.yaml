@@ -27,6 +27,13 @@ $defs:
           - xhigh
           - null
         description: Provider-agnostic reasoning effort.
+      autoCompactTokens:
+        type:
+          - integer
+          - 'null'
+        minimum: 50000
+        maximum: 1000000
+        description: Context size in tokens at which this chat compacts its history. Null resets to the provider default.
   P1ChatSessionContext:
     type: object
     additionalProperties: true

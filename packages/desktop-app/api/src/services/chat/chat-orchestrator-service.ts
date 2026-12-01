@@ -4867,6 +4867,7 @@ export class ChatOrchestratorService {
         const handle = await spawnClaudeCodeInvocation({
           sharedAccount,
           sessionPath,
+          autoCompactTokens: readSessionConfig(sessionPath)?.providerSettings?.autoCompactTokens,
           workingDirectory: resolveProviderWorkingDirectoryForTest(workingDirectory, sessionPath),
           prompt: request.prompt,
           appendSystemPrompt: request.developerInstructions,
@@ -5251,6 +5252,7 @@ export class ChatOrchestratorService {
       codexComputerUseEnabled,
       normalizeCodexModel: model => normalizeCodexCompatibleModel(provider, model, customerCatalog),
       reasoningEffort: request.additionalEnv?.AGLIT_REASONING_EFFORT,
+      autoCompactTokens: readSessionConfig(sessionPath)?.providerSettings?.autoCompactTokens,
       useStdinForPrompt,
       codexResumeSessionId: request.codexResumeSessionId,
     });

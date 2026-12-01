@@ -163,6 +163,8 @@ export interface ClaudeCodeInvocationOptions {
    * the token only admits the request to the broker and is not a provider credential.
    */
   sharedAccount?: { baseUrl: string; token: string };
+  /** The chat's own compaction window in tokens; the default applies without it. */
+  autoCompactTokens?: number | null;
 }
 
 export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOptions): Promise<ProviderInvocationHandle> {
@@ -189,7 +191,9 @@ export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOpt
     args.push('--append-system-prompt-file', promptFile);
   }
   const env = claudeCodeEnvironment(options.env);
-  env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+  const chatWindow = options.autoCompactTokens;
+  env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = typeof chatWindow === 'number' && Number.isInteger(chatWindow) && chatWindow >= 50_000 && chatWindow <= 1_000_000
+    ? String(chatWindow) : CLAUDE_CODE_AUTO_COMPACT_WINDOW;
   if (options.sharedAccount) {
     const base = new URL(options.sharedAccount.baseUrl);
     if (base.protocol !== 'http:' || base.hostname !== '127.0.0.1' || !base.port) throw new Error('Shared Claude account needs the local model broker');

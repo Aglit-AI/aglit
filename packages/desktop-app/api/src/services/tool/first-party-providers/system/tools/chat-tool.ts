@@ -4354,9 +4354,17 @@ export class ChatTool extends ChatInvocationTool {
 
     const chatEndpointId = 'chatEndpointId' in updates && typeof updates.chatEndpointId === 'string'
       ? updates.chatEndpointId.trim() : undefined;
+    // Only the keys that were sent change. A reasoning-only or compaction-only save used to
+    // clear the chat's model, because an absent model was written as "no model".
+    const sent = (key: string) => Object.prototype.hasOwnProperty.call(updates, key);
+    const changesModel = ['chatProvider', 'chatModel', 'chatEndpointId', 'useModelProxy', 'reasoningEffort'].some(sent);
+    const compaction: { autoCompactTokens?: number | null } = sent('autoCompactTokens') ? {
+      autoCompactTokens: typeof updates.autoCompactTokens === 'number' && Number.isInteger(updates.autoCompactTokens) &&
+        updates.autoCompactTokens >= 50_000 && updates.autoCompactTokens <= 1_000_000 ? updates.autoCompactTokens : null,
+    } : {};
     const cleanedSettings: ProviderModelSettings = {
-      chatProvider: normalizedChatProvider ?? undefined,
-      chatModel: normalizeModelValue(updates.chatModel) ?? undefined,
+      ...(sent('chatProvider') ? { chatProvider: normalizedChatProvider ?? undefined } : {}),
+      ...(sent('chatModel') ? { chatModel: normalizeModelValue(updates.chatModel) ?? undefined } : {}),
       ...(typeof updates.useModelProxy === 'boolean' ? { useModelProxy: updates.useModelProxy } : {}),
       ...(chatEndpointId !== undefined ? { chatEndpointId } : {}),
       ...(Object.prototype.hasOwnProperty.call(updates, 'reasoningEffort') || chatEndpointId !== undefined
@@ -4446,7 +4454,8 @@ export class ChatTool extends ChatInvocationTool {
     try {
       // Mid-turn change: release the running turn on its old model before saving,
       // then continue the same chat on the new one.
-      const interruptedTurn = isSessionActive(sessionId) || hasProviderInvocationOwnerForSession(sessionId);
+      // The compaction window alone applies from the chat's next turn; it does not stop a running one.
+      const interruptedTurn = changesModel && (isSessionActive(sessionId) || hasProviderInvocationOwnerForSession(sessionId));
       // Resolve the sender first, so a failed lookup leaves the running turn untouched.
       const sender = interruptedTurn
         ? (await this.getMessageAuthorMetadata(employeeId, context, sessionId)).author : null;
@@ -4463,7 +4472,7 @@ export class ChatTool extends ChatInvocationTool {
         }
         if (stopNow) this.agentService.cancelActiveToolExecutions(sessionId, 'Chat model changed', context?.id);
       }
-      await updateSessionProviderSettings(sessionPath, cleanedSettings, {
+      await updateSessionProviderSettings(sessionPath, { ...cleanedSettings, ...compaction }, {
         requireSaved: true,
         modelConnectionSource: admittedDeviceRoute ? 'device' : undefined,
       });
@@ -4510,7 +4519,7 @@ export class ChatTool extends ChatInvocationTool {
           },
         ],
         isError: false,
-        _meta: { sessionId, providerSettings: cleanedSettings, interruptedTurn },
+        _meta: { sessionId, providerSettings: { ...cleanedSettings, ...compaction }, interruptedTurn },
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

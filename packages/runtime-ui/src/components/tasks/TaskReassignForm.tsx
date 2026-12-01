@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { glassButtonClass, glassPrimaryClass } from '../glass/LiquidGlass';
 import type { ProviderModelSettings } from '@aglit-ai/types';
-import { ChatModelPicker, saveChatModelSelection } from '../chat/shared/ChatModelPicker';
+import { ChatModelPicker } from '../chat/shared/ChatModelPicker';
 import { peekRemoteDeviceInventory } from '../../stores/remoteDeviceInventory';
 import { getDeviceEmployeeEmployeeId, toEmployeeNameFromDevice } from '../aglit/RemoteEmployeeSelector.model';
 import type { RemoteHeaderDeviceOption } from '../aglit/RemoteDeviceSelector';
@@ -54,6 +54,8 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
   const [destination, setDestination] = useState(inline ? employeeId : '');
   const [confirmedEmployee, setConfirmedEmployee] = useState<{ id: string; name: string } | null>(null);
   const [selection, setSelection] = useState<ProviderModelSettings>({});
+  // '' keeps the chat's current compaction window; 'default' clears it; otherwise tokens.
+  const [compaction, setCompaction] = useState('');
   const model = selection.chatModel ?? '';
   const effort = selection.reasoningEffort;
   const [busy, setBusy] = useState(false);
@@ -188,8 +190,13 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
     setBusy(true); onBusyChange?.(true);
     show({ action: 'reassign', result: 'pending', message: 'Saving the model…' });
     try {
-      await saveChatModelSelection(employeeId, deviceId, scope.sessionId, selection);
-      show({ action: 'reassign', result: 'ok', message: 'Model and reasoning updated for this chat.' });
+      // Only what was picked is sent, so an untouched dropdown leaves that setting as it is.
+      const result = await executeTool({ toolName: 'p1_chat', args: {
+        action: 'set_provider_settings', employee_id: employeeId, session_id: scope.sessionId,
+        provider_settings: { ...selection, ...(compaction ? { autoCompactTokens: compaction === 'default' ? null : Number(compaction) } : {}) },
+      }, ...scope, x_aglit_ai_tool_reason: 'Save chat model settings' });
+      if (!result.success) throw new Error(result.error || 'Could not save chat model settings.');
+      show({ action: 'reassign', result: 'ok', message: 'Settings updated for this chat.' });
     } catch (failure) {
       show(failedOutcome('reassign', 'Model change failed', failure));
     } finally {
@@ -245,11 +252,19 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
           disabled={locked} value={selection} onChange={async next => setSelection(next)} />
         : target && <ChatModelPicker key={destination} inline forReassignment employeeId={destination} deviceId={target.deviceId}
           disabled={locked || pending} value={selection} onChange={async next => setSelection(next)} />}
-      <button type="submit" className={`${glassButtonClass} ${glassPrimaryClass} ml-1 shrink-0`}
-        disabled={locked || (keepsEmployee ? !selection.chatModel && !selection.reasoningEffort : !target)}>
-        {busy ? (keepsEmployee ? 'Saving…' : pending ? 'Checking…' : 'Reassigning…') : pending ? 'Check status' : 'Confirm'}
-      </button>
+      {keepsEmployee && <select aria-label="Compaction window" title="Context size at which this chat compacts" value={compaction} disabled={locked}
+        className="h-8 min-w-0 rounded-md border border-[var(--aglit-line-soft)] bg-white px-2 text-xs shadow-sm [field-sizing:content] dark:bg-neutral-900"
+        onChange={event => setCompaction(event.target.value)}>
+        <option value="">Compaction</option>
+        <option value="default">Default</option>
+        {[100_000, 150_000, 200_000, 300_000, 500_000, 1_000_000].map(tokens =>
+          <option key={tokens} value={tokens}>{tokens >= 1_000_000 ? '1M' : `${tokens / 1000}K`} tokens</option>)}
+      </select>}
       {trailing}
+      <button type="submit" className={`${glassButtonClass} ${glassPrimaryClass} ml-auto shrink-0`}
+        disabled={locked || (keepsEmployee ? !selection.chatModel && !selection.reasoningEffort && !compaction : !target)}>
+        {busy ? (keepsEmployee ? 'Saving…' : pending ? 'Checking…' : 'Reassigning…') : pending ? 'Check status' : 'Reassign'}
+      </button>
     </div>
     {directory.isError && !listing && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">Could not load employees.</p>}
     {!onOutcome && <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />}

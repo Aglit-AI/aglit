@@ -28,6 +28,8 @@ export interface SanitizeArgsOptions {
   normalizeCodexModel?: (model: string | undefined) => string | null;
   /** Effective request/session/agent setting resolved for this invocation. */
   reasoningEffort?: string;
+  /** The chat's own compaction window in tokens; the provider default applies without it. */
+  autoCompactTokens?: number | null;
   useStdinForPrompt?: boolean;
   codexResumeSessionId?: string | null;
   grokResumeSessionId?: string | null;

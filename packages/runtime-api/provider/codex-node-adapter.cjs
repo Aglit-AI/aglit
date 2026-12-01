@@ -462,7 +462,9 @@ function createCodexSystemAdapter(bindings) {
             // poll `wait` every ~1s, re-sending the full context on each poll.
             sanitizedProviderArgs.push('-c', 'features.code_mode.enabled=false');
             sanitizedProviderArgs.push('-c', `features.code_mode.default_exec_yield_time_ms=${CODEX_EXEC_YIELD_MS}`);
-            sanitizedProviderArgs.push('-c', `model_auto_compact_token_limit=${CODEX_AUTO_COMPACT_TOKEN_LIMIT}`);
+            // The chat's own compaction window when it has one; the default otherwise.
+            const chatCompactTokens = options?.autoCompactTokens;
+            sanitizedProviderArgs.push('-c', `model_auto_compact_token_limit=${Number.isInteger(chatCompactTokens) && chatCompactTokens >= 50000 && chatCompactTokens <= 1000000 ? chatCompactTokens : CODEX_AUTO_COMPACT_TOKEN_LIMIT}`);
             sanitizedProviderArgs.push('-c', 'features.code_mode_only=false');
             const nativeIoEnabled = options?.codexNativeIoEnabled === true && !disableAllTools;
             if (nativeIoEnabled)

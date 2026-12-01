@@ -6130,6 +6130,8 @@ export interface SessionProviderSettingsPayload {
   chatEndpointId?: string;
   useModelProxy?: boolean;
   reasoningEffort?: ProviderModelSettings['reasoningEffort'] | null;
+  /** Context size at which the chat compacts; null clears it back to the provider default. */
+  autoCompactTokens?: number | null;
 }
 
 export async function updateSessionProviderSettings(
@@ -6176,6 +6178,11 @@ export async function updateSessionProviderSettings(
     if (Object.prototype.hasOwnProperty.call(providerSettings, 'reasoningEffort')) {
       nextProviderSettings.reasoningEffort = providerSettings.reasoningEffort ?? null;
       config.reasoningEffortOverride = providerSettings.reasoningEffort ?? null;
+    }
+    if (Object.prototype.hasOwnProperty.call(providerSettings, 'autoCompactTokens')) {
+      const tokens = providerSettings.autoCompactTokens;
+      if (typeof tokens === 'number' && Number.isInteger(tokens) && tokens >= 50_000 && tokens <= 1_000_000) nextProviderSettings.autoCompactTokens = tokens;
+      else delete nextProviderSettings.autoCompactTokens;
     }
     // Images use the chat's own model; drop the retired separate setting.
     delete nextProviderSettings.visionProvider;
