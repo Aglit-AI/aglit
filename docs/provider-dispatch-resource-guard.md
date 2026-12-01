@@ -8,12 +8,6 @@ above 32 MiB is truncated without making another large copy. Email routing stays
 independent of logging failures. This covers `email-relay-debug.log`, not session
 records or email contents used by tasks.
 
-On September 9, Milly's live log measured 3,504,668,010 bytes. A bounded tail
-contained repeated inbound-session resolution diagnostics, confirming ongoing
-growth in an unbounded debug log. A focused regression verifies oversized-file
-recovery and preservation of the next diagnostic record. Fleet runtime validation
-and deployment of this correction remain pending; this is not evidence that all
-memory or storage leaks are resolved.
 
 Provider dispatch performs a host resource-pressure check at the start of
 `ChatOrchestratorService.startInvocation`, before an adapter or model-proxy request is launched.
@@ -26,12 +20,6 @@ The latter excludes reclaimable memory and caused false 97–99% warnings during
 runtime refreshes. Unknown samples do not trigger memory warnings or admission
 blocks. CPU utilization and per-core saturation remain separate measurements.
 
-Local runtime validation on 2026-09-08 used `p1_system computer_metrics` through
-the existing SDK supervisor: the initial sample returned null memory values and
-the refreshed sample returned 65% used memory, 17.4% system CPU and zero saturated
-cores. Evidence: `/tmp/agle-memory-fixed-metrics.json` and
-`/tmp/agle-memory-fixed-metrics-warm3.json`. This is local evidence; production
-requires the subsequent managed rollout.
 
 ```mermaid
 sequenceDiagram
@@ -84,7 +72,7 @@ Thresholds can be overridden with:
 CPU requires both system-wide and per-core saturation to avoid false positives from a single hot
 core. Memory pressure is independently sufficient.
 
-## Operational evidence
+## Diagnostics
 
 Warning logs use the `[ProviderDispatchResourceGuard]` prefix and include the sampled CPU,
 saturated-core count, memory percentage, guard mode, session ID, and provider. This makes a
