@@ -6,6 +6,7 @@ import { rememberNativeMemoryClientEnrollment, recordNativeMemoryEnrollmentRefre
 import { issueClientEnrollment, refreshClientEnrollmentRoster, verifyEnrollmentRequest, type EnrollmentTeam } from '../services/remote/remote-client-enrollment';
 import { currentEnrollmentTeam } from '../services/remote/team-enrollment-trust';
 import { broadcastClientEnrollment } from '../services/remote/team-enrollment-broadcast';
+import { enrollmentPredatesRemoval } from '../services/remote/team-member-removal';
 import { broadcastClientKeyRevocation } from '../services/remote/device-trust-revocation';
 import { Response } from 'express';
 import { createHash } from 'node:crypto';
@@ -860,10 +861,14 @@ const handleRemoteDevicePairing = async (
     let enrollmentIssueStage = 'team_roster';
     res.locals.clientEnrollment = await (async () => {
       const storage = getStorageManager();
-      const team = body.teamEnrollment ?? await currentEnrollmentTeam(storage, deviceId);
+      const team: EnrollmentTeam | null = body.teamEnrollment ?? await currentEnrollmentTeam(storage, deviceId);
+      // An invited member's one approval covers the team's computers, like the owner's.
+      enrollmentIssueStage = 'account_access';
+      const acceptedMember = Boolean(team?.account && team.account !== authenticatedEmail) &&
+        await isCurrentEmailAllowed(req, authenticatedEmail, normalizeAllowedEmailPatterns({ allowedEmailPatterns: [] }));
       enrollmentIssueStage = 'certificate';
       const certificate = await issueClientEnrollment({ profile: storage.userDataPath,
-        deviceId, account: authenticatedEmail, team,
+        deviceId, account: authenticatedEmail, team, acceptedMember,
         clientInstanceId: binding.clientInstanceId, signingPublicKey: binding.clientSigningPublicKey,
         signingKeyAlgorithm: body.signingKeyAlgorithm!, encryptionPublicKey: binding.clientEncryptionPublicKey,
         ...(body.teamEnrollment ? { teamRequestId: body.teamEnrollment.requestId, ...(body.teamEnrollment.security ? {security:body.teamEnrollment.security} : {}) } : {}) });
@@ -974,8 +979,9 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
         enrollmentStage='team';
         const storage = getStorageManager(), team = await currentEnrollmentTeam(storage, deviceId, true);
         enrollmentStage='certificate';
+        // This account passed isCurrentEmailAllowed above.
         const certificate = await issueClientEnrollment({ profile: storage.userDataPath, deviceId,
-          account: trustedOAuthEmail, team, clientInstanceId,
+          account: trustedOAuthEmail, team, acceptedMember: true, clientInstanceId,
           signingPublicKey: session.signingPublicKey!, signingKeyAlgorithm: session.signingKeyAlgorithm!,
           encryptionPublicKey: session.encryptionPublicKey! });
         if (certificate && team) await broadcastClientEnrollment(storage, certificate, team).catch(() => undefined);
@@ -1059,8 +1065,10 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       unavailableOnError = true;
       const accountAllowed = team?.account === trustedOAuthEmail || await isCurrentEmailAllowed(req, trustedOAuthEmail,
         normalizeAllowedEmailPatterns({ allowedEmailPatterns: [] }));
+      const removedSinceApproval = team !== null && team.account !== trustedOAuthEmail &&
+        await enrollmentPredatesRemoval(getStorageManager(), team.teamId, trustedOAuthEmail, certificate.issuedAt);
       unavailableOnError = false;
-      if (!accountAllowed) throw new Error('Enrollment account denied');
+      if (!accountAllowed || removedSinceApproval) throw new Error('Enrollment account denied');
 
       stage = 'session_mint';
       unavailableOnError = true;

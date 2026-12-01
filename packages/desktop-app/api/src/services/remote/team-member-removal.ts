@@ -3,6 +3,8 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 import { getPublicApiBaseUrl } from '../../config/remote-config';
 import { readRemoteDeviceIdentity } from './remote-device-identity';
 import { approvedEnrollmentTeam } from './team-enrollment-state';
+import { personalDeviceEnrollmentTeam } from './personal-device-enrollment';
+import { teamRemovedMembersPath } from './team-enrollment-route';
 import type { RemoteSessionService } from './remote-session-service';
 
 /**
@@ -15,7 +17,9 @@ import type { RemoteSessionService } from './remote-session-service';
 const RECONCILE_INTERVAL_MS = 2 * 60_000;
 const RETRY_AFTER_FAILURE_MS = 60_000;
 const namespace = 'security/team-member-removals';
+const cutoffNamespace = 'security/team-member-removal-cutoffs';
 type Applied = Record<string, string>;
+type Cutoffs = Record<string, number>;
 const state = new WeakMap<FileStorageManager, { nextAt: number; running?: Promise<number> }>();
 
 const EMAIL = /^[^\s@]{1,200}@[^\s@]{1,120}$/;
@@ -34,17 +38,27 @@ function parseRemoved(value: unknown): Array<{ email: string; revokedAt: string 
   });
 }
 
+/** A grant approved before the member's latest known removal stays unusable after a new
+ * invitation, including on a computer that member never opened and so holds no key to revoke. */
+export async function enrollmentPredatesRemoval(storage: FileStorageManager, teamId: string,
+  account: string, issuedAt: number): Promise<boolean> {
+  const cutoff = (await storage.get<Cutoffs>(cutoffNamespace, teamId))?.[account.trim().toLowerCase()];
+  return cutoff !== undefined && issuedAt <= cutoff;
+}
+
 /** Revoke removed members' keys now. Returns how many accounts were newly revoked. */
 export async function reconcileRemovedTeamMembers(storage: FileStorageManager, deviceId: string,
   sessions: RemoteSessionService): Promise<number> {
-  const team = await approvedEnrollmentTeam(storage);
+  // Same roster that issues member grants, so every grant has a working removal path.
+  const team = await approvedEnrollmentTeam(storage) ?? await personalDeviceEnrollmentTeam(storage, deviceId);
   if (!team?.teamId) return 0;
+  const owner = team.account?.trim().toLowerCase();
+  if (!owner) throw new Error('Team owner account unavailable');
   const identity = await readRemoteDeviceIdentity(storage.userDataPath);
   const result = await signedManagedDeviceRequest({ baseUrl: getPublicApiBaseUrl(),
-    path: `/remote-access/api/teams/${encodeURIComponent(team.teamId)}/removed-members`, method: 'GET',
+    path: teamRemovedMembersPath(team.teamId), method: 'GET',
     deviceId, privateKey: identity.key.export({ type: 'pkcs8', format: 'pem' }).toString(), timeoutMs: 5000 });
   const removed = parseRemoved(result);
-  const owner = team.account.trim().toLowerCase();
   const applied = await storage.get<Applied>(namespace, team.teamId) ?? {};
   let count = 0;
   for (const { email, revokedAt } of removed) {
@@ -54,6 +68,10 @@ export async function reconcileRemovedTeamMembers(storage: FileStorageManager, d
     const stamp = revokedAt ?? 'legacy';
     if (applied[email] === stamp) continue;
     const cutoff = revokedAt ? Math.min(Date.parse(revokedAt), Date.now()) : Date.now();
+    // Refuse older grants before ending sessions, so one cannot open a new session meanwhile.
+    const cutoffs = await storage.get<Cutoffs>(cutoffNamespace, team.teamId) ?? {};
+    cutoffs[email] = Math.max(cutoffs[email] ?? 0, cutoff);
+    await storage.put(cutoffNamespace, team.teamId, cutoffs);
     await sessions.revokeAccount(email, cutoff, `team_removal:${team.teamId}`);
     applied[email] = stamp;
     await storage.put(namespace, team.teamId, applied);

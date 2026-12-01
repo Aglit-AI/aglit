@@ -33,8 +33,12 @@ export async function issueClientEnrollment(input: {
   encryptionPublicKey: string;
   teamRequestId?: string;
   security?: RemoteClientEnrollment['security'];
+  /** Only after this request's account passed the current team membership check.
+   * Otherwise a Personal roster issues grants for its owner alone. */
+  acceptedMember?: boolean;
 }): Promise<RemoteClientEnrollment | null> {
-  if (input.team?.account && input.team.account !== input.account) throw new Error('Native enrollment account changed');
+  if (input.team?.account && input.team.account !== input.account && input.acceptedMember !== true)
+    throw new Error('Native enrollment account changed');
   const trusted = await trustedComputers(input.profile, input.deviceId, input.team);
   if (!trusted) return null;
   const issuedAt = Date.now();
@@ -50,12 +54,12 @@ export async function issueClientEnrollment(input: {
   return certificate;
 }
 
-/** Update the peer roster after proof of the same browser key, preserving its approval window. */
+/** Update the peer roster after proof of the same browser key, preserving its approval window.
+ * The caller has already checked this account's current access to the computer. */
 export async function refreshClientEnrollmentRoster(
   profile: string, deviceId: string, team: EnrollmentTeam | null, original: RemoteClientEnrollment
 ): Promise<RemoteClientEnrollment> {
-  if (original.teamRequestId || original.security || team?.teamId !== original.teamId ||
-      (team.account && team.account !== original.account)) return original;
+  if (original.teamRequestId || original.security || team?.teamId !== original.teamId) return original;
   const trusted = await trustedComputers(profile, deviceId, team);
   if (!trusted || trusted.computers.length < 2 || (
     original.computers.length === trusted.computers.length &&
@@ -68,6 +72,8 @@ export async function refreshClientEnrollmentRoster(
   return current;
 }
 
+/** Proves the grant and key possession only. The caller must then require that the
+ * account owns the roster or is currently an accepted team member. */
 export async function verifyEnrollmentRequest(input: {
   profile: string; deviceId: string; account: string; team: EnrollmentTeam | null;
   request: RemoteClientEnrollmentRequest;
@@ -76,7 +82,6 @@ export async function verifyEnrollmentRequest(input: {
   if (!request || Object.keys(request).length !== 2 || !request.certificate || !request.proof ||
     Object.keys(request.proof).sort().join(',') !== 'nonce,signature,timestamp') throw new Error('Invalid enrollment request');
   const certificate = request.certificate;
-  if (input.team?.account && input.team.account !== input.account) throw new Error('Native enrollment account changed');
   const trusted = await trustedComputers(input.profile, input.deviceId, input.team);
   if (!trusted) throw new Error('Enrollment roster unavailable');
   if (certificate.teamId !== trusted.teamId) throw new Error('Enrollment team changed');

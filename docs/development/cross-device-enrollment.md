@@ -23,6 +23,14 @@ broadcasts it through the existing signed, sealed employee communication channel
 A provider roster cannot install peer trust. A computer without existing team
 trust fails closed rather than trusting server-supplied keys.
 
+A Personal team roster belongs to its owner account. Invited members use it too:
+the approving computer issues a member grant only after the current membership
+check passes, and every computer repeats that check before it accepts the grant.
+Other uses of the Personal roster stay owner-only. Each computer reads removed
+members for the same roster, ends their sessions and keys, and saves a removal
+time. Grants approved at or before that time stay refused after a new invitation.
+A key revoked on a computer still needs that computer’s own code.
+
 The broadcast permits four concurrent sends within a 1.5-second total budget.
 Enrollment does not open sessions to every peer or wait for offline computers.
 The client retains its signed certificate and supplies it with a fresh possession
