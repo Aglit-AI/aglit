@@ -2336,17 +2336,6 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
   border-radius: inherit !important;
 }
 
-[data-aglit-dim-desktop-stream='true'] .aglit-new-chat-stream-primary
-  [data-aglit-stream-type='desktop']:not([data-aglit-stream-fullscreen='true'])
-  [data-testid='webrtc-live-stream-surface']::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 11;
-  background: rgb(0 0 0 / 12%);
-  pointer-events: none;
-}
-
  .aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-interactive-container'],
  .aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-surface'] {
    border-radius: inherit;

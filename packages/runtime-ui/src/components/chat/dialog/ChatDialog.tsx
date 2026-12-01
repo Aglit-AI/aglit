@@ -3185,7 +3185,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [checklistAction, setChecklistAction] = useState<'cancel' | 'complete' | null>(null);
   // The task this chat just completed; its rating step stays until rated.
   const [ratingTaskId, setRatingTaskId] = useState<string | null>(null);
-  const { data: persistedTaskMetadata, refetch: refreshReviewStatus } = usePersistedTaskMetadata({
+  const { data: persistedTaskMetadata, isPending: taskMetadataPending, refetch: refreshReviewStatus } = usePersistedTaskMetadata({
     taskId: linkedTaskId,
     sessionId: sessionTitleSource?.id ?? sessionId,
     employeeId,
@@ -7426,6 +7426,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             queuedMessages,
             taskId: linkedTaskId || undefined,
             humanCompletedAt: persistedTaskMetadata?.humanCompletedAt,
+            completionPending: Boolean(linkedTaskId && taskMetadataPending),
             dialogProps: {
               sessionId: sessionIdForStreams,
               quickActions: linkedTaskId && employeeId && sessionIdForStreams && !nativeHistoryReadOnly && persistedTaskMetadata?.status !== 'completed' && persistedTaskMetadata?.status !== 'cancelled' ? (

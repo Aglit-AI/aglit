@@ -138,8 +138,20 @@ const WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT = 8;
 const WEBRTC_MEDIA_TRANSPORT_STALL_MS = 30_000;
 const MOBILE_WEBRTC_HANDSHAKE_TIMEOUT_MS = 180_000;
 const MOBILE_WEBRTC_INITIAL_ICE_GATHERING_TIMEOUT_MS = 3_000;
+// The host sends screen audio and video in one media stream. A browser plays the
+// tracks of one stream in sync, so it holds each video frame until the audio buffer
+// catches up: measured 275 ms from frame arrival to display, against 29 ms for a
+// video-only remote desktop. Interactive control needs the frame at once, so give the
+// audio its own stream id; both tracks still play, only the lip-sync hold is removed.
+const separateRemoteAudioSync = (sdp: string): string =>
+  sdp.split(/(?=^m=)/m).map(section => section.startsWith('m=audio')
+    ? section
+        .replace(/^(a=msid:)(\S+)/gm, '$1$2-audio')
+        .replace(/^(a=ssrc:\d+ msid:)(\S+)/gm, '$1$2-audio')
+    : section).join('');
+
 const sanitizeRemoteAnswerSdp = (sdp: string): string =>
-  sdp.replace(/^a=max-message-size:.*(?:\r?\n)?/gm, '');
+  separateRemoteAudioSync(sdp.replace(/^a=max-message-size:.*(?:\r?\n)?/gm, ''));
 
 const DESKTOP_SCREEN_CONTENT_START_BITRATE_KBPS = 12_000;
 const DESKTOP_SCREEN_CONTENT_MAX_BITRATE_KBPS = 50_000;
