@@ -32,6 +32,8 @@ const providerOf = (chat: { provider?: string }): RecoverableProvider =>
 const providerField = (provider: RecoverableProvider) => (provider === 'claude' ? { provider } as const : {});
 const RECOVERY_RETRY_MIN_MS = 10_000;
 const RECOVERY_RETRY_MAX_MS = 5 * 60_000;
+// Launches that never start a provider turn give up after this many tries.
+const RECOVERY_MAX_ATTEMPTS = 6;
 const PENDING_APPROVAL_RECHECK_MS = 30_000;
 const identifier = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,255}$/;
 const validId = (value: unknown): value is string => typeof value === 'string' && identifier.test(value);
@@ -253,6 +255,12 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
             typeof chat.nextRecoveryAt === 'number' && Number.isFinite(chat.nextRecoveryAt)
               ? Math.min(chat.nextRecoveryAt, Date.now() + RECOVERY_RETRY_MAX_MS) : 0) - Date.now());
         if (wait > 0) { schedule(wait); continue; }
+        if ((chat.recoveryAttempts ?? 0) >= RECOVERY_MAX_ATTEMPTS) {
+          console.warn('[Update chat recovery] Giving up on the saved chat after', RECOVERY_MAX_ATTEMPTS,
+            'launches that did not start', chat.sessionId);
+          remove(chat);
+          continue;
+        }
         const approvals = container.resolve(PausedToolService);
         await approvals.ensureStorageLoaded();
         if (stopped) return;
@@ -296,18 +304,21 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
           if (stopped || inspect(chat)?.threadId !== chat.threadId ||
               hasProviderInvocationOwnerForSession(chat.sessionId)) continue;
         }
-        // Keep the receipt until the turn finishes or reaches a user hold.
-        // A provider can emit its first stream event and still fail to resume.
+        // Deliver the restart notice once per interrupted turn. A started turn is
+        // owned by the normal provider lifecycle, which retries its own failures.
+        // Keeping the receipt after a start re-sent the notice every few minutes
+        // whenever the resumed turn ended without a durable completion marker.
         retryDelay = deferRetry(chat);
         const provider = providerOf(chat);
-        await invokeSession({
+        const started = await invokeSession({
           employeeId: chat.employeeId, sessionId: chat.sessionId, provider,
           query: recoveryPrompt, suppressUserMessageLog: true, recordUserMessage: false,
           isRecoverySession: true, returnAfterStart: true,
           // Claude reads its saved conversation from the session; inspect() verified it matches.
           ...(provider === 'codex' ? { codexResumeSessionId: chat.threadId } : {}),
         });
-        if (!hasProviderInvocationOwnerForSession(chat.sessionId)) schedule(retryDelay);
+        if (started) remove(chat);
+        else if (!hasProviderInvocationOwnerForSession(chat.sessionId)) schedule(retryDelay);
       } catch (error) {
         // Inspection/storage can fail before launch too. Keep a memory delay even
         // when persisting the receipt fails; never drop the original receipt.
