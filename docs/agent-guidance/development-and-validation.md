@@ -88,7 +88,7 @@ or Host reload does not prove guest HMR or backend replacement. Preserve the
 original signed helpers, account/profile, source admission and generation drain
 guards. Never patch a live `host-builds/<hash>` directory.
 
-The separate [local packaged guest producer](../../packages/host-app/dev/local-packaged-customer-guest.cjs)
+The separate [local packaged guest producer](../../packages/desktop-app/controller-dev/local-packaged-customer-guest.cjs)
 builds the production entry with `NODE_ENV=production`, runs `build:ui` plus the
 API and Electron builders, and packages static assets into the signed app's
 ASAR. This packaged guest provides **neither renderer nor API HMR**. Use it for
