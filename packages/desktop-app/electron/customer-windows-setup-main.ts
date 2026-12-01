@@ -360,6 +360,10 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       } catch (error) {
         const failure = customerWindowsSetupSaveFailure(stage, error);
         console.error(JSON.stringify(failure));
+        // The contract above carries only a class and code. Log the error text
+        // too so a transient model-check failure can be diagnosed. No credentials.
+        console.warn(JSON.stringify({ kind: 'aglit-windows-setup-save-error-v1', stage,
+          error: error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 300) : 'unknown' }));
         throw new Error(customerWindowsSetupSaveFailureMessage(failure));
       }
     }

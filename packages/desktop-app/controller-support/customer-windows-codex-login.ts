@@ -117,8 +117,12 @@ export async function loginCustomerWindowsCodex(options:{profile:string;assertOw
   // possible and a failure there is logged rather than discarding the login.
   if((await fs.promises.realpath(directory)).toLowerCase()===directory.toLowerCase()&&!(await fs.promises.lstat(directory)).isSymbolicLink()){
    await fs.promises.rm(path.join(codex,'auth.json'),{force:true});
-   try{await fs.promises.rm(directory,{recursive:true,maxRetries:5,retryDelay:400});}
-   catch(error){logStage(options.profile,'cleanup-deferred',{error:errorName(error)});}
+   // Removing a still-locked browser profile retries file by file and can block
+   // for minutes, holding the saved login back. Remove it in the background.
+   logStage(options.profile,'cleanup-start');
+   void fs.promises.rm(directory,{recursive:true,maxRetries:5,retryDelay:400}).then(
+    ()=>logStage(options.profile,'cleanup-done'),
+    error=>logStage(options.profile,'cleanup-deferred',{error:errorName(error)}));
   }
  }
 }

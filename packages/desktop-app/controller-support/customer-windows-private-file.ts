@@ -39,13 +39,13 @@ public static class AglitPrivateGuestFile {
  // Only exact public baseline bytes in their original private installation may
  // migrate the elevated creator's Administrators owner. No ACE is broadened.
  public static void RepairBaselineOwner(string root,string file,string sid,long bytes,string sha256) {
-  if(Path.GetFullPath(root)!=root||Path.GetFullPath(file)!=file||!file.StartsWith(root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)||bytes<0||bytes>8589934592L||sha256==null||!System.Text.RegularExpressions.Regex.IsMatch(sha256,"^[a-f0-9]{64}$"))throw new InvalidOperationException("Pinned original baseline required");
+  if(Path.GetFullPath(root)!=root||Path.GetFullPath(file)!=file||!file.StartsWith(root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)||bytes<0||bytes>8589934592L||sha256==null||!System.Text.RegularExpressions.Regex.IsMatch(sha256,"^[a-f0-9]{64}$"))throw new InvalidOperationException("Pinned original baseline path required");
   var parents=new System.Collections.Generic.List<SafeFileHandle>();
   try{string at=root;var parent=Held(at,0xA0080,true);parents.Add(parent);CheckedOwner(parent,sid,true);
    string relative=Path.GetDirectoryName(file).Substring(root.Length);foreach(string part in relative.Split(new char[]{'\\'},StringSplitOptions.RemoveEmptyEntries)){at=Path.Combine(at,part);parent=Held(at,0xA0080,true);parents.Add(parent);CheckedOwner(parent,sid,false);}
    using(SafeFileHandle handle=Held(file,0x800A0080,false)){
-    CheckedOwner(handle,sid,false);Info before;if(!GetFileInformationByHandle(handle,out before)||(((long)before.HighSize<<32)|before.LowSize)!=bytes)throw new InvalidOperationException("Pinned original baseline required");
-    using(var stream=new FileStream(handle,FileAccess.Read)){using(var hash=System.Security.Cryptography.SHA256.Create()){if(BitConverter.ToString(hash.ComputeHash(stream)).Replace("-","").ToLowerInvariant()!=sha256)throw new InvalidOperationException("Pinned original baseline required");}
+    CheckedOwner(handle,sid,false);Info before;if(!GetFileInformationByHandle(handle,out before)||(((long)before.HighSize<<32)|before.LowSize)!=bytes)throw new InvalidOperationException("Pinned original baseline size required actual "+(((long)before.HighSize<<32)|before.LowSize)+" expected "+bytes);
+    using(var stream=new FileStream(handle,FileAccess.Read)){using(var hash=System.Security.Cryptography.SHA256.Create()){if(BitConverter.ToString(hash.ComputeHash(stream)).Replace("-","").ToLowerInvariant()!=sha256)throw new InvalidOperationException("Pinned original baseline checksum required");}
      foreach(var directory in parents)SetGuestOwner(directory,sid);SetGuestOwner(handle,sid);
      Info after;if(!GetFileInformationByHandle(handle,out after)||before.Volume!=after.Volume||before.HighIndex!=after.HighIndex||before.LowIndex!=after.LowIndex||before.HighSize!=after.HighSize||before.LowSize!=after.LowSize||before.Written.dwHighDateTime!=after.Written.dwHighDateTime||before.Written.dwLowDateTime!=after.Written.dwLowDateTime)throw new InvalidOperationException("Pinned original baseline changed");
     }

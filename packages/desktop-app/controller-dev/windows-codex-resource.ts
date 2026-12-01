@@ -9,6 +9,9 @@ import {customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts
 
 declare const __AGLIT_WINDOWS_SOURCE_STORE_PACKAGE__:string;
 const original=JSON.parse(__AGLIT_WINDOWS_SOURCE_STORE_PACKAGE__) as Readonly<{name:string;fullName:string;root:string;signatureKind:number}>;
+// File identities whose full bytes already matched the reviewed digest in this process.
+// Any replacement or rewrite changes the stamp and forces a fresh full hash.
+const verifiedStamps=new Set<string>();
 /** Public vendor software only, from the original admitted Store package.
  * This adapter is selected only by the registered source-development compiler. */
 function assertSource(){
@@ -28,8 +31,12 @@ async function open(signal?:AbortSignal){
  try{
   const initial=await held.stat({bigint:true});if(!initial.isFile()||initial.nlink<1n||initial.size!==BigInt(customerWindowsCodexRelease.bytes)||stamp(initial)!==stamp(named))throw Error('Exact reviewed source Codex resource required');
   const assertCurrent=async()=>{signal?.throwIfAborted();assertSource();if(closed||stamp(await held.stat({bigint:true}))!==stamp(initial)||stamp(await fs.promises.lstat(file,{bigint:true}))!==stamp(initial))throw Error('Original source Codex resource changed');};
-  const hash=createHash('sha256');let bytes=0;for await(const part of held.createReadStream({start:0,end:customerWindowsCodexRelease.bytes-1,autoClose:false,signal})){bytes+=part.length;hash.update(part);}
-  if(bytes!==customerWindowsCodexRelease.bytes||hash.digest('hex')!==customerWindowsCodexRelease.sha256)throw Error('Reviewed original source Codex bytes required');
+  if(!verifiedStamps.has(stamp(initial))){
+   // Large reads: default 64 KiB chunks made this multi-hundred-MB hash take many minutes.
+   const hash=createHash('sha256');let bytes=0;for await(const part of held.createReadStream({start:0,end:customerWindowsCodexRelease.bytes-1,autoClose:false,signal,highWaterMark:8*1024*1024})){bytes+=part.length;hash.update(part);}
+   if(bytes!==customerWindowsCodexRelease.bytes||hash.digest('hex')!==customerWindowsCodexRelease.sha256)throw Error('Reviewed original source Codex bytes required');
+   verifiedStamps.add(stamp(initial));
+  }
   await assertCurrent();return{path:file,assertCurrent,close};
  }catch(error){await close();throw error;}
 }

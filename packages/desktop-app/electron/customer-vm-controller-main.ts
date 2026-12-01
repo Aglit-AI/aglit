@@ -52,6 +52,7 @@ import { mountCustomerControllerAccounts } from '../controller-support/customer-
 import { mountCustomerSetup, isCustomerMacSetup } from '../controller-support/customer-setup-main';
 
 import { mountCustomerWindowsFirstPartySetup } from './customer-windows-setup-main';
+import { windowsNpmGuestApplication } from './windows-npm-guest-application';
 import { assertCustomerWindowsGuestUiRelaysClosed } from '../controller-support/customer-windows-guest-ui-native';
 import { startCustomerGuestModelSelection } from '../controller-support/customer-guest-model-selection';
 import { LocalMacGuestController } from './local-mac-guest';
@@ -419,7 +420,8 @@ async function startController() {
     }
 
   } else if (process.platform === 'win32') {
-    setup = mountCustomerWindowsFirstPartySetup({ registerIpc:false,
+    const npmGuest = windowsNpmGuestApplication(() => assertRuntime());
+    setup = mountCustomerWindowsFirstPartySetup({ registerIpc:false, ...(npmGuest ? { developmentApplication: npmGuest } : {}),
       window:()=>window.isDestroyed()?null:window,origin,
       active:()=>!updating&&!closing&&!quitting&&(!standby||standby.active()),
       onGuestReady:async(connection,reconnecting)=>{nativeSdk.revoke();const old=product;product=connection;await old?.detach?.();if(!isCustomerHostLocalVmSettingsEntry(window.webContents.getURL(),entry)&&(!reconnecting||new URL(window.webContents.getURL()).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN))await showPrimary();},

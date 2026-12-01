@@ -7,7 +7,7 @@ import path from 'node:path';
 import { isPrivateCustomerProfile } from '../electron/customer-host-package';
 import { ensureCustomerWindowsPrivateDirectory } from '../controller-support/customer-windows-guest-custody';
 import { customerMiniComputerArgument } from '../../host-setup-shared/src/contracts/customer-mini-computers';
-import { customerMiniComputers } from '../controller-support/customer-mini-computers';
+import { customerMiniComputerDeleted, customerMiniComputers } from '../controller-support/customer-mini-computers';
 import { hostDevelopmentRoot } from './profile';
 
 let selected: string | undefined;
@@ -40,6 +40,15 @@ export async function configureWindowsDevelopment() {
     });
     if (existing.length > 1) throw Error('Multiple existing development computers; select one with --aglit-mini-computer=<UUID>');
     if (existing.length === 1) id = existing[0].id;
+    // A deleted checkout root never reopens; continue with the newest live
+    // computer created from it instead of looping on the tombstone.
+    if (!id && customerMiniComputerDeleted(root)) {
+      const live = customerMiniComputers(root, () => {
+        if (app.isPackaged || process.env.NODE_ENV !== 'development') throw Error('Native development selection required');
+      }).list().filter(computer => computer.id);
+      if (live.length > 1) throw Error('Multiple development computers; select one with --aglit-mini-computer=<UUID>');
+      if (live.length === 1) id = live[0].id;
+    }
   }
   if(create.length)id=(await customerMiniComputers(root,()=>{if(app.isPackaged||process.env.NODE_ENV!=='development')throw Error('Native development allocation required');}).create()).id;
   selected = id ? customerMiniComputers(root, () => {
