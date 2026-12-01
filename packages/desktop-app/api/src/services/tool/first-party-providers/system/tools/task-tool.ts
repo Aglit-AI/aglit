@@ -694,6 +694,26 @@ async function paceAgentTaskPoll(sessionId: unknown, taskId: unknown, context?: 
   }
   if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
 }
+/**
+ * Why a task cannot be ended from this chat, or undefined when it can. The rule is
+ * unchanged; each case now says what blocked it, because one shared sentence left
+ * people (and us) unable to tell a stale card from a task that lives elsewhere.
+ */
+function terminationRefusal(task: Task, employeeId: string | undefined, contextSessionId: string | undefined,
+  sessionId: string): string | undefined {
+  if (!employeeId || contextSessionId !== sessionId)
+    return 'This task can only be ended from its own chat. Open the task chat and cancel it there.';
+  if (getTaskDefinitionEmployeeId(task) !== employeeId)
+    return 'This task belongs to another employee. Cancel it from that employee.';
+  if (task.isSystemTask) return 'System tasks cannot be cancelled.';
+  if (task.kind === 'project') return 'A project is closed from its project page, not cancelled from a chat.';
+  if (task.delegatedExecution?.role === 'manager')
+    return 'This task is being run by another employee. Cancel it from the chat of the employee doing the work.';
+  if (![task.chatSessionId, task.latestRunChatSessionId].includes(sessionId))
+    return 'This card is from an earlier run of the task. Open the task\'s latest chat and cancel it there.';
+  return undefined;
+}
+
 export class TaskTool extends BaseTool {
   constructor(
     private readonly taskService: TaskService,
@@ -2990,11 +3010,8 @@ this.notifyTaskCreated(
     context: ToolExecutionContext | undefined, storage: FileStorageManager): Promise<CallToolResult> {
     const sessionId = args.complete_session_id as string;
     const employeeId = context?.employeeId;
-    if (!employeeId || context?.sessionId !== sessionId || getTaskDefinitionEmployeeId(task) !== employeeId ||
-        task.isSystemTask || task.kind === 'project' || task.delegatedExecution?.role === 'manager' ||
-        ![task.chatSessionId, task.latestRunChatSessionId].includes(sessionId)) {
-      return this.createErrorResult('The original employee and task chat are required to terminate this task.');
-    }
+    const refusal = terminationRefusal(task, employeeId, context?.sessionId, sessionId);
+    if (refusal) return this.createErrorResult(refusal);
     assertCanonicalChatScope({
       userDataPath: storage.userDataPath,
       sessionId, authorizedEmployeeId: employeeId,
@@ -3081,11 +3098,8 @@ this.notifyTaskCreated(
     const terminatingSession = args.complete_session_id;
     const employeeId = args._contextEmployeeId;
     if (terminatingSession) {
-      if (!employeeId || args._contextSessionId !== terminatingSession || getTaskDefinitionEmployeeId(task) !== employeeId ||
-          task.isSystemTask || task.kind === 'project' || task.delegatedExecution?.role === 'manager' ||
-          ![task.chatSessionId, task.latestRunChatSessionId].includes(terminatingSession)) {
-        return this.createErrorResult('The original employee and task chat are required to terminate this task.');
-      }
+      const refusal = terminationRefusal(task, employeeId, args._contextSessionId, terminatingSession);
+      if (refusal) return this.createErrorResult(refusal);
       const { userDataPath } = container.resolve(FileStorageManager);
       assertCanonicalChatScope({
         userDataPath,
