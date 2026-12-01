@@ -60,7 +60,10 @@ function native(){
   need(!result.error&&!result.signal&&result.status===0&&!result.stderr,label+' inventory incomplete');
   return result.stdout;
  };
- return scan('/bin/ps',['-axo','args='],'Process')+'\n'+scan('/usr/sbin/lsof',['-nP','-Fpn'],'Open-file');
+ // -w: lsof warns on stderr about file systems it cannot stat (a stalled network
+ // project mount, for one). Software lives on the local volume, and one such warning
+ // used to abandon the whole pass, so superseded runtimes were never collected.
+ return scan('/bin/ps',['-axo','args='],'Process')+'\n'+scan('/usr/sbin/lsof',['-w','-nP','-Fpn'],'Open-file');
 }
 function software(p,lane,environment){
  directory(p);const names=fs.readdirSync(p),allowed=lane==='runtimes'?['runtime','.DS_Store']:['node_modules','package.json','package-lock.json','.DS_Store'];
