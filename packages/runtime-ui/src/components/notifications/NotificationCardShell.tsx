@@ -94,7 +94,8 @@ export function NotificationCardHeader({ title, status, at, scope, identity, err
     <div className={`${notificationCaptionClass} flex min-w-0 items-center gap-1.5`}>
       <NotificationTime at={time} loading={chat.isLoading} />
       <span aria-hidden="true">·</span>
-      <HoverScrollTitle className="flex-1" label={metadata} tapToScroll>{metadata}</HoverScrollTitle>
+      {/* The to-do button sits right after the status text, not at the far edge of the card. */}
+      <HoverScrollTitle className="min-w-0 shrink" label={metadata} tapToScroll>{metadata}</HoverScrollTitle>
       {scope && <HeaderTodos scope={scope} />}
     </div>
     {employeeUnavailable && <p className={notificationCaptionClass}>{employeeUnavailable}</p>}

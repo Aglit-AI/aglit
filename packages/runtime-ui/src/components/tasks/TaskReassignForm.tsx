@@ -1,7 +1,10 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { glassButtonClass, glassPrimaryClass } from '../glass/LiquidGlass';
 import type { ProviderModelSettings } from '@aglit-ai/types';
-import { ChatModelPicker } from '../chat/shared/ChatModelPicker';
+import { ChatModelPicker, saveChatModelSelection } from '../chat/shared/ChatModelPicker';
+import { peekRemoteDeviceInventory } from '../../stores/remoteDeviceInventory';
+import { getDeviceEmployeeEmployeeId, toEmployeeNameFromDevice } from '../aglit/RemoteEmployeeSelector.model';
+import type { RemoteHeaderDeviceOption } from '../aglit/RemoteDeviceSelector';
 import { useQuery } from '@tanstack/react-query';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { primaryApprovalActionClass } from '../approvalActionStyles';
@@ -47,7 +50,8 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
   trailing?: ReactNode;
 }) {
   const { deviceId, employeeId } = scope;
-  const [destination, setDestination] = useState('');
+  // Inline starts on the chat's own employee: Confirm then changes the model without moving the chat.
+  const [destination, setDestination] = useState(inline ? employeeId : '');
   const [confirmedEmployee, setConfirmedEmployee] = useState<{ id: string; name: string } | null>(null);
   const [selection, setSelection] = useState<ProviderModelSettings>({});
   const model = selection.chatModel ?? '';
@@ -102,6 +106,22 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
       };
     },
   });
+  // The device inventory the new-chat employee selector already holds lists everyone at once;
+  // the computer's own answer replaces it and adds why an employee cannot take the work.
+  const seeded = (() => {
+    if (!inline || directory.data) return undefined;
+    const cached = (peekRemoteDeviceInventory() as { devices?: RemoteHeaderDeviceOption[] } | null | undefined)?.devices;
+    if (!cached?.length) return undefined;
+    const people = cached.map(device => [getDeviceEmployeeEmployeeId(device) || '', { name: toEmployeeNameFromDevice(device), deviceId: device.deviceId }] as [string, { name: string; deviceId: string }])
+      .filter(([id, entry]) => id && entry.deviceId);
+    return {
+      currentEmployeeName: people.find(([id]) => id === employeeId)?.[1].name,
+      employees: people.filter(([id, entry]) => id !== employeeId && entry.deviceId !== deviceId).sort((left, right) => left[1].name.localeCompare(right[1].name)),
+      blocked: [] as Array<readonly [string, { name: string; reason: string }]>,
+      unavailable: [] as Array<[string, { name: string; reason: string }]>,
+    };
+  })();
+  const listing = directory.data ?? seeded;
   const show = (next: ActionOutcome | null) => onOutcome ? onOutcome(next) : setOutcome(next);
 
   const reassign = async (destinationId = destination) => {
@@ -161,7 +181,23 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
   };
 
   const locked = disabled || busy;
-  const target = directory.data?.employees.find(([id]) => id === destination)?.[1];
+  const keepsEmployee = inline && destination === employeeId;
+  const changeModelHere = async () => {
+    if (disabled || transferBusy.current) return;
+    transferBusy.current = true;
+    setBusy(true); onBusyChange?.(true);
+    show({ action: 'reassign', result: 'pending', message: 'Saving the model…' });
+    try {
+      await saveChatModelSelection(employeeId, deviceId, scope.sessionId, selection);
+      show({ action: 'reassign', result: 'ok', message: 'Model and reasoning updated for this chat.' });
+    } catch (failure) {
+      show(failedOutcome('reassign', 'Model change failed', failure));
+    } finally {
+      transferBusy.current = false;
+      setBusy(false); onBusyChange?.(false);
+    }
+  };
+  const target = listing?.employees.find(([id]) => id === destination)?.[1];
   const compactLabel = confirmedEmployee?.name || directory.data?.currentEmployeeName?.trim() || currentEmployeeName?.trim() || 'Employee';
   const compactEmployeeId = confirmedEmployee?.id ?? employeeId;
   const compactStatus = busy ? (pending ? 'Checking…' : 'Transfer in progress…')
@@ -192,25 +228,30 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
     </select>
     {compactOutcome && <div className="absolute bottom-full right-0 z-20 mb-2 w-max max-w-56 rounded-xl border border-neutral-200 bg-white p-2 dark:border-white/10 dark:bg-neutral-900">{compactOutcome}</div>}
   </div>;
-  if (inline) return <form className={className ?? 'space-y-1'} onSubmit={event => { event.preventDefault(); void reassign(); }}>
-    <div className="flex flex-nowrap items-center justify-start gap-1 sm:gap-2">
-      <select aria-label="Employee" required value={destination} disabled={locked || pending || directory.isPending}
-        className="h-8 min-w-0 max-w-[10rem] shrink rounded-full border border-[var(--aglit-color-border)] bg-transparent px-2 text-xs font-medium text-[var(--aglit-color-text)] [color-scheme:light] dark:[color-scheme:dark]"
+  if (inline) return <form className={className ?? 'space-y-1'} onSubmit={event => { event.preventDefault(); void (keepsEmployee ? changeModelHere() : reassign()); }}>
+    {/* The same two chips the chat input shows: employee, then model and reasoning. Nothing is sent until Confirm. */}
+    <div className="flex flex-nowrap items-center justify-start gap-1">
+      <select aria-label="Employee" value={destination} disabled={locked || pending}
+        className="h-8 min-w-0 max-w-[45%] rounded-md border border-[var(--aglit-line-soft)] bg-white px-2 text-xs shadow-sm [field-sizing:content] dark:bg-neutral-900"
         onChange={event => { setDestination(event.target.value); setSelection({}); }}>
-        <option value="">{directory.isPending ? 'Loading employees…' : 'Choose employee'}</option>
-        {directory.data?.employees.map(([id, employee]) => <option key={id} value={id}>{employee.name}</option>)}
-        {directory.data?.unavailable.map(([id, computer]) =>
-          <option key={'unavailable:' + id} value="" disabled>{computer.name} ({computer.reason})</option>)}
+        <option value={employeeId}>{listing?.currentEmployeeName?.trim() || currentEmployeeName?.trim() || 'Current employee'}</option>
+        {listing?.employees.map(([id, employee]) => <option key={id} value={id}>{employee.name}</option>)}
+        {listing?.blocked.filter(([id]) => id !== employeeId).map(([id, employee]) => <option key={'blocked:' + id} value={'blocked:' + id} disabled>{employee.name} — {employee.reason}</option>)}
+        {listing?.unavailable.map(([id, computer]) =>
+          <option key={'unavailable:' + id} value={'unavailable:' + id} disabled>{computer.name} — {computer.reason}</option>)}
       </select>
-      {target && <ChatModelPicker key={destination} forReassignment employeeId={destination} deviceId={target.deviceId}
-        disabled={locked || pending} value={selection} onChange={async next => setSelection(next)} />}
-      <button type="submit" disabled={locked || !destination} className={`${glassButtonClass} ${glassPrimaryClass} shrink-0`}>
-        {busy ? (pending ? 'Checking…' : 'Reassigning…') : pending ? 'Check status' : 'Confirm'}
+      {keepsEmployee
+        ? <ChatModelPicker key={destination} inline employeeId={employeeId} deviceId={deviceId}
+          disabled={locked} value={selection} onChange={async next => setSelection(next)} />
+        : target && <ChatModelPicker key={destination} inline forReassignment employeeId={destination} deviceId={target.deviceId}
+          disabled={locked || pending} value={selection} onChange={async next => setSelection(next)} />}
+      <button type="submit" className={`${glassButtonClass} ${glassPrimaryClass} ml-1 shrink-0`}
+        disabled={locked || (keepsEmployee ? !selection.chatModel && !selection.reasoningEffort : !target)}>
+        {busy ? (keepsEmployee ? 'Saving…' : pending ? 'Checking…' : 'Reassigning…') : pending ? 'Check status' : 'Confirm'}
       </button>
       {trailing}
     </div>
-    {directory.isError && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">Could not load employees.</p>}
-    {directory.data?.employees.length === 0 && <p className="text-xs text-[var(--aglit-color-secondary)]">No other enrolled employees are available.</p>}
+    {directory.isError && !listing && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">Could not load employees.</p>}
     {!onOutcome && <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />}
   </form>;
   return <form className={className ?? 'space-y-2 rounded-xl border border-neutral-200 bg-white/70 p-2 dark:border-white/10 dark:bg-white/5'}

@@ -410,7 +410,9 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
   </div>;
 }
 
-export function ChatModelPicker({ compact = false, leadingControl, ...props }: ChatModelPickerProps & { compact?: boolean; leadingControl?: ReactNode }) {
+export function ChatModelPicker({ compact = false, inline = false, leadingControl, ...props }: ChatModelPickerProps & { compact?: boolean;
+  /** The compact chip in normal flow, for a row of controls outside the chat input. */
+  inline?: boolean; leadingControl?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [setupTarget, setSetupTarget] = useState<string | null>(null);
   const routeDeviceId = useRemoteScopeStore(state => state.deviceId);
@@ -460,7 +462,7 @@ export function ChatModelPicker({ compact = false, leadingControl, ...props }: C
     {compact ? leadingControl : null}
     <button ref={trigger} type="button" disabled={props.disabled} aria-expanded={open}
       aria-label={`${props.forReassignment ? 'Reassignment' : 'Chat'} model and reasoning effort: ${label}`} title={label}
-      className={`flex items-center gap-1 whitespace-nowrap rounded-md text-xs font-medium text-current focus-visible:outline focus-visible:outline-2 ${compact ? 'h-8 min-w-0 max-w-52 border border-[var(--aglit-line-soft)] bg-white px-2 shadow-sm hover:bg-neutral-100 aria-expanded:bg-neutral-100 dark:bg-neutral-900 dark:hover:bg-neutral-800 dark:aria-expanded:bg-neutral-800' : 'h-10 max-w-36 px-1 hover:bg-neutral-500/10 aria-expanded:bg-neutral-500/10'}`}
+      className={`flex items-center gap-1 whitespace-nowrap rounded-md text-xs font-medium text-current focus-visible:outline focus-visible:outline-2 ${compact || inline ? 'h-8 min-w-0 max-w-52 border border-[var(--aglit-line-soft)] bg-white px-2 shadow-sm hover:bg-neutral-100 aria-expanded:bg-neutral-100 dark:bg-neutral-900 dark:hover:bg-neutral-800 dark:aria-expanded:bg-neutral-800' : 'h-10 max-w-36 px-1 hover:bg-neutral-500/10 aria-expanded:bg-neutral-500/10'}`}
       onPointerDown={compact ? event => { if (event.button === 0) event.preventDefault(); } : undefined}
       onClick={() => {
         // Accounts signed in on that computer since the last read (e.g. after the
