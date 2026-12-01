@@ -143,7 +143,7 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
       const sharedClaude = req.method === 'POST' ? sharedClaudeRoute(url.pathname) : null;
       if (sharedClaude) {
         if (headerId !== undefined && headerId !== sharedClaude.connectionId || ![ '', '?beta=true' ].includes(url.search)) throw Error('Invalid shared Claude request');
-        await forwardSharedClaudeRequest(req, res, { ...sharedClaude, betaQuery: url.search === '?beta=true', signal: caller.signal,
+        await forwardSharedClaudeRequest(req, res, { ...sharedClaude, pool: isTeamPoolConnectionId(sharedClaude.connectionId), betaQuery: url.search === '?beta=true', signal: caller.signal,
           dispatch: body => service.dispatch(body, caller.signal),
           hold: value => { result = value; },
           hostLabel: async () => (await service.snapshot(sharedClaude.model, { connectionId: sharedClaude.connectionId })).connections
