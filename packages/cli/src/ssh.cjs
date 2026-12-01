@@ -79,7 +79,7 @@ async function sshCommand(control, command, values, question, input, authenticat
   try {
     if (projectId) {
       const mount = connection.project_mount;
-      return await require('./smb-project-mount.cjs').mountProject(args, port, mount.share, mount.user, mount.secret_file);
+      return await require('./smb-project-mount.cjs').mountProject(args, port, mount.share, mount.user, mount.secret_file, values['smb-directory']);
     }
     if (share !== undefined) return await require('./smb-project-mount.cjs').mountProject(args, port, share, user);
     const child = spawn(ssh, args, { stdio: [input === undefined ? 'inherit' : 'pipe', 'inherit', 'inherit'] });

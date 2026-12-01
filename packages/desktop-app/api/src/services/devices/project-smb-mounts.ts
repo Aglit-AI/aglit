@@ -31,8 +31,19 @@ export class ProjectSmbMounts {
     const existing = this.mounts.get(key);
     if (existing) {
       const directory = await existing.ready;
-      if ((await stat(directory)).dev !== existing.volume) throw Error('Project share disconnected. Open it again.');
-      return directory;
+      // The macOS mount worker reconnects a dropped share at the same folder; wait for it.
+      for (let waited = 0; ; waited += 1000) {
+        const [own, parent] = await Promise.all([stat(directory), stat(path.dirname(directory))])
+          .then(([a, b]) => [a.dev, b.dev], () => [undefined, undefined]);
+        if (own !== undefined && (own === existing.volume || (process.platform === 'darwin' && own !== parent))) {
+          existing.volume = own;
+          return directory;
+        }
+        if (this.mounts.get(key) !== existing || waited >= 30_000) break;
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+      if (this.mounts.get(key) !== existing) return this.open(record, authentication);
+      throw Error('Project share disconnected. Open it again.');
     }
     const failure = this.status(record).failure;
     if (failure && !authentication) throw Error(failure.message);
@@ -98,6 +109,11 @@ export class ProjectSmbMounts {
       });
     });
     const mount: Mount = { ready };
+    // Later directory messages are reconnects of the same folder on a new SMB volume.
+    child.on('message', (message: { directory?: string }) => {
+      if (mount.volume === undefined || message.directory !== mount.directory) return;
+      void stat(message.directory).then(volume => { mount.volume = volume.dev; }, () => undefined);
+    });
     this.mounts.set(key, mount);
     child.send({ groupId: record.folder.account_group_id, authentication });
     return ready;
