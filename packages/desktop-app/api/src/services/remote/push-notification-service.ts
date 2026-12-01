@@ -1661,22 +1661,29 @@ export class PushNotificationService {
               };
               // Leave headroom for provider-specific APS/FCM framing, including RSA proof.
               if (Buffer.byteLength(JSON.stringify(nativePayload), 'utf8') > 3800) {
-                const smaller = compactSignedNativePayload(deviceSensitivePayload, 128, 64);
-                for (const key of ['taskName', 'displayName', 'actionLabel', 'agentName', 'taskTicketId', 'toolReason', 'approvalRequest']) delete smaller[key];
                 const encryptionPublicKey = device.encryptionPublicKey;
-                const encryptSmaller = () => ({
-                  ...sanitizedPayload,
-                  data: {
-                    ...baseData,
-                    encryptedPayload: this.authenticateNotificationEnvelope(
-                      encryptNotificationPayload(encryptionPublicKey, smaller), device, sourceDeviceId
-                    ),
-                  },
-                });
-                nativePayload = encryptSmaller();
-                if (smaller.notificationSpec && Buffer.byteLength(JSON.stringify(nativePayload), 'utf8') > 3800) {
-                  delete smaller.notificationSpec;
-                  nativePayload = encryptSmaller();
+                const encryptSmaller = (bodyBudget: number, keepSpec: boolean) => {
+                  const smaller = compactSignedNativePayload(deviceSensitivePayload, bodyBudget, 64);
+                  for (const key of ['taskName', 'displayName', 'actionLabel', 'agentName', 'taskTicketId', 'toolReason', 'approvalRequest']) delete smaller[key];
+                  if (!keepSpec) delete smaller.notificationSpec;
+                  return {
+                    ...sanitizedPayload,
+                    data: {
+                      ...baseData,
+                      encryptedPayload: this.authenticateNotificationEnvelope(
+                        encryptNotificationPayload(encryptionPublicKey, smaller), device, sourceDeviceId
+                      ),
+                    },
+                  };
+                };
+                // Keep as much of the message as fits. Cutting straight to 128
+                // bytes made oversized notifications lose most of their text.
+                const specChoices = (deviceSensitivePayload as Record<string, unknown>).notificationSpec !== undefined ? [true, false] : [false];
+                fit: for (const keepSpec of specChoices) {
+                  for (const bodyBudget of [448, 384, 320, 256, 192, 128]) {
+                    nativePayload = encryptSmaller(bodyBudget, keepSpec);
+                    if (Buffer.byteLength(JSON.stringify(nativePayload), 'utf8') <= 3800) break fit;
+                  }
                 }
               }
               if (Buffer.byteLength(JSON.stringify(nativePayload), 'utf8') > 3800) {
