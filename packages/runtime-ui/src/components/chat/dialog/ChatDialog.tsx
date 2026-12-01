@@ -7424,7 +7424,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           taskReassignment={chatModelPicker && canUseSessionActions && employeeId && settingsSessionId ? (
             <TaskReassignForm
               key={`${effectiveRemoteDeviceId}:${employeeId}:${settingsSessionId}`}
-              compact
+              inline
+              initialSelection={chatModelPicker.value}
+              modelDefaults={chatModelPicker.defaults}
+              onSaveModel={chatModelPicker.onChange}
+              disabled={chatModelPicker.disabled}
               currentEmployeeName={resolvedAgentName}
               taskId={linkedTaskId ?? undefined}
               scope={{ deviceId: effectiveRemoteDeviceId ?? undefined, employeeId, sessionId: settingsSessionId }}

@@ -781,6 +781,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             </p>
           </div>
         )}
+        {/* The same Reassign bar the notification cards show: employee, model and reasoning, compaction, Reassign. */}
+        {taskReassignment ? <div data-swipe-ignore className="px-1">{taskReassignment}</div> : null}
         {/* Messenger-style input bar */}
         <div
           className={`chat-input-mobile-friendly flex ${hasContent ? 'items-end' : 'items-center'} ${isInlineLayout ? 'gap-1' : 'gap-2'}`}
@@ -818,7 +820,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               placeholder={resolvedPlaceholder}
               className={`${textareaBaseClasses} ${textareaSizeClasses}`}
             />
-            {modelPicker ? <ChatModelPicker key={sessionId} {...modelPicker} compact leadingControl={taskReassignment} /> : null}
+            {modelPicker && !taskReassignment ? <ChatModelPicker key={sessionId} {...modelPicker} compact /> : null}
           </div>
           {/* Right buttons */}
           <div className="chat-input-mobile-actions flex items-center gap-1">

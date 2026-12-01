@@ -26,7 +26,7 @@ const unavailableReason = (advisory: unknown) => {
  * Hands a task, or a plain chat without one, to another employee: pick who,
  * optionally a model and effort. Shared by the stuck-employee notification and chat settings.
  */
-export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled = false, reason, onBusyChange, onPendingChange, onCompleted, ticket, onOutcome, onSend, className, compact = false, inline = false, trailing }: {
+export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled = false, reason, onBusyChange, onPendingChange, onCompleted, ticket, onOutcome, onSend, className, compact = false, inline = false, trailing, initialSelection, modelDefaults, onSaveModel }: {
   scope: Omit<TaskReassignScope, 'deviceId'> & { deviceId?: string };
   currentEmployeeName?: string;
   /** Absent for a plain chat: the chat in scope is reassigned as its own task. */
@@ -48,12 +48,19 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
   inline?: boolean;
   /** Shown at the end of the inline row, e.g. Back. */
   trailing?: ReactNode;
+  /** The chat's current model and reasoning level, shown before anything is picked. */
+  initialSelection?: ProviderModelSettings | null;
+  modelDefaults?: ProviderModelSettings | null;
+  /** The chat's own model save (it also updates the open chat); the bar saves directly without it. */
+  onSaveModel?: (selection: ProviderModelSettings) => Promise<void>;
 }) {
   const { deviceId, employeeId } = scope;
   // Inline starts on the chat's own employee: Confirm then changes the model without moving the chat.
   const [destination, setDestination] = useState(inline ? employeeId : '');
   const [confirmedEmployee, setConfirmedEmployee] = useState<{ id: string; name: string } | null>(null);
-  const [selection, setSelection] = useState<ProviderModelSettings>({});
+  const [selection, setSelection] = useState<ProviderModelSettings>(initialSelection ?? {});
+  const [savedSelection, setSavedSelection] = useState(JSON.stringify(initialSelection ?? {}));
+  const modelChanged = JSON.stringify(selection) !== savedSelection;
   // '' keeps the chat's current compaction window; 'default' clears it; otherwise tokens.
   const [compaction, setCompaction] = useState('');
   const model = selection.chatModel ?? '';
@@ -191,11 +198,17 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
     show({ action: 'reassign', result: 'pending', message: 'Saving the model…' });
     try {
       // Only what was picked is sent, so an untouched dropdown leaves that setting as it is.
-      const result = await executeTool({ toolName: 'p1_chat', args: {
-        action: 'set_provider_settings', employee_id: employeeId, session_id: scope.sessionId,
-        provider_settings: { ...selection, ...(compaction ? { autoCompactTokens: compaction === 'default' ? null : Number(compaction) } : {}) },
-      }, ...scope, x_aglit_ai_tool_reason: 'Save chat model settings' });
-      if (!result.success) throw new Error(result.error || 'Could not save chat model settings.');
+      const compactionPatch = compaction ? { autoCompactTokens: compaction === 'default' ? null : Number(compaction) } : {};
+      if (modelChanged && onSaveModel) await onSaveModel(selection);
+      if ((modelChanged && !onSaveModel) || compaction) {
+        const result = await executeTool({ toolName: 'p1_chat', args: {
+          action: 'set_provider_settings', employee_id: employeeId, session_id: scope.sessionId,
+          provider_settings: { ...(modelChanged && !onSaveModel ? selection : {}), ...compactionPatch },
+        }, ...scope, x_aglit_ai_tool_reason: 'Save chat model settings' });
+        if (!result.success) throw new Error(result.error || 'Could not save chat model settings.');
+      }
+      setSavedSelection(JSON.stringify(selection));
+      setCompaction('');
       show({ action: 'reassign', result: 'ok', message: 'Settings updated for this chat.' });
     } catch (failure) {
       show(failedOutcome('reassign', 'Model change failed', failure));
@@ -240,7 +253,7 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
     <div className="flex flex-nowrap items-center justify-start gap-1">
       <select aria-label="Employee" value={destination} disabled={locked || pending}
         className="h-8 min-w-0 max-w-[45%] rounded-md border border-[var(--aglit-line-soft)] bg-white px-2 text-xs shadow-sm [field-sizing:content] dark:bg-neutral-900"
-        onChange={event => { setDestination(event.target.value); setSelection({}); }}>
+        onChange={event => { setDestination(event.target.value); setSelection(event.target.value === employeeId ? JSON.parse(savedSelection) as ProviderModelSettings : {}); }}>
         <option value={employeeId}>{listing?.currentEmployeeName?.trim() || currentEmployeeName?.trim() || 'Current employee'}</option>
         {listing?.employees.map(([id, employee]) => <option key={id} value={id}>{employee.name}</option>)}
         {listing?.blocked.filter(([id]) => id !== employeeId).map(([id, employee]) => <option key={'blocked:' + id} value={'blocked:' + id} disabled>{employee.name} — {employee.reason}</option>)}
@@ -248,7 +261,7 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
           <option key={'unavailable:' + id} value={'unavailable:' + id} disabled>{computer.name} — {computer.reason}</option>)}
       </select>
       {keepsEmployee
-        ? <ChatModelPicker key={destination} inline employeeId={employeeId} deviceId={deviceId}
+        ? <ChatModelPicker key={destination} inline employeeId={employeeId} deviceId={deviceId} defaults={modelDefaults}
           disabled={locked} value={selection} onChange={async next => setSelection(next)} />
         : target && <ChatModelPicker key={destination} inline forReassignment employeeId={destination} deviceId={target.deviceId}
           disabled={locked || pending} value={selection} onChange={async next => setSelection(next)} />}
@@ -262,7 +275,7 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
       </select>}
       {trailing}
       <button type="submit" className={`${glassButtonClass} ${glassPrimaryClass} ml-auto shrink-0`}
-        disabled={locked || (keepsEmployee ? !selection.chatModel && !selection.reasoningEffort && !compaction : !target)}>
+        disabled={locked || (keepsEmployee ? !modelChanged && !compaction : !target)}>
         {busy ? (keepsEmployee ? 'Saving…' : pending ? 'Checking…' : 'Reassigning…') : pending ? 'Check status' : 'Reassign'}
       </button>
     </div>
