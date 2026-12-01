@@ -648,7 +648,15 @@ const getSummaryActivityMs = (summary: P1ChatConversationSummary): number => {
       ? context.recentPreviewLatestKind.trim().toLowerCase()
       : '';
   const definitionOnly = latestKind === 'task_definition' || latestKind === 'draft_task';
+  // Closing a task is activity: a task completed or cancelled today belongs in today's range
+  // even when its last run is older, otherwise closed work never reaches its board column.
+  const bucket = getTaskStatusBucket(summary);
+  const closedAtMs =
+    bucket === 'completed' || bucket === 'cancelled'
+      ? Math.max(parseSummaryTimeMs(context?.updatedAt), parseSummaryTimeMs(task?.updatedAt))
+      : 0;
   const runActivityMs = Math.max(
+    closedAtMs,
     parseSummaryTimeMs(context?.lastRunAt),
     parseSummaryTimeMs(task?.lastRunAt),
     definitionOnly ? 0 : parseSummaryTimeMs(summary.lastActivity)

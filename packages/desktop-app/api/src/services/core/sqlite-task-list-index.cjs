@@ -31,13 +31,17 @@ module.exports = function createTaskListIndex(database) {
       remove.run(snapshot);
       for (const task of tasks) {
         const created = timestamp(task.createdAt);
+        const updated = timestamp(task.updatedAt) || created;
+        // Closing a task is activity, so closed work lands in the range it was closed in.
+        const closed = task.status === 'completed' || task.status === 'cancelled';
+        const lastRun = timestamp(task.lastRunAt) || created;
         insert.run(
           snapshot,
           task.id,
           JSON.stringify(task),
           created,
-          timestamp(task.updatedAt) || created,
-          timestamp(task.lastRunAt) || created,
+          updated,
+          closed ? Math.max(lastRun, updated) : lastRun,
           task.status === 'active'
             ? 0
             : task.status === 'paused'
