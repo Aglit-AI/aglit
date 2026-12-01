@@ -3479,6 +3479,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // dead folder (it timed out at initialize on Mike). Open the project again.
       const syncedBinding = syncedProjectBinding as { groupId?: unknown; teamId?: unknown; directory?: unknown } | undefined;
       const savedDirectory = sessionConfigWorkingDirectory ?? sessionConfiguredWorkingDirectory;
+      // The agent's history still names the old mount, and it reuses those paths after a
+      // remount (EFTO-503 on Mike: `cd .../aglit-smb-x1RbS6` failed while -16vVgb was live).
+      let syncedProjectRemountNotice: string | null = null;
       if (process.platform === 'darwin' && typeof syncedBinding?.groupId === 'string' &&
           savedDirectory && /(^|\/)aglit-smb-[^/]+(\/|$)/.test(savedDirectory)) {
         const mountRoot = savedDirectory.match(/^.*?aglit-smb-[^/]+/)?.[0] ?? savedDirectory;
@@ -3496,6 +3499,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             sessionConfigWorkingDirectory = reopened;
             await patchSessionConfigFile(sessionConfigPath, () => ({ project: reopened, workingDirectory: reopened }));
             appendSessionProviderDebugLog(sessionPath, 'synced_project_remounted', { previous: savedDirectory });
+            syncedProjectRemountNotice = [
+              'SYNCED PROJECT MOVED:',
+              `The synced project was reopened at ${reopened}.`,
+              `The earlier path ${mountRoot} no longer exists. Use the new path for every command and file, including paths remembered from earlier in this chat.`,
+            ].join('\n');
           } catch (error) {
             appendSessionProviderDebugLog(sessionPath, 'synced_project_remount_failed', {
               message: sanitizeProviderErrorDetail(error instanceof Error ? error.message : String(error)),
@@ -4351,7 +4359,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
       }
 
-      const attachmentPromptSection =
+      const attachmentListSection =
         persistedRequestAttachments.length > 0
           ? [
               'ATTACHMENT CONTEXT:',
@@ -4375,6 +4383,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               }),
             ].join('\n')
           : null;
+      const attachmentPromptSection =
+        [syncedProjectRemountNotice, attachmentListSection].filter(Boolean).join('\n\n') || null;
 
       if (sessionId && query && !isPrewarmInvocation && !prewarmMessageConsumed) {
         try {
