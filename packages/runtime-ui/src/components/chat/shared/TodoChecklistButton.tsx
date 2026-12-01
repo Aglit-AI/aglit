@@ -3,10 +3,11 @@ import type { SessionTodoItem } from '@aglit-ai/types';
 import { useTypedTranslation } from '@/i18n';
 import { TaskCompletionIndicator } from '../../tasks/TaskCompletionIndicator';
 
-export function TodoChecklistButton({ todos, taskId, humanCompletedAt, onClick, sizeClass, iconSize, buttonRef, expanded }: {
+export function TodoChecklistButton({ todos, taskId, humanCompletedAt, completionPending, onClick, sizeClass, iconSize, buttonRef, expanded }: {
   todos?: readonly SessionTodoItem[];
   taskId?: string;
   humanCompletedAt?: string;
+  completionPending?: boolean;
   onClick: () => void;
   sizeClass: string;
   iconSize: number;
@@ -34,6 +35,7 @@ export function TodoChecklistButton({ todos, taskId, humanCompletedAt, onClick, 
       <TaskCompletionIndicator
         taskId={taskId}
         humanCompletedAt={humanCompletedAt}
+        completionPending={completionPending}
         progress={todoProgress}
         sizeClass={sizeClass}
         iconSize={iconSize}

@@ -15,9 +15,10 @@ export function subscribeTaskCompletion(listener: (change: TaskCompletionChange)
   return () => document.removeEventListener(completionEvent, onChange);
 }
 
-export function TaskCompletionIndicator({ taskId, humanCompletedAt, progress, sizeClass, iconSize, showChecklist = false }: {
+export function TaskCompletionIndicator({ taskId, humanCompletedAt, completionPending, progress, sizeClass, iconSize, showChecklist = false }: {
   taskId?: string;
   humanCompletedAt?: string;
+  completionPending?: boolean;
   progress: number;
   sizeClass: string;
   iconSize: number;
@@ -41,6 +42,10 @@ export function TaskCompletionIndicator({ taskId, humanCompletedAt, progress, si
       setReceipt(previous => previous === currentReceipt ? undefined : previous);
     }
   }, [animate, currentReceipt, humanCompletedAt]);
+  // Wait for the initial task read before showing either completion state.
+  if (completionPending && !currentReceipt) {
+    return <span aria-hidden="true" className={`inline-flex shrink-0 ${sizeClass}`} />;
+  }
   const todosComplete = progress === 1;
   const label = checked ? 'Task marked complete' : todosComplete ? 'All todos resolved' : `${Math.floor(progress * 100)}% of todos resolved`;
 
