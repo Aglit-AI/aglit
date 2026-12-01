@@ -103,26 +103,18 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
         return res.status(410).json({ jsonrpc: '2.0', id: req.body.id || null,
           error: { code: -32003, message: `Tool is retired: ${retiredToolName}` } });
       }
-      if (!params.arguments || typeof params.arguments !== 'object') {
-        params.arguments = args;
-      }
+      if (!params.arguments || typeof params.arguments !== 'object') params.arguments = args;
 
       const sessionIdFromMeta = typeof _meta.sessionId === 'string' ? _meta.sessionId : undefined;
-      const sessionIdFromParamsContext =
-        typeof params?.context?.sessionId === 'string' ? params.context.sessionId : undefined;
+      const sessionIdFromParamsContext = typeof params?.context?.sessionId === 'string' ? params.context.sessionId : undefined;
       const sessionIdFromBodyContext =
-        typeof (req.body as any)?.context?.sessionId === 'string'
-          ? (req.body as any).context.sessionId
-          : undefined;
+        typeof (req.body as any)?.context?.sessionId === 'string' ? (req.body as any).context.sessionId : undefined;
       const callerSessionIds = new Set(
         [sessionIdFromMeta, sessionIdFromParamsContext, sessionIdFromBodyContext, _meta.conversationSessionId]
-          .filter((value): value is string => typeof value === 'string')
-          .map(value => value.trim())
-          .filter(value => value && value !== 'hidden' && value.length <= 256),
-      );
+          .filter((value): value is string => typeof value === 'string').map(value => value.trim())
+          .filter(value => value && value !== 'hidden' && value.length <= 256));
       const callerSessionId = callerSessionIds.size === 1 ? callerSessionIds.values().next().value : undefined;
-      requestSessionId =
-        sessionIdFromMeta || sessionIdFromParamsContext || sessionIdFromBodyContext;
+      requestSessionId = sessionIdFromMeta || sessionIdFromParamsContext || sessionIdFromBodyContext;
       if (!requestSessionId) {
         requestSessionId = this.ports.inferSessionIdFromToolArgs(args);
       }
