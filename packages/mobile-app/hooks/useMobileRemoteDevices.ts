@@ -308,7 +308,19 @@ export function useMobileRemoteDevices(props: any) {
       if (!Array.isArray((payload as PublicApiDeviceListResponse | null)?.devices)) {
         throw new Error('Device inventory response is missing devices');
       }
-      const fetchedDevices = normalizeRemoteDesktopDevices(payload.devices);
+      let fetchedDevices = normalizeRemoteDesktopDevices(payload.devices);
+      // An empty roster hands the whole app over to the phone-local computer.
+      // The account roster can come back empty while the team is still being
+      // refreshed, so only an empty result confirmed by a second read counts.
+      if (fetchedDevices.length === 0) {
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        if (!isCurrent()) return;
+        const confirmation = (await fetchDevices()) as PublicApiDeviceListResponse;
+        if (!Array.isArray((confirmation as PublicApiDeviceListResponse | null)?.devices)) {
+          throw new Error('Device inventory response is missing devices');
+        }
+        fetchedDevices = normalizeRemoteDesktopDevices(confirmation.devices);
+      }
       if (!isCurrent()) {
         console.info('[remote-access] Ignoring stale devices response');
         return;

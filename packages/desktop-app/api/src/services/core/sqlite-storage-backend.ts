@@ -183,7 +183,12 @@ const WORKER_RESTART_WINDOW_MS = 10 * 60_000;
 const WORKER_RESTART_LIMIT = 5;
 
 export class SqliteStorageBackend {
-  private worker!: Worker;
+  static openCommittedReader(userDataRoot: string): Pick<SqliteStorageBackend, 'get' | 'close'> {
+    const backend = new SqliteStorageBackend(userDataRoot, undefined, true);
+    return { get: backend.get.bind(backend), close: backend.close.bind(backend) };
+  }
+
+  private worker?: Worker;
   private readonly workerRestarts: number[] = [];
   // Keep tiny indexed lookups available while the bulk reader hydrates catalogues.
   // Both lanes are read-only; all durable mutations still use the single writer.
@@ -255,9 +260,11 @@ export class SqliteStorageBackend {
 
   constructor(
     private readonly userDataRoot: string,
-    private readonly databasePath = path.join(userDataRoot, 'storage-v2.sqlite')
+    private readonly databasePath = path.join(userDataRoot, 'storage-v2.sqlite'),
+    private readonly readerOnly = false,
   ) {
-    this.startWriter();
+    if (readerOnly) this.ready = Promise.resolve();
+    else this.startWriter();
   }
 
   private startWriter(): void {
@@ -341,7 +348,7 @@ export class SqliteStorageBackend {
   private snapshotGeneration = 0;
 
   private async getSerialized(namespace: string, key: string): Promise<unknown> {
-    if (!BULK_SNAPSHOT_NAMESPACES.has(namespace)) return this.request('get', namespace, { key });
+    if (this.readerOnly || !BULK_SNAPSHOT_NAMESPACES.has(namespace)) return this.request('get', namespace, { key });
     const cacheKey = `${namespace}\u0000${key}`;
     const cached = this.snapshotCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) return cached.serialized;
@@ -475,7 +482,7 @@ export class SqliteStorageBackend {
     this.closed = true;
     const error = new Error('SQLite storage backend is closed');
     this.failure = error;
-    this.readyReject(error);
+    this.readyReject?.(error);
     for (const reader of this.readers.values()) reader.reject(error);
     for (const request of this.pending.values()) request.reject(error);
     this.pending.clear();
@@ -483,11 +490,11 @@ export class SqliteStorageBackend {
     this.changeListeners.clear();
     this.changeWatches.clear();
     this.scopeRequests.clear();
-    this.worker.removeAllListeners();
+    this.worker?.removeAllListeners();
     const readers = [...this.readers.values()];
     this.readers.clear();
     for (const reader of readers) reader.worker.removeAllListeners();
-    await Promise.all([this.worker.terminate(), ...readers.map(reader => reader.worker.terminate())]);
+    await Promise.all([this.worker?.terminate(), ...readers.map(reader => reader.worker.terminate())]);
   }
 
   private request(
@@ -497,6 +504,9 @@ export class SqliteStorageBackend {
   ): Promise<unknown> {
     if (this.closed) {
       return Promise.reject(new Error('SQLite storage backend is closed'));
+    }
+    if (this.readerOnly && operation !== 'get') {
+      return Promise.reject(new Error('Standby storage only supports committed point reads'));
     }
     const isRead = operation === 'get' || operation === 'list' || operation === 'entries';
     const useReader = ['get', 'list', 'entries', 'health', 'task-list', 'task-discovery', 'pending-requests',
@@ -533,7 +543,8 @@ export class SqliteStorageBackend {
       const bulkSnapshot = namespace === 'security/remote-access';
       const pointRead = !bulkSnapshot &&
         (operation === 'get' || operation === 'get-readonly' || operation === 'health');
-      const target = useReader ? await this.getReadWorker(pointRead ? 'point' : 'bulk') : this.worker;
+      const target = useReader ? await this.getReadWorker(this.readerOnly || pointRead ? 'point' : 'bulk') : this.worker;
+      if (!target) throw new Error('SQLite writer is unavailable');
       if (this.closed || this.failure) throw this.failure ?? new Error('SQLite storage backend is closed');
       return new Promise((resolve, reject) => {
           if (this.failure) {
@@ -541,7 +552,7 @@ export class SqliteStorageBackend {
             return;
           }
           const id = this.nextRequestId++;
-          const flight = this.diagnostics.begin(operation, namespace, this.pending.size + 1, payload);
+          const flight = this.readerOnly ? undefined : this.diagnostics.begin(operation, namespace, this.pending.size + 1, payload);
           const message = {
             id, operation, namespace,
             legacyPath: path.join(this.userDataRoot, `${namespace}.json`),
@@ -609,6 +620,11 @@ export class SqliteStorageBackend {
     const request = this.pending.get(response.id);
     if (!request) return;
     if (response.needsLegacyImport) {
+      if (!this.worker) {
+        this.pending.delete(response.id);
+        request.reject(new Error('Standby cannot import an uninitialized storage namespace'));
+        return;
+      }
       try { this.worker.postMessage(request.message); }
       catch (error) {
         this.pending.delete(response.id);
@@ -631,12 +647,12 @@ export class SqliteStorageBackend {
   private fail(error: Error): void {
     if (this.failure || this.closed) return;
     this.failure = error;
-    this.readyReject(error);
+    this.readyReject?.(error);
     for (const reader of this.readers.values()) reader.reject(error);
     for (const request of this.pending.values()) request.reject(error);
     this.pending.clear();
     this.reads.clear();
-    this.restartAfterFailure(error);
+    if (!this.readerOnly) this.restartAfterFailure(error);
   }
 
   // Durable state lives in SQLite, so a fresh writer and fresh readers resume
@@ -660,6 +676,7 @@ export class SqliteStorageBackend {
     const stale = [this.worker, ...[...this.readers.values()].map(reader => reader.worker)];
     this.readers.clear();
     for (const worker of stale) {
+      if (!worker) continue;
       worker.removeAllListeners();
       void worker.terminate().catch(() => undefined);
     }

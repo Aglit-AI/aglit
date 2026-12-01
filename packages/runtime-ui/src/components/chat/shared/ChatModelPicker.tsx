@@ -128,7 +128,9 @@ function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatMo
   const account = useRemoteScopeStore(state => state.activeContext?.authenticatedEmail);
   const connectionPending = remoteEnabled && !authReady;
   const scope = JSON.stringify([employeeId, deviceId, routeDeviceId, epoch, account]);
-  const persistedKey = account && authReady ? `aglit.chat-model-catalog.v1:${JSON.stringify([account, employeeId, deviceId, routeDeviceId])}` : null;
+  // The last catalog for this exact account/employee/device is display-only, so it can render
+  // while a switched employee's remote session is still connecting instead of showing "Loading…".
+  const persistedKey = account ? `aglit.chat-model-catalog.v1:${JSON.stringify([account, employeeId, deviceId, routeDeviceId])}` : null;
   const persistedCatalog = useMemo(() => readPersistedCatalog(persistedKey), [persistedKey]);
   const [catalog, setCatalog] = useState<ChatModelCatalogSnapshot | undefined>(() => chatModelCatalogCache.get(scope));
   const [attempt, setAttempt] = useState(0);
@@ -188,7 +190,7 @@ function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatMo
   const current = catalog?.scope === scope ? catalog : chatModelCatalogCache.get(scope);
   return {
     scope,
-    data: (!connectionPending ? current?.full ?? persistedCatalog : undefined) ?? current?.local,
+    data: current?.full ?? persistedCatalog ?? current?.local,
     connectionPending: connectionPending && !connectForCatalog,
     loading: !current?.full && !current?.failed,
     failed: current?.failed,

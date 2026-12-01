@@ -273,9 +273,11 @@ async function nativeControl(endpoint,action){
   });
  });
 }
-async function retire(beforePrepare){
- await replacementAdmission();
- for(const pid of originalPids()){
+async function retire(expected, beforePrepare){
+ const admitted=await replacementAdmission();
+ if(admitted?.pid!==expected?.pid||admitted?.sourceEntry!==expected?.sourceEntry)
+  throw Error('Serving generation changed before native retirement');
+ for(const pid of admitted?[admitted.pid]:[]){
   const prefix='sdk-'+pid.toString(36)+'-',dir=path.dirname(config);
   const matches=fs.readdirSync(dir).filter(name=>name.startsWith(prefix)&&name.endsWith('.sock'));
   let endpoint;
@@ -295,7 +297,7 @@ async function retire(beforePrepare){
   // until update-prepare confirms shutdown.
   let deferredSince=0,deferredReason='',deferredLoggedAt=0;
   for(;;){if(closing)throw Error('Watcher closing');const state=await nativeControl(endpoint,'update-status');
-   if(state.supported!==true||state.pid!==pid||typeof state.busy!=='boolean')throw Error('Original source process changed');
+   if(state.supported!==true||state.pid!==pid||state.sourceEntry!==expected.sourceEntry||typeof state.busy!=='boolean')throw Error('Original source process changed');
    // Preparation retires idle resident providers before checking for executing work.
    await beforePrepare(pid);
    const result=await nativeControl(endpoint,'update-prepare');if(result.pid!==pid)throw Error('Source process changed');
@@ -370,6 +372,16 @@ async function launchOwned(args,launchEnv){
  return ownedLauncher;
 }
 const launchExited=child=>Boolean(child&&(!child.pid||child.exitCode!==null||child.signalCode!==null));
+async function remoteSessionsReady({httpBaseUrl,token}){
+ try{
+  const base=new URL(httpBaseUrl);
+  if(base.protocol!=='http:'||!['127.0.0.1','[::1]'].includes(base.hostname)||typeof token!=='string'||!token)return false;
+  const response=await fetch(new URL('/system/security/remote-sessions',base),{headers:{'x-aglit-sdk-authorization':token},redirect:'error',signal:AbortSignal.timeout(5000)});
+  const ready=response.ok;
+  await response.body?.cancel();
+  return ready;
+ }catch{return false;}
+}
 // Returns the serving PID once the exact native owner of entry answers, or null.
 async function awaitServing(entry,directory,requestedWindowMode,child){
  const deadline=Date.now()+candidateReadinessMs;let windowRestoredDuringStartup=false;
@@ -381,7 +393,8 @@ async function awaitServing(entry,directory,requestedWindowMode,child){
    if(restored.mode!=='headed'||restored.windowVisible!==true)throw Error('Replacement window visibility pending');
    windowRestoredDuringStartup=true;log('Restored headed window during native startup');
   }
-  const descriptor=JSON.parse(fs.readFileSync(config,'utf8'));let response;try{response=await fetch(descriptor.httpBaseUrl+'/system/security/remote-sessions',{headers:{'x-aglit-sdk-authorization':descriptor.token},signal:AbortSignal.timeout(5000)});}catch{await wait(1000);continue;}if(!response.ok){await wait(1000);continue;}
+  const descriptor=JSON.parse(fs.readFileSync(config,'utf8'));
+  if(!await remoteSessionsReady(descriptor)){await wait(1000);continue;}
   log('Running watched generation PID '+state.pid+' from '+directory);
   return state.pid;}await wait(1000);}
  return null;
@@ -544,7 +557,7 @@ async function rebuild(){
    {
     const changed=new Set([...changedDuringBuild].filter(affectsGeneration));
     for(const file of new Set([...Object.keys(actual),...Object.keys(compiledHashes)]))if(actual[file]!==compiledHashes[file])changed.add(file);
-    throw Error('Source changed during compilation or preparation: '+[...changed].slice(0,8).map(file=>path.relative(source,file)).join(', ')+'; retrying a coherent generation');
+    throw Object.assign(Error('Source changed during compilation or preparation: '+[...changed].slice(0,8).map(file=>path.relative(source,file)).join(', ')+'; retrying a coherent generation'),{code:'AGLIT_SOURCE_CANDIDATE_STALE'});
    }
   };
   assertCandidateCurrent();
@@ -568,7 +581,7 @@ async function rebuild(){
   assertCandidateCurrent();
   nativeSelection.withNativeSelection(root,()=>nativeSelection.assertReceipt(root,receipt));
   prepared=true;await command([...args,'--prepare-only'],launchEnv);
-  assertCandidateCurrent();const relaunched=await retire(async pid=>{
+  assertCandidateCurrent();const relaunched=await retire(originalNative,async pid=>{
    if(pid!==originalNative?.pid)throw Error('Serving generation changed before native retirement');
    // Preparation and active work can outlast a later Show/Hide request.
    // Capture the exact retiring owner's latest intent immediately before quit.
@@ -605,9 +618,10 @@ async function rebuild(){
    catch(error){log('Retired generation cleanup deferred; running app preserved: '+error.message);break;}
   }
  }catch(e){log(e.message);
-  if(!['AGLIT_NATIVE_UPDATE_DEFERRED','AGLIT_CANDIDATE_NEVER_READY','AGLIT_WORKING_TREE_BUILD_REJECTED'].includes(e.code))writeStatus({state:'failed',commit:e.commit,message:e.message,detail:e.detail});
+  if(!['AGLIT_NATIVE_UPDATE_DEFERRED','AGLIT_CANDIDATE_NEVER_READY','AGLIT_WORKING_TREE_BUILD_REJECTED','AGLIT_SOURCE_CANDIDATE_STALE'].includes(e.code))writeStatus({state:'failed',commit:e.commit,message:e.message,detail:e.detail});
   // Nothing new to serve: stay armed for the next source change, no retry loop.
   if(['AGLIT_NATIVE_UPDATE_DEFERRED','AGLIT_COMMITTED_SOURCE_CURRENT','AGLIT_CANDIDATE_NEVER_READY','AGLIT_WORKING_TREE_BUILD_REJECTED'].includes(e.code)){nativeReloadRequested=followNativeChanges;pending=false;}
+  else if(e.code==='AGLIT_SOURCE_CANDIDATE_STALE'){pending=true;retryDelay=sourceDebounceMs;}
   else if(!values.once&&!closing){pending=true;retryDelay=Math.min(60000,Math.max(5000,retryDelay*2));log('Retrying source update in '+retryDelay+'ms');}
   // A compiler failure before preparation cannot have selected this payload.
   try{const selected=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;

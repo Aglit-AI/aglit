@@ -533,6 +533,20 @@ export class RemoteSessionService {
     } else {
       summary = this.buildSummarySnapshot(options.includeCodes === true, normalizedEmail);
     }
+    return this.applySummaryRevocations(summary);
+  }
+
+  async readStoredSummary(options: { includeCodes?: boolean } = {}): Promise<RemoteSessionSummary> {
+    const persisted = await this.storageManager.get<PersistedState>(STORAGE_DB, STORAGE_KEY);
+    const snapshot = this.coercePersistedState(persisted);
+    const now = Date.now();
+    return this.applySummaryRevocations(this.buildSummarySnapshot(options.includeCodes === true, null, {
+      sessions: snapshot.sessions.filter(session => !session.expiresAt || Date.parse(session.expiresAt) > now),
+      challenges: snapshot.challenges.filter(challenge => Date.parse(challenge.expiresAt) > now),
+    }));
+  }
+
+  private async applySummaryRevocations(summary: RemoteSessionSummary): Promise<RemoteSessionSummary> {
     for (const session of summary.sessions) {
       if (session.status === 'active' && await this.isKeyRevoked(session)) session.status = 'revoked';
     }
