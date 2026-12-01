@@ -1,6 +1,5 @@
 import { NotificationActions } from './notifications/NotificationActions';
 import type { NativeUserInputAnswers, SessionPausedAction } from '@aglit-ai/types';
-import { useNotificationTodo } from './notifications/ChatTodoButton';
 import { useRef, useState } from 'react';
 import { glassButtonClass, glassFieldClass, glassSecondaryClass } from './glass/LiquidGlass';
 import { clearCardDraft, notificationComposerClass, notificationComposerProps, readComposerAttachments, useCardDraft } from './notifications/ChatScreenStage';
@@ -23,7 +22,6 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
   /** Sends behind the next card instead of waiting here. */
   onSend?: (task: () => Promise<void>) => void;
 }) {
-  const todo = useNotificationTodo(row);
   const more = useTaskMoreActions({ row, disabled: false, onResolved: () => { setSent(true); onAnswered(); } });
   const [busy, setBusy] = useState(false);
   const draftKey = `clarify:${row.sessionId}`;
@@ -118,12 +116,12 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
       </label> : null}
       {onSkip && <button type="button" disabled={busy} onClick={onSkip} className={`${glassButtonClass} ${glassSecondaryClass}`}>Skip</button>}
     </form>
-    {!question.isSecret && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={row.sessionId}
+    {!question.isSecret && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={row.sessionId}
       attachmentStorageKey={attachmentKey} followUpMessage={answer} onMessageChange={setAnswer}
       onSendClick={override => void submitReply(override ?? answer)}
       followUpDisabled={busy} isLoadingOverride={busy}
       placeholder={options.length ? 'Or write an answer…' : lastQuestion ? 'Answer…' : 'Answer, then next question…'} /></div>}
-    {/* Under the input: the suggested answers on one scrolling line, and More Actions for
+    {/* Under the input: the suggested answers on one scrolling line, and Task Actions for
         the task (the same menu an approval card has beside Details). */}
     <div data-swipe-ignore className="flex items-center gap-3">
       <div role="group" aria-label="Answer options" className="min-w-0 flex-1">

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { NotificationActions } from './notifications/NotificationActions';
 import { glassPrimaryClass } from './glass/LiquidGlass';
 import { useNotificationTodo } from './notifications/ChatTodoButton';
@@ -33,6 +34,9 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   const todo = useNotificationTodo(row);
   const draftKey = `stuck:${row.sessionId}`;
   const [draft, setDraft] = useCardDraft(draftKey);
+  // A saved draft reopens the input.
+  const [messageOpen, setMessageOpen] = useState(() => Boolean(draft));
+  const messageInputRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState<keyof typeof ACTION_WORDS | null>(null);
   const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
   const request = useRef<{ text: string; id: string } | null>(null);
@@ -134,7 +138,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   });
 
   const locked = Boolean(busy || confirmed);
-  // Cancel Task, Reassign and Mark Complete live behind More Actions, as on every card.
+  // Cancel Task, Reassign and Mark Complete live behind Task Actions, as on every card.
   const more = useTaskMoreActions({ row, disabled: locked, onResolved: () => { clearCardDraft(draftKey); onResolved(); } });
   const card = (preview: ReactNode) => <>
     {chrome.header}
@@ -151,17 +155,25 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
       {preview}
     </div>
     <NotificationActions>
-    <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={sessionId}
-      attachmentStorageKey={attachmentKey} followUpMessage={draft} onMessageChange={setDraft}
-      onSendClick={() => void send()}
-      followUpDisabled={locked} isLoadingOverride={busy === 'send'} placeholder="Tell it what to do…" /></div>
     <div className="space-y-2">
-      {/* More Actions at the bottom left on every card; the one visible button is what this card is for. */}
+      {/* Task Actions at the bottom left on every card. The input stays out of the way until
+          the person chooses Send Message, like Request changes on a review. */}
       <div className="flex flex-nowrap items-center gap-2">
         {more.trigger}
-        {taskId && <TaskContinueButton disabled={locked} className={`${taskActionClass} ${glassPrimaryClass} ml-auto shrink-0`} onClick={sendContinue} label="Continue Task" />}
+        <button type="button" disabled={locked} aria-expanded={messageOpen} className={`${taskActionClass} ml-auto shrink-0`}
+          onClick={() => {
+            if (messageOpen) { setMessageOpen(false); return; }
+            flushSync(() => setMessageOpen(true));
+            messageInputRef.current?.focus();
+          }}>Send Message</button>
+        {taskId && <TaskContinueButton disabled={locked} className={`${taskActionClass} ${glassPrimaryClass} shrink-0`} onClick={sendContinue} label="Continue Task" />}
       </div>
       {more.panel}
+      {messageOpen && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
+        inputRef={messageInputRef}
+        attachmentStorageKey={attachmentKey} followUpMessage={draft} onMessageChange={setDraft}
+        onSendClick={() => void send()}
+        followUpDisabled={locked} isLoadingOverride={busy === 'send'} placeholder="Tell it what to do…" /></div>}
       <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />
     </div>
     </NotificationActions>
