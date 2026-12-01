@@ -33,7 +33,7 @@ The first subscription and app binary must be submitted together through the App
 
 ## Trial duration and mobile sign-in copy
 
-Confirmed by Allen on October 29, 2026: **new accounts receive 30 days**. This explicitly supersedes the new-account seven-day default from PR #2766. New accounts use `thirty-days-v2`; existing `seven-days-v1` accounts and legacy records retain their original durations. Do not describe the new-account offer as a one-week trial. The shared login disclosure lives in `packages/host-setup-shared/src/ui/subscription-copy.json`. Local mobile computer setup does not require Aglit login or an Anywhere Access subscription. Sign in to control other computers, and use **View Anywhere Access plans** to open the existing native purchase page.
+In a paid release, **new accounts receive a 30-day account trial**. Existing `seven-days-v1` accounts and legacy records retain their original durations. The shared login disclosure lives in `packages/host-setup-shared/src/ui/subscription-copy.json`. Local mobile computer setup does not require Aglit login or an Anywhere Access subscription. Sign in to control other computers. When native purchases are enabled, **View Anywhere Access plans** opens the purchase page.
 
 The account trial starts at account creation. Any separately eligible store introductory offer is shown from the actual store catalog (currently one calendar month on Apple and 30 days on Google Play). Viewing plans starts no subscription or trial checkout.
 
@@ -86,8 +86,8 @@ Required Worker bindings and secrets:
 
 Store resources:
 
-- App Store app `6754395814`, group `22505646`, subscription `6826048181`, product `ai.aglit.anywhere.monthly`. On October 24, 2026, App Store Connect saved the US monthly starting price at $4.99 with recalculated localized prices, and restored the one-month free introductory offer across 175 regions. The subscription remains Prepare for Submission; saved configuration is not subscription approval. Apple requires the first subscription to accompany a new app version and a real review screenshot.
-- Google Play app `4974019664912457771`, package `ai.aglit.mobile`. On October 24, 2026, Google Play saved the active auto-renewing base plan `monthly` at $4.99 US per P1M with recalculated localized prices, reactivated new-customer offer `trial-30-days` with a single 30-day free phase, and deactivated `trial-14-days`. Play applies base-plan price edits to new subscribers; existing subscribers remain on a legacy price until explicitly migrated. Native store purchase verification on an authorized physical phone remains required.
+- App Store app `6754395814`, group `22505646`, subscription `6826048181`, product `ai.aglit.anywhere.monthly`. The catalog uses a $4.99 US monthly base price and a one-month introductory offer. Saved configuration is not approval: Apple requires the first subscription to accompany a new app version and a real review screenshot.
+- Google Play app `4974019664912457771`, package `ai.aglit.mobile`: base plan `monthly` and new-customer offer `trial-30-days`. Price edits apply to new subscribers; existing subscribers stay on their previous price until explicitly migrated. Verify purchases on an authorized physical phone before activation.
 
 Native projects use expo-iap. Update and review CocoaPods resolution for ExpoIap/openiap before archiving iOS: release tooling intentionally rejects an unreviewed Podfile.lock change. Android consumes the library's BILLING permission through manifest merging. Rebuild both native applications; a JavaScript-only release cannot add billing.
 
@@ -105,9 +105,7 @@ The packaged Host includes a separate StoreBilling application with mediumIL run
 
 Required API secrets are MICROSOFT_STORE_TENANT_ID, MICROSOFT_STORE_CLIENT_ID and MICROSOFT_STORE_CLIENT_SECRET for a dedicated application associated with parent product 9NXF276M579P in Partner Center. Do not reuse Microsoft sign-in credentials, ship the service secret in a client, select client-provided store URLs, or treat decoded Store claims as proof without Microsoft processing the key. The current personal Microsoft login has no usable Entra directory; registration and credential provisioning remain blocked until an operator supplies an administered tenant. Neither Client ID slot is currently configured. No credential or access grant has been created.
 
-Development checks for this checkpoint: the real native helper compiled with MSVC 14.44.35207 and Windows SDK 10.0.26100.0, completed its nonce-bound pipe handshake, and rejected unpackaged execution with 0x80073D54. The actual Hono subscription router compiled and returned private/no-store 401 responses for unauthenticated session, verification and access requests. Changed TypeScript/JavaScript/Python sources passed focused syntax checks; schema generation was byte-stable. The shared billing panel compiled in a bounded local development preview, but visual inspection was unavailable after the desktop restart because no browser surface was connected. No successful purchase, restore or cross-platform billing acceptance is claimed.
-
-Release remains blocked on the administered directory and approved service association, tax/payout onboarding, Store acquisition, and real Store-installed purchase/trial, restore, wrong-account, renewal/refund and cross-platform acceptance. Native compilation and unpackaged-app denial are development checks, not verified billing. Parent 5.0.87 remains in certification with a manual publication hold. Do not release a billing-enabled package or enable purchase acquisition until these checks succeed.
+Before releasing a billing-enabled Windows package or enabling acquisition, confirm the administered directory, approved service association and tax/payout onboarding. In a Store-installed build, verify acquisition, purchase/trial, restore, wrong-account denial, renewal/refund and cross-platform access. A native compile or unpackaged-app denial does not verify billing.
 
 ## Mac App Store implementation and acceptance
 
@@ -154,8 +152,7 @@ every localized description while appending the required Standard EULA link.
 Mac review operators must include its product/group versions with the binary.
 Neither source changes nor a ready-state check supply the actual native purchase
 screenshot or requested screen recording. Capture those from the corrected build
-and include the recording in App Review Information before resubmission. The
-October 28 rejection was iOS 1.3.15618 (403), with only one app-version item.
+and include the recording in App Review Information before resubmission.
 # Native review evidence before PackageCD submission
 
 The iOS PackageCD production stage may build and distribute an exact binary to
