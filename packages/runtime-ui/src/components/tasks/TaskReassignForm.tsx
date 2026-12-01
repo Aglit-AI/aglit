@@ -157,7 +157,7 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
     : directory.data?.employees.length ? compactLabel : 'No eligible employees';
   if (compact) return <div className="relative inline-flex min-w-0 max-w-[min(11rem,45%)] shrink-0 items-center">
     <select aria-label="Current employee" title={compactStatus} className="h-8 min-w-0 max-w-full rounded-md border border-[var(--aglit-line-soft)] bg-white px-2 text-xs shadow-sm [field-sizing:content] dark:bg-neutral-900"
-      value={compactEmployeeId} disabled={locked || pending || Boolean(confirmedEmployee) || !directory.data?.employees.length}
+      value={compactEmployeeId} disabled={locked}
       onChange={event => {
         const destinationId = event.target.value;
         setDestination(destinationId);

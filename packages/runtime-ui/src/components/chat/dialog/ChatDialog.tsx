@@ -7414,7 +7414,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               compact
               currentEmployeeName={resolvedAgentName}
               taskId={linkedTaskId ?? undefined}
-              disabled={persistedTaskMetadata?.status === 'completed' || persistedTaskMetadata?.status === 'cancelled'}
               scope={{ deviceId: effectiveRemoteDeviceId ?? undefined, employeeId, sessionId: settingsSessionId }}
             />
           ) : undefined}
