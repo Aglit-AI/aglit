@@ -471,9 +471,24 @@ function scanChunkIncrementally<T>(cacheKey: string, chunkPath: string, init: ()
   return run;
 }
 
+const TOOL_COUNT_CACHE_LIMIT = 4096;
+const toolExecutionCounts = new Map<string, { nextSequence: number; chunks: number; count: number }>();
+
+/** Distinct tool executions in a session. Chat lists ask for this per row, so the
+ * count is reused until the manifest records another appended entry. */
 export async function countSessionTimelineToolExecutions(sessionPath: string): Promise<number> {
+  const manifest = await loadSessionTimelineManifestAsync(sessionPath);
+  const known = toolExecutionCounts.get(sessionPath);
+  if (known && known.nextSequence === manifest.nextSequence && known.chunks === manifest.chunks.length) {
+    toolExecutionCounts.delete(sessionPath);
+    toolExecutionCounts.set(sessionPath, known);
+    return known.count;
+  }
   const ids = new Set<string>();
   await readSessionExecutionEntries(sessionPath, null, ids);
+  toolExecutionCounts.delete(sessionPath);
+  toolExecutionCounts.set(sessionPath, { nextSequence: manifest.nextSequence, chunks: manifest.chunks.length, count: ids.size });
+  if (toolExecutionCounts.size > TOOL_COUNT_CACHE_LIMIT) toolExecutionCounts.delete(toolExecutionCounts.keys().next().value!);
   return ids.size;
 }
 

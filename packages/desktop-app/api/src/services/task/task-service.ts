@@ -103,6 +103,8 @@ const MAX_PROCESSED_EMAIL_MESSAGE_IDS = 200;
 const TASK_LIST_CACHE_TTL_MS = 60_000;
 const TASK_LIST_CACHE_STALE_MS = 60_000;
 const TASK_LIST_CACHE_REFRESH_TIMEOUT_MS = 15_000;
+// A miss against an older alias snapshot is rechecked against the store once.
+const TASK_ALIAS_SNAPSHOT_FRESH_MS = 2_000;
 const TASK_FAST_RUN_STATE_CONCURRENCY = 8;
 const TASK_TRUTH_RECONCILIATION_VERSION = 7;
 const TASK_TRUTH_RECONCILIATION_BATCH_SIZE = 10;
@@ -1651,11 +1653,63 @@ export class TaskService {
       return normalizedTaskId;
     }
 
-    const normalizedTicketId = normalizedTaskId.toUpperCase();
-    const matchingTaskIds = new Set<string>();
     // Agents often pass a ticket (EFTO-123) or chat id. Read every task record in one
     // query: a get per key (588 on Agle) took 5-30 s per p1_task get under load.
-    const taskEntries = await this.storageManager.entries<Task>(TASK_DATABASE, TASK_KEY_PREFIX);
+    // Every open chat card also resolves its chat id this way on each task change, so
+    // reuse one snapshot per task-store revision instead of parsing all tasks per call.
+    const snapshot = await this.readTaskAliasSnapshot();
+    const cached = this.matchTaskAliases(snapshot.entries, normalizedTaskId);
+    const matchingTaskIds = cached.size > 0 || snapshot.fresh
+      ? cached
+      : this.matchTaskAliases((await this.readTaskAliasSnapshot(true)).entries, normalizedTaskId);
+
+    if (matchingTaskIds.size > 1) {
+      throw new Error(`Ambiguous task reference "${normalizedTaskId}". Use the exact task UUID: ${[...matchingTaskIds].sort().join(', ')}`);
+    }
+    return matchingTaskIds.values().next().value ?? normalizedTaskId;
+  }
+
+  private taskAliasSnapshot?: { revision: number; at: number; entries: Array<[string, Task]> };
+  private taskAliasSnapshotRead?: { revision: number; read: Promise<Array<[string, Task]>> };
+
+  /**
+   * All task records for alias resolution. A snapshot is reused while the task
+   * store revision is unchanged; `fresh` is false once it is old enough that a
+   * write whose change notice has not arrived yet could be missing from it.
+   */
+  private async readTaskAliasSnapshot(
+    reread = false
+  ): Promise<{ entries: Array<[string, Task]>; fresh: boolean }> {
+    const revision = this.taskListCacheRevision;
+    const current = this.taskAliasSnapshot;
+    if (!reread && current && current.revision === revision) {
+      return { entries: current.entries, fresh: performance.now() - current.at < TASK_ALIAS_SNAPSHOT_FRESH_MS };
+    }
+    let pending = this.taskAliasSnapshotRead;
+    // Concurrent callers, including rechecks, share one read.
+    if (!pending || pending.revision !== revision) {
+      const read = this.storageManager.entries<Task>(TASK_DATABASE, TASK_KEY_PREFIX);
+      const own = { revision, read };
+      pending = own;
+      this.taskAliasSnapshotRead = own;
+      void read.then(
+        entries => {
+          if (this.taskAliasSnapshotRead === own) this.taskAliasSnapshotRead = undefined;
+          // A write during the read bumps the revision; the next call reads again.
+          if (this.taskListCacheRevision === revision)
+            this.taskAliasSnapshot = { revision, at: performance.now(), entries };
+        },
+        () => {
+          if (this.taskAliasSnapshotRead === own) this.taskAliasSnapshotRead = undefined;
+        }
+      );
+    }
+    return { entries: await pending.read, fresh: true };
+  }
+
+  private matchTaskAliases(taskEntries: Array<[string, Task]>, normalizedTaskId: string): Set<string> {
+    const normalizedTicketId = normalizedTaskId.toUpperCase();
+    const matchingTaskIds = new Set<string>();
     for (const [, localTask] of taskEntries) {
       const localRecord = asRecord(localTask);
       if (!localTask || !localRecord) {
@@ -1684,11 +1738,7 @@ export class TaskService {
         matchingTaskIds.add(localTaskId);
       }
     }
-
-    if (matchingTaskIds.size > 1) {
-      throw new Error(`Ambiguous task reference "${normalizedTaskId}". Use the exact task UUID: ${[...matchingTaskIds].sort().join(', ')}`);
-    }
-    return matchingTaskIds.values().next().value ?? normalizedTaskId;
+    return matchingTaskIds;
   }
 
   async resolveTaskBySessionId(sessionId: string): Promise<Task | null> {
