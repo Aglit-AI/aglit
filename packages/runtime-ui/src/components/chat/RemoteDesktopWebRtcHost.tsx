@@ -925,14 +925,27 @@ const stopMediaStreamTracks = (stream: MediaStream | null | undefined): void => 
   }
 };
 
+// Why the sender is capped below the full profile. A relayed route shares the host's
+// own uplink, so it keeps the tight cap. An unstable direct route keeps the full frame
+// rate (frame interval is part of every pointer round trip) and a looser bitrate cap:
+// the transport's own estimate already follows real congestion.
+type DesktopSenderBackoff = false | 'unstable' | 'relay';
+const DESKTOP_BACKOFF_BAD_RTT_SWING_SECONDS = 0.1;
+const DESKTOP_BACKOFF_BAD_JITTER_SECONDS = 0.06;
+// Ordinary Wi-Fi swings 40 ms between samples all the time. Back off only when the
+// route stays bad across consecutive 3 s samples.
+const DESKTOP_BACKOFF_BAD_SAMPLES = 3;
+
 const applyDesktopVideoSenderQualityProfile = async (
   peer: RTCPeerConnection,
-  backedOff = false
+  backoff: DesktopSenderBackoff = false
 ): Promise<boolean> => {
-  const maxBitrate = backedOff
+  const maxBitrate = backoff === 'relay'
     ? Math.min(DESKTOP_WEBRTC_MAX_BITRATE_BPS, 2_000_000)
-    : DESKTOP_WEBRTC_MAX_BITRATE_BPS;
-  const maxFramerate = backedOff
+    : backoff === 'unstable'
+      ? Math.min(DESKTOP_WEBRTC_MAX_BITRATE_BPS, 4_000_000)
+      : DESKTOP_WEBRTC_MAX_BITRATE_BPS;
+  const maxFramerate = backoff === 'relay'
     ? Math.min(DESKTOP_WEBRTC_TARGET_FPS, 24)
     : DESKTOP_WEBRTC_TARGET_FPS;
   const updates: Promise<boolean>[] = [];
@@ -4124,8 +4137,9 @@ export function RemoteDesktopWebRtcHostProvider({
         const applyIceSdpPolicy = (sdp: string, side: 'viewer' | 'host') => iceAttempt
           ? filterWebRtcDesktopIceSdp(sdp, iceAttempt, side) : sdp;
         if (preferDirectDesktop) {
-          let backedOff = false;
+          let backoff: DesktopSenderBackoff = false;
           let stableSamples = 0;
+          let badSamples = 0;
           let previousPairId: string | undefined;
           let previousRtt: number | undefined;
           let sampling = false;
@@ -4153,16 +4167,23 @@ export function RemoteDesktopWebRtcHostProvider({
                   jitter = Math.max(jitter, getFiniteNumber(report.jitter) ?? 0);
                 }
               });
-              const shouldBackOff = route === 'host-relay' ||
-                rttSwing >= 0.04 || jitter >= 0.03;
-              stableSamples = shouldBackOff ? 0 : stableSamples + 1;
-              if (shouldBackOff === backedOff || (!shouldBackOff && stableSamples < 4)) return;
-              if (await applyDesktopVideoSenderQualityProfile(peer, shouldBackOff)) {
-                backedOff = shouldBackOff;
+              const badSample = rttSwing >= DESKTOP_BACKOFF_BAD_RTT_SWING_SECONDS ||
+                jitter >= DESKTOP_BACKOFF_BAD_JITTER_SECONDS;
+              badSamples = badSample ? badSamples + 1 : 0;
+              stableSamples = badSample ? 0 : stableSamples + 1;
+              const nextBackoff: DesktopSenderBackoff = route === 'host-relay'
+                ? 'relay'
+                : badSamples >= DESKTOP_BACKOFF_BAD_SAMPLES
+                  ? 'unstable'
+                  // Stay backed off until the route has been quiet for four samples.
+                  : backoff === 'unstable' && stableSamples < 4 ? 'unstable' : false;
+              if (nextBackoff === backoff) return;
+              if (await applyDesktopVideoSenderQualityProfile(peer, nextBackoff)) {
+                backoff = nextBackoff;
                 logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Desktop transport quality profile changed', {
                   webrtcSessionId: request.webrtcSessionId,
                   route,
-                  backedOff,
+                  backoff,
                 });
               }
             } catch (error) {
