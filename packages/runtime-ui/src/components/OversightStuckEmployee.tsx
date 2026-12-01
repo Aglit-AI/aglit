@@ -209,7 +209,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   };
 
   const locked = Boolean(busy || transferPending || confirmed);
-  const card = <>
+  const card = (preview: ReactNode) => <>
     {chrome.header}
     <div data-swipe-ignore className={notificationMessageClass}>
       {statusText ? <MarkdownRenderer content={statusText} /> : <>
@@ -221,6 +221,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
         {!latestReply && unfinished.length === 0 && <p className="text-xs text-[var(--aglit-color-secondary)]">The notification only included the to-do count. Open the task chat for more context.</p>}
       </>}
       {latestReply && row.lastReplyTruncated && <p className="text-xs text-[var(--aglit-color-secondary)]">Open the task chat to read the rest of the reply.</p>}
+      {preview}
     </div>
     <NotificationActions>
     <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={sessionId}
