@@ -34,5 +34,8 @@ export const HARNESS_CREDENTIAL: 'harness-credential';
 export const FULL_PROXY: 'full-proxy';
 export const SHARING_TRANSPORT: Readonly<Record<SharingMode, SharingTransport>>;
 export const PROVIDER_SHARING: Readonly<Record<'codex' | 'grok' | 'copilot' | 'gemini' | 'claude' | 'custom', ProviderSharingRow>>;
+export const CLAUDE_LOGIN_CONNECTION_ID: 'local:claude';
+export function poolMemberProtocol(connectionId: string): SharingProtocol;
+export function requestProtocol(request: { metadata?: unknown } | null | undefined): SharingProtocol;
 export function providerSharing(account: SharedAccount): ProviderSharingRow;
 export function sharedAccountHandling(account: SharedAccount): SharedAccountHandling;

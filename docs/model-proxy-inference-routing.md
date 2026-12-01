@@ -72,16 +72,17 @@ in one table, `runtime-api/provider/provider-sharing.cjs`. Nothing else decides 
 
 An account that has nothing it can issue is always proxied, whatever its row says. The
 wire values `provider-credential` and `private-endpoint` are unchanged, so computers
-on an older build read a newer catalog as before. Team account pools forward Responses
-to their member accounts for every provider and are not published as accounts. A Claude
-Code login never joins a pool (`pool: false`).
+on an older build read a newer catalog as before. Team account pools forward
+requests to their member accounts for every provider and are not published as accounts.
+A Claude Code login is a pool member like any other account.
 
 ## Claude (full proxy)
 
 A Claude Code login cannot be issued to another computer, so Claude is shared by
-proxying the traffic. Scope: the same owner's enrolled computers, through the same
-owner, enrollment, device-identity and publication checks as every `private-endpoint`
-request. Team pools do not carry it.
+proxying the traffic. It is reached like every other account: directly, by the same
+owner's enrolled computers, through the owner, enrollment, device-identity and
+publication checks of every `private-endpoint` request; or through a team account
+pool, with the pool's membership, selection, stickiness and failover.
 
 - **Requesting computer.** The chat selects the account the other computer shares
   (`remote:<device>:<hash>`). Aglit starts Claude Code there, as for a local login, with
@@ -104,6 +105,13 @@ request. Team pools do not carry it.
   `https://api.anthropic.com`. The reply (JSON or SSE) streams back through the
   encrypted channel unchanged. A request without the envelope marker is refused, so
   the Responses broker cannot use a Claude login.
+- **Account pool.** A Claude Code login is detected into the pool like the computer's
+  other accounts. A chat that selects the pool and a model those logins serve runs
+  Claude Code on the requesting computer, and the pool sends its Anthropic envelopes
+  only to Claude Code logins (`local:claude` members); Responses requests go only to the
+  other accounts. One Claude Code conversation stays on one account
+  (`prompt_cache_key` from Claude Code's session id). A member that answers 403 (no
+  sign-in), 429 or 5xx is skipped for the next member, as for any provider.
 - **Host credential.** The host uses its own Claude Code sign-in, found where Claude
   Code keeps it: the macOS login keychain item `Claude Code-credentials` (with Claude
   Code's suffix for a non-default Claude home), or `.credentials.json` in the Claude

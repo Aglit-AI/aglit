@@ -43,8 +43,9 @@ const PROVIDER_SHARING = Object.freeze({
   // A Gemini API-key account issues its key.
   gemini: Object.freeze({ mode: FULL_PROXY, keyMode: HARNESS_CREDENTIAL, protocol: 'responses', harness: 'gemini', pool: true, broker: true }),
   // Claude Code login: the login cannot be issued. Claude Code on the requesting computer
-  // sends Anthropic Messages requests through the host. A Claude API-key account issues its key.
-  claude: Object.freeze({ mode: FULL_PROXY, keyMode: HARNESS_CREDENTIAL, protocol: 'anthropic-messages', harness: 'claude-code', pool: false, broker: false }),
+  // sends Anthropic Messages requests through the host, directly or through an account pool.
+  // A Claude API-key account issues its key.
+  claude: Object.freeze({ mode: FULL_PROXY, keyMode: HARNESS_CREDENTIAL, protocol: 'anthropic-messages', harness: 'claude-code', pool: true, broker: false }),
   // Saved custom endpoints: the URL and headers stay on the host, which serves Responses.
   // One bearer key on a first-party API origin is issued as a key instead.
   custom: Object.freeze({ mode: FULL_PROXY, keyMode: HARNESS_CREDENTIAL, protocol: 'responses', harness: 'codex', pool: true, broker: true }),
@@ -56,6 +57,13 @@ const DEFAULT_SHARING = Object.freeze({ mode: HARNESS_CREDENTIAL, harness: 'code
 /** Account pools forward Responses to their member accounts, whatever the member's own row
  * says. Pool membership and pool publication are decided by the pool code. */
 const POOL_SHARING = Object.freeze({ mode: FULL_PROXY, protocol: 'responses', harness: 'codex', pool: true, broker: true });
+
+/** The connection id of a computer's own Claude Code login. */
+const CLAUDE_LOGIN_CONNECTION_ID = 'local:claude';
+/** What a pool member accepts. A pool sends each request only to members of its protocol. */
+const poolMemberProtocol = connectionId => connectionId === CLAUDE_LOGIN_CONNECTION_ID ? 'anthropic-messages' : 'responses';
+/** The protocol of one pool request: the Anthropic envelope names itself in `metadata`. */
+const requestProtocol = request => request?.metadata?.aglit_protocol === 'anthropic-messages' ? 'anthropic-messages' : 'responses';
 
 const isPoolConnection = id => id === 'local:aglit-account-pool' || id.startsWith('local:team-pool:');
 
@@ -95,4 +103,4 @@ function sharedAccountHandling(account) {
   };
 }
 
-module.exports = { HARNESS_CREDENTIAL, FULL_PROXY, SHARING_TRANSPORT, PROVIDER_SHARING, providerSharing, sharedAccountHandling };
+module.exports = { HARNESS_CREDENTIAL, FULL_PROXY, SHARING_TRANSPORT, PROVIDER_SHARING, CLAUDE_LOGIN_CONNECTION_ID, providerSharing, sharedAccountHandling, poolMemberProtocol, requestProtocol };

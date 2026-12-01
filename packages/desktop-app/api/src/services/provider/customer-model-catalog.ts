@@ -173,6 +173,13 @@ export async function resolveCustomerHarnessSelection(options: {
   if (options.connectionId === CLAUDE_CODE_CONNECTION_ID ||
       options.sourceConnectionId === CLAUDE_CODE_CONNECTION_ID && selected.provider === 'claude')
     return {provider:'claude',accountProvider:selected.provider,model:selected.model};
+  // The same through an account pool, when Claude Code logins in the pool serve the model.
+  if (selected.provider === 'claude' && options.connectionId?.startsWith('local:team-pool:')) {
+    const [{container}, {FileStorageManager}, {userModelConnections}] = await Promise.all([
+      import('tsyringe'), import('../core/file-storage-manager'), import('./user-model-connections')]);
+    if (await (await userModelConnections(container.resolve(FileStorageManager))).poolRunsClaudeCode(options.connectionId, selected.model))
+      return {provider:'claude',accountProvider:selected.provider,model:selected.model};
+  }
   // Google models stay on the signed-in Antigravity account. The broker dispatches them;
   // rewriting the provider to Codex sends the request to an OpenAI connection that cannot serve it.
   if (selected.provider === 'gemini' || selected.harnessProvider === 'gemini') {

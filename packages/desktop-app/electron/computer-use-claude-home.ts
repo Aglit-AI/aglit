@@ -15,7 +15,7 @@ import { claudeSharingConfigured, dispatchSharedClaudeRequest } from '../api/src
  * whether it is signed in. It never copies the credential to another computer and never renews it.
  *
  * Sharing follows the provider row `claude` in runtime-api/provider/provider-sharing.cjs:
- * full proxy, never a pool member. The owner's other computers run Claude Code themselves
+ * full proxy, also as an account pool member. Other computers run Claude Code themselves
  * and send its Anthropic requests here; this computer attaches its own Claude Code
  * sign-in for the upstream call only (see claude-shared-proxy.ts). While no current
  * sign-in can be found the connection is not shareable and serves this computer only.
@@ -47,6 +47,8 @@ export async function prepareComputerUseClaudeHomeConnection(storage: FileStorag
       shareable: available && await claudeSharingConfigured(),
       models: available ? CLAUDE_CODE_MODELS.map(id => ({ id, name: id, provider: 'claude' as const })) : [],
       native_voice: false,
+      // Listed with the computer's other accounts, so the account pool picks it up like them.
+      credentialInfo: { email: null, location: 'Claude Code sign-in on this computer' },
       // Only a wrapped Anthropic request from another computer's Claude Code is served;
       // anything else (the Responses broker) is refused inside.
       dispatch: async (body: Parameters<LocalModelConnection['dispatch']>[0], signal: AbortSignal) => { await live(); return dispatchSharedClaudeRequest(body, signal); } };

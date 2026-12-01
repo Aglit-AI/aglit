@@ -33,7 +33,7 @@ export type ModelAccountQuotaSnapshot = {
   windows: { usedPercent: number; windowSeconds: number; resetAt?: number }[];
   checkedAt: number;
 };
-export type LocalModelConnection = ModelConnection & { /** False while this computer cannot serve the account to other computers (a full-proxy account whose host has no sharing credential). */ shareable?: boolean; acquireNativeVoice?(): Promise<NativeVoiceAccount>; credentialInfo?: ModelCredentialInfo; quota?: ModelAccountQuotaSnapshot; readNativeVoice?(): Promise<NativeConsumerVoiceBinding>; readCredential?(model: string, requestId?: string): Promise<ModelAccessCredential>; accountRevision?: string; expiresAt?: number; dispatch(body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch> };
+export type LocalModelConnection = ModelConnection & { /** False while this computer cannot serve the account to other computers (a full-proxy account whose host has no sharing credential). */ shareable?: boolean; /** On an account pool: models served by Claude Code logins, which run through the Claude Code harness. */ claudeCodeModels?: readonly string[]; acquireNativeVoice?(): Promise<NativeVoiceAccount>; credentialInfo?: ModelCredentialInfo; quota?: ModelAccountQuotaSnapshot; readNativeVoice?(): Promise<NativeConsumerVoiceBinding>; readCredential?(model: string, requestId?: string): Promise<ModelAccessCredential>; accountRevision?: string; expiresAt?: number; dispatch(body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch> };
 export type ModelConnectionDependencies = {
   ownerId: string;
   nativeVoiceConnection?(): Promise<string | null>;
@@ -421,6 +421,14 @@ export class ModelConnectionService {
     const published_models = this.publications(await this.readLocalAccounts(connectionId ? [connectionId] : undefined));
     if (modelId && !published_models.some(value => value.model_id === modelId && (!connectionId || value.connection_id === connectionId))) throw unavailable();
     return { ...state, proxying_enabled: true, serving_enabled: published_models.length > 0, published_models };
+  }
+  /** Whether this model on an account pool is served by Claude Code logins (Claude Code harness, full proxy). */
+  async poolRunsClaudeCode(connectionId: string, model: string): Promise<boolean> {
+    await this.deps.assertOwner();
+    if (!connectionId.startsWith('local:team-pool:')) return false;
+    const pool = await this.deps.teamPool?.(connectionId, model);
+    await this.deps.assertOwner();
+    return pool?.available === true && pool.claudeCodeModels?.includes(model) === true;
   }
   async detectedAccounts(connectionIds?: readonly string[]): Promise<LocalModelConnection[]> {
     return this.readLocalAccounts(connectionIds);
