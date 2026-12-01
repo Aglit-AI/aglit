@@ -89,8 +89,8 @@ pool, with the pool's membership, selection, stickiness and failover.
   `ANTHROPIC_BASE_URL` set to the loopback model broker
   (`http://127.0.0.1:<port>/connections/<connection>/anthropic/<chat model>`) and
   `ANTHROPIC_AUTH_TOKEN` set to the broker's per-process token, which is not a provider
-  credential. Claude Code needs no sign-in on that computer; it must be installed
-  (bundled, or `~/.local/bin/claude`, version 2.1.251 or newer). A computer with its own
+  credential. Claude Code needs no sign-in and no installation on that computer: the
+  CLI bundled with the app is used (2.1.241 or newer). A computer with its own
   Claude login keeps using `local:claude` directly.
 - **Envelope.** The broker accepts `POST …/v1/messages` and `…/v1/messages/count_tokens`
   and wraps each request in the existing `ModelResponseRequest`:
