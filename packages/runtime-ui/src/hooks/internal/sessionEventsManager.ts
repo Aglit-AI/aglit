@@ -75,6 +75,8 @@ const REMOTE_MAX_RETRY_ATTEMPTS = 120;
 const HIDDEN_BROWSER_STREAM_GRACE_MS = 30000;
 // The server sends a comment every 30 seconds; allow two missed keepalives.
 const STREAM_INACTIVITY_MS = 90000;
+// Placeholder left in place of a live_stream_snapshot once a newer snapshot arrives.
+export const SUPERSEDED_LIVE_STREAM_SNAPSHOT_TYPE = 'live_stream_snapshot_superseded';
 const STREAM_WATCHDOG_INTERVAL_MS = 5000;
 
 const isTerminalEvent = (event: any): boolean => {
@@ -1589,12 +1591,43 @@ class SessionEventsManager {
   }
 
   private trimEvents(store: SessionEventsStore): void {
+    this.releaseSupersededLiveStreamSnapshot(store);
     if (store.events.length <= this.MAX_EVENTS_PER_SESSION) {
       return;
     }
 
     const excess = store.events.length - this.MAX_EVENTS_PER_SESSION;
     store.events.splice(0, excess);
+  }
+
+  /**
+   * A live_stream_snapshot carries the complete stream state for the session, including
+   * frames, and can be megabytes. Each new snapshot supersedes every earlier one, so only
+   * the latest needs its payload. Earlier snapshots become small placeholders in place:
+   * the array length and positions stay the same, so cursor-based readers still resume
+   * at the right index, and a placeholder that was never processed is ignored because the
+   * newer snapshot hydrates the full state.
+   */
+  private releaseSupersededLiveStreamSnapshot(store: SessionEventsStore): void {
+    const events = store.events;
+    const latest = events[events.length - 1];
+    if (latest?.type !== 'live_stream_snapshot') {
+      return;
+    }
+    for (let index = events.length - 2; index >= 0; index -= 1) {
+      const previous = events[index];
+      if (previous?.type === SUPERSEDED_LIVE_STREAM_SNAPSHOT_TYPE) {
+        return;
+      }
+      if (previous?.type === 'live_stream_snapshot') {
+        events[index] = {
+          type: SUPERSEDED_LIVE_STREAM_SNAPSHOT_TYPE,
+          sessionId: previous.sessionId,
+          timestamp: previous.timestamp,
+        };
+        return;
+      }
+    }
   }
 
   private buildEventSignature(event: SessionEvent): string | null {
