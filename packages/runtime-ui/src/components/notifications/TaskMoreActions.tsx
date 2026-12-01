@@ -17,7 +17,8 @@ const itemClass = 'flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-
 /**
  * "More Actions" for the task behind a card that asks for something else (an approval):
  * Mark Complete, Cancel Task and Reassign, two clicks away and out of the way. Stopped and
- * question cards show the same actions as a row instead.
+ * question cards show the same actions as a row instead. A plain chat with no task offers
+ * Reassign only.
  */
 export function TaskMoreActions({ row, disabled = false, onResolved }: {
   row: { deviceId: string; employeeId: string; sessionId: string; taskId?: string; ticketId?: string };
@@ -33,7 +34,6 @@ export function TaskMoreActions({ row, disabled = false, onResolved }: {
   const [busy, setBusy] = useState<'cancel' | 'reassign' | 'complete' | null>(null);
   const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
   const inFlight = useRef(false);
-  if (!taskId) return null;
 
   const run = async (action: 'cancel' | 'complete', doing: string, failed: string, work: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -45,19 +45,20 @@ export function TaskMoreActions({ row, disabled = false, onResolved }: {
     finally { setBusy(null); inFlight.current = false; }
   };
   const cancel = (resolution: TaskCancellationResolution) => void run('cancel', 'Cancelling', 'Cancel failed', async () => {
-    await cancelTaskChat.mutateAsync({ taskId, ...scope, resolution, authenticate: false });
+    if (taskId) await cancelTaskChat.mutateAsync({ taskId, ...scope, resolution, authenticate: false });
   });
   const complete = () => void run('complete', 'Completing', 'Completion failed', async () => {
-    await updateTask.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
+    if (taskId) await updateTask.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
   });
   const locked = disabled || Boolean(busy && busy !== 'reassign');
 
   return <>
     <TaskActionPopup label="More Actions" disabled={locked} wide buttonClassName={linkClass}>
       {close => <>
-        <button type="button" className={itemClass} disabled={Boolean(busy)} onClick={() => { close(); complete(); }}>
-          <Check size={14} className="shrink-0" aria-hidden="true" />Mark Complete</button>
-        {taskCancellationReasons.map(({ resolution, label: reason }) => (
+        {/* A plain chat has no task to complete or cancel; it can still be handed over. */}
+        {taskId && <button type="button" className={itemClass} disabled={Boolean(busy)} onClick={() => { close(); complete(); }}>
+          <Check size={14} className="shrink-0" aria-hidden="true" />Mark Complete</button>}
+        {taskId && taskCancellationReasons.map(({ resolution, label: reason }) => (
           <button key={resolution} type="button" className={itemClass} disabled={Boolean(busy)}
             onClick={() => { close(); cancel(resolution); }}>Cancel Task: {reason}</button>
         ))}
