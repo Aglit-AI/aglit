@@ -38,7 +38,6 @@ export function buildHomeStructuredData(origin: string) {
         operatingSystem: 'macOS, Windows, iOS, Android',
         description: homeMarketing.description,
         url: `${origin}/`,
-        downloadUrl: `${origin}${downloadMarketing.path}`,
         publisher: {
           '@type': 'Organization',
           name: 'Aglit AI Inc.',
