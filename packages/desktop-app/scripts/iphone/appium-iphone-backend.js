@@ -231,19 +231,21 @@ class AppiumIphoneBackend {
     });
   }
 
+  async readWdaStatus(port, timeoutMs = 1_500) {
+    const response = await this.fetch(`http://127.0.0.1:${port}/status`, {
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    return response.ok ? await response.json() : null;
+  }
+
   async waitForWda(port, timeoutMs = 10_000) {
     const startedAt = Date.now();
     let lastError = null;
     while (Date.now() - startedAt < timeoutMs) {
       try {
         const remainingMs = Math.max(1, timeoutMs - (Date.now() - startedAt));
-        const response = await this.fetch(`http://127.0.0.1:${port}/status`, {
-          signal: AbortSignal.timeout(Math.min(1_500, remainingMs)),
-        });
-        if (response.ok) {
-          const payload = await response.json();
-          if (payload?.value?.ready === true) return payload;
-        }
+        const payload = await this.readWdaStatus(port, Math.min(1_500, remainingMs));
+        if (payload?.value?.ready === true) return payload;
       } catch (error) {
         lastError = error;
       }
@@ -290,7 +292,7 @@ class AppiumIphoneBackend {
         try { await this.waitForWda(port, 1_500); running = true; } catch {}
       }
       if (!running) {
-        const bootstrap = await this.bootstrapWda(udid);
+        const bootstrap = await this.bootstrapWda(udid, () => this.readWdaStatus(port));
         if (!bootstrap?.ok) {
           throw new Error(bootstrap?.error || 'Unable to bootstrap the installed WebDriverAgent');
         }
