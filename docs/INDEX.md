@@ -333,7 +333,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Chat](chat.md) — Persisted session events own the timeline.
 - [Cloudflare KV operation budget](cloudflare-kv-operation-budget.md) — The USER_SESSIONS namespace was the dominant hot namespace on 2026-07-22.
 - [Codex native session lifecycle](codex-native-session-lifecycle.md) — Remote and mobile Aglit surfaces dispatch through the original device's admitted native history binding.
-- [Codex OAuth realtime voice investigation](codex-oauth-realtime-voice.md) — > Readable guide: Voice.
 - [Signed Codex proxy upstream lifecycle](codex-signed-proxy-upstream-lifecycle.md) — The local signer snapshots an upstream generation when it accepts an HTTP request.
 - [Codex terminal failure recovery](codex-turn-failure-recovery.md) — A terminal provider failure must remain a failure even if the native process exits with code zero.
 - [Aglit Computer Use CLI reference](computer-use-cli-reference.md) — See the quick start and feature guide.
