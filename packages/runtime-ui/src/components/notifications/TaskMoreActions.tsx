@@ -13,7 +13,8 @@ export const taskActionClass = `${glassButtonClass} min-h-11 min-w-0 whitespace-
 const linkClass = 'inline-flex min-h-9 items-center gap-1 whitespace-nowrap text-xs font-medium ' +
   'text-[var(--aglit-color-secondary)] underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 ' +
   'disabled:cursor-not-allowed disabled:opacity-50';
-const rowClass = 'flex flex-nowrap items-center justify-end gap-1 sm:gap-2';
+// Left-aligned: the row opens directly below the Task Actions link that reveals it.
+const rowClass = 'flex flex-nowrap items-center justify-start gap-1 sm:gap-2';
 const noTask = 'This chat has no task to complete or cancel.';
 
 /**
@@ -67,14 +68,14 @@ export function useTaskMoreActions({ row, disabled = false, onResolved }: {
   const panel = <>
       {open && <div data-swipe-ignore role="group" aria-label="Task actions" className="space-y-2">
         {step === 'actions' && <div className={rowClass}>
-          {!taskId && <span className="mr-auto min-w-0 truncate text-[11px] text-[var(--aglit-color-secondary)]">{noTask}</span>}
           <button type="button" className={taskActionClass} disabled={locked || !taskId} onClick={() => setStep('cancel')}>Cancel Task</button>
           <button type="button" className={taskActionClass} disabled={locked} onClick={() => setStep('reassign')}>Reassign</button>
           <button type="button" className={`${taskActionClass} gap-1.5`} disabled={locked || !taskId} onClick={complete}>
             <Check size={15} className="shrink-0" aria-hidden="true" />{busy === 'complete' ? 'Completing…' : 'Mark Complete'}</button>
+          {!taskId && <span className="min-w-0 truncate text-[11px] text-[var(--aglit-color-secondary)]">{noTask}</span>}
         </div>}
         {step === 'cancel' && <div className={rowClass}>
-          <span className="mr-auto text-xs text-[var(--aglit-color-secondary)]">Why cancel?</span>
+          <span className="text-xs text-[var(--aglit-color-secondary)]">Why cancel?</span>
           {taskCancellationReasons.map(({ resolution, label: reason }) => (
             <button key={resolution} type="button" className={taskActionClass} disabled={locked} onClick={() => cancel(resolution)}>{reason}</button>
           ))}
