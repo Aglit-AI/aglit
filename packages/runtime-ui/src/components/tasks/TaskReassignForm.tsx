@@ -59,16 +59,22 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
     // The destinations depend on the computer and the current employee, not on
     // the chat, so every chat of that employee shares one read.
     queryKey: ['stuck-employee-destinations', deviceId, employeeId],
-    retry: false, staleTime: 5 * 60_000,
+    retry: 1, staleTime: 60_000,
     queryFn: async ({ signal }) => {
       const result = await executeTool({ toolName: 'p1_employee', args: { action: 'list' }, ...scope,
         persistExecution: false, signal, x_aglit_ai_tool_reason: 'Read reassignment destinations' });
       if (!result.success || !result.data) throw new Error('Could not load employees.');
       const candidates = new Map<string, { name: string; deviceId: string }>();
       const ambiguous = new Set<string>();
+      // Employees that cannot take this chat stay listed, disabled, with the reason.
+      const blocked = new Map<string, { name: string; reason: string }>();
       const sourceDeviceId = deviceId ?? result.data.self?.device_id;
       for (const entry of [...(result.data.teammates ?? []), ...result.data.employees]) {
-        if (!entry.device_id || entry.device_id === sourceDeviceId || entry.employee_id === employeeId) continue;
+        if (entry.employee_id === employeeId) continue;
+        if (!entry.device_id || entry.device_id === sourceDeviceId) {
+          blocked.set(entry.employee_id, { name: entry.name, reason: entry.device_id ? 'same computer as this chat' : 'no enrolled computer' });
+          continue;
+        }
         const current = candidates.get(entry.employee_id);
         if (current && current.deviceId !== entry.device_id) ambiguous.add(entry.employee_id);
         candidates.set(entry.employee_id, { name: entry.name, deviceId: entry.device_id });
@@ -83,6 +89,10 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
       return {
         currentEmployeeName: result.data.self?.employee_id === employeeId ? result.data.self.name : undefined,
         employees: [...candidates].filter(([id]) => !ambiguous.has(id)).sort((left, right) => left[1].name.localeCompare(right[1].name)),
+        blocked: [
+          ...[...blocked].filter(([id]) => !candidates.has(id)),
+          ...[...ambiguous].map(id => [id, { name: candidates.get(id)?.name ?? id, reason: 'listed on more than one computer' }] as const),
+        ].sort((left, right) => left[1].name.localeCompare(right[1].name)),
         unavailable: [...unavailable].sort((left, right) => left[1].name.localeCompare(right[1].name)),
       };
     },
@@ -156,7 +166,7 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
     : directory.isError ? 'Could not load employees'
     : directory.data?.employees.length ? compactLabel : 'No eligible employees';
   if (compact) return <div className="relative inline-flex min-w-0 max-w-[min(11rem,45%)] shrink-0 items-center">
-    <select aria-label="Current employee" title={compactStatus} className="h-8 min-w-0 max-w-full rounded-md border border-[var(--aglit-line-soft)] bg-white px-2 text-xs shadow-sm [field-sizing:content] dark:bg-neutral-900"
+    <select aria-label="Current employee" title={compactStatus} onFocus={() => { if (directory.isError || directory.isStale) void directory.refetch(); }} className="h-8 min-w-0 max-w-full rounded-md border border-[var(--aglit-line-soft)] bg-white px-2 text-xs shadow-sm [field-sizing:content] dark:bg-neutral-900"
       value={compactEmployeeId} disabled={locked}
       onChange={event => {
         const destinationId = event.target.value;
@@ -165,6 +175,9 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
       }}>
       <option value={compactEmployeeId}>{compactLabel}</option>
       {directory.data?.employees.filter(([id]) => id !== compactEmployeeId).map(([id, employee]) => <option key={id} value={id}>{employee.name}</option>)}
+      {directory.data?.blocked.filter(([id]) => id !== compactEmployeeId).map(([id, employee]) => <option key={'blocked:' + id} value={'blocked:' + id} disabled>{employee.name} — {employee.reason}</option>)}
+      {directory.data?.unavailable.map(([id, computer]) => <option key={'offline:' + id} value={'offline:' + id} disabled>{computer.name} — {computer.reason}</option>)}
+      {directory.isError && <option value="" disabled>Could not load employees</option>}
     </select>
     {outcome && <div className="absolute bottom-full right-0 z-20 mb-2 w-max max-w-56 rounded-xl border border-neutral-200 bg-white p-2 dark:border-white/10 dark:bg-neutral-900">
       <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />
