@@ -1215,6 +1215,21 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
   } | null>(null);
   const historyGeneration = useRef(0);
   const activeReadKey = useRef(key);
+  // The same chat for the same account, with no access revocation in between. A
+  // reconnect (the computer restarting for an update, a retry) changes `key` but
+  // not this, so the history authorized just before stays on screen, with the
+  // draft being typed, until the fresh read replaces it or fails.
+  const historyIdentity = JSON.stringify([
+    identifier, deviceId, accountScopeKey, warmChatReadInvalidation(accountScopeKey, deviceId, identifier),
+  ]);
+  const lastGoodHistory = useRef<{ identity: string; snapshot: AuthorizedChatHistorySnapshot } | null>(null);
+  const activeHistoryIdentity = useRef(historyIdentity);
+  if (activeHistoryIdentity.current !== historyIdentity) {
+    activeHistoryIdentity.current = historyIdentity;
+    lastGoodHistory.current = null;
+  } else if (activeReadKey.current !== key && authorizedHistory.current) {
+    lastGoodHistory.current = { identity: historyIdentity, snapshot: authorizedHistory.current.snapshot };
+  }
   if (activeReadKey.current !== key) {
     activeReadKey.current = key;
     historyGeneration.current += 1;
@@ -1297,12 +1312,15 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
   }, [resolution, key, props.onLocalSubmissionResolved]);
 
   const currentHistory = authorizedHistory.current?.key === key ? authorizedHistory.current.snapshot : null;
-  const retainedHistory = accountScopeKey && currentHistory &&
-    currentHistory.conversation.id === identifier &&
-    currentHistory.conversation.employeeId === employeeId &&
-    currentHistory.conversation.sessionContext?.deviceId === deviceId &&
-    currentHistory.conversation.messages.length > 0
-    ? currentHistory : warmHistory;
+  const retainable = (history: AuthorizedChatHistorySnapshot | null | undefined) => Boolean(
+    accountScopeKey && history &&
+    history.conversation.id === identifier &&
+    history.conversation.employeeId === employeeId &&
+    history.conversation.sessionContext?.deviceId === deviceId &&
+    history.conversation.messages.length > 0);
+  const lastGood = lastGoodHistory.current?.identity === historyIdentity ? lastGoodHistory.current.snapshot : null;
+  const retainedHistory = retainable(currentHistory) ? currentHistory
+    : retainable(lastGood) ? lastGood : warmHistory;
 
   if (identifier) {
     if (resolution === 'loading' && !retainedHistory && scope.authReady && props.localSubmissionPreview)
