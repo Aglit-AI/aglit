@@ -250,9 +250,10 @@ export function createNativePipelineExecutionAdapter(options: {
       if (!input.node.command && !input.node.agent) throw Error('Native pipeline command or workflow required.');
       const employee = await selectedEmployee(input.node);
       const platform = await platformFor(input.node, employee);
-      const saved = await resolveBinding({ pipelineId: input.pipelineId, platform, nodeKey: input.node.key });
-      const binding = saved && (!employee || saved.targetDeviceId === employee.primaryLaptopDeviceId)
-        ? saved : await initializeBinding(input, platform);
+      // Reconfirm the runner's grant before every new attempt. A reinstalled
+      // runner loses its saved authorization, and the idempotent grant request
+      // returns the runner's current one, so a stale binding self-heals.
+      const binding = await initializeBinding(input, platform);
       if (!binding || binding.sourcePipelineId !== input.pipelineId || binding.nodeKey !== undefined && binding.nodeKey !== input.node.key)
         throw Error('Automatic native runner binding could not be confirmed');
       assertAdmissionBinding(input.nativeAdmissionBinding,binding);
