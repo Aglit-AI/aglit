@@ -63,7 +63,7 @@ class ProjectShareRegistry {
   }
   async registeredFolders() {
     const index = await json(this.index, []);
-    if (!Array.isArray(index) || index.length > 256) throw Error('Invalid sync index');
+    if (!Array.isArray(index)) throw Error('Invalid sync index');
     return index;
   }
   async readRegisteredFolder(key, location) {
@@ -110,7 +110,7 @@ class ProjectShareRegistry {
   async configure(scope, folders) {
     const operation=this.queue.catch(()=>{}).then(async()=>{
       await this.authorize(scope);
-      if(!Array.isArray(folders) || folders.length>16 || new Set(folders.map(f=>f.id)).size!==folders.length) throw Error('At most 16 uniquely identified folders are supported');
+      if(!Array.isArray(folders) || new Set(folders.map(f=>f.id)).size!==folders.length) throw Error('Folders must be uniquely identified');
       const canonicalPath = async folder => {
         try {
           return await fs.realpath(folder.path) === path.resolve(folder.path) && (await fs.lstat(folder.path)).isDirectory();
@@ -141,7 +141,6 @@ class ProjectShareRegistry {
       }
       const records=await this.records();
       const others=records.filter(r=>r.employeeId!==scope.employeeId||r.scope.ownerId!==scope.ownerId||r.scope.employeeId!==scope.employeeId);
-      if(others.length+folders.length>256)throw Error('This runtime has reached its synchronized-folder limit');
       for(const folder of folders) {
         let location=this.locations(scope.employeeId,folder.id);
         const existing=await json(location.config,null);

@@ -406,7 +406,9 @@ export class AccountFolderSync {
       }
       for(const group of registry.groups){
         if(!registry.devices.some(d=>d.device_id===group.source.device_id&&d.identity_fingerprint===group.source.identity_fingerprint))continue;
-        const existing=records.find(r=>r.scope.ownerId===own.ownerId&&r.folder.account_group_id===group.id);
+        // An earlier registration can leave a second follow record for one project; keep the current one.
+        const registered=records.filter(r=>r.scope.ownerId===own.ownerId&&r.folder.account_group_id===group.id);
+        const existing=registered.find(r=>r.folder.id===group.id+'.'+own.deviceId)??registered[0];
         if(group.source.device_id===own.deviceId&&!existing)continue; // Never invent a source path.
         if(group.deleted&&!existing)continue;
         const enrolled=!group.team_id||registry.teams.some(team=>team.team_id===group.team_id&&team.device_ids.includes(own.deviceId));
@@ -416,12 +418,16 @@ export class AccountFolderSync {
         const folder:Folder=existing?{...config(existing.folder),name:group.name,enabled:group.enabled&&!group.deleted&&enrolled,excludes:group.excludes,...(group.team_id?{team_id:group.team_id}:{})}:
           {id:group.id+'.'+own.deviceId,name:group.name,role:'follow',enabled:group.enabled&&!group.deleted&&enrolled,excludes:group.excludes,
             source:group.source,account_group_id:group.id,...(group.team_id?{team_id:group.team_id}:{})};
+        if(folder.role==='follow')batch.folders=batch.folders.filter(f=>f.id===folder.id||f.role!=='follow'||f.account_group_id!==group.id||f.team_id!==folder.team_id);
         const i=batch.folders.findIndex(f=>f.id===folder.id);if(i<0)batch.folders.push(folder);else batch.folders[i]=folder;
       }
+      let failure:unknown;
       for(const batch of batches.values()){
         const prior=records.filter(r=>r.scope.ownerId===batch.scope.ownerId&&r.employeeId===batch.scope.employeeId&&r.scope.employeeId===batch.scope.employeeId).map(r=>config(r.folder));
-        if(JSON.stringify(prior)!==JSON.stringify(batch.folders))await this.engine.configure(batch.scope,batch.folders);
+        // One employee's rejected configuration must not hold back the others.
+        if(JSON.stringify(prior)!==JSON.stringify(batch.folders))await this.engine.configure(batch.scope,batch.folders).catch(error=>{failure??=error;});
       }
+      if(failure)throw failure;
       this.error=undefined;
     }).catch(error=>{this.error=error instanceof Error?error.message:'Account folder synchronization unavailable';console.warn('[account-folder-sync] reconcile failed',{error:this.error});throw error;});
   }

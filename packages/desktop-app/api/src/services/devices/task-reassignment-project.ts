@@ -183,13 +183,20 @@ export async function resolveReassignmentProject(storage: FileStorageManager, em
     throw new ReassignmentProjectResolutionError('registration', 'The registered project is not available on the destination');
   const matches = identityRecords(await sync.engine.records(), scope).filter(({ folder }) =>
     folder.account_group_id === project.groupId && folder.team_id === project.teamId);
-  const directory = matches.length === 1 && matches[0].folder.enabled
-    ? await sync.engine.appliedProjectPath(matches[0]).catch(error => {
+  // An earlier registration can leave a second record for one project. Records that
+  // open the same source are interchangeable, so the chat is not stopped by them.
+  const enabled = matches.filter(({ folder }) => folder.enabled);
+  const match = enabled.length && enabled.every(({ folder }) => folder.role === enabled[0].folder.role &&
+    folder.path === enabled[0].folder.path && JSON.stringify(folder.source) === JSON.stringify(enabled[0].folder.source))
+    ? enabled[0] : undefined;
+  const directory = match
+    ? await sync.engine.appliedProjectPath(match).catch(error => {
       throw new ReassignmentProjectAccessError(error);
     }) : null;
   if (!directory) throw new ReassignmentProjectResolutionError('snapshot', 'The registered project is not ready on the destination ('
-    + (matches.length !== 1 ? matches.length + ' local follow records match this device identity'
-      : !matches[0].folder.enabled ? 'local follow record is disabled' : 'project share is not applied on this computer') + ')');
+    + (match ? 'project share is not applied on this computer'
+      : matches.length === 1 ? 'local follow record is disabled'
+      : matches.length + ' local records for different sources match this device identity') + ')');
   try {
     const root = await realpath(directory);
     if (!(await stat(root)).isDirectory()) throw new ReassignmentProjectResolutionError('directory', 'The synced project directory is unavailable');
