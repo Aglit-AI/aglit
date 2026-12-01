@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import type { RuntimeAPI } from '../../api/runtime-api';
 import { SuggestedReplyChip } from '../chat/shared/SuggestedReplyChip';
 
-export const TASK_CONTINUE_MESSAGE = 'Continue task';
+export const TASK_CONTINUE_MESSAGE = 'Continue where you left off';
 
 export async function sendTaskContinue(
   client: Pick<RuntimeAPI, 'sendMessage'>,

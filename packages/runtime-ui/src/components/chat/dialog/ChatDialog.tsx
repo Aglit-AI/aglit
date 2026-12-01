@@ -3179,8 +3179,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const sessionTitleSource = currentSession ?? initialSession;
   const linkedTaskId = resolveSessionTaskId(sessionTitleSource);
-  const todosAreComplete = queuedMessages.some(item => !item.type || item.type === 'todo') &&
-    queuedMessages.every(item => (item.type && item.type !== 'todo') || !isTodoPendingLikeStatus(item.status));
+  const hasPendingTodos = queuedMessages.some(item =>
+    (!item.type || item.type === 'todo') && isTodoPendingLikeStatus(item.status));
   const updateChecklistTask = useUpdateTask(effectiveRemoteDeviceId ? { deviceId: effectiveRemoteDeviceId } : undefined);
   const checklistActionLock = useRef(false);
   const [checklistAction, setChecklistAction] = useState<'cancel' | 'complete' | null>(null);
@@ -6943,7 +6943,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [suggestionContainer, setSuggestionContainer] = useState<HTMLDivElement | null>(null);
   const taskContinueSuggestion = linkedTaskId && settingsSessionId && employeeId && canUseSessionActions && isStoppedSession &&
     (!isPublicLayout || isMobileEmbeddedPublicChat) && !nativeHistoryReadOnly && !pendingNativeInput && !hasPendingApprovalSignal &&
-    persistedTaskMetadata?.status !== 'completed' && persistedTaskMetadata?.status !== 'cancelled' && !todosAreComplete ? (
+    persistedTaskMetadata?.status !== 'completed' && persistedTaskMetadata?.status !== 'cancelled' && hasPendingTodos ? (
       <TaskContinueSuggestion
         key={JSON.stringify([effectiveRemoteDeviceId, employeeId, settingsSessionId])}
         disabled={effectiveLoading || localSendPending || modelSavePending || isConnectionDegraded}
