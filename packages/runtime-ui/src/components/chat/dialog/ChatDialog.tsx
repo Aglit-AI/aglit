@@ -2983,6 +2983,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     chatActiveSessionKey ? state.activeSessions[chatActiveSessionKey] : undefined
   );
   const chatSessionActivityState = deriveSessionActivityState(chatActiveSessionEntry);
+  // The local send flag bridges the moment between dispatching a turn and the first
+  // active-session update. The send request can stay open long after the turn ends
+  // (slowly on a lossy channel), and the flag used to keep Stop on screen that whole
+  // time. Once the session record reports a turn that ended after this send began,
+  // the record wins.
+  const localSendStartedAtRef = useRef(0);
+  useEffect(() => {
+    localSendStartedAtRef.current = localSendPending ? Date.now() : 0;
+  }, [localSendPending]);
+  const localSendSuperseded = Boolean(
+    localSendPending && localSendStartedAtRef.current > 0 &&
+    (chatSessionActivityState.isStopped || chatSessionActivityState.isEnded) &&
+    chatActiveSessionEntry?.turnEnded === true &&
+    (chatActiveSessionEntry.streamingUpdatedAt ?? chatActiveSessionEntry.lastActivity ?? 0) >
+      localSendStartedAtRef.current + 1_500
+  );
+  const localSendActive = localSendPending && !localSendSuperseded;
   const chatSessionRecordActive = chatSessionActivityState.isRunActive;
   const chatSessionStreamingActive = Boolean(
     chatSessionRecordActive && chatActiveSessionEntry?.isStreaming === true
@@ -6814,7 +6831,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sendDisabled,
   } = useChatInputRuntimeState({
     // Pending dispatch is local intent, even while the prior turn still appears idle.
-    localSendPending: (localSendPending || queueing) && !locallyAborted,
+    localSendPending: (localSendActive || queueing) && !locallyAborted,
     sessionIdForStreams,
     currentSessionId: currentSession?.id ?? null,
     sessionId,
@@ -7399,7 +7416,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           isLoadingOverride={
             effectiveLoading ||
             shouldShowHydrationAsInputLoading ||
-            localSendPending ||
+            localSendActive ||
             stopAvailable
           }
           quotaNotice={providerQuotaNotice ?? undefined}
