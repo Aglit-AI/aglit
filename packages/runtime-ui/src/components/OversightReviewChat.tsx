@@ -17,7 +17,7 @@ import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import type { ReviewChat } from './approvalOversightModel';
 import { normalizeTodos } from './chat/dialog/useChatTodo';
-import { TodoChecklistButton } from './chat/shared/TodoChecklistButton';
+import { taskActionClass, useTaskMoreActions } from './notifications/TaskMoreActions';
 import { hasReviewableTodos, humanReviewCompletion } from './tasks/taskStatus';
 import { Check } from 'lucide-react';
 import { glassButtonClass, glassPrimaryClass } from './glass/LiquidGlass';
@@ -90,6 +90,10 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   }, [todosKnown, reviewable, sending, completedAt, onUnavailable]);
 
   const busy = sending || reviewMutation.isPending;
+  // Cancel Task, Reassign and Mark Complete behind More Actions, as on every card; the
+  // to-do list opens from there too instead of an icon floating beside the buttons.
+  const more = useTaskMoreActions({ row, disabled: busy, onResolved: onCompleted,
+    extra: <button type="button" className={taskActionClass} onClick={() => setTodosOpen(true)}>To-dos</button> });
   /** False when a teammate already completed or cancelled this task. */
   const reviewOpen = async () => {
     if (!taskId) return false;
@@ -186,9 +190,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     {(canDecide || completedAt) && <div className="space-y-2">
       {/* The decision this card waits for: two buttons, the filled one completes. */}
       <div className="flex items-center justify-end gap-2">
-        {/* The same to-do button as beside a chat input: it opens the to-do list. */}
-        <TodoChecklistButton todos={todoItems} taskId={taskId} humanCompletedAt={completedAt ?? todo?.humanCompletedAt}
-          expanded={todosOpen} sizeClass="h-9 w-9" iconSize={18} onClick={() => setTodosOpen(true)} />
+        <div className="mr-auto">{more.trigger}</div>
         <button type="button" disabled={busy} aria-expanded={changesOpen} onClick={() => {
           if (changesOpen) {
             setChangesOpen(false);
@@ -204,6 +206,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
           <Check size={15} aria-hidden="true" />Mark Complete
         </button>
       </div>
+      {more.panel}
       {changesOpen && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={sessionId}
         inputRef={changesInputRef}
         attachmentStorageKey={attachmentKey} followUpMessage={reason} onMessageChange={setReason}

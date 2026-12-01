@@ -11,7 +11,7 @@ import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import { submitNativeInputAnswer } from './chat/nativeUserInputReply';
 import { NativeUserInputQuestion, NativeUserInputTakeover } from './chat/NativeUserInputResource';
 import { SuggestedReplyChip } from './chat/shared/SuggestedReplyChip';
-import { TaskMoreActions } from './notifications/TaskMoreActions';
+import { useTaskMoreActions } from './notifications/TaskMoreActions';
 import { InputOptions } from './chat/NativeUserInputCard';
 
 export function OversightClarification({ row, action, onBusyChange, onAnswered, onSkip, onSend }: {
@@ -24,6 +24,7 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
   onSend?: (task: () => Promise<void>) => void;
 }) {
   const todo = useNotificationTodo(row);
+  const more = useTaskMoreActions({ row, disabled: false, onResolved: () => { setSent(true); onAnswered(); } });
   const [busy, setBusy] = useState(false);
   const draftKey = `clarify:${row.sessionId}`;
   const [answer, setAnswer] = useCardDraft(draftKey);
@@ -130,8 +131,9 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
           {options.map(option => <SuggestedReplyChip key={option.label} label={option.shown} title={option.description} disabled={busy} onClick={() => void submitReply(option.shown)} />)}
         </InputOptions>}
       </div>
-      <div className="shrink-0"><TaskMoreActions row={row} disabled={busy} onResolved={() => { setSent(true); onAnswered(); }} /></div>
+      <div className="shrink-0">{more.trigger}</div>
     </div>
+    {more.panel}
     {error && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>}
     </NotificationActions>
   </div>;

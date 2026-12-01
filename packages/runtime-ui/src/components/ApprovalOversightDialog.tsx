@@ -20,7 +20,7 @@ import { OversightClarification } from './OversightClarification';
 import { OversightReply } from './OversightReply';
 import { OversightReviewChat } from './OversightReviewChat';
 import { OversightStuckEmployee } from './OversightStuckEmployee';
-import { TaskMoreActions } from './notifications/TaskMoreActions';
+import { useTaskMoreActions } from './notifications/TaskMoreActions';
 import { ChatScreenStage, glassPillClass, type StageChrome } from './notifications/ChatScreenStage';
 import { playHaptic } from '../utils/haptics';
 import { secondaryApprovalActionClass } from './approvalActionStyles';
@@ -226,6 +226,7 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
 }) {
   const { id, deviceId, employeeId, sessionId, kind } = row;
   const scope = { deviceId, employeeId, sessionId };
+  const more = useTaskMoreActions({ row, disabled: Boolean(busy), onResolved });
   const [read, setRead] = useState<PendingRead>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -276,7 +277,7 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
     <ApprovalCard approval={pending} question={question} preview={preview} header={chrome.header}
       canDecide busy={busy}
       onApprove={() => void onDecision(row, 'approve')} onReject={reason => void onDecision(row, 'reject', reason)}
-      moreActions={<TaskMoreActions row={row} disabled={Boolean(busy)} onResolved={onResolved} />}
+      moreActions={more.trigger} belowActions={more.panel}
       frame={stage} />
   </>;
 }
