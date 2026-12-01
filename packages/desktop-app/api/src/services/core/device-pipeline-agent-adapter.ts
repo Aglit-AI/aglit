@@ -143,6 +143,10 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
    * employee per pipeline run and step. Retries inside that run reuse it, so an
    * unblock agent that retries the step cannot spawn more agents. */
   async function admitPipelineUnblock(input: PipelineStepCompletion, owner: Awaited<ReturnType<typeof localOwner>>) {
+    // Approval, Production and store-submission gates fail by design until a
+    // person acts; an unblock agent there can only wait or overstep.
+    if (/production|approv|submit|publish|store\/upload/i.test(`${input.nodeKey} ${input.stepName}`))
+      return { taskId: null, created: false };
     const hash = createHash('sha256')
       .update(JSON.stringify(['pipeline-unblock', owner.deviceId, input.pipelineId, input.runId, input.nodeKey])).digest('hex');
     const taskId = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
@@ -176,13 +180,19 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
     } as Parameters<typeof tasks.createTask>[0], { taskId });
     const sessionId = (await tasks.getTaskForExecution(task.id))?.chatSessionId;
     if (typeof sessionId !== 'string' || !sessionId) throw Error('Pipeline unblock chat session unavailable');
-    await enqueue.enqueue({
+    const queued = await enqueue.enqueue({
       taskId: task.id, sessionId,
       trigger: { kind: 'manual', key: `pipeline-unblock:${input.runId}:${input.nodeKey}`, payload: {
         pipelineId: input.pipelineId, pipelineRunId: input.runId, commandId: input.nodeKey, attemptId: input.attemptId,
       } },
       priority: 'p1', resourceKey: `pipeline-unblock:${input.pipelineId}`,
     });
+    // Enqueue only records a waiting row; durable maintenance recovers runs but
+    // never launches fresh ones. Start this exact run now, as p1_task run does.
+    if (queued.run.state === 'waiting') {
+      const { TaskExecutionService } = await import('../task/task-execution-service');
+      await dependencies.resolve(TaskExecutionService).runTaskNow(task.id, { triggerSource: 'manual' });
+    }
     return { taskId: task.id, created: true };
   }
   return {
