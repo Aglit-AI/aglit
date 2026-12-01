@@ -5,7 +5,7 @@
 module.exports = function classifyStorageRequest(message) {
   const read =
     // Task-list rebuilds only a connection-local TEMP snapshot, never durable data.
-    ['get', 'list', 'entries', 'health', 'task-list', 'task-discovery', 'pending-requests', 'task-capacity',
+    ['get', 'list', 'list-latest-group', 'entries', 'health', 'task-list', 'task-discovery', 'pending-requests', 'task-capacity',
       'task-board', 'get-readonly', 'entries-readonly'].includes(message.operation) ||
     (message.operation === 'task-runtime' &&
       ['ticket.state', 'lease.available', 'follow-up.list', 'run.get', 'run.read-admission-fence', 'run.list',

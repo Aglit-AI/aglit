@@ -354,6 +354,19 @@ export class FileStorageManager implements StorageInterface {
     }
   }
 
+  /**
+   * Sorted keys under a prefix that share the newest key's first `groupLength`
+   * characters, without reading the older history.
+   */
+  async listLatestGroup(database: string, prefix: string, groupLength: number): Promise<string[]> {
+    const namespace = this.normalizeDatabaseName(database);
+    if (this.usesSqlite(namespace))
+      return this.getSqliteBackend().listLatestGroup(namespace, prefix, groupLength);
+    const keys = (await this.list(database, prefix)).sort();
+    const group = keys.at(-1)?.slice(0, groupLength);
+    return group === undefined ? [] : keys.filter(key => key.startsWith(group));
+  }
+
   // Index the reconciled snapshot, including code-owned tasks, without changing the
   // canonical file-compatible storage contract. SQL work stays off the API thread.
   async readTaskBoard<T>(taskIds?: string[]): Promise<T[]> {

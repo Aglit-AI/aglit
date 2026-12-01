@@ -10,7 +10,17 @@ export type ViewedUpdateScope = {
   sessionId: string;
 };
 
-type Storage = Pick<FileStorageManager, 'get' | 'put' | 'list'>;
+type Storage = Pick<FileStorageManager, 'get' | 'put' | 'list' | 'listLatestGroup'>;
+// `update:` plus the zero-padded 16-digit timestamp; updates in the same
+// millisecond share this prefix and together identify one revision.
+const UPDATE_PREFIX = 'update:';
+const UPDATE_GROUP_LENGTH = UPDATE_PREFIX.length + 16;
+// An older generation can still append to the previous journal during an update,
+// so recheck it periodically instead of on every read.
+const ADOPTION_RECHECK_MS = 5 * 60_000;
+const MAX_ADOPTED_JOURNALS = 2000;
+// Shared per storage: notification publishing creates a new instance per event.
+const adoptedJournals = new WeakMap<object, Map<string, number>>();
 const digest = (value: unknown): string =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
@@ -44,6 +54,11 @@ export class ParticipantViewedUpdates {
 
   private async prepare(scope: ViewedUpdateScope): Promise<string> {
     const database = namespace(scope);
+    let adopted = adoptedJournals.get(this.storage);
+    if (!adopted) adoptedJournals.set(this.storage, adopted = new Map());
+    const journals = adopted;
+    const adoptedAt = journals.get(database);
+    if (adoptedAt !== undefined && performance.now() - adoptedAt < ADOPTION_RECHECK_MS) return database;
     let pending = this.prepared.get(database);
     if (!pending) {
       pending = (async () => {
@@ -65,6 +80,10 @@ export class ParticipantViewedUpdates {
           const value = await this.storage.get(previous, key);
           if (typeof value === 'boolean') await this.storage.put(database, key, value);
         }
+        // Failed or not-yet-enrolled checks never reach here, so they retry.
+        journals.delete(database);
+        journals.set(database, performance.now());
+        if (journals.size > MAX_ADOPTED_JOURNALS) journals.delete(journals.keys().next().value!);
       })();
       this.prepared.set(database, pending);
       pending.catch(() => this.prepared.delete(database));
@@ -73,7 +92,6 @@ export class ParticipantViewedUpdates {
       await pending;
       return database;
     } finally {
-      // An older in-flight generation can still append immutable revisions.
       this.prepared.delete(database);
     }
   }
@@ -92,11 +110,9 @@ export class ParticipantViewedUpdates {
   }
 
   private async latestRevision(database: string): Promise<string> {
-    const revisions = (await this.storage.list(database, 'update:')).sort();
-    const timestamp = revisions.at(-1)?.slice(7, 23);
-    return timestamp
-      ? timestamp + ':' + digest(revisions.filter(key => key.startsWith('update:' + timestamp)))
-      : '';
+    const revisions = await this.storage.listLatestGroup(database, UPDATE_PREFIX, UPDATE_GROUP_LENGTH);
+    const timestamp = revisions.at(-1)?.slice(UPDATE_PREFIX.length, UPDATE_GROUP_LENGTH);
+    return timestamp ? timestamp + ':' + digest(revisions) : '';
   }
 
   async read(scope: ViewedUpdateScope, participantEmail: string): Promise<ChatViewedUpdateState> {

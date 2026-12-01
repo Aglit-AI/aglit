@@ -276,6 +276,7 @@ export class TerminalService {
 
   private static readonly SYSTEM_TMP_PATHS: string[] = ['/tmp', '/private/tmp'];
   private static readonly MAX_PTY_BACKLOG_CHARS = 200000;
+  private static readonly BACKLOG_TRIM_SLACK_CHARS = 50000;
   private static readonly STREAM_FLUSH_INTERVAL_MS = 50; // Batch chunks for 50ms before flushing
   private static readonly TERMINAL_BACKLOG_SWEEP_INTERVAL_MS = 60 * 1000;
   private static readonly MAX_TIMESTAMPED_BACKLOG_FILES = 20;
@@ -2674,26 +2675,17 @@ export class TerminalService {
     let combined =
       existingBacklog && existingBacklog.length > 0 ? existingBacklog + normalized : normalized;
     if (normalized.includes('\b')) {
-      const rendered = Array.from(existingBacklog);
-      for (const char of normalized) {
-        if (char === '\b') {
-          const renderedText = rendered.join('');
-          if (!/\x1b\[[0-9;?]*[ -/]*[@-~]$/.test(renderedText)) {
-            rendered.pop();
-          }
-        } else {
-          rendered.push(char);
-        }
-      }
-      combined = rendered.join('');
+      // Backspaces only reach the end of the backlog. Edit a short tail and fall
+      // back to the whole backlog only if a chunk erases past it, instead of
+      // rebuilding all 200,000 characters for every backspace.
+      combined =
+        TerminalService.applyBackspaces(existingBacklog, normalized, 4096) ??
+        TerminalService.applyBackspaces(existingBacklog, normalized, existingBacklog.length)!;
     }
 
     // BUGFIX: Actually assign the combined backlog back to the session!
     // Without this, ptyBacklog stays empty and terminal streams are blank.
-    session.ptyBacklog =
-      combined.length > TerminalService.MAX_PTY_BACKLOG_CHARS
-        ? combined.slice(-TerminalService.MAX_PTY_BACKLOG_CHARS)
-        : combined;
+    session.ptyBacklog = TerminalService.trimBacklog(combined, TerminalService.MAX_PTY_BACKLOG_CHARS);
 
     // Increment sequence number for each chunk
     session.terminalSequence = (session.terminalSequence ?? 0) + 1;
@@ -2711,10 +2703,51 @@ export class TerminalService {
     const existingRawBacklog = session.rawPtyBacklog ?? '';
     const combined =
       existingRawBacklog && existingRawBacklog.length > 0 ? existingRawBacklog + chunk : chunk;
-    session.rawPtyBacklog =
-      combined.length > TerminalService.MAX_RAW_PTY_BACKLOG_CHARS
-        ? combined.slice(-TerminalService.MAX_RAW_PTY_BACKLOG_CHARS)
-        : combined;
+    session.rawPtyBacklog = TerminalService.trimBacklog(combined, TerminalService.MAX_RAW_PTY_BACKLOG_CHARS);
+  }
+
+  /** Trim in steps: copying a full backlog on every PTY chunk dominated busy terminals. */
+  private static trimBacklog(combined: string, limit: number): string {
+    return combined.length > limit + TerminalService.BACKLOG_TRIM_SLACK_CHARS
+      ? combined.slice(-limit)
+      : combined;
+  }
+
+  /**
+   * Whether the characters end with a CSI escape sequence (ESC [ params
+   * intermediates final). Null when the answer depends on earlier characters.
+   */
+  private static endsWithCsiSequence(chars: string[]): boolean | null {
+    let index = chars.length - 1;
+    if (index < 0 || chars[index] < '@' || chars[index] > '~' || chars[index].length !== 1) return false;
+    index--;
+    while (index >= 0 && chars[index] >= ' ' && chars[index] <= '/' && chars[index].length === 1) index--;
+    while (index >= 0 && /^[0-9;?]$/.test(chars[index])) index--;
+    if (index < 0 || (index === 0 && chars[0] === '[')) return null;
+    return chars[index] === '[' && chars[index - 1] === '\x1b';
+  }
+
+  /**
+   * Apply a chunk containing backspaces to the last `window` characters of the
+   * backlog. Returns null when the chunk reaches the start of that window and the
+   * backlog continues before it, so the caller retries with the whole backlog.
+   */
+  private static applyBackspaces(existing: string, chunk: string, window: number): string | null {
+    let cut = Math.max(0, existing.length - window);
+    // Never split a surrogate pair.
+    if (cut > 0 && cut < existing.length && existing.charCodeAt(cut) >= 0xdc00 && existing.charCodeAt(cut) <= 0xdfff) cut--;
+    const tail = Array.from(existing.slice(cut));
+    for (const char of chunk) {
+      if (char !== '\b') {
+        tail.push(char);
+        continue;
+      }
+      const escape = TerminalService.endsWithCsiSequence(tail);
+      // The tail ran out before the answer was known and the backlog continues before it.
+      if (cut > 0 && (escape === null || tail.length === 0)) return null;
+      if (!escape) tail.pop();
+    }
+    return existing.slice(0, cut) + tail.join('');
   }
 
   private recordStreamDeliveryGap(session: TerminalSession): void {

@@ -331,6 +331,24 @@ try {
   runTransaction = fn => database.transaction(fn);
 }
 
+// Keys under `prefix` that share the newest key's first `groupLength` characters.
+// Range bounds (unlike LIKE ... ESCAPE) use the (namespace, key) index, and one
+// statement keeps the newest key and its ties on the same WAL snapshot.
+function listLatestGroup({ namespace, prefix, groupLength }) {
+  if (typeof prefix !== 'string' || !/^[\x20-\x7d]+$/.test(prefix) ||
+      !Number.isInteger(groupLength) || groupLength < prefix.length)
+    throw new Error('Invalid latest key group query');
+  const end = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
+  return database.prepare(`SELECT key FROM storage_entries
+    WHERE namespace = ? AND deleted = 0 AND key < ? AND key >= (
+      SELECT substr(key, 1, ?) FROM storage_entries
+      WHERE namespace = ? AND deleted = 0 AND key >= ? AND key < ?
+      ORDER BY key DESC LIMIT 1)
+    ORDER BY key`)
+    .all(namespace, end, groupLength, namespace, prefix, end)
+    .map(row => row.key);
+}
+
 // One read-only WAL connection serves committed reads independently of bulk writes.
 // It never imports legacy data, installs shared schemas, or performs durable mutations.
 if (workerData.readOnly === true) {
@@ -346,7 +364,7 @@ if (workerData.readOnly === true) {
   parentPort.on('message', message => {
     const { id, operation, namespace } = message;
     try {
-      if (!['get', 'list', 'entries', 'health', 'task-list', 'task-discovery', 'pending-requests', 'task-capacity', 'task-board', 'get-readonly', 'entries-readonly'].includes(operation))
+      if (!['get', 'list', 'list-latest-group', 'entries', 'health', 'task-list', 'task-discovery', 'pending-requests', 'task-capacity', 'task-board', 'get-readonly', 'entries-readonly'].includes(operation))
         throw new Error('Unsupported read-only storage operation');
       if (operation === 'health') {
         parentPort.postMessage({ id, result: database.prepare('SELECT 1 AS ok').get().ok === 1 });
@@ -388,6 +406,8 @@ if (workerData.readOnly === true) {
       else if (operation === 'get') {
         const row = entry.get(namespace, message.key);
         result = !row || row.deleted ? null : row.value;
+      } else if (operation === 'list-latest-group') {
+        result = listLatestGroup(message);
       } else {
         const columns = operation === 'list' ? 'key' : 'key, value';
         const rows = database.prepare(`SELECT ${columns} FROM storage_entries
@@ -2117,6 +2137,7 @@ function execute(message) {
     deleteEntry.run(namespace, message.key, message.updatedAt);
     return null;
   }
+  if (operation === 'list-latest-group') return listLatestGroup(message);
   if (operation === 'list') {
     if (!message.prefix) {
       return database

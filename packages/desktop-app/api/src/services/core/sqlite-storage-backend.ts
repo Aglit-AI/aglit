@@ -11,6 +11,7 @@ type StorageOperation =
   | 'put-if-absent'
   | 'delete'
   | 'list'
+  | 'list-latest-group'
   | 'entries'
   | 'health'
   | 'watch'
@@ -407,6 +408,11 @@ export class SqliteStorageBackend {
     return [...((await this.request('list', namespace, { prefix })) as string[])];
   }
 
+  /** Sorted keys under a prefix that share the newest key's first `groupLength` characters. */
+  async listLatestGroup(namespace: string, prefix: string, groupLength: number): Promise<string[]> {
+    return [...((await this.request('list-latest-group', namespace, { prefix, groupLength })) as string[])];
+  }
+
   async entries<T>(namespace: string, prefix?: string): Promise<Array<[string, T]>> {
     const rows = (await this.request('entries', namespace, { prefix })) as Array<[string, string]>;
     return this.diagnostics.projectEntries(namespace, rows, () =>
@@ -508,15 +514,16 @@ export class SqliteStorageBackend {
     if (this.readerOnly && operation !== 'get') {
       return Promise.reject(new Error('Standby storage only supports committed point reads'));
     }
-    const isRead = operation === 'get' || operation === 'list' || operation === 'entries';
-    const useReader = ['get', 'list', 'entries', 'health', 'task-list', 'task-discovery', 'pending-requests',
+    const isRead = operation === 'get' || operation === 'list' || operation === 'list-latest-group' ||
+      operation === 'entries';
+    const useReader = ['get', 'list', 'list-latest-group', 'entries', 'health', 'task-list', 'task-discovery', 'pending-requests',
       'task-capacity', 'task-board', 'get-readonly', 'entries-readonly'].includes(operation);
     const storageWrite = operation === 'put' || operation === 'put-if-absent' || operation === 'delete' ||
       (operation === 'task-runtime' && payload.action === 'task.advance-next-run');
     const writeNamespace = operation === 'task-runtime' && storageWrite
       ? String((payload.payload as Record<string, unknown> | undefined)?.namespace || '')
       : namespace;
-    const readKey = isRead ? JSON.stringify([operation, payload.key, payload.prefix]) : '';
+    const readKey = isRead ? JSON.stringify([operation, payload.key, payload.prefix, payload.groupLength]) : '';
     let namespaceReads = isRead ? this.reads.get(namespace) : undefined;
     if (isRead) {
       const existing = namespaceReads?.get(readKey);
@@ -542,7 +549,8 @@ export class SqliteStorageBackend {
       // despite using get. It must not block tiny admission/settings lookups.
       const bulkSnapshot = namespace === 'security/remote-access';
       const pointRead = !bulkSnapshot &&
-        (operation === 'get' || operation === 'get-readonly' || operation === 'health');
+        (operation === 'get' || operation === 'list-latest-group' || operation === 'get-readonly' ||
+          operation === 'health');
       const target = useReader ? await this.getReadWorker(this.readerOnly || pointRead ? 'point' : 'bulk') : this.worker;
       if (!target) throw new Error('SQLite writer is unavailable');
       if (this.closed || this.failure) throw this.failure ?? new Error('SQLite storage backend is closed');

@@ -395,7 +395,12 @@ export function readSessionSearchChunk(chunkPath: string): SessionTimelineLogEnt
 type IncrementalChunkScan<T> = { ino: bigint; size: number; head: Buffer; state: T };
 type IncrementalLine = { line: string; raw: any; start: number; end: number };
 const SCAN_HEAD_BYTES = 256;
-const INCREMENTAL_SCAN_CACHE_LIMIT = 512;
+// One cached state per scan kind per chunk. Chunks are at most 1 MB, so a long
+// chat alone has hundreds and the chats in use at once have thousands; a
+// smaller cache evicts chunks of the chat being read and reparses whole
+// journals on every lookup. A state holds only IDs, offsets or selected
+// entries (about 12 KB per chunk for tool IDs), not the chunk text.
+const INCREMENTAL_SCAN_CACHE_LIMIT = 8192;
 const incrementalScans = new Map<string, IncrementalChunkScan<unknown>>();
 const incrementalScanTails = new Map<string, Promise<unknown>>();
 
@@ -408,6 +413,17 @@ function scanChunkIncrementally<T>(cacheKey: string, chunkPath: string, init: ()
   onLine: (state: T, line: IncrementalLine) => void): Promise<T> {
   const key = `${cacheKey}\0${chunkPath}`;
   const run = (incrementalScanTails.get(key) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+    const known = incrementalScans.get(key) as IncrementalChunkScan<T> | undefined;
+    if (known) {
+      // Same file and same length as the last scan: an append-only chunk has
+      // nothing new, so skip opening it. Rotated chunks always take this path.
+      const current = await fs.promises.stat(chunkPath, { bigint: true });
+      if (current.ino === known.ino && Number(current.size) === known.size) {
+        incrementalScans.delete(key);
+        incrementalScans.set(key, known);
+        return known.state;
+      }
+    }
     const handle = await fs.promises.open(chunkPath, 'r');
     try {
       const stat = await handle.stat({ bigint: true });
