@@ -481,6 +481,10 @@ function releaseInputs(packageName,platform,readManifest){
   }
   // The VM implementation is shared with the existing thin Store controller.
   for(const name of ['customer-vm-controller-main.ts','customer-controller-storage.ts','customer-controller-storage-preparation.ts','customer-local-os-owner.ts','customer-mac-store-consumer.ts','customer-mac-store-custody.ts','customer-windows-setup.ts','customer-windows-guest-runtime.ts','customer-mac-store-runtime.ts','customer-development-guest-baseline.ts','customer-mac-store-enrollment.ts','customer-mac-guest-authority.ts','local-mac-guest.ts','customer-mac-store-image.ts','customer-windows-custody.ts','customer-windows-openvmm-custody.ts','desktop-windows-vm-runtime.ts','customer-host-package.ts','customer-cli-bootstrap.ts','customer-windows-native.ts','customer-windows-acquisition.ts','customer-windows-iso.ts','customer-windows-setup-main.ts','customer-windows-setup-storage.ts','customer-windows-host-transport.ts','customer-windows-openvmm-assets.ts','customer-windows-profile-acl.ts','customer-windows-private-custody.ts'])paths.add('packages/desktop-app/electron/'+name);
+  // customer-mac-store-runtime.ts reports VM failures through this shared helper.
+  paths.add('packages/desktop-app/electron/vm-error-chain.ts');
+  // prepare-signed-computer-use-container.cjs reads the macOS usage descriptions from this manifest.
+  paths.add('packages/desktop-app/package.json');
   if(platform==='mac'){
    paths.add('packages/desktop-app/native/mac-store-vm-engine.swift');
    paths.add('packages/desktop-app/electron-builder.customer.config.cjs');
