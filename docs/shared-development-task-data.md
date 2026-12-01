@@ -1,6 +1,6 @@
 # Shared task data during local development
 
-Status: shared hosted lookup observed on 2026-09-08; full continuity acceptance remains open.
+Development uses isolated task data by default. Shared mode routes to the running packaged app without opening its database.
 
 ## Configuration and ownership
 

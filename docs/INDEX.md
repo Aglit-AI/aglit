@@ -376,7 +376,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Session recovery and execution ownership](session-recovery-ownership.md) — A session identifier scopes data.
 - [Session resource links](session-resource-links.md) — Agents can reference an existing live stream with ordinary Markdown:
 - [Shared development environment](shared-development-environment.md) — Use the development-validation skill and its development-configuration reference for selected settings and authenticated validation.
-- [Shared task data during local development](shared-development-task-data.md) — Status: shared hosted lookup observed on 2026-09-08; full continuity acceptance remains open.
+- [Shared task data during local development](shared-development-task-data.md) — Development uses isolated task data by default.
 - [SQLite runtime contention](sqlite-runtime-contention.md) — Task-board pagination uses a connection-local TEMP snapshot index.
 - [Standup project email updates](standup-project-email-updates.md) — Manager standups may send proactive project/task digests under the user's existing notification authorization.
 - [Task execution and resource recovery](task-runtime-recovery.md) — > Readable guide: Tasks.
