@@ -21,10 +21,12 @@ const itemClass = 'flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-
  * question cards use it too. The three actions are always listed; a plain chat with no task
  * shows Mark Complete and Cancel Task as unavailable.
  */
-export function TaskMoreActions({ row, disabled = false, onResolved }: {
+export function TaskMoreActions({ row, disabled = false, onResolved, onDetails }: {
   row: { deviceId: string; employeeId: string; sessionId: string; taskId?: string; ticketId?: string };
   disabled?: boolean;
   onResolved: () => void;
+  /** Opens the request's full details and audit; listed last, since the card already shows the request. */
+  onDetails?: () => void;
 }) {
   const { deviceId, employeeId, sessionId, taskId } = row;
   const scope = { deviceId, employeeId, sessionId };
@@ -70,6 +72,7 @@ export function TaskMoreActions({ row, disabled = false, onResolved }: {
         <TaskReassignForm scope={scope} taskId={taskId} disabled={disabled || Boolean(busy && busy !== 'reassign')}
           onBusyChange={value => { inFlight.current = value; setBusy(value ? 'reassign' : null); }}
           onCompleted={() => { close(); onResolved(); }} ticket={ticket} onOutcome={setOutcome} />
+        {onDetails && <button type="button" className={itemClass} onClick={() => { close(); onDetails(); }}>Request details and audit</button>}
       </>}
     </TaskActionPopup>
     <NotificationActions><ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} /></NotificationActions>
