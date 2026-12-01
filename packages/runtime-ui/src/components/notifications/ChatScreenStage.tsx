@@ -168,26 +168,24 @@ export function ChatScreenStage({ scope, top, card, swipe, onOpenScreen, backgro
   swipe?: StageSwipe;
   employeeName?: string;
   top?: ReactNode;
-  card: ReactNode;
+  /** A render function places the screen preview inside the card. */
+  card: ReactNode | ((preview: ReactNode) => ReactNode);
   className?: string;
 }) {
   const visible = useDocumentVisibility();
   const data = useNotificationChatScreen(scope, visible && !background && !cardOnly);
   const screenHref = buildChatScreenPath(scope);
   const cardBox = useRef<HTMLDivElement>(null);
-  // Only a real screen or the proof sits above the card; with none (questions,
-  // replies, or a screen that could not load) the card stands alone. The card's
-  // title opens the full chat.
+  // Leave the preview out when no screen or proof is available.
   const [failedSrc, setFailedSrc] = useState<string>();
   const hidePreview = cardOnly || !background && (!data || data.kind === 'none' || (data.kind === 'image' && failedSrc === data.src));
   // The preview is context for the card, so it stays quiet until the person
   // reaches for it (hover, touch or focus); the card reads first.
   const [engaged, setEngaged] = useState(false);
   const engage = () => setEngaged(true);
-  return <div className={`flex flex-col gap-2 ${className}`}>
-    {top && <div className="relative flex min-h-9 items-center justify-end gap-2">{top}</div>}
-    {!hidePreview && <div onPointerDown={engage} onTouchStart={engage} onFocus={engage}
-      className={`relative isolate h-[clamp(7rem,24dvh,14rem)] overflow-hidden rounded-2xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-raised)] transition-[opacity,filter] duration-200 ${engaged ? '' : 'opacity-50 saturate-50 hover:opacity-100 hover:saturate-100'}`}>
+  const inlinePreview = typeof card === 'function';
+  const preview = !hidePreview && <div onPointerDown={engage} onTouchStart={engage} onFocus={engage}
+      className={`relative isolate h-[clamp(7rem,24dvh,14rem)] overflow-hidden rounded-2xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-raised)] transition-[opacity,filter] duration-200 ${inlinePreview ? 'mt-3' : ''} ${engaged ? '' : 'opacity-50 saturate-50 hover:opacity-100 hover:saturate-100'}`}>
       {background ? <div className="absolute inset-0">{background({ bottom: 12 })}</div>
       : <a href={screenHref} data-managed-chat-link aria-label="Open the live screen" title="Open the live screen"
         className="absolute inset-0 block cursor-pointer"
@@ -202,11 +200,16 @@ export function ChatScreenStage({ scope, top, card, swipe, onOpenScreen, backgro
             errorFallback={<ScreenFailed onFail={() => setFailedSrc(data.src)} />} />
             : null}
       </a>}
-    </div>}
+    </div>;
+  const cardContent = inlinePreview ? card(preview) : card;
+
+  return <div className={`flex flex-col gap-2 ${className}`}>
+    {top && <div className="relative flex min-h-9 items-center justify-end gap-2">{top}</div>}
+    {!inlinePreview && preview}
     <div ref={cardBox}>
       {swipe ? <SwipeDecision {...swipe} disabled={swipe.disabled} className="rounded-[1.4rem]" surfaceClassName="" showHint={false}>
-        <CardSurface>{card}</CardSurface>
-      </SwipeDecision> : <CardSurface>{card}</CardSurface>}
+        <CardSurface>{cardContent}</CardSurface>
+      </SwipeDecision> : <CardSurface>{cardContent}</CardSurface>}
     </div>
   </div>;
 }
