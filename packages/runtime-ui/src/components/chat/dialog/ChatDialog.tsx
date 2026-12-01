@@ -7461,15 +7461,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                             const result = await executeTool({ ...scope, toolName: 'p1_task', args: { action: 'cancel', taskId: linkedTaskId, complete_session_id: scope.sessionId }, x_aglit_ai_tool_reason: 'Cancel task from checklist' });
                             if (!result.success || result.data?.taskId !== linkedTaskId) throw new Error(result.error || 'Task cancellation was not confirmed.');
                           } else {
-                            if (persistedTaskMetadata?.status !== 'ready_for_review') {
-                              const checklist = await executeTool({ ...scope, toolName: 'p1_todo', args: { action: 'view', statusFilter: 'unresolved' }, persistExecution: false, x_aglit_ai_tool_reason: 'Read outstanding checklist items' });
-                              if (!checklist.success || !Array.isArray(checklist.data?.items)) throw new Error(checklist.error || 'Could not load the current checklist.');
-                              for (const item of checklist.data.items) {
-                                if ('type' in item && item.type !== 'todo') continue;
-                                const result = await executeTool({ ...scope, toolName: 'p1_todo', args: { action: 'mark_done', todoId: item.id, manualCompletion: true }, x_aglit_ai_tool_reason: 'Complete checklist item' });
-                                if (!result.success) throw new Error(result.error || 'Could not complete a checklist item.');
-                              }
-                            }
+                            // The computer closes leftover to-dos when the task closes; nothing is marked done one by one here.
                             const task = await updateChecklistTask.mutateAsync({ taskId: linkedTaskId, ...scope, updates: humanReviewCompletion });
                             if (task.status !== 'completed') throw new Error('Task completion was not confirmed.');
                           }
