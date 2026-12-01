@@ -93,6 +93,8 @@ import {
 import { resolveSessionAssetSrc, SecureImage } from './shared/SecureMedia';
 import { VirtualList } from './shared/VirtualList';
 import { ChatStatusBadge, chatStatusFromLabel } from './shared/ChatStatusBadge';
+import { subscribeTaskCompletion, TaskCompletionIndicator } from './tasks/TaskCompletionIndicator';
+import { getTaskTodoProgress } from './tasks/taskMetadata';
 
 const isElectronDesktopShell = (): boolean =>
   typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
@@ -1264,6 +1266,26 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     taskPresentationCandidates,
     taskFilterScope,
   ]);
+  React.useEffect(() => subscribeTaskCompletion(({ taskId, completedAt }) => {
+    for (const [key, read] of taskPresentationReads.current) {
+      if (JSON.parse(key)[4] !== taskId) continue;
+      taskPresentationReads.current.set(key, read.then(result => result && ({
+        ...result,
+        metadata: { ...result.metadata, humanCompletedAt: completedAt },
+      })));
+    }
+    setTaskPresentationBySessionId(previous => {
+      const next = { ...previous };
+      for (const candidate of taskPresentationCandidates) {
+        if (next[candidate.id] && resolveSessionTaskId({
+          id: candidate.id, sessionContext: candidate.sessionContext as SessionConversation['sessionContext'],
+        }) === taskId) {
+          next[candidate.id] = { ...next[candidate.id], humanCompletedAt: completedAt };
+        }
+      }
+      return next;
+    });
+  }), [taskPresentationCandidates]);
   const dockChats = useWebChatDockStore(state => state.chats);
   const streamingSessionEntries = React.useMemo(
     () => Object.entries(activeSessionsMap),
@@ -3118,6 +3140,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 const isOpenInDock = dockChats.some(chat => chat.sessionId === summary.id);
                 const isUnread = isUnreadConversation(summary.id);
                 const taskPresentation = taskPresentationBySessionId[summary.id];
+                const taskId = resolveSessionTaskId(summary);
+                const todoProgress = taskId ? getTaskTodoProgress(summary, conversations[summary.id]) : null;
+                const humanCompletedAt = taskPresentation?.humanCompletedAt;
                 const taskLabel =
                   taskPresentation?.ticketLabel?.trim() ||
                   ticketLabelFromSession(summary.sessionContext) ||
@@ -3177,6 +3202,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                                 >
                                   {displayTitle}
                                 </div>
+                              ) : null}
+                              {taskId && (todoProgress || humanCompletedAt) ? (
+                                <TaskCompletionIndicator taskId={taskId} humanCompletedAt={humanCompletedAt}
+                                  progress={todoProgress ? todoProgress.completed / todoProgress.total : 0} sizeClass="h-4 w-4" iconSize={11} />
                               ) : null}
                               {isActive ? <ActiveChatIndicator compact /> : null}
                             </div>

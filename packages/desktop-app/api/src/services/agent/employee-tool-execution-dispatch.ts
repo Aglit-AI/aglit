@@ -6,6 +6,7 @@ import { withTaskContinuationAuthor } from '../chat/task-continuation-author';
 import { customerGuestConsoleReceipt } from '../sdk/customer-guest-console-principal';
 import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
 import { getAuthenticatedRemoteChannel } from '../../middleware/remote-channel-principal';
+import { isDesktopRendererRequest } from '../../utils/desktop-renderer-request';
 import type { RemoteAccessRequest } from '../../middleware/remote-api-access-security-middleware';
 import * as crypto from 'crypto';
 import { Request, Response } from 'express';
@@ -505,6 +506,11 @@ export async function dispatchEmployeeTool(
           args.__userInitiated === true && _meta.source === 'user' &&
           Boolean((req as any).remoteSession) && !isAuthenticatedLocalSdkRequest(req)
             ? authenticatedSenderEmail || undefined : undefined,
+        explicitTaskCompletion: toolName === 'p1_task' && args.action === 'update' &&
+          args.__userInitiated === true && _meta.source === 'user' &&
+          (isDesktopRendererRequest(req) ||
+            (!isAuthenticatedLocalSdkRequest(req) &&
+              (getAuthenticatedRemoteChannel(req)?.kind === 'viewer' || Boolean(customerGuestConsoleReceipt(req))))),
         userInitiated,
       },
       source: typeof _meta?.source === 'string' ? _meta.source : undefined,

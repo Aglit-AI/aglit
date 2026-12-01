@@ -8,6 +8,7 @@ import { p1_todoTools } from '../generated/tool-client';
 import { useTaskQueryIdentity } from '../hooks/useTaskQueryIdentity';
 import { useUpdateTask } from '../hooks/useTasks';
 import { playHaptic } from '../utils/haptics';
+import { readHumanTaskCompletion } from '../utils/persistedTaskTitle';
 import { CompletionProofGallery } from './tasks/InlineCompletionProof';
 import { completionProofs } from './tasks/completionProofPreference';
 import { executeTool } from '../hooks/useToolsAPI';
@@ -16,6 +17,7 @@ import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import type { ReviewChat } from './approvalOversightModel';
 import { normalizeTodos } from './chat/dialog/useChatTodo';
+import { TaskCompletionIndicator } from './tasks/TaskCompletionIndicator';
 import { hasReviewableTodos, humanReviewCompletion } from './tasks/taskStatus';
 import { Check } from 'lucide-react';
 import { glassButtonClass, glassPrimaryClass } from './glass/LiquidGlass';
@@ -49,8 +51,10 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   // The composer stays out of the way until the person asks for changes; a saved draft reopens it.
   const [changesOpen, setChangesOpen] = useState(() => Boolean(reason));
   const changesInputRef = useRef<HTMLDivElement>(null);
-  // Complete runs at once; the rating that follows waits for it, then moves to the next card.
   const [sending, setSending] = useState(false);
+  const [completedAt, setCompletedAt] = useState<string>();
+  const completionTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(completionTimer.current), []);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const request = useRef<{ text: string; id: string } | null>(null);
@@ -79,8 +83,8 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   const reviewable = hasReviewableTodos(checklist);
   const todosKnown = Boolean(todoItems);
   useEffect(() => {
-    if (todosKnown && !reviewable) onUnavailable?.();
-  }, [todosKnown, reviewable, onUnavailable]);
+    if (todosKnown && !reviewable && !sending && !completedAt) onUnavailable?.();
+  }, [todosKnown, reviewable, sending, completedAt, onUnavailable]);
 
   const busy = sending || reviewMutation.isPending;
   /** False when a teammate already completed or cancelled this task. */
@@ -100,17 +104,24 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     return false;
   };
   // Complete accepts the work and the card moves on; no rating is asked for here.
-  const complete = () => {
-    if (!taskId || busy) return;
-    playHaptic('success');
+  const complete = async () => {
+    if (!taskId || busy || completedAt) return;
+    setSending(true);
     setError('');
-    const work = async () => {
-      if (!(await reviewOpen())) return;
-      await reviewMutation.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
+    try {
+      if (!(await stillInReview())) return;
+      const task = await reviewMutation.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
       clearCardDraft(draftKey);
-    };
-    if (onSend) { onSend(work); return; }
-    work().then(onCompleted, failure => setError(failure instanceof Error ? failure.message : 'The task could not be completed.'));
+      setCompletedAt(readHumanTaskCompletion(task));
+      playHaptic('success');
+      completionTimer.current = window.setTimeout(() => {
+        if (onSend) onSend(async () => undefined);
+        else onCompleted();
+      }, 600);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'The task could not be completed.');
+      setSending(false);
+    }
   };
   const sendChanges = async () => {
     const text = reason.trim();
@@ -169,9 +180,11 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     </div>
     {todos.isError && !todoItems && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">To-dos could not be loaded.</p>}
     <NotificationActions>
-    {canDecide && <div className="space-y-2">
+    {(canDecide || completedAt) && <div className="space-y-2">
       {/* The decision this card waits for: two buttons, the filled one completes. */}
       <div className="flex items-center justify-end gap-2">
+        <TaskCompletionIndicator taskId={taskId} humanCompletedAt={completedAt ?? todo?.humanCompletedAt}
+          progress={checklist.length ? 1 - unfinished.length / checklist.length : 0} sizeClass="h-5 w-5" iconSize={13} />
         <button type="button" disabled={busy} aria-expanded={changesOpen} onClick={() => {
           if (changesOpen) {
             setChangesOpen(false);

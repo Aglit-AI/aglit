@@ -7424,7 +7424,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             },
             queueing,
             queuedMessages,
-            taskCompleted: linkedTaskId ? persistedTaskMetadata?.status === 'completed' : undefined,
+            taskId: linkedTaskId || undefined,
+            humanCompletedAt: persistedTaskMetadata?.humanCompletedAt,
             dialogProps: {
               sessionId: sessionIdForStreams,
               quickActions: linkedTaskId && employeeId && sessionIdForStreams && !nativeHistoryReadOnly && persistedTaskMetadata?.status !== 'completed' && persistedTaskMetadata?.status !== 'cancelled' ? (

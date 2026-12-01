@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { p1_todoTools } from '../../generated/tool-client';
 import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
+import { usePersistedTaskMetadata } from '../../hooks/usePersistedTaskTitle';
 import { normalizeTodos } from '../chat/dialog/useChatTodo';
 import type { TodoProps } from '../chat/shared/ChatInputPanel';
 
@@ -27,8 +28,15 @@ function useChatTodos({ deviceId, employeeId, sessionId }: { deviceId: string; e
  * The chat's to-do button for a card's chat input, in the same place as in the chat
  * itself (beside send), so it never shifts the card's title. Absent when the chat has none.
  */
-export function useNotificationTodo(scope: { deviceId: string; employeeId: string; sessionId: string }): TodoProps | undefined {
+export function useNotificationTodo(scope: { deviceId: string; employeeId: string; sessionId: string; taskId?: string }): TodoProps | undefined {
   const todos = useChatTodos(scope);
-  if (!todos.data?.some(item => !item.type || item.type === 'todo')) return undefined;
-  return { queuedMessages: todos.data, dialogProps: { sessionId: scope.sessionId }, onOpenDialogRequest: () => { void todos.refetch(); } };
+  const { data: task } = usePersistedTaskMetadata({ ...scope, enabled: Boolean(scope.taskId) });
+  if (!task?.humanCompletedAt && !todos.data?.some(item => !item.type || item.type === 'todo')) return undefined;
+  return {
+    taskId: scope.taskId,
+    humanCompletedAt: task?.humanCompletedAt,
+    queuedMessages: todos.data ?? [],
+    dialogProps: { sessionId: scope.sessionId },
+    onOpenDialogRequest: () => { void todos.refetch(); },
+  };
 }

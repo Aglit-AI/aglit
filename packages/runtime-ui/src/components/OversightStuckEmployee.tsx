@@ -74,8 +74,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   const continueRequest = useRef<string | null>(null);
   const inFlight = useRef(false);
   const continueSubmitted = useRef(false);
-  // Without a queue, Cancel, Complete and Reassign keep the card until the computer
-  // confirms. In the notification queue, Cancel and Complete leave at once (onSend).
+  // Keep the card visible while the computer confirms completion or reassignment.
   const [confirmed, setConfirmed] = useState(false);
   const leaveTimer = useRef<number | undefined>(undefined);
   const leave = useRef<{ moveOn: () => void; resolved: () => void }>({ moveOn: () => undefined, resolved: () => undefined });
@@ -197,13 +196,9 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   };
   const completeTask = () => {
     if (!taskId || transferPending || confirmed || inFlight.current) return;
-    const work = async () => {
+    void runAction('complete', async () => {
       await updateTask.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
       clearCardDraft(draftKey);
-    };
-    if (onSend) { playHaptic('success'); onSend(work, `${label} was not completed`); return; }
-    void runAction('complete', async () => {
-      await work();
       confirmThenLeave({ action: 'complete', result: 'ok', message: `Marked ${label} complete.` });
     });
   };

@@ -22,13 +22,26 @@
   color: var(--aglit-color-text);
   outline-color: var(--aglit-color-focus);
 }
-.aglit-todo-button:not([data-complete='true']):hover:not(:disabled) { background: var(--aglit-color-success-surface); }
-.aglit-todo-button[data-complete='true'] {
+.aglit-todo-button:hover:not(:disabled) { background: var(--aglit-color-success-surface); }
+.aglit-task-completion-indicator[data-task-completion-indicator='todos-complete'],
+.aglit-task-completion-indicator[data-task-completion-indicator='human-completed'] {
   background: var(--aglit-color-success);
   color: var(--aglit-color-on-success);
 }
-.aglit-todo-button .aglit-todo-track { color: var(--aglit-color-border); }
-.aglit-todo-button .aglit-todo-progress { color: var(--aglit-color-success); }
+.aglit-task-completion-indicator .aglit-todo-track { color: var(--aglit-color-border); }
+.aglit-task-completion-indicator .aglit-todo-progress { color: var(--aglit-color-success); }
+.aglit-task-completion-splash { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .aglit-task-completion-splash {
+    display: block;
+    animation: aglit-task-completion-splash 480ms ease-out both;
+  }
+}
+@keyframes aglit-task-completion-splash {
+  0% { opacity: 0; transform: scale(0.64); }
+  32% { opacity: 1; transform: scale(0.95); }
+  100% { opacity: 0; transform: scale(1.18); }
+}
 .aglit-voice-wave-bar { background-color: var(--aglit-color-voice); }
 
 .aglit-upgrade-button {

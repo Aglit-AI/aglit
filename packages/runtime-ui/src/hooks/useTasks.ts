@@ -26,6 +26,8 @@ import {
   getTaskRunEmployeeIdFromRunResponse,
   getTaskRunSessionIdFromRunResponse,
 } from '../utils/taskRunSession';
+import { announceTaskCompletion } from '../components/tasks/TaskCompletionIndicator';
+import { readHumanTaskCompletion } from '../utils/persistedTaskTitle';
 import { normalizeTaskChatTarget } from '../utils/taskChatTarget';
 import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
 
@@ -954,8 +956,13 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true, directoryEr
       // Cast to ApiTask since P1SystemTaskOutput.task has compatible but structurally different types
       return normalizeTask(updateData.task, scope);
     },
-    onSuccess: task => {
+    onSuccess: (task, { updates }) => {
+      const completedAt = readHumanTaskCompletion(task);
+      if (updates.status !== undefined || updates.resolution !== undefined) {
+        announceTaskCompletion({ taskId: task.id, completedAt, animate: Boolean(completedAt && completedAt === task.updatedAt) });
+      }
       syncTaskListCaches(queryClient, task);
+      void queryClient.invalidateQueries({ queryKey: ['tasks', 'display-title', task.id] }, { cancelRefetch: false });
     },
   });
 }

@@ -28,11 +28,18 @@ export const readPersistedTaskTitle = (task: unknown): string => {
   return readString(record?.name) || readString(record?.title);
 };
 
+export const readHumanTaskCompletion = (task: unknown): string | undefined => {
+  const record = readRecord(task);
+  return record?.status === 'completed' && record.kind !== 'chat'
+    ? readString(record.humanCompletedAt) || undefined : undefined;
+};
+
 export type PersistedTaskPresentationMetadata = {
   title: string;
   kind?: 'chat' | 'task';
   icon?: Task['icon'];
   status?: string;
+  humanCompletedAt?: string;
   ticketLabel: string;
   requestedByEmail: string;
   participantEmails?: string[];
@@ -57,6 +64,7 @@ export const readPersistedTaskPresentationMetadata = (
   return {
     title: readPersistedTaskTitle(record),
     status: readString(record?.status),
+    humanCompletedAt: readHumanTaskCompletion(record),
     ...(usage && kind !== 'chat' ? { usage } : {}),
     ...(Array.isArray(record?.participantEmails)
       ? { participantEmails: record.participantEmails.filter((value): value is string => typeof value === 'string') }

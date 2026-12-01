@@ -72,7 +72,8 @@ export interface TodoProps {
   queueDisabled?: boolean;
   queueing?: boolean;
   queuedMessages?: SessionTodoItem[];
-  taskCompleted?: boolean;
+  taskId?: string;
+  humanCompletedAt?: string;
   dialogProps?: Omit<TodoListDialogProps, 'isOpen' | 'onClose' | 'todos'>;
 }
 export interface QuotaNoticeProps {
@@ -838,9 +839,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               >
                 <TodoChecklistButton
                   todos={todo.queuedMessages}
-                  taskCompleted={todo.taskCompleted}
-                  sessionId={sessionId}
-                  dialogOpen={queueDialogOpen}
+                  taskId={todo.taskId}
+                  humanCompletedAt={todo.humanCompletedAt}
+                  expanded={queueDialogOpen}
                   sizeClass={actionButtonSizeClass}
                   iconSize={actionIconSize + 2}
                   onClick={openChecklist}

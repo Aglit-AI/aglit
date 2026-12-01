@@ -2,6 +2,8 @@ import type { P1ChatConversationSummary } from '@aglit-ai/types';
 import { ListChecks, Loader2 } from 'lucide-react';
 
 import { useSessionTodoProgress } from '../../stores/sessionTodoProgressStore';
+import { readHumanTaskCompletion, resolveSessionTaskId } from '../../utils/persistedTaskTitle';
+import { TaskCompletionIndicator } from './TaskCompletionIndicator';
 import { getTaskTodoProgress } from './taskMetadata';
 
 type Props = {
@@ -73,7 +75,12 @@ export function TaskChecklistProgress(props: Props) {
     const counts = tracksAcceptance ? acceptanceCounts : checklist;
     const countPercent = counts && counts.total > 0 ? (counts.completed / counts.total) * 100 : null;
     const percent = tracksAcceptance ? percentage ?? countPercent : countPercent;
-    if (percent === null) return null;
+    const humanCompletedAt = readHumanTaskCompletion(task);
+    const indicator = checklist || humanCompletedAt ? (
+      <TaskCompletionIndicator taskId={resolveSessionTaskId(summary)} humanCompletedAt={humanCompletedAt}
+        progress={checklist ? checklist.completed / checklist.total : 0} sizeClass="h-4 w-4" iconSize={11} />
+    ) : null;
+    if (percent === null) return indicator;
     const unit = tracksAcceptance ? 'tasks' : 'todos';
     const label = counts ? `${counts.completed}/${counts.total} ${unit}` : `${percent}%`;
     return (
@@ -90,7 +97,8 @@ export function TaskChecklistProgress(props: Props) {
         }
         className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap tabular-nums text-neutral-600"
       >
-        <svg aria-hidden="true" viewBox="0 0 56 6" className="h-1.5 w-14 shrink-0">
+        {indicator}
+        {tracksAcceptance && <svg aria-hidden="true" viewBox="0 0 56 6" className="h-1.5 w-14 shrink-0">
           <rect width="56" height="6" rx="3" className="fill-neutral-200" />
           <rect
             width={56 * (percent / 100)}
@@ -98,7 +106,7 @@ export function TaskChecklistProgress(props: Props) {
             rx="3"
             className={percent === 100 ? 'fill-emerald-600' : 'fill-neutral-900'}
           />
-        </svg>
+        </svg>}
         <span>{label}</span>
       </span>
     );

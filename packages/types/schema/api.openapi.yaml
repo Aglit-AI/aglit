@@ -6096,6 +6096,11 @@ components:
         resolutionNote:
           type: string
           description: Human-readable explanation for the task resolution.
+        humanCompletedAt:
+          readOnly: true
+          type: string
+          format: date-time
+          description: Time a person explicitly marked this task complete in the UI. Absent for automated, legacy, or reopened tasks.
         completionArtifacts:
           type: array
           maxItems: 10
