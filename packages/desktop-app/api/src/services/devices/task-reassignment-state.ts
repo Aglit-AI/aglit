@@ -6,6 +6,13 @@ import { parseSessionConfigPayload } from '@aglit-ai/runtime-api/node/conversati
 import type { ReassignmentProject } from './task-reassignment-project';
 
 export type ReassignmentTarget = { employeeId: string; deviceId: string; sessionId: string };
+/** One staging request carries at most this much compressed snapshot (older receivers' whole limit). */
+export const SINGLE_STAGE_BYTES = 16 * 1024 * 1024;
+/** Size of each verified part when the receiver accepts chunked staging. */
+export const STAGE_PART_BYTES = 8 * 1024 * 1024;
+/** Whole compressed snapshot bound for chunked staging (native history itself stays <= 64 MiB). */
+export const MAX_CHUNKED_SNAPSHOT_BYTES = 64 * 1024 * 1024;
+export const MAX_STAGE_PARTS = MAX_CHUNKED_SNAPSHOT_BYTES / STAGE_PART_BYTES;
 export type ReassignmentModel = { chatModel?: string; reasoningEffort?: 'low' | 'medium' | 'high' | 'xhigh' };
 export type TaskReassignment = {
   version: 1; requestId: string; taskId: string; ticketId?: string; sourceEmployeeId: string;
@@ -15,6 +22,10 @@ export type TaskReassignment = {
   originalStatus: string; updatedAt: number; retryAt?: number; error?: string; snapshotSha256?: string;
   sourceName?: string; destinationName?: string; project?: ReassignmentProject;
   modelSettings?: ReassignmentModel;
+  /** The receiver accepts UTF-8 history text, which gzip compresses better than base64 (~30% smaller measured). */
+  historyText?: boolean;
+  /** The receiver accepts the snapshot as verified parts, lifting the single-request 16 MiB bound. */
+  chunkedStage?: boolean;
   /** After the cutover the receiver owns the lifecycle. The source record mirrors its
    * terminal state; `sourceSettledAt` ends the bounded recovery checks. */
   sourceSettledAt?: number; settleCheckAt?: number;

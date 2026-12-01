@@ -21,7 +21,8 @@ import { privateAccountDeviceChannel } from '../remote/private-account-device-ch
 import type { CallToolResult } from '@aglit-ai/types';
 import { privateEmployeeRoster, executePrivateEmployeeTool, type PrivateEmployee } from './private-employee-tools';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
-import { readTaskReassignment, writeTaskReassignment, taskReassignmentPath, readTaskReassignmentConfig, taskReassignmentActivity, readReassignmentModel, type TaskReassignment } from './task-reassignment-state';
+import { readTaskReassignment, writeTaskReassignment, taskReassignmentPath, readTaskReassignmentConfig, taskReassignmentActivity, readReassignmentModel, type TaskReassignment,
+  SINGLE_STAGE_BYTES, STAGE_PART_BYTES, MAX_CHUNKED_SNAPSHOT_BYTES } from './task-reassignment-state';
 
 import { requireReassignmentProject, REASSIGNMENT_PROJECT_NOT_READY } from './task-reassignment-project';
 import { notifyTaskHandoff } from './task-reassignment-notifications';
@@ -49,14 +50,15 @@ const receipt = (value: TaskReassignment) => ({
     : 'Durable transfer pending. The original execution is fenced. Reuse request_id to inspect this transfer.'),
 });
 async function exchange(storage: FileStorageManager, value: TaskReassignment,
-  operation: 'preflight' | 'stage' | 'activate' | 'status' | 'abandon', extra: Record<string, unknown> = {}) {
+  operation: 'preflight' | 'stage' | 'stage_part' | 'activate' | 'status' | 'abandon', extra: Record<string, unknown> = {},
+  timeoutMs = 90000) {
   const response = await requestPrivateDevice(privateAccountDeviceChannel(storage, {
     device_id: value.destination.deviceId, identity_fingerprint: value.fingerprint,
   }), 'exchangeTaskReassignment', {
     version: 1, operation, request_id: value.requestId, task_id: value.taskId,
     employee_id: value.destination.employeeId,
     ...(value.project && operation !== 'status' ? { project: value.project } : {}), ...extra,
-  }, AbortSignal.timeout(90000));
+  }, AbortSignal.timeout(timeoutMs));
   if (!response.ok) {
     const result = await response.json().catch(() => null) as {
       code?: unknown; error?: unknown; reason?: unknown;
@@ -226,6 +228,8 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
     }
     if (modelSettings && ready.model_settings_supported !== true)
       throw Error('The destination does not support reassignment with model and effort overrides.');
+    if (ready.text_history_supported === true) value.historyText = true;
+    if (ready.chunked_stage_supported === true) value.chunkedStage = true;
     await assertSource(storage, value);
     await checkCodexHistoryTransfer(native.scope, native.binding);
     // Persist the fence before pausing, so another direct chat or scheduler launch
@@ -282,7 +286,7 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
         let bytes: Buffer;
         if (fs.existsSync(snapshotFile)) {
           const stat = fs.lstatSync(snapshotFile);
-          if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 16 * 1024 * 1024 || fs.realpathSync(snapshotFile) !== snapshotFile)
+          if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_CHUNKED_SNAPSHOT_BYTES || fs.realpathSync(snapshotFile) !== snapshotFile)
             throw Error('Invalid immutable task snapshot');
           bytes = fs.readFileSync(snapshotFile);
           if (current.snapshotSha256 && digest(bytes) !== current.snapshotSha256) throw Error('Immutable task snapshot changed');
@@ -290,7 +294,7 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
           if (current.snapshotSha256) throw Error('Persisted immutable task snapshot is unavailable');
         const native = await prepareNativeSessionHistory(storage, current.sourceEmployeeId, current.sourceSessionId);
         if (!native.binding) throw Error('Original persisted Codex history is unavailable; source remains preserved.');
-        const history = await exportCodexHistory(native.scope, native.binding);
+        const history = await exportCodexHistory(native.scope, native.binding, { text: current.historyText === true });
         const source = resolveSessionPath(storage, { employeeId: current.sourceEmployeeId, sessionId: current.sourceSessionId });
         let todos: unknown = null;
         const todoPath = path.join(source, 'todo-list.json');
@@ -308,14 +312,37 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
           ...(sourceConfig.useModelProxy === undefined ? {} : { useModelProxy: sourceConfig.useModelProxy }),
           ...(current.modelSettings ? { modelSettings: current.modelSettings } : {}),
         })));
-        if (bytes.length > 16 * 1024 * 1024) throw Error('Full task history exceeds the bounded transfer size; source remains fenced and preserved');
+        const limit = current.chunkedStage ? MAX_CHUNKED_SNAPSHOT_BYTES : SINGLE_STAGE_BYTES;
+        if (bytes.length > limit) throw Error('Full task history (' + Math.round(bytes.length / 1048576) +
+          ' MiB compressed) exceeds the ' + limit / 1048576 + ' MiB transfer size' + (current.chunkedStage ? '' :
+          '; the destination runs an older app that cannot accept large histories') + '; source remains fenced and preserved');
         const descriptor = fs.openSync(snapshotFile, 'wx', 0o600);
         try { fs.writeFileSync(descriptor, bytes); fs.fsyncSync(descriptor); } finally { fs.closeSync(descriptor); }
         }
         current = { ...current, snapshotSha256: digest(bytes) };
         await saveState(storage, current);
         await assertSource(storage, current);
-        const staged = await exchange(storage, current, 'stage', { bundle: bytes.toString('base64'), sha256: digest(bytes) });
+        // The receiver imports and natively indexes the whole history before replying, so a
+        // fixed 90 s budget aborted long chats on slower teammates. Scale with the snapshot,
+        // up to the private device channel's own 5 minute request lifetime.
+        let staged: Record<string, unknown>;
+        if (current.chunkedStage && bytes.length > STAGE_PART_BYTES) {
+          // Large histories travel as bounded, individually verified parts so no single
+          // encrypted request approaches the channel's size or lifetime limits. The
+          // receiver reassembles and checks the whole-snapshot digest before importing.
+          const partCount = Math.ceil(bytes.length / STAGE_PART_BYTES);
+          for (let index = 0; index < partCount; index += 1) {
+            const part = bytes.subarray(index * STAGE_PART_BYTES, (index + 1) * STAGE_PART_BYTES);
+            const stored = await exchange(storage, current, 'stage_part', { bundle: part.toString('base64'),
+              sha256: digest(part), part_index: index, part_count: partCount }, 120_000);
+            if (stored.status === 'staged' || stored.status === 'activated') break;
+            if (stored.status !== 'ready') throw Error('Destination did not persist task snapshot part ' + (index + 1) + ' of ' + partCount);
+          }
+          staged = await exchange(storage, current, 'stage', { sha256: digest(bytes), part_count: partCount }, 5 * 60_000);
+        } else {
+          staged = await exchange(storage, current, 'stage', { bundle: bytes.toString('base64'), sha256: digest(bytes) },
+            Math.min(5 * 60_000, 120_000 + Math.ceil(bytes.length / 1048576) * 30_000));
+        }
         if (staged.status !== 'staged' && staged.status !== 'activated') throw Error('Destination did not persist the complete task snapshot');
         current = { ...current, status: 'staged', updatedAt: Date.now(), error: undefined, failures: undefined } as TrackedReassignment;
         await saveState(storage, current);
