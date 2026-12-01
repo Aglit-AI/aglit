@@ -13,6 +13,7 @@ import { followOpenTaskReassignment } from '../../utils/taskReassignmentNavigati
 import { getActiveTaskTriggers } from '../tasks/taskTriggerActivity';
 import { UserActionChatDialogCard } from './UserActionChatDialogCard';
 import {
+  isTerminalTaskAdmissionStatus,
   resolveTaskAdmissionBannerState,
   resolveTaskAdmissionRunActivity,
 } from './taskAdmissionBannerState';
@@ -69,7 +70,7 @@ export function TaskAdmissionBanner({
 }: Props) {
   const [reviewOpen, setReviewOpen] = useState(false);
   const queryClient = useQueryClient();
-  const identity = useTaskQueryIdentity();
+  const identity = useTaskQueryIdentity(deviceId);
   const onScreen = useChatCardOnScreen(sessionId);
   const canRead = Boolean(taskId) && identity.ready && onScreen;
   const scope = {
@@ -93,7 +94,7 @@ export function TaskAdmissionBanner({
     canRead,
     identity.key,
     // A pending reassignment re-reads on the next task notice instead of every 2.5s.
-    [{ deviceId: deviceId || '', queryKey, minIntervalMs: reassigning ? 0 : 60_000 }],
+    [{ deviceId: deviceId || '', queryKey, minIntervalMs: reassigning ? 0 : 60_000, reconcileOnSubscribe: true }],
     queryClient
   );
   const query = useQuery({
@@ -112,7 +113,7 @@ export function TaskAdmissionBanner({
       if (!taskResult.success) throw new Error(taskResult.error || 'Unable to read task admission');
       const task = record(record(taskResult.data).task);
       const moved = ['committed', 'completed'].includes(record(task.reassignment).status);
-      const runsResult = moved
+      const runsResult = moved || isTerminalTaskAdmissionStatus(task.status)
         ? null
         : await executeTool({
           toolName: 'p1_task',

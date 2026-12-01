@@ -65,6 +65,10 @@ function subscribeTitleChanges(identity: string, deviceId: string, queryClient: 
       release: () => {
         clearTimeout(timer);
         release();
+        void queryClient.invalidateQueries({
+          predicate: query => isDisplayTitleQueryFor(query.queryKey, deviceId, identity),
+          refetchType: 'none',
+        });
       },
     };
     entries.set(key, entry);

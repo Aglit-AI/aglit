@@ -10,6 +10,7 @@ export type LiveTaskQueryScope = {
    * are not latency-critical set this to avoid re-reading on every event.
    */
   minIntervalMs?: number;
+  reconcileOnSubscribe?: boolean;
 };
 
 type Entry = {
@@ -30,7 +31,7 @@ export function subscribeTaskQueryChanges(
     queries = new Map();
     subscriptions.set(queryClient, queries);
   }
-  const key = JSON.stringify([identity, scope.deviceId, scope.queryKey]);
+  const key = JSON.stringify([identity, scope.deviceId, scope.queryKey, scope.reconcileOnSubscribe === true]);
   let entry = queries.get(key);
   if (!entry) {
     let active = true;
@@ -65,6 +66,9 @@ export function subscribeTaskQueryChanges(
     const release = subscribeTaskChanges(identity, scope.deviceId ? scope : undefined, invalidate, () => {
       if (queryClient.getQueryState(scope.queryKey)?.status === 'error') invalidate();
     });
+    if (scope.reconcileOnSubscribe && queryClient.getQueryData(scope.queryKey) !== undefined) {
+      invalidate();
+    }
     entry = {
       users: 0,
       release: () => {

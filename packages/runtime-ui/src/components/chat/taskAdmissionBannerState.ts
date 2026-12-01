@@ -26,6 +26,8 @@ const TERMINAL_TASK_STATUSES = new Set([
   'cancelled',
   'canceled',
 ]);
+export const isTerminalTaskAdmissionStatus = (status: unknown): boolean =>
+  typeof status === 'string' && TERMINAL_TASK_STATUSES.has(status.trim().toLowerCase());
 
 // Only use activity that the backend bound to this exact task-run session.
 export const resolveTaskAdmissionRunActivity = ({
@@ -131,7 +133,7 @@ export const resolveTaskAdmissionBannerState = ({
   if (
     taskPaused ||
     normalizedTaskStatus === 'paused' ||
-    (normalizedTaskStatus && TERMINAL_TASK_STATUSES.has(normalizedTaskStatus))
+    isTerminalTaskAdmissionStatus(normalizedTaskStatus)
   ) {
     return { visible: false, title: '' };
   }

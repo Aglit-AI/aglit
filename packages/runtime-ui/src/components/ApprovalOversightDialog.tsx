@@ -316,7 +316,7 @@ export function useNotificationAttention(
     ...requests.filter(undecidable).map(request),
   ];
   const { queue: attention, shown: onScreen } = useSteadyQueue(arrived, handled, isOpen);
-  return { attention, onScreen, handled, setResolved, setHiddenReviews, setHiddenStuck, invitations, actionCount: attention.length };
+  return { attention, onScreen, handled, setResolved, setHiddenReviews, setHiddenStuck, invitations, actionCount: arrived.length };
 }
 
 export function ApprovalOversightDialog({ items, todoChats, reviewChats, ...props }: ApprovalOversightDialogProps) {
