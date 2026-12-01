@@ -88,4 +88,15 @@ function supervisorLostToRestart(recorded){
     return {bootTime:new Date(boot).toISOString()};
   }catch{return null;}
 }
-module.exports={inspectInterruptedBuildClosure,currentBootTime,supervisorLostToRestart};
+/**
+ * Proves this computer booted after an instant (2 min margin on Windows), so no
+ * process alive at that instant can still be running. Returns {bootTime} or null.
+ */
+function bootedAfter(instant){
+  try{
+    const boot=restartBootTime();
+    if(!Number.isFinite(instant)||boot===null||instant+(process.platform==='win32'?120000:1000)>=boot)return null;
+    return {bootTime:new Date(boot).toISOString()};
+  }catch{return null;}
+}
+module.exports={inspectInterruptedBuildClosure,currentBootTime,supervisorLostToRestart,bootedAfter};

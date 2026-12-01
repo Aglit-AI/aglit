@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
 const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
 const {isClosedSourcePreflight}=require('./device-pipeline-source-preflight.cjs');
-const {supervisorLostToRestart}=require('./device-pipeline-closure-inspector.cjs');
+const {supervisorLostToRestart,bootedAfter}=require('./device-pipeline-closure-inspector.cjs');
 const {BUILD_COMMANDS}=require('./device-pipeline-command-recovery.cjs');
 const windows=require('../../../scripts/deploy/pipeline-windows-private.cjs');
 // Windows rename over an open file fails transiently (EPERM/EACCES/EBUSY) while
@@ -132,6 +132,7 @@ function createControllerParentBridge(options){
   try{
    if(isClosedSourcePreflight(row))return !fs.existsSync(path.join(commands,owner.attemptId));
    if(row.executionStarted===false)return closedBeforeNativeLaunch(row,commands);
+   if(row.closureConfirmed===true&&row.closureEvidence?.method==='attempt-missing-after-restart')return attemptFilesMissing(owner);
    const receipt=originalExternalCommandReceipt(owner,row)?.receipt;
    if(receipt?.closureConfirmed!==true||typeof receipt.completedAt!=='string'||!Number.isFinite(Date.parse(receipt.completedAt)))return false;
    if(process.platform==='win32'){
@@ -161,6 +162,7 @@ function createControllerParentBridge(options){
   try{
    const row=readExternalOwner(owner);
    if(row?.kind!=='command'||row.task||owner.reference.task||!['running','interrupted'].includes(row.status)||row.closureConfirmed===true)return false;
+   if(closeInterruptedBuildWithoutAttempt(owner,row))return true;
    const receipt=originalExternalCommandReceipt(owner,row)?.receipt,identity=receipt?.supervisorIdentity;
    if(!receipt||receipt.closureConfirmed===true||!identity||identity.pid!==receipt.supervisorPid)return false;
    const running=receipt.status==='running'&&receipt.completedAt===undefined;
@@ -179,6 +181,31 @@ function createControllerParentBridge(options){
    replaceFileSync(temporary,file);
    return true;
   }catch{return false;}
+ }
+ // The original attempt's launch and receipt files are gone: no supervisor
+ // identity remains to inspect. Only the exact Windows build owner row that
+ // already reported an unconfirmed, non-zero completion may close, and only
+ // after this computer restarted later, so nothing it started can still run.
+ function attemptFilesMissing(owner){
+  const directory=owner.reference.attemptDirectory;
+  if(typeof directory!=='string'||path.dirname(directory)!==path.join(stateRoot,'external','commands',owner.attemptId)||
+     !uuid.test(path.basename(directory)))return false;
+  try{return fs.readdirSync(directory).every(name=>!['launch.json','receipt.json'].includes(name));}
+  catch(error){return error.code==='ENOENT';}
+ }
+ function closeInterruptedBuildWithoutAttempt(owner,row){
+  if(process.platform!=='win32'||!BUILD_COMMANDS.has(row.command)||row.status!=='interrupted'||row.executionStarted!==true||
+     row.closureConfirmed!==false||!(row.exitCode===undefined||Number.isInteger(row.exitCode)&&row.exitCode!==0)||
+     typeof row.completedAt!=='string'||!Number.isFinite(Date.parse(row.completedAt))||!attemptFilesMissing(owner))return false;
+  const proof=bootedAfter(Date.parse(row.completedAt));
+  if(!proof)return false;
+  const file=path.join(stateRoot,'external','receipts',owner.attemptId+'.json'),temporary=file+'.'+crypto.randomUUID()+'.tmp';
+  if(hash(readPrivate(file))!==hash(row))return false;
+  windows.writePrivateBytes(temporary,Buffer.from(JSON.stringify({...row,status:'failed',closureConfirmed:true,
+   closureEvidence:{method:'attempt-missing-after-restart',bootTime:proof.bootTime},
+   error:'This computer restarted at '+proof.bootTime+' after the build reported unconfirmed closure and its attempt files were gone; the original outcome is unknown.'})));
+  replaceFileSync(temporary,file);
+  return true;
  }
  function liveExternalBuild(owner){
   if(process.platform==='win32')return false;
