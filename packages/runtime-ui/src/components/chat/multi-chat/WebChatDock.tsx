@@ -248,6 +248,8 @@ const MiniChat = memo(function MiniChat({
   }, [appearanceKey, appearedChats]);
   const isDocumentVisible = useDocumentVisibility();
   const [isRuntimeInRange, setInViewport] = useState(false);
+  const [hasFocusWithin, setHasFocusWithin] = useState(false);
+  const [isReadingHistory, setIsReadingHistory] = useState(false);
   const rosterEmployeeName = useRemoteBootstrapStore(state => state.remoteHeaderDevices.find(device =>
     device.deviceId === chat.deviceId && device.employeeId === chat.employeeId
   )?.deviceName?.trim() || null);
@@ -375,6 +377,10 @@ const MiniChat = memo(function MiniChat({
     historyAdmission.current = { scope: hydrationScopeKey, readScope: chatReadScopeKey, allowed: canReadHistory, foreground: needsHistoryNow };
     return () => { historyAdmission.current = null; };
   }, [hydrationScopeKey, chatReadScopeKey, canReadHistory, needsHistoryNow, hydrationReads]);
+  // A remount can temporarily replace the rows the reader is viewing with the latest page.
+  const shouldRenderChatBody = !minimized && (
+    isRuntimeInRange || hasFocusWithin || isReadingHistory || hasPendingLaunch
+  );
   const hasRenderableConversation = deniedHydrationScopeKey !== chatReadScopeKey && (
     hasAuthoritativeConversation ||
     hasWarmHistory ||
@@ -384,8 +390,15 @@ const MiniChat = memo(function MiniChat({
   );
 
   useEffect(() => {
-    if (!articleRef.current || hideAutomaticTask) return;
-    return dockViewport.observe(viewportRootRef.current, articleRef.current, setInViewport);
+    const article = articleRef.current;
+    if (!article || hideAutomaticTask) return;
+    return dockViewport.observe(viewportRootRef.current, article, inRange => {
+      setInViewport(inRange);
+      if (!inRange) {
+        // Removing a focused button can leave the card without a React blur event.
+        setHasFocusWithin(article.contains(article.ownerDocument.activeElement));
+      }
+    });
   }, [dockViewport, viewportRootRef, chat.sessionId, hideAutomaticTask]);
 
   const attention = useMemo<MiniChatAttention>(() => {
@@ -755,6 +768,12 @@ const MiniChat = memo(function MiniChat({
   return (
     <article
       ref={attachArticle}
+      onFocusCapture={() => setHasFocusWithin(true)}
+      onBlurCapture={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          setHasFocusWithin(false);
+        }
+      }}
       onClickCapture={event => {
         const target = event.target as HTMLElement;
         if (minimized || target.closest('button')) return;
@@ -763,7 +782,7 @@ const MiniChat = memo(function MiniChat({
       tabIndex={-1}
       data-chat-session-id={chat.sessionId}
       data-chat-identity={miniChatIdentityKey(chat)}
-      data-chat-runtime-mounted={!minimized && hasRenderableConversation ? 'true' : 'false'}
+      data-chat-runtime-mounted={shouldRenderChatBody && hasRenderableConversation ? 'true' : 'false'}
       style={{ viewTransitionName: chatPresentationTransitionName(miniChatIdentityKey(chat)) }}
       className={`aglit-web-mini-chat aglit-remote-chat-light-theme pointer-events-auto flex shrink-0 flex-col overflow-hidden rounded-[4px] border border-neutral-200 bg-white shadow-[0_12px_40px_rgba(15,23,42,0.18)] ${
         minimized
@@ -790,7 +809,7 @@ const MiniChat = memo(function MiniChat({
         className={`flex min-h-0 flex-1 flex-col bg-white ${minimized ? 'invisible h-0 overflow-hidden' : ''}`}
         aria-hidden={minimized}
       >
-        {hasRenderableConversation && hydrationError === chatReadScopeKey ? (
+        {shouldRenderChatBody && hasRenderableConversation && hydrationError === chatReadScopeKey ? (
           <button type="button" className="w-full shrink-0 px-3 py-1 text-xs text-neutral-600"
             title={chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey)}
             aria-description={chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey)}
@@ -800,7 +819,7 @@ const MiniChat = memo(function MiniChat({
             Couldn't refresh this chat. Retry
           </button>
         ) : null}
-        {!minimized && hasRenderableConversation ? (
+        {shouldRenderChatBody && hasRenderableConversation ? (
           <div key={hydrationScopeKey} data-load-state="ready" data-load-what="dock-chat" className="min-h-0 flex-1">
             <ChatDialog
               isOpen={true}
@@ -814,6 +833,7 @@ const MiniChat = memo(function MiniChat({
               agentConfigOverride={agentConfigOverride}
               mode="text"
               windowed={true}
+              onReadingHistoryChange={setIsReadingHistory}
               autoLaunch={
                 pendingLaunch?.dispatchState === 'retryable' && Boolean(pendingLaunch.message.trim())
               }
@@ -838,7 +858,7 @@ const MiniChat = memo(function MiniChat({
             />
           </div>
         ) : null}
-        {!minimized && !hasRenderableConversation ? (
+        {shouldRenderChatBody && !hasRenderableConversation ? (
           <LoadState
             what="dock-chat"
             error={hydrationError === chatReadScopeKey

@@ -8,7 +8,7 @@ export const restoredDockScrollLeft = (
   scrollWidth: number
 ): number => (savedScrollLeft && savedScrollLeft > 0 ? savedScrollLeft : scrollWidth);
 
-// Visibility prioritizes reads and previews. It never controls transcript rendering.
+// Include roughly one expanded card on either side so its body mounts before it comes into view.
 export function createChatDockViewport(isDocumentVisible: () => boolean) {
   const cards = new Map<Element, (visible: boolean) => void>();
   let observer: IntersectionObserver | null = null;
@@ -25,7 +25,7 @@ export function createChatDockViewport(isDocumentVisible: () => boolean) {
           for (const entry of entries) {
             cards.get(entry.target)?.(entry.intersectionRatio >= 0.01);
           }
-        }, { root, threshold: 0.01 });
+        }, { root, rootMargin: '0px 330px', threshold: 0.01 });
       }
       cards.set(card, publish);
       observer.observe(card);
