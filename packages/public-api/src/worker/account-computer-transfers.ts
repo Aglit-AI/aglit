@@ -17,6 +17,12 @@ export type Transfer = TransferReceipt & {
 };
 export type TransferRequest = Pick<Transfer, 'requestId' | 'deviceId' | 'sourceTeamId' | 'targetTeamId' | 'fingerprint'>;
 export type TransferApproval = Pick<TransferReceipt, 'requestId' | 'deviceId' | 'recipientEmail' | 'fingerprint'> & { leaveSourceWithoutManager: boolean };
+export type TransferDirectoryOperation =
+  | { action: 'request_transfer'; actor: TeamDirectoryActor; input: TransferRequest }
+  | { action: 'inspect_transfer' | 'approve_transfer'; actor: TeamDirectoryActor; input: TransferApproval }
+  | { action: 'register_transferred_computer'; deviceId: string; ownerId: string; fingerprint?: string }
+  | { action: 'use_transferred_computer'; deviceId: string; ownerId: string };
+export type TransferDirectoryResult = { receipt: TransferReceipt | null } | { transfer: Transfer | null } | { allowed: boolean };
 
 const PENDING_MS = 30 * 60 * 1000;
 const RECEIPT_MS = 24 * 60 * 60 * 1000;
@@ -39,14 +45,14 @@ export class AccountComputerTransfers {
   }
 
   private requestRecord(requestId: string, now: number): Transfer | undefined {
-    const [row] = this.database().exec<{ record: string }>(
-      'SELECT record FROM account_computer_transfer_requests WHERE request_id=? AND expires_at>?', requestId, now);
+    const [row] = [...this.database().exec<{ record: string }>(
+      'SELECT record FROM account_computer_transfer_requests WHERE request_id=? AND expires_at>?', requestId, now)];
     return row && JSON.parse(row.record) as Transfer;
   }
 
   private readTeam(teamId: string): TeamDefinition | undefined {
-    const [row] = this.database().exec<{ definition: string }>(
-      'SELECT definition FROM account_teams WHERE team_id=?', teamId);
+    const [row] = [...this.database().exec<{ definition: string }>(
+      'SELECT definition FROM account_teams WHERE team_id=?', teamId)];
     return row && JSON.parse(row.definition) as TeamDefinition;
   }
 
@@ -139,8 +145,8 @@ export class AccountComputerTransfers {
 
   mayRegister(deviceId: string, ownerId: string, fingerprint?: string): boolean {
     const sql = this.database();
-    const [bound] = sql.exec<{ fingerprint: string }>(
-      'SELECT fingerprint FROM account_computer_transfer_owners WHERE device_id=?', deviceId);
+    const [bound] = [...sql.exec<{ fingerprint: string }>(
+      'SELECT fingerprint FROM account_computer_transfer_owners WHERE device_id=?', deviceId)];
     if (bound && (!fingerprint || !this.mayUseIdentity(deviceId, ownerId, fingerprint))) return false;
     return ![...sql.exec(
       'SELECT 1 FROM account_team_devices d JOIN account_teams t ON d.team_id=t.team_id WHERE d.device_id=? AND t.owner_user_id<>?',
