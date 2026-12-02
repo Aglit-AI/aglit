@@ -197,9 +197,11 @@ const resolveCollapsedPreviewToolId = (
   return isTerminalStream(entry) ? 'p1_terminal' : null;
 };
 
-// Inner dimensions - sized to the viewport at the given scale
+// The tray can contain many previews. Share one observer that also respects its scroll clipping.
+const deferredStreamFrameCallbacks = new WeakMap<Element, (visible: boolean) => void>();
+let deferredStreamFrameObserver: IntersectionObserver | undefined;
 
-// SecureImage starts its authenticated fetch on mount, before the browser sees the image.
+// Defer mounting terminal content and SecureImage until their own frames approach view.
 function DeferredStreamFrame({
   children,
   placeholder,
@@ -216,12 +218,17 @@ function DeferredStreamFrame({
     const frame = frameRef.current;
     if (!frame || typeof IntersectionObserver === 'undefined') return;
 
-    const observer = new IntersectionObserver(
-      ([entry]) => setNearViewport(entry.isIntersecting),
-      { rootMargin: '120px' }
-    );
+    const observer = deferredStreamFrameObserver ??= new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        deferredStreamFrameCallbacks.get(entry.target)?.(entry.isIntersecting);
+      }
+    }, { rootMargin: '120px' });
+    deferredStreamFrameCallbacks.set(frame, setNearViewport);
     observer.observe(frame);
-    return () => observer.disconnect();
+    return () => {
+      observer.unobserve(frame);
+      deferredStreamFrameCallbacks.delete(frame);
+    };
   }, []);
 
   return (
@@ -665,20 +672,22 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           style={frameStyle}
         >
           {shouldRenderTerminalPreview ? (
-            <TerminalStreamView
-              content={displayTerminalContent}
-              className="h-full w-full [&_pre]:text-[8px] [&_pre]:leading-[10px]"
-              variant="compact"
-              thumbnailCommand={terminalCommand}
-              title={previewDisplayName ?? 'Terminal'}
-              showHeader={false}
-              autoScroll
-              disableScroll
-              streamId={previewEntry?.streamId ?? streamId}
-              autoFocusTerminal={false}
-              hideFromAccessibility
-              onExpand={onExpand}
-            />
+            <DeferredStreamFrame placeholder={null}>
+              <TerminalStreamView
+                content={displayTerminalContent}
+                className="h-full w-full [&_pre]:text-[8px] [&_pre]:leading-[10px]"
+                variant="compact"
+                thumbnailCommand={terminalCommand}
+                title={previewDisplayName ?? 'Terminal'}
+                showHeader={false}
+                autoScroll
+                disableScroll
+                streamId={previewEntry?.streamId ?? streamId}
+                autoFocusTerminal={false}
+                hideFromAccessibility
+                onExpand={onExpand}
+              />
+            </DeferredStreamFrame>
           ) : displayFrameSrc ? (
             <DeferredStreamFrame
               placeholder={<CollapsedFramePlaceholder desktop={isDesktopPreviewStream && !isClosedPreview} />}
