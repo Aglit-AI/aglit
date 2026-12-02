@@ -30,7 +30,7 @@ import {
   Video,
 } from 'lucide-react';
 
-import { useAuth } from '../../../hooks/useAuth';
+import { useAuthenticatedUser } from '../../../hooks/useAuth';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useToolPresentationStore } from '../../../stores/toolPresentationStore';
 import { openExternalUrl } from '../../../utils/externalLinks';
@@ -590,6 +590,32 @@ interface MessageItemProps {
   compactSpacing?: boolean;
 }
 
+export function ChatMessageSender({ role, name, title, details, origin }: {
+  role: SessionConversation['messages'][number]['role'];
+  name: string;
+  title?: string;
+  details?: string;
+  origin?: React.ReactNode;
+}) {
+  return (
+    <div data-message-sender-row="" data-sender-role={role} className="mb-2 flex min-w-0 items-center gap-1.5 text-xs text-neutral-500">
+      <ChatParticipantAvatar name={name || 'Participant'} compact />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-2 leading-3">
+          <span className={role === 'assistant' ? 'text-neutral-700 font-semibold'
+            : role === 'user' ? 'chat-message-user-text font-semibold' : 'text-slate-300 font-semibold'} title={title}>
+            {name}
+          </span>
+          {details && <span data-message-timestamp="" className="min-w-0 flex-1 text-[11px] text-neutral-400 [@media(hover:hover)]:group-hover/message-card:!block group-focus-visible/message-card:!block [@media(hover:none)]:group-focus-within/message-card:!block">
+            <HoverScrollTitle holdToScroll>{details}</HoverScrollTitle>
+          </span>}
+        </div>
+        {origin}
+      </div>
+    </div>
+  );
+}
+
 export const formatWorkedDuration = (durationMs: number): string => {
   const seconds = Math.max(1, Math.round(durationMs / 1000));
   if (seconds < 60) {
@@ -927,7 +953,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
     .filter(Boolean)
     .join(' ');
 
-  const { user: knownUser } = useAuth();
+  const knownUser = useAuthenticatedUser();
   const requesterEmail = requesterEmailFromSession(session.sessionContext);
   const labelText = resolveMessageSenderLabel({
         message,
@@ -1283,32 +1309,9 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
         >
           {isTodoCompletedOnlyCard ? null : (
             <>
-              <div data-message-sender-row="" data-sender-role={message.role} className="mb-2 flex min-w-0 items-center gap-1.5 text-xs text-neutral-500">
-                <ChatParticipantAvatar name={labelText || 'Participant'} compact />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-x-2 leading-3">
-                    <span
-                      className={
-                        isAssistantMessage
-                          ? 'text-neutral-700 font-semibold'
-                          : message.role === 'user'
-                            ? 'chat-message-user-text font-semibold'
-                            : 'text-slate-300 font-semibold'
-                      }
-                      title={senderEmail && senderEmail !== labelText
-                        ? `${senderEmail} · ${timestampLabel}`
-                        : timestampLabel}
-                    >
-                      {labelText}
-                    </span>
-                    {/* Hidden by the sender-row rule; hovering the card reveals it. */}
-                    <span data-message-timestamp="" className="min-w-0 flex-1 text-[11px] text-neutral-400 [@media(hover:hover)]:group-hover/message-card:!block group-focus-visible/message-card:!block [@media(hover:none)]:group-focus-within/message-card:!block">
-                      <HoverScrollTitle holdToScroll>{timestampDetails}</HoverScrollTitle>
-                    </span>
-                  </div>
-                  {isAgentFollowUp ? <MessageOriginLink message={message} /> : null}
-                </div>
-              </div>
+              <ChatMessageSender role={message.role} name={labelText} details={timestampDetails}
+                title={senderEmail && senderEmail !== labelText ? `${senderEmail} · ${timestampLabel}` : timestampLabel}
+                origin={isAgentFollowUp ? <MessageOriginLink message={message} /> : null} />
 
               <div className={truncateToOneLine ? 'relative min-w-0' : 'relative break-words'}>
                 {truncateToOneLine ? (
