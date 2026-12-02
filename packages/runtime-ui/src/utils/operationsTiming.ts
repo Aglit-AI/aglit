@@ -85,10 +85,10 @@ export function recordRelayTiming(path: string, elapsedMs: number, result?: Resp
   scheduleFlush();
 }
 
-export function startOperationsTiming(operation: Operation, timeoutMs: number): Timing | undefined {
+export function startOperationsTiming(operation: Operation, timeoutMs: number, targetDeviceId?: string): Timing | undefined {
   if (!active() || document.visibilityState !== 'visible') return;
   const { deviceId, cacheEpoch } = useRemoteScopeStore.getState();
-  if (!deviceId) return;
+  if (!deviceId || (targetDeviceId && targetDeviceId !== deviceId)) return;
   const started = performance.now();
   let pending = true;
   const timer = setTimeout(() => finish('timeout'), timeoutMs);

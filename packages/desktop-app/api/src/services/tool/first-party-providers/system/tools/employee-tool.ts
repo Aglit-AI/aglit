@@ -5,7 +5,7 @@ import { RemoteAccessService } from '../../../../remote/remote-access-service';
 import { employeeDeviceSettings } from '../../../../devices/employee-device-settings';
 import { readFleetHealth } from '../../../../devices/fleet-health';
 import { readOperationsHealth, recordOperationsFeatures } from '../../../../devices/operations-health';
-import type { OperationsFeatureEvent } from '@aglit-ai/types';
+import type { FleetOperationsMetric, OperationsFeatureEvent } from '@aglit-ai/types';
 import type { CallToolResult } from '@aglit-ai/types';
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
@@ -91,8 +91,10 @@ export class EmployeeTool extends BaseTool {
       if (!validateGeneratedToolInput('p1_employee', args).ok || !context?.employeeId || context.employeeTaskDelegation ||
         (await container.resolve(EmployeeManagementService).getInstalledEmployee()).id !== context.employeeId)
         return this.createErrorResult('Original enrolled computer and valid fleet health inputs required');
+      if (args.operations_metric !== undefined && args.operations_only !== true)
+        return this.createErrorResult('A performance metric requires an operations-only read');
       if (args.operations_only === true) {
-        const operations = await readOperationsHealth();
+        const operations = await readOperationsHealth(args.operations_metric as FleetOperationsMetric | undefined);
         return this.createSuccessResult({
           success: true, action: 'fleet_health', observed_at: new Date(operations.observed_at).toISOString(),
           partial: false, devices: [], operations,

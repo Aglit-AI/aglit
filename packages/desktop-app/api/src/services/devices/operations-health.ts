@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { access } from 'node:fs/promises';
 import { Worker } from 'node:worker_threads';
-import type { FleetOperationsHealth, OperationsFeatureEvent } from '@aglit-ai/types';
+import type { FleetOperationsHealth, FleetOperationsMetric, OperationsFeatureEvent } from '@aglit-ai/types';
 import { getPublicApiBaseUrl } from '../../config/remote-config';
 
 const { operationsDbPath, runOperationsDb } = require('./operations-health-db.cjs') as {
@@ -37,7 +37,7 @@ function environment(): Environment | undefined {
   return undefined;
 }
 
-function query<T>(command: 'read' | 'write', payload?: { events: Event[] }): Promise<T> {
+function query<T>(command: 'read' | 'write', payload?: { events?: Event[]; metric?: FleetOperationsMetric }): Promise<T> {
   const source = 'const {parentPort,workerData}=require("node:worker_threads");' +
     'parentPort.postMessage((' + runOperationsDb.toString() + ')(workerData.path,workerData.command,workerData.payload));';
   const worker = new Worker(source, { eval: true, workerData: { path: operationsDbPath, command, payload } });
@@ -106,7 +106,9 @@ export async function recordOperationsFeatures(events: OperationsFeatureEvent[])
   })) });
 }
 
-export async function readOperationsHealth(): Promise<FleetOperationsHealth> {
-  if (!environment() || !(await recorderEnabled())) return { observed_at: Date.now(), services: [], hosts: [] };
-  return query<FleetOperationsHealth>('read');
+export async function readOperationsHealth(metric?: FleetOperationsMetric): Promise<FleetOperationsHealth> {
+  if (!environment() || !(await recorderEnabled())) {
+    return { observed_at: Date.now(), services: [], hosts: [], ...(metric ? { series: [] } : {}) };
+  }
+  return query<FleetOperationsHealth>('read', { metric });
 }
