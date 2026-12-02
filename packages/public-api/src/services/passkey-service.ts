@@ -1,5 +1,6 @@
 import type { DurableObjectNamespace } from '@cloudflare/workers-types';
 import { createHash } from 'node:crypto';
+import { listAccountSessions, type SessionAuthorityEnv } from './session-authority';
 export type PasskeyEnv = { PASSKEY_STATE?: DurableObjectNamespace; ENVIRONMENT?: string };
 export const accountPasskeyId = (email: string) => createHash('sha256').update(`aglit-passkeys:${email.trim().toLowerCase()}`).digest('hex');
 export async function passkeyRequest(env: PasskeyEnv, accountId: string, path: string, body: unknown): Promise<Response> {
@@ -35,19 +36,30 @@ export type AccountPasskeyPolicy = {
   sessionAllowed?: boolean;
 };
 
-export async function listObservedAccountSessions(env: PasskeyEnv, email: string, session: SessionProof) {
-  const response = await passkeyRequest(env, accountPasskeyId(email), '/observed-sessions', {
-    sessionId: session.sessionId, generation: session.sessionGeneration,
-  });
-  if (!response.ok) throw new Error('Account session inventory is unavailable');
-  return (await response.json() as { sessions: ObservedAccountSession[] }).sessions;
-}
+export type AccountSessionEntry = SessionActivity & {
+  sessionId: string; current: boolean; expiresAt: string; createdAt?: string; lastActivityAt?: string;
+};
 
-/** Team administrator view of another account. Callers must verify team administrator authority first. */
-export async function listAccountSessionsForTeamAdmin(env: PasskeyEnv, email: string) {
-  const response = await passkeyRequest(env, accountPasskeyId(email), '/observed-sessions/team-admin', {});
-  if (!response.ok) throw new Error('Account session inventory is unavailable');
-  return (await response.json() as { sessions: ObservedAccountSession[] }).sessions;
+export async function listActiveAccountSessions(env: PasskeyEnv & SessionAuthorityEnv, email: string, session?: SessionProof) {
+  const accountId = accountPasskeyId(email);
+  const observations = async () => {
+    const response = await passkeyRequest(env, accountId, session ? '/observed-sessions' : '/observed-sessions/team-admin',
+      session ? { sessionId: session.sessionId, generation: session.sessionGeneration } : {});
+    if (!response.ok) throw new Error('Account session inventory is unavailable');
+    return (await response.json() as { sessions: ObservedAccountSession[] }).sessions;
+  };
+  const authority = env.SESSION_AUTHORITY;
+  if (!authority) return observations();
+  const [registered, observed] = await Promise.all([
+    listAccountSessions(authority, accountId), observations().catch(() => []),
+  ]);
+  const details = new Map(observed.map(entry => [entry.sessionId, entry]));
+  return registered.map(({ session_id, expires_at }): AccountSessionEntry => ({
+    ...details.get(session_id),
+    sessionId: session_id,
+    current: session_id === session?.sessionId,
+    expiresAt: new Date(expires_at).toISOString(),
+  }));
 }
 
 export async function accountSessionCutoff(env: PasskeyEnv, email: string, session?: SessionProof) {

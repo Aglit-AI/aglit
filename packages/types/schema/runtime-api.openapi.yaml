@@ -1724,6 +1724,10 @@ components:
           minLength: 1
           maxLength: 4096
           description: Existing absolute project folder on the authorized computer for this session only.
+        projectOncallId:
+          type: string
+          format: uuid
+          description: Open the persistent Oncall chat on this project's registered source computer.
         employeeId:
           $ref: '#/components/schemas/EmployeeId'
         provider:
@@ -1757,6 +1761,12 @@ components:
       properties:
         success:
           type: boolean
+        workingDirectory:
+          type: string
+          description: Canonical source directory of an Oncall chat.
+        created:
+          type: boolean
+          description: True on the initial creation of an Oncall chat.
         sessionId:
           $ref: '#/components/schemas/SessionId'
         provider:

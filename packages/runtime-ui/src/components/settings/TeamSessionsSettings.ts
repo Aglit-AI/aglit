@@ -7,21 +7,18 @@ type Team = components['schemas']['TeamManagementTeam'];
 type OwnSession = operations['get_api_users_me_sessions']['responses'][200]['content']['application/json']['sessions'][number];
 type MemberSessions = operations['team_sessions']['responses'][200]['content']['application/json']['members'][number];
 type Scope = 'mine' | 'everyone';
-export type LoadTeamSessions = (team: Team, signal: AbortSignal) => Promise<{ members?: MemberSessions[] }>;
 
-const when = (value: string) => {
-  const time = Date.parse(value);
-  return Number.isFinite(time) ? new Date(time).toLocaleString() : 'Unknown';
-};
+const describeTimes = (session: { createdAt?: string; lastActivityAt?: string }) =>
+  [session.createdAt && 'Signed in ' + new Date(session.createdAt).toLocaleString(),
+    session.lastActivityAt && 'Last active ' + new Date(session.lastActivityAt).toLocaleString()].filter(Boolean).join(' · ');
 const describe = (session: { app?: string; platform?: string; approximateLocation?: string }) =>
   [session.app, session.platform, session.approximateLocation].filter(Boolean).join(' · ');
 
 /**
- * Team Sessions tab. Everyone starts on their own sign-ins (which they can sign out).
- * Accepted administrators can switch to a read-only view of every accepted member's sign-ins;
+ * Administrators see active sign-ins for accepted members and can switch to their own sessions for sign-out;
  * the server re-checks administrator authority on each read and never returns session ids.
  */
-export function mountTeamSessions(host: HTMLElement, team: Team, signal: AbortSignal, loadTeamSessions: LoadTeamSessions) {
+export function mountTeamSessions(host: HTMLElement, team: Team, signal: AbortSignal) {
   const { element: el, append, confirmDialog } = managementComponents(host);
   const client = createDesktopPublicApiClient();
   const heading = el('div', undefined, 'team-roster-heading');
@@ -29,7 +26,7 @@ export function mountTeamSessions(host: HTMLElement, team: Team, signal: AbortSi
   const refresh = el('button', 'Refresh'); refresh.type = 'button';
   append(heading, title, refresh);
   append(host, heading);
-  let scope: Scope = 'mine';
+  let scope: Scope = team.canManage ? 'everyone' : 'mine';
   const toggle = el('div', undefined, 'team-session-scope');
   toggle.setAttribute('role', 'radiogroup');
   toggle.setAttribute('aria-label', 'Whose sessions to show');
@@ -80,7 +77,7 @@ export function mountTeamSessions(host: HTMLElement, team: Team, signal: AbortSi
     append(text, strong);
     if (badge) append(text, ' ', el('span', badge, 'team-session-badge'));
     if (detail) append(text, el('small', detail));
-    append(text, el('small', times));
+    if (times) append(text, el('small', times));
     append(item, text);
     if (control) append(item, control);
     return item;
@@ -93,35 +90,35 @@ export function mountTeamSessions(host: HTMLElement, team: Team, signal: AbortSi
     const sessions = result.sessions as OwnSession[];
     if (result.bulkSignOutAvailable === true)
       append(actions, button('Sign out all other sessions', () => signOut({ scope: 'others' }, 'your other sessions')));
-    const count = sessions.length ? `${sessions.length} active ${sessions.length === 1 ? 'sign-in' : 'sign-ins'}.` : 'No sign-ins have been observed yet.';
-    status.textContent = `${count} Older sign-ins appear after they reconnect if we can identify them.`;
+    status.textContent = sessions.length ? `${sessions.length} active ${sessions.length === 1 ? 'sign-in' : 'sign-ins'}.` : 'No active sessions found.';
     for (const session of sessions) {
       const name = session.deviceName || session.app || 'Unknown device';
       append(list, row(name, [describe(session), session.ipAddress].filter(Boolean).join(' · '),
-        `Signed in ${when(session.createdAt)} · Last active ${when(session.lastActivityAt)}`,
+        describeTimes(session),
         session.current ? 'This device' : undefined,
         session.current ? undefined : button('Sign out', () => signOut({ targetSessionId: session.sessionId }, name))));
     }
   };
 
   const renderEveryone = async (request: number) => {
-    const result = await loadTeamSessions(team, AbortSignal.any([signal, AbortSignal.timeout(20000)]));
+    const result = await client.invoke('/team/sessions', { teamId: team.teamId },
+      { signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]) });
     if (request !== generation) return;
     const members = (result.members ?? []) as MemberSessions[];
     const total = members.reduce((sum, member) => sum + member.sessions.length, 0);
     const unavailable = members.filter(member => !member.available).length;
     status.textContent = `${total} active ${total === 1 ? 'sign-in' : 'sign-ins'} across ${members.length} ${members.length === 1 ? 'member' : 'members'}.` +
-      (unavailable ? ` ${unavailable} could not be read.` : '') + ' Members sign out their own sessions.';
+      (unavailable ? ` ${unavailable} could not be read.` : '');
     for (const member of members) {
       const group = el('li', undefined, 'team-session-member');
       const label = el('strong', member.email);
       const sessions = el('ul', undefined, 'team-folder-list team-session-list');
       append(group, label, sessions);
       if (!member.available) append(sessions, el('li', 'Sign-ins unavailable right now.', 'muted'));
-      else if (!member.sessions.length) append(sessions, el('li', 'Not signed in anywhere.', 'muted'));
+      else if (!member.sessions.length) append(sessions, el('li', 'No active sessions found.', 'muted'));
       for (const session of member.sessions)
         append(sessions, row(session.deviceName || session.app || 'Unknown device', describe(session),
-          `Signed in ${when(session.createdAt)} · Last active ${when(session.lastActivityAt)}`));
+          describeTimes(session)));
       append(list, group);
     }
   };
@@ -133,7 +130,7 @@ export function mountTeamSessions(host: HTMLElement, team: Team, signal: AbortSi
       entry.button.tabIndex = entry.value === scope ? 0 : -1;
     }
     list.replaceChildren(); actions.replaceChildren();
-    status.textContent = '';
+    status.textContent = 'Loading sessions…';
     refresh.disabled = true;
     const endLoading = beginTopLoading(signal);
     try {

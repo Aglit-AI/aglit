@@ -10,7 +10,7 @@ This checkout is one product split across packages. `AGENTS.md` is the short map
 | Path | Owns |
 | --- | --- |
 | `packages/desktop-app` | Computer Use and its embedded API |
-| `packages/host-app` | Host, including Mac App Store and Microsoft Store builds |
+| `packages/host-app` | Mac App Store Host and legacy Host compatibility |
 | `packages/mobile-app` | The iOS and Android app |
 | `packages/web-app` | The marketing site and the Console |
 | `packages/public-api` | The worker that authenticates and relays enrolled devices |

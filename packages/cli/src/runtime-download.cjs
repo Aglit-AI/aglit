@@ -333,9 +333,11 @@ async function bootstrapCli(root, environment) {
     throw error;
   }
   const entry = path.join(target, 'bin/aglit.cjs');
-  const nativeRoot = path.join(process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
-    process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming'),
-  environment === 'staging' ? 'Aglit Computer Use (Staging)' : 'Aglit Computer Use');
+  const nativeBase = process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
+    process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming');
+  const releaseEnvironment = require(path.join(target, 'src/environment.cjs'));
+  const nativeRoot = releaseEnvironment.installationRoot?.(nativeBase, environment) ??
+    path.join(nativeBase, releaseEnvironment.current(environment).rootName);
   const installedLauncher = path.join(nativeRoot, 'cli-launcher.cjs');
   const launcher = path.join(root, command + '.cjs');
   const source = "'use strict';\n" +

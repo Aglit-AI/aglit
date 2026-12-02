@@ -2816,7 +2816,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const updateJumpToLatestVisibility = useCallback((container: HTMLDivElement) => {
     setCanJumpToLatest(
       container.clientHeight > 0 &&
-      !isTimelineAtBottom(container.scrollHeight, container.scrollTop, container.clientHeight)
+      (Boolean(timelineContentRef.current?.style.minHeight) ||
+        !isTimelineAtBottom(container.scrollHeight, container.scrollTop, container.clientHeight))
     );
   }, []);
   const timelineTouchYRef = useRef<number | null>(null);
@@ -3562,6 +3563,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     (behavior: 'smooth' | 'auto' = 'smooth') => {
       const container = scrollContainerRef.current;
       if (!container) return;
+      if (timelineContentRef.current) timelineContentRef.current.style.minHeight = '';
       if (behavior === 'auto') cancelSmoothTimelineScroll();
       if (isTimelineAtBottom(container.scrollHeight, container.scrollTop, container.clientHeight)) {
         return;
@@ -3623,6 +3625,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const hasTimelineItems = displayItems.length > 0;
   const didInitialScrollRef = useRef(false);
   const initialViewportReadyRef = useRef(false);
+  const takeTimelineViewportControl = () => {
+    didInitialScrollRef.current = true;
+    initialViewportReadyRef.current = true;
+  };
 
   useLayoutEffect(() => {
     const container = scrollContainerRef.current;
@@ -3646,6 +3652,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     didInitialScrollRef.current = false;
     initialViewportReadyRef.current = false;
     olderHistoryRestoreRef.current = null;
+    if (timelineContentRef.current) timelineContentRef.current.style.minHeight = '';
     const followsEnd = timelineScrollRestoration.followsEnd(session.id || sessionId || '');
     isAtBottomRef.current = followsEnd;
     setIsAtBottom(followsEnd);
@@ -3740,19 +3747,15 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   useLayoutEffect(() => {
     const restoreState = olderHistoryRestoreRef.current;
     const container = scrollContainerRef.current;
-    if (!restoreState || !restoreState.pending || !container || effectiveLoadingOlderHistory) {
+    if (!restoreState?.pending || !container) return;
+    if (olderHistoryLoadFailed) {
+      olderHistoryRestoreRef.current = null;
       return;
     }
     const firstEntryKey =
       container.querySelector<HTMLElement>('[data-timeline-entry-key]')?.dataset.timelineEntryKey ??
       null;
-    if (firstEntryKey === restoreState.firstEntryKey) {
-      // Nothing was prepended. Keep waiting only while the load is in flight; a
-      // stale snapshot applied on a later streaming/refresh commit yanked the
-      // reader back to where they were when the load started (usually the top).
-      if (!olderHistoryLoadPendingRef.current) olderHistoryRestoreRef.current = null;
-      return;
-    }
+    if (firstEntryKey === restoreState.firstEntryKey) return;
 
     const heightDelta = container.scrollHeight - restoreState.previousScrollHeight;
     if (restoreState.preserveReceiptPosition) {
@@ -3764,13 +3767,20 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       );
       if (row && anchor) {
         const offset = row.getBoundingClientRect().top - container.getBoundingClientRect().top;
-        container.scrollTop += offset - anchor.offset;
+        const targetTop = container.scrollTop + offset - anchor.offset;
+        const content = timelineContentRef.current;
+        if (content && targetTop > container.scrollHeight - container.clientHeight) {
+          // A short page initially has empty space below the last row. Keep
+          // that space when prepending so WebKit can scroll to the old anchor.
+          content.style.minHeight = `${Math.ceil(targetTop + container.clientHeight)}px`;
+        }
+        container.scrollTop = targetTop;
       } else if (heightDelta > 0) {
         container.scrollTop = restoreState.previousScrollTop + heightDelta;
       }
     }
     olderHistoryRestoreRef.current = null;
-  }, [displayItems, effectiveLoadingOlderHistory, rowWindowVersion]);
+  }, [displayItems, olderHistoryLoadFailed, rowWindowVersion]);
 
   // An explicit send takes the user to the new message even after they scrolled up.
   const previousUserMessageSentCounterRef = useRef(userMessageSentCounter);
@@ -3924,6 +3934,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       olderHistoryLoadPendingRef.current = true;
       // Loading history expresses reading intent even when the current page fits.
       // Pause before layout effects can follow the newly loaded page's tail.
+      didInitialScrollRef.current = true;
+      initialViewportReadyRef.current = true;
       pauseTimelineFollowing();
       trackTimelineEvent('chat_history_load_older_clicked');
     }
@@ -3960,11 +3972,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         await Promise.resolve(onLoadOlderHistory());
       } finally {
         olderHistoryLoadPendingRef.current = false;
-        // A load that rendered nothing new must not leave a snapshot behind for
-        // an unrelated later commit to apply.
-        requestAnimationFrame(() => {
+        // A completed request can precede the React commit that inserts its
+        // rows. Keep the anchor through that commit, with an expiry for empty pages.
+        window.setTimeout(() => {
           if (olderHistoryRestoreRef.current === restoreState) olderHistoryRestoreRef.current = null;
-        });
+        }, 1500);
       }
       return;
     }
@@ -3979,6 +3991,15 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     trackTimelineEvent,
     pauseTimelineFollowing,
   ]);
+  const releaseHistorySpaceAtEnd = () => {
+    const container = scrollContainerRef.current;
+    if (!container || !timelineContentRef.current?.style.minHeight ||
+        !isTimelineAtBottom(container.scrollHeight, container.scrollTop, container.clientHeight)) return;
+    isAtBottomRef.current = true;
+    setIsAtBottom(true);
+    scrollToTimelineEnd('auto');
+    updateJumpToLatestVisibility(container);
+  };
   const requestOlderHistoryAtStart = useCallback(() => {
     if (olderHistoryLoadFailed && rowWindowStartRef.current === 0) return;
     void handleLoadOlderHistory();
@@ -4079,7 +4100,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             isAtBottomRef.current
           );
         }
-        const nextFollowing = resolveTimelineFollowing(
+        const nextFollowing = !timelineContentRef.current?.style.minHeight && resolveTimelineFollowing(
           isAtBottomRef.current,
           currentScrollTop,
           previousScrollTop,
@@ -4517,10 +4538,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         ref={attachScrollContainer}
         tabIndex={-1}
         onPointerDownCapture={() => {
+          takeTimelineViewportControl();
           releaseComposerFocusForTimelineSelection();
           cancelSmoothTimelineScroll();
         }}
         onWheelCapture={event => {
+          if (event.deltaY > 0) releaseHistorySpaceAtEnd();
+          if (event.deltaY !== 0) takeTimelineViewportControl();
           handleTimelineScrollInput(
             scrollContainerRef.current,
             timelineWheelDeltaPixels(
@@ -4533,6 +4557,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             requestOlderHistoryAtStart
           );
         }}
+        onKeyDownCapture={event => {
+          if (event.target === event.currentTarget &&
+              ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
+            takeTimelineViewportControl();
+          }
+        }}
         onTouchStartCapture={event => {
           timelineTouchYRef.current = event.touches[0]?.clientY ?? null;
           cancelSmoothTimelineScroll();
@@ -4544,6 +4574,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             timelineTouchYRef.current !== null &&
             y > timelineTouchYRef.current
           ) {
+            takeTimelineViewportControl();
             handleTimelineScrollInput(
               scrollContainerRef.current,
               timelineTouchYRef.current - y,
@@ -4551,6 +4582,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
               pauseTimelineFollowing,
               requestOlderHistoryAtStart
             );
+          }
+          if (y !== undefined && timelineTouchYRef.current !== null && y < timelineTouchYRef.current) {
+            releaseHistorySpaceAtEnd();
           }
           timelineTouchYRef.current = y ?? null;
         }}

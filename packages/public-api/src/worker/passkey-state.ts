@@ -64,6 +64,23 @@ export class PasskeyState {
         sessionValid, sessionAllowed: await cutoffAllows({ sessionId, generation }),
       };
     };
+    const observe = async () => {
+      const observation = body.observation as SessionObservation | undefined;
+      if (!accountId || typeof body.sessionId !== 'string' || !observation ||
+          !Number.isFinite(Date.parse(observation.createdAt)) || Date.parse(observation.expiresAt) <= Date.now()) return;
+      const key = SESSION_OBSERVATION_PREFIX + body.sessionId;
+      const previous = await this.ctx.storage.get<ObservedSession>(key);
+      const expiresAt = previous && Date.parse(previous.expiresAt) >= Date.parse(observation.expiresAt)
+        ? previous.expiresAt : observation.expiresAt;
+      if (!previous || previous.expiresAt !== expiresAt || previous.generation !== body.generation ||
+          Date.now() - Date.parse(previous.lastActivityAt) >= SESSION_ACTIVITY_INTERVAL) {
+        await this.ctx.storage.put<ObservedSession>(key, {
+          ...previous, ...observation, sessionId: body.sessionId, generation: body.generation,
+          createdAt: previous?.createdAt ?? observation.createdAt,
+          expiresAt, lastActivityAt: new Date().toISOString(),
+        });
+      }
+    };
     if (path === '/session') {
       if (!authority || !accountId || typeof body.sessionId !== 'string' ||
           !Number.isSafeInteger(body.expiresAt) || body.expiresAt <= Date.now()) return invalid();
@@ -71,27 +88,16 @@ export class PasskeyState {
       await registerAccountSession(authority, accountId, body.sessionId, body.expiresAt);
       return json({ registered: true });
     }
+    if (path === '/session/activity') {
+      if (authority ? await knownSessionValidity(body.sessionId) !== true : !await cutoffAllows(body)) return invalid();
+      await observe();
+      return json({ observed: true });
+    }
     if (path === '/policy') {
       // Reconcile an interrupted enrollment before reporting its current policy.
       await publishPolicy(policy);
       const current = await policyForSession(body.sessionId, body.version, body.generation);
-      const observation = body.observation as SessionObservation | undefined;
-      if (current.allowed && current.sessionAllowed && accountId && typeof body.sessionId === 'string' && observation &&
-          Number.isFinite(Date.parse(observation.createdAt)) && Date.parse(observation.expiresAt) > Date.now()) {
-        const key = SESSION_OBSERVATION_PREFIX + body.sessionId;
-        const previous = await this.ctx.storage.get<ObservedSession>(key);
-        const expiresAt = previous && Date.parse(previous.expiresAt) >= Date.parse(observation.expiresAt)
-          ? previous.expiresAt : observation.expiresAt;
-        if (!previous || previous.expiresAt !== expiresAt || previous.generation !== body.generation ||
-            Date.now() - Date.parse(previous.lastActivityAt) >= SESSION_ACTIVITY_INTERVAL) {
-          await this.ctx.storage.put<ObservedSession>(key, {
-            ...previous, ...observation, sessionId: body.sessionId, generation: body.generation,
-            createdAt: previous?.createdAt ?? observation.createdAt,
-            expiresAt,
-            lastActivityAt: new Date().toISOString(),
-          });
-        }
-      }
+      if (current.allowed && current.sessionAllowed) await observe();
       return json(current);
     }
     if (path === '/observed-sessions' || path === '/observed-sessions/team-admin') {
@@ -99,12 +105,12 @@ export class PasskeyState {
       const teamAdmin = path === '/observed-sessions/team-admin';
       if (!accountId || !/^[a-f0-9]{64}$/.test(accountId) || (!teamAdmin && typeof body.sessionId !== 'string')) return invalid();
       const cutoff = await this.ctx.storage.get<SessionCutoff>('session-cutoff');
-      if (!teamAdmin && !sessionAllowed(cutoff, body)) return invalid();
+      if (!authority && !teamAdmin && !sessionAllowed(cutoff, body)) return invalid();
       const records = await this.ctx.storage.list<ObservedSession>({ prefix: SESSION_OBSERVATION_PREFIX });
       const sessions: Array<Omit<ObservedSession, 'generation'> & { current: boolean }> = [];
       const expired: string[] = [];
       for (const [key, record] of records) {
-        if (Date.parse(record.expiresAt) <= Date.now() || !sessionAllowed(cutoff, record)) {
+        if (Date.parse(record.expiresAt) <= Date.now() || !authority && !sessionAllowed(cutoff, record)) {
           expired.push(key);
           continue;
         }

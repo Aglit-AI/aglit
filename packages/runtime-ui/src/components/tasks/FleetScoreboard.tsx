@@ -20,6 +20,11 @@ const LIGHT = ['bg-[#cde2fb]', 'bg-[#9ec5f4]', 'bg-[#6da7ec]', 'bg-[#2a78d6]', '
 const DARK = ['dark:bg-[#0d366b]', 'dark:bg-[#184f95]', 'dark:bg-[#256abf]', 'dark:bg-[#3987e5]', 'dark:bg-[#6da7ec]'];
 const INK = ['text-neutral-900 dark:text-white', 'text-neutral-900 dark:text-white', 'text-neutral-900 dark:text-white',
   'text-white dark:text-neutral-950', 'text-white dark:text-neutral-950'];
+const TROPHIES = [
+  { label: 'Gold: first place', color: 'text-amber-700 dark:text-amber-300' },
+  { label: 'Silver: second place', color: 'text-slate-600 dark:text-slate-300' },
+  { label: 'Bronze: third place', color: 'text-orange-800 dark:text-orange-400' },
+];
 /** Shades each cell by where it sits between the worst and best comparable row; the score itself is absolute (see FleetGsd). */
 export function scoreRows<T extends ScoreRow>(rows: T[], columns: ScoreColumn<T>[],
   score: (row: T) => number | undefined, detail: (row: T) => string): ScoredRow<T>[] {
@@ -45,7 +50,10 @@ export function scoreRows<T extends ScoreRow>(rows: T[], columns: ScoreColumn<T>
 
 export function FleetScoreboard<T extends ScoreRow>({ scored, columns, heading }: { scored: ScoredRow<T>[]; columns: ScoreColumn<T>[]; heading: string }) {
   const viewport = useRef<HTMLDivElement>(null);
-  const leaderScore = scored[0]?.score;
+  const places = new Map<number, number>();
+  scored.forEach(({ score }, index) => {
+    if (score !== undefined && !places.has(score)) places.set(score, index);
+  });
   const sticky = 'sticky left-0 z-10 w-40 min-w-40 max-w-64 border-r border-neutral-200 px-2 text-left dark:border-neutral-700 sm:w-56';
   return <div className="group min-w-0 rounded-xl border border-neutral-200 bg-white dark:border-neutral-700 dark:bg-neutral-900">
     <div className="px-2 [&>input:disabled]:hidden group-hover:[&>input:not(:disabled)]:opacity-100">
@@ -62,18 +70,21 @@ export function FleetScoreboard<T extends ScoreRow>({ scored, columns, heading }
           </tr>
         </thead>
         <tbody>{scored.map(({ row, score, detail, cells }) => {
-          const leader = score !== undefined && score === leaderScore;
+          const place = score === undefined ? undefined : places.get(score);
+          const trophy = place === undefined ? undefined : TROPHIES[place];
           return <tr key={row.key} className="[&>*]:border-t [&>*]:border-neutral-100 dark:[&>*]:border-neutral-800">
             <th scope="row" className={`${sticky} bg-white py-2 align-middle dark:bg-neutral-900`}>
-              <span className={`flex items-start gap-1 text-neutral-900 dark:text-neutral-100 ${leader ? 'font-semibold' : 'font-medium'}`}>
-                {leader && <Trophy aria-label="Top score" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-700 dark:text-neutral-200" />}
+              <span className={`flex items-start gap-1 text-neutral-900 dark:text-neutral-100 ${place === 0 ? 'font-semibold' : 'font-medium'}`}>
+                {trophy && <span role="img" aria-label={trophy.label} title={trophy.label} className={`mt-0.5 shrink-0 ${trophy.color}`}>
+                  <Trophy aria-hidden="true" className="h-3.5 w-3.5" />
+                </span>}
                 <span className="min-w-0 [overflow-wrap:anywhere]">{row.title}</span>
               </span>
               <span className="block text-xs font-normal tabular-nums text-neutral-500 dark:text-neutral-400">
                 {row.sessions.toLocaleString()} chats · {row.tasks.toLocaleString()} tasks
               </span>
             </th>
-            <td className="px-3 py-2" title={score === undefined ? 'A linked task is required for a GSD score' : `GSD ${score}\n${detail}`}>
+            <td className="px-3 py-2" title={score === undefined ? 'No eligible GSD score' : `GSD ${score}\n${detail}`}>
               <div className="flex items-center justify-end gap-2">
                 {score !== undefined && <span className="h-2 w-12 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-700">
                   <span className="block h-full rounded-full bg-[#2a78d6] dark:bg-[#3987e5]" style={{ width: `${score}%` }} />

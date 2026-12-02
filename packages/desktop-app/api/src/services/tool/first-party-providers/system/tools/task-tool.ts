@@ -1,6 +1,6 @@
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import type { CustomerGuestConsolePrincipal } from '../../../../sdk/customer-guest-console-principal';
-import { readModelUsage, readTaskListCardFacts, readTaskListModelUsage } from '../../../../task/task-session-lifecycle';
+import { readModelUsage, readTaskListCardFacts, readTaskListModelUsage, USD_PER_MILLION_TOKENS } from '../../../../task/task-session-lifecycle';
 /**
  * Unified Task Tool - Consolidated automation task management
  * Combines: create_or_update_task, delete_task, list_tasks, view_task
@@ -113,6 +113,8 @@ type TaskToolRuntimeArgs = {
 type TaskToolArgs = FlattenGeneratedInput<P1TaskInput> &
   TaskToolRuntimeArgs & {
     category?: string;
+    model?: string;
+    sort?: string;
     empty_if_project_unavailable?: boolean;
     autoApproveTools?: boolean;
     _nativeConsoleAuthority?: CustomerGuestConsolePrincipal;
@@ -2273,6 +2275,8 @@ this.notifyTaskCreated(
     const statusFilter = args.status as TaskStatus | undefined;
     const search = typeof args.search === 'string' ? args.search.toLowerCase().trim() : '';
     const categoryFilter = parseOptionalNonEmptyString(args.category);
+    const modelFilter = parseOptionalNonEmptyString(args.model);
+    const assigneeFilter = parseOptionalNonEmptyString(args.assignee);
     const parentTaskId = parseOptionalNonEmptyString(args.parent_task_id);
     const originSessionId = parseOptionalNonEmptyString(args.origin_session_id);
     const originEmployeeId = args._nativeConsoleAuthority?.employeeId ?? args._contextEmployeeId;
@@ -2300,7 +2304,6 @@ this.notifyTaskCreated(
       args.kind,
       parentTaskId,
       originSessionId,
-      categoryFilter,
       args.needs_attention === true,
     ]);
     let scopedTasks = scopedSnapshots.get(scope);
@@ -2338,9 +2341,7 @@ this.notifyTaskCreated(
                 task.delegatedExecution.managerDeviceId === originDeviceId &&
                 task.delegatedExecution.managerEmployeeId === originEmployeeId &&
                 task.delegatedExecution.originSessionId === originSessionId)))) &&
-          (args.needs_attention !== true || Boolean(task.attentionReason?.trim())) &&
-          (!categoryFilter || task.categories?.some(category =>
-            typeof category === 'string' && category.trim() === categoryFilter))
+          (args.needs_attention !== true || Boolean(task.attentionReason?.trim()))
       );
       scopedSnapshots.set(scope, scopedTasks);
     }
@@ -2350,6 +2351,11 @@ this.notifyTaskCreated(
         scope,
         status: statusFilter,
         search,
+        category: categoryFilter,
+        model: modelFilter,
+        ...(assigneeFilter ? { assignee: assigneeFilter, defaultAssignee: originEmployeeId } : {}),
+        sort: args.sort,
+        ...(args.sort === 'cost-desc' ? { modelRates: Object.fromEntries(USD_PER_MILLION_TOKENS) } : {}),
         prioritizeActionable: args.prioritize_actionable === true,
         rangeStart: args.range_start,
         rangeEnd: args.range_end,
@@ -3072,7 +3078,7 @@ this.notifyTaskCreated(
         ? 'The receiving computer did not confirm the cancel (' + receiverProblem + '), and this original record could not be verified as closed.'
         : 'The task was cancelled on the receiving employee, but this original record could not be verified as closed.');
     try {
-      if (sessionId && employeeId) {
+      if (typeof sessionId === 'string' && sessionId && employeeId) {
         const todos = container.resolve(SessionTodoService);
         const summary = await todos.getSummary(employeeId, sessionId);
         for (const item of summary.unresolvedItems) {

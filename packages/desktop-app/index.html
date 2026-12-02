@@ -2,6 +2,65 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      (function() {
+        // An installed Dev shell may still be running its embedded bundle.
+        if (location.origin !== 'https://dev.aglit.ai' || !/iPhone.*Aglit-Mobile/i.test(navigator.userAgent) ||
+            window.top !== window.self || window.__AGLIT_MOBILE_STARTUP_MARK__) return;
+        var key = 'aglit-dev-startup-trace';
+        var id = function() { return Math.random().toString(36).slice(2).padEnd(12, '0'); };
+        var documentId = id();
+        var documentStartedAt = Math.round(performance.timeOrigin);
+        var trace;
+        try { trace = JSON.parse(sessionStorage.getItem(key)); } catch (_) {}
+        if (!trace || !/^[a-z0-9]{8,16}$/.test(trace.launch) || !Number.isSafeInteger(trace.startedAt) ||
+            !Number.isSafeInteger(trace.sequence) || trace.sequence < 0 ||
+            documentStartedAt < trace.startedAt || documentStartedAt - trace.startedAt >= 180000) {
+          trace = { launch: id(), startedAt: documentStartedAt, sequence: 0 };
+        }
+        var pending = [];
+        var timer;
+        var usable = false;
+        function flush() {
+          clearTimeout(timer);
+          timer = undefined;
+          if (!pending.length) return;
+          try { sessionStorage.setItem(key, JSON.stringify(trace)); } catch (_) {}
+          fetch('/__aglit_dev_startup_error', {
+            method: 'POST', credentials: 'omit', keepalive: true,
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({kind: 'mobile-startup-trace', source: 'web-only',
+              launch: trace.launch, startedAt: trace.startedAt, events: pending.splice(0, 10)})
+          }).catch(function() {});
+          if (pending.length) timer = setTimeout(flush, 0);
+        }
+        var mark = window.__AGLIT_MOBILE_STARTUP_MARK__ = function(stage, fields) {
+          var webMs = Math.round(performance.now());
+          var atMs = documentStartedAt - trace.startedAt + webMs;
+          if (atMs > 182000 || trace.sequence >= 72) return;
+          var nav = performance.getEntriesByType('navigation')[0];
+          pending.push(Object.assign({}, fields, {
+            stage: stage, atMs: atMs, webMs: webMs, sequence: ++trace.sequence,
+            document: documentId, documentStartedAt: documentStartedAt,
+            ttfbMs: Math.round(nav && nav.responseStart || 0),
+            htmlMs: Math.round(nav && nav.responseEnd || 0), reload: !!(nav && nav.type === 'reload')
+          }));
+          if (stage === 'first-usable-screen') usable = true;
+          if (usable || pending.length === 10) flush();
+          else if (timer === undefined) timer = setTimeout(flush, 4000);
+        };
+        mark('html-script');
+        document.addEventListener('DOMContentLoaded', function() { mark('dom-content-loaded'); }, { once: true });
+        window.addEventListener('pagehide', function() { mark('page-hide'); flush(); }, { once: true });
+        [15000, 30000, 60000, 90000, 120000, 150000, 180000].forEach(function(delay) {
+          var remaining = delay - (documentStartedAt - trace.startedAt);
+          if (remaining <= 0) return;
+          setTimeout(function() {
+            if (!usable) mark(delay === 180000 ? 'startup-deadline' : 'still-loading');
+          }, remaining);
+        });
+      })();
+    </script>
 <!-- aglit-appearance:generated:start -->
 <meta name="theme-color" content="#ffffff" />
 <style id="aglit-appearance-startup">
@@ -515,6 +574,7 @@ html, body { background-color: var(--aglit-color-canvas); color: var(--aglit-col
         function developmentError(error, source) {
           if (!development || startupFinished) return;
           startupFailed = true;
+          window.__AGLIT_MOBILE_STARTUP_MARK__?.('web-startup-error');
           stopDevelopmentProgress();
           var detail = String(error && (error.stack || error.message) || error || 'Module load failed');
           detail = detail.replace(/https?:\/\/[^\s"'<>]+/g, function(value) {
@@ -536,7 +596,10 @@ html, body { background-color: var(--aglit-color-canvas); color: var(--aglit-col
             var retry = document.createElement('button');
             retry.textContent = 'Retry loading';
             retry.style.cssText = 'font:600 15px system-ui;padding:12px 20px;background:var(--aglit-color-primary);color:var(--aglit-color-on-primary);border:0;border-radius:10px;margin-top:16px';
-            retry.onclick = function() { window.location.reload(); };
+            retry.onclick = function() {
+              window.__AGLIT_MOBILE_STARTUP_MARK__?.('web-manual-reload');
+              window.location.reload();
+            };
             panel.append(title, details, retry); document.body.appendChild(panel);
           }
           var file = '';
@@ -576,6 +639,7 @@ html, body { background-color: var(--aglit-color-canvas); color: var(--aglit-col
             message || 'Aglit could not finish loading. Please reload to try again.';
         }
         document.getElementById('initial-startup-retry').onclick = function() {
+          window.__AGLIT_MOBILE_STARTUP_MARK__?.('web-manual-reload');
           window.location.reload();
         };
         window.addEventListener('error', function(event) {
@@ -636,6 +700,7 @@ html, body { background-color: var(--aglit-color-canvas); color: var(--aglit-col
           try { lastRetry = Number(sessionStorage.getItem('aglit-startup-auto-retry') || 0); } catch (_) {}
           if (Date.now() - lastRetry < 120000) return;
           try { sessionStorage.setItem('aglit-startup-auto-retry', String(Date.now())); } catch (_) {}
+          window.__AGLIT_MOBILE_STARTUP_MARK__?.('web-startup-auto-retry');
           window.location.reload();
         };
         ['visibilitychange', 'focusout', 'aglitMobileAppStateChange'].forEach(function(type) {

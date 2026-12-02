@@ -17,6 +17,28 @@ const stagingAssetQueueLimit = 32;
 const stagingAssetWaitMs = 10_000;
 const stagingRendererAsset = /^\/remote-access\/assets\/[A-Za-z0-9_-]{8}\.(?:js|css|woff2)$/;
 const stagingWriteStallMs = 30_000;
+const traceIntegerFields = new Set([
+  'sequence', 'atMs', 'generation', 'webMs', 'documentStartedAt', 'phaseMs', 'ttfbMs',
+  'htmlMs', 'assets', 'bytes', 'slowestAssetMs', 'assetWaitMs', 'assetBodyMs', 'code', 'status',
+]);
+function validMobileStartupTrace(detail) {
+  return Object.keys(detail).sort().join(',') === 'events,kind,launch,source,startedAt' &&
+    (detail.source === 'native' || detail.source === 'web-only') &&
+    typeof detail.launch === 'string' && /^[a-z0-9]{8,16}$/.test(detail.launch) &&
+    Number.isSafeInteger(detail.startedAt) &&
+    Array.isArray(detail.events) && detail.events.length > 0 && detail.events.length <= 10 &&
+    detail.events.every(entry => entry && typeof entry === 'object' &&
+      Number.isSafeInteger(entry.sequence) && entry.sequence > 0 && entry.sequence <= 72 &&
+      Number.isSafeInteger(entry.atMs) && entry.atMs >= 0 && entry.atMs <= 182_000 &&
+      typeof entry.stage === 'string' && /^[a-z][a-z0-9-]{1,63}$/.test(entry.stage) &&
+      Object.entries(entry).every(([key, value]) => {
+        if (traceIntegerFields.has(key)) return Number.isSafeInteger(value);
+        if (key === 'reload' || key === 'handoff') return typeof value === 'boolean';
+        if (key === 'document') return typeof value === 'string' && /^[a-z0-9]{8,16}$/.test(value);
+        return key === 'stage';
+      }));
+}
+
 const safeDevApiReads = new Set([
   '/health', '/api/users/me', '/api/users/me/devices', '/api/users/me/chat-stars',
   '/api/users/me/push/devices', '/api/companies/me/team-invitations',
@@ -247,6 +269,7 @@ function start(filename) {
   // Multiplex module requests over HTTPS; WebSocket clients retain HTTP/1.1 upgrades.
   let diagnosticUntil = Date.now() + 10 * 60_000;
   let diagnosticRemaining = 100;
+  let mobileTraceBudget = { minute: 0, count: 0 };
   let moduleErrorRemaining = 30;
   // Always-on, rate-limited log of module upstream failures and retries.
   const moduleUpstreamLog = {minute: 0, logged: 0, dropped: 0};
@@ -328,6 +351,21 @@ function start(filename) {
       request.on('data', chunk => {body += chunk; if (body.length > 4096) request.destroy();});
       request.on('end', () => {try {
         const detail = JSON.parse(body);
+        if (detail?.kind === 'mobile-startup-trace') {
+          if (requestedHost !== 'dev.aglit.ai' || !validMobileStartupTrace(detail)) {
+            response.writeHead(400).end(); return;
+          }
+          const minute = Math.floor(Date.now() / 60_000);
+          if (mobileTraceBudget.minute !== minute) mobileTraceBudget = {minute, count: 0};
+          if (mobileTraceBudget.count + detail.events.length > 300) {
+            response.writeHead(429).end(); return;
+          }
+          mobileTraceBudget.count += detail.events.length;
+          const at = new Date().toISOString();
+          for (const entry of detail.events) console.log(JSON.stringify({event: 'mobile-startup-trace',
+            at, source: detail.source, launch: detail.launch, startedAt: detail.startedAt, ...entry}));
+          response.writeHead(204).end(); return;
+        }
         if (Object.keys(detail).sort().join(',') !== 'file,kind,message' ||
             !['boot','probe','error','rejection'].includes(detail.kind) ||
             typeof detail.message !== 'string' || typeof detail.file !== 'string') throw Error();

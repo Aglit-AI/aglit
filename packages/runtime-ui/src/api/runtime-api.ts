@@ -464,6 +464,7 @@ export interface RuntimeAPIConfig {
 interface InitSessionParamsBase {
   prepareVoice?: boolean;
   workingDirectory?: string;
+  projectOncallId?: string;
   provider?: string;
   model?: string;
   forkSessionId?: string;
@@ -484,6 +485,8 @@ export interface InitSessionResponse {
   success: boolean;
   sessionId: string;
   employeeId?: string;
+  workingDirectory?: string;
+  created?: boolean;
   provider?: string;
   model?: string;
   agentVersion?: number;
@@ -3595,6 +3598,7 @@ export class RuntimeAPI {
       focus,
       autoApproveTools,
       workingDirectory,
+      projectOncallId,
       prepareVoice,
     } = params;
 
@@ -3616,6 +3620,7 @@ export class RuntimeAPI {
     if (forkSessionId) body.forkSessionId = forkSessionId;
     if (context) body.context = context;
     if (workingDirectory !== undefined) body.workingDirectory = workingDirectory;
+    if (projectOncallId !== undefined) body.projectOncallId = projectOncallId;
     const path = (() => {
       if (isScopedRemoteAccessRoute) {
         const scopedBasePath = withRemoteDeviceContext(basePath, { deviceId });
@@ -4873,12 +4878,19 @@ export class RuntimeAPI {
       const basePath = targetDeviceId
         ? withRemoteDeviceContext(toolPath, { deviceId: targetDeviceId })
         : bindSessionRequestDevice(toolPath, options?.sessionId || request.context?.sessionId);
-      const args = request.params.arguments as { action?: string; complete_session_id?: string } | undefined;
-      if (targetDeviceId && request.params.name === 'p1_task' && args?.action === 'cancel' && args.complete_session_id) {
-        const { hasNativeDeviceTaskCancel } = await import('@aglit-ai/public-api-client/browser-native-bootstrap');
-        if (hasNativeDeviceTaskCancel()) {
-          const { requestScopedRemoteJson } = await import('./scoped-remote-request');
-          return requestScopedRemoteJson<T>({ deviceId: targetDeviceId }, basePath, 'POST', requestWithAgentContext, options);
+      const args = request.params.arguments as {
+        action?: string; complete_session_id?: string; status?: string; resolution?: string;
+      } | undefined;
+      if (targetDeviceId && request.params.name === 'p1_task') {
+        const cancelling = args?.action === 'cancel' && Boolean(args.complete_session_id);
+        const completing = args?.action === 'update' && args.status === 'completed' && args.resolution === 'completed';
+        if (cancelling || completing) {
+          const { hasNativeDeviceTaskCancel, hasNativeNotificationDeviceActions } =
+            await import('@aglit-ai/public-api-client/browser-native-bootstrap');
+          if (cancelling ? hasNativeDeviceTaskCancel() : hasNativeNotificationDeviceActions()) {
+            const { requestScopedRemoteJson } = await import('./scoped-remote-request');
+            return requestScopedRemoteJson<T>({ deviceId: targetDeviceId }, basePath, 'POST', requestWithAgentContext, options);
+          }
         }
       }
       return this.fetchJson<T>('POST', basePath, requestWithAgentContext,

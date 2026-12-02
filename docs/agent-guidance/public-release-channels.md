@@ -1,10 +1,9 @@
 # Persistent public release selection
 
 Desktop selects its public GitHub repository. Host distribution uses the Mac App
-Store/TestFlight and Microsoft Store; it has no GitHub updater or release stages.
-Historical Host release selectors are retained only to preserve original profile
-names and enrollment. Never rewrite a legacy profile into a Store profile or copy
-its VM identity as a shortcut to migration.
+Store and TestFlight. Existing Windows Store installs retain their identity for
+migration to standalone Desktop. Historical Host release selectors preserve the
+original profile names and enrollment.
 
 Desktop's explicit `AGLIT_PUBLIC_RELEASE_URL` launch value takes precedence.
 Without it, the updater reads `public-release-channel.json` from its existing

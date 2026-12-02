@@ -183,6 +183,7 @@ import {
   resolveMobileEmployeeRouteEmployeeId,
 } from './utils/mobileRemoteRouteChange';
 import { injectMobileWebViewBridgeRepair } from './utils/mobileWebViewBridgeRepair';
+import { markMobileStartup } from './utils/mobileStartupTrace';
 import { isTrustedMobileWebUrl } from './utils/mobileWebViewSecurity';
 import { resolveMobileWebViewReloadTarget } from './utils/mobileWebViewRuntimeRecovery';
 import { createMobileVoiceRuntimeUrl } from './voice/mobileVoiceRuntimeUrl';
@@ -643,6 +644,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const setRemoteAuthBootstrapReady = useMobileRemoteAuthStore(
     state => state.setRemoteAuthBootstrapReady
   );
+  useEffect(() => {
+    if (remoteAuthBootstrapReady) markMobileStartup('native-account-restored');
+  }, [remoteAuthBootstrapReady]);
   const setAnywhereAccessDialogBindings = useAnywhereAccessStore(state => state.setDialogBindings);
   const anywhereAccess = useAnywhereAccessRuntimeState();
 
@@ -3297,19 +3301,22 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       }
       const execute = () => executeMobileNotificationDeviceAction(action, getRequestContext);
       const stored = original.sessions[action.deviceId];
-      // Reuse the pinned session immediately. If none is available, resolve the
-      // approved native connection before sending the action once.
+      let refreshSession = false;
+      // Reuse the pinned session immediately. Only a read can retry after
+      // the device rejects an expired session.
       if (stored?.sessionToken && stored.serverPublicKey && stored.verifiedAccountId === original.accountId) {
         try { return await execute(); }
         catch (error) {
-          if (action.operation !== 'chatMetadata' || (error as { status?: unknown })?.status !== 401) throw error;
+          const readOnly = action.operation === 'chatMetadata' || action.operation === 'presentation';
+          if (!readOnly || (error as { status?: unknown })?.status !== 401) throw error;
+          refreshSession = true;
         }
       }
       if (!nativeEmployeeTool) throw Object.assign(new Error('Verified notification computer unavailable'), { status: 403 });
-      const key = JSON.stringify([original.accountId, action.deviceId, action.scopeId]);
+      const key = JSON.stringify([original.accountId, action.deviceId, action.scopeId, refreshSession]);
       let pending = nativeDeviceRefreshRef.current.get(key);
       if (!pending) {
-        pending = nativeEmployeeTool.ensureSession(action.deviceId, controller.signal, false);
+        pending = nativeEmployeeTool.ensureSession(action.deviceId, controller.signal, false, refreshSession);
         nativeDeviceRefreshRef.current.set(key, pending);
         void pending.finally(() => {
           if (nativeDeviceRefreshRef.current.get(key) === pending) nativeDeviceRefreshRef.current.delete(key);
@@ -3879,6 +3886,7 @@ export default function App(): React.JSX.Element {
   const palette = useDevicePalette();
   const orientationViewRef = useRef<View | null>(null);
   const [orientationViewTag, setOrientationViewTag] = useState<number | null>(null);
+  useEffect(() => { markMobileStartup('native-root-mounted'); }, []);
   const handleRootLayout = useCallback(() => {
     setOrientationViewTag(findNodeHandle(orientationViewRef.current));
   }, []);

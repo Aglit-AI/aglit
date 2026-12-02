@@ -34,8 +34,6 @@
     "build:mac-app-store": "node ../scripts/store-package-commands.cjs mac-app-store-build",
     "deploy": "node ../scripts/store-package-commands.cjs deploy",
     "deploy:mac-app-store": "node ../scripts/store-package-commands.cjs mac-app-store",
-    "review:mac-app-store": "node ../scripts/store-package-commands.cjs mac-app-store-review",
-    "build:windows:store": "node ../scripts/store-package-windows.cjs",
-    "prepare:windows-store-submission": "node ../scripts/prepare-windows-store-submission.cjs"
+    "review:mac-app-store": "node ../scripts/store-package-commands.cjs mac-app-store-review"
   }
 }

@@ -498,6 +498,10 @@ const buildOAuth1AuthorizationHeader = ({
     .join(', ')}`;
 };
 
+// Observation is supplementary. Bound writes even when a signed-in client polls frequently.
+const sessionActivityRecorded = new WeakMap<KVNamespace, Map<string, number>>();
+const SESSION_ACTIVITY_INTERVAL_MS = 5 * 60_000;
+
 export const createAuthorizationService = (env: SessionAuthorityEnv & {
   USER_SESSIONS: KVNamespace;
   PASSKEY_STATE?: PasskeyEnv['PASSKEY_STATE'];
@@ -1610,6 +1614,7 @@ export class AuthorizationService {
       await this.sessions.put(NATIVE_SESSION_REGISTRATION_PREFIX + sessionId, '1');
     }
 
+    if (!previousId) await this.observeSession(session);
     cacheSessionValidation(this.sessions, session);
     if (!previousId) this.newSessionTokenRecords.add(sessionId);
     if (this.newSessionTokenRecords.size > 32) this.newSessionTokenRecords.delete(this.newSessionTokenRecords.values().next().value!);
@@ -1629,6 +1634,28 @@ export class AuthorizationService {
 
   toBrowserTransferSessionCookieValue(session: AuthSession): string {
     return this.signSession(session);
+  }
+
+  private async observeSession(session: AuthSession) {
+    const env = this.passkeyEnv;
+    if (!env?.PASSKEY_STATE || !this.sessionActivity) return;
+    let records = sessionActivityRecorded.get(this.sessions);
+    if (!records) {
+      records = new Map();
+      sessionActivityRecorded.set(this.sessions, records);
+    }
+    const startedAt = Date.now();
+    if (startedAt - (records.get(session.sessionId) ?? 0) < SESSION_ACTIVITY_INTERVAL_MS) return;
+    if (records.size >= 4096) records.delete(records.keys().next().value!);
+    records.set(session.sessionId, startedAt);
+    try {
+      const result = await passkeyRequest(env, accountPasskeyId(session.email), '/session/activity', {
+        sessionId: session.sessionId, generation: session.sessionGeneration,
+        observation: { ...this.sessionActivity, createdAt: session.createdAt, expiresAt: session.expiresAt },
+      });
+      if (result.ok) return;
+    } catch { /* A missing observation must not prevent sign-in. */ }
+    if (records.get(session.sessionId) === startedAt) records.delete(session.sessionId);
   }
 
   /**
@@ -1661,6 +1688,7 @@ export class AuthorizationService {
         evictSessionValidation(this.sessions, signedSession.sessionId);
         return null;
       }
+      if (!options.allowUnverifiedPasskey) await this.observeSession(signedSession);
       return signedSession;
     }
     if (await this.sessionIsRevoked(signedSession.sessionId, options)) {

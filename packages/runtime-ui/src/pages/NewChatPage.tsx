@@ -105,21 +105,20 @@ import { getRegisteredDeviceStreamId, openRegisteredDeviceStream } from '../comp
 import type { ChatDialogProps } from '../components/chat/dialog/types';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import { ChatModelPicker, saveChatModelSelection } from '../components/chat/shared/ChatModelPicker';
-import type { ProviderModelSettings } from '@aglit-ai/types';
+import type { ProviderModelSettings, RuntimeApi } from '@aglit-ai/types';
 import { NewChatProjectCard } from '../components/chat/new-chat/NewChatProjectCard';
-import { ProjectSyncDialog } from '../components/chat/new-chat/ProjectSyncDialog';
 import type { StartReviewChat } from '../components/chat/new-chat/ReviewChatProgress';
 import { ASK_ONCALL_TITLE, seedAskOncallPhrases } from '../components/chat/new-chat/AskOncallButton';
 import { seedChatComposerDraft } from '../components/chat/dialog/useChatDialogViewState';
 import { useNewChatProjectDirectory } from '../components/chat/new-chat/useNewChatProjectDirectory';
+import { readNativeLocalDeviceId } from '../hooks/useNativeLocalDeviceId';
 import {
-  NewChatSubmissionPreview,
   buildSubmissionPreviewAttachments,
   revokeSubmissionPreviewAttachments,
   type SubmissionPreview,
   useNewChatSubmissionPreview,
   useNewChatSubmissionHandoff,
-} from '../components/chat/new-chat/NewChatSubmissionPreview';
+} from '../components/chat/new-chat/useNewChatSubmission';
 import {
   PENDING_NEW_CHAT_SESSION_KEY,
   normalizeTodos,
@@ -205,6 +204,18 @@ const loadChatDialog = () => import('../components/chat/dialog/ChatDialog').then
 const ChatDialog = React.lazy(loadChatDialog);
 const loadRemoteChatPage = () => import('../pages/RemoteChatPage').then(module => ({ default: module.RemoteChatPage }));
 const RemoteChatPage = React.lazy(loadRemoteChatPage);
+const ProjectSyncDialog = React.lazy(() => import('../components/chat/new-chat/ProjectSyncDialog').then(module => ({ default: module.ProjectSyncDialog })));
+const loadSubmissionPreview = () => import('../components/chat/new-chat/NewChatSubmissionPreview').then(module => ({ default: module.NewChatSubmissionPreview }));
+const LazySubmissionPreview = React.lazy(loadSubmissionPreview);
+
+function NewChatSubmissionPreview(props: React.ComponentProps<typeof LazySubmissionPreview>) {
+  return (
+    <React.Suspense fallback={<EmployeeLoadingState />}>
+      <LazySubmissionPreview {...props} />
+    </React.Suspense>
+  );
+}
+
 const TodoListDialog = React.lazy(() => import('../components/chat/shared/TodoListDialog').then(module => ({ default: module.TodoListDialog })));
 
 const hasLiveStreamEntries = (streams: Record<string, LiveStream> | null | undefined): boolean =>
@@ -1593,12 +1604,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   }, [companionThumbnail, companionPage, setPageStreamThumbnail]);
   // Project actions stay available while the Projects page is beside its chat.
   const isProjectsSurface = isProjectsPage || companionPage === 'projects';
-  React.useEffect(() => {
-    // Load the existing chat and card renderer while the user is on the composer,
-    // instead of starting its module waterfall after text or Voice navigation.
-    if (isProjectsPage) return;
-    void Promise.all([loadChatDialog(), loadRemoteChatPage()]).catch(() => {});
-  }, [isProjectsPage]);
   const installedLaunchEmployeeId = React.useMemo(() => {
     const candidates = [sessionLaunchEmployeeId, primaryAssistantId];
     for (const candidate of candidates) {
@@ -1908,7 +1913,15 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const [draft, setDraft] = React.useState(() =>
     readNewChatDraft(newChatDraftStorageKey, legacyComposerDraftStorageKey) ?? ''
   );
+  const startedComposerPreload = React.useRef(false);
   const handleDraftChange = React.useCallback((nextDraft: string) => {
+    if (!startedComposerPreload.current && nextDraft.trim()) {
+      startedComposerPreload.current = true;
+      // A typed draft can be submitted soon. Keep this work off the cold composer path.
+      void Promise.all([loadSubmissionPreview(), loadRemoteChatPage()]).catch(() => {
+        startedComposerPreload.current = false;
+      });
+    }
     persistNewChatDraft(newChatDraftStorageKey, nextDraft);
     setDraft(nextDraft);
   }, [newChatDraftStorageKey]);
@@ -2204,7 +2217,11 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const projectDeviceId = isProjectsSurface ? effectiveRemoteDeviceId : selectedLiveStreamDeviceId;
   const newChatProjectScope = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', projectEmployeeId, isProjectsSurface ? projectEmployeeId : selectedEmployee.id]);
   const projectScopeKey = isProjectsSurface ? `code:${newChatProjectScope}` : newChatProjectScope;
-  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, clearDraftProject] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: projectDeviceId, teamId: selectedEmployee.teamId || undefined, reviewOnly: isProjectsSurface});
+  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, clearDraftProject, registeredProjectId] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: projectDeviceId, teamId: selectedEmployee.teamId || undefined, reviewOnly: isProjectsSurface});
+  const projectOncallKey = `aglit.project-oncall.v2:${JSON.stringify([submissionAccount ?? getRemoteUserEmail(), registeredProjectId ?? selectedProjectDirectory])}`;
+  const projectTargetKey = JSON.stringify([projectOncallKey, projectEmployeeId, projectDeviceId, selectedEmployee.teamId, selectedProjectDirectory]);
+  const projectTargetKeyRef = React.useRef(projectTargetKey);
+  projectTargetKeyRef.current = projectTargetKey;
   const [projectPickerOpen, setProjectPickerOpen] = React.useState(false);
   const [askOncallBusy, setAskOncallBusy] = React.useState(false);
   const createdSessionDirectoriesRef = React.useRef<Record<string, string | null>>({});
@@ -2937,7 +2954,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const openChatViewForSession = React.useCallback(
     (
       sessionId?: string,
-      options?: { mode?: 'text' | 'voice'; forceInApp?: boolean; employeeId?: string; fullScreen?: boolean }
+      options?: { mode?: 'text' | 'voice'; forceInApp?: boolean; employeeId?: string; deviceId?: string; fullScreen?: boolean }
     ) => {
       const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
       const mode = options?.mode === 'voice' ? 'voice' : 'text';
@@ -2950,10 +2967,10 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
         (typeof window !== 'undefined' && matchRemoteRoute(window.location.pathname).matched);
       // Global pages such as /projects carry no route device; use the same
       // team selection Tasks uses so the chat opens instead of no-oping.
-      const navigationDeviceId = effectiveRemoteDeviceId || taskRouteDeviceId || null;
+      const navigationDeviceId = options?.deviceId || effectiveRemoteDeviceId || taskRouteDeviceId || null;
       if (trimmedSessionId) {
         if (shouldUseRemoteRoute && navigationDeviceId) {
-          if (desktopLiveStream?.streamId) {
+          if (desktopLiveStream?.streamId && (!options?.deviceId || options.deviceId === effectiveRemoteDeviceId)) {
             setPreferredRemoteChatSurface(
               trimmedSessionId,
               isCompactStreamViewport ? null : 'desktop'
@@ -2992,7 +3009,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
           sessionId: trimmedSessionId,
           mode,
           employeeId: targetEmployeeId,
-          deviceId: useLocalDesktopTransport ? null : effectiveRemoteDeviceId,
+          deviceId: options?.deviceId ?? (useLocalDesktopTransport ? null : effectiveRemoteDeviceId),
         });
         setCurrentView('new-chat');
         return;
@@ -3313,7 +3330,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       prepareVoice?: boolean;
       provider?: 'codex' | 'claude' | 'gemini';
       focus?: boolean;
-      reviewProject?: { path: string; employeeId: string };
     }): Promise<string> => {
       writeDevNewChatDebug({
         stage: 'createSessionStart',
@@ -3329,10 +3345,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       const resolvedAutoApproveTools =
         typeof options?.autoApproveTools === 'boolean' ? options.autoApproveTools : false;
       const resolvedInitEmployeeId = installedLaunchEmployeeId || sessionLaunchEmployeeId;
-      if (options?.reviewProject && options.reviewProject.employeeId !== resolvedInitEmployeeId) {
-        throw new Error('The review checkout and chat are on different computers. Open Review on the checkout’s computer.');
-      }
-      const workingDirectory = options?.reviewProject?.path ?? selectedProjectDirectory;
+      const workingDirectory = selectedProjectDirectory;
       if (
         !resolvedInitEmployeeId ||
         (resolvedInitEmployeeId === ROOT_EMPLOYEE_ID && !endpointRootAssistantReady)
@@ -4228,54 +4241,62 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const [draftModel, setDraftModel] = React.useState<{ scope: string; storageKey: string | null; selection: ProviderModelSettings }>();
   const draftModelSelection = draftModel?.scope === draftModelScope && draftModel.storageKey === draftModelStorageKey
     ? draftModel.selection : savedDraftModel;
-  // Creates a chat on the project's computer for a project page action.
-  const createProjectChat = async (path: string, title?: string) => {
-    if (!isProjectsSurface || !projectEmployeeId || path !== selectedProjectDirectory ||
+  const openProjectOncallChat = async (path: string) => {
+    if (!isProjectsSurface || !projectEmployeeId || !registeredProjectId || path !== selectedProjectDirectory ||
       (isRemoteScopedRoute && (!remoteScopeAuthReady || !projectDeviceId || projectDeviceId !== remoteScopeDeviceId))) {
       throw new Error('The project checkout is no longer available on this computer. Reopen the project and try again.');
     }
     const scope = useRemoteScopeStore.getState().cacheEpoch;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const sessionId = await Promise.race([
-      createSession({ reviewProject: { path, employeeId: projectEmployeeId } }),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('The project computer didn’t create the chat within 45 seconds. Try again.')), 45_000);
-      }),
-    ]).finally(() => clearTimeout(timer));
-    const launchEmployeeId = getCreatedSessionEmployeeId(sessionId, projectEmployeeId);
-    if (launchEmployeeId !== projectEmployeeId || useRemoteScopeStore.getState().cacheEpoch !== scope) {
-      throw new Error('The chat target changed. No request was sent.');
+    const isCurrent = () => projectTargetKeyRef.current === projectTargetKey && useRemoteScopeStore.getState().cacheEpoch === scope;
+    const checkTarget = () => {
+      if (!isCurrent()) {
+        throw new Error('The chat target changed. No request was sent.');
+      }
+    };
+    const catalog = await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.GET_ACCOUNT_FOLDER_CATALOG, {
+      input: {}, cache: 'no-store', signal: AbortSignal.timeout(15000),
+    });
+    const source = (catalog as RuntimeApi.AccountFolderCatalog).groups.find(group => group.id === registeredProjectId && group.enabled && !group.deleted)?.source;
+    if (!source) throw new Error('The original project folder is unavailable. No request was sent.');
+    const employeeId = source.employee_id;
+    const deviceId = source.device_id;
+    const checkoutDeviceId = projectDeviceId ?? await readNativeLocalDeviceId();
+    checkTarget();
+    const result = await runtimeAPI.initSession({ employeeId, deviceId, projectOncallId: registeredProjectId,
+      userInitiated: true, autoApproveTools: false, focus: false });
+    checkTarget();
+    if (!result.success || !result.sessionId || result.employeeId !== employeeId || !result.workingDirectory) {
+      throw new Error(result.error || 'Could not open the Oncall chat on the original project computer.');
     }
-    if (title) {
-      // Name the chat in the background so a slow computer doesn't hold the chat closed.
-      void p1_chatTools.chat({ action: 'rename', session_id: sessionId, employee_id: launchEmployeeId, title },
-        'Name the project chat', { employeeId: launchEmployeeId, deviceId: projectDeviceId ?? undefined,
+    if (result.created) {
+      void p1_chatTools.chat({ action: 'rename', session_id: result.sessionId, employee_id: employeeId, title: ASK_ONCALL_TITLE },
+        'Name the project chat', { employeeId, deviceId,
           userInitiated: true, source: 'user', userHidden: true, persistExecution: false })
         .then(renamed => { if (!renamed.success) showError(renamed.error || 'Couldn’t name the project chat.'); })
         .catch(error => showError(error instanceof Error ? error.message : 'Couldn’t name the project chat.'));
     }
-    return { sessionId, launchEmployeeId };
+    return { sessionId: result.sessionId, employeeId, deviceId, checkoutDeviceId, checkTarget, isCurrent };
   };
-  // Starts a chat with a request for a project page action
-  // (Commit Local Changes, Resolve sync conflicts).
-  const startProjectChat: StartReviewChat = async (path, message, title, onStarted, view = 'chat') => {
-    const { sessionId, launchEmployeeId } = await createProjectChat(path, title);
-    const dispatch = queuePendingRemoteNewChatLaunch({
-      sessionId,
-      employeeId: launchEmployeeId,
-      agentName: resolveLaunchedAgentName(launchEmployeeId),
-      deviceId: projectDeviceId ?? undefined,
-      message,
+  const projectCheckoutPrompt = (path: string, checkoutDeviceId: string | null | undefined, message: string) => {
+    if (!checkoutDeviceId || !projectEmployeeId) throw new Error('The selected checkout computer is unavailable. No request was sent.');
+    return `This request applies only to the checkout at ${JSON.stringify(path)} on device ${checkoutDeviceId} (employee ${projectEmployeeId}). If it is on a different computer, use only authorized tools for that exact device or report that you cannot access it. Do not substitute any other checkout.\n\n${message}`;
+  };
+  const startProjectChat: StartReviewChat = async (path, message, onStarted, view = 'chat') => {
+    const { sessionId, employeeId, deviceId, checkoutDeviceId, checkTarget, isCurrent } = await openProjectOncallChat(path);
+    const requestId = crypto.randomUUID();
+    const prompt = projectCheckoutPrompt(path, checkoutDeviceId, message);
+    checkTarget();
+    const result = await runtimeAPI.sendMessage(`${prompt}\n\nDo not reuse approvals or confirmations from earlier requests for this action.\n\nProject action request: ${requestId}`, employeeId, sessionId, {
+      deviceId,
+      clientMessageId: requestId,
     });
-    if (view === 'review') onStarted?.(sessionId);
-    else if (view === 'beside-projects') {
-      // Demonstrations run in the Oncall chat so the user watches the feature beside the project.
+    if (!result.success) throw new Error('The Oncall chat did not take the request.');
+    if (!isCurrent()) return;
+    onStarted?.({ sessionId, requestId, employeeId, deviceId });
+    if (view === 'beside-projects') {
       keepProjectsBesideChat(sessionId);
-      openChatViewForSession(sessionId, { mode: 'text', employeeId: launchEmployeeId, fullScreen: true });
-      onStarted?.(sessionId);
-    } else openChatViewForSession(sessionId, { mode: 'text', employeeId: launchEmployeeId });
-    await dispatch;
-    if (view === 'chat') onStarted?.(sessionId);
+      openChatViewForSession(sessionId, { mode: 'text', employeeId, deviceId, fullScreen: true });
+    } else if (view === 'chat') openChatViewForSession(sessionId, { mode: 'text', employeeId, deviceId });
   };
   const startLocalCommitChat = async (path: string) => {
     const message = [
@@ -4286,24 +4307,26 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     ].join('\n\n');
     await startProjectChat(path, message);
   };
-  // Opens a new fullscreen project chat with a request in the composer, ready to edit and send.
+  // Opens the project chat with a request in the composer, ready to edit and send.
   const keepProjectsBesideChat = (sessionId: string) => setCompanionPage(sessionId, 'projects',
     isProjectsPage ? new URLSearchParams(window.location.search).get('view') : companionProjectView);
   const openPrefilledProjectChat = async (path: string, message: string) => {
-    const { sessionId, launchEmployeeId } = await createProjectChat(path);
-    seedChatComposerDraft(sessionId, launchEmployeeId, projectDeviceId, message);
+    const { sessionId, employeeId, deviceId, checkoutDeviceId, checkTarget } = await openProjectOncallChat(path);
+    checkTarget();
+    seedChatComposerDraft(sessionId, employeeId, deviceId, projectCheckoutPrompt(path, checkoutDeviceId, message));
     keepProjectsBesideChat(sessionId);
-    openChatViewForSession(sessionId, { mode: 'text', employeeId: launchEmployeeId, fullScreen: true });
+    openChatViewForSession(sessionId, { mode: 'text', employeeId, deviceId, fullScreen: true });
   };
-  // Opens a new fullscreen project chat with the Ask Oncall examples as phrase cards.
   const openAskOncall = async () => {
     if (!selectedProjectDirectory || askOncallBusy) return;
     setAskOncallBusy(true);
+    // The authorized session request and renderer import can run in parallel.
+    void loadRemoteChatPage().catch(() => {});
     try {
-      const { sessionId, launchEmployeeId } = await createProjectChat(selectedProjectDirectory, ASK_ONCALL_TITLE);
+      const { sessionId, employeeId, deviceId } = await openProjectOncallChat(selectedProjectDirectory);
       seedAskOncallPhrases(sessionId);
       keepProjectsBesideChat(sessionId);
-      openChatViewForSession(sessionId, { mode: 'text', employeeId: launchEmployeeId, fullScreen: true });
+      openChatViewForSession(sessionId, { mode: 'text', employeeId, deviceId, fullScreen: true });
     } catch (error) {
       showError(error instanceof Error ? error.message : 'Could not open an Oncall chat.');
     } finally {
@@ -5331,6 +5354,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
             todoCount={queuedPendingCount}
             chatMode={rightChatPanelOpen ? 'existing' : 'new'}
             onToggleChats={() => {
+              if (!chatsDrawerOpen) void loadRemoteChatPage().catch(() => {});
               setChatsDrawerOpen(open => !open);
             }}
             onToggleTasks={handleOpenTasksPage}
@@ -5348,24 +5372,28 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
           }`}
         >
           {isProjectsPage ? (
-            <ProjectSyncDialog
-              standalone
-              employeeSelector={projectEmployeeSelector}
-              employeeId={projectEmployeeId}
-              deviceId={projectDeviceId ?? undefined}
-              teamId={selectedEmployee.teamId || undefined}
-              path={selectedProjectDirectory}
-              projectLabel={projectDirectoryLabel}
-              projects={registeredProjects}
-              preferenceError={projectPreferenceError}
-              onSelect={selectProjectDirectory}
-              onCommitLocalChanges={startLocalCommitChat}
-              onStartProjectChat={startProjectChat}
-              onPrefillProjectChat={openPrefilledProjectChat}
-              onAskOncall={() => { void openAskOncall(); }}
-              askingOncall={askOncallBusy}
-              onClose={handleOpenNewChatPage}
-            />
+            <React.Suspense fallback={<EmployeeLoadingState />}>
+              <ProjectSyncDialog
+                standalone
+                employeeSelector={projectEmployeeSelector}
+                employeeId={projectEmployeeId}
+                deviceId={projectDeviceId ?? undefined}
+                teamId={selectedEmployee.teamId || undefined}
+                path={selectedProjectDirectory}
+                projectLabel={projectDirectoryLabel}
+                projectId={registeredProjectId}
+                projects={registeredProjects}
+                preferenceError={projectPreferenceError}
+                onSelect={selectProjectDirectory}
+                onCommitLocalChanges={startLocalCommitChat}
+                onStartProjectChat={startProjectChat}
+                onPrefillProjectChat={openPrefilledProjectChat}
+                reviewActionScope={projectTargetKey}
+                onAskOncall={() => { void openAskOncall(); }}
+                askingOncall={askOncallBusy}
+                onClose={handleOpenNewChatPage}
+              />
+            </React.Suspense>
           ) : (
             <section
               data-aglit-mobile-stream-surface="true"
@@ -5413,24 +5441,28 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                 style={{ zIndex: 25 }}
               />}
               {companionPage === 'projects' && <PageStreamSurface page="projects" enabled={isChatPageActive}>
-                <ProjectSyncDialog
-                  standalone
-                  besideChatView={companionProjectView ?? ''}
-                  employeeId={projectEmployeeId}
-                  deviceId={projectDeviceId ?? undefined}
-                  teamId={selectedEmployee.teamId || undefined}
-                  path={selectedProjectDirectory}
-                  projectLabel={projectDirectoryLabel}
-                  projects={registeredProjects}
-                  preferenceError={projectPreferenceError}
-                  onSelect={selectProjectDirectory}
-                  onCommitLocalChanges={startLocalCommitChat}
-                  onStartProjectChat={startProjectChat}
-                  onPrefillProjectChat={openPrefilledProjectChat}
-                  onAskOncall={() => { void openAskOncall(); }}
-                  askingOncall={askOncallBusy}
-                  onClose={() => { if (routeSessionId) showCompanionDesktop(routeSessionId, true); }}
-                />
+                <React.Suspense fallback={<EmployeeLoadingState />}>
+                  <ProjectSyncDialog
+                    standalone
+                    besideChatView={companionProjectView ?? ''}
+                    employeeId={projectEmployeeId}
+                    deviceId={projectDeviceId ?? undefined}
+                    teamId={selectedEmployee.teamId || undefined}
+                    path={selectedProjectDirectory}
+                    projectLabel={projectDirectoryLabel}
+                    projectId={registeredProjectId}
+                    projects={registeredProjects}
+                    preferenceError={projectPreferenceError}
+                    onSelect={selectProjectDirectory}
+                    onCommitLocalChanges={startLocalCommitChat}
+                    onStartProjectChat={startProjectChat}
+                    onPrefillProjectChat={openPrefilledProjectChat}
+                    reviewActionScope={projectTargetKey}
+                    onAskOncall={() => { void openAskOncall(); }}
+                    askingOncall={askOncallBusy}
+                    onClose={() => { if (routeSessionId) showCompanionDesktop(routeSessionId, true); }}
+                  />
+                </React.Suspense>
               </PageStreamSurface>}
               {showVmStreamStage && <div
                 ref={streamStageElementRef}

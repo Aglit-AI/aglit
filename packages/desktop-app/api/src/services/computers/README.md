@@ -34,11 +34,11 @@ The catalog UUID binds the disk, guest and Desktop profile. Interrupted enrolled
 guests may resume setup after native custody confirms they are stopped.
 
 Regular Windows Desktop on x64 uses OpenVMM and Windows Hypervisor Platform.
-The runner's signed Desktop input descriptor can include
-`inputs.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT` with the absolute path and SHA-256
-of its existing Windows Host native input descriptor. Desktop uses its own
-Artifact Signing configuration and rebuilds the native helpers for the selected source. The signed package binds the
-OpenVMM and guest bootstrap resources to its original ASAR manifest.
+The runner's Desktop input descriptor selects the payload with
+`inputs.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT`, an absolute path and SHA-256
+for the runner's existing Windows native inputs. Both signing lanes build the
+OpenVMM resources and guest bootstrap. Only the Artifact Signing build includes
+the original ASAR manifest that admits the VM engine at runtime.
 
 The first start asks for Windows license confirmation and permission to enable
 automatic sign-in inside the guest. Desktop uses the official pinned Windows
@@ -46,9 +46,9 @@ ISO or a matching ISO chosen through the file picker. The catalog UUID binds
 guest hardware and protected custody under the Desktop profile's
 `desktop-openvmm-v1` directory. Desktop records running after the guest answers
 its authenticated SDK. Account and provider setup takes place in the guest.
-The Windows Store build uses its isolated OpenVMM controller.
+Existing Windows Store installations use their isolated OpenVMM controller until migration.
 
 Store builds must define `__AGLIT_DESKTOP_VM_ONLY__` as the literal `true` for each
 shipped API or Electron entry point that bundles this service. Electron's native
 Store runtime markers also deny creation and hide existing this-machine records.
-Use the Store package audits to verify the shipped controller and resources.
+Use the Mac App Store package audits to verify its shipped controller and resources.

@@ -11,7 +11,7 @@ const androidIntermediates = require('../../../scripts/deploy/android-pipeline-i
 const {commandLog} = require('../scripts/package-cd-command-log.cjs');
 const {readCommandState}=require('./device-pipeline-result.cjs');
 const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
-const {publicationBindingVariable,publicationBindingFromEnvironment}=require('../../../scripts/deploy/pipeline-release-snapshot.cjs');
+const {publicationBindingVariable,publicationBindingFromEnvironment}=require('../../../scripts/deploy/pipeline-release-snapshot-binding.cjs');
 function atomic(file, value) {
   const temporary = file + '.' + crypto.randomUUID() + '.tmp';
   fs.writeFileSync(temporary, JSON.stringify(value), {mode:0o600});

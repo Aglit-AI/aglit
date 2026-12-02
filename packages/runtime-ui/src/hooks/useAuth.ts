@@ -73,6 +73,7 @@ const useAuthStore = create<AuthState>(set => ({
  * This must never be used to assign authors to historical messages.
  */
 export const getAuthenticatedUser = (): UserType | null => useAuthStore.getState().user;
+export const useAuthenticatedUser = (): UserType | null => useAuthStore(state => state.user);
 
 const authObserver = createAuthObserver<UserType>({
   setUser: user => useAuthStore.getState().setUser(user),

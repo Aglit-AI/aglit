@@ -11,6 +11,10 @@ type Props = {
   participants: 'mine' | 'all';
   teamId: string;
   tag: string;
+  employeeId: string;
+  model: string;
+  employees: readonly { id: string; name: string }[];
+  models: readonly string[];
   teams: readonly { id: string; name: string }[];
   tags: readonly string[];
   onColumnsChange: (columns: TaskStatusBucket[] | undefined) => void;
@@ -18,6 +22,8 @@ type Props = {
   onParticipantsChange: (participants: 'mine' | 'all') => void;
   onTeamChange: (team: string) => void;
   onTagChange: (tag: string) => void;
+  onEmployeeChange: (employeeId: string) => void;
+  onModelChange: (model: string) => void;
   onClose: () => void;
 };
 
@@ -92,17 +98,35 @@ export function TaskFilterPanel(props: Props) {
         </select>
       </label>
       <label className={fieldClass}>
-        Tag
-        <select aria-label="Filter tasks by tag" value={props.tag} className={selectClass}
-          onChange={event => props.onTagChange(event.target.value)}>
-          <option value="all">All tags</option>
-          {props.tags.map(tag => <option key={tag} value={tag}>{tag}</option>)}
+        Employee
+        <select aria-label="Filter tasks by employee" value={props.employeeId} className={selectClass}
+          onChange={event => props.onEmployeeChange(event.target.value)}>
+          <option value="">All employees</option>
+          {props.employees.map(employee => <option key={employee.id} value={employee.id}>{employee.name}</option>)}
         </select>
+      </label>
+      <label className={fieldClass}>
+        Tag
+        <input aria-label="Filter tasks by tag" type="search" placeholder="All tags" list="task-filter-tags"
+          value={props.tag} className={selectClass} onChange={event => props.onTagChange(event.target.value)} />
+        <datalist id="task-filter-tags">
+          {props.tags.map(tag => <option key={tag} value={tag} />)}
+        </datalist>
+      </label>
+      <label className={fieldClass}>
+        Model
+        <input aria-label="Filter tasks by model" type="search" placeholder="All models" list="task-filter-models"
+          value={props.model} className={selectClass} onChange={event => props.onModelChange(event.target.value)} />
+        <datalist id="task-filter-models">
+          {props.models.map(model => <option key={model} value={model} />)}
+        </datalist>
       </label>
       <button type="button" className="rounded-lg border border-neutral-200 px-3 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-50"
         onClick={() => {
           props.onTeamChange('all');
-          props.onTagChange('all');
+          props.onTagChange('');
+          props.onEmployeeChange('');
+          props.onModelChange('');
           props.onParticipantsChange('all');
           props.onColumnsChange(undefined);
           props.onRangeChange(undefined);

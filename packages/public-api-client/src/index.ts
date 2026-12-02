@@ -754,6 +754,9 @@ const routeSpecOverrides: RouteSpecOverrides = {
       reason: (input as PublicApiJoinRequestRejectInput).reason,
     }),
   },
+  '/team/sessions': {
+    buildQuery: input => ({ teamId: input.teamId }),
+  },
   '/team/account-pool': {
     buildQuery: input => 'expectedRevision' in input ? {} : { teamId: input.teamId },
   },

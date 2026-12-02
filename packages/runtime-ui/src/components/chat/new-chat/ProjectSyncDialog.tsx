@@ -22,6 +22,7 @@ type Props = {
   teamId?: string;
   path: string | null;
   projectLabel?: string;
+  projectId?: string;
   projects?: string[];
   preferenceError?: string;
   supported?: boolean;
@@ -30,8 +31,9 @@ type Props = {
   onSelect(path: string): void;
   onCommitLocalChanges?(path: string): Promise<void>;
   onStartProjectChat?: import('./ReviewChatProgress').StartReviewChat;
-  /** Opens a new fullscreen chat with the message in the composer, unsent. */
+  /** Opens the project chat with the message in the composer, unsent. */
   onPrefillProjectChat?(path: string, message: string): Promise<void>;
+  reviewActionScope: string;
   onAskOncall?(): void;
   askingOncall?: boolean;
   // Beside a chat the tab is not part of the chat URL; start on this ?view= value instead.
@@ -51,7 +53,7 @@ function readProjectView(requested?: string | null): typeof projectViews[number]
   return 'Review';
 }
 
-export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectLabel, projects = [], preferenceError, supported = true, standalone = false, employeeSelector, onSelect, onCommitLocalChanges, onStartProjectChat, onPrefillProjectChat, onAskOncall, askingOncall = false, besideChatView, onClose }: Props) {
+export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectLabel, projectId, projects = [], preferenceError, supported = true, standalone = false, employeeSelector, onSelect, onCommitLocalChanges, onStartProjectChat, onPrefillProjectChat, reviewActionScope, onAskOncall, askingOncall = false, besideChatView, onClose }: Props) {
   const [projectView, setProjectView] = useState(() => readProjectView(besideChatView));
   const urlScoped = standalone && besideChatView === undefined;
   const [projectPicker, setProjectPicker] = useState<'select' | 'add' | null>(null);
@@ -62,7 +64,6 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
       if (/^\/projects\/*$/.test(window.location.pathname)) {
         const nextView = readProjectView();
         setProjectView(nextView);
-        if (nextView === 'Pipelines') setProjectPicker(null);
       }
     };
     window.addEventListener('popstate', syncProjectView);
@@ -73,13 +74,13 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
   }, [standalone, employeeId, deviceId, path, preferenceError]);
   useEffect(() => {
     // /projects?project=<path> (from Notifications → Deploys) opens that project once.
-    if (!urlScoped || !employeeId) return;
+    if (!urlScoped || !employeeId || projects.length === 0) return;
     const url = new URL(window.location.href), requested = url.searchParams.get('project');
     if (!requested) return;
     url.searchParams.delete('project');
     window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
-    if (requested !== path) onSelect(requested);
-  }, [urlScoped, employeeId, path, onSelect]);
+    if (requested !== path && projects.includes(requested)) onSelect(requested);
+  }, [urlScoped, employeeId, path, projects, onSelect]);
   useEffect(() => {
     // Chats started from a tab return to it with Back, so the tab lives in the URL.
     if (!urlScoped) return;
@@ -115,10 +116,10 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
     </div>;
   const error = preferenceError && <p role="alert" className="px-4 pt-3 text-sm text-[var(--aglit-color-danger)]">{preferenceError}</p>;
   const review = path && employeeId && <div hidden={standalone ? projectView !== 'Review' : view !== 'changes'} className={standalone ? 'space-y-4 py-4' : 'space-y-4 px-4 py-4 sm:px-6'}>
-      {standalone && <MergeSteps key={`steps:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path}
+      {standalone && <MergeSteps key={reviewActionScope} reviewActionScope={reviewActionScope} path={path}
         active={projectView === 'Review'} onStartProjectChat={onStartProjectChat}
         review={<DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded collapseLocalChanges onCommitLocalChanges={onCommitLocalChanges}
-          onDemonstrate={onStartProjectChat ? (feature, onStarted) => onStartProjectChat(path, demoMessage(path, feature), `Oncall · Demonstrate ${feature.title}`, onStarted, 'beside-projects') : undefined} />} />}
+          onDemonstrate={onStartProjectChat ? (feature, onStarted) => onStartProjectChat(path, demoMessage(path, feature), onStarted, 'beside-projects') : undefined} />} />}
       {!standalone && <DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded />}
     </div>;
   const picker = view !== 'changes' && employeeId && <div className="px-4 py-4 sm:px-6">
@@ -127,24 +128,30 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
     </div>;
   if (standalone) return <div className="h-full overflow-y-auto bg-[var(--aglit-color-surface)] text-[var(--aglit-color-text)]">
     <div className="mx-auto max-w-6xl">
-      {projectView !== 'Pipelines' && <div className="flex items-center gap-2 px-4 py-3 sm:px-6" role="group" aria-label="Project context">
+      <div className="flex items-center gap-2 px-4 py-3 sm:px-6" role="group" aria-label="Project context">
         <div className="min-w-0"><ProjectPickerButton path={path} label={projectLabel} disabled={!employeeId} open={projectPicker === 'select'} onClick={() => setProjectPicker('select')} /></div>
         <button type="button" className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)]" onClick={() => setProjectPicker('add')}><Plus size={15} aria-hidden="true" />Add project</button>
         {onAskOncall && path ? <AskOncallButton className="ml-auto" busy={askingOncall} onClick={onAskOncall} /> : null}
-      </div>}
+      </div>
       <div className="px-4 sm:px-6">
         <DialogTabs label="Project views" value={projectView}
           onChange={value => { if (projectViews.includes(value as typeof projectView)) setProjectView(value as typeof projectView); }}
           items={projectViews.map(label => ({ id: label, label }))}>
       {error}{review}
-      {projectView !== 'Pipelines' && !employeeId && <p role="status" className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Connecting to your projects…</p>}
-      {projectView !== 'Pipelines' && employeeId && !path && !preferenceError && <p className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Select a project to see its views.</p>}
+      {!employeeId && <p role="status" className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Connecting to your projects…</p>}
+      {employeeId && !path && !preferenceError && <p className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Select a project to see its views.</p>}
       {employeeId && path && projectView === 'Setup' && <DevSwarmSetup key={`setup:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path}
         onStartProjectChat={onPrefillProjectChat} onOpenView={setProjectView} />}
       {employeeId && path && projectView === 'Setup' && <ProjectRemoval key={`remove:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} name={projectLabel || projectName(path)} />}
-      {projectView === 'Pipelines' && <div className="py-4"><ManagementSettings view="pipelines" /></div>}
+      {employeeId && path && projectView === 'Pipelines' && <div className="space-y-3 py-4">
+        {employeeSelector && <div className="aglit-new-chat-employee-selector w-44 max-w-full">{employeeSelector}</div>}
+        {projectId ? <ManagementSettings key={JSON.stringify([employeeId, deviceId, teamId, projectId])} view="pipelines"
+          pipelineProjectId={projectId} pipelineDeviceId={deviceId} />
+          : <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Connecting to this project…</p>}
+      </div>}
       {employeeId && path && projectView === 'Wiki' && <ProjectWiki key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} />}
-      {employeeId && path && projectView === 'Incidents' && <ProjectIncidents key={`${employeeId}:${deviceId ?? ''}:${teamId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} />}
+      {employeeId && projectId && projectView === 'Incidents' && <ProjectIncidents key={`${employeeId}:${deviceId ?? ''}:${projectId}`}
+        employeeId={employeeId} deviceId={deviceId} projectId={projectId} />}
         </DialogTabs>
       </div>
       {projectPicker === 'select' && employeeId && <ProjectDirectoryPicker employeeId={employeeId} teamId={teamId} value={path} projects={projects}

@@ -89,6 +89,8 @@ export default function TaskStatesPreview() {
   const [participants, setParticipants] = useState<'mine' | 'all'>('all');
   const [teamId, setTeamId] = useState('all');
   const [tag, setTag] = useState('all');
+  const [filterEmployee, setFilterEmployee] = useState('all');
+  const [filterModel, setFilterModel] = useState('all');
   const [week, setWeek] = useState(previewWeek);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const days = Array.from({ length: 7 }, (_, offset) => {
@@ -107,6 +109,8 @@ export default function TaskStatesPreview() {
         <TaskFilterPanel open={filtersOpen} columns={columns ?? previewColumns.map(option => option.id)}
           columnOptions={previewColumns} from={range?.from ?? '2026-09-28'} to={range?.to ?? '2026-10-04'}
           rangeIsDefault={!range} participants={participants} teamId={teamId} tag={tag}
+          employeeId={filterEmployee} model={filterModel} employees={[]} models={[]}
+          onEmployeeChange={setFilterEmployee} onModelChange={setFilterModel}
           teams={[{ id: 'delivery', name: 'Delivery QA' }]} tags={['Review', 'Recurring', 'Delivery']}
           onColumnsChange={setColumns} onRangeChange={setRange} onParticipantsChange={setParticipants} onTeamChange={setTeamId} onTagChange={setTag}
           onClose={() => setFiltersOpen(false)} />

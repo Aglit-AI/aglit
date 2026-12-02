@@ -23,6 +23,7 @@ type NativeDeviceReadInput = {
 type NativeDeviceAssetInput = NativeDeviceReadInput & { path: string };
 export type NativeNotificationDeviceOperation = { employeeId: string } & (
   | { operation: 'chatMetadata'; sessionId: string }
+  | { operation: 'presentation'; sessionId: string; eventId: string }
   | { operation: 'sendMessage'; sessionId: string; message: string; clientMessageId: string; attachments?: unknown[] }
   | { operation: 'completeTask'; taskId: string }
 );
@@ -47,6 +48,21 @@ export async function requestNativeNotificationDeviceAction<T>(
     if (status === 502 || status === 503 || status === 504) message = 'The task’s computer is unreachable. Check its connection and try again.';
     throw Object.assign(new Error(message), { status });
   }
+}
+
+export function hasNativeNotificationPresentation(): boolean {
+  return typeof window !== 'undefined' &&
+    (window as any).__AGLIT_NATIVE_NOTIFICATION_PRESENTATION_VERSION__ === 1;
+}
+
+export async function requestNativeNotificationPresentation(
+  input: NativeDeviceReadInput,
+  operation: Extract<NativeNotificationDeviceOperation, { operation: 'presentation' }>
+): Promise<unknown> {
+  if (!hasNativeNotificationPresentation()) {
+    throw Object.assign(new Error('Update Aglit to view notification details from other computers.'), { status: 426 });
+  }
+  return requestNativeDeviceRead(input, { type: 'nativeNotificationDeviceAction', ...operation });
 }
 
 const nativeDeviceReads = new Map<string, {

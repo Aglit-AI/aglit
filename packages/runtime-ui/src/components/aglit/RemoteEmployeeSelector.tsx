@@ -523,7 +523,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
               {actionStatus && <p role="status" className="px-3 py-2 text-xs text-[var(--aglit-color-secondary)]">{actionStatus}</p>}
               {workspace.error && <p role="status" className="px-3 py-2 text-xs text-[var(--aglit-color-secondary)]">{workspace.error}<button type="button" className="ml-2 underline" onClick={workspace.retry}>Retry</button></p>}
               <HostComputerOptions onClose={() => setIsOpen(false)} />
-              <MobileComputerEmployees inventory={deviceInventory} includeRemote={useNativeEmployeeCatalog} onSelectRemote={onSelectDevice} onClose={() => setIsOpen(false)} />
+              <MobileComputerEmployees inventory={deviceInventory} includeRemote={useNativeEmployeeCatalog} onClose={() => setIsOpen(false)} />
               {employeeSections.map(section => (
                 <section key={section.id} aria-label={section.label} className="space-y-1">
                   <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-[var(--aglit-color-secondary)]">

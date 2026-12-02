@@ -25,13 +25,16 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       PRIMARY KEY(employee_id, session_id)
     ) STRICT;
     CREATE TABLE IF NOT EXISTS chat_incidents (
-      id TEXT NOT NULL, owner_id TEXT NOT NULL, project_id TEXT,
+      id TEXT NOT NULL, owner_id TEXT NOT NULL, project_id TEXT NOT NULL CHECK(length(project_id) > 0),
       employee_id TEXT NOT NULL, session_id TEXT NOT NULL, task_id TEXT,
       model TEXT NOT NULL, effort TEXT NOT NULL,
       severity TEXT NOT NULL CHECK(severity IN ('high', 'low')),
       summary TEXT NOT NULL, recorded_at INTEGER NOT NULL,
       PRIMARY KEY(owner_id, employee_id, session_id, id)
     );
+    CREATE TRIGGER IF NOT EXISTS chat_incidents_require_project
+      BEFORE INSERT ON chat_incidents WHEN NEW.project_id IS NULL OR length(NEW.project_id) = 0
+      BEGIN SELECT RAISE(ABORT, 'An incident requires a registered project'); END;
     CREATE INDEX IF NOT EXISTS chat_incidents_project ON chat_incidents(owner_id, project_id, recorded_at DESC, id DESC);
     CREATE INDEX IF NOT EXISTS chat_incidents_evaluation ON chat_incidents(owner_id, recorded_at);
     CREATE INDEX IF NOT EXISTS chat_incidents_task_severity ON chat_incidents(task_id, severity) WHERE task_id IS NOT NULL;
@@ -132,7 +135,7 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
     FROM team_incidents WHERE team_id = @teamId AND project_id = @projectId ORDER BY recorded_at DESC, id DESC LIMIT 200`);
   const incidentCounts = database.prepare(`SELECT employeeId, model, effort, severity, COUNT(*) AS count FROM (
     SELECT employee_id AS employeeId, model, effort, severity
-    FROM chat_incidents WHERE owner_id = @ownerId AND recorded_at >= @since
+    FROM chat_incidents WHERE owner_id = @ownerId AND length(project_id) > 0 AND recorded_at >= @since
     UNION ALL
     SELECT reporter_employee_id AS employeeId, model, effort, severity
     FROM team_incidents WHERE source = 'chat' AND reporter_owner_id = @ownerId AND recorded_at >= @since

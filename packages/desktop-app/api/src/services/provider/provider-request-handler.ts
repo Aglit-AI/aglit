@@ -3462,15 +3462,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // dead folder (it timed out at initialize on Mike). Open the project again.
       const syncedBinding = syncedProjectBinding as { groupId?: unknown; teamId?: unknown; directory?: unknown } | undefined;
       const savedDirectory = sessionConfigWorkingDirectory ?? sessionConfiguredWorkingDirectory;
+      const mountRoot = process.platform === 'darwin' ? savedDirectory?.match(/^.*?\/aglit-smb-[^/]+/)?.[0] : undefined;
+      const missingProjectDirectory = !sessionConfigWorkingDirectory ||
+        sessionConfigWorkingDirectory === path.parse(sessionConfigWorkingDirectory).root;
       // The agent's history still names the old mount, and it reuses those paths after a
       // remount (EFTO-503 on Mike: `cd .../aglit-smb-x1RbS6` failed while -16vVgb was live).
       let syncedProjectRemountNotice: string | null = null;
-      if (process.platform === 'darwin' && typeof syncedBinding?.groupId === 'string' &&
-          savedDirectory && /(^|\/)aglit-smb-[^/]+(\/|$)/.test(savedDirectory)) {
-        const mountRoot = savedDirectory.match(/^.*?aglit-smb-[^/]+/)?.[0] ?? savedDirectory;
-        const live = await Promise.all([fs.promises.stat(mountRoot), fs.promises.stat(path.dirname(mountRoot))])
-          .then(([mount, parent]) => mount.dev !== parent.dev, () => false);
-        if (!live) {
+      if (typeof syncedBinding?.groupId === 'string') {
+        const needsReopen = missingProjectDirectory || (mountRoot !== undefined &&
+          !await Promise.all([fs.promises.stat(mountRoot), fs.promises.stat(path.dirname(mountRoot))])
+            .then(([mount, parent]) => mount.dev !== parent.dev, () => false));
+        if (needsReopen) {
           sessionConfigWorkingDirectory = undefined;
           try {
             const { resolveReassignmentProject } = await import('../devices/task-reassignment-project');
@@ -3478,14 +3480,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               groupId: syncedBinding.groupId,
               ...(typeof syncedBinding.teamId === 'string' ? { teamId: syncedBinding.teamId } : {}),
               directory: typeof syncedBinding.directory === 'string' ? syncedBinding.directory : '',
-            } as never);
+            });
             sessionConfigWorkingDirectory = reopened;
             await patchSessionConfigFile(sessionConfigPath, () => ({ project: reopened, workingDirectory: reopened }));
             appendSessionProviderDebugLog(sessionPath, 'synced_project_remounted', { previous: savedDirectory });
             syncedProjectRemountNotice = [
               'SYNCED PROJECT MOVED:',
               `The synced project was reopened at ${reopened}.`,
-              `The earlier path ${mountRoot} no longer exists. Use the new path for every command and file, including paths remembered from earlier in this chat.`,
+              'Use the new path for every command and file, including paths remembered from earlier in this chat.',
             ].join('\n');
           } catch (error) {
             appendSessionProviderDebugLog(sessionPath, 'synced_project_remount_failed', {
@@ -4118,7 +4120,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           if (sessionAutoApproveTools !== undefined) {
             updatedConfig.autoApproveTools = sessionAutoApproveTools;
           }
-          if (sessionAutoApproveTools === true && !sessionWorkingDirectoryIsExplicit) {
+          if (sessionAutoApproveTools === true && !sessionWorkingDirectoryIsExplicit && !boundSyncedProject) {
             const workspaceRoot = resolveCodingWorkspace();
             if (workspaceRoot) {
               updatedConfig.project = workspaceRoot;

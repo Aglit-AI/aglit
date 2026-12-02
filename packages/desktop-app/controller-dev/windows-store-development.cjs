@@ -6,6 +6,50 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {execFileSync}=require('node:child_process');
 const custody=require('../../../scripts/deploy/customer-controller-windows-custody.cjs');
 const {options}=require('../scripts/windows-store-options.cjs');
+const ICON_SCRIPT=String.raw`
+$ErrorActionPreference='Stop'
+$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
+Add-Type -AssemblyName System.Drawing
+$image=[Drawing.Bitmap]::FromFile($r.source)
+try {
+ # Remove baked-in transparent margins, preserving the cutout and its proportions.
+ $left=$image.Width;$top=$image.Height;$right=-1;$bottom=-1
+ for($y=0;$y -lt $image.Height;$y++){
+  for($x=0;$x -lt $image.Width;$x++){
+   if($image.GetPixel($x,$y).A -gt 0){
+    $left=[Math]::Min($left,$x);$top=[Math]::Min($top,$y)
+    $right=[Math]::Max($right,$x);$bottom=[Math]::Max($bottom,$y)
+   }
+  }
+ }
+ if($right -lt 0){throw 'Visible Store icon required'}
+ $sourceRect=New-Object Drawing.Rectangle $left,$top,($right-$left+1),($bottom-$top+1)
+ $specs=@(@('StoreLogo.png',50,50),@('Square150x150Logo.png',150,150),@('Square44x44Logo.png',44,44),@('Wide310x150Logo.png',310,150))
+ # All three forms prevent Windows from adding a backplate in either theme.
+ foreach($size in @(16,20,24,30,32,36,40,48,60,64,72,80,96,256)){
+  foreach($form in @('','_altform-unplated','_altform-lightunplated')){
+   $specs+=,@("Square44x44Logo.targetsize-$size$form.png",$size,$size)
+  }
+ }
+ foreach($spec in $specs){
+  $file=Join-Path $r.destination $spec[0]
+  if(Test-Path -LiteralPath $file){throw 'New Store asset required'}
+  $bitmap=New-Object Drawing.Bitmap ([int]$spec[1]),([int]$spec[2])
+  $graphics=[Drawing.Graphics]::FromImage($bitmap)
+  try {
+   $graphics.Clear([Drawing.Color]::Transparent)
+   $graphics.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+   $graphics.PixelOffsetMode=[Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+   $scale=0.94*[Math]::Min([int]$spec[1]/$sourceRect.Width,[int]$spec[2]/$sourceRect.Height)
+   $width=[int][Math]::Round($sourceRect.Width*$scale);$height=[int][Math]::Round($sourceRect.Height*$scale)
+   $destinationRect=New-Object Drawing.Rectangle ([int](($spec[1]-$width)/2)),([int](($spec[2]-$height)/2)),$width,$height
+   $graphics.DrawImage($image,$destinationRect,$sourceRect,[Drawing.GraphicsUnit]::Pixel)
+   $bitmap.Save($file,[Drawing.Imaging.ImageFormat]::Png)
+  } finally {$graphics.Dispose();$bitmap.Dispose()}
+ }
+} finally {$image.Dispose()}
+[Console]::Write('icons-ready')
+`;
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const xml=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
 function powershell(script,input,timeout=120000){
@@ -27,7 +71,6 @@ async function prepareWindowsStoreDevelopment(electron,host){
  const selection=identityHelper.selectIdentity({host,base:selected.identityName,custody,powershell});
  selected.identityName=selection.identity?selection.identity.name:selected.identityName+'.Dev.'+sha(Buffer.from(fs.realpathSync(host))).slice(0,8);selected.publisher='CN=Aglit Source Development';
  const electronRoot=fs.realpathSync(path.dirname(electron));
- const {ICON_SCRIPT}=require('../scripts/store-package-windows.cjs');
  // A synced project intentionally has no .git; use its checked-out icon and say so.
  const iconRelative='assets/icons/windows-icon-256x256.png';
  const iconBytes=fs.existsSync(path.join(root,'.git'))

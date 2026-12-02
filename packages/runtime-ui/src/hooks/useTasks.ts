@@ -426,7 +426,7 @@ function combineTaskQueries(
   };
 }
 
-type TaskListFilterSupport = { category: boolean };
+type TaskListFilterSupport = { category: boolean; model: boolean; assignee: boolean; sort: boolean };
 type TaskListContinuation = { cursor: string; filters?: TaskListFilterSupport };
 
 export function useTasks(options?: {
@@ -437,6 +437,9 @@ export function useTasks(options?: {
   scopes?: readonly TaskEmployeeScope[];
   scopeDeviceIds?: readonly string[];
   category?: string;
+  model?: string;
+  assignee?: string;
+  sort?: Extract<P1TaskInput, { action: 'list' }>['sort'];
   subtasksOf?: { taskId?: string; sessionId?: string };
   search?: string;
   rangeStart?: string;
@@ -454,6 +457,9 @@ export function useTasks(options?: {
   const loadingMoreRef = useRef(false);
   const search = options?.search?.trim().toLowerCase() || undefined;
   const category = options?.category?.trim() || undefined;
+  const model = options?.model?.trim() || undefined;
+  const assignee = options?.assignee?.trim() || undefined;
+  const sort = options?.sort;
   const parentTaskId = options?.subtasksOf?.taskId?.trim() || undefined;
   const originSessionId = options?.subtasksOf?.sessionId?.trim() || undefined;
   const live = options?.live === true;
@@ -493,7 +499,7 @@ export function useTasks(options?: {
   // start blank just because the device tunnel is slow.
   const remoteTasksPersisted = useMemo(() => {
     if (!remoteWorkspaceAuthReady || !identity.principal || !employeeId) return null;
-    if (employeeScopes.length > 0 || options?.scopeDeviceIds || category || parentTaskId || originSessionId || search || options?.rangeStart || options?.rangeEnd || options?.kind)
+    if (employeeScopes.length > 0 || options?.scopeDeviceIds || category || model || assignee || sort || parentTaskId || originSessionId || search || options?.rangeStart || options?.rangeEnd || options?.kind)
       return null;
     if (!remoteWorkspaceContext && !deviceId) return null;
     return loadPersistedRemoteTasks(deviceId, employeeId, identity.principal);
@@ -505,6 +511,9 @@ export function useTasks(options?: {
     employeeScopes.length,
     options?.scopeDeviceIds,
     category,
+    model,
+    assignee,
+    sort,
     parentTaskId,
     originSessionId,
     search,
@@ -522,7 +531,7 @@ export function useTasks(options?: {
   const boardEmployeeId = boardScope?.resolvedEmployeeId;
   const boardPrincipal = remoteWorkspaceAuthReady && options?.paginate && options.kind === 'task' &&
     (options.dateField ?? 'activity') === 'activity' &&
-    !category && !parentTaskId && !originSessionId && !search
+    !category && !model && !assignee && !sort && !parentTaskId && !originSessionId && !search
       ? identity.principal : null;
   const boardSnapshotKey = boardDeviceId && boardEmployeeId && boardPrincipal
     ? getRemoteTasksStorageKey(boardDeviceId, boardEmployeeId, boardPrincipal, 'board') : null;
@@ -576,6 +585,9 @@ export function useTasks(options?: {
     options?.kind ?? null,
     options?.paginate === true,
     category ?? null,
+    model ?? null,
+    assignee ?? null,
+    sort ?? null,
     parentTaskId ?? null,
     originSessionId ?? null,
     search ?? null,
@@ -585,8 +597,8 @@ export function useTasks(options?: {
     ...(scope.deviceId ? { deviceId: scope.deviceId } : {}),
   });
   const readFilterSupport = async (scope: TaskEmployeeScope) => {
-    if (!category) return undefined;
-    const key = ['task-list-filters', identity.key, scope.deviceId, scope.employeeId];
+    if (!category && !model && !assignee && !sort) return undefined;
+    const key = ['task-list-filters', identity.key, scope.deviceId, scope.employeeId, 'board-v2'];
     const lastAttempt = queryClient.getQueryState(key);
     if (lastAttempt?.error instanceof Error && /\bagent unavailable\b/i.test(lastAttempt.error.message) &&
         Date.now() - lastAttempt.errorUpdatedAt < 30_000) throw lastAttempt.error;
@@ -609,6 +621,9 @@ export function useTasks(options?: {
             !!properties && typeof properties === 'object' && Object.prototype.hasOwnProperty.call(properties, field);
           return {
             category: supports('category'),
+            model: supports('model'),
+            assignee: supports('assignee'),
+            sort: supports('sort'),
           };
         },
       });
@@ -628,6 +643,9 @@ export function useTasks(options?: {
         date_field: options?.dateField ?? 'activity',
         ...(options?.kind ? { kind: options.kind } : {}),
         ...(capabilities?.category && category ? { category } : {}),
+        ...(capabilities?.model && model ? { model } : {}),
+        ...(capabilities?.assignee && assignee ? { assignee } : {}),
+        ...(capabilities?.sort && sort ? { sort } : {}),
         ...(parentTaskId ? { parent_task_id: parentTaskId } : {}),
         ...(originSessionId ? { origin_session_id: originSessionId } : {}),
         ...(search ? { search } : {}),
@@ -772,6 +790,9 @@ export function useTasks(options?: {
             !options?.kind &&
             !options?.scopeDeviceIds &&
             !category &&
+            !model &&
+            !assignee &&
+            !sort &&
             !parentTaskId &&
             !originSessionId &&
             !search &&

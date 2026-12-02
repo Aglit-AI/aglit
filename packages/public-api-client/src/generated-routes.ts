@@ -416,6 +416,11 @@ export interface GeneratedPublicApiRoutes {
 } | {
   "action": string;
   "teamId": string;
+  "teamName": string;
+  "expectedTeamName": string;
+} | {
+  "action": string;
+  "teamId": string;
   "sourceTeamId": string;
   "deviceId": string;
 } | {
@@ -524,8 +529,8 @@ export interface GeneratedPublicApiRoutes {
   "email": string;
   "available": boolean;
   "sessions": {
-  "createdAt": string;
-  "lastActivityAt": string;
+  "createdAt"?: string;
+  "lastActivityAt"?: string;
   "app"?: "Desktop" | "Mobile" | "Console/web" | "CLI";
   "platform"?: string;
   "deviceName"?: string;
@@ -782,9 +787,9 @@ export interface GeneratedPublicApiRoutes {
   "sessions": {
   "sessionId": string;
   "current": boolean;
-  "createdAt": string;
+  "createdAt"?: string;
   "expiresAt": string;
-  "lastActivityAt": string;
+  "lastActivityAt"?: string;
   "app"?: "Desktop" | "Mobile" | "Console/web" | "CLI";
   "platform"?: string;
   "deviceName"?: string;

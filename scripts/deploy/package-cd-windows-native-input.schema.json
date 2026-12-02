@@ -98,7 +98,7 @@
           "$ref": "#/$defs/input"
         },
         "AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT": {
-          "description": "Optional pin to existing Windows Host native inputs for an Artifact Signing Windows Desktop build.",
+          "description": "Pin to the existing Windows native assets for standalone Desktop. Unsigned builds can bundle OpenVMM; activation requires Artifact Signing.",
           "$ref": "#/$defs/input"
         }
       }

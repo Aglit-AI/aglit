@@ -45,7 +45,8 @@ try {
   const expectedRoot = environment === 'production' ? 'Aglit Computer Use' : 'Aglit Computer Use ('+(environment === 'dev' ? 'Dev' : 'Staging')+')';
   const miniComputer = installed.miniComputerOwnerSha256 !== undefined;
   if (miniComputer && (path.basename(root) !== 'cli-installation' || !/^[a-f0-9]{64}$/.test(installed.miniComputerOwnerSha256))) throw Error();
-  if (!miniComputer && !sourceDevelopment && path.basename(root) !== expectedRoot) throw Error();
+  const separateWindowsRuntime = process.platform === 'win32' && environment === 'production' && path.basename(root) === 'Aglit Computer Use Runtime';
+  if (!miniComputer && !sourceDevelopment && path.basename(root) !== expectedRoot && !separateWindowsRuntime) throw Error();
   const target = miniComputer ? path.join(path.dirname(entry),'aglit-mini-computer.cjs') : entry;
   const result = spawnSync(process.execPath, [target, ...process.argv.slice(2)], {stdio: 'inherit', windowsHide: true, env: {...process.env, AGLIT_CLI_ENVIRONMENT: environment}});
   process.exitCode = result.status ?? 1;

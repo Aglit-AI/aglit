@@ -15,7 +15,7 @@ const environment = environments.current(identity?.environment || 'production');
 const base = process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
   process.platform === 'win32' ? process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming') : path.join(os.homedir(), '.config');
 const development = require('../shared/computer-use-development.cjs').readComputerUseDevelopment();
-const root = development?.root ?? path.join(base, environment.rootName);
+const root = development?.root ?? environments.installationRoot(base, environment.name);
 const same = (a: string, b: string): boolean => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 const initialRuntime = path.join(root, 'runtime');
 const generationRelative = path.relative(path.join(root, 'runtimes'), process.execPath).split(path.sep);
@@ -25,6 +25,7 @@ const generationLaunch = /^\d+\.\d+\.\d+-[A-Za-z0-9]{6}$/.test(generationRelativ
 const installedLaunch = same(process.execPath.slice(0, initialRuntime.length + 1), initialRuntime + path.sep) || generationLaunch;
 const requested = process.argv.includes('--computer-use');
 export let scopedComputerUseRoot: string | null = null;
+export const physicalComputerUseRoot: string = root;
 // Mini Computer has a different, authenticated guest bootstrap and never adopts
 // a physical CLI receipt, including when launched from a shared runtime payload.
 if (!process.argv.includes('--aglit-mini-computer-cli') && (requested || installedLaunch)) {

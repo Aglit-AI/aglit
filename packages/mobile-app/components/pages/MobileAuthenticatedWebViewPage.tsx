@@ -23,6 +23,7 @@ import { buildMobileAppearanceBootstrap, buildMobileAppearanceSync } from '../..
 
 import { buildMobileWebViewDocumentBridge } from '../../utils/mobileWebViewDocumentBridge';
 import { MOBILE_WEB_SURFACE_CSS } from '../../utils/mobileWebSurface';
+import { markMobileStartup, mobileStartupTraceScript, receiveMobileStartupMark } from '../../utils/mobileStartupTrace';
 import { createMobileWebViewLivenessRecovery } from '../../utils/mobileWebViewLivenessRecovery';
 import { isSessionHandoffDocument } from '../../utils/mobileNotificationChatTarget';
 import {
@@ -144,6 +145,11 @@ export function MobileAuthenticatedWebViewPage({
     documentUrlRef.current = source.uri;
   }
   const documentSource = retainedSource.current;
+  useEffect(() => {
+    if (documentSource) markMobileStartup('native-webview-source-ready', {
+      handoff: 'method' in documentSource && documentSource.method === 'POST',
+    });
+  }, [documentSource]);
   const [prewarmFailed, setPrewarmFailed] = useState(false);
   const isPrewarming = prewarm && !documentSource && !prewarmFailed;
   const isAwaitingInitialSource = prewarm && !active && !documentSource;
@@ -181,6 +187,13 @@ export function MobileAuthenticatedWebViewPage({
       elapsedMs: Date.now() - startedAt,
       ...details,
     };
+    markMobileStartup(`native-${stage}`, {
+      generation,
+      phaseMs: data.elapsedMs,
+      code: typeof details.code === 'number' ? details.code : undefined,
+      status: typeof details.status === 'number' ? details.status : undefined,
+      handoff: typeof details.accountHandoff === 'boolean' ? details.accountHandoff : undefined,
+    });
     if (__DEV__) console.info('[mobile-webview]', stage, data);
     if (!reportDevFailure || !MOBILE_PINNED_APP_ORIGIN) return;
     remainingDevFailureReports -= 1;
@@ -443,7 +456,12 @@ export function MobileAuthenticatedWebViewPage({
           hasAuthChallenge?: unknown;
           hasMainDebug?: unknown;
           active?: unknown;
+          mark?: unknown;
         };
+        if (message.type === 'aglit:mobile-startup-mark') {
+          receiveMobileStartupMark(message.mark, processGeneration);
+          return;
+        }
         if (message.type === 'aglit:appearance') {
           if (activeRef.current && AppState.currentState === 'active' && !documentBridgeInjectionPendingRef.current) {
             receiveDeviceAppearanceMessage(event.nativeEvent.data);
@@ -579,6 +597,7 @@ export function MobileAuthenticatedWebViewPage({
       transition: opacity 60ms linear, transform 60ms ease-out !important;
     }
   `;
+  const startupTraceScript = mobileStartupTraceScript ? `${mobileStartupTraceScript}\n` : '';
   const safeAreaScript = `(() => {
     const id = 'aglit-native-safe-area-insets';
     let style = document.getElementById(id);
@@ -619,10 +638,10 @@ export function MobileAuthenticatedWebViewPage({
         style={webViewSurface}
         containerStyle={webViewSurface}
 
-        injectedJavaScriptBeforeContentLoaded={isPrewarming ? undefined : `${appearanceScript}\n${documentBridgeScript}\n${safeAreaScript}`}
+        injectedJavaScriptBeforeContentLoaded={isPrewarming ? undefined : `${startupTraceScript}${appearanceScript}\n${documentBridgeScript}\n${safeAreaScript}`}
         // Document-start injection can run before the DOM root or an auth redirect.
         // Reapply the idempotent native bridge in the final loaded document.
-        injectedJavaScript={isPrewarming ? undefined : `${appearanceScript}\n${documentBridgeScript}\n${safeAreaScript}`}
+        injectedJavaScript={isPrewarming ? undefined : `${startupTraceScript}${appearanceScript}\n${documentBridgeScript}\n${safeAreaScript}`}
         // Every document request (reloads and in-page navigations included)
         // must identify the app, or hosted Dev/Staging serve the website.
         applicationNameForUserAgent="Aglit-Mobile"
@@ -726,7 +745,7 @@ export function MobileAuthenticatedWebViewPage({
           if (installDocumentBridge && (Platform.OS === 'android' || Platform.OS === 'ios')) {
             if (renderer.current.phase !== 'shell-visible') renderer.current.phase = 'loaded';
             reportRenderer('load-end');
-            webViewRef.current?.injectJavaScript(`${appearanceScript}\n${documentBridgeScript}\n${safeAreaScript}`);
+            webViewRef.current?.injectJavaScript(`${startupTraceScript}${appearanceScript}\n${documentBridgeScript}\n${safeAreaScript}`);
           }
           onLoadEnd?.(event);
         }}

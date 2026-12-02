@@ -375,17 +375,6 @@ export function NotificationAttentionDialog({
       footer={tab === 'attention' ? <>
         <div ref={setActionFooter} className="empty:hidden px-4 pb-2 sm:px-6" />
         {attentionNotice.notice && <p role="status" className="min-h-7 max-w-full break-words px-4 text-xs font-medium text-[var(--aglit-color-secondary)]">{attentionNotice.notice}</p>}
-        {(selected?.kind === 'stuck' || selected?.kind === 'review') && <button
-          type="button"
-          className="self-center min-h-9 px-3 text-xs text-[var(--aglit-color-secondary)] underline-offset-4 hover:underline focus-visible:underline"
-          disabled={sendingReply || pendingActions.current.has(selected.key)}
-          onClick={() => {
-            if (inFlight.current) return;
-            dismissTaskNotice(selected);
-            setSelectedKey(adjacentRequest(1)?.key);
-            attentionNotice.flash('Notification dismissed on this device.');
-          }}
-        >Dismiss notification</button>}
         {selected && attention.length > 1 && <NotificationPager index={selectedIndex} total={attention.length}
           disabled={Boolean(busy || sendingReply || invitationBusy)} onNavigate={navigateRequest} />}
       </> : undefined}
@@ -430,15 +419,22 @@ export function NotificationAttentionDialog({
           const onSend: SendNotificationAction = (work, label, retryKey) => sendInBackground(selected, work, label, retryKey);
           const chat = <NotificationChatLink compact {...selected.row} onOpen={close} href={selected.kind === 'request' ? selected.row.chatPath
             : buildEmployeeChatPath(selected.row.employeeId, selected.row)} />;
+          const dismissNotification = selected.kind === 'request' ? undefined : () => {
+            if (inFlight.current || pendingActions.current.has(selected.key) || onScreen.current?.key !== selected.key) return;
+            dismissTaskNotice(selected);
+            setSelectedKey(adjacentRequest(1)?.key);
+            attentionNotice.flash('Notification dismissed on this device.');
+          };
           if (selected.kind === 'review') {
             const { row } = selected;
             return <OversightReviewChat key={currentKey} row={row}
               onUnavailable={() => hideCard(selected)} onCompleted={() => finish(selected)} onSend={onSend}
+              onDismissNotification={dismissNotification}
               chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={row} at={row.raisedAt ?? row.lastReplyAt} status="Ready for review" scope={row} /> }} />;
           }
           if (selected.kind === 'stuck') {
             const { row } = selected;
-            return <OversightStuckEmployee key={currentKey} row={row} onSend={onSend}
+            return <OversightStuckEmployee key={currentKey} row={row} onSend={onSend} onDismissNotification={dismissNotification}
               chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={row} at={row.raisedAt ?? row.lastReplyAt} status="Employee is stuck" scope={row} /> }}
               onResolved={() => finish(selected)} />;
           }

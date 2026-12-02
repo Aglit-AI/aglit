@@ -1,3 +1,4 @@
+import { isMobileLayoutViewport } from '../../../constants/responsiveLayout';
 import { reportStartupTiming } from '../../../utils/startupTiming';
 import { useToast } from '@/hooks/useToast';
 import { normalizePendingAttachments, useAttachmentStore } from '@/stores/attachmentStore';
@@ -106,143 +107,127 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       : launchingText || !canSendNow);
 
   React.useLayoutEffect(() => {
-    if (!autoFocus || typeof window === 'undefined') return;
+    const input = inputRef.current;
+    if (!input) return;
+    const isMobile = () => isMobileLayoutViewport(window);
+    if (!autoFocus || launchingVoice) {
+      if (isMobile() && document.activeElement === input) input.blur();
+      return;
+    }
+
     const root = document.documentElement;
-    const isMobileWebView = () =>
-      root.classList.contains('aglit-mobile-webview-embed') || 'ReactNativeWebView' in window;
-    const initialViewportHeight = Math.max(window.innerHeight, window.visualViewport?.height ?? 0);
-    let refocusing = false;
-    let keyboardDismissed = false;
-    let keyboardWasVisible = false;
+    const viewport = window.visualViewport;
+    const viewportHeight = () => Math.min(window.innerHeight, viewport?.height ?? window.innerHeight);
+    let fullHeight = viewportHeight();
+    let keyboardWasVisible = root.dataset.aglitNewChatKeyboardVisible === 'true';
     let lastNativeKeyboardRequestAt = 0;
+    let refocusing = false;
+    let retries: number[] = [];
+    let overlayExitFrame: number | undefined;
     const isKeyboardVisible = () =>
-      root.dataset.aglitNewChatKeyboardVisible === 'true' ||
-      initialViewportHeight - window.innerHeight > 160 ||
-      initialViewportHeight - (window.visualViewport?.height ?? window.innerHeight) > 160;
-    const requestNativeKeyboard = () => {
-      const platform =
-        root.dataset.aglitNativePlatform ||
-        (window as Window & { __AGLIT_MOBILE_PLATFORM__?: string }).__AGLIT_MOBILE_PLATFORM__;
-      if (!['ios', 'android'].includes(platform ?? '') || isKeyboardVisible()) return;
-      if (Date.now() - lastNativeKeyboardRequestAt < 500) return;
+      window.innerHeight - viewportHeight() > 160 || fullHeight - viewportHeight() > 160;
+    const overlaySelector =
+      '[data-dialog-root] :is([data-dialog-layout="compact-fullscreen"], [data-dialog-layout="mobile-sheet"])[aria-modal="true"], ' +
+      '[data-employee-selector-mobile-header="true"]';
+    const hasBlockingOverlay = () =>
+      root.dataset.aglitMobileStreamFullscreen === 'true' ||
+      Array.from(document.querySelectorAll(overlaySelector)).some(overlay => overlay.getClientRects().length > 0);
+
+    const focusComposer = (retry = false) => {
+      if (!input.isConnected || document.visibilityState === 'hidden' ||
+          input.closest('[aria-hidden="true"], [inert]') || !input.getClientRects().length) return;
+      const mobile = isMobile();
+      const active = document.activeElement;
+      if (mobile && hasBlockingOverlay()) {
+        if (active === input) input.blur();
+        return;
+      }
+      // A dialog, search field or remote stream can own text input.
+      if (active instanceof HTMLElement && active !== input &&
+          (active.isContentEditable || active.matches('input, textarea, select, iframe'))) return;
+
       const bridge = (
         window as Window & { ReactNativeWebView?: { postMessage?: (message: string) => void } }
       ).ReactNativeWebView;
-      if (!bridge?.postMessage) return;
-      lastNativeKeyboardRequestAt = Date.now();
-      bridge.postMessage(JSON.stringify({ type: 'mobileNewChatKeyboardRequest' }));
-    };
-    const focusComposer = (retry = false) => {
-      if (keyboardDismissed) return;
-      const input = inputRef.current;
-      if (!input || document.visibilityState === 'hidden') return;
-      if (input.closest('[aria-hidden="true"], [inert]')) return;
-      if (isMobileWebView()) {
-        const bounds = input.getBoundingClientRect();
-        if (!bounds.width || !bounds.height) return;
-        const topElement = document.elementFromPoint(
-          bounds.left + bounds.width / 2,
-          bounds.top + bounds.height / 2
-        );
-        if (topElement && !topElement.closest('.aglit-new-chat-composer')) return;
-      }
-      const activeElement = document.activeElement as HTMLElement | null;
-      if (
-        !isMobileWebView() &&
-        activeElement &&
-        activeElement !== input &&
-        activeElement !== document.body &&
-        (activeElement.isContentEditable ||
-          ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeElement.tagName))
-      )
-        return;
-      if (activeElement === input) {
-        if (!retry || isKeyboardVisible()) {
-          requestNativeKeyboard();
-          return;
-        }
-        // A WebView can retain DOM focus after its native keyboard closes.
-        // Blur first so a new focus request opens the keyboard again.
+      const requestKeyboard = mobile && bridge?.postMessage && !isKeyboardVisible() &&
+        Date.now() - lastNativeKeyboardRequestAt >= 500;
+      if (active === input && retry && requestKeyboard) {
+        // The native keyboard can be hidden while the editor still has DOM focus.
         refocusing = true;
         input.blur();
         refocusing = false;
       }
-      input.focus({ preventScroll: true });
-      requestNativeKeyboard();
-    };
-    focusComposer();
-    if (!isMobileWebView()) return;
-    // The chat surface stays mounted behind Tasks and full-page dialogs. Recheck
-    // after it becomes visible and after the native WebView finishes layout.
-    const retries = [120, 650, 1400].map(delay =>
-      window.setTimeout(() => focusComposer(true), delay)
-    );
-    // The authenticated WebView can finish its layout after these first retries.
-    // Keep trying briefly so iOS can request native focus once the input is visible.
-    const retryInterval = window.setInterval(() => {
-      if (isKeyboardVisible()) {
-        window.clearInterval(retryInterval);
-        return;
+      if (document.activeElement !== input) input.focus({ preventScroll: true });
+      if (requestKeyboard && document.activeElement === input) {
+        lastNativeKeyboardRequestAt = Date.now();
+        bridge.postMessage?.(JSON.stringify({ type: 'mobileNewChatKeyboardRequest' }));
       }
-      focusComposer(true);
-    }, 850);
-    const retryTimeout = window.setTimeout(() => window.clearInterval(retryInterval), 20_000);
-    let resumeRetry: number | undefined;
-    let interactionRetry: number | undefined;
-    const scheduleFocus = () => {
-      window.clearTimeout(interactionRetry);
-      interactionRetry = window.setTimeout(() => {
-        const activeElement = document.activeElement as HTMLElement | null;
-        if (activeElement?.getAttribute('aria-label') === 'Remote stream keyboard input') return;
-        focusComposer(true);
-      }, 80);
     };
-    // Native Done/Back can blur the editor, or leave DOM focus in place while
-    // expanding the visual viewport. Both are dismissal, not a failed autofocus.
-    const onInputBlur = () => {
-      if (!refocusing) keyboardDismissed = true;
+
+    const scheduleFocus = () => {
+      if (!isMobile()) return;
+      retries.forEach(retry => window.clearTimeout(retry));
+      // Let focus transfers and native keyboard animations settle before retrying.
+      retries = [80, 650, 1400].map(delay =>
+        window.setTimeout(() => focusComposer(true), delay)
+      );
+    };
+    const onFocusOut = () => {
+      if (!refocusing) scheduleFocus();
     };
     const onViewportResize = () => {
-      // Read current geometry, not the previous resize's dataset flag.
-      const visible =
-        initialViewportHeight - window.innerHeight > 160 ||
-        initialViewportHeight - (window.visualViewport?.height ?? window.innerHeight) > 160;
-      if (keyboardWasVisible && !visible) keyboardDismissed = true;
+      fullHeight = Math.max(fullHeight, viewportHeight());
+      const visible = isKeyboardVisible();
+      if (keyboardWasVisible && !visible) scheduleFocus();
       keyboardWasVisible = visible;
     };
-    const onComposerPointerDown = () => {
-      keyboardDismissed = false;
-      scheduleFocus();
-    };
-    const onPageShow = () => {
-      window.clearTimeout(resumeRetry);
-      resumeRetry = window.setTimeout(() => focusComposer(true), 100);
-    };
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') onPageShow();
-    };
-    inputRef.current?.addEventListener('blur', onInputBlur);
-    inputRef.current?.addEventListener('pointerdown', onComposerPointerDown);
-    window.visualViewport?.addEventListener('resize', onViewportResize);
+    let overlayOpen = isMobile() && hasBlockingOverlay();
+    const observer = new MutationObserver(records => {
+      if (!records.some(record => record.type === 'attributes' ||
+        [...record.addedNodes, ...record.removedNodes].some(node =>
+          node instanceof Element &&
+          (node.matches(overlaySelector) || node.querySelector(overlaySelector))
+        )
+      )) return;
+      const open = isMobile() && hasBlockingOverlay();
+      if (open === overlayOpen) return;
+      overlayOpen = open;
+      if (open) {
+        if (document.activeElement === input) input.blur();
+      } else {
+        // Start the keyboard on the first frame after the last dialog exits.
+        overlayExitFrame = window.requestAnimationFrame(() => focusComposer());
+        scheduleFocus();
+      }
+    });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-dialog-layout', 'aria-modal'],
+    });
+    observer.observe(root, { attributes: true, attributeFilter: ['data-aglit-mobile-stream-fullscreen'] });
+    document.addEventListener('focusout', onFocusOut);
+    viewport?.addEventListener('resize', onViewportResize);
     window.addEventListener('resize', onViewportResize);
-    window.addEventListener('pageshow', onPageShow);
-    window.addEventListener('aglitMobileBridgeReady', onPageShow);
-    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pageshow', scheduleFocus);
+    window.addEventListener('aglitMobileBridgeReady', scheduleFocus);
+    document.addEventListener('visibilitychange', scheduleFocus);
+    focusComposer();
+    scheduleFocus();
+
     return () => {
+      observer.disconnect();
+      if (overlayExitFrame !== undefined) window.cancelAnimationFrame(overlayExitFrame);
       retries.forEach(retry => window.clearTimeout(retry));
-      window.clearInterval(retryInterval);
-      window.clearTimeout(retryTimeout);
-      window.clearTimeout(resumeRetry);
-      window.clearTimeout(interactionRetry);
-      inputRef.current?.removeEventListener('blur', onInputBlur);
-      inputRef.current?.removeEventListener('pointerdown', onComposerPointerDown);
-      window.visualViewport?.removeEventListener('resize', onViewportResize);
+      document.removeEventListener('focusout', onFocusOut);
+      viewport?.removeEventListener('resize', onViewportResize);
       window.removeEventListener('resize', onViewportResize);
-      window.removeEventListener('pageshow', onPageShow);
-      window.removeEventListener('aglitMobileBridgeReady', onPageShow);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pageshow', scheduleFocus);
+      window.removeEventListener('aglitMobileBridgeReady', scheduleFocus);
+      document.removeEventListener('visibilitychange', scheduleFocus);
     };
-  }, [autoFocus]);
+  }, [autoFocus, launchingVoice]);
 
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -319,10 +304,14 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       const stage = dock
         ?.closest('.aglit-new-chat-desktop-frame')
         ?.querySelector<HTMLElement>('.aglit-new-chat-stream-stage');
-      if (root.dataset.aglitNativePlatform === 'ios' && keyboardVisible && dock && stage) {
-        const desktopVideo = stage.querySelector<HTMLVideoElement>(
-          '[data-aglit-stream-type="desktop"] video'
-        );
+      const desktopVideo = stage?.querySelector<HTMLVideoElement>(
+        '[data-aglit-stream-type="desktop"] video'
+      );
+      const nativePlatform = root.dataset.aglitNativePlatform;
+      const fitStreamPreview =
+        (nativePlatform === 'ios' && keyboardVisible) ||
+        (nativePlatform === 'android' && desktopVideo);
+      if (dock && stage && fitStreamPreview) {
         const video = desktopVideo?.videoWidth ? desktopVideo : stage.querySelector('video');
         const aspectRatio =
           video?.videoWidth && video.videoHeight
@@ -340,11 +329,11 @@ export const NewChatComposer = React.memo(function NewChatComposer({
           Math.min(stageBounds.width / aspectRatio, roomAboveComposer)
         );
         root.style.setProperty(
-          '--aglit-new-chat-stream-keyboard-height',
+          '--aglit-new-chat-stream-preview-height',
           `${Math.round(stageHeight)}px`
         );
       } else {
-        root.style.removeProperty('--aglit-new-chat-stream-keyboard-height');
+        root.style.removeProperty('--aglit-new-chat-stream-preview-height');
       }
       if (
         root.dataset.aglitNativePlatform === 'ios' &&
@@ -396,6 +385,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     const resizeObserver = dock ? new ResizeObserver(updateKeyboardInset) : null;
     if (dock && resizeObserver) resizeObserver.observe(dock);
     stage?.addEventListener('loadedmetadata', updateKeyboardInset, true);
+    stage?.addEventListener('resize', updateKeyboardInset, true);
     const streamObserver = stage ? new MutationObserver(updateKeyboardInset) : null;
     if (stage && streamObserver) streamObserver.observe(stage, { childList: true, subtree: true });
     return () => {
@@ -408,10 +398,11 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       window.cancelAnimationFrame(focusUpdateFrame);
       resizeObserver?.disconnect();
       stage?.removeEventListener('loadedmetadata', updateKeyboardInset, true);
+      stage?.removeEventListener('resize', updateKeyboardInset, true);
       streamObserver?.disconnect();
       stage?.style.removeProperty('--aglit-new-chat-loading-height');
       root.style.removeProperty('--aglit-new-chat-keyboard-inset');
-      root.style.removeProperty('--aglit-new-chat-stream-keyboard-height');
+      root.style.removeProperty('--aglit-new-chat-stream-preview-height');
       root.style.removeProperty('--aglit-new-chat-composer-offset');
       delete root.dataset.aglitNewChatKeyboardVisible;
     };

@@ -68,6 +68,10 @@ const EVENT_FIELDS: Record<string, keyof ModelBenchmark> = {
 };
 
 const text = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : undefined;
+const attributedModel = (value: unknown) => {
+  const model = text(value);
+  return model?.toLowerCase() === 'unknown' ? undefined : model;
+};
 
 type TodoFacts = { total: number; completed: number; cancelled: number; reopened: number };
 // What a chat's own files say: its model setting, effort override, linked task and todo counts.
@@ -105,7 +109,7 @@ async function sessionFacts(sessionPath: string): Promise<SessionFacts> {
   ]) as [Record<string, any>, TodoFacts | undefined];
   const settings = (config?.providerSettings ?? {}) as Record<string, unknown>;
   const facts: SessionFacts = {
-    chatModel: text(settings.chatModel), effortOverride: text(config?.reasoningEffortOverride),
+    chatModel: attributedModel(settings.chatModel), effortOverride: text(config?.reasoningEffortOverride),
     hasOverrideKey: Object.prototype.hasOwnProperty.call(config ?? {}, 'reasoningEffortOverride'),
     legacyEffort: text(settings.reasoningEffort), taskId: text(config?.taskId), todos,
     project: text(config.project) ?? text(config.workingDirectory),
@@ -230,8 +234,8 @@ async function computeModelBenchmarks(storage: FileStorageManager, since: number
     const sessionUsage = usage.get(id(session)) ?? [];
     // The model that did most of the work; a session that switched models counts once, under it.
     const dominant = [...sessionUsage].sort((left, right) => right.outputTokens - left.outputTokens)
-      .find(row => row.model)?.model;
-    const model = text(dominant) ?? fact.chatModel ?? 'unknown';
+      .map(row => attributedModel(row.model)).find(Boolean);
+    const model = dominant ?? fact.chatModel ?? 'unknown';
     // Same precedence as the chat tool: a session override; for unmanaged agents without one, the
     // session's legacy setting; then the agent's default; else the provider's own default.
     const agent = agentById.get(session.employeeId);

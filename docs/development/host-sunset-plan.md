@@ -29,7 +29,7 @@ One app to maintain. The Desktop app creates and shows computers of two kinds:
 | | This machine | VM computer |
 | --- | --- | --- |
 | CLI or direct install | yes, at most one | yes, several |
-| Mac App Store and Microsoft Store | no | yes |
+| Mac App Store | no | yes |
 
 The separate Host app (`packages/host-app`) is retired. Store builds are the same
 codebase built without the "this machine" code. Teams, sign-in and keys stay inside
@@ -157,9 +157,9 @@ Each phase ends with the local release check below, on Mac first and then Window
 3. **VM module inside the Desktop app.** Move the kept engine, disk, bootstrap and
    transport code behind the VM interface; add "Add a computer → VM" to the
    Desktop app; setup screens come from `host-setup-shared`.
-4. **Store variant.** Build, sign and package the Desktop app for both stores
-   without "this machine" code; billing; automatic excluded-code check; TestFlight
-   and Microsoft Store test submissions.
+4. **Mac App Store variant.** Build, sign and package the Mac App Store variant
+   with billing, the excluded-code check and TestFlight qualification. Deliver
+   OpenVMM through standalone Windows Desktop.
 5. **Retire the Host.** Migration for existing Host installs (adopt the existing VM
    in place, never recreate it), then delete `packages/host-app` and the unused
    parts of `host-setup-shared`.

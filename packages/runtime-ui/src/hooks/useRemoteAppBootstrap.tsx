@@ -5,6 +5,7 @@ import { executeTool } from './useToolsAPI';
 import { resolveEmployeeSettingsTarget } from '../components/aglit/employee-settings-target';
 import { resolveEmployeeChatDevice } from '../utils/employeeChatDevice';
 import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
+import { getPublicChatAuthGeneration } from '../config/api-auth-storage';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { desktopOAuthCallbackTarget } from '@aglit-ai/host-setup-shared/desktop-oauth-callback';
@@ -1640,12 +1641,13 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
     const refreshRemoteDevicesForSelector = async (
       preferredDeviceId: string | null | undefined,
-      fallbackDevices: readonly RemoteHeaderDeviceOption[] = remoteHeaderDevices
+      fallbackDevices: readonly RemoteHeaderDeviceOption[] = remoteHeaderDevices,
+      pendingDevices?: Promise<PublicApiDeviceListResponse | null>
     ): Promise<RemoteHeaderDeviceOption[]> => {
       try {
-        const devicesResponse = await loadRemoteUserDeviceList(publicApiClient, {
+        const devicesResponse = await (pendingDevices ?? loadRemoteUserDeviceList(publicApiClient, {
           deviceId: preferredDeviceId ?? effectiveDeviceId,
-        });
+        }));
         if (!isCurrentAuthCheck()) return [];
         const userDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
         if (userDevices.length === 0) {
@@ -1741,6 +1743,15 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     // own confirmation do not each wait for /users/me. A null result is not
     // reused: a later step may follow a public account restoration.
     let accountCheck: Promise<string | null> | null = null;
+    let earlyRoster: {
+      account: string;
+      authGeneration: number;
+      startedAt: number;
+      request: Promise<PublicApiDeviceListResponse | null>;
+    } | undefined;
+    const rosterForAccount = (account: string) =>
+      earlyRoster?.account === account && earlyRoster.authGeneration === getPublicChatAuthGeneration()
+        ? earlyRoster : undefined;
     let accountScopeWithdrawn = false;
     const verifyAccount = (): Promise<string | null> => {
       if (accountCheck) return accountCheck;
@@ -1751,7 +1762,21 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           isCurrent: isCurrentAuthCheck,
           onUnauthenticated: () => setAccountScopeEmail(null),
         });
-        if (email && isCurrentAuthCheck() && !accountScopeWithdrawn) setAccountScopeEmail(email);
+        if (email && isCurrentAuthCheck() && !accountScopeWithdrawn) {
+          setAccountScopeEmail(email);
+          if (effectiveDeviceId && hasExplicitScopedRoute && !earlyRoster) {
+            // The roster belongs to the verified public account. Let it load
+            // alongside the device check without starting a competing auth repair.
+            const startedAt = getTimingNow();
+            const authGeneration = getPublicChatAuthGeneration();
+            const request = loadRemoteUserDeviceList(publicApiClient, {
+              deviceId: effectiveDeviceId,
+              repairStalePublicSession: false,
+            });
+            void request.catch(() => undefined);
+            earlyRoster = { account: email, authGeneration, startedAt, request };
+          }
+        }
         return email;
       })();
       accountCheck = check;
@@ -1799,15 +1824,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         showUnauthenticatedRemoteLogin();
         return;
       }
-      const refreshedDevices = await refreshRemoteDevicesForSelector(preferredDeviceId);
-      if (!isCurrentAuthCheck()) return;
-      const unavailableMessage = connectionError ?? (
-        isRemoteDeviceEnrollmentRequired(payload)
-          ? REMOTE_DEVICE_ENROLLMENT_REQUIRED
-          : refreshedDevices.length > 0
-            ? 'The selected desktop device is offline or unreachable right now.'
-            : 'Unable to reach the selected desktop device.'
-      );
+      const enrollmentRequired = isRemoteDeviceEnrollmentRequired(payload);
+      const unavailableMessage = connectionError ?? (enrollmentRequired
+        ? REMOTE_DEVICE_ENROLLMENT_REQUIRED
+        : 'Unable to reach the selected desktop device.');
       const hasRetainedRuntimeAuth = Boolean(
         isCanonicalDeviceSurface &&
         getRemoteSessionId() &&
@@ -1826,6 +1846,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       setShowTwoFactorPage(false);
       setTransientBootstrapError(unavailableMessage);
       setError(unavailableMessage);
+      const pendingDevices = rosterForAccount(accountEmail)?.request;
+      void refreshRemoteDevicesForSelector(preferredDeviceId, remoteHeaderDevices, pendingDevices)
+        .then(devices => {
+          if (!isCurrentAuthCheck() || connectionError || enrollmentRequired || devices.length === 0) return;
+          const offlineMessage = 'The selected desktop device is offline or unreachable right now.';
+          setTransientBootstrapError(offlineMessage);
+          setError(offlineMessage);
+        });
     };
 
     const showUnauthenticatedRemoteLogin = (message: string | null = null) => {
@@ -2182,10 +2210,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         // The global device list is a cookie-authenticated KV-backed read. Start it as soon as
         // public auth succeeds so the selector is not limited to the scoped bootstrap device
         // while runtime key binding and account-label hydration finish.
-        const userDevicesStartedAt = getTimingNow();
-        const userDevicesRequest = loadRemoteUserDeviceList(publicApiClient, {
+        const roster = rosterForAccount(authenticatedAccountEmail);
+        const userDevicesStartedAt = roster?.startedAt ?? getTimingNow();
+        const userDevicesRequest = (roster?.request ?? loadRemoteUserDeviceList(publicApiClient, {
           deviceId: payloadDeviceId || effectiveDeviceId,
-        })
+        }))
           .then(devicesResponse => {
             console.info('[RemoteSurface] user device list loaded', {
               elapsedMs: getElapsedMs(userDevicesStartedAt),

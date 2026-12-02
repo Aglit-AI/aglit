@@ -8,16 +8,16 @@ import { getRemotePublicApiAuthHeaders } from '../../config/api';
 import { TeamSecurityChange } from './TeamSecurityChange';
 import { readTeamSecurity, type TeamSecuritySnapshot } from '../../utils/teamSecurity';
 import { GENERATED_PUBLIC_API_ROUTE_SPECS } from '@aglit-ai/public-api-client';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { TeamDeviceEnrollment } from './TeamDeviceEnrollment';
 import { managementComponents } from '../../../../shared-ui/src/management';
 import { teamManagementShell } from '../../management/teams';
 import { mountPasswordList } from './password-list';
 import { countTeamPasswords, downloadTeamPasswordFile, listTeamPasswords, revealSettingsPassword, saveTeamPassword, updateSettingsPassword } from './password-settings-source';
-import { teamManagementBrowser, type TeamPasswordCount } from '../../management/teams/browser';
+import { teamManagementBrowser, type TeamDialogTabs, type TeamPasswordCount } from '../../management/teams/browser';
 import { mountTeamAccountPool } from './TeamAccountPoolSettings';
-import { mountTeamFolders, readTeamFolderGroups } from './TeamFoldersSettings';
-import { mountTeamSessions, type LoadTeamSessions } from './TeamSessionsSettings';
+import { mountTeamProjects } from './TeamProjectsSettings';
+import { mountTeamSessions } from './TeamSessionsSettings';
 import { pipelineShell } from '../../management/pipelines';
 import { pipelineBrowser } from '../../management/pipelines/browser';
 import { mountPipelineRemote } from '../../management/pipelines/remote-browser.mjs';
@@ -30,6 +30,7 @@ import { loadRemoteDeviceInventory } from '../../stores/remoteDeviceInventory';
 import { beginTopLoading } from '../ui/top-loading-bar';
 import { ModelAccountSetup, openModelAccountSetupDesktop } from '../chat/shared/ChatModelPicker';
 import { Dialog } from '../Dialog';
+import { DialogTabs } from '../DialogTabs';
 import { useNativeLocalDeviceId } from '../../hooks/useNativeLocalDeviceId';
 import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
 
@@ -44,9 +45,24 @@ function computerPickerLabel(device: RemoteHeaderDeviceOption | undefined, emplo
 }
 
 /** The existing administration views share the app's origin, session and device-key store. */
-export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
+export function ManagementSettings({ view, pipelineProjectId, pipelineDeviceId }: {
+  view: 'teams' | 'pipelines'; pipelineProjectId?: string; pipelineDeviceId?: string;
+}) {
   const [securityChange,setSecurityChange] = useState<{snapshot:TeamSecuritySnapshot;required:boolean;teamName:string;resolve:(value:TeamSecuritySnapshot)=>void;reject:(error:Error)=>void}|null>(null);
   const container = useRef<HTMLDivElement>(null);
+  const tabsContainer = useRef<HTMLDivElement>(null);
+  const [teamTabs, setTeamTabs] = useState<TeamDialogTabs | null>(null);
+  const activeTeamId = teamTabs?.teamId;
+  const focusActiveTab = useCallback(() => {
+    tabsContainer.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+  }, []);
+  useEffect(() => {
+    if (activeTeamId) focusActiveTab();
+  }, [activeTeamId, focusActiveTab]);
+  const activeTeamTab = teamTabs?.value;
+  useEffect(() => {
+    if (view === 'teams') container.current?.parentElement?.scrollTo(0, 0);
+  }, [view, activeTeamId, activeTeamTab]);
   const [enrollingTeam, setEnrollingTeam] = useState<{ id: string; name: string } | null>(null);
   const [modelSetup, setModelSetup] = useState<{ deviceId: string; employeeId: string; close: () => void } | null>(null);
   const account = getRemoteUserEmail();
@@ -89,8 +105,9 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
     root.append(compact, documentModel.querySelector('main')!.cloneNode(true));
     const components = () => managementComponents(root);
     if (view === 'pipelines') {
+      if (!pipelineProjectId) return;
       const connection = mountPipelineRemote(root, { executeTool, requestScopedRemoteRaw, scopeIdentity: () => JSON.stringify([getRemoteUserEmail(), useRemoteScopeStore.getState().cacheEpoch]),
-        connectionWarning: id => warningsRef.current.get(id) });
+        connectionWarning: id => warningsRef.current.get(id) }, { projectId: pipelineProjectId, deviceId: pipelineDeviceId });
       const dispose = pipelineBrowser([], components, root);
       return () => { dispose(); connection.dispose(); root.replaceChildren(); };
     }
@@ -102,16 +119,16 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
       resolvePublicAccountOrigin(window.location.origin), browserAccountServerOrigin()]);
     let cacheScope = countScope();
     const passwordCounts = new Map<string, { roster: string; value: TeamPasswordCount; expires: number }>();
-    let folderCounts: { counts: Map<string, number>; expires: number } | undefined;
-    const clearCounts = () => { passwordCounts.clear(); folderCounts = undefined; };
-    const rosterKey = (team: Parameters<typeof mountTeamFolders>[1]) => JSON.stringify(team.agents.map(agent => agent.deviceId).sort());
-    const rememberPasswordCount = (team: Parameters<typeof mountTeamFolders>[1], value: TeamPasswordCount) => {
+    const clearCounts = () => passwordCounts.clear();
+    const rosterKey = (team: Parameters<typeof mountTeamProjects>[1]) => JSON.stringify(team.agents.map(agent => agent.deviceId).sort());
+    const rememberPasswordCount = (team: Parameters<typeof mountTeamProjects>[1], value: TeamPasswordCount) => {
       passwordCounts.set(team.teamId, { roster: rosterKey(team), value, expires: performance.now() + (value.incomplete ? 5000 : 30000) });
     };
     let navigationFocus: { selected: string | null; previous: string | null } | undefined;
     const selectTeam = (id: string | null) => {
       navigationFocus = { selected: id, previous: selected };
       selected = id;
+      setTeamTabs(null);
       refresh();
     };
     const status = root.querySelector('#sync-state')!;
@@ -124,7 +141,6 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
       const scope = countScope();
       if (cacheScope !== scope) { clearCounts(); cacheScope = scope; }
       const countsCurrent = () => current() && countScope() === scope;
-      let folderRequest: Promise<Map<string, number>> | undefined;
       status.textContent = '';
       const endLoading = beginTopLoading(viewSignal);
       root.querySelector('#message')!.textContent = '';
@@ -141,6 +157,7 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
         return transport(url, { ...init, credentials: 'include', redirect: 'error' });
       };
       void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, current, viewSignal, { selected, select: selectTeam, connect: (id, name) => setEnrollingTeam({ id, name }),
+        showTabs: setTeamTabs, focusActiveTab,
         connectionWarning: id => warningsRef.current.get(id),
         computerLabel: (deviceId, employeeName) =>
           computerPickerLabel(devicesRef.current.find(device => device.deviceId === deviceId), employeeName),
@@ -155,31 +172,8 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
         rosterLabels: isElectronDesktopContext() || isPrivateNativeRuntimeView() ? undefined : {
           title: 'SI Team', empty: 'No SI employees yet.',
         },
-        mountFolders: mountTeamFolders,
-        // Same authenticated team transport as the other team tabs; the generic client is not wired for team routes here.
-        mountSessions: (host, team, signal) => mountTeamSessions(host, team, signal, async (sessionTeam, requestSignal) => {
-          const response = await fetchTeam('/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/sessions'].pathTemplate +
-            '?teamId=' + encodeURIComponent(sessionTeam.teamId), { headers: getRemotePublicApiAuthHeaders(), signal: requestSignal });
-          const data = await response.json().catch(() => ({})) as { error?: string; members?: unknown };
-          if (!response.ok || !Array.isArray(data.members)) throw Error(data.error || `Team sessions unavailable (${response.status})`);
-          return data as Awaited<ReturnType<LoadTeamSessions>>;
-        }),
-        loadFolderCount: (team, signal) => {
-          if (countsCurrent() && folderCounts && folderCounts.expires > performance.now()) return folderCounts.counts.get(team.teamId) ?? 0;
-          folderRequest ??= readTeamFolderGroups(viewSignal).then(groups => {
-            const counts = new Map<string, number>();
-            for (const { team_id: teamId } of groups) {
-              if (teamId) counts.set(teamId, (counts.get(teamId) ?? 0) + 1);
-            }
-            if (countsCurrent()) folderCounts = { counts, expires: performance.now() + 30000 };
-            return counts;
-          });
-          return folderRequest.then(counts => {
-            signal.throwIfAborted();
-            if (!countsCurrent()) throw Error('Team account changed.');
-            return counts.get(team.teamId) ?? 0;
-          });
-        },
+        mountProjects: mountTeamProjects,
+        mountSessions: mountTeamSessions,
         loadPasswordCount: (team, signal) => {
           const cached = passwordCounts.get(team.teamId);
           if (countsCurrent() && cached?.roster === rosterKey(team) && cached.expires > performance.now()) return cached.value;
@@ -241,10 +235,7 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
         if (!current() || !navigationFocus) return;
         const { selected: detail, previous } = navigationFocus;
         navigationFocus = undefined;
-        if (detail) {
-          root.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
-          return;
-        }
+        if (detail) return;
         const previousRow = [...root.querySelectorAll<HTMLElement>('summary[data-team-id]')]
           .find(row => row.dataset.teamId === previous && !row.closest('details')?.hidden);
         (previousRow ?? root.querySelector<HTMLElement>('[aria-label="Find access"]'))?.focus();
@@ -261,12 +252,9 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
       clearCounts();
       root.querySelector('#teams')?.replaceChildren();
       selected = null;
+      setTeamTabs(null);
       navigationFocus = undefined;
       refresh();
-    }, { signal: controller.signal });
-    window.addEventListener('aglit-projects-changed', () => {
-      folderCounts = undefined;
-      if (selected === null) refresh();
     }, { signal: controller.signal });
     refresh();
     return () => {
@@ -275,8 +263,9 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
       for (const dialog of root.querySelectorAll('dialog')) (dialog as HTMLDialogElement).close();
       root.replaceChildren();
     };
-  }, [view]);
-  return <div className="space-y-4">
+  }, [view, pipelineProjectId, pipelineDeviceId]);
+  const content = <div ref={container} className="min-w-0" />;
+  return <div ref={tabsContainer} className={view === 'teams' ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'space-y-4'}>
     {modelSetup && <Dialog isOpen title="Add accounts or models" maxWidth="lg" zIndex={100016} showHeaderIcon={false}
       className="bg-white text-neutral-950" contentClassName="bg-white text-neutral-950" onClose={modelSetup.close}>
       <div className="p-5">
@@ -293,5 +282,9 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
       onComplete={value=>{securityChange.resolve(value);setSecurityChange(null);}}/>}
     {view === 'teams' && enrollingTeam && <TeamDeviceEnrollment key={enrollingTeam.id} teamId={enrollingTeam.id}
       teamLabel={teamLabel(enrollingTeam.id, enrollingTeam.name)} onClose={() => setEnrollingTeam(null)} />}
-    <div ref={container} className="min-w-0" /></div>;
+    {view === 'teams' ? <DialogTabs label="Team sections" scrollPanel value={teamTabs?.value ?? ''}
+      items={teamTabs?.items ?? []} onChange={id => teamTabs?.select(id)}>
+      {content}
+    </DialogTabs> : content}
+  </div>;
 }

@@ -3,14 +3,17 @@ import { buildEmployeeChatPath } from '@aglit-ai/types';
 import { p1_systemTools } from '../../../generated/tool-client';
 import { buildAppChatUrl, navigateWithinApp } from '../../../utils/appNavigation';
 
-type Props = { employeeId: string; deviceId?: string; teamId?: string; path: string };
+type Props = { employeeId: string; deviceId?: string; projectId: string };
 type Incident = {
-  id: string; employeeId: string; sessionId: string; taskId: string | null;
-  model: string; severity: 'high' | 'low'; summary: string; recordedAt: number;
+  id: string; employeeId: string | null; sessionId: string | null; taskId: string | null;
+  model: string | null; severity: 'high' | 'low'; summary: string; recordedAt: number;
+  source?: 'chat' | 'pipeline' | 'custom';
+  deviceId?: string | null;
 };
+const modelGroup = (incident: Incident) => incident.model ?? (incident.source === 'pipeline' ? 'Pipelines' : 'Unspecified model');
 const control = 'min-h-11 rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] px-3 text-sm';
 
-export function ProjectIncidents({ employeeId, deviceId, teamId, path }: Props) {
+export function ProjectIncidents({ employeeId, deviceId, projectId }: Props) {
   const [state, setState] = useState<{ incidents: Incident[] } | { error: string }>();
   const [revision, setRevision] = useState(0);
   const [model, setModel] = useState('');
@@ -19,7 +22,7 @@ export function ProjectIncidents({ employeeId, deviceId, teamId, path }: Props) 
     let active = true;
     const load = async () => {
       try {
-        const result = await p1_systemTools.system({ action: 'list_project_incidents', employee_id: employeeId, path, ...(teamId ? { team_id: teamId } : {}) },
+        const result = await p1_systemTools.system({ action: 'list_project_incidents', employee_id: employeeId, project_id: projectId },
           'Read project incidents', { employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false });
         const data = result.data as { incidents?: Incident[] } | undefined;
         if (!result.success || !Array.isArray(data?.incidents)) throw Error(result.error || 'The project computer did not return incidents.');
@@ -30,17 +33,18 @@ export function ProjectIncidents({ employeeId, deviceId, teamId, path }: Props) 
     };
     void load();
     return () => { active = false; };
-  }, [employeeId, deviceId, teamId, path, revision]);
+  }, [employeeId, deviceId, projectId, revision]);
 
   const incidents = state && 'incidents' in state ? state.incidents : [];
-  const models = [...new Set(incidents.map(incident => incident.model))].sort();
+  const models = [...new Set(incidents.map(modelGroup))].sort();
   const selectedModel = models.includes(model) ? model : '';
-  const visible = incidents.filter(incident => (!selectedModel || incident.model === selectedModel) && (!severity || incident.severity === severity));
+  const visible = incidents.filter(incident => (!selectedModel || modelGroup(incident) === selectedModel) && (!severity || incident.severity === severity));
   const groups = new Map<string, Incident[]>();
   for (const incident of visible) {
-    const group = groups.get(incident.model);
+    const modelName = modelGroup(incident);
+    const group = groups.get(modelName);
     if (group) group.push(incident);
-    else groups.set(incident.model, [incident]);
+    else groups.set(modelName, [incident]);
   }
   return <section className="space-y-4 py-4" aria-label="Project incidents">
     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -66,7 +70,11 @@ export function ProjectIncidents({ employeeId, deviceId, teamId, path }: Props) 
           <h3 className="break-all text-sm font-semibold">{value}</h3>
           <ul className="divide-y divide-[var(--aglit-color-border)] rounded-lg border border-[var(--aglit-color-border)]">
           {groups.get(value)?.map(incident => {
-            const chatUrl = deviceId ? buildEmployeeChatPath(incident.employeeId, { sessionId: incident.sessionId, deviceId }) : buildAppChatUrl(incident.employeeId, incident.sessionId);
+            const chatDevice = incident.deviceId ?? deviceId;
+            const chatUrl = incident.employeeId && incident.sessionId
+              ? chatDevice ? buildEmployeeChatPath(incident.employeeId, { sessionId: incident.sessionId, deviceId: chatDevice })
+                : buildAppChatUrl(incident.employeeId, incident.sessionId)
+              : undefined;
             const date = new Date(incident.recordedAt);
             return <li key={`${incident.employeeId}:${incident.sessionId}:${incident.id}`} className="min-w-0 space-y-2 p-3">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--aglit-color-secondary)]">
@@ -74,12 +82,12 @@ export function ProjectIncidents({ employeeId, deviceId, teamId, path }: Props) 
                 <time dateTime={date.toISOString()}>{date.toLocaleString()}</time>
               </div>
               <p className="whitespace-pre-wrap break-words text-sm">{incident.summary}</p>
-              <div className="flex flex-wrap items-center gap-x-3 text-xs">
-                <a className="inline-flex min-h-11 items-center underline" href={chatUrl} onClick={event => {
+              {(chatUrl || incident.taskId) && <div className="flex flex-wrap items-center gap-x-3 text-xs">
+                {chatUrl && <a className="inline-flex min-h-11 items-center underline" href={chatUrl} onClick={event => {
                   if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && navigateWithinApp(chatUrl)) event.preventDefault();
-                }}>Open {incident.taskId ? 'task chat' : 'chat'}</a>
+                }}>Open {incident.taskId ? 'task chat' : 'chat'}</a>}
                 {incident.taskId && <span className="break-all text-[var(--aglit-color-secondary)]">Task {incident.taskId}</span>}
-              </div>
+              </div>}
             </li>;
           })}
           </ul>

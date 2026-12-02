@@ -2883,6 +2883,11 @@ button[aria-label='Select employee'] {
   border-radius: 20px !important;
 }
 
+html.light:is([data-aglit-mobile-layout='true'], .aglit-mobile-webview-embed)
+  .aglit-new-chat-composer-surface .aglit-new-chat-composer {
+  --aglit-new-chat-surface: var(--aglit-color-raised);
+}
+
 .aglit-new-chat-composer:focus-within {
   border-color: var(--aglit-new-chat-hairline-strong) !important;
   box-shadow: var(--aglit-new-chat-raised-shadow), 0 0 0 1px var(--aglit-new-chat-focus);
@@ -5069,17 +5074,21 @@ html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed[data-aglit-nati
     .aglit-new-chat-composer-dock {
     transform: translateY(var(--aglit-new-chat-composer-offset, 0px));
   }
-/* Fit the desktop preview to its video while the iOS keyboard is open. */
-html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']:not(
-      [data-aglit-mobile-stream-fullscreen='true']
-    )
+/* Keep the embedded desktop preview proportional so unused space follows it. */
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed:is(
+      [data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true'],
+      [data-aglit-native-platform='android']
+    ):not([data-aglit-mobile-stream-fullscreen='true'])
     .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-remote-launched-desktop):not(
       .is-chat-open
     ):not(.is-mobile-stream-expanded)
-    .aglit-new-chat-stream-stage:not(.is-employee-connecting) {
-    flex: 0 0 var(--aglit-new-chat-stream-keyboard-height, auto) !important;
-    height: var(--aglit-new-chat-stream-keyboard-height, auto) !important;
-    max-height: var(--aglit-new-chat-stream-keyboard-height, none) !important;
+    .aglit-new-chat-stream-stage:not(.is-employee-connecting):is(
+      [data-aglit-native-platform='ios'] *,
+      :has([data-aglit-stream-type='desktop'] video)
+    ) {
+    flex: 0 0 var(--aglit-new-chat-stream-preview-height, auto) !important;
+    height: var(--aglit-new-chat-stream-preview-height, auto) !important;
+    max-height: var(--aglit-new-chat-stream-preview-height, none) !important;
   }
 html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed
     .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)

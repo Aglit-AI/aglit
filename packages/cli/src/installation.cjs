@@ -15,8 +15,9 @@ const miniComputer = require('./mini-computer-installation.cjs').current();
 if (environment.name !== 'production' && (miniComputer || development && environment.name !== 'dev'))
   throw Error('Scoped installations cannot adopt another source environment');
 if (miniComputer && development) throw Error('Mini computer and source profiles must remain separate');
-const root = miniComputer?.root || development?.root || path.join(process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
-  process.platform === 'win32' ? process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming') : path.join(os.homedir(), '.config'), environment.rootName);
+const base = process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
+  process.platform === 'win32' ? process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming') : path.join(os.homedir(), '.config');
+const root = miniComputer?.root || development?.root || environments.installationRoot(base, environment.name);
 const profile = miniComputer?.profile || development?.profile || path.join(root, environment.profileName);
 const receiptPath = path.join(root, 'installation.json');
 const same = (a, b) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
@@ -520,11 +521,30 @@ function start() {
   if (!Number.isSafeInteger(child.pid)) throw Error('Desktop process did not start');
   return { pid: child.pid };
 }
+function isSharedNativeIdentity(name) {
+  return !miniComputer && !development && process.platform === 'win32' && environment.name === 'production' &&
+    same(root, path.join(base, environment.rootName)) && name.toLowerCase() === 'native-devices';
+}
+function removeInstallationContents(retained) {
+  for (const name of fs.readdirSync(root)) {
+    if (retained.includes(name) || isSharedNativeIdentity(name)) continue;
+    const target = path.join(root, name);
+    if (path.dirname(target) !== root) throw Error('Cleanup target escapes installation');
+    fs.rmSync(target, { recursive: true, force: false, maxRetries: 3, retryDelay: 300 });
+  }
+}
+function finishInstallationCleanup() {
+  const remaining = fs.readdirSync(root);
+  if (!remaining.length) fs.rmdirSync(root);
+  else if (!remaining.every(isSharedNativeIdentity)) throw Error('Computer Use cleanup is incomplete');
+}
 function purge() {
   readInstallation(true);
   // Exact fixed per-user root only. Node removes contained symlinks themselves;
   // it does not recursively follow them into Mini Computer or browser profiles.
-  if (path.resolve(root) !== root || path.basename(root) !== environment.rootName) throw Error('Purge target differs');
+  const knownRoot = miniComputer || development ? path.basename(root) === environment.rootName :
+    same(root, environments.installationRoot(base, environment.name));
+  if (path.resolve(root) !== root || !knownRoot) throw Error('Purge target differs');
   canonical(root);
   if (process.platform === 'darwin' && !miniComputer && !development &&
       fs.existsSync(path.join(root, 'screen-capture-service'))) {
@@ -541,16 +561,10 @@ function purge() {
   }
   // Preserve recovery receipts until all potentially locked native payloads have
   // been removed. A failed Windows deletion can then resume the same uninstall.
-  for (const name of fs.readdirSync(root)) {
-    if (name === 'installation.json' || name === 'uninstalling.json') continue;
-    const target = path.join(root, name);
-    if (path.dirname(target) !== root) throw Error('Cleanup target escapes installation');
-    fs.rmSync(target, { recursive: true, force: false, maxRetries: 3, retryDelay: 300 });
-  }
+  removeInstallationContents(['installation.json', 'uninstalling.json']);
   if (fs.existsSync(path.join(root, 'uninstalling.json'))) fs.unlinkSync(path.join(root, 'uninstalling.json'));
   fs.unlinkSync(receiptPath);
-  fs.rmdirSync(root);
-  if (fs.existsSync(root)) throw Error('Computer Use cleanup is incomplete');
+  finishInstallationCleanup();
 }
 function purgeIncomplete() {
   if (fs.existsSync(receiptPath)) throw Error('Installed Computer Use must revoke access before uninstall');
@@ -560,7 +574,9 @@ function purgeIncomplete() {
   if (fs.statSync(attempt).size > 4096) throw Error('Invalid installation attempt');
   const receipt = JSON.parse(fs.readFileSync(attempt, 'utf8'));
   if (receipt.kind !== 'aglit-computer-use-attempt-v1' || receipt.root !== root || (receipt.environment || 'production') !== environment.name) throw Error('Unknown installation directory preserved');
-  fs.rmSync(root, { recursive: true, force: false });
+  removeInstallationContents(['installation-attempt.json']);
+  fs.unlinkSync(attempt);
+  finishInstallationCleanup();
 }
 function readUninstall() {
   const file = path.join(root, 'uninstalling.json');

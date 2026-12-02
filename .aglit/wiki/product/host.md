@@ -18,7 +18,7 @@ You create, enroll, and stop a mini computer in Host. Editing the desktop app do
 
 A Host build that compiles is not the same thing as a guest that finished setup, answered a chat, or showed its screen. Check those on the guest that is actually running.
 
-The Mac App Store and Microsoft Store builds of Host live in `packages/host-app`.
+The Mac App Store Host lives in `packages/host-app`. Windows distributes Desktop directly, with OpenVMM in the standalone Windows build.
 
 ## Related
 

@@ -2,6 +2,7 @@ package ai.aglit.mobile
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.Parcel
 import android.os.Parcelable
 import android.util.Log
@@ -15,6 +16,7 @@ import expo.modules.notifications.notifications.model.RemoteNotificationContent
 import expo.modules.notifications.notifications.model.triggers.FirebaseNotificationTrigger
 import expo.modules.notifications.service.ExpoFirebaseMessagingService
 import expo.modules.notifications.service.NotificationsService
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Date
 
@@ -33,6 +35,8 @@ class AglitFirebaseMessagingService : ExpoFirebaseMessagingService() {
   }
 }
 
+private const val CLARIFICATION_CHOICES = "_aglitNativeClarificationChoices"
+
 private object AglitNotificationDecryptor {
   private const val TAG = "AglitNotifDecryptor"
 
@@ -49,7 +53,7 @@ private object AglitNotificationDecryptor {
     }
     val rebuiltMessage = rebuildRemoteMessage(remoteMessage, updatedData)
     val content =
-      if (!updatedData["imageUrl"].isNullOrEmpty()) {
+      if (!updatedData["imageUrl"].isNullOrEmpty() || updatedData.containsKey(CLARIFICATION_CHOICES)) {
         DecryptedRemoteNotificationContent(updatedData)
       } else {
         RemoteNotificationContent(rebuiltMessage)
@@ -84,6 +88,7 @@ private object AglitNotificationDecryptor {
     // Derive actions from verified content, never from provider category metadata.
     updated.remove("category")
     updated.remove("categoryId")
+    updated.remove(CLARIFICATION_CHOICES)
     fun has(key: String) = (decrypted.opt(key) as? String)?.isNotBlank() == true
     val isClarification = decrypted.optString("type") == "task_clarification_required"
     val hasQuestionTarget = has("nativeQuestionId") && has("id")
@@ -111,6 +116,8 @@ private object AglitNotificationDecryptor {
       else -> null
     }
     updated["categoryId"] = category ?: "notification_open"
+    val replyChoices = suggestions?.takeIf { category == "session_reply" }
+    val supportsReplyChips = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 
     val decryptedTitle = decrypted.optString("title")
     if (!decryptedTitle.isNullOrEmpty()) {
@@ -127,8 +134,8 @@ private object AglitNotificationDecryptor {
       else if (!decryptedToolReason.isNullOrEmpty()) decryptedToolReason
       else decryptedActionLabel
     if (!text.isNullOrEmpty()) {
-      updated["message"] = if (isClarification && category == "session_reply" && suggestions != null) {
-        "$text\n\nSuggested replies: ${suggestions.joinToString(" · ")}"
+      updated["message"] = if (replyChoices != null && !supportsReplyChips) {
+        "$text\n\nSuggested replies: ${replyChoices.joinToString(" · ")}"
       } else text
     }
 
@@ -158,7 +165,9 @@ private object AglitNotificationDecryptor {
       mergedBody.put(key, decrypted.get(key))
     }
     updated["body"] = mergedBody.toString()
-
+    if (replyChoices != null && supportsReplyChips) {
+      updated[CLARIFICATION_CHOICES] = JSONArray(replyChoices).toString()
+    }
     return updated
   }
 
@@ -198,6 +207,12 @@ class DecryptedRemoteNotificationContent(
   private val data: Map<String, String>
 ) : INotificationContent {
   internal val avatarData: Map<String, String> get() = data
+  internal val clarificationChoices: List<String>
+    get() {
+      val encoded = data[CLARIFICATION_CHOICES] ?: return emptyList()
+      val choices = JSONArray(encoded)
+      return List(choices.length()) { choices.getString(it) }
+    }
   private var imageLoaded = false
   private var image: Bitmap? = null
   private val notificationData = NotificationData(data)

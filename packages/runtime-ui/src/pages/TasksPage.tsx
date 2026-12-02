@@ -38,8 +38,9 @@ import { isEmployeeConnectionError } from '../utils/employeeConnectionError';
 import { EmployeePageHeader } from '../components/aglit/EmployeePageHeader';
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import { SessionSubtasksTab } from '../components/chat/SessionSubtasksTab';
-import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
+import { TaskBoardPanel, buildTaskIssueKeyMap, type TaskColumnSortMode } from '../components/tasks/TaskBoardPanel';
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
+import { getTaskAssigneeName } from '../components/tasks/TaskCompactMetadata';
 import { TaskFilterPanel } from '../components/tasks/TaskFilterPanel';
 import { TaskReassignForm, type TaskReassignScope } from '../components/tasks/TaskReassignForm';
 import { finishTasksPageTiming } from '../utils/operationsTiming';
@@ -2308,7 +2309,11 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   const [taskSearch, setTaskSearch] = React.useState('');
   const taskQuerySearch = React.useDeferredValue(taskSearch);
   const remoteAccountEmail = useRemoteBootstrapStore(state => state.remoteAccountLabel);
-  const [selectedTaskTag, setSelectedTaskTag] = React.useState('all');
+  const [taskTag, setTaskTag] = React.useState('');
+  const selectedTaskTag = React.useDeferredValue(taskTag.trim());
+  const [selectedTaskEmployeeId, setSelectedTaskEmployeeId] = React.useState('');
+  const [taskModel, setTaskModel] = React.useState('');
+  const taskQueryModel = React.useDeferredValue(taskModel.trim());
   const currentUserEmail = (user?.email || remoteAccountEmail || '')
     .trim()
     .toLowerCase();
@@ -2330,6 +2335,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     return () => window.clearInterval(timer);
   }, []);
   const [taskFiltersOpen, setTaskFiltersOpen] = React.useState(false);
+  const [boardSort, setBoardSort] = React.useState<TaskColumnSortMode>('updated-desc');
   const taskColumns = React.useMemo(
     () => taskFilter.columns && [...new Set(taskFilter.columns.map(getTaskBoardColumnId))],
     [taskFilter.columns]
@@ -2592,7 +2598,10 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     deviceId: taskDeviceId,
     scopes: taskEmployeeScopes,
     scopeDeviceIds: taskDeviceFilter,
-    category: selectedTaskTag !== 'all' ? selectedTaskTag : undefined,
+    category: selectedTaskTag || undefined,
+    model: taskQueryModel || undefined,
+    assignee: selectedTaskEmployeeId || undefined,
+    sort: tasksView === 'board' ? boardSort : undefined,
     search: taskQuerySearch,
     kind: 'task',
     dateField: 'activity',
@@ -2937,6 +2946,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   const handleAskOncall = React.useCallback(async () => {
     if (askOncallBusy || !taskEmployeeId) return;
     setAskOncallBusy(true);
+    // Prepare the fullscreen chat while the selected computer creates the session.
+    void import('./RemoteChatPage').catch(() => {});
     try {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const result = await Promise.race([
@@ -3046,13 +3057,16 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         const status = draft.status === 'cancelled' ? 'completed' : draft.status;
         const completing = taskSettingsIntent === 'complete_task' ||
           draft.status === 'completed' && getTaskStatusBucket(taskSettingsSummary) !== 'completed';
-        const statusUpdate = draft.status === 'completed' && (taskSettingsIntent === 'complete_task' || getTaskStatusBucket(taskSettingsSummary) === 'ready_for_review')
+        const original = buildInitialTaskSettingsDraft(taskSettingsSummary);
+        const completionOnly = completing && (taskSettingsIntent === 'complete_task' ||
+          JSON.stringify({ ...draft, status: original.status }) === JSON.stringify(original));
+        const statusUpdate = draft.status === 'completed' && (completionOnly || getTaskStatusBucket(taskSettingsSummary) === 'ready_for_review')
           ? humanReviewCompletion
           : { status };
         const updatedTask = await updateTaskMutation.mutateAsync({
           taskId,
           updates:
-            taskRecord.isSystemTask === true || taskSettingsIntent === 'complete_task'
+            taskRecord.isSystemTask === true || completionOnly
               ? statusUpdate
               : {
                   name: draft.name,
@@ -3275,6 +3289,25 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       taskEmployeeId,
     ]
   );
+  const getSummaryModels = React.useCallback((summary: P1ChatConversationSummary): string[] => {
+    const usage = getTaskSettingsRecord(summary).usage as { models?: unknown } | undefined;
+    return Array.isArray(usage?.models) ? usage.models.filter(model => typeof model === 'string') : [];
+  }, []);
+  const availableTaskModels = React.useMemo(() => [...new Set(visibleTaskSummaries.flatMap(getSummaryModels))]
+    .sort((left, right) => left.localeCompare(right)), [getSummaryModels, visibleTaskSummaries]);
+  const availableTaskEmployees = React.useMemo(() => {
+    const names = new Map<string, string>();
+    if (taskEmployeeId && taskEmployeeName) names.set(taskEmployeeId, taskEmployeeName);
+    for (const scope of taskEmployeeScopes ?? []) {
+      if (scope.employeeId && scope.agentName) names.set(scope.employeeId, scope.agentName);
+    }
+    for (const summary of visibleTaskSummaries) {
+      if (summary.employeeId && !names.has(summary.employeeId)) {
+        names.set(summary.employeeId, getTaskAssigneeName(summary, assigneeNames) ?? summary.employeeId);
+      }
+    }
+    return [...names].map(([id, name]) => ({ id, name })).sort((left, right) => left.name.localeCompare(right.name));
+  }, [assigneeNames, taskEmployeeId, taskEmployeeName, taskEmployeeScopes, visibleTaskSummaries]);
   const availableTaskTags = React.useMemo(
     () =>
       [
@@ -3300,9 +3333,11 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     return visibleTaskSummaries.filter(
       summary =>
         (selectedTeamId === 'all' || taskTeamId(summary) === selectedTeamId) &&
+        (!selectedTaskEmployeeId || summary.employeeId === selectedTaskEmployeeId) &&
+        (!taskQueryModel || getSummaryModels(summary).some(model => model.toLowerCase() === taskQueryModel.toLowerCase())) &&
         (isMobileNativeRuntimeView() || creatorScope === 'all' ||
           taskMatchesCreator(getTaskSettingsRecord(summary), currentUserEmail)) &&
-        (selectedTaskTag === 'all' ||
+        (!selectedTaskTag ||
           normalizeTaskCategoryList(getTaskSettingsRecord(summary).categories).includes(
             selectedTaskTag
           )) &&
@@ -3320,6 +3355,9 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     selectedTeamId,
     taskTeamId,
     selectedTaskTag,
+    selectedTaskEmployeeId,
+    taskQueryModel,
+    getSummaryModels,
     taskColumns,
     taskRangeEndMs,
     taskRangeStartMs,
@@ -3558,7 +3596,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                 title="Filter tasks"
                 aria-expanded={taskFiltersOpen}
                 aria-controls="task-filters"
-                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm sm:h-10 sm:w-10 ${taskFiltersOpen || creatorScope !== 'all' || selectedTeamId !== 'all' || selectedTaskTag !== 'all' || taskColumns || taskFilter.range ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'}`}
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm sm:h-10 sm:w-10 ${taskFiltersOpen || creatorScope !== 'all' || selectedTeamId !== 'all' || selectedTaskTag || selectedTaskEmployeeId || taskQueryModel || taskColumns || taskFilter.range ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'}`}
               >
                 <Filter className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -3585,14 +3623,20 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                 rangeIsDefault={!taskFilter.range}
                 participants={creatorScope}
                 teamId={selectedTeamId}
-                tag={selectedTaskTag}
+                tag={taskTag}
+                employeeId={selectedTaskEmployeeId}
+                employees={availableTaskEmployees}
+                model={taskModel}
+                models={availableTaskModels}
                 teams={availableTaskTeams}
                 tags={availableTaskTags}
                 onColumnsChange={setTaskColumns}
                 onRangeChange={setTaskRange}
                 onParticipantsChange={setCreatorScope}
                 onTeamChange={setSelectedTeamId}
-                onTagChange={setSelectedTaskTag}
+                onTagChange={setTaskTag}
+                onEmployeeChange={setSelectedTaskEmployeeId}
+                onModelChange={setTaskModel}
                 onClose={() => setTaskFiltersOpen(false)}
               />
               <nav
@@ -3654,7 +3698,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                   parentTaskLabels={parentTaskLabels}
                   searchQuery=""
                   showHeader={false}
-                  onTasksChanged={handleTasksChanged}
+                  boardSort={boardSort}
+                  onBoardSortChange={setBoardSort}
                 />
                 {hasNextPage ? <div ref={taskBoardEndRef} className="h-px" aria-hidden="true" /> : null}
                 {isFetchingNextPage ? <p role="status" className="py-3 text-center text-xs font-medium text-neutral-500">Loading more tasks…</p> : null}

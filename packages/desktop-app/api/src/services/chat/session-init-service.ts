@@ -19,7 +19,7 @@ import type { SystemSettingsService } from '../system-settings-service';
 import type { TaskService } from '../task/task-service';
 import type { PendingUserMessageService } from './pending-user-message-service';
 import { persistSessionAgentSnapshot } from './session-agent-snapshot';
-import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { getLocalSessionDeviceId, writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { ensureSessionTimeline } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { perfLog } from '../../utils/perf-log';
@@ -28,6 +28,8 @@ import { hasCustomerModelCatalog, readCustomerModelCatalog } from '../provider/c
 import { discoverExplicitModelRoute, getModelProxyAvailabilityHint, hasUserModelConnectionBroker, prepareSelectedUserModelConnection, resolveUserModelConnection } from '../provider/model-connection-broker';
 import { resolveProjectDirectory } from './project-directory';
 import { findSyncedProjectForDirectory, type ReassignmentProject } from '../devices/task-reassignment-project';
+import { folderSync } from '../devices/folder-sync-service';
+import { currentModelOwner } from '../provider/user-model-connections';
 
 export interface InitSessionDeps {
   employeeManagementService: EmployeeManagementService;
@@ -46,6 +48,7 @@ export interface InitSessionParams {
   model?: string;
   context?: string | null;
   workingDirectory?: string;
+  projectOncallId?: string;
   userInitiated?: boolean;
   remotelyInitiated?: boolean;
   autoApproveTools?: boolean;
@@ -55,6 +58,60 @@ export interface InitSessionParams {
 export interface InitSessionResult {
   status: number;
   body: Record<string, any>;
+}
+const pendingOncallSessions = new Map<string, Promise<InitSessionResult>>();
+
+async function initializeProjectOncall(params: InitSessionParams, deps: InitSessionDeps): Promise<InitSessionResult> {
+  const { employeeId, projectOncallId, remoteAuth } = params;
+  const { storageManager } = deps;
+  if (typeof projectOncallId !== 'string' || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(projectOncallId)) {
+    return { status: 400, body: { error: 'An exact registered project is required.' } };
+  }
+
+  const owner = await currentModelOwner(storageManager);
+  if (remoteAuth && normalizeRemoteAuthMetadata(remoteAuth)?.userEmail !== owner.email) {
+    return { status: 403, body: { error: 'Only the project source computer owner can open this Oncall chat.' } };
+  }
+  const sync = folderSync(storageManager);
+  const { registry, record } = await sync.account.admission(projectOncallId);
+  const source = registry.groups.find(group => group.id === projectOncallId)?.source;
+  if (!source || source.device_id !== getLocalSessionDeviceId() ||
+      record.scope.ownerId !== owner.ownerId || record.folder.role !== 'share' ||
+      source.folder_id !== record.folder.id || source.device_id !== record.scope.deviceId ||
+      source.employee_id !== employeeId || record.scope.employeeId !== employeeId ||
+      !registry.devices.some(device => device.device_id === source.device_id && device.identity_fingerprint === source.identity_fingerprint)) {
+    return { status: 409, body: { error: 'The original project folder is not registered on this computer.' } };
+  }
+
+  const workingDirectory = await resolveProjectDirectory(record.folder.path || sync.engine.locations(employeeId, record.folder.id).source);
+  if ((await currentModelOwner(storageManager)).ownerId !== owner.ownerId) {
+    return { status: 409, body: { error: 'The project source account changed.' } };
+  }
+  const hash = crypto.createHash('sha256').update(JSON.stringify([
+    'aglit-project-oncall-v1', owner.ownerId, source.device_id, employeeId, projectOncallId,
+  ])).digest('hex');
+  const sessionId = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+  const existing = pendingOncallSessions.get(sessionId);
+  if (existing) return existing;
+
+  const open = async (): Promise<InitSessionResult> => {
+    const sessionPath = getAgentSessionPath(storageManager, employeeId, sessionId);
+    const config = await fs.readFile(path.join(sessionPath, 'session-config.json'), 'utf8').then(
+      value => JSON.parse(value),
+      (error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; return null; },
+    );
+    if (config) {
+      if (config.employeeId !== employeeId || config.workingDirectory !== workingDirectory) {
+        return { status: 409, body: { error: 'The saved Oncall chat no longer matches the original project folder.' } };
+      }
+      return { status: 200, body: { success: true, sessionId, employeeId, workingDirectory } };
+    }
+    const result = await initializeAgentSession({ employeeId, workingDirectory, userInitiated: true, autoApproveTools: false, remoteAuth }, deps, sessionId);
+    return result.body.success ? { ...result, body: { ...result.body, workingDirectory, created: true } } : result;
+  };
+  const pending = open().finally(() => pendingOncallSessions.delete(sessionId));
+  pendingOncallSessions.set(sessionId, pending);
+  return pending;
 }
 
 const normalizeProvider = (provider: string | undefined): Provider | undefined => {
@@ -157,7 +214,8 @@ const buildToolIdsSnapshot = (agentConfig: Record<string, any> | null | undefine
 
 export async function initializeAgentSession(
   params: InitSessionParams,
-  deps: InitSessionDeps
+  deps: InitSessionDeps,
+  pinnedSessionId?: string,
 ): Promise<InitSessionResult> {
   const initStart = performance.now();
   const {
@@ -174,6 +232,7 @@ export async function initializeAgentSession(
     deps;
 
   try {
+    if (params.projectOncallId !== undefined) return await initializeProjectOncall(params, deps);
     let sessionContext: string | null = null;
     if (context !== undefined && context !== null) {
       if (typeof context !== 'string') {
@@ -347,7 +406,7 @@ export async function initializeAgentSession(
         return { status: 400, body: { error: error instanceof Error ? error.message : 'Project folder unavailable' } };
       }
     }
-    const sessionId = crypto.randomUUID();
+    const sessionId = pinnedSessionId ?? crypto.randomUUID();
     // A session has one durable owner from creation onward. Provider execution, scoped history,
     // approvals, and native resume all resolve this same agent-owned path.
     const sessionPath = getAgentSessionPath(storageManager, employeeId, sessionId, {

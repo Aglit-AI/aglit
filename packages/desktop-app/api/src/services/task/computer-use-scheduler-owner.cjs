@@ -43,7 +43,8 @@ async function windowsBinaryIdentity(file,stat,security){
 /** Read-only native facts, not an execution capability. */
 async function inspect(profile,executable,pid=process.pid){
  const root=path.dirname(profile),scope=desktopEnvironment.packagedDescriptor();
- if(path.basename(profile)!==(scope?.profileName??'profile')||path.basename(root)!==(scope?.productName??'Aglit Computer Use'))
+ const separateWindowsRuntime=process.platform==='win32'&&!scope&&path.basename(root)==='Aglit Computer Use Runtime';
+ if(path.basename(profile)!==(scope?.profileName??'profile')||(path.basename(root)!==(scope?.productName??'Aglit Computer Use')&&!separateWindowsRuntime))
   throw Error('Dedicated installed profile required');
  if(fs.existsSync(path.join(root,'uninstalling.json')))throw Error('Computer Use is uninstalling');
  const dirs=[directory(root),directory(profile)],file=path.join(root,'installation.json');let bytes,stamp;

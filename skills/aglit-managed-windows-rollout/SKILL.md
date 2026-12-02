@@ -5,7 +5,7 @@ description: Use when deploying, starting, inspecting, debugging, or validating 
 
 # Aglit Managed Windows Rollout
 
-Use this skill for Windows managed-device work. Employee Windows runtimes receive built release artifacts, never development source. Joe is explicitly assigned a separate Windows Store build profile; keep its Pipeline source, caches and publisher credentials separate from employee runtimes.
+Use this skill for Windows managed-device work. Employee Windows runtimes receive built release artifacts, never development source. Joe is explicitly assigned a separate native Windows build profile; keep its Pipeline source, caches and publisher credentials separate from employee runtimes.
 
 ## Hosts
 
@@ -20,10 +20,10 @@ Use this skill for Windows managed-device work. Employee Windows runtimes receiv
 - Do not clone or sync source into employee runtime profiles. Joe may retain reviewed source only in its explicitly assigned isolated Pipeline build profile.
 - Do not transfer raw secrets, credential stores, browser profiles, OAuth credentials, cookies, refresh tokens, or reusable auth material to company hosts/VMs.
 - Configure only minimum runtime credentials and seeded managed-device identity material.
-- Build Windows release artifacts only on the explicitly assigned trusted build host. Joe is authorized for Windows Store builds; do not move or replace employee VMs or identities to provision it.
+- Build Windows release artifacts only on the explicitly assigned trusted build host. Joe is the default Windows release runner; do not move or replace employee VMs or identities to provision it.
 
-Pipeline standard archive Build requires a native Windows x64 runner. Windows
-Desktop and Host package commands default to the existing unsigned Windows policy;
+Pipeline standard archive Build requires a native Windows x64 runner. Standalone Windows
+Desktop package commands default to the existing unsigned Windows policy;
 no Windows signing identity is assumed. Frozen native input descriptors preserve
 their explicit policy. Keep receipt hashes, privacy checks, native admission and
 publication acceptance for build-only artifacts. An explicitly selected signed
@@ -49,7 +49,7 @@ After launch, require the installer's named readiness checks: native SQLite/ConP
 
 ## Packaging Checks
 
-New Windows Store jobs belong to Joe's assigned native build profile. Retained
+Production Windows jobs belong to Joe's assigned native build profile. Retained
 Iris and Eglit jobs keep their original physical host, guest, identity and execution
 evidence; never replay or adopt those jobs as Joe work. Preserve each runtime
 and claim only the new authorized job and reviewed source. Local build transport

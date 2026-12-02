@@ -6,7 +6,7 @@ import { createProjectReadCache, projectReadScope, useProjectReadScope } from '.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { p1_systemTools } from '../../../generated/tool-client';
-import { ReviewChatProgress, type StartReviewChat } from './ReviewChatProgress';
+import { ReviewChatProgress, type ProjectChatRequest, type StartReviewChat } from './ReviewChatProgress';
 
 type Conflict = { path: string; reason: string; kind: 'merge' | 'local' | 'lease' };
 type Status = {
@@ -31,16 +31,6 @@ type Status = {
   origin_url?: string;
 };
 
-// The Pipelines view offers to register this project's package Pipelines when
-// the device has none for it (management/pipelines/remote-browser.mts).
-export type ProjectPipelineSource = { deviceId: string; repositoryUrl: string; branch: string; name: string };
-const pipelineSourceEvent = 'aglit:project-pipeline-source';
-function publishPipelineSource(source: ProjectPipelineSource | null) {
-  const host = window as unknown as { __aglitProjectPipelineSource?: ProjectPipelineSource | null };
-  if (JSON.stringify(host.__aglitProjectPipelineSource ?? null) === JSON.stringify(source)) return;
-  host.__aglitProjectPipelineSource = source;
-  window.dispatchEvent(new Event(pipelineSourceEvent));
-}
 type SyncResult = { auto_resolved?: { path: string; reason: string }[]; synced: boolean; pushed: boolean; push_error?: string; head?: string; previous_head?: string; merging?: string; conflicts: Conflict[] };
 
 type Props = {
@@ -100,19 +90,12 @@ function ScopedProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStart
   const [notice, setNotice] = useState('');
   const [result, setResult] = useState<SyncResult>();
   const [refresh, setRefresh] = useState(0);
-  const [resolutionChat, setResolutionChat] = useState<string>();
+  const [resolutionChat, setResolutionChat] = useState<ProjectChatRequest>();
   const refreshAfterResolution = useCallback(() => {
     setResult(undefined);
     setRefresh(value => value + 1);
   }, []);
   const inFlight = useRef(false);
-
-  useEffect(() => {
-    publishPipelineSource(deviceId && status?.origin_url
-      ? { deviceId, repositoryUrl: status.origin_url, branch: status.integration_branch, name: path.split(/[\\/]/).filter(Boolean).pop() ?? 'this project' }
-      : null);
-  }, [deviceId, path, status?.origin_url, status?.integration_branch]);
-  useEffect(() => () => publishPipelineSource(null), []);
 
   const call = async (action: string, reason: string, extra: Record<string, unknown> = {}) => {
     const reply = await p1_systemTools.system({
@@ -178,7 +161,7 @@ function ScopedProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStart
   const conflictRef = result?.merging ?? `origin/${status?.base_branch ?? 'master'}`;
   const resolve = () => run('resolve', async () => {
     if (!status || !onStartProjectChat) return;
-    await onStartProjectChat(path, resolvePrompt(status, conflicts, conflictRef), 'Resolve sync conflicts', setResolutionChat, 'review');
+    await onStartProjectChat(path, resolvePrompt(status, conflicts, conflictRef), setResolutionChat, 'review');
   });
   if (!status) return error ? <p role="alert" className="text-xs text-[var(--aglit-color-secondary)]">Checkout status unavailable: {error}</p>
     : <div aria-hidden="true" className="h-[74px] animate-pulse rounded-lg bg-[var(--aglit-color-raised)]" />;
@@ -224,7 +207,7 @@ function ScopedProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStart
         : <p className="text-[var(--aglit-color-secondary)]">Resolve these in a chat on the project computer.</p>)}
       <p className="text-[var(--aglit-color-secondary)]">The agent leases only these files; everyone else keeps committing.</p>
     </div>}
-    {resolutionChat && <ReviewChatProgress key={resolutionChat} employeeId={employeeId} deviceId={deviceId} sessionId={resolutionChat} kind="resolution" onResult={refreshAfterResolution} />}
+    {resolutionChat && <ReviewChatProgress key={resolutionChat.requestId} {...resolutionChat} kind="resolution" onResult={refreshAfterResolution} />}
     {status.leases.length > 0 && <div>
       <p className="font-semibold">Sync in progress</p>
       {status.leases.map(lease => <p key={lease.id} className="break-all text-[var(--aglit-color-secondary)]">{lease.owner}: {lease.paths.slice(0, 5).join(', ')}{lease.paths.length > 5 ? ` +${lease.paths.length - 5}` : ''} (until {new Date(lease.expires_at).toLocaleTimeString()})</p>)}

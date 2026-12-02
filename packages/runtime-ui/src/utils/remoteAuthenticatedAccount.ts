@@ -37,7 +37,7 @@ export async function fetchRemoteAuthenticatedAccountEmail(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8_000);
   try {
-    const response = await fetch(new URL('/api/users/me', getPublicAppOrigin()), {
+    const response = await fetch(new URL('/api/users/me?view=identity', getPublicAppOrigin()), {
       method: 'GET',
       headers: {
         ...getRemotePublicApiAuthHeaders(),

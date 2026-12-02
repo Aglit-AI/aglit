@@ -8,7 +8,7 @@ import { localDeviceId } from './local-device-transport';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { bindScopedRemoteDevicePath, createScopedRemoteTransport, waitForScopedRequest } from './scoped-remote-transport';
 import {
-  hasNativeDeviceTaskCancel, hasNativeDeviceTaskList, isNativeRemoteSessionContext,
+  hasNativeDeviceTaskCancel, hasNativeDeviceTaskList, hasNativeNotificationDeviceActions, isNativeRemoteSessionContext,
   requestNativeDeviceTaskCancel, requestNativeDeviceTaskList, requestNativeNotificationDeviceAction,
   type NativeNotificationDeviceOperation,
 } from '@aglit-ai/public-api-client/browser-native-bootstrap';
@@ -100,18 +100,18 @@ export const requestScopedRemoteJson: typeof transport.requestScopedRemoteJson =
     }
   }
   const assertCurrent = selectedConnection(scope.deviceId);
-  if (!assertCurrent) {
-    if (isNativeRemoteSessionContext()) {
-      const target = new URL(bindScopedRemoteDevicePath(scope.deviceId, path, body, options?.headers), window.location.origin);
-      const operation = getNativeNotificationOperation(target, method, body, options?.sessionId);
-      if (operation) {
-        const timeout = options?.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined;
-        const signal = options?.signal && timeout ? AbortSignal.any([options.signal, timeout]) : options?.signal ?? timeout;
-        return requestNativeNotificationDeviceAction({ deviceId: scope.deviceId, signal }, operation);
-      }
+  if (isNativeRemoteSessionContext() && (!assertCurrent || hasNativeNotificationDeviceActions())) {
+    const target = new URL(bindScopedRemoteDevicePath(scope.deviceId, path, body, options?.headers), window.location.origin);
+    const operation = getNativeNotificationOperation(target, method, body, options?.sessionId);
+    // The native app owns the verified device session for operator completions,
+    // even when the selected employee is still changing in the WebView.
+    if (operation && (!assertCurrent || operation.operation === 'completeTask')) {
+      const timeout = options?.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined;
+      const signal = options?.signal && timeout ? AbortSignal.any([options.signal, timeout]) : options?.signal ?? timeout;
+      return requestNativeNotificationDeviceAction({ deviceId: scope.deviceId, signal }, operation);
     }
-    return transport.requestScopedRemoteJson(scope, path, method, body, options);
   }
+  if (!assertCurrent) return transport.requestScopedRemoteJson(scope, path, method, body, options);
   path = bindScopedRemoteDevicePath(scope.deviceId, path, body, options?.headers);
   const { runtimeAPI } = await import('./runtime-api');
   assertCurrent();

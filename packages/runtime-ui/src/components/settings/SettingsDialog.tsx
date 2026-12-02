@@ -2823,8 +2823,9 @@ export const SettingsDialog = memo(function SettingsDialog({
   return (
     <>
       {isOpen && !isLoginDialogOpen && defaultTab === 'teams' && (
-        <Dialog isOpen onClose={onClose} maxWidth="6xl" className="settings-appearance-dialog"
-          title="Teams" headerIcon={<Users className="h-[18px] w-[18px]" />}>
+        <Dialog isOpen onClose={onClose} maxWidth="xl" className="settings-appearance-dialog"
+          title="Teams" headerIcon={<Users className="h-[18px] w-[18px]" />}
+          contentScrollable={false} contentClassName="flex flex-col px-4 py-4 sm:px-6 sm:py-6">
           <ManagementSettings view="teams" />
         </Dialog>
       )}

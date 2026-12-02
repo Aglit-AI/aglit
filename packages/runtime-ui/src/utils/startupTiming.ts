@@ -1,5 +1,6 @@
 type ReporterWindow = Window & {
   __AGLIT_REPORT_STARTUP_ERROR__?: (message: string, detail: string) => void;
+  __AGLIT_MOBILE_STARTUP_MARK__?: (stage: string, fields?: Record<string, number>) => void;
 };
 let observer: PerformanceObserver | undefined;
 let installed = false;
@@ -49,8 +50,8 @@ export function startStartupTiming(): void {
 export function reportStartupTiming(stage: string, startedAt?: number): void {
   if (typeof window === 'undefined') return;
   performance.mark(`aglit-startup:${stage}`);
-  const report = (window as ReporterWindow).__AGLIT_REPORT_STARTUP_ERROR__;
-  if (!report) return;
+  const { __AGLIT_REPORT_STARTUP_ERROR__: report, __AGLIT_MOBILE_STARTUP_MARK__: mobileMark } = window as ReporterWindow;
+  if (!report && !mobileMark) return;
   const assets = (performance.getEntriesByType('resource') as PerformanceResourceTiming[])
     .flatMap(entry => {
       let path: string;
@@ -59,15 +60,29 @@ export function reportStartupTiming(stage: string, startedAt?: number): void {
       return [{ entry, path }];
     });
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+  const bytes = assets.reduce((sum, { entry }) => sum + entry.transferSize, 0);
+  assets.sort((a, b) => b.entry.duration - a.entry.duration);
+  const slowest = assets[0]?.entry;
+  mobileMark?.(stage.toLowerCase().replace(/ /g, '-'), {
+    ...(startedAt === undefined ? {} : { phaseMs: rounded(performance.now() - startedAt) }),
+    assets: assets.length,
+    bytes,
+    ...(slowest ? {
+      slowestAssetMs: rounded(slowest.duration),
+      ...(slowest.requestStart && slowest.responseStart ? { assetWaitMs: rounded(Math.max(0, slowest.responseStart - slowest.requestStart)) } : {}),
+      ...(slowest.responseStart ? { assetBodyMs: rounded(Math.max(0, slowest.responseEnd - slowest.responseStart)) } : {}),
+    } : {}),
+  });
+  if (!report) return;
   const detail = JSON.stringify({
     at: rounded(performance.now()),
     ...(startedAt === undefined ? {} : { ms: rounded(performance.now() - startedAt) }),
     nav: navigation ? { ttfb: rounded(navigation.responseStart), downloaded: rounded(navigation.responseEnd), dom: rounded(navigation.domContentLoadedEventEnd) } : undefined,
     resources: assets.length,
-    bytes: assets.reduce((sum, { entry }) => sum + entry.transferSize, 0),
+    bytes,
     longTasksSupported: typeof PerformanceObserver !== 'undefined' && PerformanceObserver.supportedEntryTypes?.includes('longtask') === true,
     longTasks: longTasks.slice(0, 5),
-    slowAssets: assets.sort((a, b) => b.entry.duration - a.entry.duration).slice(0, 6).map(({ entry, path }) => ({
+    slowAssets: assets.slice(0, 6).map(({ entry, path }) => ({
       path: path.slice(-100), at: rounded(entry.startTime), ms: rounded(entry.duration),
       wait: rounded(Math.max(0, entry.responseStart - entry.requestStart)),
       download: rounded(Math.max(0, entry.responseEnd - entry.responseStart)),

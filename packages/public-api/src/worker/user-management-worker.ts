@@ -4,7 +4,7 @@ import type { NativeBuiltinContext } from '../auth/native-builtin-context';
 import { accountAuthProviders, AuthProviderError, type AccountAuthIdentity } from '../auth/provider-spi';
 import { deploymentPolicy, secureAuthUrl, selfHostedIdentityProvisioningAllowed, type DeploymentEnv } from '../auth/deployment';
 import { gatePasskeyLogin, handlePasskeyPublic, handlePasskeyAccount } from './passkey-routes';
-import { accountPasskeyPolicy, accountSessionCutoff, listObservedAccountSessions, revokeOtherAccountSessions, updateAccountOAuthRefreshBinding, type SessionActivity } from '../services/passkey-service';
+import { accountPasskeyPolicy, accountSessionCutoff, listActiveAccountSessions, revokeOtherAccountSessions, updateAccountOAuthRefreshBinding, type SessionActivity } from '../services/passkey-service';
 import { summarizeClientEdgeLocation } from './remote-access/client-edge-location';
 import { EmailLoginError, requestEmailLoginChallengeCode, verifyEmailLoginChallengeCode, normalizeEmailAddress, isValidEmailLoginCode } from './email-login-shared';
 import { enrolledComputerIdentity, isProjectPhoneDeviceId } from './computer-identity';
@@ -62,6 +62,7 @@ import { infoLog, initializeInfoLogging } from '../core/info-logging';
 import { UserInformationService } from '../core/services/user-information-service';
 import { withoutAccountTrialPolicy } from '../core/services/account-trial-policy';
 import {
+  isAccountIdentityView,
   loadOptionalAuthUserProfile,
   shouldLoadOptionalAuthUserProfile,
 } from '../services/auth-profile-enrichment';
@@ -2197,8 +2198,9 @@ function accountSessionActivity(request: Request): SessionActivity {
       : /Chrome\/|CriOS\//i.test(agent) ? 'Chrome'
         : /Safari\//i.test(agent) ? 'Safari' : undefined;
   const app = /\baglit(?:-ai)?-cli\b/i.test(agent) ? 'CLI'
-    : /\bElectron\//i.test(agent) ? 'Desktop'
-      : deviceName ? 'Console/web' : undefined;
+    : /\baglit-mobile\b/i.test(agent) ? 'Mobile'
+      : /\b(?:Electron|aglit-ai-desktop)\//i.test(agent) ? 'Desktop'
+        : deviceName ? 'Console/web' : undefined;
   const ipAddress = request.headers.get('CF-Connecting-IP');
   return {
     app,
@@ -2561,7 +2563,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
         }
       }
 
-      const userProfile = shouldLoadOptionalAuthUserProfile(c.req.path)
+      const userProfile = shouldLoadOptionalAuthUserProfile(c.req.path, c.req.query('view'))
         ? await loadOptionalAuthUserProfile(userService, session.userId, c.env.USER_REGISTRY)
         : null;
 
@@ -2636,7 +2638,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
         );
       }
 
-      const userProfile = shouldLoadOptionalAuthUserProfile(c.req.path)
+      const userProfile = shouldLoadOptionalAuthUserProfile(c.req.path, c.req.query('view'))
         ? await loadOptionalAuthUserProfile(userService, session.userId, c.env.USER_REGISTRY)
         : null;
 
@@ -5305,6 +5307,12 @@ app.get('/me', requireAuth, async c => {
     );
   }
 
+  // Startup only needs the verified account. The usual profile view still
+  // includes optional directory data, and both views share the cookie handoff.
+  if (isAccountIdentityView(c.req.path, c.req.query('view'))) {
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({ user: { email: authenticatedUser.email } });
+  }
   const associatedCompany = await resolveAssociatedCompanyForUser(c.env, authenticatedUser);
   return c.json({
     user: {
@@ -5624,11 +5632,11 @@ app.get('/me/sessions', requireAuth, async c => {
   try {
     const session = await authService.validateSession(sessionToken, { throwOnUnavailable: true });
     if (!session) return c.json({ error: 'Session is no longer valid' }, 401);
-    const observed = await listObservedAccountSessions(c.env, session.email, session);
+    const observed = await listActiveAccountSessions(c.env, session.email, session);
     const sessions = (await Promise.all(observed.map(async entry =>
       await authService.sessionIsRevoked(entry.sessionId, { throwOnUnavailable: true }) ? null : entry
     ))).filter(entry => entry !== null);
-    sessions.sort((left, right) => Number(right.current) - Number(left.current) || right.lastActivityAt.localeCompare(left.lastActivityAt));
+    sessions.sort((left, right) => Number(right.current) - Number(left.current) || (right.lastActivityAt ?? '').localeCompare(left.lastActivityAt ?? ''));
     return c.json({ sessions, bulkSignOutAvailable: canRevokeOtherAccountSessions(c.env, session) });
   } catch {
     return c.json({ error: 'Account session inventory is unavailable' }, 503);
@@ -5669,7 +5677,7 @@ app.post('/me/sessions/logout', requireAuth, async c => {
       return c.json({ error: 'Specify a target session or the other-sessions scope' }, 400);
     }
     if (targetSessionId === session.sessionId) return c.json({ error: 'Use account sign-out for this device' }, 400);
-    const observed = await listObservedAccountSessions(c.env, session.email, session);
+    const observed = await listActiveAccountSessions(c.env, session.email, session);
     if (!observed.some(entry => entry.sessionId === targetSessionId)) return c.json({ error: 'Session not found' }, 404);
     if (!await revokeAccountSignIn(authService, targetSessionId)) return c.json({ error: 'Session revocation unavailable' }, 503);
     return c.json({ success: true });

@@ -16,7 +16,8 @@ import { transferTeamComputer } from './team-computer-transfer';
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { enrolledComputerIdentity, isProjectPhoneDeviceId } from './computer-identity';
 import { createPublicKey } from 'node:crypto';
-import { listAccountSessionsForTeamAdmin, type PasskeyEnv } from '../services/passkey-service';
+import { listActiveAccountSessions, type PasskeyEnv } from '../services/passkey-service';
+import type { SessionAuthorityEnv } from '../services/session-authority';
 
 function trustedTeamOrigin(request: Request): boolean {
   const target = new URL(request.url).origin;
@@ -48,7 +49,7 @@ async function inspect(env: TeamAccessEnv & GmailSendEnv, team: TeamDefinition, 
 }
 
 /** Consolidated human authentication; current team administrators manage invitations. */
-export const teamManagementApp = new Hono<{ Bindings: TeamNotificationMembershipEnv & GmailSendEnv & PasskeyEnv & { ENVIRONMENT?: string; USER_TUNNELS?: KVNamespace } }>();
+export const teamManagementApp = new Hono<{ Bindings: TeamNotificationMembershipEnv & GmailSendEnv & PasskeyEnv & SessionAuthorityEnv & { ENVIRONMENT?: string; USER_TUNNELS?: KVNamespace } }>();
 teamManagementApp.use('/api/team/*', async (c, next) => {
   const denied = authorizeTeamManagementActor(c); if (denied) return denied;
   c.header('Cache-Control', 'private, no-store');
@@ -159,17 +160,17 @@ teamManagementApp.get('/api/team/sessions', async c => {
   const authService = context.get('authService') as
     { sessionIsRevoked(sessionId: string, options: { throwOnUnavailable: true }): Promise<boolean> } | undefined;
   const emails = [...new Set(policy.members.filter(member => member.status === 'accepted')
-    .map(member => member.email.trim().toLowerCase()))].slice(0, 200);
+    .map(member => member.email.trim().toLowerCase()))];
   const members = await Promise.all(emails.map(async memberEmail => {
     try {
-      const observed = await listAccountSessionsForTeamAdmin(c.env, memberEmail);
+      const observed = await listActiveAccountSessions(c.env, memberEmail);
       const live = await Promise.all(observed.map(async entry =>
         authService && await authService.sessionIsRevoked(entry.sessionId, { throwOnUnavailable: true }) ? null : entry));
       const sessions = live.filter(entry => entry !== null)
         // Least privilege: administrators see where and how a member is signed in, never session ids or IP addresses.
         .map(({ createdAt, lastActivityAt, app, platform, deviceName, approximateLocation }) =>
           ({ createdAt, lastActivityAt, app, platform, deviceName, approximateLocation }))
-        .sort((left, right) => right.lastActivityAt.localeCompare(left.lastActivityAt));
+        .sort((left, right) => (right.lastActivityAt ?? '').localeCompare(left.lastActivityAt ?? ''));
       return { email: memberEmail, available: true, sessions };
     } catch {
       return { email: memberEmail, available: false, sessions: [] };
@@ -335,6 +336,22 @@ teamManagementApp.post('/api/team/access', async c => {
   let body: Record<string, unknown>;
   try { body = JSON.parse(text); } catch { return c.json({ error: 'Invalid access update' }, 400); }
   const actor = getTeamManagementActor(c)!;
+  if (body?.action === 'rename_team') {
+    const { teamId, teamName, expectedTeamName } = body;
+    if (Object.keys(body).sort().join(',') !== 'action,expectedTeamName,teamId,teamName' ||
+        !validTeamPoolIdentity(teamId) || typeof teamName !== 'string' || !teamName.trim() ||
+        teamName.length > 120 || /[\x00-\x1f\x7f]/.test(teamName) ||
+        typeof expectedTeamName !== 'string' || !expectedTeamName || expectedTeamName.length > 120)
+      return c.json({ error: 'Enter a valid team name.' }, 400);
+    const team = await teamDefinition(c.env, teamId);
+    if (!team || team.ownerUserId !== actor.userId)
+      return c.json({ error: 'Only the team owner can rename it.' }, 403);
+    const policy = await requestTeamPolicy<TeamPolicyView>(c.env, team, { action: 'view', email: actor.email });
+    if (!policy.canManage) return c.json({ error: 'Accepted team administrator required' }, 403);
+    const [renamed] = await accountTeamDirectory(c.env, { action: 'rename', actor, teamId, teamName, expectedTeamName });
+    if (!renamed) return c.json({ error: 'That name is already in use or the team name changed. Refresh Teams and try again.' }, 409);
+    return c.json(await inspect(c.env, renamed, actor.email, actor.userId));
+  }
   if (body?.action === 'move_device') {
     const fields = ['action', 'sourceTeamId', 'teamId', 'deviceId'];
     const { sourceTeamId, teamId, deviceId } = body;

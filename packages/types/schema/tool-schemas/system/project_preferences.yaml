@@ -7,6 +7,7 @@ $defs:
       action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, read_project_wiki, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback, inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, check_dev_swarm_range, rebuild_dev_runtime, stress_test_dev_swarm, inspect_dev_swarm_setup, set_dev_swarm_branches, set_dev_swarm_automation, list_credential_files, list_project_chats, start_merge_coordinator]}
       employee_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'}
       team_id: {type: string, maxLength: 200}
+      team_only: {type: boolean, description: Limit get_team_projects to registrations for the explicitly selected team.}
       project_id: {type: string, format: uuid, description: 'Stable registered project ID for opening a shared project, removal, local source adoption, or review on its original source computer.'}
       path: {type: string, minLength: 1, maxLength: 4096, description: 'Absolute project directory on this employee computer. Initialization creates missing directories and enables account sync.'}
       page: {type: string, minLength: 1, maxLength: 512, pattern: '^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,80}/)*[A-Za-z0-9][A-Za-z0-9_-]{0,80}\.md$', description: 'Page path relative to .aglit/wiki. Omit to open index.md when that page exists.'}
@@ -97,6 +98,7 @@ $defs:
             path: {type: string}
             enabled: {type: boolean}
             requires_mount: {type: boolean}
+            source_device_id: {type: string}
       sync_unavailable: {type: boolean}
       sync_error: {type: string, description: 'Why account sync is unavailable on this computer, when known.'}
       merge_coordinator:

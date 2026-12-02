@@ -22,7 +22,8 @@ function parse(raw){
  if(v.kind!==schema.properties.kind.const||!schema.properties.package.enum.includes(v.package)||!schema.properties.windowsSigningPolicy.enum.includes(v.windowsSigningPolicy))fail();
  const required=[...(v.package==='host-app'?['AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE','AGLIT_CUSTOMER_WINDOWS_OPENVMM_ASSETS','AGLIT_CUSTOMER_WINDOWS_CODEX_MSIX','AGLIT_CUSTOMER_WINDOWS_TRANSPORT_NODE']:[])];
  const desktopVmInput='AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT';
- const allowed=v.package==='desktop-app'&&v.windowsSigningPolicy==='signed'&&v.artifactSigning?[desktopVmInput]:required;
+ // Unsigned builds can carry the pinned payload. Only Artifact Signing can make it launchable.
+ const allowed=v.package==='desktop-app'&&(v.windowsSigningPolicy!=='signed'||v.artifactSigning)?[desktopVmInput]:required;
  object(v.inputs,required,allowed);const seen=new Set();
  for(const pin of Object.values(v.inputs)){object(pin,['path','sha256']);if(typeof pin.path!=='string'||pin.path.length>4096||!/^[A-Za-z]:\\/.test(pin.path)||/[\x00-\x1f\x7f]/.test(pin.path)||path.win32.resolve(pin.path).toLowerCase()!==pin.path.toLowerCase()||typeof pin.sha256!=='string'||!/^[a-f0-9]{64}$/.test(pin.sha256)||seen.has(pin.path.toLowerCase()))fail();seen.add(pin.path.toLowerCase());}
  if(v.windowsSigningPolicy==='signed'){

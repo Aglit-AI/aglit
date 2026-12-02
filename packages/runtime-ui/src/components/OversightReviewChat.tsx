@@ -2,7 +2,7 @@ import { NotificationActions } from './notifications/NotificationActions';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
-import { RuntimeAPI, type SendMessageAttachmentInput } from '../api/runtime-api';
+import { RuntimeAPI, runtimeAPI, type SendMessageAttachmentInput } from '../api/runtime-api';
 import { p1_todoTools } from '../generated/tool-client';
 import { useTaskQueryIdentity } from '../hooks/useTaskQueryIdentity';
 import { useUpdateTask } from '../hooks/useTasks';
@@ -13,6 +13,8 @@ import { completionProofs } from './tasks/completionProofPreference';
 import { executeTool } from '../hooks/useToolsAPI';
 import { ChatScreenStage, clearCardDraft, notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments, type StageChrome, useCardDraft } from './notifications/ChatScreenStage';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
+import { ChatMessageSender, MessageItem, type AssistantChainMessage } from './chat/text/TextMessageItem';
+import { getPersistedMessageSpeaker } from './chat/text/messageAuthor';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import type { ReviewChat, SendNotificationAction } from './approvalOversightModel';
 import { normalizeTodos } from './chat/dialog/useChatTodo';
@@ -28,16 +30,55 @@ const changeRequest = (reason: string) => [
   'Reopen or add to-dos for this, fix it, verify it in the real product, and mark each to-do done with new proof.',
 ].join('\n');
 
+function isOriginalUserPrompt(message: AssistantChainMessage) {
+  if (message.role !== 'user' || message.hidden) return false;
+  const speaker = getPersistedMessageSpeaker(message);
+  const { source, sourceDetail } = message.metadata ?? {};
+  return speaker?.kind !== 'agent' && speaker?.kind !== 'system' &&
+    !(source === 'p1_chat' && sourceDetail === 'background_task_execution') &&
+    source !== 'pending_todo_automation' && source !== 'task_message' && source !== 'task_lifecycle' &&
+    source !== 'tool_rejection_reason' && source !== 'agent_tool_withdrawal' && source !== 'user_tool_execution' &&
+    !(typeof message.content === 'string' && /^Hint:\s/.test(message.content));
+}
+
+async function readReviewTimeline({ deviceId, employeeId, sessionId }: ReviewChat, signal: AbortSignal) {
+  let messageOffset = 0;
+  let messageCursor: string | undefined;
+  let originalMessage: AssistantChainMessage | undefined;
+  for (;;) {
+    const { success, conversation } = await runtimeAPI.instance.getChat(sessionId, employeeId, {
+      includeMessages: true, includeToolExecutions: false, messageLimit: 50, messageOffset, messageCursor,
+    }, deviceId, { signal, revalidateAuthorization: true, timeoutMs: 10_000 });
+    if (success === false || !conversation || conversation.id !== sessionId ||
+        conversation.employeeId !== employeeId || conversation.sessionContext?.deviceId !== deviceId) {
+      throw new Error('The original chat could not be verified.');
+    }
+    originalMessage = conversation.messages.find(isOriginalUserPrompt) ?? originalMessage;
+    const { hasOlderMessages, nextMessageCursor, nextMessageOffset } = conversation.sessionContext;
+    if (!hasOlderMessages) return { conversation, originalMessage };
+    if (nextMessageCursor && nextMessageCursor !== messageCursor ||
+        !nextMessageCursor && typeof nextMessageOffset === 'number' && nextMessageOffset > messageOffset) {
+      messageCursor = nextMessageCursor ?? undefined;
+      messageOffset = nextMessageOffset ?? messageOffset + conversation.messages.length;
+    } else {
+      throw new Error('The original chat could not be loaded.');
+    }
+  }
+}
+
+const formatReviewTimestamp = (date: Date) => date.toLocaleString();
+
 /**
  * One Ready for Review task with the employee's summary. Complete accepts the
  * work and moves on; the chat input sends what should change back to the chat.
  * Both first check that the task is still open.
  */
-export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailable, onSend }: {
+export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailable, onSend, onDismissNotification }: {
   row: ReviewChat;
   chrome?: StageChrome;
   onCompleted: () => void;
   onUnavailable?: () => void;
+  onDismissNotification?: () => void;
   /** Sends behind the next card instead of waiting here. */
   onSend?: SendNotificationAction;
 }) {
@@ -58,6 +99,13 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   const attachmentKey = useAttachmentStorageKey(`notification-${sessionId}`, deviceId);
   const reviewMutation = useUpdateTask(deviceId ? { deviceId } : undefined);
 
+  const timeline = useQuery({
+    queryKey: ['notification-review-timeline', identity.key, deviceId, employeeId, sessionId],
+    enabled: identity.ready, staleTime: 60_000, retry: false,
+    queryFn: ({ signal }) => readReviewTimeline(row, signal),
+  }).data;
+  const originalMessage = timeline?.originalMessage;
+  const agentName = timeline?.conversation.agentName?.trim();
   const projectedTodos = useMemo(() => Array.isArray(row.todos) ? normalizeTodos(row.todos) : undefined, [row.todos]);
   const todos = useQuery({
     queryKey: ['notification-review-todos', identity.key, deviceId, employeeId, sessionId],
@@ -84,8 +132,11 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   }, [todosKnown, reviewable, sending, completedAt, onUnavailable]);
 
   const busy = sending || reviewMutation.isPending;
-  // Cancel Task, Reassign and Mark Complete behind Task Actions, as on every card.
-  const more = useTaskMoreActions({ row, disabled: busy, onSend, onResolved: onCompleted });
+  const canDecide = Boolean(taskId && reviewable);
+  const showDecisions = Boolean(canDecide || completedAt);
+  const more = useTaskMoreActions({
+    row, disabled: busy, taskActionsDisabled: !showDecisions, onSend, onResolved: onCompleted, onDismissNotification,
+  });
   /** False when a teammate already completed or cancelled this task. */
   const reviewOpen = async () => {
     if (!taskId) return false;
@@ -169,11 +220,17 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     }
   };
   const scope = { deviceId, employeeId, sessionId };
-  const canDecide = Boolean(taskId && reviewable);
 
   const card = <>
     {chrome.header}
+    {timeline && originalMessage && <div data-swipe-ignore className="min-w-0">
+      <MessageItem deviceId={deviceId} session={timeline.conversation}
+        item={{ data: originalMessage, timestamp: new Date(originalMessage.timestamp) }} index={0}
+        latestAssistantMessage={null} collapsedMessages={{}} onToggleMessageCollapsed={() => undefined}
+        formatTimestamp={formatReviewTimestamp} isSessionActive={false} wasSessionManuallyStopped={false} />
+    </div>}
     <div data-swipe-ignore className={notificationMessageClass}>
+      {agentName && <ChatMessageSender role="assistant" name={agentName} />}
       {todoItems ? <>
         <p><strong>Done:</strong> {completed.length === 0 ? 'No to-dos marked complete.' :
           completed.slice(0, 2).map(item => item.completionSummary || item.content).join('; ')}</p>
@@ -186,27 +243,28 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     </div>
     {todos.isError && !todoItems && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">To-dos could not be loaded.</p>}
     <NotificationActions>
-    {(canDecide || completedAt) && <div className="space-y-2">
-      {/* The decision this card waits for: two buttons, the filled one completes. */}
+    {(showDecisions || onDismissNotification) && <div className="space-y-2">
       <div className="flex items-center justify-end gap-2">
         <div className="mr-auto">{more.trigger}</div>
-        <button type="button" disabled={busy} aria-expanded={changesOpen} onClick={() => {
-          if (changesOpen) {
-            setChangesOpen(false);
-            return;
-          }
-          flushSync(() => setChangesOpen(true));
-          changesInputRef.current?.focus();
-        }}
-          className={`${glassButtonClass} shrink-0`}>
-          Request changes
-        </button>
-        <button type="button" disabled={busy} onClick={complete} className={`${glassButtonClass} ${glassPrimaryClass} shrink-0`}>
-          Mark Complete
-        </button>
+        {showDecisions && <>
+          <button type="button" disabled={busy} aria-expanded={changesOpen} onClick={() => {
+            if (changesOpen) {
+              setChangesOpen(false);
+              return;
+            }
+            flushSync(() => setChangesOpen(true));
+            changesInputRef.current?.focus();
+          }}
+            className={`${glassButtonClass} shrink-0`}>
+            Request changes
+          </button>
+          <button type="button" disabled={busy} onClick={complete} className={`${glassButtonClass} ${glassPrimaryClass} shrink-0`}>
+            Mark Complete
+          </button>
+        </>}
       </div>
       {more.panel}
-      {changesOpen && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
+      {showDecisions && changesOpen && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
         inputRef={changesInputRef}
         attachmentStorageKey={attachmentKey} followUpMessage={reason} onMessageChange={setReason}
         onSendClick={() => void sendChanges()}
