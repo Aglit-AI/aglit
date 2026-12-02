@@ -442,6 +442,15 @@ At initial implementation review, live native Public API, Desktop and Host worke
 
 ## Remote viewing and registration
 
+Projects → Pipelines keeps the project picker available and reads the selected
+registered project on the chosen computer. The read uses the project ID and
+matches repository records against the original project's Git origin. A separate
+controller can verify the origin with the source computer over the existing
+encrypted project catalog channel. It receives a digest and the exact project
+binding. Setup runs on the original project computer. A held controller's local
+history is viewable with a hold notice and disabled controls. Select the active
+controller to view live runs.
+
 The New Pipeline dialog selects an authorized employee device and a Git repository URL (SSH preferred), with an optional tracked branch. The device uses its existing SSH identity and host verification; the browser does not collect Git credentials.
 
 The dedicated `GET /users/me/remote-pipeline-devices` account endpoint returns only freshly authorized device destinations and the authenticated account. The browser uses the shared scoped Remote Access transport to authenticate each destination, verify its enrolled identity, and decrypt its pipeline catalog. `GET /remote-access/api/pipelines?deviceId=…` routes the protected encrypted catalog read to that exact device; the old unscoped remote route returns `410`. Runtime definitions, run records, agent references, and terminal logs never become Worker-readable plaintext. Offline and unreadable devices remain explicitly unavailable.

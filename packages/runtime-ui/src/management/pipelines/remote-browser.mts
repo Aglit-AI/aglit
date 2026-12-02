@@ -15,9 +15,10 @@ import { getRemoteRuntime } from '../../config/remote-runtime';
 type Device = { deviceId: string; employeeId?: string; name: string; platform?: string };
 type Catalog = { devices: Device[]; nativeSelf?: { deviceId: string; employeeId: string } };
 type Json = Record<string, any>;
-export function mountPipelineRemote(root: Document | ShadowRoot, client: { executeTool: typeof executeTool; requestScopedRemoteRaw: typeof requestScopedRemoteRaw; scopeIdentity: () => string; connectionWarning?: (deviceId: string) => string | undefined }) {
-const host = window as unknown as { aglitPipelineBrowserStart?: () => void; aglitPipelineRemote?: unknown };
+export function mountPipelineRemote(root: Document | ShadowRoot, client: { executeTool: typeof executeTool; requestScopedRemoteRaw: typeof requestScopedRemoteRaw; scopeIdentity: () => string; connectionWarning?: (deviceId: string) => string | undefined }, projectScope: { projectId: string; deviceId?: string }) {
+const host = window as unknown as { aglitPipelineRemote?: unknown };
 
+const listeners = new AbortController();
 let account: string | null = null, epoch = 0, catalog: Catalog | null = null;
 let pendingCatalog: Promise<Catalog> | null = null;
 const views = new Map<string, Json>();
@@ -87,11 +88,16 @@ async function loadCatalog(): Promise<Catalog> {
   }
   account = identity; catalog = next; return next;
 }
+function projectDevice(current: Catalog) {
+  const selectedId = projectScope.deviceId || current.nativeSelf?.deviceId || extractRemoteDeviceRouteParams(location.pathname)?.deviceId;
+  return current.devices.find(device => device.deviceId === selectedId);
+}
+const projectActions = new Set(['list', 'inspect_repository', 'register_repository']);
 async function pipeline<T>(device: Device, action: string, args: Json = {}, signal?: AbortSignal): Promise<T> {
   const expectedEpoch = epoch, identity = client.scopeIdentity(); assertScope(device.deviceId, expectedEpoch); signal?.throwIfAborted();
   const nativeSelf = isElectronDesktopContext() && !getRemoteRuntime().enabled && account === identity &&
     catalog?.nativeSelf?.deviceId === device.deviceId && catalog.nativeSelf.employeeId === device.employeeId;
-  const result = await client.executeTool({ toolName: 'p1_pipeline', args: { action, ...args },
+  const result = await client.executeTool({ toolName: 'p1_pipeline', args: { action, ...args, ...(projectActions.has(action) ? { project_id: projectScope.projectId } : {}) },
     // deviceId selects the remote transport. The exact native owner uses its
     // existing authenticated tool bridge, with the employee selector preserved.
     ...(nativeSelf ? {} : { deviceId: device.deviceId }), employeeId: device.employeeId, persistExecution: false, signal,
@@ -99,6 +105,8 @@ async function pipeline<T>(device: Device, action: string, args: Json = {}, sign
   signal?.throwIfAborted(); assertScope(device.deviceId, expectedEpoch);
   if (identity !== client.scopeIdentity()) throw Error('Employee access changed. Refresh to retry.');
   if (!result.success || result.isError || result.deferred) throw Error(result.error || 'Pipeline operation could not be confirmed. Inspect saved state.');
+  if (action === 'list' && (result.data as Json | undefined)?.projectId !== projectScope.projectId)
+    throw Error('Update Aglit on this computer to view pipelines for the selected project.');
   return result.data as T;
 }
 const id = (device: Device, pipeline: Json) => 'device:' + device.deviceId + ':' + pipeline.id;
@@ -232,10 +240,11 @@ async function aggregate(options?: RefreshOptions) {
   const controller = new AbortController();
   const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
   const initialAccount = account;
-  const selectedDeviceId = extractRemoteDeviceRouteParams(location.pathname)?.deviceId;
+  const selectedDeviceId = projectScope.deviceId || extractRemoteDeviceRouteParams(location.pathname)?.deviceId;
   const selectedDeviceUnavailable = () => selectedDeviceId && client.connectionWarning?.(selectedDeviceId);
   let aggregateEpoch = epoch, accepting = true, catalogReady = false, received = false;
   const failures: string[] = [];
+  let notice = '';
   const snapshot = () => ({ readAt: new Date().toISOString(), pipelines: [...(catalogReady ? views.values() : [])],
     runnerActivity: (catalogReady ? [...deviceActivity.values()].flat() : []).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100)
       .map(({ ownerKey, ...row }) => ({ ...row, packagePath: row.packagePath ?? (ownerKey ? owners.get(ownerKey)?.pipeline.packagePath : undefined) })) });
@@ -245,7 +254,7 @@ async function aggregate(options?: RefreshOptions) {
   };
   const publish = () => {
     check();
-    renderConnectionStatus(failures);
+    renderConnectionStatus(notice ? [...failures, notice] : failures);
     if (received) options?.onProgress?.(snapshot());
   };
   const devices = async () => {
@@ -267,63 +276,65 @@ async function aggregate(options?: RefreshOptions) {
     if (initialAccount !== null && initialAccount !== account) throw Error('Employee access changed. Refresh to read current pipelines.');
     aggregateEpoch = epoch; catalogReady = true; received = true;
     publish();
-    const queue = [...current.devices].sort((a, b) => Number(b.deviceId === selectedDeviceId) - Number(a.deviceId === selectedDeviceId));
-    await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => {
-      while (queue.length && !signal.aborted && accepting && epoch === aggregateEpoch) {
-        const device = queue.shift()!;
-        const deviceSignal = AbortSignal.any([signal, AbortSignal.timeout(20000)]);
-        try {
-          const result = await waitForRefresh(pipeline<Json>(device, 'list', {}, deviceSignal), deviceSignal);
-          check();
-          if (result.deviceId !== device.deviceId || !Array.isArray(result.pipelines)) throw Error('Pipeline device identity mismatch.');
-          const activity: Activity[] = [];
-          if (result.permissions?.manage === true && Array.isArray(result.runnerActivity)) {
-            for (const row of result.runnerActivity.slice(0, 84)) {
-              if (row?.deviceId !== device.deviceId || typeof row.id !== 'string' || typeof row.nodeKey !== 'string' ||
-                  typeof row.sourceCommit !== 'string' || typeof row.createdAt !== 'string' || !Number.isFinite(Date.parse(row.createdAt)) ||
-                  !['agent', 'command'].includes(row.kind) ||
-                  !['preparing', 'running', 'waiting', 'succeeded', 'failed', 'interrupted'].includes(row.status)) continue;
-              const ownerKey = isPipelineDeviceId(row.sourceDeviceId) && typeof row.pipelineId === 'string'
-                ? id({ ...device, deviceId: row.sourceDeviceId }, { id: row.pipelineId }) : undefined;
-              activity.push({ id: row.id, runnerName: device.name, nodeKey: row.nodeKey, sourceCommit: row.sourceCommit, ownerKey,
-                packagePath: typeof row.packagePath === 'string' ? row.packagePath : undefined,
-                createdAt: row.createdAt, kind: row.kind, status: row.status, executionStarted: row.executionStarted === true,
-                startedAt: typeof row.startedAt === 'string' ? row.startedAt : undefined,
-                completedAt: typeof row.completedAt === 'string' ? row.completedAt : undefined,
-                closureConfirmed: row.closureConfirmed === true });
-            }
-          }
-          deviceActivity.set(device.deviceId, activity);
-          const present = new Set<string>();
-          for (const pipeline of result.pipelines) {
-            const key = id(device, pipeline); present.add(key); owners.set(key, { device, pipeline });
-            const latest = pipeline.currentRun;
-            const projected = project(device, pipeline, latest, aggregateEpoch);
-            views.set(key, { definition: { id: key, name: pipeline.name, description: pipelineDescription(device, pipeline),
-              packageName: pipeline.packagePath, steps: projected.steps, stages: projected.stages, config: projected.config, layout: projected.configurationError ? [] : pipelineStages(latest?.config || pipeline.config),
-              targetMetadata: latest?.targetMetadata || pipeline.targetMetadata || [] }, runnerId: device.deviceId, targetId: pipeline.id,
-              reportKey: 'device-pipeline:' + device.deviceId, status: pipeline.currentRunUnavailable || projected.configurationError ? 'unknown' : projected.run?.status || 'queued',
-              ...((pipeline.configurationError || projected.configurationError) ? {configurationError:String(pipeline.configurationError || projected.configurationError).slice(0,2000)} : {}),
-              available: !pipeline.currentRunUnavailable && !pipeline.configurationError && !projected.configurationError, reportedAt: pipeline.currentRunUnavailable ? null : new Date().toISOString(), intervalSeconds: 15,
-              run: projected.run, attempts: projected.attempts, attemptsTruncated: false,
-              controlMode: 'configuration', management: { canManage: result.permissions?.manage === true, canCancelRun: result.permissions?.cancelRun === true,
-                canCancelStep: result.permissions?.cancelStep === true, sourceCommit: pipeline.sourceCommit,
-                gates: pipeline.gates || {}, revision: pipeline.gateRevision || 0,
-                ...(pipeline.activeRunId ? {activeRunId:pipeline.activeRunId} : {}), ...(Array.isArray(pipeline.openRunIds) ? {openRunIds:pipeline.openRunIds} : {}),
-                ...(pipeline.stageCandidates ? {stageCandidates:pipeline.stageCandidates} : {}), ...(pipeline.stageDeployed ? {stageDeployed:pipeline.stageDeployed} : {}), ...(pipeline.lastRunId ? {lastRunId:pipeline.lastRunId} : {}),
-                ...(pipeline.pendingSourceCommit ? {pendingSourceCommit:pipeline.pendingSourceCommit} : {}), ...(pipeline.lastRequestId ? {lastRequestId:pipeline.lastRequestId} : {}) },
-              target: null, gates: [], recoveries: [], builds: [] });
-          }
-          for (const [key, owner] of owners) if (owner.device.deviceId === device.deviceId && !present.has(key)) { owners.delete(key); views.delete(key); }
-        } catch (error) {
-          if (signal.aborted || !accepting || epoch !== aggregateEpoch) return;
-          if (!isEmployeeConnectionError(error) && !client.connectionWarning?.(device.deviceId))
-            failures.push(device.name + ': ' + (error instanceof Error ? error.message : 'Unavailable'));
-          if ([401, 403].includes((error as {status?: number})?.status ?? 0)) forgetDevice(device.deviceId, false);
+    const device = projectDevice(current);
+    if (!device) {
+      failures.push('The project computer is unavailable.');
+      publish();
+      return;
+    }
+    const deviceSignal = AbortSignal.any([signal, AbortSignal.timeout(20000)]);
+    try {
+      const result = await waitForRefresh(pipeline<Json>(device, 'list', {}, deviceSignal), deviceSignal);
+      check();
+      if (result.deviceId !== device.deviceId || !Array.isArray(result.pipelines)) throw Error('Pipeline device identity mismatch.');
+      notice = typeof result.notice === 'string' ? result.notice : '';
+      const registration = root.querySelector<HTMLButtonElement>('#new-pipeline');
+      if (registration) registration.hidden = result.canRegisterProject !== true || Boolean(notice);
+      const activity: Activity[] = [];
+      if (result.permissions?.manage === true && Array.isArray(result.runnerActivity)) {
+        for (const row of result.runnerActivity.slice(0, 84)) {
+          if (row?.deviceId !== device.deviceId || typeof row.id !== 'string' || typeof row.nodeKey !== 'string' ||
+              typeof row.sourceCommit !== 'string' || typeof row.createdAt !== 'string' || !Number.isFinite(Date.parse(row.createdAt)) ||
+              !['agent', 'command'].includes(row.kind) ||
+              !['preparing', 'running', 'waiting', 'succeeded', 'failed', 'interrupted'].includes(row.status)) continue;
+          const ownerKey = isPipelineDeviceId(row.sourceDeviceId) && typeof row.pipelineId === 'string'
+            ? id({ ...device, deviceId: row.sourceDeviceId }, { id: row.pipelineId }) : undefined;
+          activity.push({ id: row.id, runnerName: device.name, nodeKey: row.nodeKey, sourceCommit: row.sourceCommit, ownerKey,
+            packagePath: typeof row.packagePath === 'string' ? row.packagePath : undefined,
+            createdAt: row.createdAt, kind: row.kind, status: row.status, executionStarted: row.executionStarted === true,
+            startedAt: typeof row.startedAt === 'string' ? row.startedAt : undefined,
+            completedAt: typeof row.completedAt === 'string' ? row.completedAt : undefined,
+            closureConfirmed: row.closureConfirmed === true });
         }
-        publish();
       }
-    }));
+      deviceActivity.set(device.deviceId, activity);
+      const present = new Set<string>();
+      for (const pipeline of result.pipelines) {
+        const key = id(device, pipeline); present.add(key); owners.set(key, { device, pipeline });
+        const latest = pipeline.currentRun;
+        const projected = project(device, pipeline, latest, aggregateEpoch);
+        views.set(key, { definition: { id: key, name: pipeline.name, description: pipelineDescription(device, pipeline),
+          packageName: pipeline.packagePath, steps: projected.steps, stages: projected.stages, config: projected.config, layout: projected.configurationError ? [] : pipelineStages(latest?.config || pipeline.config),
+          targetMetadata: latest?.targetMetadata || pipeline.targetMetadata || [] }, runnerId: device.deviceId, targetId: pipeline.id,
+          reportKey: 'device-pipeline:' + device.deviceId, status: pipeline.currentRunUnavailable || projected.configurationError ? 'unknown' : projected.run?.status || 'queued',
+          ...((pipeline.configurationError || projected.configurationError) ? {configurationError:String(pipeline.configurationError || projected.configurationError).slice(0,2000)} : {}),
+          available: !pipeline.currentRunUnavailable && !pipeline.configurationError && !projected.configurationError, reportedAt: pipeline.currentRunUnavailable ? null : new Date().toISOString(), intervalSeconds: 15,
+          run: projected.run, attempts: projected.attempts, attemptsTruncated: false,
+          controlMode: 'configuration', management: { canManage: !pipeline.admissionHold && result.permissions?.manage === true, canCancelRun: !pipeline.admissionHold && result.permissions?.cancelRun === true,
+            canCancelStep: !pipeline.admissionHold && result.permissions?.cancelStep === true, sourceCommit: pipeline.sourceCommit,
+            gates: pipeline.gates || {}, revision: pipeline.gateRevision || 0,
+            ...(pipeline.activeRunId ? {activeRunId:pipeline.activeRunId} : {}), ...(Array.isArray(pipeline.openRunIds) ? {openRunIds:pipeline.openRunIds} : {}),
+            ...(pipeline.stageCandidates ? {stageCandidates:pipeline.stageCandidates} : {}), ...(pipeline.stageDeployed ? {stageDeployed:pipeline.stageDeployed} : {}), ...(pipeline.lastRunId ? {lastRunId:pipeline.lastRunId} : {}),
+            ...(pipeline.pendingSourceCommit ? {pendingSourceCommit:pipeline.pendingSourceCommit} : {}), ...(pipeline.lastRequestId ? {lastRequestId:pipeline.lastRequestId} : {}) },
+          target: null, gates: [], recoveries: [], builds: [] });
+      }
+      for (const [key, owner] of owners) if (owner.device.deviceId === device.deviceId && !present.has(key)) { owners.delete(key); views.delete(key); }
+    } catch (error) {
+      if (signal.aborted || !accepting || epoch !== aggregateEpoch) return;
+      failures.push(client.connectionWarning?.(device.deviceId) || (error instanceof Error ? error.message : 'The Pipeline computer is unavailable.'));
+      if ([401, 403].includes((error as {status?: number})?.status ?? 0)) forgetDevice(device.deviceId, false);
+    }
+    publish();
   };
   try {
     check();
@@ -336,7 +347,7 @@ async function aggregate(options?: RefreshOptions) {
   for (const [key, value] of attempts) if (!owners.has(id(value.device, value.pipeline))) attempts.delete(key);
   while (runs.size > 256) runs.delete(runs.keys().next().value!);
   while (attempts.size > 2048) attempts.delete(attempts.keys().next().value!);
-  renderConnectionStatus(failures);
+  renderConnectionStatus(notice ? [...failures, notice] : failures);
   if (!received) throw Error(failures.join(' · ') || 'Pipeline response is unavailable.');
   return snapshot();
 }
@@ -408,7 +419,7 @@ async function api(name: string, body?: unknown, query = '', parameters: Record<
     const access = await pipeline<Json>(owner.device, 'list');
     assertScope(owner.device.deviceId, requestEpoch);
     const current = access.pipelines?.find((item: Json) => item.id === owner.pipeline.id);
-    if (access.permissions?.manage !== true || !(Array.isArray(current?.openRunIds) ? current.openRunIds : [current?.activeRunId]).includes(parameters.runId))
+    if (access.permissions?.manage !== true || current?.admissionHold || !(Array.isArray(current?.openRunIds) ? current.openRunIds : [current?.activeRunId]).includes(parameters.runId))
       throw Error('Pipeline ownership or active run changed. Refresh before cancelling.');
     const run = await pipeline<Json>(owner.device, 'get_run', { pipelineId: owner.pipeline.id, runId: parameters.runId });
     assertScope(owner.device.deviceId, requestEpoch);
@@ -432,21 +443,21 @@ async function api(name: string, body?: unknown, query = '', parameters: Record<
   }
   if (name === 'devicePromote') {
     const owner = owners.get(parameters.pipelineId);
-    if (!owner || !body || typeof body !== 'object' || Array.isArray(body)) throw Error('Pipeline candidate is unavailable.');
+    if (!owner || owner.pipeline.admissionHold || !body || typeof body !== 'object' || Array.isArray(body)) throw Error('Pipeline candidate is unavailable.');
     const value = await pipeline<Json>(owner.device, 'promote', { ...body, pipeline_id: owner.pipeline.id });
     assertScope(owner.device.deviceId, requestEpoch);
     return { handled: true, value };
   }
   if (name === 'deviceDeploy') {
     const owner = owners.get(parameters.pipelineId);
-    if (!owner || !body || typeof body !== 'object' || Array.isArray(body)) throw Error('Pipeline candidate is unavailable.');
+    if (!owner || owner.pipeline.admissionHold || !body || typeof body !== 'object' || Array.isArray(body)) throw Error('Pipeline candidate is unavailable.');
     const value = await pipeline<Json>(owner.device, 'deploy', { ...body, pipelineId: owner.pipeline.id });
     assertScope(owner.device.deviceId, requestEpoch);
     return { handled: true, value };
   }
   if (['deviceRun', 'deviceGate', 'deviceRetry', 'deviceCancelRun', 'deviceCancelStep'].includes(name)) {
     const owner = owners.get(parameters.pipelineId);
-    if (!owner) throw Error('Pipeline owner is unavailable. Refresh before changing it.');
+    if (!owner || owner.pipeline.admissionHold) throw Error('Use the active Pipeline controller to change this pipeline.');
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw Error('Invalid pipeline operation.');
     const action = name === 'deviceRun' ? 'request_run' : name === 'deviceGate' ? 'set_gate'
       : name === 'deviceCancelRun' ? 'cancel_run' : name === 'deviceCancelStep' ? 'cancel_command' : 'retry_command';
@@ -505,6 +516,7 @@ async function api(name: string, body?: unknown, query = '', parameters: Record<
 function setupRegistration() {
   const button = root.querySelector('#new-pipeline') as HTMLButtonElement | null;
   if (!button) return;
+  button.hidden = true;
   const dialog = document.createElement('dialog'); dialog.className = 'pipeline-registration';
   const form = document.createElement('form');
   const heading = document.createElement('h2'); heading.textContent = 'New Pipeline';
@@ -541,8 +553,8 @@ function setupRegistration() {
       const result = await pipeline<Json>(device, 'list');
       assertScope(device.deviceId, checkedEpoch);
       if (revision !== selectionRevision || employee.value !== device.deviceId || !dialog.open || busy) return;
-      if (result.permissions?.manage !== true) {
-        status.textContent = 'You can view pipelines on this device. Its owner must register repositories.';
+      if (result.canRegisterProject !== true || result.notice) {
+        status.textContent = 'Initialize pipelines on the original project computer.';
         return;
       }
       permission = { deviceId, epoch: checkedEpoch, revision };
@@ -560,22 +572,21 @@ function setupRegistration() {
   window.addEventListener('aglit:pipeline-access-revoked', () => {
     selectionRevision++; permission = null; inspect.disabled = true; invalidate();
     if (dialog.open && !busy) status.textContent = 'Employee access changed. Select an available device to retry.';
-  });
-  type PipelineSource = { deviceId: string; repositoryUrl: string; branch: string; name: string };
-  const open = async (prefill?: PipelineSource) => {
+  }, { signal: listeners.signal });
+  const open = async () => {
     if (busy) return;
     dialog.showModal(); invalidate(); inspect.disabled = true; permission = null;
     const revision = ++dialogRevision; selectionRevision++;
-    status.textContent = 'Loading employee devices…'; employee.replaceChildren();
+    status.textContent = 'Loading the project computer…'; employee.replaceChildren();
     try {
       const result = await discover();
       if (!dialog.open || revision !== dialogRevision) return;
-      for (const device of result.devices) { const option = document.createElement('option'); option.value = device.deviceId; option.textContent = device.name + (device.platform ? ' · ' + device.platform : ''); employee.append(option); }
-      if (!result.devices.length) { status.textContent = 'No employee devices are available to your account.'; return; }
-      if (prefill) { employee.value = prefill.deviceId; repository.value = prefill.repositoryUrl; branch.value = prefill.branch; }
+      const device = projectDevice(result);
+      if (!device) { status.textContent = 'The project computer is unavailable.'; return; }
+      const option = document.createElement('option');
+      option.value = device.deviceId; option.textContent = device.name;
+      employee.append(option);
       await check();
-      // A project suggestion goes straight to discovery; Initialize stays an explicit click.
-      if (prefill && permission && dialog.open && revision === dialogRevision) await inspectRepository();
     } catch (error) { if (dialog.open && revision === dialogRevision) status.textContent = error instanceof Error ? error.message : 'Unable to load devices.'; }
   };
   button.onclick = () => void open();
@@ -625,7 +636,7 @@ function setupRegistration() {
       if (!device) throw Error('The selected employee device is no longer available to your account.');
       const operationEpoch = epoch, result = await pipeline<Json>(device, 'list');
       assertScope(device.deviceId, operationEpoch);
-      if (result.permissions?.manage !== true) throw Error('Pipeline management permission is no longer available on this device.');
+      if (result.canRegisterProject !== true || result.notice) throw Error('Pipeline setup is unavailable on this computer.');
       if (employee.value !== selectedDeviceId || !dialog.open) throw Error('The selected device changed. Select it again before creating a pipeline.');
       if (snapshot.identity !== client.scopeIdentity() || snapshot.deviceId !== device.deviceId || snapshot.employeeId !== device.employeeId)
         throw Error('Employee access changed. Discover Pipeline files again.');
@@ -652,49 +663,7 @@ function setupRegistration() {
       }
     }
   };
-  // The project page publishes its checkout's origin. When the device has no
-  // repository for it, offer the same discovery and explicit Initialize step
-  // instead of making the owner type the repository into New Pipeline.
-  const banner = document.createElement('div'); banner.setAttribute('role', 'status');
-  banner.style.cssText = 'display:none;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:12px 16px;margin:0 0 16px;border:1px solid rgba(127,127,127,.35);border-radius:12px';
-  const bannerText = document.createElement('p'); bannerText.style.margin = '0';
-  const bannerButton = document.createElement('button'); bannerButton.type = 'button'; bannerButton.textContent = 'Find pipeline files';
-  banner.append(bannerText, bannerButton);
-  root.querySelector('#pipeline-list')?.before(banner);
-  // github.com/owner/repo for SSH, scp-style and https origins.
-  const identity = (url: string) => url.trim().toLowerCase().replace(/^[a-z+]+:\/\//, '').replace(/^[^@/]+@/, '')
-    .replace(/:(?!\d)/, '/').replace(/\.git\/?$/, '').replace(/\/+$/, '');
-  let suggestion: PipelineSource | null = null, suggestionRevision = 0;
-  // Dev's web server sets this (scripts/dev/start-private-dev-web.cjs).
-  const suggestionsHidden = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_AGLIT_HIDE_PIPELINE_SUGGESTIONS === '1';
-  const suggest = async () => {
-    const revision = ++suggestionRevision; banner.style.display = 'none';
-    const source = (window as unknown as { __aglitProjectPipelineSource?: PipelineSource | null }).__aglitProjectPipelineSource;
-    if (suggestionsHidden || !banner.isConnected || !source?.deviceId || !source.repositoryUrl) return;
-    try {
-      const devices = (await discover()).devices;
-      const device = devices.find(value => value.deviceId === source.deviceId);
-      if (!device) return;
-      const wanted = identity(source.repositoryUrl);
-      const matching = (listed: Json | null) => ((listed?.repositories || []) as Json[])
-        .filter(value => typeof value.repositoryUrl === 'string' && identity(value.repositoryUrl) === wanted);
-      const running = (listed: Json | null) => matching(listed).some(value => Array.isArray(value.pipelineIds) && value.pipelineIds.length > 0);
-      // Every computer that registers a repository polls and builds it, so a
-      // second orchestrator would duplicate every run. Check all of them.
-      const lists = await Promise.all(devices.map(value => pipeline<Json>(value, 'list').catch(() => null)));
-      const listed = lists[devices.indexOf(device)];
-      if (revision !== suggestionRevision || listed?.permissions?.manage !== true || lists.some(running)) return;
-      const matches = matching(listed);
-      suggestion = source;
-      bannerText.textContent = source.name + (matches.length ? ' is connected on ' : ' has no Pipelines set up on ') + (device.name || 'this device') +
-        (matches.length ? ' but has no Pipelines yet.' : '.') + ' Find its .aglit/pipelines.yaml files to enable them.';
-      banner.style.display = 'flex';
-    } catch { /* The list and New Pipeline stay available. */ }
-  };
-  bannerButton.onclick = () => { if (suggestion) void open(suggestion); };
-  window.addEventListener('aglit:project-pipeline-source', () => void suggest());
-  window.addEventListener('aglit:pipelines-changed', () => void suggest());
-  void suggest();
+
 }
 const remote = { api, pageRoutes,
   chatUrl: (employeeId: string, sessionId: string, deviceId: string) =>
@@ -705,8 +674,9 @@ const remote = { api, pageRoutes,
 host.aglitPipelineRemote = remote;
 setupRegistration();
 return { remote, dispose: () => {
+  listeners.abort();
   epoch++; account = null; catalog = null;
-  views.clear(); owners.clear(); runs.clear(); attempts.clear();
+  views.clear(); owners.clear(); runs.clear(); attempts.clear(); deviceActivity.clear();
   for (const dialog of root.querySelectorAll('dialog')) (dialog as HTMLDialogElement).close();
   if (host.aglitPipelineRemote === remote) delete host.aglitPipelineRemote;
 } };

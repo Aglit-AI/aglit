@@ -97,15 +97,15 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
     ?? (explicitSelection && (selectedCatalogFailed || loadingProjects) ? undefined : projects[0]);
 
   const history = useQuery({
-    queryKey: ['deploys-steps', identity.key, account, selected?.deviceId, selected?.employeeId],
+    queryKey: ['deploys-steps', identity.key, account, selected?.deviceId, selected?.employeeId, selected?.id],
     enabled: enabled && Boolean(selected), staleTime: 30_000, refetchInterval: 60_000, retry: false,
     queryFn: async (): Promise<StepRow[]> => {
       const computer = selected;
       if (!computer) return [];
-      const result = await executeTool({ toolName: 'p1_pipeline', args: { action: 'list' }, ...hidden(computer),
+      const result = await executeTool({ toolName: 'p1_pipeline', args: { action: 'list', project_id: computer.id }, ...hidden(computer),
         x_aglit_ai_tool_reason: 'Show recent Pipeline steps' } as Parameters<typeof executeTool>[0]);
-      const data = result.data as { pipelines?: unknown } | undefined;
-      if (!result.success || result.isError || result.deferred || !Array.isArray(data?.pipelines)) {
+      const data = result.data as { pipelines?: unknown; projectId?: string } | undefined;
+      if (!result.success || result.isError || result.deferred || data?.projectId !== computer.id || !Array.isArray(data.pipelines)) {
         throw new Error('Pipeline history unavailable');
       }
       const pipelines = data.pipelines as Array<Record<string, any>>;
@@ -147,8 +147,8 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
       {selected && history.isError && <DeploysReadError label="Pipeline steps unavailable" failures={[{ query: history, computer: selected }]} />}
       {selected && !steps.length && !history.isError && <p className="py-8 text-center text-sm text-[var(--aglit-color-secondary)]">
         {history.isPending ? 'Loading steps…' : 'No Pipeline steps yet.'}</p>}
-      {steps.map(step => <a key={step.key} href={`/projects?settings=pipelines&deviceId=${encodeURIComponent(step.deviceId)}`}
-        onClick={event => { event.preventDefault(); openPipelines(step.deviceId); }}
+      {selected && steps.map(step => <a key={step.key} href={`/projects?${new URLSearchParams({ view: 'pipelines', project: selected.path })}`}
+        onClick={event => { event.preventDefault(); onNavigate?.(); openProject(selected, 'pipelines'); }}
         className="flex gap-3 border-b border-[var(--aglit-color-border)] px-2 py-3 hover:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500">
         <StepIcon outcome={step.outcome} />
         <div className="min-w-0 flex-1">
@@ -188,15 +188,6 @@ function StepIcon({ outcome }: { outcome: StepRow['outcome'] }) {
   if (outcome === 'failed') return <span className={`${base} bg-[var(--aglit-color-danger)] text-white`}><X size={12} aria-label="Failed" /></span>;
   if (outcome === 'running') return <span className={`${base} text-[var(--aglit-color-secondary)]`}><Loader2 size={14} className="animate-spin" aria-label="Running" /></span>;
   return <span className={`${base} text-[var(--aglit-color-secondary)]`}><Circle size={12} aria-label="Waiting" /></span>;
-}
-
-/** Opens the existing Pipelines page, where promotion keeps every gate and approval. */
-function openPipelines(deviceId?: string) {
-  const url = new URL(window.location.href);
-  url.searchParams.set('settings', 'pipelines');
-  if (deviceId) url.searchParams.set('deviceId', deviceId); else url.searchParams.delete('deviceId');
-  window.history.pushState(window.history.state, '', url.pathname + url.search + url.hash);
-  window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
 }
 
 /** Opens a project page tab for the chosen project on its own computer. */

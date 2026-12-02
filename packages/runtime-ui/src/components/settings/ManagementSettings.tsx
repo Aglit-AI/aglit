@@ -44,7 +44,9 @@ function computerPickerLabel(device: RemoteHeaderDeviceOption | undefined, emplo
 }
 
 /** The existing administration views share the app's origin, session and device-key store. */
-export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
+export function ManagementSettings({ view, pipelineProjectId, pipelineDeviceId }: {
+  view: 'teams' | 'pipelines'; pipelineProjectId?: string; pipelineDeviceId?: string;
+}) {
   const [securityChange,setSecurityChange] = useState<{snapshot:TeamSecuritySnapshot;required:boolean;teamName:string;resolve:(value:TeamSecuritySnapshot)=>void;reject:(error:Error)=>void}|null>(null);
   const container = useRef<HTMLDivElement>(null);
   const [enrollingTeam, setEnrollingTeam] = useState<{ id: string; name: string } | null>(null);
@@ -89,8 +91,9 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
     root.append(compact, documentModel.querySelector('main')!.cloneNode(true));
     const components = () => managementComponents(root);
     if (view === 'pipelines') {
+      if (!pipelineProjectId) return;
       const connection = mountPipelineRemote(root, { executeTool, requestScopedRemoteRaw, scopeIdentity: () => JSON.stringify([getRemoteUserEmail(), useRemoteScopeStore.getState().cacheEpoch]),
-        connectionWarning: id => warningsRef.current.get(id) });
+        connectionWarning: id => warningsRef.current.get(id) }, { projectId: pipelineProjectId, deviceId: pipelineDeviceId });
       const dispose = pipelineBrowser([], components, root);
       return () => { dispose(); connection.dispose(); root.replaceChildren(); };
     }
@@ -275,7 +278,7 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
       for (const dialog of root.querySelectorAll('dialog')) (dialog as HTMLDialogElement).close();
       root.replaceChildren();
     };
-  }, [view]);
+  }, [view, pipelineProjectId, pipelineDeviceId]);
   return <div className="space-y-4">
     {modelSetup && <Dialog isOpen title="Add accounts or models" maxWidth="lg" zIndex={100016} showHeaderIcon={false}
       className="bg-white text-neutral-950" contentClassName="bg-white text-neutral-950" onClose={modelSetup.close}>

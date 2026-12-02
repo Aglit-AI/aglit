@@ -287,5 +287,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     if (fallback && !next) setRefresh(value => value + 1);
   }, [scope, identity, reviewOnly]);
   const label = selection.scope === scope ? selection.label : undefined;
-  return [path, select, projects, failure.scope === scope ? failure.error : '', label, clearDraftProject] as const;
+  const projectId = path && catalog.current.scope === scope ? catalog.current.projects.find(project => project.enabled &&
+    (pathKey(project.path) === pathKey(path) || project.mountedPath === path))?.id : undefined;
+  return [path, select, projects, failure.scope === scope ? failure.error : '', label, clearDraftProject, projectId] as const;
 }

@@ -31,16 +31,6 @@ type Status = {
   origin_url?: string;
 };
 
-// The Pipelines view offers to register this project's package Pipelines when
-// the device has none for it (management/pipelines/remote-browser.mts).
-export type ProjectPipelineSource = { deviceId: string; repositoryUrl: string; branch: string; name: string };
-const pipelineSourceEvent = 'aglit:project-pipeline-source';
-function publishPipelineSource(source: ProjectPipelineSource | null) {
-  const host = window as unknown as { __aglitProjectPipelineSource?: ProjectPipelineSource | null };
-  if (JSON.stringify(host.__aglitProjectPipelineSource ?? null) === JSON.stringify(source)) return;
-  host.__aglitProjectPipelineSource = source;
-  window.dispatchEvent(new Event(pipelineSourceEvent));
-}
 type SyncResult = { auto_resolved?: { path: string; reason: string }[]; synced: boolean; pushed: boolean; push_error?: string; head?: string; previous_head?: string; merging?: string; conflicts: Conflict[] };
 
 type Props = {
@@ -106,13 +96,6 @@ function ScopedProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStart
     setRefresh(value => value + 1);
   }, []);
   const inFlight = useRef(false);
-
-  useEffect(() => {
-    publishPipelineSource(deviceId && status?.origin_url
-      ? { deviceId, repositoryUrl: status.origin_url, branch: status.integration_branch, name: path.split(/[\\/]/).filter(Boolean).pop() ?? 'this project' }
-      : null);
-  }, [deviceId, path, status?.origin_url, status?.integration_branch]);
-  useEffect(() => () => publishPipelineSource(null), []);
 
   const call = async (action: string, reason: string, extra: Record<string, unknown> = {}) => {
     const reply = await p1_systemTools.system({

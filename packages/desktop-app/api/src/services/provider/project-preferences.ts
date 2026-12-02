@@ -7,7 +7,6 @@ import { type CredentialFolder, ensureProjectCredentialFolder, listCredentialFol
 import {projectPreferencePrincipal} from './project-preference-resolution';
 import type {ToolExecutionContext} from '../tool/tool-provider-types';
 import { listProjectChats } from '../chat/project-chat-index';
-import { hasHiddenProjectMarker } from '../chat/project-visibility';
 import { listChatIncidents } from '../chat/chat-incidents';
 import { startMergeCoordinator } from './dev-swarm-merge-coordinator';
 import { stat, lstat, realpath, mkdir } from 'node:fs/promises';
@@ -29,11 +28,12 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   const feedbackAction = action === 'prepare_dev_swarm_feedback';
   const reviewAction = action === 'review_dev_swarm';
   const wikiAction = action === 'read_project_wiki';
+  const incidentAction = action === 'list_project_incidents';
   // Project page checkout actions: path-based, on this computer's checkout only.
   const setupActions = ['inspect_dev_swarm_setup','set_dev_swarm_branches','set_dev_swarm_automation','list_credential_files','list_project_chats','list_project_incidents','start_merge_coordinator'];
   const checkoutAction = ['inspect_dev_swarm_checkout','sync_dev_swarm_checkout','merge_dev_swarm_range','check_dev_swarm_range','rebuild_dev_runtime','stress_test_dev_swarm',...setupActions].includes(action);
   const isReviewAction = reviewAction || publicationAction || feedbackAction || checkoutAction;
-  const byProjectId = (reviewAction || feedbackAction || wikiAction) && args.project_id !== undefined;
+  const byProjectId = (reviewAction || feedbackAction || wikiAction || incidentAction) && args.project_id !== undefined;
   const sha = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
   if (!isReviewAction && !wikiAction && !['get_team_projects','initialize_project','rename_project','remove_project','rebind_project'].includes(action) || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
     Object.keys(args).some(k => !['action','employee_id','team_id','path','name','project_id','commit_sha','pull_request','base_sha','file_path','head_line','page','base_branch','integration_branch','stress_every_hours','since_hours','note','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
@@ -45,7 +45,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     (action === 'set_dev_swarm_branches' ? typeof args.base_branch !== 'string' || typeof args.integration_branch !== 'string' : args.base_branch !== undefined || args.integration_branch !== undefined) ||
     (action === 'set_dev_swarm_automation' ? ![0,6,24].includes(args.stress_every_hours)
       : args.stress_every_hours !== undefined) ||
-    checkoutAction && (typeof args.path !== 'string' || !args.path) ||
+    checkoutAction && !byProjectId && (typeof args.path !== 'string' || !args.path) ||
     (action === 'start_merge_coordinator' ? args.note !== undefined && (typeof args.note !== 'string' || args.note.length > 2000 || /\u0000/.test(args.note)) : args.note !== undefined) ||
     (action === 'list_project_chats' ? args.since_hours !== undefined && (!Number.isSafeInteger(args.since_hours) || args.since_hours < 1 || args.since_hours > 168) : args.since_hours !== undefined) ||
     (publicationAction || feedbackAction ? !sha(args.commit_sha) || !Number.isSafeInteger(args.pull_request) || args.pull_request < 1 : args.pull_request !== undefined) ||
@@ -76,6 +76,20 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     const selected = await sync.mounts.open(record);
     await assertOwner();
     return {action, success:true, selected, project_id:args.project_id, project_name:record.folder.name, projects:[selected]};
+  }
+  if (incidentAction && byProjectId) {
+    if (principal.ownerId !== owner.ownerId) throw Error('Only the computer owner can read project incidents.');
+    const { registry, record } = await folderSync(storage).account.admission(args.project_id);
+    const project = registry.groups.find(group => group.id === args.project_id && group.enabled && !group.deleted);
+    if (!project || project.source.device_id !== deviceId || project.source.employee_id !== employeeId ||
+        record.scope.ownerId !== owner.ownerId || record.scope.employeeId !== employeeId ||
+        record.folder.role !== 'share' || record.folder.id !== project.source.folder_id ||
+        record.folder.team_id !== project.team_id || teamId && project.team_id !== teamId) {
+      throw Error('Use the original project computer to read incidents.');
+    }
+    const incidents = await listChatIncidents(storage, owner, project.id, project.team_id);
+    await assertOwner();
+    return { action, success: true, incidents };
   }
   let folders: RuntimeApi.FolderSyncFolderView[] = [];
   let syncUnavailable = false;
@@ -137,7 +151,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   }
   if (isReviewAction) {
     if (principal.ownerId !== owner.ownerId) throw Error('Only the computer owner can review this project.');
-    const matches = folders.filter(candidate => candidate.account_group_id && (byProjectId
+    const matches = folders.filter(candidate => candidate.account_group_id && candidate.enabled && (byProjectId
       ? candidate.account_group_id === args.project_id && candidate.role === 'share' && candidate.enabled
       : candidate.local_path === args.path));
     const folder = matches.find(candidate => candidate.team_id === (teamId || undefined)) ??
@@ -186,7 +200,6 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
           return { action, success: true, projects: [], swarm_setup: { automation: await setDevSwarmAutomation(projectPath, args.stress_every_hours) } };
         }
         if (action === 'list_project_incidents') {
-          if (teamId && folder.team_id !== teamId) throw Error('Choose a registered project in this team.');
           const incidents = await listChatIncidents(storage, owner, folder.account_group_id, folder.team_id);
           await assertOwner();
           return { action, success: true, incidents };
@@ -212,18 +225,6 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
           if (folder.role === 'share') {
             const local_path = await ensureProjectCredentialFolder(storage.userDataPath, folder.account_group_id);
             credentialFolders.push({ name: 'Project Credentials', local_path, role: folder.role, enabled: folder.enabled });
-          }
-          // Existing synced credentials remain available during migration, within the project's team.
-          const seenFolders = new Set<string>();
-          for (const candidate of folders) {
-            if (candidate.team_id !== folder.team_id) continue;
-            const local = candidate.role === 'share' ? await realpath(candidate.local_path).catch(() => undefined) : undefined;
-            const folderKey = `${candidate.account_group_id ?? candidate.id}`;
-            if (seenFolders.has(folderKey)) continue;
-            if (local ? await hasHiddenProjectMarker(local) : candidate.role !== 'share' && /\bcredentials\b/i.test(candidate.name)) {
-              seenFolders.add(folderKey);
-              credentialFolders.push({ name: candidate.name, local_path: local ?? candidate.local_path, role: candidate.role, enabled: candidate.enabled });
-            }
           }
           await assertOwner();
           const credential_files = await listCredentialFolderFiles(credentialFolders);
@@ -279,7 +280,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   }
   if (wikiAction) {
     if (principal.ownerId !== owner.ownerId) throw Error('Only the computer owner can read this project wiki.');
-    const matches = folders.filter(candidate => candidate.account_group_id && (byProjectId
+    const matches = folders.filter(candidate => candidate.account_group_id && candidate.enabled && (byProjectId
       ? candidate.account_group_id === args.project_id && candidate.role === 'share' && candidate.enabled
       : candidate.local_path === args.path));
     const folder = matches.find(candidate => candidate.team_id === (teamId || undefined)) ??

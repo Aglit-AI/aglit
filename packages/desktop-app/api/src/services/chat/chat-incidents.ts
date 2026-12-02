@@ -1,10 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
-import { execFile } from 'node:child_process';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { container } from 'tsyringe';
-import type { PipelineStepCompletion } from '@aglit-ai/pipeline-app/device-service';
+import { repositoryIdentity, type PipelineStepCompletion } from '@aglit-ai/pipeline-app/device-service';
+import { projectRepositoryIdentity } from '../devices/project-pipeline-repository';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { getLocalSessionDeviceId, parseSessionConfigPayload } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { EmployeeManagementService } from '../agent/employee-management-service';
@@ -27,11 +26,6 @@ type TeamProjectIncidentScope = { teamId: string; projectId: string; deviceId: s
 const text = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : undefined;
 const analyticsErrors = new Set(['provider_error', 'provider_quota_exceeded']);
 const analyticsPlatforms = new Set(['web', 'ios', 'android']);
-const git = promisify(execFile);
-const { repositoryIdentity } = require('../../../../../pipeline-app/src/device-pipeline-repository.cjs') as {
-  repositoryIdentity: (url: string) => string;
-};
-
 function readAnalyticsError(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Provide an aggregated GA4 error signal.');
   const input = value as Record<string, unknown>;
@@ -78,12 +72,9 @@ export async function pipelineIncidentProject(storage: FileStorageManager, owner
       folder.id === project.source.folder_id && scope.employeeId === project.source.employee_id &&
       folder.account_group_id === project.id && folder.team_id === project.team_id && folder.enabled && folder.role === 'share');
     const source = candidates.length === 1 ? candidates[0].folder.path : undefined;
-    if (!source || !path.isAbsolute(source)) continue;
-    const origin = await git('git', ['config', '--no-includes', '--file', path.join(source, '.git', 'config'), '--get-all', 'remote.origin.url'],
-      { timeout: 2000, maxBuffer: 4096, encoding: 'utf8' }).then(result => result.stdout.trim().split(/\r?\n/), () => []);
-    try {
-      if (origin.length === 1 && repositoryIdentity(origin[0]) === identity) matches.push({teamId: project.team_id, projectId: project.id});
-    } catch { continue; }
+    if (source && await projectRepositoryIdentity(source) === identity) {
+      matches.push({ teamId: project.team_id, projectId: project.id });
+    }
   }
   await assertIncidentOwner(storage, owner);
   return matches.length === 1 ? matches[0] : undefined;
@@ -130,18 +121,25 @@ export async function recordChatIncident(storage: FileStorageManager, args: Reco
   const legacy = config && !Object.prototype.hasOwnProperty.call(config, 'reasoningEffortOverride') && !(agent as { managedSource?: unknown } | undefined)?.managedSource
     ? text(config.providerSettings?.reasoningEffort) : undefined;
   const effort = text(config?.reasoningEffortOverride) ?? legacy ?? text(agent?.providerSettings?.reasoningEffort) ?? 'default';
+  if (!project) throw Error('Record incidents from a registered project chat.');
   const record = {
-    id, ownerId: owner.ownerId, projectId: project?.groupId ?? null, employeeId, sessionId,
+    id, ownerId: owner.ownerId, projectId: project.groupId, employeeId, sessionId,
     taskId: context.taskId ?? text(config?.taskId) ?? null, model, effort, severity, summary, recordedAt: Date.now(),
   };
-  if (analytics && !project?.teamId) throw Error('Record GA4 errors from a registered team project.');
-  if (project?.teamId) {
+  if (analytics && !project.teamId) throw Error('Record GA4 errors from a registered team project.');
+  if (project.teamId) {
     const scope = await resolveTeamProjectIncidentScope(storage, owner, project.groupId, project.teamId);
     const sourceIdentity = analytics ? ['ga4', analytics.code, analytics.platform, analytics.day] : [scope.deviceId, employeeId, sessionId, id];
     const sourceKey = createHash('sha256').update(JSON.stringify(sourceIdentity)).digest('hex');
     return storage.taskRuntime<string>('session.lifecycle.recordTeamIncident', {
       ...record, ...scope, id: randomUUID(), source: analytics ? 'custom' : 'chat', sourceKey, causeTaskId: null, pipelineRunId: null,
     });
+  }
+  const { registry, record: binding } = await folderSync(storage).account.admission(project.groupId);
+  const registered = registry.groups.find(group => group.id === project.groupId);
+  if (!registered || registered.team_id || registered.source.device_id !== getLocalSessionDeviceId() ||
+      binding.scope.ownerId !== owner.ownerId || binding.folder.id !== registered.source.folder_id) {
+    throw Error('Record incidents on the original project computer.');
   }
   await assertIncidentOwner(storage, owner);
   return storage.taskRuntime<string>('session.lifecycle.recordIncident', record);
