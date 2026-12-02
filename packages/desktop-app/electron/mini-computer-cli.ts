@@ -58,6 +58,7 @@ export function initializeMiniComputerCli(interruptedChats: ReturnType<typeof re
     enabled:config.enableAnywhereAccess===true,
     connected:Boolean(email&&config.enableAnywhereAccess&&access?.enabled&&access.tunnelUrl),
     provider:config.providerSettings?.chatProvider||null,mode:'headless',miniComputerOwnerSha256:runtime.ownerSha256,
+    teamRegistrationVersion:1,
     teamId:email?(await storage.get<{teamId?:string}>('computer-use','team'))?.teamId??null:null,
   };};
   // Same sign-in, registration and team actions as this machine. The VM's
