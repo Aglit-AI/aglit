@@ -58,7 +58,7 @@ async function readHistory(deviceId: string | undefined, signal: AbortSignal, me
     x_aglit_ai_tool_reason: 'Read operational performance metrics',
   });
   if (!reply.success || !reply.data?.operations || (metric && !reply.data.operations.series)) {
-    throw new Error('OpEx records unavailable');
+    throw new Error('System metrics unavailable');
   }
   return reply.data.operations;
 }
@@ -277,12 +277,12 @@ export function OperationsHealthPanel({ deviceId }: { deviceId?: string }) {
         className="rounded-md border border-neutral-200 px-2 py-1.5 text-xs font-medium disabled:opacity-50 dark:border-neutral-700">Refresh</button>
     </div>
     {overview.isError && <p role="status" className="text-sm text-amber-700 dark:text-amber-400">
-      {snapshot ? 'Could not refresh OpEx history.' : 'OpEx history is unavailable on this computer.'}
+      {snapshot ? 'Could not refresh system metrics.' : 'System metrics are unavailable on this computer.'}
     </p>}
     {overview.isPending && <p role="status" className={'text-sm ' + muted}>
-      {identity.ready ? 'Loading OpEx history…' : 'Waiting for device authorization…'}
+      {identity.ready ? 'Loading system metrics…' : 'Waiting for device authorization…'}
     </p>}
-    {snapshot && <DialogTabs label="OpEx features" value={view} items={items} onChange={setView}>
+    {snapshot && <DialogTabs label="System metrics" value={view} items={items} onChange={setView}>
       {view === 'host' ? <HostSnapshots key={reference} hosts={snapshot.hosts} reference={reference}
         observedAt={snapshot.observed_at} /> : view === 'errors' ? <>
         <p className={'mb-3 text-xs ' + muted}>Latest recorded browser failures, device tool errors, and failed service probes.</p>
