@@ -662,6 +662,13 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     activeRemoteDeviceIdRef.current = activeRemoteDeviceId;
   }, [activeRemoteDeviceId]);
 
+  // Read storage alongside auth. The launch resolver still checks the verified account.
+  const initialSavedChatTarget = useRef<Promise<string | null> | null>(null);
+  useEffect(() => {
+    initialSavedChatTarget.current = SecureStore.getItemAsync(ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY).catch(() => null);
+    return () => { initialSavedChatTarget.current = null; };
+  }, []);
+
   useEffect(() => {
     if (!hasSession) {
       initialScopedLaunchHydratedRef.current = false;
@@ -786,12 +793,14 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           return;
         }
         const canRestore = hasSession && remoteAuthBootstrapReady;
+        const savedTarget = canRestore ? initialSavedChatTarget.current : null;
+        if (canRestore) initialSavedChatTarget.current = null;
         const target = await resolveMobileLaunchTarget({
           initialUrl,
           parseUrl: parseScopedMobileChatUrl,
           canRestore,
           email: userEmail,
-          readSaved: () => SecureStore.getItemAsync(ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY),
+          readSaved: () => savedTarget ?? SecureStore.getItemAsync(ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY),
         });
         if (cancelled) return;
         if (!target && !canRestore) return;
@@ -1575,7 +1584,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       ].join('|')
     : null;
   const mobileWebChatSource = useMemo(() => {
-    if (!hasSession || hasNoAccessibleEmployees) {
+    if (!remoteAuthBootstrapReady || !hasSession || hasNoAccessibleEmployees) {
       return null;
     }
     const rendererEntry = (QA_NATIVE_RUNTIME_UI_ORIGIN || __DEV__) && haveSameOrigin(NATIVE_RUNTIME_UI_HOST_URL, REMOTE_SURFACE_HOST_URL)
@@ -1681,6 +1690,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     initialLinkHydrationReady,
     mobileWebChatDeviceId,
     notificationLaunchRouteKey,
+    remoteAuthBootstrapReady,
     remoteDevices,
     rosterAccount,
     scopedLaunchRouteKey,
@@ -3690,6 +3700,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       </SafeAreaView>
       <MobileAuthenticatedWebViewPage
         active={remoteSurfaceVisible}
+        prewarm={prewarmRemoteSurface}
         styles={styles}
         source={mobileWebChatSource}
         ready={isMobileWebViewRenderReady}
@@ -3819,6 +3830,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const remoteSurfaceVisible = !shouldShowNativeLogin && !isSwitchingAccount &&
     remoteAuthBootstrapReady && pendingInvitation.ready && !computerVisible && !invitationVisible &&
     !hasNoAccessibleEmployees && !waitingForMobileComputer;
+  const prewarmRemoteSurface = Platform.OS === 'ios' && !remoteSurfaceMounted.current &&
+    !isSwitchingAccount && (!remoteAuthBootstrapReady || !pendingInvitation.ready || remoteSurfaceVisible);
   // Keep the remote document below native login/loading/computer overlays.
   // Native auth/crypto handlers still reject stale account scopes.
   return <View style={{ flex: 1 }}>
@@ -3826,7 +3839,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       mobileSignInChallenge.userEmail === userEmail?.trim().toLowerCase() &&
       <MobileSignInCodeDialog key={mobileSignInChallenge.challengeId}
         challenge={mobileSignInChallenge} onClose={closeMobileSignInChallenge} />}
-    {(remoteSurfaceMounted.current || remoteSurfaceVisible) && <View collapsable={false} testID="aglit-mobile-remote-surface"
+    {(prewarmRemoteSurface || remoteSurfaceMounted.current || remoteSurfaceVisible) && <View collapsable={false} testID="aglit-mobile-remote-surface"
       pointerEvents={remoteSurfaceVisible ? 'auto' : 'none'}
       accessibilityElementsHidden={!remoteSurfaceVisible}
       importantForAccessibility={remoteSurfaceVisible ? 'auto' : 'no-hide-descendants'}

@@ -9,6 +9,7 @@ import { getRuntimeAPI } from '../../../api/runtime-api';
 import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
 import { getRemoteDeviceId, isRemoteUserChat } from '../../../config/api';
 import { isRemoteBrowserContext } from '../../../config/app-execution-context';
+import { readDocumentVisibility, subscribeToDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import {
   WEBRTC_HANDSHAKE_TIMEOUT_MS,
   WEBRTC_POLL_FAILURE_LIMIT,
@@ -48,6 +49,7 @@ import { subscribeWebRtcSignaling } from './webRtcSignalingEvents';
 import {
   DIRECT_DESKTOP_STANDBY_CHANNEL,
   directDesktopStandbyKey,
+  isDirectDesktopPeerHealthy,
   parkDirectDesktopPeer,
   sendDirectDesktopStandbyAction,
   takeDirectDesktopPeer,
@@ -937,12 +939,11 @@ export const useWebRtcLiveStreamViewer = ({
       const directPeer = directStandbyPeerRef.current;
       directStandbyPeerRef.current = null;
       const shouldParkDirectPeer = directPeer && !options?.terminateRemoteSession &&
-        webRtcConnectedRef.current && directPeer.peer.connectionState === 'connected' &&
-        directPeer.channel.readyState === 'open' && document.visibilityState === 'visible' &&
+        webRtcConnectedRef.current && isDirectDesktopPeerHealthy(directPeer) &&
+        document.visibilityState === 'visible' && readDocumentVisibility() &&
         !viewerMicrophoneStreamRef.current &&
         (stopReason === 'viewer-unmount' || stopReason === 'viewer-target-cleared' ||
-          stopReason === 'viewer-target-changed' ||
-          (stopReason === 'viewer-inactive' && getRemoteDeviceId() !== deviceId));
+          stopReason === 'viewer-target-changed' || stopReason === 'viewer-inactive');
       const shouldParkHealthyViewer =
         (stopReason === 'viewer-unmount' || stopReason === 'viewer-target-cleared' || stopReason === 'viewer-inactive') &&
         options?.terminateRemoteSession !== true &&
@@ -1607,24 +1608,51 @@ export const useWebRtcLiveStreamViewer = ({
         }
         return;
       }
-      const standbyKey = import.meta.env.DEV && isRemoteBrowserContext() && !isMobileWebRtcClient() &&
-        verifiedSelectedDesktop && deviceId && viewerBindingKeyRef.current &&
+      const standbyBinding = viewerBindingKeyRef.current;
+      const standbyKey = (import.meta.env.DEV || isMobileWebRtcClient()) &&
+        isRemoteBrowserContext() && verifiedSelectedDesktop && deviceId && standbyBinding &&
         !registeredDeviceId && !viewerMicrophoneEnabled && !webAuthnEnabled
-        ? directDesktopStandbyKey(deviceId, viewerBindingKeyRef.current)
+        ? directDesktopStandbyKey(deviceId, standbyBinding)
         : null;
       let standby = standbyKey ? await takeDirectDesktopPeer(standbyKey) : null;
-      if (standby) {
-        if (instanceToken !== webRtcInstanceTokenRef.current || getRemoteDeviceId() !== deviceId) {
-          standby.peer.close();
+      if (standby && deviceId && standbyBinding) {
+        const isCurrentStandby = () => {
+          const current = useRemoteScopeStore.getState();
+          return instanceToken === webRtcInstanceTokenRef.current &&
+            viewerBindingKeyRef.current === standbyBinding &&
+            document.visibilityState === 'visible' && readDocumentVisibility() &&
+            current.authReady && current.deviceId === deviceId && current.activeContext?.deviceId === deviceId &&
+            getRemoteDeviceId() === deviceId && directDesktopStandbyKey(deviceId, standbyBinding) === standbyKey;
+        };
+        const closeStaleStandby = (peer: RTCPeerConnection) => {
+          peer.close();
+          if (instanceToken === webRtcInstanceTokenRef.current) {
+            stopWebRtcViewer({ reason: 'standby-scope-changed' });
+          }
+        };
+        if (!isCurrentStandby()) {
+          closeStaleStandby(standby.peer);
           return;
         }
-        const resumed = await sendDirectDesktopStandbyAction(standby.channel, 'resume');
-        if (instanceToken !== webRtcInstanceTokenRef.current || getRemoteDeviceId() !== deviceId ||
-            directDesktopStandbyKey(deviceId!, viewerBindingKeyRef.current ?? '') !== standbyKey) {
-          standby.peer.close();
+        const resumeController = new AbortController();
+        viewerStartupRequestRef.current = resumeController;
+        const unsubscribeVisibility = subscribeToDocumentVisibility(() => {
+          if (document.visibilityState !== 'visible' || !readDocumentVisibility()) {
+            resumeController.abort();
+          }
+        });
+        let resumed: boolean;
+        try {
+          resumed = await sendDirectDesktopStandbyAction(standby.channel, 'resume', resumeController.signal);
+        } finally {
+          unsubscribeVisibility();
+          if (viewerStartupRequestRef.current === resumeController) viewerStartupRequestRef.current = null;
+        }
+        if (!isCurrentStandby()) {
+          closeStaleStandby(standby.peer);
           return;
         }
-        if (!resumed || standby.peer.connectionState !== 'connected') {
+        if (!resumed || !isDirectDesktopPeerHealthy(standby)) {
           standby.peer.close();
           standby = null;
           recordViewerDebugStep('direct-desktop-standby-fallback');

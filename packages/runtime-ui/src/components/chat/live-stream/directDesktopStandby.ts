@@ -1,4 +1,12 @@
-import { getRemoteSessionId, getRemoteUserEmail } from '../../../config/api-auth-storage';
+import {
+  getRemoteSessionId,
+  getRemoteSessionToken,
+  getRemoteUserEmail,
+  PUBLIC_CHAT_AUTH_CHANGED_EVENT,
+  REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT,
+} from '../../../config/api-auth-storage';
+import { readDocumentVisibility } from '../../../hooks/useDocumentVisibility';
+import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 
 export const DIRECT_DESKTOP_STANDBY_CHANNEL = 'aglit-desktop-standby-v1';
 export const DIRECT_DESKTOP_STANDBY_MS = 25_000;
@@ -30,19 +38,30 @@ const parked = new Map<string, ParkedPeer>();
 export function directDesktopStandbyKey(deviceId: string, viewerBindingKey: string): string | null {
   const account = getRemoteUserEmail()?.trim().toLowerCase();
   const session = getRemoteSessionId();
-  return account && session ? JSON.stringify([account, session, deviceId, viewerBindingKey]) : null;
+  const { cacheEpoch } = useRemoteScopeStore.getState();
+  return account && session && getRemoteSessionToken()
+    ? JSON.stringify([account, session, cacheEpoch, deviceId, viewerBindingKey])
+    : null;
+}
+
+export function isDirectDesktopPeerHealthy(connection: DirectDesktopStandbyPeer): boolean {
+  return connection.peer.connectionState === 'connected' && connection.channel.readyState === 'open' &&
+    connection.reliableInput.readyState === 'open' && connection.volatileInput.readyState === 'open' &&
+    connection.media.getVideoTracks().some(track => track.readyState === 'live');
 }
 
 export function sendDirectDesktopStandbyAction(
   channel: RTCDataChannel,
-  action: StandbyAction
+  action: StandbyAction,
+  signal?: AbortSignal
 ): Promise<boolean> {
-  if (channel.readyState !== 'open') return Promise.resolve(false);
+  if (signal?.aborted || channel.readyState !== 'open') return Promise.resolve(false);
   return new Promise(resolve => {
     const finish = (ok: boolean) => {
       clearTimeout(timer);
       channel.removeEventListener('message', message);
       channel.removeEventListener('close', closed);
+      signal?.removeEventListener('abort', closed);
       resolve(ok);
     };
     const closed = () => finish(false);
@@ -53,6 +72,7 @@ export function sendDirectDesktopStandbyAction(
     const timer = setTimeout(closed, action === 'park' ? 1_000 : 2_500);
     channel.addEventListener('message', message);
     channel.addEventListener('close', closed);
+    signal?.addEventListener('abort', closed, { once: true });
     try { channel.send(action); } catch { finish(false); }
   });
 }
@@ -65,6 +85,10 @@ function detachParkedPeer(key: string): ParkedPeer | undefined {
   if (!parked.size) {
     window.removeEventListener('pagehide', clearParkedPeers);
     window.removeEventListener('remoteSessionAuthRequired', clearParkedPeers);
+    window.removeEventListener(PUBLIC_CHAT_AUTH_CHANGED_EVENT, clearParkedPeers);
+    window.removeEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, clearParkedPeersOnPrincipalChange);
+    window.removeEventListener('aglitMobileAccountChanged', clearParkedPeers);
+    window.removeEventListener('aglitMobileAppStateChange', clearParkedPeerWhenHidden);
     window.removeEventListener('storage', clearParkedPeerOnAccountChange);
     document.removeEventListener('visibilitychange', clearParkedPeerWhenHidden);
   }
@@ -79,13 +103,22 @@ function clearParkedPeers(): void {
   for (const key of parked.keys()) closeParkedPeer(key);
 }
 
+function clearParkedPeersOnPrincipalChange(event: Event): void {
+  const key = (event as CustomEvent<{ key?: string }>).detail?.key;
+  // Switching devices loads another connection's credentials. Its session ID
+  // and current authorization are still checked before a peer can be claimed.
+  if (!key || !/^aglit\.remoteSession\.(?:token|sessionId|binding\.v1)(?:\.scope\.v2\.|$)/.test(key)) {
+    clearParkedPeers();
+  }
+}
+
 function clearParkedPeerOnAccountChange(event: StorageEvent): void {
   if (!event.key || event.key === 'aglit.remoteUser.email' ||
       event.key.startsWith('aglit.publicChat.')) clearParkedPeers();
 }
 
 function clearParkedPeerWhenHidden(): void {
-  if (document.visibilityState === 'hidden') clearParkedPeers();
+  if (document.visibilityState === 'hidden' || !readDocumentVisibility()) clearParkedPeers();
 }
 
 export function parkDirectDesktopPeer(connection: DirectDesktopStandbyPeer): void {
@@ -103,6 +136,10 @@ export function parkDirectDesktopPeer(connection: DirectDesktopStandbyPeer): voi
   });
   window.addEventListener('pagehide', clearParkedPeers);
   window.addEventListener('remoteSessionAuthRequired', clearParkedPeers);
+  window.addEventListener(PUBLIC_CHAT_AUTH_CHANGED_EVENT, clearParkedPeers);
+  window.addEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, clearParkedPeersOnPrincipalChange);
+  window.addEventListener('aglitMobileAccountChanged', clearParkedPeers);
+  window.addEventListener('aglitMobileAppStateChange', clearParkedPeerWhenHidden);
   window.addEventListener('storage', clearParkedPeerOnAccountChange);
   document.addEventListener('visibilitychange', clearParkedPeerWhenHidden);
   void pending.then(ok => {
@@ -118,8 +155,7 @@ export async function takeDirectDesktopPeer(key: string): Promise<DirectDesktopS
   }
   if (!await entry.parked || parked.get(key) !== entry) return null;
   const { connection } = entry;
-  if (Date.now() >= entry.expiresAt || connection.peer.connectionState !== 'connected' ||
-      connection.reliableInput.readyState !== 'open' || connection.volatileInput.readyState !== 'open') {
+  if (Date.now() >= entry.expiresAt || !isDirectDesktopPeerHealthy(connection)) {
     closeParkedPeer(key);
     return null;
   }
