@@ -29,6 +29,9 @@ const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 // Must match the Public API's HTTP-only list: the remote-session handshake sets cookies.
 const HTTP_ONLY_PATH =
   /^\/remote-access\/api\/(?:auth(?:\/|$)|sessions(?:\/auth)?$|channel$|voice\/ws$|ssh\/stream$)/;
+// Media setup must not share a socket with chat history and asset bodies.
+const DESKTOP_SIGNALING_PATH =
+  /^\/remote-access\/api\/chats(?:\/[^/]+)?\/remote-desktop\/webrtc\/(?:connect|sessions(?:\/[^/]+\/(?:offer|answer|events|ice))?)\/?$/;
 
 type Pending = {
   resolve: (response: Response) => void;
@@ -50,7 +53,7 @@ type Channel = {
   idleTimer?: ReturnType<typeof setTimeout>;
 };
 
-/** Open sockets per origin + CSRF token; the first is kept while idle, the rest close. */
+/** Open sockets per origin, CSRF token and purpose; the first in each pool stays idle. */
 const pools = new Map<string, Channel[]>();
 const load = (channel: Channel) => channel.pending.size + channel.reserved;
 let nextId = 1;
@@ -133,22 +136,24 @@ subscribeMobileAppBackground(backgrounded => {
 });
 
 /** Pick a socket with room for one more request (reserving it), opening one if needed. */
-const acquireChannel = (origin: string, csrf: string): Channel => {
-  const key = origin + '\n' + csrf;
-  // Sockets for an older CSRF token finish their requests and close.
+const acquireChannel = (origin: string, csrf: string, desktopSignaling: boolean): Channel => {
+  const authKey = origin + '\n' + csrf + '\n';
+  const key = authKey + (desktopSignaling ? 'desktop-signaling' : 'default');
+  // Sockets for an older CSRF token finish their requests and close across both pools.
   for (const [otherKey, pool] of [...pools])
-    if (otherKey !== key && otherKey.startsWith(origin + '\n')) for (const other of [...pool]) retire(other);
+    if (otherKey.startsWith(origin + '\n') && !otherKey.startsWith(authKey))
+      for (const other of [...pool]) retire(other);
   const now = Date.now();
   for (const existing of [...(pools.get(key) ?? [])])
     if (existing.socket.readyState > WebSocket.OPEN || now - existing.openedAt >= MAX_SOCKET_AGE_MS) retire(existing);
   let channel = (pools.get(key) ?? []).find(candidate => load(candidate) < MAX_REQUESTS_PER_SOCKET);
-  if (!channel) channel = openChannel(origin, key);
+  if (!channel) channel = openChannel(origin, key, authKey);
   if (channel.idleTimer) { clearTimeout(channel.idleTimer); channel.idleTimer = undefined; }
   channel.reserved += 1;
   return channel;
 };
 
-const openChannel = (origin: string, key: string): Channel => {
+const openChannel = (origin: string, key: string, authKey: string): Channel => {
   const socket = new WebSocket(origin.replace(/^https:/, 'wss:') + CHANNEL_PATH, [CHANNEL_PROTOCOL]);
   const pending = new Map<number, Pending>();
   const channel: Channel = {
@@ -173,8 +178,12 @@ const openChannel = (origin: string, key: string): Channel => {
     if (!entry) return;
     if (message.t === 'res') {
       const status = message.status as number;
-      // Every socket of this pool opened with the same cookies; retire them together.
-      if (AUTH_REFUSED_STATUSES.has(status)) for (const member of [...(pools.get(key) ?? []), channel]) retire(member);
+      // Both pools opened with the same cookies. Retire all of them on an auth refusal.
+      if (AUTH_REFUSED_STATUSES.has(status)) {
+        for (const [poolKey, members] of [...pools])
+          if (poolKey.startsWith(authKey)) for (const member of [...members]) retire(member);
+        retire(channel);
+      }
       const headers = new Headers(message.headers as [string, string][]);
       if (NULL_BODY_STATUSES.has(status) || status < 200 || status > 599) {
         // A Response cannot carry these statuses with a body; the end/err message settles it.
@@ -234,7 +243,7 @@ export async function channelFetch(input: RequestInfo | URL, init?: RequestInit)
   // Let the platform serialize every body type (JSON, FormData, Blob...) and its content type.
   const request = new Request(input instanceof Request ? input : resolveUrl(input), { ...init, signal: undefined });
   const url = new URL(request.url);
-  const channel = acquireChannel(url.origin, currentCsrfCookie());
+  const channel = acquireChannel(url.origin, currentCsrfCookie(), DESKTOP_SIGNALING_PATH.test(url.pathname));
   try {
     await channel.ready;
     if (channel.socket.readyState !== WebSocket.OPEN) throw transportError();

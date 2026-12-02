@@ -23,6 +23,8 @@ import {
 import { type MiniChatDescriptor, miniChatIdentityKey, requiresDockChatRead, useWebChatDockStore } from '../stores/webChatDockStore';
 import { readDocumentVisibility, useDocumentVisibility } from './useDocumentVisibility';
 
+const SAVED_CHAT_READ_CONCURRENCY = 3;
+
 function waitForRestoreRetry(signal: AbortSignal, delayMs: number): Promise<void> {
   if (signal.aborted) return Promise.resolve();
   return new Promise(resolve => {
@@ -192,8 +194,8 @@ export function useRestoredDockChatState(
       ...missing.filter(chat => !initialPages.has(miniChatIdentityKey(chat))),
     ];
     void (async () => {
-      await Promise.all(prioritized.map(chat => {
-        // One read per chat at a time, shared across effects; chats load in parallel.
+      const restoreChat = (chat: MiniChatDescriptor) => {
+        // One read per chat identity, with a bounded number of restores in flight.
         const deviceKey = chat.deviceId || `native-layout:${legacyScope?.namespace}`;
         return (async () => {
           if (!currentRequest()) return;
@@ -402,6 +404,13 @@ export function useRestoredDockChatState(
             // Keep an already verified chat mounted; never authorize a new one here.
           }
         })();
+      };
+      // A large saved layout must leave capacity for the selected device's auth and media.
+      let nextChat = 0;
+      await Promise.all(Array.from({ length: Math.min(SAVED_CHAT_READ_CONCURRENCY, prioritized.length) }, async () => {
+        while (currentRequest() && nextChat < prioritized.length) {
+          await restoreChat(prioritized[nextChat++]);
+        }
       }));
       if (currentRequest()) {
         // These grants remain in memory and are reset on credential changes.
