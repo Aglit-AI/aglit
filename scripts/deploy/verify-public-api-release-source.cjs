@@ -1,4 +1,5 @@
 const { execFileSync } = require('node:child_process');
+const { setTimeout: delay } = require('node:timers/promises');
 const path = require('node:path');
 const fs = require('node:fs');
 
@@ -7,14 +8,14 @@ async function verifyReleaseSource(repoRoot, env = process.env) {
   if (packageCdSource !== undefined && !/^[a-f0-9]{40}$/.test(packageCdSource)) {
     throw new Error('Public API release blocked: invalid package CD source commit.');
   }
-  const git = (step, args) => {
+  const git = (step, args, timeout = 60_000) => {
     const startedAt = Date.now();
     try {
       return execFileSync('git', args, {
         cwd: repoRoot,
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: 60000,
+        timeout,
         env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
       }).trim();
     } catch (cause) {
@@ -46,18 +47,34 @@ async function verifyReleaseSource(repoRoot, env = process.env) {
     pipelineSource = authorization.sourceSha;
   }
   const frozenSource = pipelineSource ?? packageCdSource;
-  const remoteMaster = () => {
-    const match = /^([a-f0-9]{40})\trefs\/heads\/master$/.exec(
-      git('integrated-head', ['ls-remote', '--exit-code', 'origin', 'refs/heads/master'])
-    );
-    if (!match) throw new Error('Public API release blocked: exact remote master reference required.');
-    return match[1];
+  const remoteMaster = async () => {
+    const args = ['ls-remote', '--exit-code', 'origin', 'refs/heads/master'];
+    // Keep the original 60-second budget, but don't let one stalled SSH
+    // connection consume it. Each attempt still reads the authoritative ref.
+    const deadline = Date.now() + 60_000;
+    for (let attempt = 1; ; attempt++) {
+      const remaining = deadline - Date.now();
+      const timeout = Math.min(19_000, Math.max(1, remaining));
+      let result;
+      try {
+        result = git('integrated-head', args, timeout);
+      } catch (error) {
+        const backoff = 500 * attempt;
+        if (!error.gitTimedOut || attempt === 3 || deadline - Date.now() <= backoff) throw error;
+        console.warn(`[release-source] Git integrated-head attempt ${attempt} timed out; retrying the remote lookup.`);
+        await delay(backoff);
+        continue;
+      }
+      const match = /^([a-f0-9]{40})\trefs\/heads\/master$/.exec(result);
+      if (!match) throw new Error('Public API release blocked: exact remote master reference required.');
+      return match[1];
+    }
   };
   // Linked worktrees can change tracking refs concurrently. Fetch only the
   // authoritative object, without updating those refs or writing FETCH_HEAD.
-  const integrated = remoteMaster();
+  const integrated = await remoteMaster();
   git('fetch-integrated-source', ['fetch', '--quiet', '--no-auto-maintenance', '--no-recurse-submodules', '--no-write-fetch-head', '--no-tags', '--refmap=', 'origin', integrated]);
-  if (frozenSource === undefined && remoteMaster() !== integrated) {
+  if (frozenSource === undefined && await remoteMaster() !== integrated) {
     throw new Error('Public API release blocked: remote master changed during source verification.');
   }
   const revision = git('checkout-head', ['rev-parse', 'HEAD']);
