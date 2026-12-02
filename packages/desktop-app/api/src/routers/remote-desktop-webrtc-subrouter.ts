@@ -78,6 +78,7 @@ const getDesktopService = () => container.resolve(DesktopService);
 const getStreamStateRepository = () => container.resolve(StreamStateRepository);
 const WEBRTC_HOST_READY_TIMEOUT_MS = 30_000;
 const WEBRTC_HOST_READY_FAST_ACK_TIMEOUT_MS = 500;
+const DIRECT_DESKTOP_HOST_READY_HINT_MS = 75;
 const ROOT_EMPLOYEE_ID = 'root-agent';
 
 type RemoteDesktopMediaFanout = {
@@ -112,11 +113,14 @@ const waitForWebRtcHostReady = async (webrtcSessionId: string): Promise<boolean>
     pendingMap.set(webrtcSessionId, { resolve, timer });
   });
 
-const peekWebRtcHostReady = async (hostReadyPromise: Promise<boolean>): Promise<boolean> =>
+const peekWebRtcHostReady = async (
+  hostReadyPromise: Promise<boolean>,
+  timeoutMs = WEBRTC_HOST_READY_FAST_ACK_TIMEOUT_MS,
+): Promise<boolean> =>
   Promise.race([
     hostReadyPromise,
     new Promise<boolean>(resolve => {
-      setTimeout(() => resolve(false), WEBRTC_HOST_READY_FAST_ACK_TIMEOUT_MS);
+      setTimeout(() => resolve(false), timeoutMs);
     }),
   ]);
 
@@ -896,7 +900,14 @@ export function addRemoteDesktopWebRtcRoutes(
             });
           }
         });
-        const hostReady = await peekWebRtcHostReady(hostReadyPromise);
+        // The session stores offers until the host's signaling reader starts.
+        // Let a direct viewer prepare its offer while the host acquires capture.
+        const directDesktop = session.chatSessionId.startsWith('stream-only-') &&
+          !requestedTarget?.registeredDeviceId && (requestedTarget?.streamType ?? 'desktop') === 'desktop';
+        const [hostReady, viewerTurn] = await Promise.all([
+          peekWebRtcHostReady(hostReadyPromise, directDesktop ? DIRECT_DESKTOP_HOST_READY_HINT_MS : undefined),
+          issueViewerTurn(session),
+        ]);
         const hostStatus = getRemoteDesktopHostService().getStatus(webrtc);
 
         console.log(`📡 [${logPrefix}] Device WebRTC host connect:complete`, {
@@ -907,7 +918,6 @@ export function addRemoteDesktopWebRtcRoutes(
           elapsedMs: Date.now() - startedAt,
           hostReady,
         });
-        const viewerTurn = await issueViewerTurn(session);
         if (viewerTurn) res.setHeader('Cache-Control', 'no-store');
         return res.json({
           success: true,
@@ -1085,7 +1095,10 @@ export function addRemoteDesktopWebRtcRoutes(
             });
           }
         });
-        const hostReady = await peekWebRtcHostReady(hostReadyPromise);
+        const [hostReady, viewerTurn] = await Promise.all([
+          peekWebRtcHostReady(hostReadyPromise),
+          issueViewerTurn(session),
+        ]);
         console.log(
           `📡 [${logPrefix}] Created remote desktop WebRTC session ${session.sessionId} for ${chatSessionId}/${streamId}`
         );
@@ -1098,7 +1111,6 @@ export function addRemoteDesktopWebRtcRoutes(
           elapsedMs: Date.now() - startedAt,
           hostReady,
         });
-        const viewerTurn = await issueViewerTurn(session);
         if (viewerTurn) res.setHeader('Cache-Control', 'no-store');
         return res.json({
           success: true,

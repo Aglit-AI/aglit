@@ -58,6 +58,7 @@ import {
   resolveRemoteRuntimeApiBaseUrl,
   setPublicChatAuthSessionId,
 } from '../config/api';
+import { restoreCurrentBrowserAccountServerSession } from '../config/browserAccountServer';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import { isRemoteDevHostLocation } from '../config/remote-route-paths';
 import { applyRemoteRuntimeWindowState, getRemoteRuntime } from '../config/remote-runtime';
@@ -1732,6 +1733,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     const verifyAccount = (): Promise<string | null> => {
       if (accountCheck) return accountCheck;
       const check = (async () => {
+        await restoreCurrentBrowserAccountServerSession();
+        if (!isCurrentAuthCheck()) return null;
         const email = await fetchRemoteAuthenticatedAccountEmail({
           isCurrent: isCurrentAuthCheck,
           onUnauthenticated: () => setAccountScopeEmail(null),
@@ -1925,10 +1928,17 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       }
     }
 
-    // Start the independent account check while the selected device answers.
-    // Bootstrap awaits the same check before using account-scoped device keys.
-    if (effectiveDeviceId &&
-        (!dockAccountEmailRef.current || lastAuthenticatedScopeRef.current?.deviceId !== effectiveDeviceId)) {
+    // A fresh hosted tab may have the public site's HttpOnly account cookie
+    // before it has the account credential used by the device relay. Give the
+    // existing account restore a head start before probing that device. Warm
+    // tabs with a relay credential can still verify both scopes in parallel.
+    const publicHeaders = effectiveDeviceId && isHostedConsole && !isNativeRemoteSessionContext()
+      ? new Headers(getRemotePublicApiAuthHeaders())
+      : null;
+    const restoreAccountFirst = publicHeaders !== null &&
+      !publicHeaders.has('x-aglit-public-chat-session') && !publicHeaders.has('authorization');
+    if (effectiveDeviceId && (restoreAccountFirst ||
+        !dockAccountEmailRef.current || lastAuthenticatedScopeRef.current?.deviceId !== effectiveDeviceId)) {
       void verifyAccount();
     }
 
@@ -1953,6 +1963,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       });
       setIsInitializing(!retainRuntimeAuth);
       if (!retainRuntimeAuth) setRemoteRuntimeAuthReady(false);
+      if (restoreAccountFirst) {
+        await verifyAccount();
+        if (!isCurrentAuthCheck()) return;
+      }
       const runCheckAuthRequest = async (includeRemoteSessionToken: boolean) => {
         const publicChatSessionId =
           isConcreteChatSession &&
@@ -2594,6 +2608,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     remoteRuntimeAuthReady,
     localVanityRemoteHost,
     localRemoteDevHost,
+    isHostedConsole,
     isConsoleLanding,
     isCanonicalDeviceSurface,
     getCurrentRouteDeviceId,
