@@ -35,8 +35,14 @@ export const customerLocalDraftSchema = {
     primaryProvider: { enum: customerMacLocalProviders },
     model: { type: 'string', minLength: 1, maxLength: 128 },
     systemPrompt: { type: 'string', maxLength: 16000 },
+    modelSource: { const: 'account-pool' },
   },
 } as const;
+
+/** Explicit team account pool choice. The guest holds no provider credential; its turns use
+ * `local:aglit-account-pool` through its own enrolled device key and fail visibly without a grant. */
+export const customerAccountPoolModelSource = 'account-pool' as const;
+export type CustomerAccountPoolOffer = { name: string; models: string[] };
 
 export interface CustomerLocalDraft {
   employeeName: string;
@@ -44,6 +50,7 @@ export interface CustomerLocalDraft {
   primaryProvider: CustomerLocalProvider | null;
   model: string | null;
   systemPrompt: string;
+  modelSource?: typeof customerAccountPoolModelSource;
 }
 
 /** Main-owned completion only; never a renderer claim or runtime authorization. */
@@ -171,6 +178,8 @@ export interface CustomerLocalSetupState {
   engine?: 'missing' | 'ready' | 'verification-unavailable';
   detectedAccounts: CustomerLocalDetection[];
   modelAccounts?: import('./customer-oauth-account').CustomerModelAccountView[];
+  /** Present only when this computer's team holds an Aglit Account Pool grant. */
+  accountPool?: CustomerAccountPoolOffer | null;
   draft: CustomerLocalDraft | null;
   signedInAccount?: { email: string };
   vm: {

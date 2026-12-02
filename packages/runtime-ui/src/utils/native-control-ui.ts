@@ -1,7 +1,9 @@
 import { RuntimeApiEndpoint, parseNativeWindowReference } from '@aglit-ai/types';
+import { localDeviceId } from '../api/local-device-transport';
 import { runtimeAPI } from '../api/runtime-api';
-import { mobileNativeRuntimeBridge } from '../api/private-native-runtime';
+import { mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
 import { p1_browser_useTools, p1_computer_useTools } from '../generated/tool-client';
+import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 
 // The UI retains its existing operation contract; all execution enters the native
 // tool registry with the original authenticated device/chat context.
@@ -20,9 +22,19 @@ const invoke = async (browser: boolean, args: Args, reason: string, context: Con
 };
 const execute = (browser: boolean, code: string, reason: string, context: Context) =>
   invoke(browser, { action: 'execute', code, title: reason }, reason, context);
-const inventory = async (browser: boolean, reason: string, context: Context): Promise<any> => {
-  if (mobileNativeRuntimeBridge()) {
-    const desktop = await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.GET_ON_DEVICE_COMPUTER_DESKTOP);
+const getPhoneInventoryDeviceId = (context: Context): string | null => {
+  const standalonePhone = Boolean(mobileNativeRuntimeBridge());
+  const phoneDeviceId = standalonePhone ? mobileNativeRuntimeDeviceId() : localDeviceId();
+  if (!phoneDeviceId) return null;
+  const requestedDeviceId = typeof context.deviceId === 'string' ? context.deviceId.trim() : '';
+  const selectedDeviceId = standalonePhone ? phoneDeviceId : useRemoteScopeStore.getState().deviceId;
+  return (requestedDeviceId || selectedDeviceId) === phoneDeviceId ? phoneDeviceId : null;
+};
+const inventory = async (browser: boolean, reason: string, context: Context, phoneDeviceId: string | null): Promise<any> => {
+  if (phoneDeviceId) {
+    const desktop = await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.GET_ON_DEVICE_COMPUTER_DESKTOP, {
+      query: { deviceId: phoneDeviceId },
+    });
     if (!Array.isArray(desktop?.windows)) throw new Error('Native mobile desktop inventory unavailable.');
     const names: Record<string, string> = { terminal: 'Terminal', files: 'Files', browser: 'Vitre Browser' };
     const windows = desktop.windows.filter((window: any) => Object.prototype.hasOwnProperty.call(names, window?.app));
@@ -57,7 +69,8 @@ const inventory = async (browser: boolean, reason: string, context: Context): Pr
     : { applications: values.map(v => ({ ...v, appId: v.id, name: v.displayName ?? v.id })) } };
 };
 const operate = async (browser: boolean, args: Args, reason: string, context: Context): Promise<any> => {
-  if (args.action === 'list_tabs' || args.action === 'list_apps') return inventory(browser, reason, context);
+  const phoneDeviceId = getPhoneInventoryDeviceId(context);
+  if (args.action === 'list_tabs' || args.action === 'list_apps') return inventory(browser, reason, context, phoneDeviceId);
   if (!browser && (args.display != null || args.appId === 'desktop')) {
     if (args.action !== 'view') throw new Error('Display targets support the desktop stream view operation.');
     const displayId = Number(args.display ?? 1);
@@ -73,7 +86,7 @@ const operate = async (browser: boolean, args: Args, reason: string, context: Co
     checked(result);
     return {success:true,data:{...result,windowId:`display:${displayId}`,displayId,captureTransport:'webrtc'}};
   }
-  if (mobileNativeRuntimeBridge()) throw new Error('This mobile surface supports inventory and the desktop stream view.');
+  if (phoneDeviceId) throw new Error('This mobile surface supports inventory and the desktop stream view.');
   if (!browser && args.action === 'focus') {
     const windowId = parseNativeWindowReference(args.windowId);
     if (!windowId || typeof args.appId !== 'string' || !args.appId.trim()) {

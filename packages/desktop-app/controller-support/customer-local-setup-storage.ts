@@ -1,7 +1,7 @@
 import { createCustomerEmployeeName } from '../../host-setup-shared/src/contracts/customer-employee-name';
 import { PROVIDER_MODELS, getDefaultModel } from '@aglit-ai/types';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
-import { customerDefaultEmployeeName, customerLocalProviders, customerMacLocalProviders, type CustomerLocalDraft, type CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
+import { customerAccountPoolModelSource, customerDefaultEmployeeName, customerLocalProviders, customerMacLocalProviders, type CustomerLocalDraft, type CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, type CustomerLocalOsPrincipal } from '../electron/customer-local-os-owner';
 
 const namespace = 'customer-local-os-setup-v1';
@@ -10,13 +10,16 @@ const fields = 'employeeName,model,primaryProvider,providers,systemPrompt';
 
 /** Strict native input; there are no account claims, host paths or remote settings. */
 export function parseCustomerLocalDraft(input: unknown, options: { allowIncomplete?: boolean } = {}): CustomerLocalDraft {
-  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).filter(key => key !== 'employeeName').sort().join(',') !== 'model,primaryProvider,providers,systemPrompt')
+  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).filter(key => key !== 'employeeName' && key !== 'modelSource').sort().join(',') !== 'model,primaryProvider,providers,systemPrompt')
     throw new Error('Invalid local VM configuration');
   const value = input as CustomerLocalDraft;
   if ((value.employeeName !== undefined && (typeof value.employeeName !== 'string' || value.employeeName.length > 100)) ||
       typeof value.systemPrompt !== 'string' || value.systemPrompt.length > 16000 ||
       !Array.isArray(value.providers) || value.providers.length > customerMacLocalProviders.length || new Set(value.providers).size !== value.providers.length ||
       value.providers.some(provider => !customerMacLocalProviders.includes(provider)))
+    throw new Error('Invalid local VM configuration');
+  if (value.modelSource !== undefined && (value.modelSource !== customerAccountPoolModelSource ||
+      value.primaryProvider !== 'codex' || value.providers.length !== 1 || value.providers[0] !== 'codex'))
     throw new Error('Invalid local VM configuration');
   if (value.primaryProvider === null) {
     if (!options.allowIncomplete || value.model !== null || value.providers.length) throw new Error('Connect an account and choose a model before continuing');
@@ -25,7 +28,8 @@ export function parseCustomerLocalDraft(input: unknown, options: { allowIncomple
     throw new Error('Choose an available model');
   }
   return { employeeName: value.employeeName?.trim() || customerDefaultEmployeeName, providers: [...value.providers] as CustomerLocalProvider[],
-    primaryProvider: value.primaryProvider, model: value.model, systemPrompt: value.systemPrompt.trim() };
+    primaryProvider: value.primaryProvider, model: value.model, systemPrompt: value.systemPrompt.trim(),
+    ...(value.modelSource ? { modelSource: value.modelSource } : {}) };
 }
 
 /** Closed historical v1 storage only. Never use this to admit new renderer input. */

@@ -20,11 +20,17 @@ const history = createNativeSessionHistoryRuntime({
   getNativeHistoryProfileRoots: nativeCodexProfileRoots,
   isReassignedSourceChat: (storage, taskId, scope) =>
     isReassignedSourceChat(storage.userDataPath, taskId, scope),
-  getTaskTitle: async taskId => {
+  getTaskPresentation: async taskId => {
     const { TaskService } = await import('../task/task-service');
     // A catalogue label needs only the admitted definition. Detail hydration also
     // scans the task catalogue and latest run for every returned chat.
-    return (await container.resolve(TaskService).getTaskForExecution(taskId))?.name;
+    const task = await container.resolve(TaskService).getTaskForExecution(taskId);
+    return task ? { title: task.name, ticketId: task.ticketId } : undefined;
+  },
+  findTaskByTicketId: async ticketId => {
+    const { TaskService } = await import('../task/task-service');
+    const task = await container.resolve(TaskService).resolveTaskByTicketId(ticketId);
+    return task ? { taskId: task.id, ticketId: task.ticketId } : undefined;
   },
   getUserDataPath: () => PathManager.getUserDataPath(),
   getBundledPythonHomePath: () => PathManager.getBundledPythonHomePath(),

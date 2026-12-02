@@ -3085,10 +3085,11 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         if (taskSettingsIntent === 'cancel_task') {
           const sessionId = getSummaryChatSessionId(taskSettingsSummary);
           const canonicalTaskId = getSummaryTaskId(taskSettingsSummary);
-          if (!canonicalTaskId || !employeeId || !sessionId || !taskDeviceId || (deviceId && deviceId !== taskDeviceId)) {
-            throw new Error('The task and its original chat could not be confirmed on this computer.');
+          const ownerDeviceId = deviceId || taskDeviceId;
+          if (!canonicalTaskId || !employeeId || !ownerDeviceId) {
+            throw new Error('The task and its owning computer could not be confirmed.');
           }
-          await cancelTaskChat.mutateAsync({ taskId: canonicalTaskId, deviceId: taskDeviceId, employeeId, sessionId, resolution, authenticate: true });
+          await cancelTaskChat.mutateAsync({ taskId: canonicalTaskId, deviceId: ownerDeviceId, employeeId, sessionId, resolution, authenticate: true });
         } else {
           await updateTaskMutation.mutateAsync({
             taskId,

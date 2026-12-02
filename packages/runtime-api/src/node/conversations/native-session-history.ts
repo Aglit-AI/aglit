@@ -1,4 +1,5 @@
 import type { SessionConversation } from '@aglit-ai/types';
+import { isExactConversationTicketMatch, readConversationTicketId } from './conversation-search-ticket';
 import { employeeStoragePath } from '../identity/installed-employee-identity';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,7 +19,7 @@ import { assertCanonicalChatScope } from './canonical-chat-scope';
 import { resolveSessionPath } from './session-path-resolver';
 import { withColdCodexHistoryHome, registerColdCodexHistoryCloser, isCodexHistoryHomeBusy, whenCodexHistoryHomeIdle } from '../../../provider/codex-history-custody.cjs';
 import { createCodexHistoryIndexReader, createCodexHistoryListProjection } from '../../../provider/codex-history-index.cjs';
-import { readNativeTaskCreationMessage } from './native-task-lifecycle';
+import { readNativeTaskCreationMessage, readNativeTaskRecoveryReceipts } from './native-task-lifecycle';
 import { countSessionTimelineToolExecutions, scanSessionTimelineMessages } from './session-timeline-log';
 import { readCodexTurnSettings } from './codex-turn-settings';
 import { readTodoSummaryContext } from './chat-history-service';
@@ -42,7 +43,8 @@ export interface NativeHistoryProfileRoot {
 
 export interface NativeHistoryRuntimeBindings {
   getNativeHistoryProfileRoots?(): Promise<NativeHistoryProfileRoot[]>;
-  getTaskTitle?(taskId: string): Promise<string | undefined>;
+  getTaskPresentation?(taskId: string): Promise<{ title?: string; ticketId?: string } | undefined>;
+  findTaskByTicketId?(ticketId: string): Promise<{ taskId: string; ticketId?: string } | undefined>;
   isReassignedSourceChat?(storage: FileStorageManager, taskId: string, scope: {
     sessionId: string; employeeId: string; deviceId: string;
   }): boolean;
@@ -1113,13 +1115,15 @@ async function prepareNativeSessionHistory(storage: FileStorageManager, employee
 /** Native Codex is the catalogue. Session metadata only admits the original
  * homes and enriches labels; absence from Aglit's transcript cache never filters
  * a native thread. Each employee endpoint is already independently authorized. */
-async function withLinkedTaskTitle(conversation: any): Promise<any> {
+async function withLinkedTaskPresentation(conversation: any): Promise<any> {
   const taskId = conversation.taskId || conversation.sessionContext?.taskId;
-  if (typeof taskId !== 'string' || !taskId.trim() || !bindings.getTaskTitle) return conversation;
-  const title = (await bindings.getTaskTitle(taskId).catch(() => undefined))?.trim();
-  if (!title) return conversation;
-  return { ...conversation, title, sessionContext: { ...conversation.sessionContext,
-    taskTitle: title, titleSource: 'explicit' } };
+  if (typeof taskId !== 'string' || !taskId.trim() || !bindings.getTaskPresentation) return conversation;
+  const task = await bindings.getTaskPresentation(taskId).catch(() => undefined);
+  const title = task?.title?.trim();
+  const ticketId = task?.ticketId?.trim();
+  if (!title && !ticketId) return conversation;
+  return { ...conversation, ...(title ? { title } : {}), sessionContext: { ...conversation.sessionContext,
+    ...(title ? { taskTitle: title, titleSource: 'explicit' } : {}), ...(ticketId ? { ticketId } : {}) } };
 }
 
 // Reuse unchanged directory membership, then recheck each known session's
@@ -1199,6 +1203,13 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
   const failures: unknown[] = [];
   let next = 0, nativeHasMore = false;
   const desired = options.offset + options.limit;
+  const searchTerm = options.searchTerm?.trim();
+  const exactTask = searchTerm && /^[a-z][a-z0-9]*-[1-9][0-9]*$/i.test(searchTerm)
+    ? await bindings.findTaskByTicketId?.(searchTerm).catch(() => undefined)
+    : undefined;
+  const exactTaskId = searchTerm && isExactConversationTicketMatch(searchTerm, exactTask?.ticketId)
+    ? exactTask?.taskId
+    : undefined;
   // Indexed homes can seek directly to the shared page boundary. A live or
   // legacy Codex owner still paginates with its own opaque cursors.
   const before = options.before;
@@ -1290,9 +1301,12 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
         // The importer's native index can see the rollout before conversion is verified.
         // Only the importer may establish the first binding for an external source.
         if (metadata.externalProviderImport && !metadata.nativeCodexHistory) continue;
-        const needle = options.searchTerm?.trim().toLowerCase();
-        const matchesTask = !scope.deviceNative && Boolean(needle) &&
-          [metadata.taskId, metadata.ticketId].some(value => typeof value === 'string' && value.toLowerCase() === needle);
+        const ticketId = !scope.deviceNative && exactTaskId && metadata.taskId === exactTaskId
+          ? exactTask?.ticketId
+          : readConversationTicketId(metadata);
+        const matchesTask = !scope.deviceNative && searchTerm &&
+          (isExactConversationTicketMatch(searchTerm, metadata.taskId) ||
+            isExactConversationTicketMatch(searchTerm, ticketId));
         const moved = typeof metadata.taskId === 'string' && bindings.isReassignedSourceChat?.(
           storage, metadata.taskId, { sessionId: scope.sourceSessionId,
             employeeId: scope.employeeId, deviceId: scope.originalDeviceId }
@@ -1356,7 +1370,7 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
               nativeHistoryReadOnly: !canResumeNativeHistory(scope, selected),
               ...(foreign ? foreignHistoryContext(foreign.scope) : {}),
               ...(metadata.participantEmails ? { participantEmails: metadata.participantEmails } : {}),
-              ...(metadata.ticketId ? { ticketId: metadata.ticketId } : {}),
+              ...(ticketId ? { ticketId } : {}),
               ...(metadata.taskId ? { taskId: metadata.taskId } : {}) };
           }
           return summaries;
@@ -1374,7 +1388,12 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
   if (failures.length && !output.some(Boolean)) throw failures[0];
   const unique = new Map<string, any>();
   for (const summary of output.flat()) unique.set(summary.id, summary);
-  const sorted = [...unique.values()].sort((a, b) => new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+  const exactTicketMatch = (summary: SessionConversation) => Number(Boolean(searchTerm &&
+    isExactConversationTicketMatch(searchTerm, readConversationTicketId(summary.sessionContext))));
+  const sorted = [...unique.values()].sort((left, right) =>
+    exactTicketMatch(right) - exactTicketMatch(left) ||
+    new Date(right.lastActivity).getTime() - new Date(left.lastActivity).getTime() ||
+    (left.id < right.id ? 1 : left.id > right.id ? -1 : 0));
   const conversations = sorted.slice(options.offset, desired);
   // Only returned rows need delivery pointers. Do not rewrite every source's
   // metadata while serving a small recent-chat page.
@@ -1389,7 +1408,7 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
       summary.toolExecutionCount = totalToolCalls;
       summary.sessionContext = { ...summary.sessionContext, totalToolCalls, ...(todoSummary ? { todoSummary } : {}) };
     }
-    Object.assign(summary, await withLinkedTaskTitle(summary));
+    Object.assign(summary, await withLinkedTaskPresentation(summary));
   }
   return { conversations, totalCount: sorted.length,
     totalCountExact: !nativeHasMore && failures.length === 0, partial: failures.length > 0,
@@ -1579,7 +1598,20 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
     }
     const visibleMessages = all.slice(Math.max(0, end - options.messageLimit), end);
     const nativeTurnSettings = await settingsFor(visibleMessages);
+    const recoveryReceipts = ownsDelivery ? await readNativeTaskRecoveryReceipts(scope.sessionPath,
+      visibleMessages.flatMap(message => message.role === 'user' && typeof message.clientMessageId === 'string'
+        ? [message.clientMessageId] : [])) : undefined;
     const messages = visibleMessages.map(message => {
+      const recovery = message.role === 'user' && recoveryReceipts?.get(message.clientMessageId);
+      if (recovery) return {
+        id: recovery.id,
+        sessionId: conversation.id,
+        role: 'system',
+        content: recovery.content,
+        timestamp: new Date(recovery.timestamp),
+        messageType: 'message',
+        metadata: { ...recovery.metadata, timelineSequence: recovery.sequence },
+      };
       const turnId = originalTurnId(message);
       if (turnId) {
         const itemId = message.metadata.nativeItemId ?? message.metadata.providerItemId;
@@ -1631,7 +1663,7 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
   } else {
     hydrated = await withNativeSessionHistory(scope, hydrate);
   }
-  return withLinkedTaskTitle(hydrated);
+  return withLinkedTaskPresentation(hydrated);
 }
 
 return { prepareNativeHistoryExecutionHome, admitNativeSessionHistory, closeColdNativeHistoryReaders, nativeHistoryExecutable, withNativeSessionHistory, persistNativeSessionHistory, isNativeHistoryDeliveryTarget, resolveNativeSessionHistory, resolveNativeChatPresentationScope, prepareNativeSessionHistory, listNativeEmployeeConversations, hydrateNativeConversation };

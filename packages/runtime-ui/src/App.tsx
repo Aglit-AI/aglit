@@ -88,6 +88,7 @@ import {
 import './utils/debugHelpers';
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
 const TeamInvitationPage = lazy(() => import('./components/settings/TeamInvitationPage').then(module => ({ default: module.TeamInvitationPage })));
+const ConsoleEmployeeOnboarding = lazy(() => import('./components/ConsoleEmployeeOnboarding').then(module => ({ default: module.ConsoleEmployeeOnboarding })));
 import { buildRemoteWorkspaceHomepageLoginUrl } from './utils/remoteWorkspaceAuthRedirect';
 import { type SetupStepKey } from './utils/setupChecks';
 
@@ -356,11 +357,17 @@ function RemoteScopedApp() {
     </>
   );
 
+  const canMountEmployeeShell = remote.hasResolvedDeviceContext ||
+    (!remote.isUnscopedConsoleLanding && !isStandaloneServer());
   return (
     <>
-      {remote.status !== 'needs_2fa' && remote.accountScopeEmail &&
-          (!isStandaloneServer() || remote.hasResolvedDeviceContext)
-        ? <AppShell remoteScoped={true} /> : bootstrapFallback}
+      {remote.status !== 'needs_2fa' && remote.accountScopeEmail
+        ? remote.hasNoConsoleEmployees
+          ? <React.Suspense fallback={bootstrapFallback}>
+            <ConsoleEmployeeOnboarding key={remote.accountScopeEmail} onEmployeesChanged={remote.onConsoleEmployeesChanged} />
+          </React.Suspense>
+          : canMountEmployeeShell ? <AppShell remoteScoped={true} /> : bootstrapFallback
+        : bootstrapFallback}
       <React.Activity mode={remote.status === 'needs_2fa' ? 'hidden' : 'visible'}>
         {retainedChatDock}
       </React.Activity>

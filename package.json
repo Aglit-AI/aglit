@@ -24,8 +24,7 @@
     "dev:setup-aglit-dev": "node scripts/dev/setup-local-aglit-dev.js",
     "dev:web": "node scripts/dev/dev.js --preset=web",
     "dev:full": "AGLIT_DEV_WITH_PUBLIC_API=1 AGLIT_DEV_WITH_WEB=1 AGLIT_DEV_WITH_MOBILE=1 AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0 node scripts/dev/dev.js",
-    "build": "pnpm --dir packages/desktop-app run build",
-    "build:host": "pnpm --dir packages/host-app run build"
+    "build": "pnpm --dir packages/desktop-app run build"
   },
   "main": "electron-bootstrap.js",
   "type": "commonjs",

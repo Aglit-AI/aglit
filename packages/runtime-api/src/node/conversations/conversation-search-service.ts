@@ -1,4 +1,5 @@
 import type { ConversationSearchBindings } from './conversation-search-bindings';
+import { isExactConversationTicketMatch, readConversationTicketId } from './conversation-search-ticket';
 import { Worker } from 'node:worker_threads';
 import { subscribeToSessionTimelineChanges } from './session-timeline-log';
 import type { SearchResult } from './conversation-search-index';
@@ -143,12 +144,12 @@ export class ConversationSearchService {
     this.indexTimer.unref();
   }
 
-  async search(query: string, limit = 20): Promise<SearchResult[]> {
+  async search(query: string, limit = 20, employeeId?: string): Promise<SearchResult[]> {
     if (!query.trim()) return [];
-    const key = JSON.stringify([query, limit]);
+    const key = JSON.stringify([query, limit, employeeId]);
     let request = this.searches.get(key);
     if (!request) {
-      const pending = this.request<SearchResult[]>('search', [query, limit]).finally(() => {
+      const pending = this.request<SearchResult[]>('search', [query, limit, employeeId]).finally(() => {
         if (this.searches.get(key) === pending) this.searches.delete(key);
       });
       this.searches.set(key, pending);
@@ -180,13 +181,24 @@ export class ConversationSearchService {
     if (!profile?.name?.trim()) throw new Error('Employee profile name unavailable');
     const nativeResults: SearchResult[] = native.map(conversation => ({
       sessionId: conversation.id, employeeId, agentName: profile.name.trim(),
+      ticketId: readConversationTicketId(conversation.sessionContext),
       title: conversation.title, snippet: conversation.preview,
       lastActivity: new Date(conversation.lastActivity), score: 0,
     }));
-    const indexed = (await this.search(query, limit)).filter(result => result.employeeId === employeeId &&
+    const indexed = (await this.search(query, limit, employeeId)).filter(result => result.employeeId === employeeId &&
       (this.bindings.isChatDiscoverable?.(result.sessionId, employeeId) ?? true));
-    return [...new Map([...indexed, ...nativeResults].map(result => [result.sessionId, result])).values()]
-      .sort((a, b) => b.lastActivity.getTime() - a.lastActivity.getTime()).slice(0, limit);
+    const combined = new Map(indexed.map(result => [result.sessionId, result]));
+    for (const result of nativeResults) {
+      combined.set(result.sessionId, {
+        ...result,
+        ticketId: result.ticketId ?? combined.get(result.sessionId)?.ticketId,
+      });
+    }
+    return [...combined.values()].sort((left, right) =>
+      Number(isExactConversationTicketMatch(query, right.ticketId)) -
+      Number(isExactConversationTicketMatch(query, left.ticketId)) ||
+      right.lastActivity.getTime() - left.lastActivity.getTime()
+    ).slice(0, limit);
   }
 
   async removeSession(sessionId: string): Promise<void> {

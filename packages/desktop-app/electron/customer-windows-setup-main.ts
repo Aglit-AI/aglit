@@ -34,6 +34,7 @@ import { parseCustomerLocalDraft } from '../controller-support/customer-local-se
 import { createCustomerWindowsAccounts } from '../controller-support/customer-windows-accounts';
 import { customerLocalProviderConnectionSchema, parseCustomerNativeValidation, type CustomerLocalNativeValidation } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import {parseCustomerWindowsConfiguredAgent} from '../../host-setup-shared/src/contracts/customer-windows-configured-agent';
+import {assertCustomerAccountPoolDraft,readCustomerAccountPoolOffer,usesCustomerAccountPool} from '../controller-support/customer-account-pool-offer';
 const acceptanceContract=require('../../host-setup-shared/src/contracts/customer-download-native-acceptance.cjs');
 
 const actions = ['open-setup-terms', 'read-vm-control', 'start-vm', 'restart-vm', 'resize-vm-disk', 'read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'connect-provider', 'oauth-provider', 'complete-oauth-code', 'prepare-windows', 'install-vm-engine',
@@ -155,8 +156,9 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if(customerOAuthUnsupportedProviders.some(value=>value===provider))throw Error('OAuth provider unavailable');
     return oauthAccounts.account(provider,'refresh',signal,async()=>{assertWindow();});
   };
-  const assertSupportedChoices=(draft:{providers:readonly CustomerLocalProvider[];primaryProvider:CustomerLocalProvider|null})=>{
+  const assertSupportedChoices=(draft:{providers:readonly CustomerLocalProvider[];primaryProvider:CustomerLocalProvider|null;modelSource?:'account-pool'})=>{
     if(!draft.primaryProvider||draft.providers.some(provider=>customerOAuthUnsupportedProviders.some(value=>value===provider)))throw Error('Choose an available provider');
+    if(usesCustomerAccountPool(draft))return;
     if(draft.primaryProvider!=='codex'&&!draft.providers.includes('codex'))throw Error('Connect OpenAI for browser access before finishing setup');
   };
   setup = createCustomerWindowsSetup({
@@ -174,6 +176,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       if (!draft?.primaryProvider || !draft.model) throw new Error('Connect Codex and choose a model before finishing setup');
       const vmId = connection.enrollment.guestHardwareId;
       await setup.assertEnrolledVm(vmId);
+      // The team account pool copies no provider credential and starts no in-guest model worker.
+      if (usesCustomerAccountPool(draft)) { await assertCustomerAccountPoolDraft(draft); return; }
       const references:Awaited<ReturnType<typeof accounts.importSelected>>=[];
       for(const provider of draft.providers){
         if(provider==='codex'){references.push(...await accounts.importSelected(['codex'],vmId,signal));continue;}
@@ -209,7 +213,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
         throw new Error('Native guest configuration grant unavailable');
       const result = await connection.invokeLocalSdk('/customer-guest/configuration', { action: 'configure',
         grantId: grant.grantId, employeeName: draft.employeeName, systemPrompt: draft.systemPrompt,
-        provider: draft.primaryProvider, model: draft.model }, signal);
+        provider: draft.primaryProvider, model: draft.model,
+        ...(usesCustomerAccountPool(draft) ? { modelSource: 'account-pool' } : {}) }, signal);
       const configured = parseCustomerWindowsConfiguredAgent(result, connection.enrollment.installationId);
       await setup.assertEnrolledVm(vmId); assertWindow();
       return configured;
@@ -325,6 +330,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       assertWindow();
       const visibleValidation = epoch === validationEpoch && validationVmId === state.vm.vmId ? nativeValidation : undefined;
       visibleState = { ...state, localSetupAvailable: true, resourceOffer: await readComputerSetupResources(profile), hostFreeGB: await readHostFreeGB(profile), requiresConfigurationSave: saved?.requiresSave ?? false, detectedAccounts, modelAccounts, draft,
+        accountPool: await readCustomerAccountPoolOffer(),
         vm: { ...state.vm, ...(visibleValidation ? { nativeValidation: visibleValidation } : {}) } };
       return visibleState;
       })();
@@ -338,20 +344,27 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       try {
         await setup.getState();
         const saved=await choices.readStatus();
-        if(saved&&!saved.requiresSave&&saved.draft.primaryProvider===next.primaryProvider&&saved.draft.model===next.model&&JSON.stringify([...saved.draft.providers].sort())===JSON.stringify([...next.providers].sort()))
-          return setup.saveChoices(next,saved.draft,async()=>{assertWindow();return choices.save(next);},false);
+        if(saved&&!saved.requiresSave&&saved.draft.modelSource===next.modelSource&&saved.draft.primaryProvider===next.primaryProvider&&saved.draft.model===next.model&&JSON.stringify([...saved.draft.providers].sort())===JSON.stringify([...next.providers].sort()))
+          return await setup.saveChoices(next,saved.draft,async()=>{assertWindow();return choices.save(next);},false);
         stage = 'models';
-        // This bound includes the production package/profile and credential
-        // proofs, which launch several bounded native checks. The model HTTP
-        // request keeps its own 15-second limit; do not spend that preparation
-        // time from a 20-second account deadline or skip any ownership check.
-        // The setup picker observes the Host account before opening the VM.
-        // prepareGuest separately rechecks the preserved guest account's catalog.
-        const view = await providerModels(next.primaryProvider!,AbortSignal.timeout(120000));
-        stage = 'owner'; assertWindow();
-        stage = 'selection';
-        if (!view.models.some(model => model.id === next.model)) throw new Error('Choose an available model from your connected account');
-        recordModelAccount(view);
+        // The team account pool needs no Host provider account: its models are
+        // checked against the pool offer here and resolved again on the guest.
+        if (usesCustomerAccountPool(next)) {
+          await assertCustomerAccountPoolDraft(next);
+          stage = 'owner'; assertWindow();
+        } else {
+          // This bound includes the production package/profile and credential
+          // proofs, which launch several bounded native checks. The model HTTP
+          // request keeps its own 15-second limit; do not spend that preparation
+          // time from a 20-second account deadline or skip any ownership check.
+          // The setup picker observes the Host account before opening the VM.
+          // prepareGuest separately rechecks the preserved guest account's catalog.
+          const view = await providerModels(next.primaryProvider!,AbortSignal.timeout(120000));
+          stage = 'owner'; assertWindow();
+          stage = 'selection';
+          if (!view.models.some(model => model.id === next.model)) throw new Error('Choose an available model from your connected account');
+          recordModelAccount(view);
+        }
         stage = 'preferences'; const current = await choices.readStatus();
         stage = 'apply';
         return await setup.saveChoices(next, current?.draft ?? null, async () => {

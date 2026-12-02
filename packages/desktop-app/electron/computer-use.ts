@@ -1,7 +1,6 @@
 import {selectedAccountServerOrigin,readAccountServerSelection} from '../api/src/services/user/account-server-state';
 import { getPublicApiBaseUrl } from '../api/src/config/remote-config';
 import { randomUUID } from 'node:crypto';
-import { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import type { EmployeeManagementService } from '../api/src/services/agent/employee-management-service';
 import { sshTunnels } from '../api/src/services/remote/ssh-tunnel-service';
 import { PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
@@ -30,7 +29,6 @@ import { detectComputerUseProviders } from './computer-use-providers';
 import { setComputerUseStartup } from './computer-use-startup';
 import { configureBundledComputerUseHelper } from './computer-use-bundled-helper';
 import { setupComputerUseBrowser, getComputerUseBrowserStatus, refreshComputerUseBrowserRegistration, refreshManagedComputerUseExtension } from './computer-use-browser-setup';
-import type { ComputerUseTrayState } from './computer-use-tray';
 import { createComputerUseUpdateControl, recordRuntimeLiveness } from './computer-use-update';
 import { createComputerUseUpdateChatRecovery, readInterruptedComputerUseInvocations } from './computer-use-update-chats';
 import { miniComputerCliRuntime } from './mini-computer-environment';
@@ -45,8 +43,6 @@ import { runtimeReleasePublicKey } from '../api/src/services/deploy/runtime-rele
 import { getDesktopBuildInfo } from '../api/src/build-info';
 
 export const isComputerUse = (): boolean => process.argv.includes('--computer-use');
-let headed = false;
-export const isComputerUseHeaded = (): boolean => isComputerUse() && headed;
 
 type NativeSetup = {
   permissions: () => Promise<unknown>;
@@ -64,7 +60,6 @@ export function captureInterruptedComputerUseChats() {
   }
 }
 
-export let readComputerUseTrayState: (() => Promise<ComputerUseTrayState>) | undefined;
 
 export async function initializeComputerUse(setup: NativeSetup, interruptedChats: ReturnType<typeof captureInterruptedComputerUseChats>): Promise<void> {
   if (!isComputerUse()) return;
@@ -245,7 +240,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       product: 'Aglit Computer Use', setupVersion: 2, setupRepairVersion: 1, setupRepairRuntimeId,
       setupRepair: { ...setupRepair, ...(includeRepairActivity ? { activity: await readRepairActivity() } : {}) }, permissionStepsVersion: 1, teamRegistrationVersion: 1, version: app.getVersion(), running: true, pid: process.pid,
       applicationSource: getDesktopBuildInfo()?.gitCommit || null,
-      mode: headed ? 'headed' : 'headless', windowVisible: setup.windowVisible(),
+      mode: 'headless', windowVisible: setup.windowVisible(),
       email, name: employee.name, deviceId: config.remoteAccessDeviceId || null,
       teamId,
       sharing: 'owner-account',
@@ -357,45 +352,6 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       }).catch(error => console.warn('[ComputerUseUpdate] Application activation rollback failed', error));
     }, 500); },
   });
-  let trayTeam: { scope: string; name?: string; expiresAt: number } | undefined;
-  // The CLI updater stages a runtime it could not restart into yet (packages/cli/src/updates.cjs).
-  const stagedUpdateVersion = () => {
-    try {
-      const pending = JSON.parse(fs.readFileSync(path.join(root, 'pending-update.json'), 'utf8'));
-      return pending?.kind === 'aglit-cli-pending-update-v1' && pending.activation === 'next-launch' &&
-        typeof pending.runtimeVersion === 'string' && pending.runtimeVersion !== installation.version ? pending.runtimeVersion.slice(0, 40) : undefined;
-    } catch { return undefined; }
-  };
-  readComputerUseTrayState = async () => ({ ...await readTrayAccountState(), stagedUpdateVersion: stagedUpdateVersion() });
-  const readTrayAccountState = async (): Promise<ComputerUseTrayState> => {
-    const config = await settings.getSettings();
-    const current = await account().catch(() => undefined);
-    const anywhereAccessEnabled = config.enableAnywhereAccess === true;
-    if (!current) {
-      trayTeam = undefined;
-      return { anywhereAccessEnabled, webAvailable: false };
-    }
-    const owner = await storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
-    const selection = await storage.get<{ teamId?: string; accountUserId?: string }>('computer-use', 'team');
-    const ownsDevice = owner?.userId === current.userId;
-    const deviceId = ownsDevice ? owner.deviceId : undefined;
-    const teamId = (selection?.accountUserId ?? owner?.userId) === current.userId ? selection?.teamId : undefined;
-    const scope = JSON.stringify([current.origin, current.userId, deviceId, teamId]);
-    if ((teamId || deviceId) && (trayTeam?.scope !== scope || trayTeam.expiresAt <= Date.now())) {
-      const client = createTeamAccessClient(body => publicRequest('/team/access', body ?? {}, body ? 'POST' : 'GET', current.userId));
-      const result = await client.list().catch(() => undefined);
-      const assignments = result?.teams.filter(team => deviceId && team.agents.some(agent => agent.deviceId === deviceId));
-      const team = (assignments?.length === 1 ? assignments[0] : undefined) ?? result?.teams.find(team => team.teamId === teamId);
-      const latest = await account().catch(() => undefined);
-      if (latest?.userId !== current.userId || latest.origin !== current.origin) {
-        trayTeam = undefined;
-        return { anywhereAccessEnabled, webAvailable: false };
-      }
-      trayTeam = { scope, name: team?.teamName ?? (!result && trayTeam?.scope === scope ? trayTeam.name : undefined), expiresAt: Date.now() + 60_000 };
-    }
-    return { email: current.email, teamName: trayTeam?.scope === scope ? trayTeam.name : undefined,
-      anywhereAccessEnabled, webAvailable: anywhereAccessEnabled && Boolean(deviceId && deviceId === config.remoteAccessDeviceId) };
-  };
 
   registerComputerUseNativeControl(async (input, permissionSignal) => {
     if (COMPUTER_ACCOUNT_ACTIONS.includes(input.action)) return accountControl.run(input);
@@ -503,12 +459,8 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
               ({ challengeId, code, deviceLabel, userEmail, userAgentSummary: userAgentSummary ?? null, expiresAt })) };
       }
       case 'window': {
-        const previous = headed;
-        headed = input.mode === 'headed';
-        try {
-          await setup.setWindowMode(headed ? 'headed' : 'headless');
-          return { mode: headed ? 'headed' : 'headless', windowVisible: setup.windowVisible() };
-        } catch (error) { headed = previous; throw error; }
+        await setup.setWindowMode('headless');
+        return { mode: 'headless', windowVisible: setup.windowVisible() };
       }
       case 'projects-mount-source': {
         await account();

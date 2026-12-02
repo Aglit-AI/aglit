@@ -272,14 +272,15 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     },
     saveChoices:(next:CustomerLocalDraft,current:CustomerLocalDraft|null,save:()=>Promise<unknown>,recoveryRequired=false) => exclusive(async () => {
       next=parseCustomerLocalDraft(next);current=current?parseCustomerLocalDraft(current,{allowIncomplete:true}):null;
-      const canonical=(draft:CustomerLocalDraft)=>JSON.stringify([draft.employeeName,[...draft.providers].sort(),draft.primaryProvider,draft.model,draft.systemPrompt]);
+      const modelChoices=(draft:CustomerLocalDraft)=>[[...draft.providers].sort(),draft.primaryProvider,draft.model,draft.modelSource];
+      const canonical=(draft:CustomerLocalDraft)=>JSON.stringify([draft.employeeName,modelChoices(draft),draft.systemPrompt]);
       if(!recoveryRequired&&current&&canonical(next)===canonical(current))return current;
       const saved=await custody.savedState();
       if(saved.state==='setup'){
         const checkpoint=await runtime.activationCheckpoint();
         if(checkpoint&&!(checkpoint.state==='installed'&&!checkpoint.employeeId)){
           const actual=await custody.inspect();
-          const sameModels=current&&JSON.stringify([[...next.providers].sort(),next.primaryProvider,next.model])===JSON.stringify([[...current.providers].sort(),current.primaryProvider,current.model]);
+          const sameModels=current&&JSON.stringify(modelChoices(next))===JSON.stringify(modelChoices(current));
           if(!('runtime' in actual)||actual.runtime!=='stopped'||!sameModels)throw new Error('Keep the existing AI choices to retry; shut down the mini computer before editing its description');
           await deps.assertConsent('change-mini-computer-description',saved.vmId);
           await runtime.markDescriptionPending();configuration={state:'error'};

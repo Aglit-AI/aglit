@@ -1318,6 +1318,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           sessionId: r.sessionId,
           employeeId: r.employeeId,
           agentName: r.agentName,
+          ticketId: r.ticketId,
           title: r.title,
           snippet: r.snippet,
           lastActivity: r.lastActivity,

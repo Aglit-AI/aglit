@@ -89,6 +89,7 @@ import { ToolsProviderService } from '../../../tools-provider-service';
 import { BaseTool } from '../../base-tool';
 import {
   authorizeTaskAction,
+  explicitTaskCancel,
   taskActionIdentifier,
 } from './task-action-authorization';
 
@@ -710,6 +711,7 @@ function terminationRefusal(task: Task, employeeId: string | undefined): string 
   return undefined;
 }
 
+type ExplicitTaskCancelContext = ToolExecutionContext & { [explicitTaskCancel]?: boolean };
 export class TaskTool extends BaseTool {
   constructor(
     private readonly taskService: TaskService,
@@ -852,6 +854,9 @@ export class TaskTool extends BaseTool {
         callerEmployeeId: context?.employeeId, callerSessionId: context?.sessionId,
         employeeIdProvided: args.employee_id !== undefined });
       if (!authorization.allowed) return this.createErrorResult(authorization.reason);
+      const operatorCancel = action === 'cancel' && (context as ExplicitTaskCancelContext | undefined)?.[explicitTaskCancel] === true;
+      if (operatorCancel && requestedTask?.isSystemTask)
+        return this.createErrorResult('System tasks cannot be cancelled.');
       if (requestedTask?.chatSessionId && !['get', 'get_run', 'list_runs'].includes(action)) {
         const { assertIncomingTaskActivated } = await import('../../../../devices/task-reassignment-state');
         assertIncomingTaskActivated(container.resolve(FileStorageManager).userDataPath, requestedTask.id, requestedTask.chatSessionId);
@@ -870,8 +875,8 @@ export class TaskTool extends BaseTool {
           if (!validation.ok)
             return this.createErrorResult('Invalid forwarded task input: ' +
               validation.issues.map(issue => issue.path + ' ' + issue.message).join('; ') + '.');
-          if (action === 'cancel' && typeof forwardedArgs.complete_session_id === 'string')
-            return await this.cancelReassignedTask(requestedTask, forwardedArgs, context, storage);
+          if (action === 'cancel' && (operatorCancel || typeof forwardedArgs.complete_session_id === 'string'))
+            return await this.cancelReassignedTask(requestedTask, forwardedArgs, context, storage, operatorCancel);
           return transfer.forwardReassignedTaskOperation(storage, requestedTask.id, forwardedArgs, context);
         }
         // Before the cutover this computer still owns the task. The same authority
@@ -962,7 +967,7 @@ export class TaskTool extends BaseTool {
         case 'resume':
           return await this.resumeTask(scopedArgs);
         case 'cancel':
-          return await this.cancelTask(scopedArgs);
+          return await this.cancelTask(scopedArgs, operatorCancel ? context : undefined);
         case 'list_runs':
           return await this.listTaskRuns(scopedArgs);
         case 'get_run':
@@ -3005,17 +3010,19 @@ this.notifyTaskCreated(
    * the original stayed active, so the card came back: EFTO-276, 2026-11-24.)
    */
   private async cancelReassignedTask(task: Task, args: Record<string, unknown>,
-    context: ToolExecutionContext | undefined, storage: FileStorageManager): Promise<CallToolResult> {
-    const sessionId = args.complete_session_id as string;
+    context: ToolExecutionContext | undefined, storage: FileStorageManager, operatorCancel: boolean): Promise<CallToolResult> {
+    const sessionId = operatorCancel ? task.latestRunChatSessionId ?? task.chatSessionId : args.complete_session_id as string;
     const employeeId = context?.employeeId;
-    const refusal = terminationRefusal(task, employeeId);
-    if (refusal) return this.createErrorResult(refusal);
-    // The chat being ended must still be one of this task's chats, under the task's own employee.
-    assertCanonicalChatScope({
-      userDataPath: storage.userDataPath,
-      sessionId, authorizedEmployeeId: getTaskDefinitionEmployeeId(task) ?? employeeId,
-      requiredTaskId: task.id, requirePersistedScope: true,
-    });
+    if (!operatorCancel && sessionId) {
+      const refusal = terminationRefusal(task, employeeId);
+      if (refusal) return this.createErrorResult(refusal);
+      // The chat being ended must still be one of this task's chats, under the task's own employee.
+      assertCanonicalChatScope({
+        userDataPath: storage.userDataPath,
+        sessionId, authorizedEmployeeId: getTaskDefinitionEmployeeId(task) ?? employeeId,
+        requiredTaskId: task.id, requirePersistedScope: true,
+      });
+    }
     const resolution = args.resolution === 'duplicate' || args.resolution === 'wont_do' ? args.resolution : 'cancelled';
     const reason = 'Cancelled from Notifications; remaining work was cancelled.';
     const transfer = await import('../../../../devices/task-reassignment');
@@ -3064,10 +3071,16 @@ this.notifyTaskCreated(
         ? 'The receiving computer did not confirm the cancel (' + receiverProblem + '), and this original record could not be verified as closed.'
         : 'The task was cancelled on the receiving employee, but this original record could not be verified as closed.');
     try {
-      const todos = container.resolve(SessionTodoService);
-      const summary = await todos.getSummary(employeeId, sessionId);
-      for (const item of summary.unresolvedItems) {
-        if (item.type !== 'message') await todos.markCancelled(employeeId, sessionId, item.id, 'no_longer_needed', reason);
+      if (sessionId && employeeId) {
+        assertCanonicalChatScope({
+          userDataPath: storage.userDataPath, sessionId, authorizedEmployeeId: employeeId,
+          requiredTaskId: task.id, requirePersistedScope: true,
+        });
+        const todos = container.resolve(SessionTodoService);
+        const summary = await todos.getSummary(employeeId, sessionId);
+        for (const item of summary.unresolvedItems) {
+          if (item.type !== 'message') await todos.markCancelled(employeeId, sessionId, item.id, 'no_longer_needed', reason);
+        }
       }
     } catch (error) {
       console.warn('[TaskTool] To-dos of the original chat were not cancelled for ' + task.id + ': ' +
@@ -3081,7 +3094,7 @@ this.notifyTaskCreated(
         advisory: 'Only this computer\'s record was closed. The receiving computer did not confirm, so its copy may still be open.' } : {}) });
   }
 
-  private async cancelTask(args: TaskToolArgs): Promise<CallToolResult> {
+  private async cancelTask(args: TaskToolArgs, operatorContext?: ToolExecutionContext): Promise<CallToolResult> {
     const { taskId } = args;
 
     if (!taskId) {
@@ -3094,6 +3107,23 @@ this.notifyTaskCreated(
     }
 
     const scheduler = container.resolve(TaskExecutionService);
+    if (operatorContext) {
+      assertTaskNotReassigning(container.resolve(FileStorageManager).userDataPath, task.id);
+      const resolution = args.resolution === 'duplicate' || args.resolution === 'wont_do' ? args.resolution : 'cancelled';
+      const closed = await this.taskService.updateTask(task.id, {
+        status: 'cancelled', nextRunAt: null, resolution,
+        resolutionNote: 'Cancelled from the task UI; remaining work was cancelled.',
+      }, undefined, { preserveCompleted: true });
+      if (closed.status !== 'cancelled' && closed.status !== 'completed')
+        return this.createErrorResult('The task could not be verified as cancelled.');
+      if (closed.status === 'cancelled') {
+        await scheduler.stopTaskForTerminalStatus(closed, { excludeToolExecutionId: operatorContext.id });
+      }
+      this.notifyTaskUpdated(materializeTaskForOutput(closed), args._publicApiAccessToken);
+      return this.createSuccessResult({ success: true, action: 'cancel', taskId: task.id,
+        cancelled: closed.status === 'cancelled', alreadyClosed: closed.status === 'completed',
+        ...(closed.resolution ? { alreadyResolved: closed.resolution } : {}) });
+    }
     const terminatingSession = args.complete_session_id;
     const employeeId = args._contextEmployeeId;
     // The chat's to-dos and scope belong to the task's employee, who may not be the caller.

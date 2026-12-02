@@ -1032,6 +1032,9 @@ export type RemoteBootstrapStatus =
 export interface RemoteAppBootstrapState {
   status: RemoteBootstrapStatus;
   accountScopeEmail: string | null;
+  isUnscopedConsoleLanding: boolean;
+  hasNoConsoleEmployees: boolean;
+  onConsoleEmployeesChanged: () => Promise<void>;
   hasResolvedDeviceContext: boolean;
   shouldShowMobileAppHint: boolean;
   onDownloadClick: (platform: 'ios' | 'android') => void;
@@ -1093,7 +1096,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
   const effectiveRouteDeviceId = routeDeviceId ?? routeFromLocation?.deviceId ?? null;
   const isHostedConsole = typeof window !== 'undefined' &&
-    isBrowserHostedAppHostname(window.location.hostname) && !detectMobileEmbed();
+    (isBrowserHostedAppHostname(window.location.hostname) || isStandaloneServer()) && !detectMobileEmbed();
   const isConsoleLanding = isHostedConsole && !requestedSessionId &&
     /^\/(?:chats|new-chat|projects)?\/*$/.test(window.location.pathname);
   const requestedEmployeeId = routeFromLocation?.employeeId ??
@@ -1251,9 +1254,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const [loginRecheckPending, setLoginRecheckPending] = useState(false);
   const [showTwoFactorPage, setShowTwoFactorPage] = useState(false);
   const [accountScopeEmail, setAccountScopeEmailState] = useState<string | null>(null);
+  const [emptyConsoleAccount, setEmptyConsoleAccount] = useState<string | null>(null);
   const dockAccountEmailRef = useRef<string | null>(null);
   const setAccountScopeEmail = useCallback((email: string | null) => {
     email = email?.trim().toLowerCase() || null;
+    if (dockAccountEmailRef.current !== email) setEmptyConsoleAccount(null);
     dockAccountEmailRef.current = email;
     setAccountScopeEmailState(email);
   }, []);
@@ -1534,7 +1539,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     };
 
     const routeToFirstAvailableUserDevice = async (): Promise<
-      'routed' | 'no-devices' | 'no-employee'
+      'routed' | 'no-devices' | 'no-employee' | 'no-console-employees'
     > => {
       const devicesResponse = await loadRemoteUserDeviceList(publicApiClient, {
         deviceId: effectiveDeviceId,
@@ -1544,6 +1549,13 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       }
 
       if (!isCurrentAuthCheck()) return 'routed';
+      if (isConsoleLanding && !hasExplicitScopedRoute && devicesResponse.totalDevices === 0 &&
+          Array.isArray(devicesResponse.devices) && devicesResponse.devices.length === 0) {
+        setRemoteHeaderDevices([]);
+        setRemoteHeaderSelectedDeviceId(null);
+        return 'no-console-employees';
+      }
+      setEmptyConsoleAccount(null);
       const userDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
       if (userDevices.length === 0) {
         return 'no-devices';
@@ -1837,15 +1849,21 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           return;
         }
 
-        await verifyAccount();
+        const accountEmail = await verifyAccount();
         if (!isCurrentAuthCheck()) return;
+        if (!accountEmail && deviceRouteResult === 'no-console-employees') {
+          showUnauthenticatedRemoteLogin();
+          return;
+        }
+        const confirmedEmptyConsole = deviceRouteResult === 'no-console-employees';
+        setEmptyConsoleAccount(confirmedEmptyConsole ? accountEmail : null);
         setAuthenticatedAccountUsesUserOauth(false);
         setIsAuthenticated(false);
         setRemoteRuntimeAuthReady(false);
         setShowLoginDialog(false);
         setShowTwoFactorPage(false);
         setError(
-          deviceRouteResult === 'no-devices'
+          confirmedEmptyConsole ? null : deviceRouteResult === 'no-devices'
             ? 'No remote devices are available for this account.'
             : requestedEmployeeId ? 'This employee is unavailable for this account.'
             : 'No remote access is available for this account.'
@@ -1858,6 +1876,13 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             '[RemoteSurface] Failed to load user devices for root remote bootstrap:',
             deviceLoadError
           );
+          if (isConsoleLanding && !hasExplicitScopedRoute && await verifyAccount()) {
+            if (!isCurrentAuthCheck()) return;
+            setEmptyConsoleAccount(null);
+            setError('Your AI employees could not be loaded. Please try again.');
+            setIsInitializing(false);
+            return;
+          }
         }
         if (isMissingPublicAuthenticationError(deviceLoadError)) {
           rootPublicDevicesAuthMissingRef.current = true;
@@ -3151,6 +3176,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     rootPublicDevicesAuthMissingRef.current = false;
     invalidateRemoteUserDeviceListCache();
   }, []);
+  const handleConsoleEmployeesChanged = useCallback(async () => {
+    setEmptyConsoleAccount(null);
+    setIsInitializing(true);
+    resetAuthFailure();
+    await runAuthCheck();
+  }, [resetAuthFailure, runAuthCheck]);
   const { onRetry: retryAuth, retryLabel: authRetryLabel } = useRemoteAuthRecoveryAction({
     hasOAuthCallbackFailed,
     openNormalSignIn,
@@ -3213,9 +3244,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     status,
   ]);
 
+  const isUnscopedConsoleLanding = isConsoleLanding && !hasExplicitScopedRoute && !deviceId;
   return {
     status,
     accountScopeEmail,
+    isUnscopedConsoleLanding,
+    hasNoConsoleEmployees: isUnscopedConsoleLanding && !effectiveRemoteHeaderSelectedDeviceId &&
+      Boolean(accountScopeEmail && accountScopeEmail === emptyConsoleAccount),
+    onConsoleEmployeesChanged: handleConsoleEmployeesChanged,
     hasResolvedDeviceContext: Boolean(effectiveRemoteHeaderSelectedDeviceId || routeDeviceId || deviceId),
     shouldShowMobileAppHint,
     onDownloadClick: handleDownloadClick,

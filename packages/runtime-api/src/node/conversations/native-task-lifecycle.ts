@@ -1,5 +1,18 @@
-import { readFirstSessionTimelineEntriesAsync } from './session-timeline-log';
+import { readFirstSessionTimelineEntriesAsync, readFirstSessionTimelineMatchesAsync } from './session-timeline-log';
 import type { ToolResultMeta } from '@aglit-ai/types';
+
+export async function readNativeTaskRecoveryReceipts(sessionPath: string, clientIds: string[]) {
+  const recoveryIds = new Set(clientIds.filter(id => id.startsWith('task-recovery:')));
+  if (!recoveryIds.size) return new Map();
+  const entries = await readFirstSessionTimelineMatchesAsync(sessionPath, {
+    roles: ['system'],
+    limit: recoveryIds.size,
+    predicate: entry => entry.role === 'system' && typeof entry.id === 'string' && recoveryIds.has(entry.id) &&
+      entry.metadata?.source === 'task_lifecycle' &&
+      (entry.metadata as ToolResultMeta).taskLifecycle?.action === 'resumed',
+  });
+  return new Map(entries.map(entry => [entry.id, entry] as const));
+}
 
 /** Native provider transcripts do not contain the app-owned creation receipt. */
 export async function readNativeTaskCreationMessage(

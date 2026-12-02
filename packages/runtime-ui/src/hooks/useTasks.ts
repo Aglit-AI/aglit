@@ -1033,7 +1033,7 @@ export function useCancelTaskChat(scope?: TaskActionScope, ready = true, directo
       taskId: string;
       deviceId?: string;
       employeeId: string;
-      sessionId: string;
+      sessionId?: string;
       resolution: 'cancelled' | 'duplicate' | 'wont_do';
       authenticate: boolean;
     }) => {
@@ -1054,7 +1054,7 @@ export function useCancelTaskChat(scope?: TaskActionScope, ready = true, directo
       try {
         const result = await Promise.race([executeTool({
           toolName: 'p1_task',
-          args: { action: 'cancel', taskId, complete_session_id: sessionId, resolution },
+          args: { action: 'cancel', taskId, ...(sessionId ? { complete_session_id: sessionId } : {}), resolution },
           ...mutationScope,
           ...(deviceId ? { deviceId } : {}),
           employeeId,

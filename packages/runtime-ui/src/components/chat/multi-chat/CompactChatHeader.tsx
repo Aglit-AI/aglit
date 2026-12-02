@@ -8,6 +8,7 @@ import {
   type MiniChatDescriptor,
 } from '../../../stores/webChatDockStore';
 import { ChatHeaderStar } from '../shared/ChatHeaderStar';
+import { ChatTaskIdPill } from '../shared/ChatTaskIdPill';
 import { HoverScrollTitle } from '../shared/HoverScrollTitle';
 import { TaskHeaderIcon } from '../shared/TaskHeaderIcon';
 import { ActiveChatIndicator } from './ActiveChatIndicator';
@@ -133,9 +134,7 @@ export function CompactChatHeader({
                 title="Chat settings"
                 className={`aglit-chat-header-title-button flex max-w-full min-w-0 items-center gap-1.5 rounded-md text-left font-semibold ${showDarkAttention ? 'text-white' : 'text-neutral-950'} ${isMini ? 'text-sm leading-tight' : 'text-sm'}`}>
                 {ticketLabel && showDetailsHeader ? (
-                  <span className="aglit-chat-header-task-id shrink-0 rounded-md bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-neutral-600">
-                    {ticketLabel}
-                  </span>
+                  <ChatTaskIdPill ticketId={ticketLabel} />
                 ) : null}
                 {taskIcon ? (
                   <TaskHeaderIcon icon={taskIcon} />

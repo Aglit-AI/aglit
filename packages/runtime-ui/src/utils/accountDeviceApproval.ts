@@ -187,7 +187,11 @@ export async function findAcceptedDevice(account: string, challenges: DeviceAppr
   let accepted: AcceptedDeviceApproval | null = null;
   let technicalFailure = false;
   let staleChallenge = false;
-  await eachBounded(uniqueChallenges, async challenge => {
+  // The first computer that proves the code decides. Slow or unreachable computers
+  // must not hold up a code that was already accepted.
+  let acceptedFirst = () => {};
+  const firstAccepted = new Promise<void>(resolve => { acceptedFirst = resolve; });
+  const attempts = eachBounded(uniqueChallenges, async challenge => {
     let receivedPairing = false;
     let rejectedChallenge = false;
     try {
@@ -210,14 +214,18 @@ export async function findAcceptedDevice(account: string, challenges: DeviceAppr
           return response.payload;
         },
       });
-      if (current() && !accepted) accepted = { ...challenge, account, prepared,
-        signingPublicKey: identity.signingPublicKey, encryptionPublicKey: identity.encryptionPublicKey,
-        expiresAt: Date.now() + 120000 };
+      if (current() && !accepted) {
+        accepted = { ...challenge, account, prepared,
+          signingPublicKey: identity.signingPublicKey, encryptionPublicKey: identity.encryptionPublicKey,
+          expiresAt: Date.now() + 120000 };
+        acceptedFirst();
+      }
     } catch {
       // A failed transport or crypto startup does not establish a wrong code.
       if (!receivedPairing && !rejectedChallenge) technicalFailure = true;
     }
   }, () => !current() || accepted !== null);
+  await Promise.race([firstAccepted, attempts]);
   if (!current()) throw Error('Approval canceled.');
   if (!accepted) {
     if (technicalFailure) throw Error('Device verification could not complete. Keep the approving device online and try again.');

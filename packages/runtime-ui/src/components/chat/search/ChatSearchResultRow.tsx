@@ -1,5 +1,6 @@
 import React from 'react';
 import { ChatStatusBadge, chatStatusFromLabel } from '../../shared/ChatStatusBadge';
+import { ChatTaskIdPill } from '../shared/ChatTaskIdPill';
 
 type ChatSearchResultRowProps = {
   title: string;
@@ -31,11 +32,7 @@ export function ChatSearchResultRow({
       >
         <span className="flex min-w-0 flex-col">
         <span className="flex min-w-0 items-center gap-2">
-          {taskLabel ? (
-            <span className="aglit-chat-header-task-id shrink-0 rounded-md bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-neutral-600">
-              {taskLabel}
-            </span>
-          ) : null}
+          {taskLabel ? <ChatTaskIdPill ticketId={taskLabel} /> : null}
           <span className={`min-w-0 flex-1 truncate text-sm text-neutral-950 ${unread ? 'font-bold' : 'font-medium'}`}>
             {title}
           </span>

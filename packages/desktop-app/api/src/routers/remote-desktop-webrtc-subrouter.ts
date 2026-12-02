@@ -1265,6 +1265,14 @@ export function addRemoteDesktopWebRtcRoutes(
             return res.json({ success:true, accepted:true });
           } finally { complete.release(); }
         }
+        if (
+          inputMessage.type === 'click' &&
+          /^device-ios-[0-9a-f]{24}$/.test(inputTarget.registeredDeviceId ?? '') &&
+          typeof inputMessage.inputDebugId === 'string' &&
+          /^click-[a-z0-9]{1,16}-\d{1,16}$/.test(inputMessage.inputDebugId)
+        ) {
+          console.info('[RemoteDesktopWebRTC] Authorized iPhone proxy tap', { inputDebugId: inputMessage.inputDebugId });
+        }
         // Authorization and queue admission are the HTTP contract. Input execution can involve
         // native automation and must not hold the viewer's fallback queue open until that work
         // completes: a slow host response otherwise turns typing and scrolling into multi-second

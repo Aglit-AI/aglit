@@ -25,7 +25,7 @@ parentPort.on('message', async ({ id, method, args }) => {
     let result: unknown;
     switch (method) {
       case 'search':
-        result = await index.search(args[0], args[1]);
+        result = await index.search(args[0], args[1], args[2]);
         break;
       case 'indexSessionPaths':
         result = await index.indexSessionPaths(args[0]);

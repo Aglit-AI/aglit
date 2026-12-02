@@ -70,6 +70,7 @@ class AppiumIphoneBackend {
     this.readiness = new Map();
     this.readinessPromises = new Map();
     this.transportRepairs = new Map();
+    this.sessionsWithUnavailableTransport = new WeakSet();
     this.client =
       options.client || new AppiumMcpClient({ requestTimeoutMs: APPIUM_BOOT_TIMEOUT_MS });
     this.keepAliveTimer = setInterval(() => void this.keepAliveIdleSessions(), 10_000);
@@ -85,6 +86,10 @@ class AppiumIphoneBackend {
       { signal: AbortSignal.timeout(timeoutMs) }
     );
     const result = await response.json();
+    if (result?.value?.error === 'invalid session id' ||
+        (response.ok && typeof result?.sessionId === 'string' && result.sessionId !== session.wdaSessionId)) {
+      throw new Error('Native iPhone session does not exist or has changed');
+    }
     if (!response.ok || result?.value?.error || result?.sessionId !== session.wdaSessionId) {
       throw new Error('Owned native iPhone window dimensions are unavailable');
     }
@@ -372,6 +377,15 @@ class AppiumIphoneBackend {
     if (this.transportRepairs.has(udid)) await this.transportRepairs.get(udid);
     this.activeCommands.set(udid, (this.activeCommands.get(udid) || 0) + 1);
     try {
+      const session = this.sessions.get(udid);
+      if (payload.action === 'tap' && this.sessionsWithUnavailableTransport.has(session)) {
+        try {
+          await this.executeWithRecovery(udid, { action: 'windowSize', bundleId: payload.bundleId }, deadline);
+        } catch {
+          throw new Error('iPhone tap was not sent because the native input session could not be verified');
+        }
+        this.sessionsWithUnavailableTransport.delete(session);
+      }
       return await this.executeWithRecovery(udid, payload, deadline);
     } finally {
       this.activeCommands.set(udid, Math.max(0, (this.activeCommands.get(udid) || 1) - 1));
@@ -380,13 +394,17 @@ class AppiumIphoneBackend {
   }
 
   async executeWithRecovery(udid, payload, deadline) {
+    const commandSession = this.sessions.get(udid);
     try {
       return await this.executeOnce(udid, payload, deadline);
     } catch (firstError) {
       this.readiness.delete(udid);
+      if (!isRecoverableSessionError(firstError)) throw firstError;
+      if (payload.action === 'tap' && commandSession && this.sessions.get(udid) === commandSession) {
+        this.sessionsWithUnavailableTransport.add(commandSession);
+      }
       // Recovery shares the action budget. Never send a late retry after its caller expired.
       if (deadline?.expired()) throw firstError;
-      if (!isRecoverableSessionError(firstError)) throw firstError;
       const readOnly = ['screenshot', 'source', 'windowSize'].includes(payload.action);
       const rejectedSession = /invalid session|no active driver session|session (?:does not exist|not found)/i.test(
         firstError?.message || String(firstError)
@@ -505,6 +523,7 @@ class AppiumIphoneBackend {
               // Retain the failure and original session for explicit command recovery.
             }
           }
+          if (this.sessions.get(udid) === session) this.sessionsWithUnavailableTransport.add(session);
           this.lastRecoveries.set(udid, {
             at: new Date().toISOString(),
             action: 'keepAlive',

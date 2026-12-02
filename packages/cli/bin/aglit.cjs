@@ -69,7 +69,8 @@ async function main() {
   }
   const delegated = installation.development ? null : updates.delegate(__filename);
   if (delegated !== null) { process.exitCode = delegated; return; }
-  const [command = 'init', email, connectionId] = require('../src/command-groups.cjs').commandGroups(positionals);
+  const [requestedCommand = 'init', email, connectionId] = require('../src/command-groups.cjs').commandGroups(positionals);
+  const command = requestedCommand === 'ui' ? 'console' : requestedCommand;
   if (installation.miniComputer && !['install','status','update','updates'].includes(command))
     throw Error('Use the native mini computer entry; its enrollment and setup remain owned by the Host');
   const options = {
@@ -184,7 +185,7 @@ async function main() {
     }
   }
   let name = values.name;
-  const mode = ['init','ui'].includes(command) ? 'headed' : 'headless';
+  const mode = 'headless';
   if (command === 'init') {
     if (!installed()) {
       if (!interactive && !name) throw Error('Provide --name for unattended setup');
