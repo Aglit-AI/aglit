@@ -21,6 +21,7 @@ import { EmployeeManagementService } from '../agent/employee-management-service'
 import { SystemSettingsService } from '../system-settings-service';
 import { folderSync } from '../devices/folder-sync-service';
 import { currentModelOwner } from './user-model-connections';
+import { currentEnrollmentTeam } from '../remote/team-enrollment-trust';
 
 export async function projectPreferences(storage: FileStorageManager, args: Record<string,any>, context?: ToolExecutionContext) {
   const {action,employee_id:employeeId,team_id:teamId = ''} = args;
@@ -36,7 +37,8 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   const byProjectId = (reviewAction || feedbackAction || wikiAction || incidentAction) && args.project_id !== undefined;
   const sha = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
   if (!isReviewAction && !wikiAction && !['get_team_projects','initialize_project','rename_project','remove_project','rebind_project'].includes(action) || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
-    Object.keys(args).some(k => !['action','employee_id','team_id','path','name','project_id','commit_sha','pull_request','base_sha','file_path','head_line','page','base_branch','integration_branch','stress_every_hours','since_hours','note','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
+    Object.keys(args).some(k => !['action','employee_id','team_id','team_only','path','name','project_id','commit_sha','pull_request','base_sha','file_path','head_line','page','base_branch','integration_branch','stress_every_hours','since_hours','note','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
+    args.team_only !== undefined && (typeof args.team_only !== 'boolean' || action !== 'get_team_projects' || !teamId || args.project_id !== undefined) ||
     !isReviewAction && !wikiAction && !['initialize_project','rename_project','remove_project','rebind_project'].includes(action) && args.path !== undefined ||
     !['initialize_project','rename_project'].includes(action) && args.name !== undefined ||
     args.name !== undefined && (typeof args.name !== 'string' || !args.name.trim() || args.name.length > 100 || /[\u0000-\u001f\u007f]/.test(args.name)) ||
@@ -64,6 +66,9 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       : 'Employee unavailable');
   }
   const deviceId = getLocalSessionDeviceId();
+  if (args.team_only && principal.ownerId !== owner.ownerId &&
+      (await currentEnrollmentTeam(storage, deviceId, 'required'))?.teamId !== teamId)
+    throw Error('Select a computer enrolled in this team.');
   // Personal projects are untagged or tagged with the owner's personal team (the Worker's personalTeamId).
   const personalTeam = `personal:${createHash('sha256').update(owner.ownerId).digest('hex')}`;
   if (action === 'get_team_projects' && args.project_id !== undefined) {
@@ -100,14 +105,16 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     const sync = folderSync(storage);
     const scope = await sync.scope(employeeId,deviceId);
     const settings = await sync.list(scope,teamId || undefined);
-    const personal = teamId ? await sync.list(scope) : settings;
-    const personalTeamFolders = teamId === personalTeam ? settings : await sync.list(scope,personalTeam);
-    const listed = [...personal.folders,...personalTeamFolders.folders,...settings.folders];
+    const listings = args.team_only ? [settings] : [
+      ...(teamId ? [await sync.list(scope)] : []),
+      ...(teamId === personalTeam ? [] : [await sync.list(scope, personalTeam)]),
+      settings];
+    const listed = listings.flatMap(list => list.folders);
     // Projects hosted on this computer lead, so review defaults and pickers start with local checkouts.
     folders = listed.filter((folder,index)=>listed.findIndex(value=>value.id===folder.id)===index)
       .sort((a,b)=>Number(b.role==='share')-Number(a.role==='share'));
-    syncUnavailable = !!settings.account_error || !!personal.account_error || !!personalTeamFolders.account_error;
-    syncError = (settings.account_error || personal.account_error || personalTeamFolders.account_error)?.slice(0, 300);
+    syncError = listings.find(list => list.account_error)?.account_error?.slice(0, 300);
+    syncUnavailable = Boolean(syncError);
   }
   // Pickers hide credential bundles, throwaway temp-dir projects and duplicate aliases of one
   // directory. They stay registered, synced and addressable by every other action.
@@ -130,6 +137,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   const pickerFolders = (list: RuntimeApi.FolderSyncFolderView[]) => list.filter(folder => folder.account_group_id && !hiddenGroups.has(folder.account_group_id));
   const teamProjects = pickerFolders(folders).map(folder => ({
     id:folder.account_group_id!, name:folder.name, path:folder.local_path, enabled:folder.enabled,
+    ...(args.team_only ? { source_device_id: folder.role === 'share' ? deviceId : folder.source?.device_id } : {}),
     ...(['darwin','win32'].includes(process.platform) && folder.role === 'follow' ? {requires_mount:true} : {}),
   }));
   if(action==='rebind_project'){

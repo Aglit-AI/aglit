@@ -20,7 +20,7 @@ export function DialogTabs({ label, value, onChange, items, children, panelHeade
   const id = useId();
   const tablistRef = useRef<HTMLElement>(null);
   return <div className={`settings-section-shell min-w-0 gap-4 ${scrollPanel ? 'flex min-h-0 flex-1 flex-col' : 'grid'}`}>
-    <div className={`aglit-dialog-tabs-wrap${scrollPanel ? ' shrink-0' : ''}`}>
+    {items.length > 0 && <div className={`aglit-dialog-tabs-wrap${scrollPanel ? ' shrink-0' : ''}`}>
     <nav ref={tablistRef} role="tablist" aria-label={label} className={`aglit-dialog-tabs${scrollPanel ? ' touch-pan-x overflow-y-hidden' : ''}`}
       onKeyDown={event => {
         const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
@@ -45,9 +45,9 @@ export function DialogTabs({ label, value, onChange, items, children, panelHeade
       </button>)}
     </nav>
     <HorizontalScrollbar target={tablistRef} label={`Scroll ${label}`} />
-    </div>
+    </div>}
     {panelHeader}
-    <section id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${value}`}
+    <section id={`${id}-panel`} role={items.length ? 'tabpanel' : undefined} aria-labelledby={items.length ? `${id}-${value}` : undefined}
       className={`min-w-0${scrollPanel ? ' min-h-0 flex-1 overflow-y-auto overscroll-y-contain' : ''}`}>{children}</section>
   </div>;
 }

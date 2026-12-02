@@ -11,6 +11,7 @@ export type TeamDirectoryOperation =
   | { action: 'login_personal'; actor: TeamDirectoryActor }
   | { action: 'migrate_personal'; actor: TeamDirectoryActor; devices: { deviceId: string; deviceName: string }[] }
   | { action: 'register_personal'; actor: TeamDirectoryActor; device: { deviceId: string; deviceName: string } }
+  | { action: 'rename'; actor: TeamDirectoryActor; teamId: string; teamName: string; expectedTeamName: string }
   | { action: 'retire'; teamId: string; actor: TeamDirectoryActor }
   | { action: 'get'; teamId: string }
   | { action: 'device'; deviceId: string }
@@ -61,7 +62,7 @@ export class AccountTeamDirectory {
     const fields: Record<TeamDirectoryOperation['action'], string[]> = {
       login_personal: ['actor'], migrate_personal: ['actor', 'devices'], register_personal: ['actor', 'device'], retire: ['teamId', 'actor'], get: ['teamId'], device: ['deviceId'], email: ['email'], list: ['actor'],
       save: ['actor', 'requestId', 'team', 'requirePersonal'], move_device: ['actor', 'sourceTeamId', 'teamId', 'deviceId', 'employeeId'],
-      index_members: ['teamId', 'emails'],
+      index_members: ['teamId', 'emails'], rename: ['actor', 'teamId', 'teamName', 'expectedTeamName'],
     };
     if (!operation || typeof operation !== 'object' || !Object.hasOwn(fields, operation.action) ||
         Object.keys(operation).some(key => key !== 'action' && !fields[operation.action].includes(key)))
@@ -137,6 +138,24 @@ export class AccountTeamDirectory {
       }
       case 'get': return read('SELECT definition FROM account_teams WHERE team_id = ?', operation.teamId);
       case 'device': return read('SELECT t.definition FROM account_teams t JOIN account_team_devices d ON d.team_id = t.team_id WHERE d.device_id = ? ORDER BY t.team_id LIMIT 101', operation.deviceId);
+      case 'rename': {
+        const { actor, teamId, teamName, expectedTeamName } = operation;
+        return this.ctx.storage.transactionSync(() => {
+          const team = read('SELECT definition FROM account_teams WHERE team_id = ? AND owner_user_id = ?', teamId, actor.userId)[0];
+          if (!team) return [];
+          const name = teamName.trim();
+          if (!name || name.length > 120 || /[\x00-\x1f\x7f]/.test(teamName))
+            return [];
+          if (team.kind !== 'personal' && teamId !== personalTeamId(actor.userId) && name.toLowerCase() === PERSONAL_TEAM_NAME.toLowerCase()) return [];
+          if (team.teamName === name) return [team];
+          if (team.teamName !== expectedTeamName) return [];
+          const siblings = read('SELECT definition FROM account_teams WHERE owner_user_id = ? AND team_id <> ?', actor.userId, teamId);
+          if (siblings.some(sibling => sibling.teamName.trim().toLowerCase() === name.toLowerCase())) return [];
+          team.teamName = name;
+          sql.exec('UPDATE account_teams SET definition = ? WHERE team_id = ?', JSON.stringify(team), teamId);
+          return [team];
+        });
+      }
       case 'move_device': {
         const { actor, sourceTeamId, teamId, deviceId } = operation;
         return this.ctx.storage.transactionSync(() => {

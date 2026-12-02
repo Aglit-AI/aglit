@@ -58,6 +58,15 @@ export function readAccountSession(db: D1Database, sessionId: string) {
   `).bind(sessionId, Date.now()).first<{ passkey_version: string; enrolling_session_id: string | null }>();
 }
 
+export async function listAccountSessions(db: D1Database, accountId: string) {
+  const { results } = await db.prepare(`
+    SELECT s.session_id, s.expires_at FROM account_sessions s
+    JOIN session_accounts a ON a.account_id = s.account_id AND a.generation = s.generation
+    WHERE s.account_id = ?1 AND s.revoked = 0 AND s.expires_at > ?2
+  `).bind(accountId, Date.now()).all<{ session_id: string; expires_at: number }>();
+  return results;
+}
+
 export async function revokeAccountSession(db: D1Database, sessionId: string): Promise<void> {
   await db.prepare('UPDATE account_sessions SET revoked = 1 WHERE session_id = ?1').bind(sessionId).run();
 }

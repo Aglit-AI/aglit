@@ -11,16 +11,24 @@ type Team = components['schemas']['TeamManagementTeam'];
 type Squad = { id: string; name: string; memberEmails: string[] };
 type SquadSnapshot = { squads: Squad[]; eligibleMembers: string[]; canManage: boolean; revision: number };
 export type TeamPasswordCount = { count: number; incomplete: boolean };
+type DetailTab = 'members' | 'squads' | 'projects' | 'models' | 'passwords' | 'security' | 'settings';
+export type TeamDialogTabs = {
+  teamId: string;
+  items: { id: DetailTab; label: string }[];
+  value: DetailTab;
+  select: (id: string) => void;
+};
 type TeamNavigation = {
+  showTabs: (tabs: TeamDialogTabs | null) => void;
+  focusActiveTab: () => void;
   selected: string | null;
   select: (id: string | null) => void;
   connect?: (id: string, teamName: string) => void;
   connectionWarning?: (deviceId: string) => string | undefined;
   rosterLabels?: { title: string; empty: string };
   mountModels?: TeamMount;
-  mountFolders?: TeamMount;
+  mountProjects?: TeamMount;
   mountSessions?: TeamMount;
-  loadFolderCount?: (team: Team, signal: AbortSignal) => number | Promise<number>;
   loadPasswordCount?: (team: Team, signal: AbortSignal) => TeamPasswordCount | Promise<TeamPasswordCount>;
   mountPasswords?: (host: HTMLElement, team: Team, signal: AbortSignal, onCount: (count: number | null, incomplete: boolean) => void) => { clear: () => void };
   securityStatus?: (team: Team) => Promise<TeamSecuritySnapshot>;
@@ -262,7 +270,6 @@ export async function teamManagementBrowser(management: typeof managementCompone
     return { field, load };
   };
 
-  type DetailTab = 'members' | 'squads' | 'folders' | 'models' | 'passwords' | 'security';
   let activeTab: DetailTab = 'members';
   let detailRender: AbortController | undefined;
   const mountPasswords = (team: Team, container: HTMLElement, countLabel?: HTMLElement) => {
@@ -274,41 +281,22 @@ export async function teamManagementBrowser(management: typeof managementCompone
     return navigation.mountPasswords(host, team, renderSignal, (count, incomplete) => {
       if (!current() || renderSignal.aborted || !countLabel?.isConnected) return;
       const label = count === null || incomplete && count === 0 ? 'Shared passwords unavailable' :
-        sharedCount(count, 'password');
+        passwordCount(count);
       countLabel.textContent = counts(team) + ' · ' + label;
       countLabel.title = incomplete ? 'Some team computers could not be reached.' : '';
     });
   };
-  const sharedCount = (count: number, item: 'password' | 'folder') => `${count} shared ${item}${count === 1 ? '' : 's'}`;
-  const loadSharedCounts = (team: Team, label: HTMLElement, renderSignal: AbortSignal) => {
-    // Counts appear beside the roster as they arrive; the top bar shows they are coming.
-    let passwords = '';
-    let folders = '';
-    const update = () => {
-      label.textContent = [counts(team), passwords, folders].filter(Boolean).join(' · ');
-    };
-    const showPasswords = ({ count, incomplete }: TeamPasswordCount) => {
+  const passwordCount = (count: number) => `${count} shared password${count === 1 ? '' : 's'}`;
+  const loadSharedPasswordCount = (team: Team, label: HTMLElement, renderSignal: AbortSignal) => {
+    if (!navigation?.loadPasswordCount) return;
+    const show = ({ count, incomplete }: TeamPasswordCount) => {
       if (renderSignal.aborted || !current()) return;
-      passwords = incomplete && !count ? 'Shared passwords unavailable' : sharedCount(count, 'password');
+      label.textContent = counts(team) + ' · ' + (incomplete && !count ? 'Shared passwords unavailable' : passwordCount(count));
       label.title = incomplete ? 'Some team computers could not be reached.' : '';
-      update();
     };
-    const showFolders = (count: number | null) => {
-      if (renderSignal.aborted || !current()) return;
-      folders = count === null ? 'Shared folders unavailable' : sharedCount(count, 'folder');
-      update();
-    };
-    if (navigation?.loadPasswordCount) {
-      const result = navigation.loadPasswordCount(team, renderSignal);
-      if (result instanceof Promise) void trackTopLoading(result, renderSignal).then(showPasswords, () => showPasswords({ count: 0, incomplete: true }));
-      else showPasswords(result);
-    }
-    if (navigation?.loadFolderCount && team.canManageDevices) {
-      const result = navigation.loadFolderCount(team, renderSignal);
-      if (result instanceof Promise) void trackTopLoading(result, renderSignal).then(showFolders, () => showFolders(null));
-      else showFolders(result);
-    }
-    update();
+    const result = navigation.loadPasswordCount(team, renderSignal);
+    if (result instanceof Promise) void trackTopLoading(result, renderSignal).then(show, () => show({ count: 0, incomplete: true }));
+    else show(result);
   };
   async function load() {
     const snapshot = await access.list() as components['schemas']['TeamManagementSnapshot'];
@@ -318,6 +306,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
     if (navigation) selectedId = navigation.selected;
     else if (location.hash.startsWith('#team=')) { try { selectedId = decodeURIComponent(location.hash.slice(6)); } catch { selectedId = ''; } }
     const selectedTeam = snapshot.teams.find(team => team.teamId === selectedId);
+    if (!selectedTeam) navigation?.showTabs(null);
     scope.querySelector('#team-title')!.textContent = selectedId ? selectedTeam?.teamName ?? 'Team unavailable' : 'All Teams';
     (scope.querySelector('#team-back') as HTMLAnchorElement).hidden = selectedId === null;
     detailRender?.abort();
@@ -448,9 +437,9 @@ export async function teamManagementBrowser(management: typeof managementCompone
         const security = deviceSecurityControl(team);
         append(content, security.field);
         const passwords = navigation?.loadPasswordCount ? undefined : mountPasswords(team, content, countLabel);
-        if (navigation?.loadPasswordCount || navigation?.loadFolderCount) {
+        if (navigation?.loadPasswordCount) {
           const renderSignal = signal ? AbortSignal.any([signal, detailRender.signal]) : detailRender.signal;
-          loadSharedCounts(team, countLabel, renderSignal);
+          loadSharedPasswordCount(team, countLabel, renderSignal);
         }
         details.ontoggle = () => {
           if (details.open) { personalOpen.add(team.teamId); void security.load(); }
@@ -481,30 +470,13 @@ export async function teamManagementBrowser(management: typeof managementCompone
     const cards: { controls: HTMLElement; table: HTMLElement; empty: HTMLElement; rows: { node: HTMLElement; text: string }[] }[] = [];
     for (const team of [selectedTeam]) {
       const card = el('section'); card.className = 'access-team'; card.setAttribute('aria-label', team.teamName + ' access');
-      const teamControls = el('section', undefined, 'access-team');
-      teamControls.setAttribute('aria-label', 'Team settings');
-      const tabList = el('div', undefined, 'team-detail-tabs');
-      tabList.setAttribute('role', 'tablist');
-      tabList.setAttribute('aria-label', 'Team sections');
-      const tabs: { id: DetailTab; button: HTMLButtonElement; panel: HTMLElement }[] = [];
+      const tabs: { id: DetailTab; label: string; panel: HTMLElement }[] = [];
       const addTab = (id: DetailTab, label: string) => {
-        const button = el('button', label);
-        button.type = 'button';
-        button.id = 'team-tab-' + id;
-        button.setAttribute('role', 'tab');
         const panel = el('div', undefined, 'team-detail-panel');
-        panel.id = 'team-panel-' + id;
-        panel.setAttribute('role', 'tabpanel');
-        panel.setAttribute('aria-labelledby', button.id);
-        panel.tabIndex = 0;
-        button.setAttribute('aria-controls', panel.id);
-        button.onclick = () => activate(id);
-        tabs.push({ id, button, panel });
-        append(tabList, button);
+        tabs.push({ id, label, panel });
         append(card, panel);
         return panel;
       };
-      append(card, tabList);
       const membersPanel = addTab('members', 'Members');
       const lazyTabs = new Map<DetailTab, () => void>();
       const renderSignal = signal ? AbortSignal.any([signal, detailRender.signal]) : detailRender.signal;
@@ -587,83 +559,97 @@ export async function teamManagementBrowser(management: typeof managementCompone
         };
         void run({ action: 'list_squads' });
       });
-      addManagedTab('folders', 'Folders', navigation?.mountFolders);
+      addManagedTab('projects', 'Projects', navigation?.mountProjects);
       addManagedTab('models', 'Models', navigation?.mountModels);
       const passwordsPanel = navigation?.mountPasswords ? addTab('passwords', 'Passwords') : undefined;
-      const securityPanel = addTab('security', navigation?.mountSessions ? '2FA & Sessions' : '2FA');
+      const securityPanel = addTab('security', 'Security');
+      const settingsPanel = addTab('settings', 'Settings');
       if (navigation?.mountSessions) {
         const mountSessions = navigation.mountSessions;
         lazyTabs.set('security', () => mountSection(securityPanel, mountSessions));
       }
       const security = deviceSecurityControl(team);
-      const activate = (id: DetailTab, moveFocus = false) => {
+      const activate = (id: string) => {
+        const selected = tabs.find(tab => tab.id === id);
+        if (!selected || renderSignal.aborted || !current()) return;
         if (activeTab === 'passwords' && id !== 'passwords') passwords?.clear();
-        activeTab = id;
-        for (const tab of tabs) {
-          const selected = tab.id === id;
-          tab.button.setAttribute('aria-selected', String(selected));
-          tab.button.tabIndex = selected ? 0 : -1;
-          tab.panel.hidden = !selected;
-          if (selected && moveFocus) tab.button.focus();
-        }
+        activeTab = selected.id;
+        for (const tab of tabs) tab.panel.hidden = tab !== selected;
         if (id === 'security') void security.load();
-        const mount = lazyTabs.get(id);
+        const mount = lazyTabs.get(selected.id);
         if (mount) {
-          lazyTabs.delete(id);
+          lazyTabs.delete(selected.id);
           mount();
         }
+        navigation?.showTabs({
+          teamId: team.teamId,
+          items: tabs.map(({ id, label }) => ({ id, label })),
+          value: selected.id,
+          select: activate,
+        });
       };
-      tabList.onkeydown = event => {
-        const index = tabs.findIndex(tab => tab.button === event.target);
-        if (index < 0) return;
-        const next = event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length
-          : event.key === 'ArrowRight' ? (index + 1) % tabs.length
-          : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1;
-        if (next < 0) return;
-        event.preventDefault();
-        activate(tabs[next].id, true);
-      };
-      {
-        const taskSettings = el('section'); taskSettings.className = 'team-roster';
-        taskSettings.setAttribute('aria-label', 'Task Prefix');
-        append(taskSettings, el('h3', 'Task Prefix'), el('p', 'One task sequence shared by every computer on this team. Existing task IDs stay the same.'));
-        if (team.taskIds) {
-          const form = el('form'); form.className = 'access-add task-id-form';
-          const label = el('label', 'Task prefix');
-          const prefix = el('input'); prefix.value = team.taskIds.prefix; prefix.maxLength = 10;
-          prefix.pattern = '[A-Z][A-Z0-9]{1,9}'; prefix.required = true;
-          prefix.setAttribute('aria-label', 'Task prefix'); prefix.autocomplete = 'off';
-          prefix.disabled = !team.canManage || !navigation?.saveTaskPrefix;
-          append(label, prefix);
-          const preview = el('p', 'Next task: ' + team.taskIds.prefix + '-' + team.taskIds.nextNumber); preview.className = 'muted';
-          const save = el('button', 'Save task prefix'); save.type = 'submit'; save.className = 'primary';
-          save.disabled = true;
-          prefix.oninput = () => {
-            prefix.value = prefix.value.toUpperCase();
-            preview.textContent = 'Next task: ' + prefix.value + '-' + team.taskIds!.nextNumber;
-            save.disabled = !prefix.validity.valid || prefix.value === team.taskIds!.prefix;
+      const settings = el('section', undefined, 'team-roster');
+      append(settingsPanel, settings);
+      const setting = (label: string, maxLength: number, readValue: (team: Team) => string | undefined,
+        saveValue?: (value: string) => Promise<void>, hint?: string, isPrefix = false) => {
+        const value = readValue(team) ?? '';
+        const form = el('form', undefined, 'team-setting-form');
+        const field = el('label', label);
+        const input = el('input');
+        input.value = value;
+        input.maxLength = maxLength;
+        input.required = true;
+        input.readOnly = !saveValue;
+        if (isPrefix) {
+          input.pattern = '[A-Z][A-Z0-9]{1,9}';
+          input.autocomplete = 'off';
+        }
+        append(field, input);
+        append(form, field);
+        if (saveValue) {
+          const save = el('button', 'Save', 'primary');
+          save.type = 'submit';
+          save.setAttribute('aria-label', 'Save ' + label.toLowerCase());
+          const update = () => { save.disabled = !input.validity.valid || !input.value.trim() || input.value.trim() === value; };
+          input.oninput = () => {
+            if (isPrefix) input.value = input.value.toUpperCase();
+            update();
           };
-          append(form, label);
-          if (team.canManage && navigation?.saveTaskPrefix) append(form, save);
-          append(taskSettings, form, preview, el('p', 'Use 2–10 letters or numbers, starting with a letter. Numbers continue when the prefix changes.'));
-          let saving = false;
+          update();
           form.onsubmit = async event => {
             event.preventDefault();
-            if (saving || !prefix.validity.valid || !team.canManage || !navigation?.saveTaskPrefix) return;
-            saving = true; save.disabled = true; prefix.disabled = true; save.textContent = 'Saving…';
+            if (save.disabled) return;
+            input.disabled = save.disabled = true;
+            message.textContent = '';
             try {
-              await navigation.saveTaskPrefix(team, prefix.value);
-              await load();
-              if (current()) message.textContent = 'Task prefix saved.';
+              const value = input.value.trim();
+              await saveValue(value);
+              const saved = await load();
+              if (!saved || readValue(saved) !== value) throw Error(label + ' could not be confirmed.');
+              if (current()) {
+                message.textContent = label + ' saved.';
+                navigation?.focusActiveTab();
+              }
             } catch (error) {
-              if (current()) message.textContent = error instanceof Error ? error.message : 'Task prefix could not be saved. Refresh before trying again.';
-            } finally { saving = false; save.textContent = 'Save task prefix'; prefix.disabled = false; }
+              if (current()) message.textContent = error instanceof Error ? error.message : 'Couldn’t save ' + label.toLowerCase() + '.';
+            } finally {
+              input.disabled = false;
+              update();
+            }
           };
-        } else append(taskSettings, el('p', 'Task ID settings are unavailable on this server.'));
-        const teamSettings = el('details', undefined, 'team-roster');
-        append(teamSettings, el('summary', 'Task Prefix'), taskSettings);
-        append(teamControls, teamSettings);
-      }
+          append(form, save);
+        }
+        if (hint) append(form, el('small', hint, 'muted'));
+        append(settings, form);
+      };
+      setting('Team name', 120, team => team.teamName, team.canManageDevices ? async name => {
+        await access.update({ action: 'rename_team', teamId: team.teamId, teamName: name, expectedTeamName: team.teamName });
+      } : undefined);
+      if (team.taskIds) {
+        const savePrefix = navigation?.saveTaskPrefix;
+        setting('Task prefix', 10, team => team.taskIds?.prefix, team.canManage && savePrefix ? prefix => savePrefix(team, prefix) : undefined,
+          'Use 2–10 letters or numbers, starting with a letter.', true);
+      } else append(settings, el('p', 'Task prefix settings are unavailable.'));
       append(securityPanel, el('h3', 'Device two-factor authentication'),
         el('p', 'We recommend keeping 2FA on to protect access to your team’s computers. After accepting an invitation, a new member needs a one-time code shown on an enrolled team computer before their first connection.'),
         security.field);
@@ -688,9 +674,9 @@ export async function teamManagementBrowser(management: typeof managementCompone
         icon.setAttribute('aria-hidden', 'true');
         pairing.prepend(icon, ' ');
         pairingActions.set(pairing, team.agents);
-        card.insertBefore(pairing, tabList);
+        card.prepend(pairing);
       }
-      if (team.canManage) append(teamControls, action('Delete team', async () => {
+      if (team.canManage) append(settingsPanel, action('Delete team', async () => {
         const details = el('p', 'This removes the team from the registry and ends team access for everyone. When an enrolled computer reconnects, its user can erase the local Drive, keys and sessions.');
         if (!await confirm('Delete ' + team.teamName + '?', details, 'Delete team')) return;
         await request({ teamId: team.teamId, expectedRevision: team.revision }, '/api/team/retire');
@@ -698,7 +684,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         if (navigation) navigation.select(null);
         else { location.hash = ''; await load(); }
       }));
-      if (team.canLeave) append(teamControls, action('Leave team', async () => {
+      if (team.canLeave) append(settingsPanel, action('Leave team', async () => {
         if (!await confirm('Leave ' + team.teamName + '?', el('p', 'You will lose access to this team and its computers.'), 'Leave team')) return;
         await request({ action: 'leave', teamId: team.teamId, expectedRevision: team.revision }, '/api/team/membership');
         if (!current()) return;
@@ -806,7 +792,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
       const empty = el('p');
       empty.setAttribute('role', 'status');
       append(people, empty, controls);
-      append(root, card, teamControls);
+      append(root, card);
       cards.push({ rows, controls, table: tableWrap, empty });
       activate(tabs.some(tab => tab.id === activeTab) ? activeTab : 'members');
     }
@@ -823,6 +809,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
       }
     };
     search.oninput = filter; filter();
+    return selectedTeam;
   }
   if (navigation?.mountPasswords) {
     window.addEventListener('aglit:team-device-verified', () => {

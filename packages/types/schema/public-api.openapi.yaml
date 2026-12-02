@@ -707,7 +707,6 @@ paths:
                           items:
                             type: object
                             additionalProperties: false
-                            required: [createdAt, lastActivityAt]
                             properties:
                               createdAt: { type: string, format: date-time }
                               lastActivityAt: { type: string, format: date-time }
@@ -987,7 +986,7 @@ paths:
         '503': { description: Team access storage unavailable }
     post:
       operationId: update_team_management_access
-      summary: Manage team invitations, members, and computer assignments
+      summary: Manage team names, invitations, members, and computer assignments
       description: Requires current accepted team_admin membership, a same-origin request and session CSRF validation. Adding a person sends their invitation. Explicit resend preserves the pending invitation and acceptance link; an active delivery cannot be restarted. Platform directory monitoring alone never permits writes.
       requestBody:
         required: true
@@ -1003,6 +1002,14 @@ paths:
                     teamId: { type: string, minLength: 1, maxLength: 128 }
                     expectedRevision: { type: integer, minimum: 0 }
                     email: { type: string, format: email, maxLength: 254 }
+                - type: object
+                  additionalProperties: false
+                  required: [action, teamId, teamName, expectedTeamName]
+                  properties:
+                    action: { type: string, const: rename_team }
+                    teamId: { type: string, minLength: 1, maxLength: 128 }
+                    teamName: { type: string, minLength: 1, maxLength: 120 }
+                    expectedTeamName: { type: string, minLength: 1, maxLength: 120 }
                 - type: object
                   additionalProperties: false
                   required: [action, teamId, sourceTeamId, deviceId]
@@ -3396,7 +3403,7 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: [sessionId, current, createdAt, expiresAt, lastActivityAt]
+                      required: [sessionId, current, expiresAt]
                       properties:
                         sessionId: { type: string }
                         current: { type: boolean }

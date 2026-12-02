@@ -1,5 +1,5 @@
 // Project page Setup tab: "Remove project". It calls the same removal as
-// Settings → Synced folders (p1_system remove_project), which only takes the
+// Teams → Projects (p1_system remove_project), which only takes the
 // project out of Aglit's registry: no file is deleted on any computer.
 // Before asking, it reads the project computer for running chats and for
 // uncommitted Git changes, and refuses or asks for an explicit tick.
@@ -9,7 +9,8 @@ import { p1_systemTools } from '../../../generated/tool-client';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { Dialog } from '../../Dialog';
 import { ActionResultLine, type ActionOutcome } from '../../notifications/ActionResultLine';
-import { readTeamFolderGroups } from '../../settings/TeamFoldersSettings';
+import { RuntimeApiEndpoint } from '@aglit-ai/types';
+import { getRuntimeAPI } from '../../../api/runtime-api';
 
 type Props = { employeeId: string; deviceId?: string; teamId?: string; path: string; name: string };
 // uncommitted: files Git reports as changed or new; null when the project computer could not count them (unknown says why).
@@ -81,7 +82,7 @@ export function ProjectRemoval({ employeeId, deviceId, teamId, path, name }: Pro
     } catch (failure) { fail(failure); }
   };
 
-  // Step 2: the same call Settings → Synced folders makes, then the registry is read back.
+  // Step 2: the same call Teams → Projects makes, then the registry is read back.
   const remove = async () => {
     if (phase !== 'confirm' || !checked || checked.uncommitted !== 0 && !keepUncommitted) return;
     setPhase('removing');
@@ -101,8 +102,10 @@ export function ProjectRemoval({ employeeId, deviceId, teamId, path, name }: Pro
         throw refusal(reason || 'the removal could not be confirmed.', 'remove_failed');
       }
       if (typeof data.project_id === 'string') {
-        const groups = await readTeamFolderGroups(new AbortController().signal).catch(() => []);
-        if (groups.some(group => group.id === data.project_id)) throw refusal('the project is still in the account registry. Try again.', 'still_registered');
+        const catalog = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_ACCOUNT_FOLDER_CATALOG, {
+          input: {}, cache: 'no-store', signal: AbortSignal.timeout(15000),
+        }).catch(() => undefined);
+        if (catalog?.groups.some(group => group.id === data.project_id && group.team_id && !group.deleted)) throw refusal('the project is still in the account registry. Try again.', 'still_registered');
       }
       if (!mounted.current) return;
       setOutcome({ action: 'remove-project', result: 'ok', message: `Removed ${name} from Aglit. No files were deleted.` });
