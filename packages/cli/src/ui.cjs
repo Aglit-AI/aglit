@@ -33,7 +33,7 @@ function documentationHelp(section, { optional = false } = {}) {
 
 const clean = value => String(value ?? '').replace(/[\x00-\x1f\x7f-\x9f]/g, '');
 function teamsFromRoles(value) {
-  return (value?.teams || []).map(team => ({ id: team.teamId, roles: [team.canManage ? 'Administrator' : 'Member'] }));
+  return (value?.teams || []).map(team => ({ id: team.teamId, name: team.teamName, roles: [team.canManage ? 'Administrator' : 'Member'] }));
 }
 function browserStatus(value) {
   if (value.permissionRequired === 'chrome-profile-access' || value.detectionAvailable === false || typeof value.installed !== 'boolean')
@@ -83,7 +83,11 @@ async function createUi(interactive, prompts) {
       '\nIf already installed but disabled, enable Aglit AI in chrome://extensions.\nSetup checks the native connection after installation.', 'Set up Aglit AI in Chrome'),
     teams(value) {
       const teams = teamsFromRoles(value);
-      p.note(teams.length ? teams.map(team => `${clean(team.id)}  ${team.roles.map(clean).join(', ')}`).join('\n') : 'No team memberships.', 'Your teams');
+      p.note(teams.length ? teams.map(team => {
+        const name = clean(team.name) || clean(team.id);
+        const id = name === clean(team.id) ? '' : ` (${clean(team.id)})`;
+        return `${name}${id}  ${team.roles.map(clean).join(', ')}`;
+      }).join('\n') : 'No team memberships.', 'Your teams');
       return teams;
     },
     pipelines(value) {

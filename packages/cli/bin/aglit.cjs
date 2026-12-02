@@ -378,7 +378,7 @@ async function main() {
     ui.result(assigned); ui.finish('Computer assigned to ' + assigned.teamName); return;
   }
   if (command.startsWith('team-transfer-')) {
-    await require('../src/team-transfer.cjs').transferComputer(command, email, values, control, ui);
+    await require('../src/setup-team.cjs').transferComputer(command, email, values, control, ui);
     return;
   }
   if (command === 'team-assign') {
