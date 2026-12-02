@@ -842,12 +842,37 @@ app.use('*', async (c,next) => {
 
 applyRemoteAccessApiRoutes(app);
 
-// Health check endpoint must be registered before the remaining service apps so auth middleware
-// in those apps cannot shadow it.
-app.get('/health', c => {
+// Register before the service apps so their authentication cannot shadow health checks.
+app.get('/health', async c => {
+  const environment = c.env.ENVIRONMENT;
+  if (environment === 'development' || environment === 'staging') {
+    c.header('Cache-Control', 'no-store');
+    // The process supervisor uses liveness so a storage outage does not restart a live Worker.
+    if (c.req.query('probe') !== 'liveness') {
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          // A missing key still proves the session store answered. No session data is read or written.
+          c.env.USER_SESSIONS.get('__aglit_readiness__'),
+          new Promise<never>((_resolve, reject) => {
+            timeout = setTimeout(() => reject(new Error('Session store readiness timed out')), 2_000);
+          }),
+        ]);
+      } catch {
+        c.header('Retry-After', '2');
+        return c.json({
+          status: 'unavailable',
+          environment,
+          timestamp: new Date().toISOString(),
+        }, 503);
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+  }
   return c.json({
     status: 'healthy',
-    environment: c.env.ENVIRONMENT,
+    environment,
     timestamp: new Date().toISOString(),
   });
 });
