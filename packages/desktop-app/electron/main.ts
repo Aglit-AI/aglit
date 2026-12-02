@@ -12,10 +12,10 @@ import { registerLocalFolderSyncCatalogRoute } from '../api/src/routers/folder-s
 import { createLocalModelConnectionsRouter } from '../api/src/routers/local-model-connections-router';
 
 import { registerNativeChatReads } from './native-chat-read';
-import { captureInterruptedComputerUseChats, initializeComputerUse, isComputerUse } from './computer-use';
+import { captureInterruptedComputerUseChats, initializeComputerUse, isComputerUse, readComputerUseTrayState } from './computer-use';
 import { setComputerUseWindowMode } from './computer-use-window';
 import { getComputerUsePermissionStatus, requestComputerUsePermissions } from './computer-use-permissions';
-import { setDesktopTrayIdentity } from './computer-use-tray';
+import { configureComputerUseTray, setDesktopTrayIdentity } from './computer-use-tray';
 import { executeComputerUseControl, COMPUTER_USE_CONTROL_PATH } from '../api/src/services/sdk/computer-use-control';
 import { configureSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../api/source-development-sdk-operator';
 import { mountSourceDevelopmentModelCatalog } from '../api/source-development-model-catalog';
@@ -1581,6 +1581,7 @@ const cleanupStaleStartupListeners = async (): Promise<void> => {
 
 // Conditional Electron imports - only when running in Electron context
 let BrowserWindow: any,
+  nativeTheme: typeof import('electron').nativeTheme,
   Menu: any,
   Notification: any,
   Tray: any,
@@ -5294,21 +5295,74 @@ const scheduleTrayMenuRefresh = () => {
 
 const getTrayEnvironment = () => desktopEnvironment?.environment ?? (isDevModeEarly() ? 'dev' : null);
 
+let computerUseTrayRefresh: Promise<void> | undefined;
+let changingTrayAccess = false;
+
+const refreshComputerUseTrayMenu = () => {
+  if (computerUseTrayRefresh) return computerUseTrayRefresh;
+  const tray = statusTray;
+  const environment = getTrayEnvironment();
+  const control = (body: Record<string, string>) => executeComputerUseControl({
+    method: 'POST', path: COMPUTER_USE_CONTROL_PATH, body,
+  });
+  const run = (action: () => Promise<unknown>, errorMessage: string) => {
+    void action().catch(() => showTrayNotification('Aglit', errorMessage));
+  };
+
+  computerUseTrayRefresh = (async () => {
+    const state = await readComputerUseTrayState?.().catch(error => {
+      console.warn('[Tray] Could not read Computer Use tray state:', error);
+      return undefined;
+    });
+    if (statusTray !== tray) return;
+    const actions = {
+      openConsole: () => run(() => control({ action: 'open-web', environment: environment ?? 'production' }),
+        'Could not open Console. Check your sign-in and Anywhere Access settings.'),
+      signIn: () => run(async () => {
+        const result = await control({ action: 'login' }) as { opened?: boolean };
+        if (result.opened === false) throw new Error('Sign-in browser did not open');
+      }, 'Could not start sign-in. Run aglit init to choose a sign-in method.'),
+      setAnywhereAccess: (enabled: boolean) => run(async () => {
+        if (changingTrayAccess) return;
+        changingTrayAccess = true;
+        try {
+          configureComputerUseTray(tray, environment, actions, state, true);
+          await control({ action: enabled ? 'enable' : 'disable' });
+        } finally {
+          changingTrayAccess = false;
+          await computerUseTrayRefresh;
+          await refreshStatusTrayMenu();
+        }
+      }, 'Could not change Anywhere Access. Check your sign-in and computer permissions.'),
+      restartForUpdate: () => run(async () => {
+        const result = await control({ action: 'update-prepare' }) as { busy?: boolean; busyReason?: string };
+        if (result.busy) showTrayNotification('Aglit', `The update waits for ${result.busyReason || 'running work'}.`);
+      }, 'Could not restart for the update.'),
+      quit: () => app.quit(),
+    };
+    configureComputerUseTray(tray, environment, actions, state, changingTrayAccess);
+  })().catch(error => {
+    console.warn('[Tray] Could not build the Computer Use tray menu:', error);
+  }).finally(() => {
+    computerUseTrayRefresh = undefined;
+    if (statusTray) scheduleTrayMenuRefresh();
+  });
+  return computerUseTrayRefresh;
+};
+
 const refreshStatusTrayMenu = async (): Promise<void> => {
   if (!statusTray || !Menu) {
+    return;
+  }
+
+  if (isComputerUse()) {
+    await refreshComputerUseTrayMenu();
     return;
   }
 
   if (isTrayOnlyDesktop()) {
     setDesktopTrayIdentity(statusTray, getTrayEnvironment());
     statusTray.setContextMenu(Menu.buildFromTemplate([{ label: 'Console', click: () => {
-      if (isComputerUse()) {
-        void executeComputerUseControl({
-          method: 'POST', path: COMPUTER_USE_CONTROL_PATH,
-          body: { action: 'open-web', environment: getTrayEnvironment() ?? 'production' },
-        }).catch(() => showTrayNotification('Aglit', 'Could not open Console. Check your sign-in and Anywhere Access settings.'));
-        return;
-      }
       const consoleProcess = spawn('aglit-dev', ['console'], {
         env: {
           ...process.env,
