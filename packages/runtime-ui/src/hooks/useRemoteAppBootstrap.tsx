@@ -58,6 +58,7 @@ import {
   resolveRemoteRuntimeApiBaseUrl,
   setPublicChatAuthSessionId,
 } from '../config/api';
+import { restoreCurrentBrowserAccountServerSession } from '../config/browserAccountServer';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import { isRemoteDevHostLocation } from '../config/remote-route-paths';
 import { applyRemoteRuntimeWindowState, getRemoteRuntime } from '../config/remote-runtime';
@@ -1732,6 +1733,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     const verifyAccount = (): Promise<string | null> => {
       if (accountCheck) return accountCheck;
       const check = (async () => {
+        await restoreCurrentBrowserAccountServerSession();
+        if (!isCurrentAuthCheck()) return null;
         const email = await fetchRemoteAuthenticatedAccountEmail({
           isCurrent: isCurrentAuthCheck,
           onUnauthenticated: () => setAccountScopeEmail(null),
