@@ -37,7 +37,7 @@ export const taskDirectoryFromResponse = (response: P1EmployeeListOutput) => ({
   teammates: (response.teammates ?? []).map(employeeFromResponse).filter((entry): entry is TaskDirectoryEmployee => entry !== null),
 });
 
-async function loadDirectory(scope: TaskCollectionScope) {
+async function loadDirectory(scope: TaskCollectionScope, signal: AbortSignal) {
   if (isMobileNativeRuntimeView()) {
     const employeeId = await privateNativeRuntimeConfiguredAgent(), deviceId = mobileNativeRuntimeDeviceId();
     if (!deviceId || scope.deviceId !== deviceId || scope.employeeId !== employeeId) throw new Error('Foreign native task scope');
@@ -49,6 +49,7 @@ async function loadDirectory(scope: TaskCollectionScope) {
     args: { action: 'list' },
     ...scope,
     persistExecution: false,
+    signal,
     x_aglit_ai_tool_reason: 'Load task employees',
   });
   if (!result.success || !result.data || result.data.action !== 'list') {
@@ -69,7 +70,7 @@ export function useTaskEmployeeDirectory(scope: TaskCollectionScope, enabled: bo
   ];
   const source = useQuery({
     queryKey: directoryKey(scope),
-    queryFn: () => loadDirectory(scope),
+    queryFn: ({ signal }) => loadDirectory(scope, signal),
     enabled: ready,
     staleTime: 60_000,
     ...taskLoadRecovery,
@@ -83,7 +84,7 @@ export function useTaskEmployeeDirectory(scope: TaskCollectionScope, enabled: bo
     : scope;
   const managerDirectory = useQuery({
     queryKey: directoryKey(collectionScope),
-    queryFn: () => loadDirectory(collectionScope),
+    queryFn: ({ signal }) => loadDirectory(collectionScope, signal),
     enabled: ready && Boolean(manager),
     staleTime: 60_000,
     ...taskLoadRecovery,
