@@ -16,18 +16,21 @@ function privateLocation(stateRoot) {
   return path.join(stateRoot, 'controller-host');
 }
 
-function admitDirectory(directory) {
-  if (process.platform === 'win32') return windows().admitPrivateDirectory(directory);
+async function admitDirectory(directory) {
+  // Preserve ENOENT for first launch. Windows native custody reports a
+  // missing directory as a proof failure, which otherwise prevents launch.
   const stat = fs.lstatSync(directory);
-  if (!stat.isDirectory() || fs.realpathSync(directory) !== directory || stat.uid !== process.getuid() || (stat.mode & 0o077))
+  if (!stat.isDirectory()) throw Error('Private Pipeline host directory required');
+  if (process.platform === 'win32') return windows().admitPrivateDirectoryAsync(directory);
+  if (fs.realpathSync(directory) !== directory || stat.uid !== process.getuid() || (stat.mode & 0o077))
     throw Error('Private Pipeline host directory required');
 }
 
-function readEndpoint(directory) {
-  admitDirectory(directory);
+async function readEndpoint(directory) {
+  await admitDirectory(directory);
   const file = path.join(directory, 'endpoint.json');
   let bytes;
-  if (process.platform === 'win32') bytes = windows().heldPrivateBytes(file, 1024);
+  if (process.platform === 'win32') bytes = await windows().heldPrivateBytesAsync(file, 1024);
   else {
     const descriptor = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     try {
@@ -59,7 +62,7 @@ async function ensureControllerHostDirectory(stateRoot) {
   const directory = privateLocation(stateRoot);
   if (process.platform === 'win32') await windows().ensurePrivateDirectory(directory);
   else fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  admitDirectory(directory);
+  await admitDirectory(directory);
   return directory;
 }
 
@@ -105,7 +108,7 @@ async function listenForControllerClients({ stateRoot, dispatch }) {
 }
 
 async function connectToControllerHost({ stateRoot, dispatch = () => { throw Error('Unissued Pipeline callback refused'); } }) {
-  const { port, key } = readEndpoint(privateLocation(stateRoot));
+  const { port, key } = await readEndpoint(privateLocation(stateRoot));
   return authenticateControllerSocket(net.createConnection({ host: address, port }), { key, dispatch });
 }
 
