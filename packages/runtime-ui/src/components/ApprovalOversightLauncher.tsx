@@ -7,9 +7,14 @@ import { useDocumentVisibility } from '../hooks/useDocumentVisibility';
 import { useNotificationActionCount, type NotificationDevice } from '../hooks/useNotificationActionCount';
 import { useTeamInvitations } from '../hooks/useTeamInvitations';
 import { CountBadge } from './CountBadge';
-import { NotificationAttentionDialog, useNotificationAttention } from './ApprovalOversightDialog';
+import { Dialog } from './Dialog';
+import { useNotificationAttention } from './useNotificationAttention';
 import { startOperationsTiming } from '../utils/operationsTiming';
 import { sendApprovalDecision } from './approvals/approvalDecisions';
+import { retryTransientModuleLoad } from '../config/stale-chunk-recovery';
+
+type NotificationDialog = typeof import('./ApprovalOversightDialog').NotificationAttentionDialog;
+const loadNotificationDialog = () => retryTransientModuleLoad(() => import('./ApprovalOversightDialog'));
 
 export function ApprovalOversightLauncher({
   devices,
@@ -17,6 +22,19 @@ export function ApprovalOversightLauncher({
   devices: readonly NotificationDevice[];
 }) {
   const [open, setOpen] = useState(false);
+  const [notificationDialog, setNotificationDialog] = useState<NotificationDialog | null>(null);
+  const [dialogFailed, setDialogFailed] = useState(false);
+  useEffect(() => {
+    if (!open || notificationDialog || dialogFailed) return;
+    let cancelled = false;
+    void loadNotificationDialog().then(module => {
+      if (!cancelled) setNotificationDialog(() => module.NotificationAttentionDialog);
+    }, () => {
+      if (!cancelled) setDialogFailed(true);
+    });
+    return () => { cancelled = true; };
+  }, [open, notificationDialog, dialogFailed]);
+  const NotificationAttentionDialog = notificationDialog;
   const countTiming = useRef<ReturnType<typeof startOperationsTiming>>(undefined);
   const countWasReady = useRef(false);
   // Keep the dialog mounted briefly after closing so it can animate out.
@@ -73,6 +91,7 @@ export function ApprovalOversightLauncher({
           countTiming.current?.cancel();
           countWasReady.current = (hasConfirmedCount || !hasDevices) && teamInvitations.resolved;
           countTiming.current = startOperationsTiming('notification_count', 30_000);
+          setDialogFailed(false);
           setOpen(true);
           void refresh({ cancelRefetch: false });
           void teamInvitations.refresh();
@@ -83,7 +102,14 @@ export function ApprovalOversightLauncher({
           <CountBadge count={actionCount ?? 0} className="aglit-notification-count-badge" />
         </span>
       </button>
-      {(open || mounted) && <NotificationAttentionDialog
+      {open && !NotificationAttentionDialog && <Dialog
+        isOpen onClose={() => setOpen(false)} title="Notifications" showHeaderIcon={false} maxWidth="xl" sheetOnCompact
+      >
+        {dialogFailed ? <button type="button" className="px-4 py-2 underline" onClick={() => setDialogFailed(false)}>
+          Retry opening notifications
+        </button> : <p role="status" className="p-4 text-sm text-[var(--aglit-color-secondary)]">Opening notifications…</p>}
+      </Dialog>}
+      {(open || mounted) && NotificationAttentionDialog && <NotificationAttentionDialog
         key={scope}
         isOpen={open}
         onClose={() => setOpen(false)}
