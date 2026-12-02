@@ -62,7 +62,25 @@ teamManagementApp.post('/api/team/computer-transfer', async c => {
   if (text.length > 12000) return c.json({ error: 'Transfer request too large' }, 400);
   let body: unknown;
   try { body = JSON.parse(text); } catch { return c.json({ error: 'Invalid computer transfer' }, 400); }
-  return c.json(await transferTeamComputer(c.env, getTeamManagementActor(c)!, body));
+  try {
+    return c.json(await transferTeamComputer(c.env, getTeamManagementActor(c)!, body));
+  } catch (error) {
+    if (!(error instanceof TeamPolicyError)) {
+      const message = error instanceof Error ? error.message : '';
+      const category = message === 'Invalid team directory operation' ? 'directory-operation-unavailable'
+        : message === 'Invalid computer transfer directory result' ? 'directory-result'
+        : message === 'Computer registration unavailable' ? 'device-bindings'
+        : message === 'Account team directory unavailable' ? 'directory-binding'
+        : /does not implement|is not a function/i.test(message) ? 'rpc-method'
+        : /no such table|no such column/i.test(message) ? 'missing-table-or-column'
+        : /sqlite|sql storage|sql syntax|sql database/i.test(message) ? 'sqlite'
+        : /transaction|savepoint/i.test(message) ? 'transaction'
+        : /durable.object|actor.generation|rpc/i.test(message) ? 'durable-object'
+        : 'unexpected';
+      console.error('[Computer transfer] Storage error category:', category);
+    }
+    throw error;
+  }
 });
 teamManagementApp.post('/api/team/setup', async c => {
   const auth = (c as import('hono').Context).get('authContext') as { source?: string } | undefined;
