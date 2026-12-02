@@ -195,7 +195,7 @@ export function FleetHealthButton({ deviceId }: { deviceId?: string }) {
     </button>
     <Dialog isOpen={open} onClose={() => setOpen(false)} title="Performance" maxWidth={tab === 'evaluation' ? '6xl' : '3xl'}>
       <DialogTabs label="Performance views" value={tab} onChange={value => setTab(value as typeof tab)}
-        items={[{ id: 'evaluation', label: 'Evaluation' }, { id: 'health', label: 'Health' }, { id: 'opex', label: 'OpEx' }]}>
+        items={[{ id: 'evaluation', label: 'Evaluation' }, { id: 'health', label: 'Health' }, { id: 'opex', label: 'System' }]}>
         {tab === 'opex' ? (open ? <OperationsHealthPanel key={deviceId} deviceId={deviceId} /> : null)
           : tab === 'health' ? <FleetHealthPanel {...fleet} />
           : fleet.snapshot ? <FleetBenchmarks devices={fleet.snapshot.devices} />

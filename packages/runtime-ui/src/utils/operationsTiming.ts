@@ -15,6 +15,7 @@ const queue: Array<{ deviceId: string; epoch: number; completed: number; event: 
 let flushTimer: ReturnType<typeof setTimeout> | undefined;
 let sending = false;
 let retryDelayMs = 8000;
+let relayErrorScope: { deviceId: string; epoch: number } | undefined;
 
 function scheduleFlush() {
   if (sending || flushTimer || !queue.length) return;
@@ -25,22 +26,28 @@ function scheduleFlush() {
     const now = performance.now();
     const batch = queue.splice(0, 32).filter(item =>
       item.deviceId === deviceId && item.epoch === cacheEpoch && now - item.completed <= maxAgeMs);
+    const includeRelayErrors = relayErrorScope?.deviceId === deviceId && relayErrorScope?.epoch === cacheEpoch;
     try {
       if (!deviceId || !batch.length) return;
       const { executeTool } = await import('../hooks/useToolsAPI');
       const reply = await executeTool({
         toolName: 'p1_employee',
         deviceId,
-        args: { action: 'record_operations', events: batch.map(item => ({
-          ...item.event, age_ms: Math.floor(now - item.completed),
+        args: { action: 'record_operations', events: batch.map(({ event: { status, ...event }, completed }) => ({
+          ...event, ...(includeRelayErrors && status != null ? { status } : {}),
+          outcome: !includeRelayErrors && event.outcome === 'network_error' ? 'unhealthy' : event.outcome,
+          age_ms: Math.floor(now - completed),
         })) },
         persistExecution: false,
         signal: AbortSignal.timeout(10_000),
         x_aglit_ai_tool_reason: 'Record anonymous performance timings',
       });
-      if (!reply.success) throw new Error('OpEx reporting unavailable');
+      if (!reply.success) throw new Error('System reporting unavailable');
+      // Acknowledge support before sending fields older device runtimes reject.
+      relayErrorScope = reply.data?.supports_relay_errors ? { deviceId, epoch: cacheEpoch } : undefined;
       retryDelayMs = 8000;
     } catch {
+      relayErrorScope = undefined;
       // Recover observations captured during an outage. The batch IDs make a retry idempotent.
       queue.unshift(...batch);
       if (queue.length > 128) queue.splice(128);
@@ -62,18 +69,20 @@ export function recordRelayTiming(path: string, elapsedMs: number, result?: Resp
     : path.includes('/chats') ? 'chat'
     : 'device');
   const now = performance.now(), ok = result?.ok === true;
+  const outcome = ok ? 'healthy' : !result || result.status === 0 ? 'network_error' :
+    result.status === 504 || result.status === 524 ? 'timeout' : 'unhealthy';
   // Bound background polling traffic while retaining terminal errors.
   if (ok && now - (relaySampleTime.get(family) ?? -Infinity) < 5000) return;
   if (ok) relaySampleTime.set(family, now);
-  const add = (operation: Operation, ms: number) => {
+  const add = (operation: Operation, ms: number, status?: number) => {
     if (!Number.isFinite(ms) || ms < 0) return;
     queue.push({ deviceId, epoch: cacheEpoch, completed: now, event: {
-      id: crypto.randomUUID(), operation, variant: family, outcome: ok ? 'healthy' :
-        result?.status === 504 || result?.status === 524 ? 'timeout' : 'unhealthy',
-      duration_ms: Math.min(600_000, Math.round(ms)),
+      id: crypto.randomUUID(), operation, variant: family, outcome,
+      duration_ms: Math.min(600_000, Math.round(ms)), status,
     } });
   };
-  add('relay_roundtrip', elapsedMs);
+  const status = result?.status;
+  add('relay_roundtrip', elapsedMs, status != null && status >= 400 && status <= 599 ? status : undefined);
   const phases = new Map<string, number>();
   for (const match of (result?.headers.get('server-timing') ?? '').matchAll(/(worker_scope|worker_route|worker_device_headers|worker_response)\s*;\s*dur=([\d.]+)/g)) {
     phases.set(match[1], Number(match[2]));
