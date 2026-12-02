@@ -519,11 +519,13 @@ export class EmployeeManagementService {
     const identity = readInstalledEmployeeIdentity(this.storageManager.userDataPath);
     if (!identity) return null;
     if (!this.remoteAccessService) throw new Error('Original device identity unavailable');
-    assertInstalledEmployeeOwner(identity,
-      await this.remoteAccessService.getRegisteredDeviceId(),
-      await readRemoteDeviceFingerprint(this.storageManager.userDataPath));
     if (!expectedDeviceId || expectedDeviceId !== identity.deviceId)
       throw new Error('Installed employee device access denied');
+    const [registeredDeviceId, fingerprint] = await Promise.all([
+      this.remoteAccessService.getRegisteredDeviceId(),
+      readRemoteDeviceFingerprint(this.storageManager.userDataPath),
+    ]);
+    assertInstalledEmployeeOwner(identity, registeredDeviceId, fingerprint);
     const profiles = await this.storageManager.get<Array<{ id: string; deletedAt?: unknown }>>('agents', 'list');
     if (!profiles || profiles.filter(profile => profile.id === identity.employeeId && !profile.deletedAt).length !== 1)
       throw new Error('Persisted installed employee profile unavailable');
