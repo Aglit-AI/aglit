@@ -39,8 +39,6 @@ export function NativeComputerHostPage(props: Props & { restoreRoute?: string })
 function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, authorized = true, active = true, editRequest = 0, sourceUrl, restoreRoute, onClose, onCancelSetup, onSignIn, onDiagnostic, computerRef, computers, readVerifiedAsset, onNamed, employeeTool, onReviewTerms, onRuntime }: Props & { restoreRoute?: string; onReviewTerms(): void }) {
   const palette = useDevicePalette();
   const s = useComputerStyles();
-  const onRuntimeRef = useRef(onRuntime);
-  onRuntimeRef.current = onRuntime;
   // Android draws edge to edge: reserve the measured navigation-bar region and move the
   // page above the keyboard, as the authenticated Console page does. iOS uses SafeAreaView.
   const nativeWindow = useWindowDimensions();
@@ -243,11 +241,11 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
     if (!host || !runtimeReady) return;
     const bridge = host.bridge;
     let published = true;
-    const withdraw = () => { if (published) { published = false; onRuntimeRef.current?.(null); } };
-    onRuntimeRef.current?.(bridge);
+    const withdraw = () => { if (published) { published = false; onRuntime?.(null); } };
+    onRuntime?.(bridge);
     const unsubscribe = bridge.onInvalidated(withdraw);
     return () => { unsubscribe(); withdraw(); };
-  }, [host, runtimeReady]);
+  }, [host, onRuntime, runtimeReady]);
   useEffect(() => { if (browserLink && active && runtimeReady) setDesktop(true); }, [browserLink, active, runtimeReady]);
   useEffect(() => {
     if (!host || !runtimeReady || !computerRef || !active) return;
