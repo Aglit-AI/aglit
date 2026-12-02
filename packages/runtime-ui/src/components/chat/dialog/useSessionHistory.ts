@@ -34,6 +34,7 @@ export type SessionHistoryPaginationState = {
   hasOlderMessages: boolean;
   hasOlderToolExecutions: boolean;
   loadingOlder: boolean;
+  olderLoadFailed?: boolean;
 };
 
 type UseSessionHistoryParams = {
@@ -180,6 +181,7 @@ export const useSessionHistory = ({
             ? current.hasOlderToolExecutions
             : hasOlderToolExecutions,
         loadingOlder: current?.loadingOlder === true,
+        olderLoadFailed: current?.olderLoadFailed,
       };
     },
     []
@@ -211,23 +213,16 @@ export const useSessionHistory = ({
   }, [historyIdentity, historyScopeKey, historySessionId, historyEmployeeId, deviceId,
     deriveHistoryPaginationState, setHistoryPaginationBySession]);
 
-  const markOlderHistoryRequestFinished = useCallback(
-    (targetSessionId: string, isCurrentRequest: () => boolean, exhausted: { messages?: boolean; toolExecutions?: boolean } = {}) => {
-      setHistoryPaginationBySession(prev => {
-        if (!isCurrentRequest()) return prev;
-        const current = prev[targetSessionId] ?? defaultHistoryPaginationState();
-        return {
-          ...prev,
-          [targetSessionId]: {
-            ...current,
-            hasOlderMessages: exhausted.messages ? false : current.hasOlderMessages,
-            hasOlderToolExecutions: exhausted.toolExecutions
-              ? false
-              : current.hasOlderToolExecutions,
-            loadingOlder: false,
-          },
-        };
-      });
+  const markOlderHistoryFailed = useCallback(
+    (targetSessionId: string, isCurrentRequest: () => boolean) => {
+      setHistoryPaginationBySession(prev => isCurrentRequest() ? {
+        ...prev,
+        [targetSessionId]: {
+          ...(prev[targetSessionId] ?? defaultHistoryPaginationState()),
+          loadingOlder: false,
+          olderLoadFailed: true,
+        },
+      } : prev);
     },
     [setHistoryPaginationBySession]
   );
@@ -291,6 +286,7 @@ export const useSessionHistory = ({
       [targetSessionId]: {
         ...(prev[targetSessionId] ?? defaultHistoryPaginationState()),
         loadingOlder: true,
+        olderLoadFailed: false,
       },
     } : prev);
 
@@ -335,7 +331,7 @@ export const useSessionHistory = ({
       }
       if (!isCurrentRequest()) return;
       if (!olderChunk) {
-        markOlderHistoryRequestFinished(targetSessionId, isCurrentRequest);
+        markOlderHistoryFailed(targetSessionId, isCurrentRequest);
         return;
       }
       if (
@@ -536,6 +532,7 @@ export const useSessionHistory = ({
         };
       });
     } catch (error) {
+      markOlderHistoryFailed(targetSessionId, isCurrentOwner);
       console.warn('⚠️ Failed to load older session history:', error);
     } finally {
       if (inFlightOlder.current?.token === requestToken) inFlightOlder.current = null;
@@ -562,7 +559,7 @@ export const useSessionHistory = ({
     sessionContextRef,
     setCurrentSession,
     deriveHistoryPaginationState,
-    markOlderHistoryRequestFinished,
+    markOlderHistoryFailed,
   ]);
 
   return {
