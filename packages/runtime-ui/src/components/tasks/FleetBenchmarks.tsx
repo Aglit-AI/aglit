@@ -169,7 +169,6 @@ function Tile({ label, value, detail, tone }: { label: string; value: string; de
 
 /** Evaluation tab: the GSD index, summed across every computer that answered, one row per model, model + reasoning effort, or employee. */
 export function FleetBenchmarks({ devices }: { devices: Device[] }) {
-  const [showSmall, setShowSmall] = useState(false);
   const [view, setView] = useState<View>('model_effort');
   const groups = useMemo(() => combine(devices, view), [devices, view]);
   const totals = useMemo(() => {
@@ -181,14 +180,13 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
     return { chats, interrupted };
   }, [devices]);
   const compared = groups.filter(group => group.sessions >= MIN_SESSIONS);
-  const shown = showSmall ? groups : groups.filter(group => group.sessions >= MIN_SESSIONS || group.high_severity_events || group.low_severity_events);
   // Best value per metric among groups large enough to compare.
   const best = useMemo(() => new Map(METRICS.filter(metric => metric.better).map(metric => {
     const values = compared.map(group => metric.value(group)).filter((value): value is number => value !== undefined);
     return [metric.id, values.length > 1 ? (metric.better === 1 ? Math.max(...values) : Math.min(...values)) : undefined] as const;
   })), [compared]);
   const reporting = devices.filter(device => device.model_benchmarks).length;
-  const scored = useMemo(() => scoreRows(shown, BOARD_COLUMNS, group => group.sessions >= MIN_SESSIONS, gsdScore, gsdDetail), [shown]);
+  const scored = useMemo(() => scoreRows(groups, BOARD_COLUMNS, group => group.sessions >= MIN_SESSIONS, gsdScore, gsdDetail), [groups]);
   // The trend follows the same rows as the board: the largest few that have a score.
   const trendSeries = useMemo(() => scored.filter(item => item.score !== undefined).sort((a, b) => b.row.sessions - a.row.sessions)
     .map(item => ({ key: item.row.key, title: item.row.title })), [scored]);
@@ -231,21 +229,18 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
         {option.label}
       </button>)}
     </div>
-    <div className="flex flex-col gap-1.5 text-sm text-neutral-700 dark:text-neutral-300">
-      {groups.length > compared.length && <label className="flex items-center gap-2">
-        <input type="checkbox" checked={showSmall} onChange={event => setShowSmall(event.target.checked)} className="h-4 w-4" />
-        Show {groups.length - compared.length} more with fewer than {MIN_SESSIONS} chats
-      </label>}
-    </div>
-    {!shown.length && <p className="text-sm text-neutral-600 dark:text-neutral-400">Nothing has {MIN_SESSIONS} chats yet.</p>}
-    {shown.length > 0 && <FleetScoreboard scored={scored} columns={BOARD_COLUMNS} heading={VIEWS.find(option => option.id === view)?.heading ?? 'Model'} />}
+    {groups.length > compared.length && <p className="text-xs text-neutral-600 dark:text-neutral-400">
+      Groups with fewer than {MIN_SESSIONS} chats show their metrics without a GSD score.
+    </p>}
+    {!groups.length && <p className="text-sm text-neutral-600 dark:text-neutral-400">All measured chats hit a system failure.</p>}
+    {groups.length > 0 && <FleetScoreboard scored={scored} columns={BOARD_COLUMNS} heading={VIEWS.find(option => option.id === view)?.heading ?? 'Model'} />}
     {trendSeries.length > 0 && <GsdTrend devices={devices} series={trendSeries} keyOf={trendKey} />}
-    {shown.length > 0 && <details>
+    {groups.length > 0 && <details>
       <summary className="cursor-pointer text-sm font-medium text-neutral-800 dark:text-neutral-200">
         Details per group <span className="font-normal text-neutral-500 dark:text-neutral-400">· every metric and tool mix; green is the best</span>
       </summary>
     <ul className="mt-2 space-y-3" aria-label={`Evaluation by ${VIEWS.find(option => option.id === view)?.heading}`}>
-      {shown.map(group => <li key={`${group.title}:${group.subtitle ?? ''}`}
+      {groups.map(group => <li key={`${group.title}:${group.subtitle ?? ''}`}
         className="rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-700 dark:bg-neutral-900">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
           <h3 className="min-w-0 text-sm font-semibold text-neutral-900 [overflow-wrap:anywhere] dark:text-neutral-100">
