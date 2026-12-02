@@ -1370,7 +1370,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["attachedDevices","platform","specs"],
+    requestBodyKeys: ["attachedDevices","platform","specs","runtimeStatus"],
   },
   '/devices/relay': {
     pathTemplate: '/devices/relay',
@@ -1954,7 +1954,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["attachedDevices","platform","specs"],
+    requestBodyKeys: ["attachedDevices","platform","specs","runtimeStatus"],
   },
   '/users/me/folder-sync/changed': {
     pathTemplate: '/users/me/folder-sync/changed',
