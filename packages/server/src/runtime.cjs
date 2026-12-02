@@ -21,14 +21,17 @@ async function main(){
  if(command==='connect'){if(positionals.length!==1||!values.config||Object.keys(values).some(k=>k!=='config'))throw Error('server_arguments_required');await connectDevice(values.config);return;}
  if(positionals.length!==1||!['start','check'].includes(command)||!values.config||!values['state-dir'])throw Error('server_arguments_required');
  const source=JSON.parse(fs.readFileSync(path.resolve(values.config),'utf8'));
- if(!source||Object.keys(source).some(k=>!['publicOrigin','port','deviceTransport','deviceApiOrigin','allowLoopbackHttp','allowedLoginDomains','authProviders','clientOrigins','loginReporting','builtinAuth','billing','push','environment','tailscaleDomain','tailscaleOrigins','modelGateway'].includes(k))||!Number.isSafeInteger(source.port)||source.port<1024||source.port>65535||source.allowLoopbackHttp!==undefined&&typeof source.allowLoopbackHttp!=='boolean'||!Array.isArray(source.authProviders)||!Array.isArray(source.allowedLoginDomains)||source.allowedLoginDomains.some(d=>typeof d!=='string'))throw Error('invalid_server_config');
+ if(!source||Object.keys(source).some(k=>!['publicOrigin','port','deviceTransport','deviceApiOrigin','allowLoopbackHttp','allowedLoginDomains','authProviders','clientOrigins','loginReporting','builtinAuth','billing','push','environment','tailscaleDomain','tailscaleOrigins','modelGateway','relayDeviceIds'].includes(k))||!Number.isSafeInteger(source.port)||source.port<1024||source.port>65535||source.allowLoopbackHttp!==undefined&&typeof source.allowLoopbackHttp!=='boolean'||!Array.isArray(source.authProviders)||!Array.isArray(source.allowedLoginDomains)||source.allowedLoginDomains.some(d=>typeof d!=='string'))throw Error('invalid_server_config');
  source.publicOrigin=process.env.AGLIT_APP_ORIGIN??source.publicOrigin;
  if(source.deviceTransport!==undefined&&!['relay','public','tailscale'].includes(source.deviceTransport))throw Error('invalid_device_ingress');
  const legacyProvider=process.env.AGLIT_DEVICE_TRANSPORT_PROVIDER;
  const transport=source.deviceTransport??legacyProvider??(source.deviceApiOrigin?'public':'tailscale');
  const provider=['public','cloudflare'].includes(transport)?'custom':transport;
  if(!['relay','tailscale','custom'].includes(provider))throw Error('invalid_device_ingress');
- if(provider==='relay')throw Error('open_orange_requires_direct_device_transport');
+ const relayDeviceIds=source.relayDeviceIds??[];
+ if(!Array.isArray(relayDeviceIds)||relayDeviceIds.length>32||new Set(relayDeviceIds).size!==relayDeviceIds.length||
+    !relayDeviceIds.every(id=>typeof id==='string'&&/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(id))||
+    (provider==='relay'&&!relayDeviceIds.length))throw Error('invalid_device_ingress');
  checkOrangeEngine();
  if(provider==='custom'&&typeof source.deviceApiOrigin!=='string')throw Error('invalid_device_ingress');
  let origin;
@@ -42,6 +45,8 @@ async function main(){
  const configured=providerSettings(source);Object.assign(vars,configured.vars);
  if(source.environment!==undefined){if(!['production','staging','development'].includes(source.environment))throw Error('invalid_server_config');vars.ENVIRONMENT=source.environment;}
  vars.AGLIT_DEVICE_TRANSPORT_PROVIDER=provider;
+ if(relayDeviceIds.length)vars.AGLIT_PRIVATE_DEVICE_ROUTES={relayDeviceIds};
+ if(provider==='relay')vars.AGLIT_DEVICE_TRANSPORT='private';
  const classification=JSON.parse(fs.readFileSync(path.join(__dirname,'build-classification.json'),'utf8'));
  if(classification.version!==1||typeof classification.qualificationOnly!=='boolean'||classification.qualificationOnly&&!['development','staging'].includes(vars.ENVIRONMENT))throw Error('invalid_server_config');
  if(provider==='tailscale'){
@@ -135,4 +140,4 @@ async function main(){
   if(result==='exited')throw Error('open_orange_start_failed');
  }finally{clearInterval(timer);try{await front?.stop();await orange?.stop();}finally{await apnsBridge?.stop();const owner=JSON.parse(readPrivate(lock));if(owner.pid!==process.pid||owner.nonce!==lockNonce)throw Error('state_lock_owner_changed');fs.unlinkSync(lock);}}
 }
-main().then(()=>{if(process.connected)process.disconnect();}).catch(error=>{const allowed=new Set(['invalid_connector_config','invalid_connector_identity','invalid_login_reporting','login_reporting_secret_required','unix_private_storage_required','server_arguments_required','auth_discovery_probe_failed','sensitive_path_in_package_or_checkout','invalid_server_config','invalid_server_origin','valid_enterprise_license_required','invalid_device_ingress','unexpected_or_empty_secret_binding','provider_secret_required','invalid_provider_secret_binding','private_file_required','state_in_use_or_recovery_required','installation_keys_invalid','server_configuration_incomplete','server_ui_missing','server_ui_invalid','invalid_orange_engine','open_orange_requires_direct_device_transport','server_runtime_requires_separate_state','open_orange_executable_required','open_orange_start_failed']);console.error(allowed.has(error.message)?error.message:'server_start_failed');process.exitCode=1;if(process.connected)process.disconnect();});
+main().then(()=>{if(process.connected)process.disconnect();}).catch(error=>{const allowed=new Set(['invalid_connector_config','invalid_connector_identity','invalid_login_reporting','login_reporting_secret_required','unix_private_storage_required','server_arguments_required','auth_discovery_probe_failed','sensitive_path_in_package_or_checkout','invalid_server_config','invalid_server_origin','valid_enterprise_license_required','invalid_device_ingress','unexpected_or_empty_secret_binding','provider_secret_required','invalid_provider_secret_binding','private_file_required','state_in_use_or_recovery_required','installation_keys_invalid','server_configuration_incomplete','server_ui_missing','server_ui_invalid','invalid_orange_engine','server_runtime_requires_separate_state','open_orange_executable_required','open_orange_start_failed']);console.error(allowed.has(error.message)?error.message:'server_start_failed');process.exitCode=1;if(process.connected)process.disconnect();});

@@ -1,0 +1,155 @@
+import type { DurableObjectState, WebSocket as WorkerWebSocket } from '@cloudflare/workers-types';
+import frames from '../../../../host-setup-shared/src/remote-relay/http-frames.cjs';
+
+const { PROTOCOL, ROUTE_BYTES, MAX_FRAME_BYTES, Kind, frame, routeFrame, readRoute, validFrame } = frames;
+const MAX_REQUESTS_PER_DEVICE = 32;
+const NONCE_LIFETIME_MS = 10 * 60 * 1_000;
+const MAX_RECENT_NONCES = 128;
+type RelayEnrollment = { ownerUserId: string; fingerprint: string | null };
+
+export class HostedRelayState {
+  constructor(private readonly state: DurableObjectState) {}
+
+  async fetch(request: Request): Promise<Response> {
+    const path = new URL(request.url).pathname;
+    if (path === '/enrollment') return this.updateEnrollment(request);
+    const ownerUserId = request.headers.get('x-aglit-relay-owner');
+    const fingerprint = request.headers.get('x-aglit-relay-fingerprint');
+    const probe = path === '/probe';
+    if (request.method !== 'GET' || (!probe && request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') ||
+        !ownerUserId || !fingerprint || !/^[0-9a-f]{64}$/.test(fingerprint)) {
+      return new Response(null, { status: 400 });
+    }
+    if (probe || path === '/connect') {
+      const nonce = request.headers.get('x-aglit-relay-nonce');
+      if (!nonce || !/^[A-Za-z0-9_-]{32}$/.test(nonce)) return new Response(null, { status: 400 });
+      return this.state.blockConcurrencyWhile(async () => {
+        if (!await this.hasEnrollment(ownerUserId, fingerprint)) return new Response(null, { status: 428 });
+        const [desktop] = this.state.getWebSockets('desktop');
+        const now = Date.now();
+        const recent = (await this.state.storage.get<[string, number][]>('connect-nonces') ?? [])
+          .filter(([, expiry]) => expiry > now);
+        if (recent.some(([key]) => key === nonce)) return new Response(null, { status: 409 });
+        if (recent.length >= MAX_RECENT_NONCES) return new Response(null, { status: 429 });
+        recent.push([nonce, now + NONCE_LIFETIME_MS]);
+        await this.state.storage.put('connect-nonces', recent);
+        if (probe) return Response.json({ sharedRelay: true }, { headers: { 'Cache-Control': 'no-store' } });
+        if (desktop?.readyState === 1 && desktop.deserializeAttachment() === fingerprint)
+          return new Response(null, { status: 409 });
+        if (desktop) this.disconnectDesktop(desktop);
+        const pair = new WebSocketPair();
+        const server = pair[1] as unknown as WorkerWebSocket;
+        this.state.acceptWebSocket(server, ['desktop']);
+        server.serializeAttachment(fingerprint);
+        return new Response(null, {
+          status: 101, webSocket: pair[0], headers: { 'Sec-WebSocket-Protocol': PROTOCOL },
+        });
+      });
+    }
+    if (path !== '/request') return new Response(null, { status: 404 });
+    if (!await this.hasEnrollment(ownerUserId, fingerprint)) return new Response(null, { status: 403 });
+    const [desktop] = this.state.getWebSockets('desktop');
+    if (!desktop || desktop.readyState !== 1) return new Response(null, { status: 503 });
+    if (desktop.deserializeAttachment() !== fingerprint) {
+      this.disconnectDesktop(desktop);
+      return new Response(null, { status: 403 });
+    }
+    if (this.state.getWebSockets('request').length >= MAX_REQUESTS_PER_DEVICE) {
+      return new Response(null, { status: 429 });
+    }
+    const id = crypto.randomUUID();
+    const pair = new WebSocketPair();
+    const server = pair[1] as unknown as WorkerWebSocket;
+    this.state.acceptWebSocket(server, ['request', id]);
+    server.serializeAttachment(id);
+    return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  webSocketMessage(socket: WorkerWebSocket, message: ArrayBuffer | string): void {
+    const desktop = this.state.getTags(socket).includes('desktop');
+    if (typeof message === 'string' ||
+        message.byteLength > MAX_FRAME_BYTES + (desktop ? ROUTE_BYTES : 0)) {
+      this.close(socket, 1008, 'Invalid relay frame');
+      return;
+    }
+    const bytes = new Uint8Array(message);
+    if (desktop) {
+      if (this.state.getWebSockets('desktop').find(peer => peer.readyState === 1) !== socket) return;
+      try {
+        const [id, payload] = readRoute(bytes);
+        if (!validFrame(payload)) throw new Error('Invalid relay frame');
+        const peer = /^[a-f0-9-]{36}$/.test(id) && this.state.getWebSockets(id)[0];
+        if (peer && peer.readyState === 1) peer.send(payload);
+      } catch {
+        this.close(socket, 1008, 'Invalid relay frame');
+      }
+      return;
+    }
+    if (!validFrame(bytes)) {
+      this.close(socket, 1008, 'Invalid relay frame');
+      return;
+    }
+    const destination = this.state.getWebSockets('desktop').find(peer => peer.readyState === 1);
+    if (!destination) {
+      this.close(socket, 1011, 'Desktop disconnected');
+      return;
+    }
+    try {
+      destination.send(routeFrame(socket.deserializeAttachment() as string, bytes));
+    } catch {
+      this.close(socket, 1011, 'Desktop disconnected');
+    }
+  }
+
+  webSocketClose(socket: WorkerWebSocket): void {
+    if (this.state.getTags(socket).includes('desktop')) {
+      if (!this.state.getWebSockets('desktop').some(peer => peer !== socket && peer.readyState === 1)) {
+        for (const request of this.state.getWebSockets('request')) this.close(request, 1011, 'Desktop disconnected');
+      }
+    } else {
+      const desktop = this.state.getWebSockets('desktop').find(peer => peer.readyState === 1);
+      if (desktop) {
+        try { desktop.send(routeFrame(socket.deserializeAttachment() as string, frame(Kind.cancel))); }
+        catch { this.close(desktop, 1011, 'Relay peer disconnected'); }
+      }
+    }
+    this.close(socket, 1000, 'Relay closed');
+  }
+
+  webSocketError(socket: WorkerWebSocket): void {
+    this.webSocketClose(socket);
+  }
+
+  private async hasEnrollment(ownerUserId: string, fingerprint: string): Promise<boolean> {
+    const enrollment = await this.state.storage.get<RelayEnrollment>('enabled-enrollment');
+    return enrollment?.ownerUserId === ownerUserId && enrollment.fingerprint === fingerprint;
+  }
+
+  private async updateEnrollment(request: Request): Promise<Response> {
+    if (request.method !== 'PUT') return new Response(null, { status: 405 });
+    const next = await request.json() as RelayEnrollment;
+    if (!next || typeof next.ownerUserId !== 'string' || !/^[A-Za-z0-9_:.@-]{1,256}$/.test(next.ownerUserId) ||
+        (next.fingerprint !== null && (typeof next.fingerprint !== 'string' || !/^[0-9a-f]{64}$/.test(next.fingerprint))))
+      return new Response(null, { status: 400 });
+    return this.state.blockConcurrencyWhile(async () => {
+      const current = await this.state.storage.get<RelayEnrollment>('enabled-enrollment');
+      if (next.fingerprint === null && current && current.ownerUserId !== next.ownerUserId)
+        return new Response(null, { status: 204 });
+      if (current?.ownerUserId !== next.ownerUserId || current.fingerprint !== next.fingerprint) {
+        await this.state.storage.put('enabled-enrollment', next);
+        const [desktop] = this.state.getWebSockets('desktop');
+        if (desktop) this.disconnectDesktop(desktop);
+      }
+      return new Response(null, { status: 204 });
+    });
+  }
+
+  private disconnectDesktop(socket: WorkerWebSocket): void {
+    for (const request of this.state.getWebSockets('request')) this.close(request, 1011, 'Desktop enrollment changed');
+    this.close(socket, 1008, 'Desktop enrollment changed');
+  }
+
+  private close(socket: WorkerWebSocket, code: number, reason: string): void {
+    try { socket.close(code, reason); } catch { /* The peer already closed. */ }
+  }
+}

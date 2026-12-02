@@ -37,6 +37,22 @@ The consolidated parent middleware verifies its enrolled device signature; only
 that signing device can be probed. The endpoint accepts no query destination and
 returns a status-only result after reaching the actual device health handler.
 
+## Shared relay for selected devices
+
+An operator can select enrolled computer IDs for the shared relay. Put
+`relayDeviceIds` in the main Worker's protected `routing.json` entry, or in
+an OpenOrange server's private `serverconfig.json` to qualify it there.
+An empty or absent selection leaves the existing routes in use. Production
+publication reuses the existing `HostedRelayState` namespace when relay
+devices are selected.
+
+The guest signs discovery and connects outbound over TLS to its existing API
+origin. The same enrollment, signature, fresh nonce and authorization checks
+apply to both platforms. The relay forwards HTTP and SSE to the guest's
+loopback device API. Before cutting over a guest, exercise Console sign-in,
+live video, keyboard and mouse input, and reconnect. Private SSH and viewer
+WebSocket upgrades are outside this transport's scope.
+
 ## Requirements and migration
 
 - Workers VPC is beta. The connector must be cloudflared 2025.7.0 or newer and

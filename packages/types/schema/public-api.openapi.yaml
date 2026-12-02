@@ -3465,13 +3465,23 @@ paths:
   /api/devices/relay:
     get:
       operationId: get_api_devices_relay
-      summary: Establish an outbound self-hosted device relay connection
-      description: Self-hosted only. Requires an enabled enrolled device RSA signature, fresh nonce and WebSocket upgrade. This grants transport presence only, never viewer access. HTTP, SSE and WebSocket viewer requests retain consolidated device authorization and desktop authentication. No target host or port may be supplied by a viewer.
+      summary: Discover or establish an outbound private device relay connection
+      description: Requires an enabled enrolled device RSA signature and a fresh nonce. Only an operator-selected device can discover and use the shared relay. The shared connection carries HTTP and SSE and grants no viewer access. Viewer requests retain consolidated device authorization and desktop authentication. No target host or port can be supplied by a viewer.
       security:
         - managedDeviceSignature: []
       responses:
         '101':
-          description: Authenticated aglit-relay-v1 WebSocket connection
+          description: Authenticated device relay WebSocket connection
+        '200':
+          description: The signing device is selected for the shared relay
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [sharedRelay]
+                properties:
+                  sharedRelay: {type: boolean, enum: [true]}
         '401':
           description: Missing, invalid or unknown device signature
         '403':
@@ -3480,6 +3490,8 @@ paths:
           description: Replayed signature or connector already online
         '426':
           description: WebSocket upgrade required
+        '428':
+          description: The guest must refresh its authenticated relay enrollment
         '503':
           description: Relay transport unavailable
   /api/devices/heartbeat:
