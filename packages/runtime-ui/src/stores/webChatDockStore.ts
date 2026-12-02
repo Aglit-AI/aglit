@@ -282,7 +282,10 @@ const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
   };
 };
 
-export const readPersistedChats = (accountScopeKey: string | null): MiniChatDescriptor[] => {
+export const hasPersistedDockLayout = (accountScopeKey: string): boolean =>
+  window.localStorage.getItem(STORAGE_KEY_PREFIX + accountScopeKey) !== null;
+
+const readPersistedChats = (accountScopeKey: string | null): MiniChatDescriptor[] => {
   if (typeof window === 'undefined' || !accountScopeKey) {
     return [];
   }
@@ -293,9 +296,10 @@ export const readPersistedChats = (accountScopeKey: string | null): MiniChatDesc
     if (!Array.isArray(value)) {
       return [];
     }
-    return uniqueDockChats(
-      value.map(normalizeChat).filter((chat): chat is MiniChatDescriptor => Boolean(chat && chat.openReason !== 'attention')).map(chat => ({ ...chat, openReason: 'restored' as const }))
-    );
+    const chats = value.map(normalizeChat)
+      .filter((chat): chat is MiniChatDescriptor => Boolean(chat && chat.openReason !== 'attention'));
+    return uniqueDockChats(filterDismissedSavedChats(chats, accountScopeKey))
+      .map(chat => ({ ...chat, openReason: 'restored' as const }));
   } catch {
     return [];
   }
@@ -308,7 +312,7 @@ const persistChats = (chats: MiniChatDescriptor[], accountScopeKey: string | nul
   try {
     window.localStorage.setItem(
       STORAGE_KEY_PREFIX + accountScopeKey,
-      JSON.stringify(chats.filter(chat => chat.openReason !== 'attention'))
+      JSON.stringify(filterDismissedSavedChats(chats.filter(chat => chat.openReason !== 'attention'), accountScopeKey))
     );
   } catch {
     // Local persistence is best effort; in-memory chat state remains usable.
@@ -373,14 +377,10 @@ const pruneTimestampRecord = (value: Record<string, number>): Record<string, num
 
 const filterDismissedSavedChats = (
   chats: MiniChatDescriptor[],
-  current: MiniChatDescriptor[],
   accountScopeKey: string | null
 ): MiniChatDescriptor[] => {
   const { dismissedAtBySessionId } = readAttentionState(accountScopeKey);
-  return chats.filter(chat =>
-    !dismissedAtBySessionId[miniChatIdentityKey(chat)] ||
-    current.some(existing => sameDockEntry(existing, chat))
-  );
+  return chats.filter(chat => !dismissedAtBySessionId[miniChatIdentityKey(chat)]);
 };
 
 const clearChatDismissal = (chat: MiniChatDescriptor, accountScopeKey: string | null): void => {
@@ -402,7 +402,6 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         return state;
       }
       const chats = readPersistedChats(accountScopeKey);
-      persistChats(chats, accountScopeKey);
       return {
         accountScopeKey,
         chatRevealRequest: null,
@@ -417,7 +416,6 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         !state.chats.some(current => current === chat && sameChat(current, chat))) return state;
     const identityKey = miniChatIdentityKey(chat);
     const chats = state.chats.filter(current => !sameChat(current, chat));
-    persistChats(chats, accountScopeKey);
     if (closed) {
       const attentionState = readAttentionState(accountScopeKey);
       persistAttentionState({
@@ -428,6 +426,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         }),
       }, accountScopeKey);
     }
+    persistChats(chats, accountScopeKey);
     return { chats, chatRevealRequest: state.chatRevealRequest?.identityKey === identityKey
       ? null : state.chatRevealRequest };
   }),
@@ -445,7 +444,6 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         // layout acknowledgement expires. Restoration is not new chat activity.
         filterDismissedSavedChats(
           candidates.map(normalizeChat).filter((chat): chat is MiniChatDescriptor => Boolean(chat)),
-          state.chats,
           state.accountScopeKey
         )
           .map(chat => {
@@ -531,7 +529,6 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         return state;
       }
       const existing = state.chats.find(item => sameDockEntry(item, normalized));
-      clearChatDismissal(normalized, state.accountScopeKey);
       const next = {
         ...normalized,
         openReason: 'explicit' as const,
@@ -549,6 +546,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         deviceId: normalized.deviceId || existing?.deviceId || null,
         minimized: false,
       };
+      clearChatDismissal(next, state.accountScopeKey);
       const chats = mergeOpenedDockChat(state.chats, next, options?.authenticatedOwner === true);
       persistChats(chats, state.accountScopeKey);
       // Opening is an explicit navigation request even when the saved order is unchanged.
@@ -700,7 +698,6 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
     // Restore the original local dismissal immediately and retain the conversation history.
     set(current => {
       const chats = current.chats.filter(candidate => viewedUpdateScopeKey(candidate) !== key);
-      persistChats(chats, current.accountScopeKey);
       const attentionState = readAttentionState(current.accountScopeKey);
       persistAttentionState(
         {
@@ -712,6 +709,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         },
         current.accountScopeKey
       );
+      persistChats(chats, current.accountScopeKey);
       return { chats };
     });
     // Acknowledge only the revision captured at click time, for this participant.
@@ -749,9 +747,7 @@ if (typeof window !== 'undefined') {
     // Storage only synchronizes presentation. Restored identities still require the same
     // authenticated server checks as a fresh page; never infer access from a saved descriptor.
     const currentByIdentity = new Map(state.chats.map(chat => [miniChatIdentityKey(chat), chat]));
-    const chats = filterDismissedSavedChats(
-      readPersistedChats(state.accountScopeKey), state.chats, state.accountScopeKey
-    ).map(chat => {
+    const chats = readPersistedChats(state.accountScopeKey).map(chat => {
       const current = currentByIdentity.get(miniChatIdentityKey(chat));
       // Only layout crosses tabs. Each tab derives titles and participants from its
       // own hydration; adopting another tab's values re-runs that hydration, which
