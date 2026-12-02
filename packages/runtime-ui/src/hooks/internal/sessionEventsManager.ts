@@ -1482,12 +1482,16 @@ class SessionEventsManager {
 
     // Track messages
     if (normalizedType === 'message_added') {
-      this.announceNewRecentConversation(sessionId);
       const message = (event as Record<string, unknown>).message as
         | Record<string, unknown>
         | undefined;
       const messageMetadata = message?.metadata as Record<string, unknown> | undefined;
       const role = message?.role as 'user' | 'assistant' | undefined;
+      if (role === 'user') {
+        this.triggerRecentHistoryRefresh();
+      } else {
+        this.announceNewRecentConversation(sessionId);
+      }
       const content = message?.content as string | undefined;
       const provider =
         asString((event as Record<string, unknown>).provider) ||
