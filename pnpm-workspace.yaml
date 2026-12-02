@@ -154,6 +154,7 @@ patchedDependencies:
   app-builder-lib@26.15.3: patches/app-builder-lib@26.15.3.patch
   expo-dev-launcher@6.0.21: patches/expo-dev-launcher@6.0.21.patch
   expo-modules-core: patches/expo-modules-core.patch
+  expo-notifications@0.32.17: patches/expo-notifications@0.32.17.patch
   nan@2.26.2: patches/nan@2.26.2.patch
   react-native@0.81.5: patches/react-native-hermes-thread@0.81.5.patch
 minimumReleaseAgeExclude:

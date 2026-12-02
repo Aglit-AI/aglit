@@ -5,10 +5,17 @@ import androidx.core.app.NotificationCompat
 import expo.modules.notifications.notifications.model.Notification
 import expo.modules.notifications.notifications.model.NotificationBehaviorRecord
 import expo.modules.notifications.service.NotificationsService
+import expo.modules.notifications.service.delegates.ExpoHandlingDelegate
 import expo.modules.notifications.service.delegates.ExpoPresentationDelegate
+import expo.modules.notifications.service.interfaces.HandlingDelegate
 import expo.modules.notifications.service.interfaces.PresentationDelegate
 
 class AglitNotificationsService : NotificationsService() {
+  // Foreground actions start MainActivity. Leave headless execution to
+  // background actions so a normal tap doesn't start React twice.
+  override fun getHandlingDelegate(context: Context): HandlingDelegate =
+    ExpoHandlingDelegate(context, runTaskForForegroundActions = false)
+
   override fun getPresentationDelegate(context: Context): PresentationDelegate =
     object : ExpoPresentationDelegate(context) {
       override suspend fun createNotification(
