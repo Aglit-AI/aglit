@@ -49,6 +49,7 @@ export class NativeTaskStore {
   private writes: Promise<unknown> = Promise.resolve();
   private requests: Promise<unknown> = Promise.resolve();
   private listeners = new Set<() => void>();
+  private deferredTodoReviews = new Map<string, { taskId: string; addedTodo: boolean }>();
   private currentRun: string | null = null;
   private pumping = false;
   private pendingRequests = 0;
@@ -106,9 +107,16 @@ export class NativeTaskStore {
     const ready = todos.length > 0 && todos.every(item => item.status === 'completed' || item.status === 'cancelled');
     const current = owners[0].status;
     if (ready ? current === 'ready_for_review' || current === 'completed' : current !== 'ready_for_review' && current !== 'completed') return;
+    const deferIfActive = (taskId: string) => {
+      if (!ready || !this.hasReviewActivity(taskId, sessionId)) return false;
+      this.deferredTodoReviews.set(sessionId, { taskId, addedTodo });
+      return true;
+    };
+    if (deferIfActive(owners[0].id)) return;
     await this.mutate(() => {
       const task = this.task(owners[0].id);
       if (task.status !== current || (task.latestRunChatSessionId ?? task.chatSessionId) !== sessionId) return;
+      if (deferIfActive(task.id)) return;
       delete task.resolution;
       delete task.resolutionNote;
       task.status = ready ? 'ready_for_review' : 'active';
@@ -123,7 +131,18 @@ export class NativeTaskStore {
     });
   }
   private assertOpen() { if (this.closed) throw new Error('Local task runtime closed'); }
-  private changed() { for (const listener of this.listeners) listener(); }
+  private hasReviewActivity(taskId: string, sessionId: string) {
+    return this.options.sessions.isActive(sessionId) ||
+      this.snapshot.runs.some(run => run.taskId === taskId && run.status === 'running');
+  }
+  private changed() {
+    for (const listener of this.listeners) listener();
+    for (const [sessionId, { taskId, addedTodo }] of this.deferredTodoReviews) {
+      if (this.hasReviewActivity(taskId, sessionId)) continue;
+      this.deferredTodoReviews.delete(sessionId);
+      void this.reconcileTodoReview(sessionId, addedTodo).catch(error => this.options.report?.(String(error)));
+    }
+  }
   private async mutate<T>(change: () => T) {
     const pending = this.writes.then(async () => {
       this.assertOpen(); const previous = copy(this.snapshot);
