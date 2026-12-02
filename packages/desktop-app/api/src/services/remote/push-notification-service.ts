@@ -3,7 +3,7 @@ import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/install
 import { resolveNotificationSessionScope, resolveLocalAttentionOwner } from './notification-session-scope';
 import { preparePrivatePushPayload } from './private-push-payload';
 import { subscribeMobileSignInNotifications } from './mobile-sign-in-notification';
-import { createClarificationNotificationSpec, createTaskNotificationSpec } from './notification-spec';
+import { createClarificationNotificationSpec, createRoutedNotificationSpec, createTaskNotificationSpec } from './notification-spec';
 import { RemoteSessionService } from './remote-session-service';
 import { resolveTrustedNotificationRecipient } from './trusted-notification-recipient';
 import type {
@@ -1874,6 +1874,7 @@ export class PushNotificationService {
     });
     const sensitivePayload = {
       type: 'tool_approval_required',
+      notificationSpec: createRoutedNotificationSpec(options?.hasApprovalResource ? 'approvalResource' : 'approval'),
       title: sensitiveTitle,
       body: sensitiveBody,
       employeeId,
@@ -2090,7 +2091,7 @@ export class PushNotificationService {
     return this.sendToUser(
       accessToken,
       { type: 'agent_message', title, body, actionable: true, category: 'session_reply', data },
-      { type: 'agent_message', title, body, ...data },
+      { type: 'agent_message', title, body, ...data, notificationSpec: createRoutedNotificationSpec('session') },
       { recipientEmails: options.allowedNotificationRecipientEmails }
     );
   }
@@ -2148,7 +2149,8 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
       const results = await this.sendToUser(null,
         { type: 'task_updated', title, body, actionable: Boolean(localTask),
           ...(localTask ? { category: 'session_reply' } : {}), data, ...(imageUrl ? { imageUrl } : {}) },
-        { type: 'task_updated', title, body, ...data, ...(imageUrl ? { imageUrl } : {}) },
+        { type: 'task_updated', title, body, ...data, ...(imageUrl ? { imageUrl } : {}),
+          notificationSpec: createRoutedNotificationSpec(localTask ? 'workflowWithSession' : 'workflow') },
         { recipientEmails: [input.scope.ownerEmail] }
       );
       if (results.some(result => result.success) || this.persistedAttentionDeliveries.has(results)) {
@@ -2473,6 +2475,7 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
 
     const sensitivePayload = {
       type: notificationType,
+      notificationSpec: createRoutedNotificationSpec('session'),
       attentionKind: isSpeak ? 'speak' : 'reply',
       title: sensitiveTitle,
       body: sensitiveBody,
@@ -2600,6 +2603,7 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
     );
     const sensitivePayload = {
       type: 'todo_completed',
+      notificationSpec: createRoutedNotificationSpec('todo'),
       todoId: options.todoId,
       toolExecutionId: options.toolExecutionId,
       toolName: options.toolName,
@@ -2684,6 +2688,7 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
     );
     const sensitivePayload = {
       type: 'todo_cancelled',
+      notificationSpec: createRoutedNotificationSpec('todo'),
       todoId: options.todoId,
       ...notificationActionCredentialPayload(actionCredential),
       title,
@@ -2729,6 +2734,7 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
     const deviceId = resolveNotificationRemoteDeviceId();
     const sensitivePayload = {
       type: 'session_error',
+      notificationSpec: createRoutedNotificationSpec('session'),
       employeeId,
       sessionId,
       deviceId,

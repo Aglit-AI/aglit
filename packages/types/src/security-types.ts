@@ -255,6 +255,10 @@ export const isTaskLifecycleAction = (value: unknown): value is TaskLifecycleAct
 
 export const TASK_CONTINUE_MESSAGE = 'Continue where you left off';
 
+const isNotificationActionLabel = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= 48 && value.trim() === value &&
+  !/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/.test(value);
+
 export interface TaskNotificationSpecV1 {
   version: 1;
   destination: 'task';
@@ -272,12 +276,61 @@ export function readTaskNotificationSpec(value: unknown): TaskNotificationSpecV1
         Object.keys(candidate).length !== 2) return null;
     const { kind, label } = candidate as Record<string, unknown>;
     if ((!isTaskLifecycleAction(kind) && kind !== 'continue_task') ||
-        typeof label !== 'string' || !label || label.trim() !== label || label.length > 48 ||
-        /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/.test(label) ||
+        !isNotificationActionLabel(label) ||
         actions.some(action => action.kind === kind)) return null;
     actions.push({ kind, label });
   }
   return { version: 1, destination: 'task', actions };
+}
+
+const chatReply = { kind: 'reply', label: 'Reply' } as const;
+const addTodo = { kind: 'add_todo', label: 'Add to-do' } as const;
+const approvalActions = [
+  { kind: 'approve', label: 'Approve' },
+  { kind: 'reject', label: 'Reject' },
+  chatReply,
+] as const;
+
+export const ROUTED_NOTIFICATION_POLICIES = {
+  session: { destination: 'chat', actions: [chatReply, addTodo] },
+  todo: { destination: 'chat', actions: [chatReply, addTodo, { kind: 'reopen_todo', label: 'Reopen to-do' }] },
+  approval: { destination: 'chat', actions: approvalActions },
+  approvalResource: {
+    destination: 'chat', actions: [{ kind: 'open_approval_resource', label: 'Open resource' }, ...approvalActions],
+  },
+  workflow: { destination: 'workflow', actions: [] },
+  workflowWithSession: { destination: 'workflow', actions: [chatReply, addTodo] },
+} as const;
+
+export type RoutedNotificationPolicy = keyof typeof ROUTED_NOTIFICATION_POLICIES;
+type RouteActionKind = (typeof ROUTED_NOTIFICATION_POLICIES)[RoutedNotificationPolicy]['actions'][number]['kind'];
+
+export interface RoutedNotificationSpecV1 {
+  version: 1;
+  destination: 'chat' | 'workflow';
+  actions: { kind: RouteActionKind; label: string }[];
+}
+
+export function readRoutedNotificationSpec(
+  value: unknown, policy: RoutedNotificationPolicy
+): RoutedNotificationSpecV1 | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const { destination } = ROUTED_NOTIFICATION_POLICIES[policy];
+  const allowedActions: readonly RoutedNotificationSpecV1['actions'][number][] = ROUTED_NOTIFICATION_POLICIES[policy].actions;
+  const spec = value as Record<string, unknown>;
+  if (Object.keys(spec).length !== 3 || spec.version !== 1 || spec.destination !== destination ||
+      !Array.isArray(spec.actions) || spec.actions.length > allowedActions.length) return null;
+  const actions: RoutedNotificationSpecV1['actions'] = [];
+  for (const candidate of spec.actions) {
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate) ||
+        Object.keys(candidate).length !== 2) return null;
+    const { kind, label } = candidate as Record<string, unknown>;
+    const allowedAction = allowedActions.find(action => action.kind === kind);
+    if (!allowedAction || !isNotificationActionLabel(label) ||
+        actions.some(action => action.kind === allowedAction.kind)) return null;
+    actions.push({ kind: allowedAction.kind, label });
+  }
+  return { version: 1, destination, actions };
 }
 
 /** Categories define which action buttons appear for notification types. */

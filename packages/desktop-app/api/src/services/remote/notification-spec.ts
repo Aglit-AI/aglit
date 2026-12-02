@@ -1,4 +1,7 @@
-import { TASK_LIFECYCLE_ACTIONS, type TaskNotificationSpecV1 } from '@aglit-ai/types';
+import {
+  ROUTED_NOTIFICATION_POLICIES, TASK_LIFECYCLE_ACTIONS,
+  type RoutedNotificationPolicy, type RoutedNotificationSpecV1, type TaskNotificationSpecV1,
+} from '@aglit-ai/types';
 
 export type ClarificationNotificationSpecV1 = {
   version: 1;
@@ -36,4 +39,9 @@ export function createTaskNotificationSpec(
       { kind: 'continue_task', label: 'Continue' },
     ],
   };
+}
+
+export function createRoutedNotificationSpec(policy: RoutedNotificationPolicy): RoutedNotificationSpecV1 {
+  const { destination, actions } = ROUTED_NOTIFICATION_POLICIES[policy];
+  return { version: 1, destination, actions: [...actions].map(action => ({ ...action })) };
 }
