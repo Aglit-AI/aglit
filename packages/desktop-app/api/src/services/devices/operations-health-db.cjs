@@ -104,8 +104,11 @@ function runOperationsDb(filename, command, payload) {
       'WHERE latest = 1 ORDER BY observed_at DESC LIMIT 100',
     ].join(' ')).all(since, since, now);
     const failures = db.prepare([
-      'SELECT category, environment, operation, variant, observed_at, outcome, status FROM measurements',
-      "WHERE outcome <> 'healthy' AND observed_at > ? AND observed_at <= ? ORDER BY observed_at DESC LIMIT 40",
+      'SELECT category, environment, operation, variant, MAX(observed_at) AS observed_at, outcome, status,',
+      'COUNT(*) AS occurrences FROM measurements',
+      "WHERE outcome <> 'healthy' AND observed_at > ? AND observed_at <= ?",
+      'GROUP BY category, environment, operation, variant, outcome, status',
+      'ORDER BY observed_at DESC, category, environment, operation, variant, outcome, status LIMIT 40',
     ].join(' ')).all(since, now);
     return { observed_at: now, services: rows.map(withoutNulls), hosts: hosts.map(withoutNulls), failures: failures.map(withoutNulls) };
   } finally {

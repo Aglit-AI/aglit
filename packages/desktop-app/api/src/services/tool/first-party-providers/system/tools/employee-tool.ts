@@ -85,7 +85,9 @@ export class EmployeeTool extends BaseTool {
           (await container.resolve(EmployeeManagementService).getInstalledEmployee()).id !== context.employeeId)
         return this.createErrorResult('Original enrolled computer and valid performance observations required');
       await recordOperationsFeatures(args.events as OperationsFeatureEvent[]);
-      return this.createSuccessResult({ success: true, action: 'record_operations' }, 'Recorded performance observations');
+      return this.createSuccessResult({
+        success: true, action: 'record_operations', supports_relay_errors: true,
+      }, 'Recorded performance observations');
     }
     if (args.action === 'fleet_health') {
       if (!validateGeneratedToolInput('p1_employee', args).ok || !context?.employeeId || context.employeeTaskDelegation ||

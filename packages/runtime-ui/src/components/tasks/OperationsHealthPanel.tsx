@@ -95,7 +95,7 @@ function RecentFailures({ rows }: { rows: FleetOperationsFailure[] }) {
       <thead className="border-b border-neutral-200 dark:border-neutral-700"><tr>
         <th scope="col" className="w-[46%] px-3 py-2">Operation</th>
         <th scope="col" className="px-1 py-2">Result</th>
-        <th scope="col" className="px-2 py-2 text-right">Time</th>
+        <th scope="col" className="px-2 py-2 text-right">Last seen</th>
       </tr></thead>
       <tbody>{rows.map((row, index) =>
         <tr key={row.observed_at + '/' + index} className="border-b border-neutral-100 align-top last:border-0 dark:border-neutral-800">
@@ -106,7 +106,15 @@ function RecentFailures({ rows }: { rows: FleetOperationsFailure[] }) {
               {' · ' + row.environment + (row.variant ? ' · ' + row.variant : '')}
             </span>
           </th>
-          <td className="px-1 py-2">{row.outcome === 'unhealthy' ? 'Failed' : outcome[row.outcome]}{row.status ? ' · ' + row.status : ''}</td>
+          <td className="px-1 py-2">
+            {row.outcome === 'http_error' && row.status ? 'HTTP ' + row.status : <>
+              {row.outcome === 'unhealthy' && row.category !== 'service' ? 'Failed' : outcome[row.outcome]}
+              {row.status ? ' · HTTP ' + row.status : ''}
+            </>}
+            {row.occurrences != null && <span className={'block tabular-nums ' + muted}>
+              {row.occurrences.toLocaleString()} {row.occurrences === 1 ? 'occurrence' : 'occurrences'}
+            </span>}
+          </td>
           <td className="px-2 py-2 text-right tabular-nums">{date(row.observed_at)}</td>
         </tr>
       )}</tbody>
@@ -285,7 +293,7 @@ export function OperationsHealthPanel({ deviceId }: { deviceId?: string }) {
     {snapshot && <DialogTabs label="System metrics" value={view} items={items} onChange={setView}>
       {view === 'host' ? <HostSnapshots key={reference} hosts={snapshot.hosts} reference={reference}
         observedAt={snapshot.observed_at} /> : view === 'errors' ? <>
-        <p className={'mb-3 text-xs ' + muted}>Latest recorded browser failures, device tool errors, and failed service probes.</p>
+        <p className={'mb-3 text-xs ' + muted}>Recent browser failures, device tool errors, and degraded or failed service probes.</p>
         <RecentFailures rows={snapshot.failures ?? []} />
       </> : <>
         <p className={'mb-3 text-xs ' + muted}>{feature?.description ?? descriptions[view]}</p>

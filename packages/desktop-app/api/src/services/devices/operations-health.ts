@@ -103,6 +103,7 @@ export async function recordOperationsFeatures(events: OperationsFeatureEvent[])
   accepted.count += events.length;
   await query('write', { events: events.map(({ age_ms, ...event }) => ({
     ...event, at: now - (age_ms ?? 0), category: 'feature', environment: target,
+    outcome: event.status && event.outcome === 'unhealthy' ? 'http_error' : event.outcome,
   })) });
 }
 

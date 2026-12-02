@@ -463,13 +463,20 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
   const route=method+' '+String(pathname).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,':id')
    .replace(/rdw-[A-Za-z0-9-]+/g,':rdw').replace(/[0-9a-f]{16,}/gi,':hex').replace(/[0-9]{3,}/g,':n').slice(0,120);
   let entry=requestStats.get(route);
-  if(!entry){if(requestStats.size>=500)return;entry={count:0,ms:0,max:0,errors:0};requestStats.set(route,entry);}
-  entry.count++;entry.ms+=ms;entry.max=Math.max(entry.max,ms);if(status>=400)entry.errors++;
+  if(!entry){if(requestStats.size>=500)return;entry={count:0,ms:0,max:0,errors:0,errorStatuses:new Map()};requestStats.set(route,entry);}
+  entry.count++;entry.ms+=ms;entry.max=Math.max(entry.max,ms);
+  if(status>=400){
+   entry.errors++;
+   entry.errorStatuses.set(status,(entry.errorStatuses.get(status)||0)+1);
+  }
  }
  function logRequestStats(){
   if(!requestStats.size)return;
   const rows=[...requestStats].sort((a,b)=>b[1].count-a[1].count),total=rows.reduce((sum,[,v])=>sum+v.count,0);
-  log('Staging requests/min '+total+': '+rows.slice(0,20).map(([route,v])=>route+' x'+v.count+' avg'+Math.round(v.ms/v.count)+'ms max'+v.max+'ms'+(v.errors?' err'+v.errors:'')).join(' | '));
+  log('Staging requests/min '+total+': '+rows.slice(0,20).map(([route,v])=>{
+   const statuses=[...v.errorStatuses].sort((a,b)=>a[0]-b[0]).map(([status,count])=>status+'='+count).join(',');
+   return route+' x'+v.count+' avg'+Math.round(v.ms/v.count)+'ms max'+v.max+'ms'+(v.errors?' err'+v.errors+' ('+statuses+')':'');
+  }).join(' | '));
   requestStats.clear();
  }
  const handleRequest=async(req,res)=>{
