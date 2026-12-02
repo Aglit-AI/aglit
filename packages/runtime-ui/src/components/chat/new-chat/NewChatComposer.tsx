@@ -127,7 +127,8 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     const isKeyboardVisible = () =>
       window.innerHeight - viewportHeight() > 160 || fullHeight - viewportHeight() > 160;
     const overlaySelector =
-      '[data-dialog-root] :is([data-dialog-layout="compact-fullscreen"], [data-dialog-layout="mobile-sheet"])[aria-modal="true"]';
+      '[data-dialog-root] :is([data-dialog-layout="compact-fullscreen"], [data-dialog-layout="mobile-sheet"])[aria-modal="true"], ' +
+      '[data-employee-selector-mobile-header="true"]';
     const hasBlockingOverlay = () =>
       root.dataset.aglitMobileStreamFullscreen === 'true' ||
       Array.from(document.querySelectorAll(overlaySelector)).some(overlay => overlay.getClientRects().length > 0);
@@ -185,8 +186,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       if (!records.some(record => record.type === 'attributes' ||
         [...record.addedNodes, ...record.removedNodes].some(node =>
           node instanceof Element &&
-          (node.matches('[data-dialog-root], [data-dialog-layout]') ||
-            node.querySelector('[data-dialog-root]'))
+          (node.matches(overlaySelector) || node.querySelector(overlaySelector))
         )
       )) return;
       const open = isMobile() && hasBlockingOverlay();
