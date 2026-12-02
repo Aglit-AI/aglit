@@ -395,7 +395,8 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (parsed.type === 'nativeDeviceAssetRead' || parsed.type === 'nativeDeviceRecentChats' ||
-          parsed.type === 'nativeDeviceTaskCancel' || parsed.type === 'nativeDeviceTaskList') {
+          parsed.type === 'nativeDeviceTaskCancel' || parsed.type === 'nativeDeviceTaskList' ||
+          parsed.type === 'nativeNotificationDeviceAction') {
         const destination = responseWebViewRef.current;
         if (!destination || typeof parsed.id !== 'string' || !/^[A-Za-z0-9-]{1,100}$/.test(parsed.id)) return;
         let result: unknown = null;

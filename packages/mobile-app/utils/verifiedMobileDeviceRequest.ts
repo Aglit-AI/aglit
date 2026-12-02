@@ -115,7 +115,7 @@ async function consumeVerifiedDeviceStream(response: Response, nonce: string, ke
 
 /** Native callers construct closed operation requests; never expose this as a WebView HTTP proxy. */
 export async function performVerifiedMobileDeviceRequest(
-  scopeId: string, deviceId: string, request: { method: 'GET' | 'POST'; path: string; body?: unknown; timeoutMs?: number },
+  scopeId: string, deviceId: string, request: { method: 'GET' | 'POST'; path: string; body?: unknown; timeoutMs?: number; sessionId?: string },
   getContext: () => NativeDeviceAssetContext, observe?: NativeDeviceReadObserver, receive?: VerifiedStreamConsumer
 ): Promise<Record<string, unknown>> {
   const measured=async<T,>(phase:NativeDeviceReadObservation['phase'],action:()=>Promise<T>):Promise<T>=>{
@@ -171,7 +171,9 @@ export async function performVerifiedMobileDeviceRequest(
     signing: context.signing,
     encryption: { ...context.encryption, serverPublicKeyBase64: session.serverPublicKey },
     remoteSessionToken: session.sessionToken,
-    headers: context.headers,
+    headers: request.sessionId
+      ? { ...context.headers, 'x-aglit-runtime-session-id': request.sessionId }
+      : context.headers,
     randomBytes: ExpoCrypto.getRandomBytes,
     generateNonce,
     signRequest: ({ privateKeyBase64, dataToSign, algorithm }) => signRaw(privateKeyBase64, dataToSign, algorithm),

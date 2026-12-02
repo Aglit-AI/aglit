@@ -862,7 +862,9 @@ true;
                 : null;
             if (recoveredEmail) {
               setUserEmail(recoveredEmail);
-              await SecureStore.setItemAsync(userEmailStorageKey, recoveredEmail);
+              if (recoveredEmail !== storedEmail) {
+                await SecureStore.setItemAsync(userEmailStorageKey, recoveredEmail);
+              }
             }
             setHasSession(true);
             setAuthError(null);
