@@ -53,15 +53,16 @@ Options:
 ## In the app: Performance → Evaluation
 
 The Tasks page Performance button opens a dialog with **Evaluation** (this index) and
-**Health** (devices, employees) tabs. Evaluation compares by model + effort, model,
-effort, employee or computer, and leaves out chats a system failure interrupted unless
-asked, so harness trouble (CPU starvation, crashed or restarted runs) is not charged to
-the model. Each computer
+**Health** (devices, employees) tabs. Evaluation compares by model + effort, model, or employee. Chats interrupted
+by system failures such as crashed or restarted runs are excluded from the comparison. Each computer
 answering `fleet_health` returns `model_benchmarks`: raw counters for chats active in the
 past 7 days, grouped by the model that produced most output tokens and the effective
 reasoning effort (session override → legacy session setting for unmanaged agents → agent
 default → "Provider default"). The dialog sums groups across computers, then shows rates.
-Groups under 10 chats are hidden by default unless they have a recorded incident; green marks the best eligible group per metric.
+A linked task is required for a GSD score on the scoreboard and the daily chart.
+The scoreboard shows the chat and task counts alongside scores, so small samples are visible.
+A chat whose model changes still counts once. A task moved to another employee can
+have separate source and destination chats.
 
 | Metric | Source |
 | --- | --- |
@@ -73,9 +74,9 @@ Groups under 10 chats are hidden by default unless they have a recorded incident
 | Todos given up | `todo-list.json` cancellations except `no_longer_needed`; reopened todos shown alongside |
 | Tokens, cost | `chat_session_model_usage`; cost only for priced models |
 | Tool failures, system failures | usage events; failed turns and failed/recovered/restarted runs (not counted against the model) |
-| High severity events, low severity events | Explicit incidents recorded in the evaluation window, grouped by the model at the time of recording |
+| Incidents | Recorded incident total with high- and low-severity counts, grouped by the model captured in the originating chat or task at the time of recording |
 
-Use `p1_system` with `action: record_incident` in the originating chat or task. Provide a brief `summary` and either `severity: high` (serious impact) or `severity: low` (limited impact). The runtime captures the chat, linked task if any, model, and registered project. **Projects → Incidents** shows the selected computer's recent project incidents with model and severity filters and a link back to each source chat. Evaluation sums counts from reporting computers; incidents are not inferred or backfilled from chat history.
+Use `p1_system` with `action: record_incident` in the originating chat or task. Provide a brief `summary` and either `severity: high` (serious impact) or `severity: low` (limited impact). The runtime captures the chat, linked task if any, model, and registered project. **Projects → Incidents** shows the selected computer's recent project incidents with model and severity filters and a link back to each source chat. Evaluation sums explicit records from reporting computers. Cross-chat causal attribution requires a verified link to the task and session that caused the incident.
 
 Counters started Nov 23 2026; turn time, model quits and person stops start with the
 release that added this tab, so early numbers cover fewer turns than chats.

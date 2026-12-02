@@ -192,7 +192,7 @@ export function FleetHealthButton({ deviceId }: { deviceId?: string }) {
       className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm hover:bg-neutral-50 sm:h-10 sm:w-10">
       <Activity className="h-4 w-4" aria-hidden="true" />
     </button>
-    <Dialog isOpen={open} onClose={() => setOpen(false)} title="Performance" maxWidth="3xl">
+    <Dialog isOpen={open} onClose={() => setOpen(false)} title="Performance" maxWidth={tab === 'evaluation' ? '6xl' : '3xl'}>
       <DialogTabs label="Performance views" value={tab} onChange={value => setTab(value as typeof tab)}
         items={[{ id: 'evaluation', label: 'Evaluation' }, { id: 'health', label: 'Health' }]}>
         {tab === 'health' ? <FleetHealthPanel {...fleet} />
