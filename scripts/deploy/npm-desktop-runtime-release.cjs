@@ -260,8 +260,12 @@ async function original({publication = true, channel, acceptance} = {}) {
   return {file, held, staging, pairedProduction, built: acceptedPolicy ? {...built, windowsSigningPolicy:acceptedPolicy} : built, admission:sourceAdmission, assert};
 }
 async function withOriginal(channel, options, action) {
-  let acceptance;
+  let acceptance, snapshot;
   try {
+    const snapshots = require('./pipeline-release-snapshot.cjs');
+    const binding = snapshots.publicationBindingFromEnvironment(process.env, root, platform());
+    if (binding) need(channel === 'staging' && platform() === 'mac' && selectedEnvironment()?.environment === 'staging' &&
+      require('./pipeline-publication-source-admission.cjs').hasPipelineContext(), 'NPM_RUNTIME_ISOLATED_STAGING_CONTEXT');
     if (platform() === 'win') {
       const file = buildStateFile(), held = files.read(file);
       need(held, 'NPM_RUNTIME_SELECTED_BUILD_REQUIRED');
@@ -270,8 +274,15 @@ async function withOriginal(channel, options, action) {
         packageName:'desktop-app',sourceRoot:root,source:built.source,version:built.version,channel,buildReceiptPath:file,
       });
     }
-    return await action(await original({...options,channel,acceptance}));
-  } finally { acceptance?.close(); }
+    const context = await original({...options,channel,acceptance});
+    if (!binding) return await action(context);
+    snapshot = await snapshots.openPipelinePublication(binding.context, binding.evidence, root);
+    const assetDirectory = snapshot.assetsByScope.staging;
+    need(assetDirectory && usesStagingBuildCustody(context), 'NPM_RUNTIME_ISOLATED_STAGING_ASSETS');
+    const assert = () => { context.assert(); snapshot.assertUnchanged(); };
+    assert();
+    return await action({...context, assetDirectory, assert});
+  } finally { try { acceptance?.close(); } finally { snapshot?.close(); } }
 }
 function payload(directory, relative, bytes) {
   const file = path.join(directory, relative); fs.mkdirSync(path.dirname(file), {recursive: true, mode: 0o700});
@@ -363,7 +374,7 @@ async function stagingBuildEvidence(context) {
   need(usesStagingBuildCustody(context), 'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
   const assets = [];
   for (const asset of built.assets) {
-    const file = path.join(built.directory, asset.name);
+    const file = path.join(context.assetDirectory ?? built.directory, asset.name);
     const before = fs.lstatSync(file, {bigint: true});
     need(before.isFile() && !before.isSymbolicLink() && before.nlink === 1n &&
       before.size === BigInt(asset.size), 'NPM_RUNTIME_SELECTED_ASSETS_CHANGED');
@@ -390,6 +401,7 @@ async function stagingBuildEvidence(context) {
 async function prepare(context, retainedOnly = false) {
   need(typeof retainedOnly === 'boolean', 'NPM_RUNTIME_PREPARATION_MODE');
   const useBuildEvidence = usesStagingBuildCustody(context);
+  const assetDirectory = context.assetDirectory ?? context.built.directory;
   const base = runtimeBase(context);
   if (retainedOnly) files.directory(base, true); else await files.privateDirectory(base, true);
   const selected = path.join(base, context.built.version + '.json'), previous = files.read(selected);
@@ -423,7 +435,7 @@ async function prepare(context, retainedOnly = false) {
   }
   const directory = path.join(base, context.built.version);
   const zip = context.built.assets.find(asset => asset.name.endsWith('.zip'));
-  require('./heavy-deploy-lease-disk-admission.cjs').inspect({mode: 'allocating', allowanceBytes: Math.max(2000000000, zip.size * 3), roots: [base, context.built.directory]});
+  require('./heavy-deploy-lease-disk-admission.cjs').inspect({mode: 'allocating', allowanceBytes: Math.max(2000000000, zip.size * 3), roots: [base, assetDirectory]});
   // Keep the original allocation readable until the archive has been staged.
   let created;
   try {
@@ -434,11 +446,11 @@ async function prepare(context, retainedOnly = false) {
     need(same(inspection.aglitDesktopEnvironment, context.built.aglitDesktopEnvironment), 'NPM_RUNTIME_INSPECTED_ENVIRONMENT');
     const runtime = {...(inspection.aglitDesktopEnvironment ? {aglitDesktopEnvironment: inspection.aglitDesktopEnvironment} : {}), ...(inspection.windowsSigningPolicy ? {windowsSigningPolicy: inspection.windowsSigningPolicy} : {}), platform: inspection.platform, version: inspection.version, sourceCommit: inspection.sourceCommit, archive: {name: 'desktop.zip', size: zip.size, sha256: zip.sha256, sha512: zip.sha512}};
     const unscopedMacStaging = inspection.kind === contract.macStagingCustodyKind && inspection.aglitDesktopEnvironment === undefined;
-    return {kind: 'aglit-npm-runtime-plan-v1', directory, sourceCommit: context.built.source, buildReceiptSha256: context.held.sha256, inspection, ...splitArchive(path.join(context.built.directory, zip.name), runtime, directory, unscopedMacStaging)};
+    return {kind: 'aglit-npm-runtime-plan-v1', directory, sourceCommit: context.built.source, buildReceiptSha256: context.held.sha256, inspection, ...splitArchive(path.join(assetDirectory, zip.name), runtime, directory, unscopedMacStaging)};
   };
   const stageBuild = async () => stage(await stagingBuildEvidence(context));
-  const plan = useBuildEvidence
-    ? await require('./package-output-use.cjs').withRead(context.built.directory, 'npm-staging-publication-input', stageBuild)
+  const plan = context.assetDirectory ? await stageBuild() : useBuildEvidence
+    ? await require('./package-output-use.cjs').withRead(assetDirectory, 'npm-staging-publication-input', stageBuild)
     : release.inspect(context.built.directory, 'desktop-app', context.built.platform, context.built.version,
       context.built.source, context.built.windowsSigningPolicy, stage, context.built.aglitDesktopEnvironment);
   context.assert(); need(Buffer.byteLength(json(plan)) <= 65536, 'NPM_RUNTIME_PLAN_BUDGET');
@@ -1071,7 +1083,7 @@ async function preflight(channel = 'stable') {
   return withOriginal(channel, {}, context => {
     const zip = context.built.assets.find(asset => asset.name.endsWith('.zip'));
     npm.entry(packageRoot); context.assert();
-    require('./heavy-deploy-lease-disk-admission.cjs').inspect({mode: 'allocating', allowanceBytes: Math.max(2000000000, zip.size * 3), roots: [context.built.directory, path.join(os.homedir(), '.aglit-ai/pipelines/staging')]});
+    require('./heavy-deploy-lease-disk-admission.cjs').inspect({mode: 'allocating', allowanceBytes: Math.max(2000000000, zip.size * 3), roots: [context.assetDirectory ?? context.built.directory, path.join(os.homedir(), '.aglit-ai/pipelines/staging')]});
     return {platform: context.built.platform, version: context.built.version, sourceCommit: context.built.source, buildReceiptSha256: context.held.sha256, archiveSha256: zip.sha256, nativeInspection: usesStagingBuildCustody(context) ? 'one-off-audit' : 'required-during-prepare', published: false};
   });
 }
@@ -1085,6 +1097,7 @@ if (require.main === module) {
       const channel = args[2] ?? 'stable';
       if (args[0] === '--preflight') console.log(JSON.stringify(await preflight(channel)));
       else if (args[0] === '--audit') console.log(JSON.stringify(await withOriginal(channel, {publication: false}, context => {
+        need(!context.assetDirectory, 'NPM_RUNTIME_ISOLATED_STAGING_AUDIT_UNAVAILABLE');
         context.assert();
         return release.inspect(context.built.directory, 'desktop-app', context.built.platform, context.built.version,
           context.built.source, context.built.windowsSigningPolicy, receipt => {

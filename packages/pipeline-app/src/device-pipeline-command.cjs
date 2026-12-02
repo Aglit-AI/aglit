@@ -11,6 +11,7 @@ const androidIntermediates = require('../../../scripts/deploy/android-pipeline-i
 const {commandLog} = require('../scripts/package-cd-command-log.cjs');
 const {readCommandState}=require('./device-pipeline-result.cjs');
 const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
+const {publicationBindingVariable,publicationBindingFromEnvironment}=require('../../../scripts/deploy/pipeline-release-snapshot.cjs');
 function atomic(file, value) {
   const temporary = file + '.' + crypto.randomUUID() + '.tmp';
   fs.writeFileSync(temporary, JSON.stringify(value), {mode:0o600});
@@ -53,7 +54,7 @@ async function supervise(file) {
     if (process.platform !== 'win32') {
       inherited.PATH = [path.dirname(context.executable), inherited.PATH].filter(Boolean).join(path.delimiter);
     }
-    for(const key of ['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT','AGLIT_DEPLOY_CONFIG_ROOT','AGLIT_PIPELINE_RUNNER_CONFIG'])delete inherited[key];
+    for(const key of ['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT','AGLIT_DEPLOY_CONFIG_ROOT','AGLIT_PIPELINE_RUNNER_CONFIG','AGLIT_PIPELINE_DESKTOP_RELEASE_SNAPSHOT'])delete inherited[key];
     const resultFile=path.join(path.dirname(plan.receiptPath),'command-result.json');
     // The attempt owns scratch only. Package outputs, receipts and the reusable
     // source remain under their existing build and publication owners.
@@ -63,7 +64,15 @@ async function supervise(file) {
     const environment={...inherited,...plan.nativeEnvironment, AGLIT_PIPELINE_RUN_ID:plan.runId,
       AGLIT_PIPELINE_SOURCE_COMMIT:plan.sourceCommit, AGLIT_PIPELINE_CONFIG_REVISION:plan.configRevision,
       AGLIT_PIPELINE_CACHE_DIRECTORY:plan.cacheDirectory,AGLIT_PIPELINE_RESULT_FILE:resultFile,AGLIT_PIPELINE_PENDING_RESULT_VERSION:'1',
-      TMPDIR:workspace,TMP:workspace,TEMP:workspace};
+      ...(plan.desktopBuildSnapshot===true?{AGLIT_PIPELINE_DESKTOP_RELEASE_SNAPSHOT:'1'}:{}),TMPDIR:workspace,TMP:workspace,TEMP:workspace};
+    for(const key of Object.keys(environment))if(key.toUpperCase()===publicationBindingVariable)delete environment[key];
+    if(plan.desktopPublicationBinding!==undefined){
+      const commandPackage=path.relative(plan.buildDirectory,plan.cwd).split(path.sep).join('/');
+      if(process.platform!=='darwin'||plan.desktopBuildSnapshot===true||plan.shellCommand||commandPackage!=='packages/desktop-app'||
+        !['deploy:staging','deploy:staging-verify'].includes(plan.script))throw Error('Invalid isolated Desktop publication command');
+      environment[publicationBindingVariable]=plan.desktopPublicationBinding;
+      publicationBindingFromEnvironment(environment,plan.buildDirectory,'mac');
+    }
     if(plan.cliAcceptanceControlPath!==undefined){
       const commandPackage=path.relative(plan.buildDirectory,plan.cwd).split(path.sep).join('/');
       if(!(['deploy','deploy:verify-production'].includes(plan.script)&&commandPackage==='packages/cli'||require('./pipeline-cli-origin-acceptance.cjs').isPublicationCommand(commandPackage,plan.script))||typeof plan.cliAcceptanceControlPath!=='string'||!path.isAbsolute(plan.cliAcceptanceControlPath)||path.basename(plan.cliAcceptanceControlPath)!=='sdk-ipc.json'||path.basename(path.dirname(plan.cliAcceptanceControlPath))!=='ipc')throw Error('Invalid original CLI acceptance SDK context');

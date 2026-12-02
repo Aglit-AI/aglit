@@ -1,6 +1,6 @@
 'use strict';
 const {resolveCommandContext}=require('./device-pipeline-execution-context.cjs');
-const {pipelineDefinitionIdentity}=require('./device-pipeline-repository.cjs');
+const {pipelineDefinitionIdentity,repositoryIdentity}=require('./device-pipeline-repository.cjs');
 const {sourceCustodyChanged,isClosedSourcePreflight}=require('./device-pipeline-source-preflight.cjs');
 // A target-owned authorization admits one frozen source attempt. This module
 // never registers an autonomous repository or interprets a remote shell string.
@@ -25,6 +25,15 @@ const stagingSnapshotSteps=new Map([
 ]);
 const stagingSnapshotStep=(packagePath,node)=>Boolean(node&&node.manualApproval!==true&&!node.agent&&!node.shellCommand&&
   typeof node.command==='string'&&stagingSnapshotSteps.get(packagePath+'/'+node.key)===node.command);
+function desktopBuildPlatform(grant,row){
+  if(grant.configPath!=='packages/cli/.aglit/pipelines.yaml'||repositoryIdentity(grant.repositoryUrl)!=='github.com/aglit-ai/monorepo'||
+    row.kind!=='command'||row.packagePath!=='packages/desktop-app')return;
+  if(row.nodeKey==='mac/desktop-cli-build'&&row.command==='exec')return 'mac';
+  if(row.nodeKey==='windows/desktop-cli-build'&&row.command==='build')return 'win';
+}
+const desktopBuildSnapshotKey=(row,platform)=>sha(JSON.stringify([
+  row.authorizationId,row.pipelineId,row.runId,row.sourceCommit,row.configRevision,platform,
+]));
 
 function closed(value,keys){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!keys.includes(key)))throw Error('Invalid native pipeline input');}
 function validScope(value){return value.scopeKind==='owner-account'&&value.workspaceId===undefined&&hex.test(value.targetKeyFingerprint||'')&&typeof value.ownerId==='string'&&value.ownerId.length>0&&value.ownerId.length<=256&&!/[\x00-\x1f\x7f]/.test(value.ownerId);}
@@ -96,6 +105,51 @@ function createExternalNodeService(deps,options){
     if(Object.values(value).some(item=>typeof item!=='string'||item.length>65536||item.includes('\0'))||value.AGLIT_PACKAGE_CD_SOURCE_COMMIT&&value.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==sourceCommit||value.AGLIT_PACKAGE_CD_STATE_DIRECTORY&&!path.isAbsolute(value.AGLIT_PACKAGE_CD_STATE_DIRECTORY))throw Error('Native target execution context differs');return value;
   }
   function retainResult(row,receipt){if(!['running','waiting','succeeded','failed'].includes(receipt?.status)||(receipt.status!=='running'&&receipt.closureConfirmed!==true)||!receipt.result)return;const admitted=row.attemptDirectory?deps.read(path.join(row.attemptDirectory,'launch.json'),null):null;try{row.result=redactPipelineResult(receipt.result,{...(admitted?resolveCommandContext(admitted.commandContext,admitted.nativeEnvironment).environment:process.env),...admitted?.nativeEnvironment});}catch{row.resultUnavailable=true;}}
+  function retainDesktopBuildSnapshot(row,receipt){
+    if(receipt.status!=='succeeded'||receipt.closureConfirmed!==true||receipt.exitCode!==0||
+      receipt.executionStarted!==true||row.executionStarted!==true||receipt.result?.truncated!==false||row.resultUnavailable)return;
+    const platform=desktopBuildPlatform(authorization(row.authorizationId),row);
+    if(!platform)return;
+    const launch=deps.read(path.join(row.attemptDirectory,'launch.json'),null);
+    if(launch?.desktopBuildSnapshot!==true||launch.token!==row.token||receipt.token!==row.token||
+      launch.script!==row.command||launch.runId!==row.runId||launch.sourceCommit!==row.sourceCommit||launch.configRevision!==row.configRevision||
+      !row.repairContext||['cwd','buildDirectory','cacheDirectory'].some(key=>launch[key]!==row.repairContext[key]))return;
+    let evidence;
+    try{evidence=JSON.parse(row.result?.message);}catch{return;}
+    if(!evidence||Object.keys(evidence).sort().join(',')!=='kind,platform,runId,sha256,sourceCommit'||
+      evidence.kind!=='aglit-pipeline-desktop-release-snapshot-v1'||evidence.platform!==platform||
+      evidence.runId!==row.runId||evidence.sourceCommit!==row.sourceCommit||!hex.test(evidence.sha256||''))return;
+    row.desktopBuildSnapshot=evidence;
+  }
+  function closedDesktopBuildSnapshot(row,platform){
+    const id=index.desktopBuildSnapshots?.[desktopBuildSnapshotKey(row,platform)];
+    if(!id||index.active.includes(id))return;
+    const build=readRow(id);
+    if(build.status!=='succeeded'||build.closureConfirmed!==true||build.exitCode!==0||
+      build.executionStarted!==true||build.custodyReleasePending||build.hostExecution||
+      ['authorizationId','pipelineId','runId','sourceCommit','configRevision','sourceDeviceId','targetDeviceId']
+        .some(key=>build[key]!==row[key])||desktopBuildPlatform(authorization(build.authorizationId),build)!==platform)return;
+    const snapshot=build.desktopBuildSnapshot;
+    if(!snapshot||snapshot.kind!=='aglit-pipeline-desktop-release-snapshot-v1'||snapshot.platform!==platform||
+      snapshot.runId!==row.runId||snapshot.sourceCommit!==row.sourceCommit||!hex.test(snapshot.sha256||''))return;
+    return {evidence:copy(snapshot),sourceRoot:build.repairContext.buildDirectory,cacheDirectory:build.repairContext.cacheDirectory};
+  }
+  function indexDesktopBuildSnapshot(row){
+    const snapshot=row.desktopBuildSnapshot;
+    if(!snapshot||row.status!=='succeeded'||row.closureConfirmed!==true||row.exitCode!==0||
+      row.executionStarted!==true||row.custodyReleasePending||row.hostExecution)return;
+    const platform=desktopBuildPlatform(authorization(row.authorizationId),row);
+    if(!platform||platform!==snapshot.platform)return;
+    const key=desktopBuildSnapshotKey(row,platform),previous=closedDesktopBuildSnapshot(row,platform);
+    const snapshots=index.desktopBuildSnapshots||={};
+    if(Object.hasOwn(snapshots,key)&&!previous)return;
+    snapshots[key]=previous&&previous.evidence.sha256!==snapshot.sha256?null:row.id;
+  }
+  function recordClosedCommand(row){
+    saveRow(row);
+    indexDesktopBuildSnapshot(row);
+    index.active=index.active.filter(id=>id!==row.id);
+  }
   const hostQueue=createHostPipelineQueue({isDraining:deps.isDraining,retainResult,getCertificate:()=>{init();return index.physicalHostCertificate||null;},setCertificate:value=>{index.physicalHostCertificate=value;save();},authorization,saveRow,readRow,active:()=>{init();return [...index.active];},finish:id=>{index.active=index.active.filter(value=>value!==id);save();}},options);
   async function releaseParentCustody(row){
     const handle=held.get(row.id);if(!handle){if(row.custodyReleasePending)return false;return true;}
@@ -124,7 +178,11 @@ function createExternalNodeService(deps,options){
       return;
     }
     if(row.repairNativeReceipt){if(!row.repairFinished&&await observeRetainedRepair(row))return;if(row.repairFinished){if(row.closureConfirmed===true&&await releaseParentCustody(row)){index.active=index.active.filter(id=>id!==row.id);save();}return;}}
-    if(row.custodyReleasePending){if(await releaseParentCustody(row)){if(row.closureConfirmed===true&&(row.status!=='waiting'||row.executionStarted===true&&row.exitCode===0&&row.result))index.active=index.active.filter(id=>id!==row.id);saveRow(row);save();}else return;}
+    if(row.custodyReleasePending){if(await releaseParentCustody(row)){
+      if(row.closureConfirmed===true&&(row.status!=='waiting'||row.executionStarted===true&&row.exitCode===0&&row.result))recordClosedCommand(row);
+      else saveRow(row);
+      save();
+    }else return;}
     if(row.hostExecution)return;
     if(!['running','interrupted'].includes(row.status)||!row.attemptDirectory)return;
     if(row.kind==='agent'){
@@ -167,6 +225,7 @@ function createExternalNodeService(deps,options){
     if(!receipt){row.status='interrupted';row.reason='Native command receipt is unavailable; original command closure remains unconfirmed';saveRow(row);return;}
     if(receipt.token!==row.token){row.status='interrupted';row.reason='Native receipt ownership differs';saveRow(row);return;}
     retainResult(row,receipt);
+    retainDesktopBuildSnapshot(row,receipt);
     if(['succeeded','failed','waiting','interrupted'].includes(receipt.status)){
       row.closureConfirmed=receipt.closureConfirmed===true;
       row.status=row.closureConfirmed?receipt.status:'interrupted';
@@ -174,7 +233,7 @@ function createExternalNodeService(deps,options){
       if(Number.isInteger(receipt.exitCode))row.exitCode=receipt.exitCode;
       if(receipt.error)row.reason=receipt.error;
       if(row.status==='failed'||row.status==='interrupted'){if(await observeRetainedRepair(row)){saveRow(row);return;}}
-      if(row.closureConfirmed){if(!await releaseParentCustody(row)){saveRow(row);return;}if(row.status==='waiting'&&!(receipt.executionStarted===true&&receipt.exitCode===0&&receipt.result)){row.capacityWaits=(row.capacityWaits||0)+1;row.notBefore=Date.now()+Math.min(600000,30000*2**Math.min(5,row.capacityWaits-1));}else index.active=index.active.filter(id=>id!==row.id);save();}
+      if(row.closureConfirmed){if(!await releaseParentCustody(row)){saveRow(row);return;}if(row.status==='waiting'&&!(receipt.executionStarted===true&&receipt.exitCode===0&&receipt.result)){row.capacityWaits=(row.capacityWaits||0)+1;row.notBefore=Date.now()+Math.min(600000,30000*2**Math.min(5,row.capacityWaits-1));}else recordClosedCommand(row);save();}
       saveRow(row);
     }else if(receipt.status==='running'){
       if(row.status==='interrupted'&&row.reason==='Native command receipt is unavailable; original command closure remains unconfirmed'){
@@ -433,6 +492,8 @@ function createExternalNodeService(deps,options){
         row.task=await options.agentAdapter.start({pipelineId:input.pipelineId,runId:input.runId,commandId:node.key,sourceCommit:input.sourceCommit,configRevision:input.configRevision,node:copy(node),cwd,cacheDirectory,buildDirectory,instruction,admissionKey:row.id});saveRow(row);return publicReceipt(row);
       }
       const launch=path.join(row.attemptDirectory,'launch.json');
+      const snapshotPlatform=desktopBuildPlatform(grant,row);
+      const snapshotBuild=!node.manualApproval&&!node.workflow&&(snapshotPlatform==='mac'&&process.platform==='darwin'||snapshotPlatform==='win'&&process.platform==='win32');
       const admittedEnvironment=nativeEnvironment(handle.nativeEnvironment,input.sourceCommit);
       let executionContext;try{executionContext=resolveCommandContext(handle.commandContext,admittedEnvironment);}catch(error){throw Object.assign(error,{pipelineNativeExecutionNotStarted:true});}
       const publication=require('./pipeline-cli-origin-acceptance.cjs').isPublicationCommand(row.packagePath,node.command);
@@ -443,7 +504,7 @@ function createExternalNodeService(deps,options){
       const supervisorEntry=fs.realpathSync(deps.supervisorPath()),supervisorEntrySha256=sha(fs.readFileSync(supervisorEntry));
       deps.atomic(launch,{supervisorEntry,supervisorEntrySha256,...(originPublication?{originPublication}:{}),token:row.token,script:node.command,...(node.shellCommand?{shellCommand:node.shellCommand}:{}),cwd,buildDirectory,cacheDirectory,stateDirectory:deps.stateRoot,runId:input.runId,sourceCommit:input.sourceCommit,configRevision:input.configRevision,
         ...((row.packagePath==='packages/cli'&&['deploy','deploy:verify-production'].includes(node.command)||publication)&&options.localSdkControlPath?{cliAcceptanceControlPath:options.localSdkControlPath}:{}),
-        nativeEnvironment:admittedEnvironment,commandContext:executionContext.context,logPath:path.join(row.attemptDirectory,'log.json'),receiptPath:path.join(row.attemptDirectory,'receipt.json')});
+        ...(snapshotBuild?{desktopBuildSnapshot:true}:{}),nativeEnvironment:admittedEnvironment,commandContext:executionContext.context,logPath:path.join(row.attemptDirectory,'log.json'),receiptPath:path.join(row.attemptDirectory,'receipt.json')});
       if(deps.isDraining())throw Object.assign(Error('Pipeline controller is draining before native execution'),{pipelineControllerDraining:true});
       delete row.originReadWait;delete row.originReadRetries;delete row.notBefore;delete row.reason;
       row.executionStarted=true;saveRow(row);

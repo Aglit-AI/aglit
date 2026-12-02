@@ -606,8 +606,11 @@ function createDevicePipelineService(options = {}) {
     return scriptDefinitions;
   }
   function isReleaseRehearsal(value){
-    return value.packagePath==='examples/pipeline-release-rehearsal'&&process.platform==='darwin'&&
-      stateRoot===path.join(os.homedir(),'.aglit-ai','pipeline','pdev','Aglit Computer Use','profile','pipelines');
+    if(value.packagePath!=='.'||value.configPath!=='.aglit/pipelines.yaml'||process.platform!=='darwin'||
+      stateRoot!==path.join(os.homedir(),'.aglit-ai','pipeline','pdev','Aglit Computer Use','profile','pipelines'))return false;
+    const repository=repo(value.repositoryId);
+    const fixture=path.join(os.homedir(),'.aglit-ai','pipeline-fixtures','release-rehearsal','source');
+    return repository.branch==='dev-swarm'&&repository.repositoryUrl==='ssh://allen@localhost'+fixture;
   }
   function branchCache(run,branch){
     const cache=path.join(run.cacheDirectory,'branches',branch);
@@ -621,7 +624,7 @@ function createDevicePipelineService(options = {}) {
     const lanes=new Set(value.nodes.map(node=>node.branch));
     if(lanes.has(undefined)||lanes.has(null)||lanes.has(''))return null;
     if(isReleaseRehearsal(value)){
-      const newcomer={packagePath:value.packagePath,isolatedReleaseRehearsal:true};
+      const newcomer={repositoryId:value.repositoryId,packagePath:value.packagePath,isolatedReleaseRehearsal:true};
       return value.nodes.find(node=>!node.needs.length&&(value.gates[node.key]??node.enabledByDefault)!==false&&
         working.every(run=>!openRuns.laneBlocksStep(value,run,newcomer,node,{isRunPromoted,isRepairActive})))?.branch??null;
     }

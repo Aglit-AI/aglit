@@ -19,6 +19,9 @@ const state = receiptCustody.stateFile(root,'desktop-app');
 const environment = receiptCustody.selectedEnvironment('desktop-app');
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
 const platform = process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : null;
+function isolatedStagingPublication() {
+  return require('../../../scripts/deploy/pipeline-release-snapshot.cjs').publicationBindingFromEnvironment(process.env, root, platform);
+}
 const stagingIntent = environment?.environment === 'staging' || process.env.AGLIT_STAGING_QUALIFICATION_COMMIT !== undefined;
 function verifyWindowsStagingRevision(staging) {
   if (platform === 'win' && staging) require('../../../scripts/deploy/managed-chrome-extension-version.cjs').verifyPackagingRevision(root);
@@ -57,12 +60,12 @@ function deletedAfterPublish(built, channel) {
     return upload?.channel === channel && upload.sourceCommit === built.source && upload.archiveSha256 === archiveSha256(built);
   } catch { return false; }
 }
-function writeStagingResult(value, pending = false) {
+function writePipelineResult(value, pending = false) {
   const file = process.env.AGLIT_PIPELINE_RESULT_FILE;
   if (file === undefined) return false;
   if (!path.isAbsolute(file) || process.env.AGLIT_PIPELINE_SOURCE_COMMIT !== value.sourceCommit ||
       process.env.AGLIT_PIPELINE_PENDING_RESULT_VERSION !== '1' || !/^[a-f0-9-]{36}$/.test(process.env.AGLIT_PIPELINE_RUN_ID || ''))
-    throw Error('Bound native staging result context required');
+    throw Error('Bound native Desktop result context required');
   receiptFiles.directory(path.dirname(file), true);
   const previous = receiptFiles.read(file);
   const message = pending ? value.message : JSON.stringify(value);
@@ -73,6 +76,9 @@ function writeStagingResult(value, pending = false) {
 async function runStaging(verifyOnly) {
   if (!platform) throw Error('Native Windows or Mac staging runner required');
   const source = git('rev-parse', 'HEAD');
+  const isolated = isolatedStagingPublication();
+  if (isolated && (platform !== 'mac' || isolated.context.sourceCommit !== source))
+    throw Error('Original isolated Mac Staging source required');
   if (!verifyOnly) verifyWindowsStagingRevision(true);
   // The native input decision is separate from Pipeline source authority. Never
   // fall back to the unsigned-user-accepted default when its selector is absent.
@@ -105,10 +111,10 @@ async function runStaging(verifyOnly) {
       throw Error('Native staging qualification changed');
     receiptFiles.unchanged(file, held);
     const result = {kind: 'aglit-npm-staging-runtime-v1', sourceCommit: source, platform, runtimeVersion, archiveSha256: verified.archiveSha256};
-    writeStagingResult(result); console.log(JSON.stringify(result));
+    writePipelineResult(result); console.log(JSON.stringify(result));
     return {built, runtimeVersion};
   }
-  if (!verifyOnly) {
+  if (!verifyOnly && !isolated) {
     const held = receiptFiles.read(file), prior = held && JSON.parse(held.bytes);
     if (prior && prior.source === source && deletedAfterPublish(prior, 'staging')) {
       console.log('Desktop staging runtime already published to npm; its local payload was deleted after upload.');
@@ -142,7 +148,7 @@ async function runStaging(verifyOnly) {
     const failed = exits.find(exit => exit.error || exit.signal || ![0, PENDING_EXIT].includes(exit.code));
     if (failed) throw failed.error || Error('Native staging publication failed (' + (failed.signal || 'exit ' + failed.code) + ')');
     if (exits.some(exit => exit.code === PENDING_EXIT)) {
-      if (writeStagingResult({sourceCommit: source, message: PENDING_MESSAGE}, true)) return;
+      if (writePipelineResult({sourceCommit: source, message: PENDING_MESSAGE}, true)) return;
       throw Error('NPM_RUNTIME_ACCEPTED_AVAILABILITY_PENDING');
     }
   } else for (const env of environments) {
@@ -163,14 +169,14 @@ async function runStaging(verifyOnly) {
     const runtimeVersion = require('../../../scripts/deploy/npm-runtime-contract.cjs').stagingRuntimeVersion(built.version, platform, source, built.aglitDesktopEnvironment);
     const result = {kind: 'aglit-npm-staging-runtime-acknowledged-v1', sourceCommit: source, platform, runtimeVersion, archiveSha256: archiveSha256(built)};
     receiptFiles.unchanged(file, held);
-    writeStagingResult(result); console.log(JSON.stringify(result));
+    writePipelineResult(result); console.log(JSON.stringify(result));
     return;
   }
   const {built, runtimeVersion} = await confirm();
   // Staging is the only consumer of the staging identity's payload. The paired
   // production identity keeps its payload for the Production step. On the Mac
   // the Verify workflow deletes it, after its readback.
-  if (!verifyOnly || platform === 'mac') deletePublishedPayload(built, {channel: 'staging', runtimeVersion});
+  if (!isolated && (!verifyOnly || platform === 'mac')) deletePublishedPayload(built, {channel: 'staging', runtimeVersion});
 }
 async function main() {
   const [action, ...args] = process.argv.slice(2).filter(arg => arg !== '--');
@@ -229,6 +235,9 @@ async function main() {
   const channel=args[1]??verificationChannel??'stable';
   if (!['canary','stable','staging'].includes(channel) || verificationChannel && channel!==verificationChannel) throw Error('Use the required verification channel.');
   const source = git('rev-parse', 'HEAD');
+  const isolated = isolatedStagingPublication();
+  if (isolated && (platform !== 'mac' || action !== 'deploy' || channel !== 'staging' || isolated.context.sourceCommit !== source))
+    throw Error('Original isolated Mac Staging publication required');
   if (action === 'build' && !args.length && !environment && process.env.AGLIT_PIPELINE_SOURCE_COMMIT !== undefined) {
     if (process.env.AGLIT_PIPELINE_SOURCE_COMMIT !== source)
       throw Error('Desktop Pipeline build source changed');
@@ -245,6 +254,16 @@ async function main() {
       execFileSync(process.execPath, [__filename, ...command], {
         cwd: path.dirname(__dirname), stdio: 'inherit', windowsHide: true,
       });
+    }
+    if (process.env.AGLIT_PIPELINE_DESKTOP_RELEASE_SNAPSHOT === '1') {
+      if (!process.env.AGLIT_PIPELINE_RESULT_FILE || receiptCustody.sourceHead(root) !== source)
+        throw Error('Original Desktop Pipeline build result context required for snapshot');
+      const snapshot = await require('../../../scripts/deploy/pipeline-release-snapshot.cjs').sealPipelineBuild({
+        cacheDirectory: process.env.AGLIT_PIPELINE_CACHE_DIRECTORY, runId: process.env.AGLIT_PIPELINE_RUN_ID,
+        sourceRoot: root, sourceCommit: source, platform,
+      });
+      if (receiptCustody.sourceHead(root) !== source) throw Error('Desktop Pipeline build source changed while sealing');
+      writePipelineResult(snapshot);
     }
     return;
   }
@@ -361,7 +380,7 @@ async function main() {
   const built = JSON.parse(originalReceipt.bytes);
   if (built.source !== source || typeof built.continuous !== 'boolean' || built.version !== packageVersion(root, 'desktop-app', source, built.continuous) || built.platform !== platform || typeof built.directory !== 'string' || !path.isAbsolute(built.directory)) throw Error('This checkout\'s native package receipt is for another source, version or platform (a newer build replaced it); promote a newer qualified run; do not rebuild this published source version.');
   receiptCustody.validateBuild(built,'desktop-app',platform);
-  if (!verificationChannel && deletedAfterPublish(built, channel)) {
+  if (!isolated && !verificationChannel && deletedAfterPublish(built, channel)) {
     receiptFiles.unchanged(state,originalReceipt);
     console.log('Desktop runtime already published to npm (' + channel + '); its local payload was deleted after upload.');
     return;
@@ -369,8 +388,10 @@ async function main() {
   let windowsSigningPolicy = policy(built.windowsSigningPolicy);
   // Publication never rebuilds. A payload that retention retired or that changed
   // fails closed here; Production then needs a newer run.
-  if (!fs.existsSync(built.directory)) throw Error('Native payload ' + built.version + ' (' + built.source.slice(0, 12) + ') was retired; promote a newer qualified run; do not rebuild this published source version.');
-  if (JSON.stringify(built.assets) !== JSON.stringify(await assets(built.directory, built.version))) throw Error('Native payload ' + built.version + ' changed or was partly retired; promote a newer qualified run; do not rebuild this published source version.');
+  if (!isolated) {
+    if (!fs.existsSync(built.directory)) throw Error('Native payload ' + built.version + ' (' + built.source.slice(0, 12) + ') was retired; promote a newer qualified run; do not rebuild this published source version.');
+    if (JSON.stringify(built.assets) !== JSON.stringify(await assets(built.directory, built.version))) throw Error('Native payload ' + built.version + ' changed or was partly retired; promote a newer qualified run; do not rebuild this published source version.');
+  }
   if (platform === 'win' && process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT !== undefined) {
     const native=require('../../../scripts/deploy/package-cd-windows-native-input.cjs');
     const admission=await native.admit({sourceRoot:root,source,packageName:'desktop-app'});
@@ -401,7 +422,7 @@ async function main() {
     receiptFiles.unchanged(state,originalReceipt);acceptance?.verify();
     // A concurrent paired child leaves the bound result to its parent (runStaging).
     if (process.env.AGLIT_DESKTOP_STAGING_PENDING_EXIT === '1' && process.env.AGLIT_PIPELINE_RESULT_FILE !== undefined) { process.exitCode = PENDING_EXIT; return; }
-    if (writeStagingResult({
+    if (writePipelineResult({
       sourceCommit: source,
       message: PENDING_MESSAGE,
     }, true)) return;
