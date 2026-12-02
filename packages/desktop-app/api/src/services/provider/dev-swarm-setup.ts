@@ -116,7 +116,7 @@ async function autoSync(projectPath: string) {
   const record = (outcome: 'synced' | 'skipped' | 'failed', message: string, head?: string) =>
     updateAutomation(projectPath, current => ({ ...current, last_auto_sync: { at: new Date().toISOString(), outcome, message: message.slice(0, 300), ...(head ? { head } : {}) } }));
   try {
-    const status = await inspectDevSwarmCheckout(projectPath);
+    const status = await inspectDevSwarmCheckout(projectPath, { background: true });
     if (status.branch !== status.integration_branch) return record('skipped', `Checkout is on ${status.branch ?? 'a detached HEAD'}, not ${status.integration_branch}.`);
     if (status.fetch_error) return record('skipped', `Couldn’t fetch: ${status.fetch_error}`);
     if (!status.behind_base && !status.behind_integration) return;
