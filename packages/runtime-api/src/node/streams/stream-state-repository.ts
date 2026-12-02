@@ -84,6 +84,9 @@ export class StreamStateRepository {
   // Entries are shared read-only: writers replace state entries, never mutate them.
   private static readonly MAX_LOADED_RECORD_BYTES = 24 * 1024 * 1024;
   private static readonly MAX_LOADED_RECORD_ENTRY_BYTES = 512 * 1024;
+  private static readonly RECORD_READ_BATCH_SIZE = 4;
+  // A historical stream can be offered for reopening without an active producer.
+  private readonly restoredVisualEntries = new WeakSet<Record<string, any>>();
   private readonly loadedRecords = new Map<string, {
     version: string;
     bytes: number;
@@ -286,10 +289,7 @@ export class StreamStateRepository {
     if (!this.hasSessionScopedVisualFrames(entry, fallbackSessionId)) {
       return entry;
     }
-    return {
-      ...entry,
-      status: 'running',
-    };
+    return { ...entry, status: 'running' };
   }
 
   private getDesktopDeviceName(): string {
@@ -433,6 +433,7 @@ export class StreamStateRepository {
       }
     }
     let loaded = this.reconcileStaleRunningStream(next, this.resolvePersistedStreamType(next));
+    const wasEnded = loaded.status === 'ended';
     const streamType = this.resolveStreamType(loaded);
     if (this.isVisualStreamType(streamType)) {
       loaded = this.recoverRestartedScopedVisualStream(
@@ -441,7 +442,9 @@ export class StreamStateRepository {
         session
       );
     }
-    return this.normalizeDesktopSnapshotIdentity(loaded);
+    loaded = this.normalizeDesktopSnapshotIdentity(loaded);
+    if (wasEnded && loaded.status === 'running') this.restoredVisualEntries.add(loaded);
+    return loaded;
   }
 
   private sanitizeFilenameSegment(value: string | undefined, fallback: string): string {
@@ -535,7 +538,10 @@ export class StreamStateRepository {
     return () => {
       const current = this.stateSubscribers.get(key);
       current?.delete(subscriber);
-      if (current?.size === 0) this.stateSubscribers.delete(key);
+      if (current?.size === 0) {
+        this.stateSubscribers.delete(key);
+        this.evictIdleSessionStates();
+      }
     };
   }
 
@@ -1081,11 +1087,20 @@ export class StreamStateRepository {
   ): Record<string, any> {
     const state: Record<string, any> = {};
     for (const record of records) {
-      if (!record) continue;
-      // Shallow copy so a caller replacing a top-level field cannot change the cached load.
-      state[record.streamId] = { ...record.entry };
+      this.addLoadedRecord(state, record);
     }
     return state;
+  }
+
+  private addLoadedRecord(
+    state: Record<string, any>,
+    record: { streamId: string; entry: Record<string, any> } | null
+  ): void {
+    if (!record) return;
+    // Shallow copy so a caller replacing a top-level field cannot change the cached load.
+    const entry = { ...record.entry };
+    if (this.restoredVisualEntries.has(record.entry)) this.restoredVisualEntries.add(entry);
+    state[record.streamId] = entry;
   }
 
   private isStreamRecordFile(name: string): boolean {
@@ -1123,7 +1138,7 @@ export class StreamStateRepository {
         if (cached !== undefined) return cached;
         const raw = fs.readFileSync(filePath, 'utf-8');
         const loaded = this.loadRecord(raw, name, session);
-        this.rememberRecord(key, version, raw.length, loaded);
+        this.rememberRecord(key, version, Buffer.byteLength(raw), loaded);
         return loaded;
       } catch (error) {
         console.warn(`⚠️ [StreamStateRepository] Skipping unreadable live stream ${name} for ${agent}/${session}:`, error);
@@ -1151,8 +1166,10 @@ export class StreamStateRepository {
       }
       return {};
     }
-    const records = await Promise.all(
-      names.map(async name => {
+    const state: Record<string, any> = {};
+    const batchSize = StreamStateRepository.RECORD_READ_BATCH_SIZE;
+    for (let offset = 0; offset < names.length; offset += batchSize) {
+      const records = await Promise.all(names.slice(offset, offset + batchSize).map(async name => {
         const filePath = path.join(streamsDir, name);
         const key = `${session}\0${filePath}`;
         try {
@@ -1161,15 +1178,16 @@ export class StreamStateRepository {
           if (cached !== undefined) return cached;
           const raw = await fs.promises.readFile(filePath, 'utf-8');
           const loaded = this.loadRecord(raw, name, session);
-          this.rememberRecord(key, version, raw.length, loaded);
+          this.rememberRecord(key, version, Buffer.byteLength(raw), loaded);
           return loaded;
         } catch (error) {
           console.warn(`⚠️ [StreamStateRepository] Skipping unreadable live stream ${name} for ${agent}/${session}:`, error);
           return null;
         }
-      })
-    );
-    return this.assembleSessionState(records);
+      }));
+      for (const record of records) this.addLoadedRecord(state, record);
+    }
+    return state;
   }
 
   persistLiveStreamSnapshot(
@@ -1859,7 +1877,7 @@ export class StreamStateRepository {
     this.inMemoryState.set(key, state);
   }
 
-  private evictIdleSessionStates(keep: string): void {
+  private evictIdleSessionStates(keep?: string): void {
     const limit = StreamStateRepository.MAX_CACHED_IDLE_SESSIONS;
     if (this.inMemoryState.size <= limit) return;
     for (const key of this.inMemoryState.keys()) {
@@ -1885,6 +1903,7 @@ export class StreamStateRepository {
       entry =>
         !!entry &&
         typeof entry === 'object' &&
+        !this.restoredVisualEntries.has(entry) &&
         StreamStateRepository.ACTIVE_STREAM_STATUSES.has(String((entry as Record<string, unknown>).status))
     );
   }
