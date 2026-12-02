@@ -42,7 +42,9 @@ export async function discoverExplicitModelRoute(storage: FileStorageManager, op
   const connectionId = options.useModelProxy && options.endpointId
     ? (/^(?:local|remote|account):/.test(options.endpointId) ? options.endpointId : 'local:custom:' + options.endpointId)
     : undefined;
-  const snapshot = await service.snapshot(undefined, connectionId ? { connectionId } : undefined,
+  // A pool's general catalog can omit models available through a model-specific route.
+  const poolModel = isTeamPoolConnectionId(connectionId) ? options.model : undefined;
+  const snapshot = await service.snapshot(poolModel, connectionId ? { connectionId } : undefined,
     { localOnly: !options.useModelProxy, preferRequestedModel: true });
   const eligible = snapshot.connections.filter(connection => connection.available &&
     (connectionId ? connection.id === connectionId || connection.connection_ids?.includes(connectionId)
