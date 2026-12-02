@@ -18,7 +18,6 @@ import type { ReviewChat, SendNotificationAction } from './approvalOversightMode
 import { normalizeTodos } from './chat/dialog/useChatTodo';
 import { useTaskMoreActions } from './notifications/TaskMoreActions';
 import { hasReviewableTodos, humanReviewCompletion } from './tasks/taskStatus';
-import { Check } from 'lucide-react';
 import { glassButtonClass, glassPrimaryClass } from './glass/LiquidGlass';
 
 const changeRequest = (reason: string) => [
@@ -202,8 +201,8 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
           className={`${glassButtonClass} shrink-0`}>
           Request changes
         </button>
-        <button type="button" disabled={busy} onClick={complete} className={`${glassButtonClass} ${glassPrimaryClass} shrink-0 gap-1.5`}>
-          <Check size={15} aria-hidden="true" />Mark Complete
+        <button type="button" disabled={busy} onClick={complete} className={`${glassButtonClass} ${glassPrimaryClass} shrink-0`}>
+          Mark Complete
         </button>
       </div>
       {more.panel}

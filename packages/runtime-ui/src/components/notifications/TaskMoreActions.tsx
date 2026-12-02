@@ -1,13 +1,11 @@
 import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from 'react';
-import { Check, ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { TASK_LIFECYCLE_ACTIONS } from '@aglit-ai/types';
 import type { SendNotificationAction } from '../approvalOversightModel';
-import { RuntimeAPI } from '../../api/runtime-api';
 import { ActionResultLine, failedOutcome, type ActionOutcome } from './ActionResultLine';
 import { useCancelTaskChat, useUpdateTask } from '../../hooks/useTasks';
 import { humanReviewCompletion, taskCancellationReasons, type TaskCancellationResolution } from '../tasks/taskStatus';
 import { TaskReassignForm } from '../tasks/TaskReassignForm';
-import { sendTaskContinue } from '../tasks/TaskContinueButton';
 import { AnchoredMenu } from '../AnchoredMenu';
 import { glassButtonClass } from '../glass/LiquidGlass';
 
@@ -46,10 +44,9 @@ export function useTaskMoreActions({ row, disabled = false, onResolved, onSend }
   const hoverTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
   const [step, setStep] = useState<'actions' | 'cancel' | 'reassign'>('actions');
-  const [busy, setBusy] = useState<'cancel' | 'reassign' | 'complete' | 'send' | null>(null);
+  const [busy, setBusy] = useState<'cancel' | 'reassign' | 'complete' | null>(null);
   const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
   const inFlight = useRef(false);
-  const continueRequest = useRef<string | null>(null);
 
   const run = async (action: 'cancel' | 'complete', doing: string, failed: string, work: () => Promise<void>) => {
     if (disabled || inFlight.current) return;
@@ -73,26 +70,6 @@ export function useTaskMoreActions({ row, disabled = false, onResolved, onSend }
       throw new Error('Task completion could not be confirmed.');
     }
   });
-  const sendContinue = async () => {
-    if (disabled || inFlight.current || !taskId) return;
-    const send = (requestId: string) => sendTaskContinue(new RuntimeAPI({ context: 'remote', employeeId, sessionId }), scope, requestId);
-    setOpen(false);
-    pinned.current = false;
-    if (onSend) { onSend(send, 'Continue failed', 'continue'); return; }
-    inFlight.current = true;
-    setBusy('send');
-    setOutcome({ action: 'send', result: 'pending', message: `Sending Continue to ${label}…` });
-    try {
-      await send(continueRequest.current ??= crypto.randomUUID());
-      continueRequest.current = null;
-      setOutcome({ action: 'send', result: 'ok', message: `Sent Continue to ${label}.` });
-    } catch (failure) {
-      setOutcome(failedOutcome('send', 'Continue failed', failure));
-    } finally {
-      setBusy(null);
-      inFlight.current = false;
-    }
-  };
   const locked = disabled || Boolean(busy);
   const stopHoverClose = () => window.clearTimeout(hoverTimer.current);
   const closeMenu = (restoreFocus = true) => {
@@ -178,9 +155,8 @@ export function useTaskMoreActions({ row, disabled = false, onResolved, onSend }
             <button type="button" className={menuItemClass} disabled={locked} onPointerEnter={hoverMainItem}
               onClick={() => { pinned.current = true; setStep('reassign'); }}>{TASK_LIFECYCLE_ACTIONS[1].buttonTitle}</button>
             <button type="button" className={menuItemClass} disabled={locked || !taskId} onPointerEnter={hoverMainItem} onClick={complete}>
-              <Check size={14} className="shrink-0" aria-hidden="true" />{TASK_LIFECYCLE_ACTIONS[2].buttonTitle}
+              {TASK_LIFECYCLE_ACTIONS[2].buttonTitle}
             </button>
-            {taskId && <button type="button" className={menuItemClass} disabled={locked} onPointerEnter={hoverMainItem} onClick={() => void sendContinue()}>Continue</button>}
             {!taskId && <p className="px-3 pb-2 text-xs text-[var(--aglit-color-secondary)]">{noTask}</p>}
           </div>
           {step === 'cancel' && <div id={`${menuId}-cancel`} role="group" aria-label="Cancellation reasons"
