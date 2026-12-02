@@ -1,21 +1,14 @@
 diff --git a/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt b/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt
 --- a/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt
 +++ b/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt
-@@ -18,7 +18,10 @@
- import java.lang.ref.WeakReference
- import java.util.*
- 
+@@ -21,2 +21,5 @@
 -class ExpoHandlingDelegate(protected val context: Context) : HandlingDelegate {
 +class ExpoHandlingDelegate(
 +  protected val context: Context,
 +  private val runTaskForForegroundActions: Boolean = true
 +) : HandlingDelegate {
    companion object {
-     const val OPEN_APP_INTENT_ACTION = "expo.modules.notifications.OPEN_APP_ACTION"
- 
-@@ -138,12 +141,13 @@
-   }
- 
+@@ -140,9 +143,10 @@
    override fun handleNotificationResponse(notificationResponse: NotificationResponse) {
 -    if (!isAppInForeground()) {
 +    val opensApp = notificationResponse.action.opensAppToForeground()
@@ -28,4 +21,3 @@ diff --git a/android/src/main/java/expo/modules/notifications/service/delegates/
 +    if (opensApp) {
        openAppToForeground(context, notificationResponse)
      }
-     // NOTE the listeners are not set up when the app is killed
