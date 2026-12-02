@@ -58,6 +58,10 @@ interface RemoteEmployeeSelectorProps {
   refreshing?: boolean;
   devicePreviewSrcs?: Record<string, string>;
   deferOpenUntilOptionsReady?: boolean;
+  reassignment?: {
+    disabled?: boolean;
+    unavailableReason: (deviceId: string) => string | undefined;
+  };
   onOpenAgentSettings?: (target: {
     employeeId: string;
     agentName: string;
@@ -128,11 +132,12 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   onRefresh,
   devicePreviewSrcs,
   deferOpenUntilOptionsReady = false,
+  reassignment,
   onOpenAgentSettings,
 }: RemoteEmployeeSelectorProps) {
   const workspace = useNativeWorkspaceEmployees();
   const localEmployee = workspace.computers.find(employee => employee.local);
-  const effectiveSelectedDeviceId = workspace.peer?.deviceId ?? localEmployee?.deviceId ?? selectedDeviceId;
+  const effectiveSelectedDeviceId = reassignment ? selectedDeviceId : workspace.peer?.deviceId ?? localEmployee?.deviceId ?? selectedDeviceId;
   const [actionError, setActionError] = useState('');
   const [actionStatus, setActionStatus] = useState('');
   const [isOpen, setIsOpen] = useState(false);
@@ -140,7 +145,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   const [setupKind, setSetupKind] = useState<ComputerSetupKind | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const focusMenuOnOpen = useRef(false);
-  const localSetup = isLocalComputerSetupSurface();
+  const localSetup = !reassignment && isLocalComputerSetupSurface();
   useEffect(() => {
     if (!isOpen || !localSetup) return;
     let current = true;
@@ -247,8 +252,8 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
       setIsOpen(false);
     };
 
-    document.addEventListener('pointerdown', handlePointerDown);
-    return () => document.removeEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    return () => document.removeEventListener('pointerdown', handlePointerDown, true);
   }, [isOpen]);
 
   useEffect(() => {
@@ -260,7 +265,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   }, []);
 
   const normalizedDevices = useMemo(() => {
-    if (!workspace.computers.length) return mergeCanonicalDeviceOptions(devices);
+    if (reassignment || !workspace.computers.length) return mergeCanonicalDeviceOptions(devices);
     const employees: RemoteHeaderDeviceOption[] = workspace.computers.map(employee => {
       const computer = employee.devices.find(device => device.deviceId === employee.deviceId);
       const platform = normalizeDesktopPlatform(computer?.platform);
@@ -269,7 +274,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
         ...(platform === 'apple' ? { platform: 'mac' as const } : platform === 'windows' ? { platform: 'win' as const } : computer?.platform === 'linux' ? { platform: 'linux' as const } : {}) };
     });
     return mergeCanonicalDeviceOptions(employees);
-  }, [devices, workspace.computers]);
+  }, [devices, reassignment, workspace.computers]);
 
   const selectedDevice =
     normalizedDevices.find(device => device.deviceId === effectiveSelectedDeviceId) ??
@@ -307,7 +312,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   const useNativeEmployeeCatalog = Boolean(mobileNativeRuntimeBridge());
   const employeeSections = Array.from(
     visibleEmployeeOptions
-      .filter(option => !useNativeEmployeeCatalog && option.device.deviceId !== mobileNativeRuntimeDeviceId())
+      .filter(option => reassignment || (!useNativeEmployeeCatalog && option.device.deviceId !== mobileNativeRuntimeDeviceId()))
       .reduce((sections, option) => {
         const team = option.device.employeeTeam;
         const key = team ? `team:${team.id}` : 'personal';
@@ -409,6 +414,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
         <button
           ref={triggerRef}
           type="button"
+          disabled={reassignment?.disabled}
           onClick={event => {
             const nextOpen = !isOpen;
             if (!nextOpen) {
@@ -513,9 +519,11 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
             <div ref={menuListRef} className="min-h-0 overflow-y-auto overscroll-contain pb-1 pr-1 max-sm:flex-1 max-sm:px-2 max-sm:pb-[env(safe-area-inset-bottom)]">
               {actionError && <p role="alert" className="px-3 py-2 text-xs text-[var(--aglit-color-danger)]">{actionError}</p>}
               {actionStatus && <p role="status" className="px-3 py-2 text-xs text-[var(--aglit-color-secondary)]">{actionStatus}</p>}
-              {workspace.error && <p role="status" className="px-3 py-2 text-xs text-[var(--aglit-color-secondary)]">{workspace.error}<button type="button" className="ml-2 underline" onClick={workspace.retry}>Retry</button></p>}
-              <HostComputerOptions onClose={() => setIsOpen(false)} />
-              <MobileComputerEmployees inventory={deviceInventory} includeRemote={useNativeEmployeeCatalog} onSelectRemote={onSelectDevice} onClose={() => setIsOpen(false)} />
+              {!reassignment && <>
+                {workspace.error && <p role="status" className="px-3 py-2 text-xs text-[var(--aglit-color-secondary)]">{workspace.error}<button type="button" className="ml-2 underline" onClick={workspace.retry}>Retry</button></p>}
+                <HostComputerOptions onClose={() => setIsOpen(false)} />
+                <MobileComputerEmployees inventory={deviceInventory} includeRemote={useNativeEmployeeCatalog} onSelectRemote={onSelectDevice} onClose={() => setIsOpen(false)} />
+              </>}
               {employeeSections.map(section => (
                 <section key={section.id} aria-label={section.label} className="space-y-1">
                   <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-[var(--aglit-color-secondary)]">
@@ -533,12 +541,19 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                     const tooltip = getDeviceTooltip(device, option.email, metaLine);
                     const href = getEmployeeOptionHref(device);
                     const warning = connectionWarnings.get(device.deviceId);
+                    const unavailable = reassignment && !isSelected ? reassignment.unavailableReason(device.deviceId) : undefined;
+                    const Row = reassignment ? 'button' : 'a';
                     return (
                       <div key={device.deviceId} className="group relative">
-                        <a
-                          href={href}
-                          title={warning ?? tooltip}
+                        <Row
+                          {...(reassignment ? { type: 'button' as const, disabled: Boolean(unavailable) } : { href })}
+                          title={unavailable ?? warning ?? tooltip}
                           onClick={event => {
+                            if (reassignment) {
+                              if (!isSelected && !reassignment.disabled && !unavailable) onSelectDevice(device.deviceId);
+                              setIsOpen(false);
+                              return;
+                            }
                             if (!shouldHandleEmployeeOptionClickInApp(event)) {
                               return;
                             }
@@ -550,7 +565,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                               setIsOpen(false);
                             }
                           }}
-                          className={`flex w-full min-w-0 items-center gap-3 rounded-[14px] border py-2.5 pl-3 text-left transition ${
+                          className={`flex w-full min-w-0 items-center gap-3 rounded-[14px] border py-2.5 pl-3 text-left transition disabled:opacity-60 ${
                             isSelected
                               ? 'border-[var(--aglit-line-soft)] bg-[var(--aglit-color-raised)]'
                               : 'border-transparent bg-[var(--aglit-color-surface)] hover:border-[var(--aglit-line-soft)] hover:bg-[var(--aglit-color-raised)]'
@@ -588,14 +603,14 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                                 </span>
                               </HoverScrollTitle>
                             ) : null}
-                            {option.email ? (
+                            {unavailable ? <span className="mt-1 block text-[11px] text-[var(--aglit-color-secondary)]">{unavailable}</span> : option.email ? (
                               <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-[var(--aglit-color-secondary)]">
                                 <Mail size={12} className="shrink-0" aria-hidden="true" />
                                 <span className="truncate">{option.email}</span>
                               </span>
                             ) : null}
                           </span>
-                        </a>
+                        </Row>
                         {onOpenAgentSettings && (
                           <button
                             type="button"
