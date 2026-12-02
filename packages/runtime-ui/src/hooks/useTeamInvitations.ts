@@ -39,8 +39,12 @@ export function useTeamInvitations(onAccepted?: () => void) {
     decide: async (teamId: string, action: 'accept' | 'reject') => {
       if (action === 'accept') await client.invoke('/companies/teams/:teamId/accept', { teamId });
       else await client.invoke('/companies/teams/:teamId/reject', { teamId });
-      await query.refetch();
+      const queryKey = ['team-invitations', account];
+      await cache.cancelQueries({ queryKey, exact: true });
+      cache.setQueryData<typeof query.data>(queryKey, (current) =>
+        current?.filter(invitation => invitation.teamId !== teamId));
       if (action === 'accept') onAccepted?.();
+      void cache.invalidateQueries({ queryKey, exact: true });
     },
   };
 }
