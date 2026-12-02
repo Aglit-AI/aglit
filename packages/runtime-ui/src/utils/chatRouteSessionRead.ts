@@ -86,6 +86,7 @@ export async function readChatRouteSession(
         scope.deviceId,
         { revalidateAuthorization: true }
       );
+    const readStartedAt = performance.now();
     let retried = false;
     const readWithRetry = async (employeeId: string | null) => {
       try {
@@ -105,6 +106,10 @@ export async function readChatRouteSession(
       // Only a missing owner hint may fall back to canonical discovery.
       if (!scope.employeeId || (error as { status?: number }).status !== 404) throw error;
       result = await readWithRetry(null);
+    }
+    const elapsedMs = Math.round(performance.now() - readStartedAt);
+    if (elapsedMs >= 500 || retried) {
+      console.debug('[ChatRouteOpen] protected read complete', { elapsedMs, includeHistory, retried });
     }
     if (result.success === false || !(result.chat || result.conversation)) {
       throw new Error('Chat unavailable');
