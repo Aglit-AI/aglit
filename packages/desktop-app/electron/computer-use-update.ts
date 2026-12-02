@@ -68,6 +68,7 @@ export function createComputerUseUpdateControl(deps: {
   stopProviders?: (checkpoint: () => void) => Promise<void>;
   preparePipelinePromotion: (updateKey: string | undefined, attempt: PipelinePreparation) => Promise<PipelinePromotion>;
   forceInstalledRestart?: () => boolean;
+  announceRemoteUpdate?: (signal: AbortSignal) => Promise<void>;
   quit: () => void;
   retirementFailed?: () => void;
 }) {
@@ -235,6 +236,17 @@ export function createComputerUseUpdateControl(deps: {
           (process as any)[PROVIDER_UPDATE_RETIREMENT] = true;
           let quitInvoked = false;
           try {
+            // The relay can retain the update reason while this process is
+            // absent. An older or offline relay cannot hold local updates.
+            if (deps.announceRemoteUpdate) {
+              const notificationSignal = AbortSignal.timeout(1_500);
+              await Promise.race([
+                deps.announceRemoteUpdate(notificationSignal).catch(() => {
+                  console.warn('[ComputerUseUpdate] Remote update announcement unavailable');
+                }),
+                new Promise<void>(resolve => notificationSignal.addEventListener('abort', () => resolve(), { once: true })),
+              ]);
+            }
             const providerStopStartedAt = performance.now();
             await stopProviders(checkpointChats);
             logDevPhase('provider stop', providerStopStartedAt);

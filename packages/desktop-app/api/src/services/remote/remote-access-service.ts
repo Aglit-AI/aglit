@@ -7,7 +7,7 @@ import { remoteDeviceRegistrationSignature } from '@aglit-ai/types/device-regist
 import { GENERATED_PUBLIC_API_ROUTE_SPECS } from '@aglit-ai/public-api-client/generated-routes';
 import { resolveDevelopmentSquadRoutingDeviceId } from './development-squad-routing-identity';
 import { RSAOperations, derivePublicKeyFingerprint, deriveSubdomainHash } from '@aglit-ai/crypto';
-import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
+import { readManagedDeviceIdentity, signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
 import type {
   DeviceTunnelTokenApiResponse,
   DeviceTunnelTokenResponse,
@@ -1996,6 +1996,29 @@ export class RemoteAccessService extends EventEmitter {
         status: (error as {status?: unknown})?.status ?? (error as {statusCode?: unknown})?.statusCode, reason});
       throw error;
     }
+  }
+
+  /** Publish a short verified window before the native updater stops this listener. */
+  public async announceDesktopUpdate(signal: AbortSignal): Promise<void> {
+    if (!this.userRemoteAccessUserId) return;
+    const target = new URL('devices/heartbeat', `${this.managementServiceUrl.replace(/\/+$/, '')}/`);
+    const deviceId = await this.getRegisteredDeviceId();
+    signal.throwIfAborted();
+    const { privateKey } = readManagedDeviceIdentity(this.storageManager.userDataPath, deviceId);
+    const fetchImpl = await getFetch() as typeof fetch;
+    signal.throwIfAborted();
+    await signedManagedDeviceRequest({
+      baseUrl: target.origin,
+      path: target.pathname,
+      method: 'POST',
+      deviceId,
+      privateKey,
+      body: { runtimeStatus: 'desktop_updating' },
+      fetchImpl: (input, init) => fetchImpl(input, { ...init, signal: init?.signal
+        ? AbortSignal.any([signal, init.signal]) : signal }),
+      timeoutMs: 1_500,
+    });
+    console.info('[ComputerUseUpdate] Relay acknowledged planned restart');
   }
 
   private async checkRegisteredDeviceHealth(): Promise<boolean> {

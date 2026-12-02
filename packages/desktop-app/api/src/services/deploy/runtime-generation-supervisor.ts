@@ -82,6 +82,8 @@ const updateRetirements = new WeakMap<object, { generationId: string; pid: numbe
 // The generation bounds its own exit at 5 s; allow for slow native cleanup.
 const UPDATE_RETIREMENT_GENERATION_EXIT_TIMEOUT_MS = 30_000;
 const UPDATE_RETIREMENT_SUPERVISOR_EXIT_TIMEOUT_MS = 8_000;
+const DESKTOP_UPDATING = 'desktop_updating';
+const DESKTOP_UPDATE_RETRY_SECONDS = '2';
 
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
 type RuntimeUpdaterPolicy = DeploymentControlComponents['schemas']['RuntimeUpdaterPolicy'];
@@ -6856,7 +6858,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   }
 
 
-  private async selectGeneration(req: http.IncomingMessage): Promise<RuntimeGeneration | null> {
+  private async selectGeneration(
+    req: http.IncomingMessage,
+    pathname: string
+  ): Promise<RuntimeGeneration | typeof DESKTOP_UPDATING | null> {
     // A promoted generation owns new work, but an already-running provider remains process-local
     // to the generation that launched it. Rediscover that ownership from the durable invocation
     // registry on each scoped reconnect instead of pinning a session forever. Once the provider
@@ -6899,6 +6904,19 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       return active;
     }
 
+    // A failed active lookup can synchronously select a healthy fallback.
+    const fallback = this.getActiveGeneration();
+    if (fallback && fallback !== active && this.isGenerationRoutable(fallback)) return fallback;
+
+    // Only an admitted update can explain a routing gap. A first launch,
+    // crash recovery, and unknown provider ownership retain their own outcomes.
+    const remoteRoute = req.socket.localPort === this.stableRemotePort &&
+      pathname.startsWith('/remote-access/');
+    if (remoteRoute && (updateRetirements.has(this) ||
+      (this.promotionInFlightGenerationId && this.state.lastPromotedGeneration &&
+        !initialStartupSupervisors.has(this)))) {
+      return DESKTOP_UPDATING;
+    }
     this.maybeRecoverMissingActiveGeneration('request routing');
     return null;
   }
@@ -8103,7 +8121,14 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       return;
     }
 
-    const generation = await this.selectGeneration(req);
+    const generation = await this.selectGeneration(req, url.pathname);
+    if (generation === DESKTOP_UPDATING) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Retry-After', DESKTOP_UPDATE_RETRY_SECONDS);
+      res.setHeader('X-Aglit-Device-Status', DESKTOP_UPDATING);
+      jsonResponse(res, 503, { authenticated: false, reason: DESKTOP_UPDATING, error: DESKTOP_UPDATING });
+      return;
+    }
     if (!generation) {
       jsonResponse(res, 503, {
         error: 'runtime_unavailable',
@@ -8159,7 +8184,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           return;
         }
         try {
-          res.writeHead(upstreamRes.statusCode || 502, upstreamRes.headers);
+          const headers = { ...upstreamRes.headers };
+          // This status belongs to the stable supervisor, not a routed runtime.
+          delete headers['x-aglit-device-status'];
+          res.writeHead(upstreamRes.statusCode || 502, headers);
         } catch (error) {
           upstreamRes.destroy();
           if (!isExpectedProxyDisconnectError(error)) {
@@ -8286,8 +8314,20 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       socket.destroy?.();
       return;
     }
-    const generation = await this.selectGeneration(req);
+    const generation = await this.selectGeneration(req, pathname);
     if (connection.closed) return;
+    if (generation === DESKTOP_UPDATING) {
+      socket.end([
+        'HTTP/1.1 503 Service Unavailable',
+        'Connection: close',
+        'Cache-Control: no-store',
+        `Retry-After: ${DESKTOP_UPDATE_RETRY_SECONDS}`,
+        `X-Aglit-Device-Status: ${DESKTOP_UPDATING}`,
+        'Content-Length: 0',
+        '', '',
+      ].join('\r\n'));
+      return;
+    }
     if (!generation) {
       socket.destroy?.();
       return;
@@ -8315,6 +8355,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         `HTTP/${upstreamRes.httpVersion} ${upstreamRes.statusCode} ${upstreamRes.statusMessage}\r\n`
       );
       for (const [key, value] of Object.entries(upstreamRes.headers)) {
+        if (key === 'x-aglit-device-status') continue;
         if (Array.isArray(value)) {
           value.forEach(entry => socket.write(`${key}: ${entry}\r\n`));
         } else if (value !== undefined) {

@@ -71,6 +71,7 @@ export function initializeMiniComputerCli(interruptedChats: ReturnType<typeof re
     root:runtime.root,profile:runtime.profile,installation:runtime.installation,pid:process.pid,status,
     drain:getRuntimeDrainStatus,checkpointChats:recovery.checkpoint,
     preparePipelinePromotion:prepareDevicePipelineNativeRetirement,
+    announceRemoteUpdate:signal=>remote.announceDesktopUpdate(signal),
     stopProviders:checkpoint=>container.resolve(ProviderProcessManagerService).stopForDesktopUpdate(checkpoint),
     quit:()=>{
       void announceUpdateRetirement().catch(error=>{

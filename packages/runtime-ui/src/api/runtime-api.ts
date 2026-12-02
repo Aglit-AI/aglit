@@ -1,4 +1,5 @@
 import { deviceFetch } from './device-channel';
+import { desktopUpdateDelay, desktopUpdateError } from '../utils/desktopUpdate';
 import { logRemoteAuthDiagnostic } from '@aglit-ai/public-api-client/browser-device-identity';
 import { nativeWorkspaceRequestScope } from '../stores/nativeWorkspaceStore';
 import { nativeWorkspaceResponse } from './native-workspace-transport';
@@ -2454,6 +2455,11 @@ const makeRequest = async <T>(
   }
 
   assertRequestScope();
+  const desktopRetryDelay = desktopUpdateDelay(response);
+  if (desktopRetryDelay !== null) {
+    void response.body?.cancel().catch(() => undefined);
+    throw desktopUpdateError(desktopRetryDelay);
+  }
   if (devFlipRetryableResponse(method, response)) {
     const devFlipAttempt = retryState?.devFlipRetryAttempt ?? 0;
     const devFlipDelay = devFlipRetryDelay(devFlipAttempt);
@@ -3166,6 +3172,8 @@ const makeRawRequest = async (
   });
 
   assertRequestScope();
+  // The device transport has reconstructed this fixed, metadata-free control response.
+  if (desktopUpdateDelay(response) !== null) return response;
   if (isRemoteSessionContext && response.ok && path.split('?')[0].endsWith('/assets/read')) {
     const envelope = await response
       .clone()

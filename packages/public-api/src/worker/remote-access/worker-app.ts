@@ -4,6 +4,7 @@ import { isPrivateFolderSyncOperation, folderSyncExchangeTimeoutMs } from './pri
 import { isPrivateSshStream, isPrivateSshOperation, mayOpenPrivateSsh } from './private-ssh-policy';
 import { permitsPrivateSshTransport } from './private-device-transport';
 import { enrolledComputerIdentity } from '../computer-identity';
+import { desktopUpdatePending } from '../device-update-lease';
 import { fetchDeviceRequest } from './private-device-transport';
 import { recordWebRtcSignalingUpstreamStatus } from './webrtc-signaling-diagnostics';
 import { mobileSubscriptionStatus, type MobileBillingEnv } from '../mobile-subscription-service';
@@ -326,6 +327,8 @@ const remoteRouteTemplate = (path: string): string =>
       segment.length >= 24 ? ':id' : segment
   ).join('/').slice(0, 160);
 const TRANSIENT_TUNNEL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530]);
+const DESKTOP_UPDATING = 'desktop_updating';
+const DEVICE_STATUS_HEADER = 'X-Aglit-Device-Status';
 // Establishing a signed desktop stream includes remote-session validation before the route can
 // flush its first SSE comment. Keep this below the general proxy timeout, but leave enough room
 // for a busy desktop runtime; aborting an otherwise healthy streaming fetch tears down the local
@@ -1891,6 +1894,7 @@ const createProxiedRequest = async (
   headers.delete(PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER);
   headers.delete('x-aglit-user-id');
   headers.delete('x-aglit-user-token');
+  headers.delete(DEVICE_STATUS_HEADER);
   headers.delete('x-aglit-auth-mode');
   headers.delete(AGLIT_PROXY_TARGET_HOST_HEADER);
   // Worker-generated headers are assigned after authenticating this request.
@@ -2210,6 +2214,7 @@ export const normalizeProxiedResponseHeaders = (source: Headers): Headers => {
     'trailer',
     'transfer-encoding',
     'upgrade',
+    DEVICE_STATUS_HEADER,
   ]) {
     headers.delete(header);
   }
@@ -2654,6 +2659,39 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const requestedDeviceId = context.deviceId;
   const employeeId = compositeEmployeeId;
   const requestOrigin = context.inputs.credentials.origin ?? undefined;
+  const canReportDesktopUpdate = context.principal.kind === 'human' && Boolean(context.selectedDevice) &&
+    isRemoteRuntimeApiPath(url.pathname);
+  const respondWithDesktopUpdate = (retryAfter: string): Response => {
+    const result = authControlResponse({
+      authenticated: false, reason: DESKTOP_UPDATING, error: DESKTOP_UPDATING,
+    }, 503);
+    result.headers.set(DEVICE_STATUS_HEADER, DESKTOP_UPDATING);
+    result.headers.set('Retry-After', retryAfter);
+    return result;
+  };
+  const desktopUpdateControlResponse = (response: Response): Response | null => {
+    // This is transport metadata from the authorized device route. Construct
+    // a fixed response and discard the unencrypted upstream body entirely.
+    if (!canReportDesktopUpdate || response.status !== 503 ||
+        response.headers.get(DEVICE_STATUS_HEADER) !== DESKTOP_UPDATING) return null;
+    const retryAfter = response.headers.get('Retry-After');
+    return retryAfter && /^(?:[1-9]|[1-5][0-9]|60)$/.test(retryAfter)
+      ? respondWithDesktopUpdate(retryAfter) : null;
+  };
+  const announcedDesktopUpdateAfterFailure = async (response?: Response): Promise<Response | null> => {
+    if (response && (!isTransientTunnelStatus(response.status) ||
+        response.headers.get('x-aglit-encrypted') === '1')) return null;
+    if (!canReportDesktopUpdate || !requestedDeviceId || !env.SCOPED_REMOTE_DEVICES ||
+        c.req.raw.signal.aborted) return null;
+    try {
+      const identity = await enrolledComputerIdentity(env, requestedDeviceId, { requireEnabled: true });
+      return identity && await desktopUpdatePending(env.SCOPED_REMOTE_DEVICES, identity)
+        ? respondWithDesktopUpdate('2') : null;
+    } catch {
+      // Availability metadata is optional and must not hide the original error.
+      return null;
+    }
+  };
   const normalizedPathname = normalizeScopedPrefix(url.pathname || '/');
   const pageEntryPreservedAssetPath = normalizedPathname.startsWith(`${REMOTE_ACCESS_PAGE_PREFIX}/`)
     ? normalizedPathname.slice(REMOTE_ACCESS_PAGE_PREFIX.length)
@@ -2984,7 +3022,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     );
   }
   if (typeof agentBaseOrResponse !== 'string') {
-    return agentBaseOrResponse;
+    return await announcedDesktopUpdateAfterFailure(agentBaseOrResponse) ?? agentBaseOrResponse;
   }
   const normalizeLoopbackBaseUrl = (value: string): string => {
     try {
@@ -3135,6 +3173,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         urlForLog(proxyRequest.url)
       );
       const upstreamResponse = await fetchDeviceRequest(env, requestedDeviceId ?? '', proxyRequest);
+      const updating = desktopUpdateControlResponse(upstreamResponse) ??
+        await announcedDesktopUpdateAfterFailure(upstreamResponse);
+      if (updating) {
+        await upstreamResponse.body?.cancel();
+        return updating;
+      }
 
       infoLog('[RemoteChatProxy] WebSocket upstream response:', {
         status: upstreamResponse.status,
@@ -3190,6 +3234,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         nonce
       );
     } catch (error) {
+      const updating = await announcedDesktopUpdateAfterFailure();
+      if (updating) return updating;
       console.error('[RemoteChatProxy] ❌ WebSocket proxy error:', error);
       console.error('[RemoteChatProxy] Error details:', {
         message: error instanceof Error ? error.message : String(error),
@@ -3421,6 +3467,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           continue;
         }
 
+        const updating = desktopUpdateControlResponse(response) ??
+          await announcedDesktopUpdateAfterFailure(response);
+        if (updating) {
+          await response.body?.cancel();
+          return updating;
+        }
         if (!isTransientTunnelStatus(response.status)) {
           break;
         }
@@ -3692,6 +3744,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         headers: mutableHeaders,
       });
     } catch (error) {
+      if (isFetchNetworkError(error) || isRetryableRemoteProxyFetchError(error) || error instanceof TunnelRefreshRequiredError) {
+        const updating = await announcedDesktopUpdateAfterFailure();
+        if (updating) return updating;
+      }
       if (error instanceof TunnelRefreshRequiredError) {
         tunnelRefreshAttempted = true;
         console.warn('[RemoteChatProxy] Tunnel became unreachable; refreshing registration', {

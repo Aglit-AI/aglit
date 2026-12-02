@@ -1,4 +1,5 @@
 import { deviceFetch } from '../api/device-channel';
+import { desktopUpdateDelay, readDesktopUpdate, subscribeDesktopUpdates } from '../utils/desktopUpdate';
 import { getPublicAppOrigin } from '../config/service-endpoints';
 import { withLocalUserMessageIdentity } from '../components/chat/dialog/localUserMessage';
 import { navigateWithinApp } from '../utils/appNavigation';
@@ -3317,7 +3318,7 @@ function ResolvedRemoteChatPage({
                 'GET', establishedAuthPath, undefined,
                 { signal: controller.signal, cache: 'no-store' }
               )
-            : await fetch(authUrl, {
+            : await deviceFetch(authUrl, {
                 method: 'GET',
                 credentials: 'include',
                 headers,
@@ -3325,6 +3326,12 @@ function ResolvedRemoteChatPage({
               });
         } finally {
           clearTimeout(timeoutId);
+        }
+        if (desktopUpdateDelay(response) !== null) {
+          void response.body?.cancel().catch(() => undefined);
+          clearRetryState();
+          setError(null);
+          return;
         }
 
         let payload: any = null;
@@ -4327,6 +4334,17 @@ function ResolvedRemoteChatPage({
       hasAuthorizedRouteHistory,
     ]
   );
+
+  useEffect(() => {
+    if (isPublicChat || !remoteRouteDeviceId) return;
+    let updating = Boolean(readDesktopUpdate(remoteRouteDeviceId));
+    return subscribeDesktopUpdates(() => {
+      const next = Boolean(readDesktopUpdate(remoteRouteDeviceId));
+      const finished = updating && !next;
+      updating = next;
+      if (finished && !isAuthenticatedRef.current) void runSessionValidation({ silent: true });
+    });
+  }, [isPublicChat, remoteRouteDeviceId, runSessionValidation]);
 
   useEffect(() => {
     return () => {

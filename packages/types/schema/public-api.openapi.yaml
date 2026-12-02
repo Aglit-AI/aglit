@@ -3478,8 +3478,8 @@ paths:
   /api/devices/heartbeat:
     post:
       operationId: post_api_devices_heartbeat
-      summary: Publish this managed device's current telemetry
-      description: Authenticates the registered device signing key at the consolidated boundary. Updates only telemetry for that signing device; grants no viewer access and changes no registry identity, ownership, or permissions. The signed request timestamp is the last-seen time, so replay cannot extend presence.
+      summary: Publish this managed device's telemetry or announce a planned restart
+      description: Authenticates the registered device signing key at the consolidated boundary. Updates telemetry or announces a short update window for that signing device. Grants no viewer access and changes no registry identity, ownership, or permissions. The signed request timestamp determines last-seen and update expiry.
       security:
         - managedDeviceSignature: []
       requestBody:
@@ -7533,6 +7533,14 @@ components:
           type: object
           additionalProperties: true
     PublicApiDeviceHeartbeatRequest:
+      oneOf:
+        - $ref: '#/components/schemas/PublicApiDeviceTelemetryHeartbeatRequest'
+        - type: object
+          additionalProperties: false
+          required: [runtimeStatus]
+          properties:
+            runtimeStatus: { type: string, enum: [desktop_updating] }
+    PublicApiDeviceTelemetryHeartbeatRequest:
       type: object
       additionalProperties: false
       required: [platform, specs]
