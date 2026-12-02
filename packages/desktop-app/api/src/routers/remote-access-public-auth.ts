@@ -2364,6 +2364,7 @@ export const handleGetEstablishedRemoteAuthSession = async (
   req: RemoteAccessRequest,
   res: Response
 ): Promise<void> => {
+  const startedAt = process.env.AGLIT_DEV_USER_DATA_PATH ? performance.now() : undefined;
   try {
     const session = req.remoteSession;
     const token = getRemoteSessionToken(req);
@@ -2393,12 +2394,16 @@ export const handleGetEstablishedRemoteAuthSession = async (
     }
     const resolvedEmployeeId = await resolveDeviceAuthEmployeeId(req);
     const ownerSession = await resolveScopedOwnerSessionPayload(req);
+    const resolvedContext = await buildRemoteResolvedContextPayload({
+      authenticatedEmail, deviceId, resolvedEmployeeId,
+    });
     identityProofResponse(req, res);
+    if (startedAt !== undefined) {
+      res.append('Server-Timing', `device_session_handler;dur=${Math.round(performance.now() - startedAt)}`);
+    }
     res.json({
       ...buildRemoteSessionAuthSuccessPayload(session, token, ownerSession),
-      ...(await buildRemoteResolvedContextPayload({
-        authenticatedEmail, deviceId, resolvedEmployeeId,
-      })),
+      ...resolvedContext,
     });
   } catch (error) {
     console.error('[RemoteAccessAuth] Failed to read encrypted established session:', error);

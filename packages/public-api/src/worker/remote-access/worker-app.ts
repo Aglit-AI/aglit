@@ -1159,6 +1159,7 @@ const ensureRemoteAuthServices = (c: HonoRequestContext): void => {
 // full billing read with Durable Object writes and an expiry reschedule. A
 // confirmed entitlement now holds for 30 s, never past its own expiry; denials
 // and verification failures are never remembered.
+const devSessionAuthTiming = new WeakMap<Request, { startedAt: number; accountAuthMs?: number }>();
 const REMOTE_ENTITLEMENT_HOLD_MS = 30_000;
 const remoteEntitlements = new Map<string, number>();
 const rememberRemoteEntitlement = (userId: string, expiresAt: number | null | undefined) => {
@@ -1170,6 +1171,8 @@ const rememberRemoteEntitlement = (userId: string, expiresAt: number | null | un
 /** The only remote identity/target boundary. Every consumer receives approved records. */
 export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuthorizedRemoteMiddleware({
   authenticate: async (c, inputs) => {
+    const timing = c.req.method === 'GET' && inputs.pathname === '/remote-access/api/auth/session' &&
+      getRemoteEnv(c).ENVIRONMENT === 'development' ? { startedAt: Date.now() } : undefined;
     const folderExchange = await proxyAccountFolderExchange(c);
     if (folderExchange) return folderExchange;
     let decodedPath: string;
@@ -1187,7 +1190,12 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       return c.json({ authenticated: false, reason: 'encrypted_bootstrap_required' }, 426);
     }
     ensureRemoteAuthServices(c);
-    return authenticateRemotePrincipal(c, inputs);
+    if (!timing) return authenticateRemotePrincipal(c, inputs);
+    const principal = await authenticateRemotePrincipal(c, inputs);
+    devSessionAuthTiming.set(c.req.raw, {
+      ...timing, accountAuthMs: Date.now() - timing.startedAt,
+    });
+    return principal;
   },
   authorize: async (c, inputs, principal) => {
     const empty = { deviceId: null, workspaceId: null, selectedDevice: null, selectedRecord: null, visibleDevices: [], allowedDeviceIds: [] };
@@ -2556,7 +2564,9 @@ const compactChatTimingStart = new WeakMap<Request, number>();
 // Admission timing starts before the remote scope check and is reported only after device dispatch.
 
 const handleChatRequest = async (c: HonoRequestContext) => {
-  const admissionStartedAt = compactChatTimingStart.get(c.req.raw);
+  const sessionTiming = devSessionAuthTiming.get(c.req.raw);
+  const deviceTiming: { originLookupMs?: number } | undefined = sessionTiming ? {} : undefined;
+  const admissionStartedAt = sessionTiming?.startedAt ?? compactChatTimingStart.get(c.req.raw);
   const admittedAt = admissionStartedAt === undefined ? undefined : Date.now();
   let deviceStartedAt: number | undefined;
   let deviceHeadersAt: number | undefined;
@@ -3325,7 +3335,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         const fetchStartedAt = Date.now();
         if (admittedAt !== undefined) deviceStartedAt = fetchStartedAt;
         try {
-          const response = await fetchDeviceRequest(env, requestedDeviceId ?? '', request, fetchOptions);
+          const response = await fetchDeviceRequest(env, requestedDeviceId ?? '', request, fetchOptions, deviceTiming);
           recordWebRtcSignalingUpstreamStatus(c.req.raw, response.status);
           if (admittedAt !== undefined) deviceHeadersAt = Date.now();
           if (!localDevRemoteProxyBaseUrl)
@@ -3665,8 +3675,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           deviceStartedAt !== undefined && deviceHeadersAt !== undefined) {
         mutableHeaders.append('Server-Timing', [
           `worker_scope;dur=${admittedAt - admissionStartedAt}`,
+          ...(sessionTiming?.accountAuthMs !== undefined ? [
+            `worker_account_auth;dur=${sessionTiming.accountAuthMs}`,
+          ] : []),
           `worker_route;dur=${deviceStartedAt - admittedAt}`,
           `worker_device_headers;dur=${deviceHeadersAt - deviceStartedAt}`,
+          ...(deviceTiming?.originLookupMs !== undefined ? [
+            `worker_private_origin;dur=${deviceTiming.originLookupMs}`,
+          ] : []),
           `worker_response;dur=${Date.now() - deviceHeadersAt}`,
         ].join(', '));
       }
