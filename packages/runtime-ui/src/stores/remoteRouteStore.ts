@@ -704,22 +704,18 @@ if (typeof window !== 'undefined') {
     window.removeEventListener('popstate', previousListener, true);
   }
 
-  const recoverLegacyNativeChatRoute = (): boolean => {
+  const recoverLegacyNativeChatRoute = (event?: PopStateEvent): boolean => {
     const url = new URL(window.location.href);
     const state = window.history.state;
-    const scope = state?.aglitRemoteRouteScope;
+    const scope = (event ? event.state : state)?.aglitRemoteRouteScope;
     if (url.pathname !== REMOTE_ROUTE_PATTERNS.employeeChat ||
         url.searchParams.get('client') !== 'mobile' ||
-        url.searchParams.has('sessionId') || url.searchParams.has('session') ||
-        scope?.sessionId !== null) return false;
+        ['employeeId', 'agent', 'sessionId', 'session', 'deviceId'].some(key => url.searchParams.has(key)) ||
+        scope?.employeeId !== null || scope.sessionId !== null ||
+        state?.aglitRemoteRouteScope?.deviceId !== scope.deviceId) return false;
 
     const target = readChatSessionTarget(mobileRouteWindow.__AGLIT_EMBEDDED_CHAT_TARGET__ ?? {});
-    recordMobileRouteTrace('legacyNativeRoute', { nextState: target ?? {} });
-    if (!target || target.deviceId !== scope.deviceId || target.deviceId !== getNativeRemoteDeviceId() ||
-        (scope.employeeId !== null && scope.employeeId !== target.employeeId)) return false;
-    const employeeId = url.searchParams.get('employeeId') ?? url.searchParams.get('agent');
-    const deviceId = url.searchParams.get('deviceId');
-    if ((employeeId && employeeId !== target.employeeId) || (deviceId && deviceId !== target.deviceId)) return false;
+    if (!target || target.deviceId !== scope.deviceId || target.deviceId !== getNativeRemoteDeviceId()) return false;
 
     url.searchParams.set('employeeId', target.employeeId);
     url.searchParams.set('sessionId', target.sessionId);
@@ -734,7 +730,9 @@ if (typeof window !== 'undefined') {
     // route. Recover from their scoped bridge target before ordinary popstate
     // listeners hydrate New Chat. The native retry also emits synthetic popstate.
     if (event?.type === 'popstate') {
-      if (event.isTrusted || !recoverLegacyNativeChatRoute()) return;
+      // Console-generated events can also be synthetic. The native launch
+      // includes its raw device-scoped history entry in the event state.
+      if (event.isTrusted || !recoverLegacyNativeChatRoute(event as PopStateEvent)) return;
     } else if ((event as CustomEvent | undefined)?.detail?.reason === 'initial-auth-material-injected') {
       recoverLegacyNativeChatRoute();
     }
