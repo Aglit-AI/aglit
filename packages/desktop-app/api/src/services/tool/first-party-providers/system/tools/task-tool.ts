@@ -694,19 +694,16 @@ async function paceAgentTaskPoll(sessionId: unknown, taskId: unknown, context?: 
   }
   if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
 }
-/**
- * Why a task cannot be cancelled, or undefined when it can. Any employee chat that can
- * see a task may cancel it: Allen, 2026-12-01, "They MUST have access to cancel each
- * other tasks if needed". The earlier rule (only the task's own chat, only its own
- * employee, only its latest run chat) refused teammates and audit chats and left
- * superseded tasks open. What remains is structural, not a question of who is asking.
- */
-function terminationRefusal(task: Task, employeeId: string | undefined): string | undefined {
+function agentTerminationRefusal(task: Task, employeeId: string | undefined,
+  callerSessionId: string | undefined, terminatingSessionId: string): string | undefined {
   if (!employeeId) return 'An employee chat is required to cancel a task.';
   if (task.isSystemTask) return 'System tasks cannot be cancelled.';
   if (task.kind === 'project') return 'A project is closed from its project page, not cancelled from a chat.';
   if (task.delegatedExecution?.role === 'manager')
     return 'This task is being run by another employee. Cancel it from the chat of the employee doing the work.';
+  if (callerSessionId !== terminatingSessionId ||
+      ![task.chatSessionId, task.latestRunChatSessionId].includes(terminatingSessionId))
+    return 'Agents can only terminate a task from its own task chat.';
   return undefined;
 }
 
@@ -3012,8 +3009,8 @@ this.notifyTaskCreated(
     context: ToolExecutionContext | undefined, storage: FileStorageManager, operatorCancel: boolean): Promise<CallToolResult> {
     const sessionId = operatorCancel ? task.latestRunChatSessionId ?? task.chatSessionId : args.complete_session_id as string;
     const employeeId = context?.employeeId;
-    if (!operatorCancel && sessionId) {
-      const refusal = terminationRefusal(task, employeeId);
+    if (!operatorCancel) {
+      const refusal = agentTerminationRefusal(task, employeeId, context?.sessionId, args.complete_session_id as string);
       if (refusal) return this.createErrorResult(refusal);
     }
     const resolution = args.resolution === 'duplicate' || args.resolution === 'wont_do' ? args.resolution : 'cancelled';
@@ -3118,11 +3115,9 @@ this.notifyTaskCreated(
     // The chat's to-dos and scope belong to the task's employee, who may not be the caller.
     const taskEmployeeId = getTaskDefinitionEmployeeId(task) ?? employeeId;
     if (terminatingSession) {
-      const refusal = terminationRefusal(task, employeeId);
+      const refusal = agentTerminationRefusal(task, employeeId, args._contextSessionId, terminatingSession);
       if (refusal) return this.createErrorResult(refusal);
       const { userDataPath } = container.resolve(FileStorageManager);
-      // The caller is already authorized for this task; the chat's saved record is not re-checked.
-      // (It refused with "Canonical session task access denied" whenever that record did not name the task.)
       assertTaskNotReassigning(userDataPath, task.id, terminatingSession);
       // Already ended: the person's goal (this task closed) holds, so answer success
       // and say so instead of cancelled:false, which Notifications showed as a failure.
