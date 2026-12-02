@@ -1794,6 +1794,7 @@ interface TextChatTimelineProps {
   isChatActiveOverride?: boolean;
   hasOlderHistory?: boolean;
   loadingOlderHistory?: boolean;
+  olderHistoryLoadFailed?: boolean;
   onLoadOlderHistory?: () => Promise<void> | void;
   onReadingHistoryChange?: (readingHistory: boolean) => void;
 
@@ -2209,6 +2210,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   isChatActiveOverride,
   hasOlderHistory,
   loadingOlderHistory,
+  olderHistoryLoadFailed = false,
   onLoadOlderHistory,
   onReadingHistoryChange,
 
@@ -3978,8 +3980,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     pauseTimelineFollowing,
   ]);
   const requestOlderHistoryAtStart = useCallback(() => {
+    if (olderHistoryLoadFailed && rowWindowStartRef.current === 0) return;
     void handleLoadOlderHistory();
-  }, [handleLoadOlderHistory]);
+  }, [handleLoadOlderHistory, olderHistoryLoadFailed]);
   const requestOlderHistoryRef = useRef(requestOlderHistoryAtStart);
   requestOlderHistoryRef.current = requestOlderHistoryAtStart;
   useEffect(() => {
@@ -4571,7 +4574,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             // Loaded rows outside the window: an empty boundary, never a loading label.
             <div ref={olderHistoryBoundaryRef} aria-hidden="true" className="h-px w-full" />
           ) : effectiveHasOlderHistory || effectiveLoadingOlderHistory ? (
-            <div ref={olderHistoryBoundaryRef} className="flex w-full justify-center pb-3">
+            <div ref={olderHistoryBoundaryRef} className="flex w-full items-center justify-center gap-1 pb-3">
+              {olderHistoryLoadFailed ? (
+                <span role="status" className="text-xs text-slate-500">
+                  {t('common.error.loadFailed')}
+                </span>
+              ) : null}
               <button
                 type="button"
                 onClick={() => {
@@ -4582,7 +4590,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
               >
                 {effectiveLoadingOlderHistory
                   ? t('chat.timeline.loadingOlderHistory')
-                  : t('chat.timeline.loadOlderHistory')}
+                  : olderHistoryLoadFailed ? t('common.action.retry') : t('chat.timeline.loadOlderHistory')}
               </button>
             </div>
           ) : null}

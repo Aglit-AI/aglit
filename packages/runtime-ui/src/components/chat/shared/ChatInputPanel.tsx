@@ -11,8 +11,6 @@ import {
   useMemo,
   useRef,
   useState,
-  lazy,
-  Suspense,
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 
@@ -21,6 +19,7 @@ import { ChatComposerSendIcon } from './ChatComposerSendIcon';
 import { HorizontalScrollbar } from '../../shared/HorizontalScrollbar';
 
 import analyticsService from '../../../analytics';
+import { retryTransientModuleLoad } from '../../../config/stale-chunk-recovery';
 import { useToast } from '../../../hooks/useToast';
 import { normalizePendingAttachments, useAttachmentStorageKey, useAttachmentStore } from '../../../stores/attachmentStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
@@ -36,7 +35,6 @@ import { ChatModelPicker, type ChatModelPickerProps } from './ChatModelPicker';
 import { ProviderSelectorChips, type ProviderSelectorOption } from './ProviderSelectorChips';
 import type { TodoListDialogProps } from './TodoListDialog';
 import { TodoChecklistButton } from './TodoChecklistButton';
-const TodoListDialog = lazy(() => import('./TodoListDialog').then(module => ({ default: module.TodoListDialog })));
 import {
   buildAttachmentFromFile,
   dataTransferHasFiles,
@@ -49,6 +47,8 @@ import { resolveChatInputPrimaryActionMode, shouldShowComposerVoiceAction } from
 import { notifyChatSendFailure, subscribeChatSendFailure } from './chatSendFailure';
 import { useMobileChatViewport } from './useMobileChatViewport';
 import { useMobileVoiceComposerFocus } from './useMobileVoiceComposerFocus';
+
+const loadTodoListDialog = () => retryTransientModuleLoad(() => import('./TodoListDialog'));
 
 type MobileChatLaunchIntentPayload = {
   type?: unknown;
@@ -228,8 +228,22 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     setQueueDialogOpen(true);
     void todo?.onOpenDialogRequest?.();
   };
-  const [queueDialogMounted, setQueueDialogMounted] = useState(false);
-  useEffect(() => { if (queueDialogOpen) setQueueDialogMounted(true); }, [queueDialogOpen]);
+  const [todoDialogModule, setTodoDialogModule] =
+    useState<Awaited<ReturnType<typeof loadTodoListDialog>> | null>(null);
+  useEffect(() => {
+    if (!queueDialogOpen || todoDialogModule) return;
+    let cancelled = false;
+    // Resolve the chunk outside Suspense so a cold first open can paint as soon as it loads.
+    void loadTodoListDialog().then(module => {
+      if (!cancelled) setTodoDialogModule(module);
+    }).catch(() => {
+      if (cancelled) return;
+      setQueueDialogOpen(false);
+      showError(t('common.error.loadFailed'));
+    });
+    return () => { cancelled = true; };
+  }, [queueDialogOpen, todoDialogModule, showError, t]);
+  const TodoListDialog = todoDialogModule?.TodoListDialog;
   const lastHandledTodoDialogRequestRef = useRef<{ sessionId: string; nonce: number } | null>(null);
   const lastHandledVoiceIntentRef = useRef<string | null>(null);
 
@@ -913,13 +927,13 @@ export const ChatInputPanel = memo(function ChatInputPanel({
         )}
       </div>
       {/* Todo List Dialog */}
-      {todo && (queueDialogOpen || queueDialogMounted) && (
-        <Suspense fallback={null}><TodoListDialog
+      {todo && TodoListDialog && (
+        <TodoListDialog
           isOpen={queueDialogOpen}
           onClose={handleCloseQueueDialog}
           todos={todo.queuedMessages}
           {...todo.dialogProps}
-        /></Suspense>
+        />
       )}
     </div>
   );

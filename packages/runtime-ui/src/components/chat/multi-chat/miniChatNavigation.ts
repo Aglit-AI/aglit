@@ -17,6 +17,7 @@ import {
 } from '../../../stores/webChatDockStore';
 import {
   navigateToRemoteScopedChatSession,
+  readPreferredRemoteChatSurface,
   setPreferredRemoteChatDesktopSnapshot,
   setPreferredRemoteChatSurface,
 } from '../../../utils/remoteScopedNavigation';
@@ -73,19 +74,18 @@ export function expandMiniChat(chat: MiniChatDescriptor): void {
       ? [selected]
       : Object.values(sessionStreams).filter(isDesktopStream);
   });
-  const desktopStream =
-    selected ?? candidates.find(stream => stream.status === 'running') ?? candidates[0];
-  if (chat.deviceId) {
-    setPreferredRemoteChatSurface(chat.sessionId, 'desktop');
-  }
+  const desktopStream = selected ?? candidates.find(stream => stream.status === 'running');
   if (desktopStream) {
+    if (chat.deviceId) setPreferredRemoteChatSurface(chat.sessionId, 'desktop');
     setPreferredRemoteChatDesktopSnapshot(chat.sessionId, desktopStream);
     useFocusedLiveStreamStore.getState().setSelectedStream({
       sessionId: chat.sessionId,
       streamId: desktopStream.streamId,
     });
+    requestDesktopStreamHandoff(chat, desktopStream.streamId);
+  } else if (readPreferredRemoteChatSurface(chat.sessionId) === 'desktop') {
+    setPreferredRemoteChatSurface(chat.sessionId, null);
   }
-  requestDesktopStreamHandoff(chat, desktopStream?.streamId);
   runChatPresentationTransition(() => {
     navigateToRemoteScopedChatSession(chat.sessionId, {
       fullScreen: true,
