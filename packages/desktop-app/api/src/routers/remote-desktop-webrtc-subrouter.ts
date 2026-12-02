@@ -302,37 +302,34 @@ const resolveStreamUpdatedAt = (stream: Record<string, unknown>): number => {
   return Math.max(updatedAt, timestamp);
 };
 
-const deriveRequestedStreamIdFromState = (employeeId: string, chatSessionId: string): string => {
-  const state = getStreamStateRepository().loadStateWithFrames(employeeId, chatSessionId);
-  const runningStreams = Object.values(state).filter((entry): entry is Record<string, unknown> => {
-    return (
-      Boolean(entry) &&
-      typeof entry === 'object' &&
-      typeof entry.streamId === 'string' &&
-      entry.streamId.trim().length > 0 &&
-      entry.status === 'running'
-    );
-  });
+const deriveRequestedStreamIdFromState = async (
+  employeeId: string,
+  chatSessionId: string
+): Promise<string> => {
+  const state = await getStreamStateRepository().loadStateAsync(employeeId, chatSessionId);
+  let preferred: Record<string, unknown> | undefined;
+  for (const entry of Object.values(state)) {
+    if (
+      !entry ||
+      typeof entry !== 'object' ||
+      typeof entry.streamId !== 'string' ||
+      entry.streamId.trim().length === 0 ||
+      entry.status !== 'running'
+    ) {
+      continue;
+    }
 
-  if (runningStreams.length === 0) {
-    return '';
+    const desktop = entry.appId === 'desktop';
+    const preferredDesktop = preferred?.appId === 'desktop';
+    if (
+      !preferred ||
+      (!desktop && preferredDesktop) ||
+      (desktop === preferredDesktop && resolveStreamUpdatedAt(entry) > resolveStreamUpdatedAt(preferred))
+    ) {
+      preferred = entry;
+    }
   }
-
-  const preferredStream =
-    [...runningStreams].sort((a, b) => {
-      const aAppId = typeof a.appId === 'string' ? a.appId : '';
-      const bAppId = typeof b.appId === 'string' ? b.appId : '';
-      const aIsDesktop = aAppId === 'desktop';
-      const bIsDesktop = bAppId === 'desktop';
-      if (aIsDesktop !== bIsDesktop) {
-        return aIsDesktop ? 1 : -1;
-      }
-      return resolveStreamUpdatedAt(b) - resolveStreamUpdatedAt(a);
-    })[0] ?? null;
-
-  return preferredStream && typeof preferredStream.streamId === 'string'
-    ? preferredStream.streamId.trim()
-    : '';
+  return typeof preferred?.streamId === 'string' ? preferred.streamId.trim() : '';
 };
 
 const toFiniteNumber = (value: unknown): number | null =>
@@ -980,16 +977,15 @@ export function addRemoteDesktopWebRtcRoutes(
           target: requestedTarget,
         });
         const requestEmployeeId = hostContext.employeeId;
-        const streamId =
-          hostContext.streamId ||
-          deriveRequestedStreamIdFromState(requestEmployeeId, hostContext.chatSessionId);
-
         if (!chatSessionId) {
           return res.status(400).json({ success: false, error: 'Session ID is required' });
         }
         if (validateSessionOwner && !validateSessionOwner(req, res, chatSessionId)) {
           return;
         }
+        const streamId =
+          hostContext.streamId ||
+          (await deriveRequestedStreamIdFromState(requestEmployeeId, hostContext.chatSessionId));
         if (!streamId) {
           return res.status(400).json({ success: false, error: 'streamId is required' });
         }
