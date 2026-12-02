@@ -394,6 +394,7 @@ function releaseInputs(packageName,platform,readManifest){
   // These relative/native imports are outside host-app's npm dependency graph.
   paths.add('packages/desktop-app/api/src/services/user/account-server-service.ts');
   paths.add('packages/desktop-app/api/src/services/computers/control.ts');
+  paths.add('packages/desktop-app/api/src/services/devices/operations-health-db.cjs');
   paths.add('packages/model-proxy-service/src/oauth-proxy-library.ts');
   paths.add('packages/model-proxy-service/src/grok-browser-oauth.ts');
   paths.add('packages/model-proxy-service/src/codex-account-models.ts');
