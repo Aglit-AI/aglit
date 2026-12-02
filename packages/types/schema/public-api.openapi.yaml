@@ -34,6 +34,7 @@ x-aglit-public-api-client:
     - /remote-access/api/pipelines
     - /_sites/context
     - /api/team/access
+    - /api/team/computer-transfer
     - /api/team/retire
     - /api/team/retirement
     - /api/team/membership
@@ -918,6 +919,58 @@ paths:
         '401': { description: Human authentication required }
         '403': { description: Only a non-admin can end their own membership }
         '409': { description: Refresh the changed invitation or membership }
+  /api/team/computer-transfer:
+    post:
+      operationId: transfer_team_computer
+      summary: Request or approve a computer transfer between account owners
+      description: The destination owner requests the transfer from the signed computer. The source owner approves its exact destination after the old computer access has been revoked. Leaving a source team without a manager requires explicit consent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [action, requestId, sourceTeamId, targetTeamId, deviceId, publicKey, signature]
+                  properties:
+                    action: { type: string, const: request }
+                    requestId: { type: string, format: uuid }
+                    sourceTeamId: { type: string, minLength: 1, maxLength: 128 }
+                    targetTeamId: { type: string, minLength: 1, maxLength: 128 }
+                    deviceId: { type: string, minLength: 1, maxLength: 128 }
+                    publicKey: { type: string, minLength: 1, maxLength: 8192 }
+                    signature: { type: string, minLength: 1, maxLength: 2048 }
+                - type: object
+                  additionalProperties: false
+                  required: [action, requestId, deviceId, recipientEmail, fingerprint, leaveSourceWithoutManager]
+                  properties:
+                    action: { type: string, const: approve }
+                    requestId: { type: string, format: uuid }
+                    deviceId: { type: string, minLength: 1, maxLength: 128 }
+                    recipientEmail: { type: string, format: email, maxLength: 254 }
+                    fingerprint: { type: string, pattern: '^[a-f0-9]{64}$' }
+                    leaveSourceWithoutManager: { type: boolean }
+      responses:
+        '200':
+          description: The transfer request or approval receipt
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [requestId, deviceId, targetTeamId, recipientEmail, fingerprint, status]
+                properties:
+                  requestId: { type: string, format: uuid }
+                  deviceId: { type: string }
+                  targetTeamId: { type: string }
+                  recipientEmail: { type: string, format: email }
+                  fingerprint: { type: string, pattern: '^[a-f0-9]{64}$' }
+                  status: { type: string, enum: [pending, approved] }
+        '400': { description: Invalid transfer input }
+        '401': { description: Human authentication required }
+        '403': { description: Verified team owner and matching device required }
+        '409': { description: Transfer expired, changed, or the old access remains registered }
+        '503': { description: Transfer state unavailable }
   /api/team/access:
     get:
       operationId: team_management_snapshot

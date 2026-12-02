@@ -443,6 +443,32 @@ export interface GeneratedPublicApiRoutes {
 };
     output: components['schemas']['TeamAccountPoolSnapshot'];
   };
+  '/team/computer-transfer': {
+    input: {
+  "action": string;
+  "requestId": string;
+  "sourceTeamId": string;
+  "targetTeamId": string;
+  "deviceId": string;
+  "publicKey": string;
+  "signature": string;
+} | {
+  "action": string;
+  "requestId": string;
+  "deviceId": string;
+  "recipientEmail": string;
+  "fingerprint": string;
+  "leaveSourceWithoutManager": boolean;
+};
+    output: {
+  "requestId": string;
+  "deviceId": string;
+  "targetTeamId": string;
+  "recipientEmail": string;
+  "fingerprint": string;
+  "status": "pending" | "approved";
+};
+  };
   '/team/enrollment': {
     input: {
   "teamId": string;
@@ -1761,6 +1787,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/team/computer-transfer': {
+    pathTemplate: '/team/computer-transfer',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["action","requestId","sourceTeamId","targetTeamId","deviceId","publicKey","signature","recipientEmail","fingerprint","leaveSourceWithoutManager"],
   },
   '/team/enrollment': {
     pathTemplate: '/team/enrollment',

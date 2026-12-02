@@ -12,6 +12,7 @@ import { authorizeTeamManagementActor, getTeamManagementActor } from './team-man
 import type { GmailSendEnv } from './gmail-send-service';
 import { hasGmailSendCredentials } from './gmail-send-service';
 import { setupAccountTeam } from './account-team-setup';
+import { transferTeamComputer } from './team-computer-transfer';
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { enrolledComputerIdentity, isProjectPhoneDeviceId } from './computer-identity';
 import { createPublicKey } from 'node:crypto';
@@ -55,6 +56,14 @@ teamManagementApp.use('/api/team/*', async (c, next) => {
 });
 teamManagementApp.onError((error, c) => c.json({ error: error instanceof TeamPolicyError ? error.message : 'Team access storage unavailable' },
   error instanceof TeamPolicyError ? error.status : 503));
+teamManagementApp.post('/api/team/computer-transfer', async c => {
+  if (!trustedTeamOrigin(c.req.raw)) return c.json({ error: 'Same-origin computer transfer required' }, 403);
+  const text = await c.req.text();
+  if (text.length > 12000) return c.json({ error: 'Transfer request too large' }, 400);
+  let body: unknown;
+  try { body = JSON.parse(text); } catch { return c.json({ error: 'Invalid computer transfer' }, 400); }
+  return c.json(await transferTeamComputer(c.env, getTeamManagementActor(c)!, body));
+});
 teamManagementApp.post('/api/team/setup', async c => {
   const auth = (c as import('hono').Context).get('authContext') as { source?: string } | undefined;
   if (auth?.source === 'session' && !trustedTeamOrigin(c.req.raw))

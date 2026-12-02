@@ -35,6 +35,12 @@ function commandGroups(positionals) {
   if (group === 'web') throw Error('Use aglit console.');
   if (['start','providers','team','invite'].includes(group)) throw Error('Use aglit ui, aglit models, or aglit teams. Run aglit --help.');
   if (group === 'teams') {
+    if (action === 'transfer') {
+      const [,, step, request] = positionals;
+      if (positionals.length === 3 && ['request', 'finish'].includes(step)) return ['team-transfer-' + step];
+      if (positionals.length === 4 && step === 'approve' && request) return ['team-transfer-approve', request];
+      throw Error('Use aglit teams transfer request, approve REQUEST_ID, or finish.');
+    }
     if (action === 'list' && positionals.length === 2) return ['teams'];
     if (action === 'enroll' && positionals.length === 2) return ['team-enroll'];
     if (action === 'init' && positionals.length === 2) return ['team'];

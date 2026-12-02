@@ -27,7 +27,7 @@ export function registerComputerUseNativeControl(handler: NativeControl): void {
 /** Account, registration and team actions every computer runs from its own runtime
  * (electron/computer-account-control.ts), on this machine and on a VM computer. */
 export const COMPUTER_ACCOUNT_ACTIONS: readonly string[] = ['login', 'account-server', 'account-sign-out', 'account-reset', 'register-local-device', 'enable', 'disable',
-  'open-teams', 'teams', 'register-team', 'setup-team', 'enroll-team', 'invite'];
+  'open-teams', 'teams', 'register-team', 'setup-team', 'enroll-team', 'invite', 'team-transfer-request', 'team-transfer-approve'];
 export function registerMiniComputerNativeControl(handler: (input: Record<string,string>)=>Promise<unknown>):void {
   if (!process.argv.includes('--aglit-mini-computer-cli') || process.env.AGLIT_LOCAL_GUEST !== '1')
     throw Error('Original CLI mini computer runtime required');
@@ -52,7 +52,9 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'models-grant': ['connection_id','device_id','identity_fingerprint'], 'models-revoke': ['connection_id','device_id','identity_fingerprint'],
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
     'models-test': ['connection_id', 'model_id', 'harness'],
-    'register-local-device': [], enable: ['requireTwoFactor'], disable: [], teams: [], 'open-teams': [], 'setup-team': ['name', 'teamId'], 'register-team': ['teamId', 'sourceTeamId', 'deviceId', 'accountEmail'], 'enroll-team': ['teamId', 'codes'], pipelines: [], 'open-pipelines': [], invite: ['teamId', 'email'], uninstall: [],
+    'register-local-device': [], enable: ['requireTwoFactor'], disable: [], teams: [], 'open-teams': [], 'setup-team': ['name', 'teamId'], 'register-team': ['teamId', 'sourceTeamId', 'deviceId', 'accountEmail'],
+    'team-transfer-request': ['sourceTeamId', 'targetTeamId'],
+    'team-transfer-approve': ['requestId', 'deviceId', 'recipientEmail', 'fingerprint', 'leaveSourceWithoutManager'], 'enroll-team': ['teamId', 'codes'], pipelines: [], 'open-pipelines': [], invite: ['teamId', 'email'], uninstall: [],
   };
   if (typeof input.action !== 'string' || !Object.hasOwn(fields, input.action) || Object.keys(input).some(key => key !== 'action' && !fields[input.action].includes(key)))
     throw new Error('Unknown Computer Use command or field');
