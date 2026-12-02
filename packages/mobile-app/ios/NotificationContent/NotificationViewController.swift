@@ -31,6 +31,8 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
         let suggestions = NotificationService().verifiedClarificationSuggestions(for: notification.request) ?? []
         logger.notice("Verified clarification suggestions: \(suggestions.count, privacy: .public)")
         heading.isHidden = suggestions.isEmpty
+        let height = suggestions.isEmpty ? 1 : ceil(heading.font.lineHeight) + 16
+        preferredContentSize = CGSize(width: view.bounds.width, height: height)
         guard !suggestions.isEmpty else {
             context.notificationActions = fallback
             return

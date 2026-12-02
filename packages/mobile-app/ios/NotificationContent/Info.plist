@@ -27,12 +27,14 @@
 			<key>UNNotificationExtensionCategory</key>
 			<string>session_clarification</string>
 			<key>UNNotificationExtensionInitialContentSizeRatio</key>
-			<real>0.12</real>
+			<real>0.01</real>
 		</dict>
 		<key>NSExtensionMainStoryboard</key>
 		<string>MainInterface</string>
 		<key>NSExtensionPointIdentifier</key>
 		<string>com.apple.usernotifications.content-extension</string>
 	</dict>
+	<key>RCTNewArchEnabled</key>
+	<false/>
 </dict>
 </plist>
