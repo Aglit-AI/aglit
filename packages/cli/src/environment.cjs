@@ -9,6 +9,39 @@ function current(name=process.env.AGLIT_CLI_ENVIRONMENT||'production'){
  if(!['production','dev','staging'].includes(name))throw Error('CLI environment must be production, dev or staging');
  return Object.freeze({name,identity:identities[name]||null,rootName:name==='production'?'Aglit Computer Use':'Aglit Computer Use ('+(name==='dev'?'Dev':'Staging')+')',profileName:name==='production'?'profile':identities[name].profileName,productName:name==='production'?'Aglit AI':identities[name].productName,appId:name==='production'?'ai.aglit.desktop':identities[name].appId});
 }
+const windowsProductionRootName = 'Aglit Computer Use Runtime';
+function statIfPresent(file) {
+ try { return fs.lstatSync(file); } catch (error) {
+  if (error.code !== 'ENOENT') throw error;
+ }
+}
+function isCanonicalDirectory(directory, stat) {
+ return stat.isDirectory() && !stat.isSymbolicLink() && fs.realpathSync(directory).toLowerCase() === directory.toLowerCase();
+}
+function hasInstallationMarker(root) {
+ return ['installation.json', 'installation-attempt.json'].some(name => statIfPresent(path.join(root, name)));
+}
+function installationRoot(base, name, platform = process.platform) {
+ const legacy = path.join(base, current(name).rootName);
+ if (platform !== 'win32' || name !== 'production') return legacy;
+ const separate = path.join(base, windowsProductionRootName);
+ const separateStat = statIfPresent(separate);
+ if (separateStat && !isCanonicalDirectory(separate, separateStat)) throw Error('Canonical Windows Computer Use runtime directory required');
+ const legacyStat = statIfPresent(legacy);
+ if (!legacyStat) return separate;
+ if (!isCanonicalDirectory(legacy, legacyStat)) return legacy;
+ const legacyMarked = hasInstallationMarker(legacy);
+ const separateMarked = hasInstallationMarker(separate);
+ if (legacyMarked && separateMarked) throw Error('Multiple Windows Computer Use installations were preserved');
+ if (separateMarked) return separate;
+ if (legacyMarked) return legacy;
+ const entries = fs.readdirSync(legacy, {withFileTypes:true});
+ if (entries.length !== 1 || entries[0].name !== 'native-devices' || !entries[0].isDirectory()) return legacy;
+ const identities = path.join(legacy, 'native-devices');
+ if (fs.realpathSync(identities).toLowerCase() !== identities.toLowerCase()) return legacy;
+ const records = fs.readdirSync(identities, {withFileTypes:true});
+ return records.every(record => record.isFile() && /^[a-f0-9]{64}\.json(?:\.[a-f0-9-]{36})?$/.test(record.name)) ? separate : legacy;
+}
 function configure(selected){
  // npm changes the public bin name, not process.argv[1] (which still names aglit.cjs).
  // Resolve the default from that package's own manifest before selecting a profile.
@@ -73,4 +106,4 @@ function stagingPrivateOrigin(environment,value){
   throw Error('Staging private transport requires an exact HTTPS Tailscale origin');
  return origin.origin;
 }
-module.exports={current,configure,assertDescriptor,packageMetadata,runtimeCoordinate,runtimePin,stagingPrivateOrigin,runtimeEnvironmentVersion:1};
+module.exports={current,configure,installationRoot,windowsProductionRootName,assertDescriptor,packageMetadata,runtimeCoordinate,runtimePin,stagingPrivateOrigin,runtimeEnvironmentVersion:1};

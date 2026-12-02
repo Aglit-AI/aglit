@@ -39,12 +39,15 @@ if (desktopVmDevSource && process.type === 'browser' && require('./package.json'
 
 // Establish the signed environment before the supervisor selects profiles or ports.
 let scopedComputerUseRoot;
+let physicalComputerUseRoot;
 if (process.versions.electron && !process.defaultApp && process.resourcesPath) {
   const environmentEntry = path.join(process.resourcesPath, 'app.asar.unpacked',
     'dist-electron', 'desktop-app', 'electron', 'desktop-environment.js');
   try {
     if (require('./package.json').aglitDesktopEnvironment) {
       ({ scopedComputerUseRoot } = require(path.join(path.dirname(environmentEntry), 'computer-use-environment.js')));
+    } else if (process.platform === 'win32' && fs.existsSync(environmentEntry) && !process.argv.includes('--aglit-mini-computer-cli')) {
+      ({ physicalComputerUseRoot } = require(path.join(path.dirname(environmentEntry), 'computer-use-environment.js')));
     }
     if (fs.existsSync(environmentEntry)) require(environmentEntry);
     else if (require('./package.json').aglitDesktopEnvironment || process.env.AGLIT_DESKTOP_ENVIRONMENT)
@@ -54,7 +57,7 @@ if (process.versions.electron && !process.defaultApp && process.resourcesPath) {
     throw error;
   }
 }
-const computerUseRoot = scopedComputerUseRoot || path.join(process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
+const computerUseRoot = scopedComputerUseRoot || physicalComputerUseRoot || path.join(process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
   process.platform === 'win32' ? process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming') : path.join(os.homedir(), '.config'), 'Aglit Computer Use');
 const computerUseRequested = process.argv.includes('--computer-use') || process.execPath.startsWith(path.join(computerUseRoot, 'runtime') + path.sep);
 if (computerUseRequested && process.env.AGLIT_DESKTOP_ENVIRONMENT && !scopedComputerUseRoot)

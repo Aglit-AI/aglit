@@ -14,6 +14,7 @@ import { prepareUserModelConnectionBroker, registerUserModelConnectionPreparatio
 import { validateModelOperation } from '../api/src/routers/model-connections-router';
 import fs from 'node:fs';
 import path from 'node:path';
+import { physicalComputerUseRoot } from './computer-use-environment';
 import { container } from 'tsyringe';
 import { BaseRouter } from '../api/src/utils/base-router';
 import { FileStorageManager } from '../api/src/services/core/file-storage-manager';
@@ -72,7 +73,8 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   const root = path.dirname(profile);
   const scope = require('../shared/desktop-environment.cjs').packagedDescriptor();
   const rootName = scope ? 'Aglit Computer Use (' + (scope.environment === 'staging' ? 'Staging' : 'Dev') + ')' : 'Aglit Computer Use';
-  if (path.basename(root) !== rootName || path.basename(profile) !== (scope?.profileName || 'profile') ||
+  const separateWindowsRuntime = process.platform === 'win32' && !scope && root === physicalComputerUseRoot;
+  if ((path.basename(root) !== rootName && !separateWindowsRuntime) || path.basename(profile) !== (scope?.profileName || 'profile') ||
       fs.realpathSync(root) !== root || fs.lstatSync(profile).isSymbolicLink())
     throw new Error('Dedicated Computer Use installation profile required');
   const development = require('../shared/computer-use-development.cjs').readComputerUseDevelopment();
