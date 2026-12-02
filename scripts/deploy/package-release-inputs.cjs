@@ -91,6 +91,7 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/native-pnpm-store.cjs',
  'scripts/deploy/native-pnpm-store.py',
  'scripts/deploy/npm-desktop-runtime-release.cjs',
+ 'scripts/deploy/pipeline-release-snapshot.cjs',
  'scripts/deploy/npm-desktop-runtime.schema.json',
  'scripts/deploy/npm-publishing-client.cjs',
  'scripts/deploy/npm-runtime-contract.cjs',
