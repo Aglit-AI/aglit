@@ -62,6 +62,10 @@ export function rememberEnrollmentRefusal(key: string, now = Date.now()): void {
   refusedEnrollmentUntil.set(key, now + REFUSED_ENROLLMENT_RETRY_MS);
 }
 let currentScope: string | undefined;
+function privateDeviceClientKey(origin: URL, deps: Pick<Parameters<typeof requestPrivateDevice>[0], 'endpoint' | 'nativeDeviceOnly'>) {
+  const { device_id, identity_fingerprint } = deps.endpoint;
+  return JSON.stringify([origin.origin, device_id, identity_fingerprint, deps.nativeDeviceOnly === true]);
+}
 type PrivateTransferPhase = 'identity' | 'device-admission' | 'key-read' | 'enrollment' | 'bootstrap' | 'reauthorize' | 'send' | 'download' | 'decode' | 'total' | 'entered';
 let privateTimingWindow = 0, privateTimingCount = 0;
 const privateTimingEntered = new Set<string>();
@@ -91,6 +95,8 @@ export async function requestPrivateDevice(deps: {
   rememberRecoveryCertificate?(ownerId: string, certificate: RemoteClientEnrollment): Promise<void>;
   routeParameters?: { employeeId: string };
   nativeRuntimeOperation?: unknown;
+  /** Project shares require the enrolled computer's signing key. */
+  nativeDeviceOnly?: boolean;
 }, operation: 'syncProviderAccountFolder' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync' | 'listAgents' | 'executeAgentTool' | 'codexMemoryBackend' | 'publishCodexMemorySnapshot' | 'exchangeTaskReassignment' | 'listFolderSyncCatalog' | 'nativeRuntimeRequest', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }, options?: { foreground?: boolean }): Promise<Response> {
   const nativeOperation = operation === 'nativeRuntimeRequest'
     ? prepareNativeRuntimeOperation(deps.nativeRuntimeOperation, deps.endpoint.device_id) : undefined;
@@ -125,10 +131,11 @@ export async function requestPrivateDevice(deps: {
   const consoleUrl = new URL(buildRemoteBrowserRoutePath('deviceHome', { deviceId: deps.endpoint.device_id }), deps.consoleOrigin ?? original.origin).href;
   const scope = JSON.stringify([owner.ownerId,owner.email,owner.sessionId ?? '',deviceIdentity.fingerprint]);
   if (currentScope !== scope) { clients.clear(); currentScope = scope; }
-  const cacheKey = JSON.stringify([original.origin,deps.endpoint.device_id,deps.endpoint.identity_fingerprint]);
-  const approved = await deps.approvedClient?.(owner.ownerId);
+  const cacheKey = privateDeviceClientKey(original, deps);
+  const approved = deps.nativeDeviceOnly ? undefined : await deps.approvedClient?.(owner.ownerId);
   // Once this computer revoked the shared key, only its own per-computer client is presented.
-  const recovery = await deps.recoveryClient?.(owner.ownerId) ?? undefined;
+  // Project traffic uses the original device key and its own authenticated session.
+  const recovery = deps.nativeDeviceOnly ? undefined : await deps.recoveryClient?.(owner.ownerId) ?? undefined;
   const chosen = recovery ?? approved ?? undefined;
   const grantSignature = recovery
     ? 'recovery:' + recovery.identity.clientInstanceId + ':' + (recovery.certificate?.signature ?? '')
@@ -205,7 +212,7 @@ export async function requestPrivateDevice(deps: {
           // needs the computer's local code. Never present the refused key again.
           if ((raw?.enrollmentRevoked === true ||
               options?.foreground && raw?.reason === 'enrollment_pairing_required') &&
-              verification?.enrollment && deps.startRecovery) {
+              verification?.enrollment && !deps.nativeDeviceOnly && deps.startRecovery) {
             await deps.startRecovery(owner.ownerId, held.clientId);
             if (clients.get(cacheKey) === held) clients.delete(cacheKey);
             throw new RemoteModelAuthenticationRequired(undefined, consoleUrl);
@@ -371,7 +378,7 @@ export async function openPrivateSshWebSocket(deps: Parameters<typeof requestPri
   const owner = await deps.identity(); await deps.assertDevice(deps.endpoint.device_id);
   const origin = new URL(deps.origin);
   if (origin.protocol !== 'https:' && !(process.env.NODE_ENV === 'development' && origin.protocol === 'http:' && origin.hostname === '127.0.0.1')) throw Error('Secure Aglit origin required');
-  const client = clients.get(JSON.stringify([origin.origin, deps.endpoint.device_id, deps.endpoint.identity_fingerprint]));
+  const client = clients.get(privateDeviceClientKey(origin, deps));
   const identity = await readRemoteDeviceIdentity(PathManager.getUserDataPath());
   if (!client?.auth || currentScope !== JSON.stringify([owner.ownerId, owner.email, owner.sessionId ?? '', identity.fingerprint])) throw Error('Verify and prepare the SSH endpoint first');
   const url = new URL('/remote-access/api' + buildRuntimeApiPath('streamSshTunnel', {}), origin);
