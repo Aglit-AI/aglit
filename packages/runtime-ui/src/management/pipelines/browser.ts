@@ -55,16 +55,23 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const proofUrls = new Set<string>();
   function clearProofUrls() { for (const url of proofUrls) URL.revokeObjectURL(url); proofUrls.clear(); }
   const visible = () => active && document.visibilityState === 'visible';
-  const readNotifiedTarget = () => {
+  type PipelineLink = { pipelineId: string; runId: string } &
+    ({ attemptId: string; nodeKey?: never } | { nodeKey: string; attemptId?: never });
+  const readNotifiedTarget = (): PipelineLink | null => {
     const params = new URLSearchParams(window.location.search);
     const deviceId = params.get('pipelineDeviceId') ?? params.get('deviceId'), pipelineId = params.get('pipelineId');
     const runId = params.get('pipelineRunId'), attemptId = params.get('pipelineAttemptId');
     const identifier = (value: string | null): value is string =>
       Boolean(value && /^[A-Za-z0-9._:-]{1,200}$/.test(value));
-    return validDeviceId(deviceId) && identifier(pipelineId) && identifier(runId) && identifier(attemptId)
-      ? { pipelineId: 'device:' + deviceId + ':' + pipelineId, runId, attemptId } : null;
+    if (!validDeviceId(deviceId) || !identifier(pipelineId) || !identifier(runId)) return null;
+    const target = { pipelineId: 'device:' + deviceId + ':' + pipelineId, runId };
+    if (identifier(attemptId)) return { ...target, attemptId };
+    const nodeKey = params.get('pipelineNodeKey');
+    return nodeKey && nodeKey.length <= 200 && /^[A-Za-z0-9._:-]+(?:\/[A-Za-z0-9._:-]+)*$/.test(nodeKey)
+      ? { ...target, nodeKey } : null;
   };
   let notifiedTarget = readNotifiedTarget();
+  let revealedStage: PipelineLink | null = null;
   let selectedPage: string | null = notifiedTarget?.pipelineId ?? null;
   const pageKey = (route: PipelinePageRoute) => route.pipelineId || route.packageName || route.name;
   const page = () => pageRoutes.find(route => pageKey(route) === selectedPage);
@@ -420,6 +427,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       .filter(Boolean).join(' · ');
     const card = withIcon(stageCard(name, status, text, current && attempt?.status === 'running'), stageKind(step, workflow));
     if (workflow) card.classList.add('workflow-child');
+    if (notifiedTarget?.nodeKey === step.id && notifiedTarget.pipelineId === view.definition.id &&
+        view.run && notifiedTarget.runId === view.run.id) {
+      markLinkedStage(card, view, step, view.run);
+    }
     const body = element('div', undefined, 'stage-body');
     append(body, renderTargetMetadata(view, step.id));
     if (!workflow && view.management) append(body, renderCandidates(view, step));
@@ -712,8 +723,46 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   }
   const notifiedReads = new Set<string>(), notifiedErrors = new Map<string, string>();
   const openedNotifiedAttempts = new Set<string>();
-  function renderNotifiedAttempt(view: Queue) {
-    const target = notifiedTarget!, key = target.runId + ':' + target.attemptId;
+  function markLinkedStage(card: HTMLElement, view: Queue, step: Step, run: Run) {
+    const subject = view.management?.stageCandidates?.[step.id]?.find(candidate => candidate.sourceCommit === run.sourceCommit)?.subject;
+    append(card, element('small', 'Commit ' + short(run.sourceCommit) + (subject ? ' · ' + subject : ''), 'workflow-detail linked-stage-source'));
+    card.classList.add('linked-pipeline-stage'); card.tabIndex = 0;
+    const target = notifiedTarget;
+    if (!target || revealedStage === target) return;
+    requestAnimationFrame(() => {
+      if (!active || notifiedTarget !== target || revealedStage === target || !card.getClientRects().length) return;
+      revealedStage = target;
+      card.classList.add('linked-pipeline-stage-flash');
+      card.focus({ preventScroll: true });
+      card.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    });
+  }
+  function renderLinkedStage(view: Queue, target: PipelineLink & { nodeKey: string }) {
+    const panel = element('section', undefined, 'release-workflow');
+    panel.setAttribute('aria-label', 'Linked Pipeline step');
+    const saved = view.run?.id === target.runId ? { run: view.run, steps: view.definition.steps, attempts: view.attempts }
+      : runDetails.get(target.runId);
+    if (!saved || saved.run.pipelineId !== target.pipelineId) {
+      readLinkedRun(panel, target, 'Pipeline step');
+      return panel;
+    }
+    const step: Step | undefined = saved.steps.find(item => item.id === target.nodeKey);
+    if (!step) {
+      append(panel, element('p', 'This step is unavailable in the linked run.', 'muted'));
+      return panel;
+    }
+    const attempt = saved.attempts.filter(item => item.stepId === step.id).sort((a, b) => b.attempt - a.attempt)[0];
+    const status = attempt ? attemptStatus(attempt) : step.commandState === 'skipped' ? 'Skipped'
+      : step.commandState === 'pending' && step.manualApproval && !step.promoted && !saved.run.cancelRequestedAt &&
+        view.management?.gates[step.id] === false ? 'Awaiting approval'
+      : step.commandState === 'pending' ? 'Pending' : 'Not recorded';
+    const card = withIcon(stageCard(stepName(step), status, ''), stageKind(step, false));
+    markLinkedStage(card, view, step, saved.run);
+    append(panel, card);
+    return panel;
+  }
+  function renderNotifiedAttempt(view: Queue, target: PipelineLink & { attemptId: string }) {
+    const key = target.runId + ':' + target.attemptId;
     const panel = element('section', undefined, 'release-workflow');
     panel.setAttribute('aria-label', 'Workflow result');
     append(panel, element('h2', 'Workflow result'));
@@ -732,10 +781,15 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       append(card, renderLogs(attempt, view.runnerId)); append(panel, card);
       return panel;
     }
+    readLinkedRun(panel, target, 'Workflow result');
+    return panel;
+  }
+  function readLinkedRun(panel: HTMLElement, target: PipelineLink, label: string) {
+    const key = target.runId + ':' + (target.attemptId ?? target.nodeKey);
     const error = notifiedErrors.get(key);
-    append(panel, element('p', error || 'Reading the original workflow result…', 'muted'));
+    append(panel, element('p', error || 'Reading the original ' + label.toLowerCase() + '…', 'muted'));
     if (error) {
-      const retry = element('button', 'Retry workflow result'); retry.type = 'button';
+      const retry = element('button', 'Retry ' + label.toLowerCase()); retry.type = 'button';
       retry.onclick = () => { notifiedErrors.delete(key); render(); }; append(panel, retry);
     } else if (!notifiedReads.has(key)) {
       notifiedReads.add(key);
@@ -744,18 +798,18 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
           const value = await api('run', undefined, '', { pipelineId: target.pipelineId, runId: target.runId }) as RunDetail;
           if (value.run.id !== target.runId || value.run.pipelineId !== target.pipelineId ||
               !Array.isArray(value.attempts) || value.attempts.some(item => item.runId !== target.runId))
-            throw Error('The original workflow result could not be confirmed.');
+            throw Error('The original ' + label.toLowerCase() + ' could not be confirmed.');
           if (runDetails.size >= 32) runDetails.delete(runDetails.keys().next().value!);
           runDetails.set(target.runId, value);
         } catch (error) {
-          notifiedErrors.set(key, error instanceof Error ? error.message : 'Workflow result unavailable.');
+          notifiedErrors.set(key, error instanceof Error ? error.message : label + ' unavailable.');
         } finally {
           notifiedReads.delete(key);
-          if (active && notifiedTarget?.runId === target.runId && notifiedTarget?.attemptId === target.attemptId) render();
+          if (active && notifiedTarget?.pipelineId === target.pipelineId && notifiedTarget.runId === target.runId &&
+              notifiedTarget.attemptId === target.attemptId && notifiedTarget.nodeKey === target.nodeKey) render();
         }
       });
     }
-    return panel;
   }
   function pipelineState(selected: PipelinePageRoute) {
     const views = pipelines.filter(view => selected.pipelineId ? view.definition.id === selected.pipelineId : view.definition.packageName === selected.packageName), blockers: string[] = [];
@@ -872,7 +926,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const { views, blockers, label, style } = pipelineState(selected);
     const selectedTarget = notifiedTarget;
     const notifiedView = selectedTarget && views.find(view => view.definition.id === selectedTarget.pipelineId);
-    if (notifiedView) append(detail, renderNotifiedAttempt(notifiedView));
+    if (notifiedView && selectedTarget?.attemptId) append(detail, renderNotifiedAttempt(notifiedView, selectedTarget));
     badge.textContent = label; badge.title = blockers.join(' '); badge.className = 'status cd-badge ' + style;
     if (blockers.length) { const reasons = element('ul', undefined, 'muted'); reasons.setAttribute('aria-label', 'Continuous deployment blockers'); for (const reason of blockers) append(reasons, element('li', reason)); append(detail, reasons); }
     {
@@ -891,6 +945,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       }
       appendProgression(flow, branches);
       append(detail, flow);
+      if (notifiedView && selectedTarget?.nodeKey &&
+          !flow.querySelector('.linked-pipeline-stage')?.getClientRects().length) {
+        detail.insertBefore(renderLinkedStage(notifiedView, selectedTarget), flow);
+      }
     }
     const history = element('details', undefined, 'pipeline-history'); history.open = openHistoryPages.has(pageKey(selected));
     history.ontoggle = () => { if (history.open) openHistoryPages.add(pageKey(selected)); else openHistoryPages.delete(pageKey(selected)); };
@@ -940,11 +998,12 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   }
   function navigate() { render(); }
   listen('popstate', () => {
+    const previous = notifiedTarget;
     notifiedTarget = readNotifiedTarget();
     if (notifiedTarget) {
       selectedPage = notifiedTarget.pipelineId;
-      openedNotifiedAttempts.delete(notifiedTarget.runId + ':' + notifiedTarget.attemptId);
-    }
+      if (notifiedTarget.attemptId) openedNotifiedAttempts.delete(notifiedTarget.runId + ':' + notifiedTarget.attemptId);
+    } else if (previous) selectedPage = null;
     render();
   });
   listen('aglit:pipeline-access-revoked', () => {
@@ -964,7 +1023,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     markReadModelStale(); render();
     if (pending) refreshAfterConnection = true; else void refresh();
   });
-  back.onclick = event => { event.preventDefault(); selectedPage = null; render(); };
+  back.onclick = event => { event.preventDefault(); notifiedTarget = null; selectedPage = null; render(); };
   listen('pagehide', () => { active = false; stopReads(); clearProofUrls(); });
   listen('pageshow', event => {
     active = true;

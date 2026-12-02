@@ -331,10 +331,12 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
     historyScope?.employeeId === routeState.employeeId &&
     historyScope.sessionId === (routeState.sessionId ?? trimString(url.searchParams.get('sessionId')))
     ? trimString(historyScope.deviceId) : null;
+  const linkedPipelineDeviceId = isProjectsPage && url.searchParams.get('view') === 'pipelines' &&
+    url.searchParams.has('pipelineNodeKey') ? trimString(url.searchParams.get('pipelineDeviceId')) : null;
   // An employee route's query may select a peripheral, so it cannot bootstrap
   // the runtime. A new document resolves the employee through the account roster.
   const deviceId = routeState.employeeId ? employeeRouteDevice
-    : (isProjectsPage ? trimString(projectScope?.deviceId) : routeState.deviceId ?? queryDeviceId) ??
+    : (isProjectsPage ? trimString(projectScope?.deviceId) ?? linkedPipelineDeviceId : routeState.deviceId ?? queryDeviceId) ??
       trimString(defaultPageScope?.deviceId) ?? getNativeRemoteDeviceId();
   // The private local chat keeps its selection in this exact history entry,
   // without putting native employee metadata in the public URL. Reloading the
@@ -401,6 +403,12 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
       for (const key of ['pipelineDeviceId', 'pipelineId', 'pipelineRunId', 'pipelineAttemptId']) {
         const value = sourceUrl.searchParams.get(key);
         if (value && /^[A-Za-z0-9._:-]{1,200}$/.test(value)) url.searchParams.set(key, value);
+      }
+      const nodeKey = sourceUrl.searchParams.get('pipelineNodeKey');
+      if (nodeKey && nodeKey.length <= 200 && /^[A-Za-z0-9._:-]+(?:\/[A-Za-z0-9._:-]+)*$/.test(nodeKey)) {
+        url.searchParams.set('pipelineNodeKey', nodeKey);
+        const project = sourceUrl.searchParams.get('project');
+        if (project && project.length <= 4096) url.searchParams.set('project', project);
       }
       url.hash = sourceUrl.hash;
     }
