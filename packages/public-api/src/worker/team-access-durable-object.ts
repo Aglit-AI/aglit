@@ -2,7 +2,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { accountTeamDirectory, type TeamDefinition } from './team-access-catalog';
 import type { TeamAccessEnv } from './team-access-state';
-import { AccountTeamDirectory, type TeamDirectoryActor, type TeamDirectoryOperation } from './account-team-directory';
+import { AccountTeamDirectory, type TeamDirectoryOperation } from './account-team-directory';
 import type { TransferDirectoryOperation, TransferDirectoryResult } from './account-computer-transfers';
 import {
   TeamAccessState,
