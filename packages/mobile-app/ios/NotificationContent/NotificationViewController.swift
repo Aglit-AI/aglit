@@ -1,12 +1,40 @@
 import UIKit
 import UserNotifications
 import UserNotificationsUI
+import os
 
 final class NotificationViewController: UIViewController, UNNotificationContentExtension {
+    private let logger = Logger(subsystem: "ai.aglit.mobile.NotificationContent", category: "Clarification")
+    private let heading = UILabel()
+    private var fallbackActions: [UNNotificationAction]?
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        heading.text = "Suggested replies"
+        heading.font = .preferredFont(forTextStyle: .subheadline)
+        heading.adjustsFontForContentSizeCategory = true
+        heading.textColor = .secondaryLabel
+        heading.isHidden = true
+        heading.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(heading)
+        NSLayoutConstraint.activate([
+            heading.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
+            heading.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
+            heading.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+        ])
+    }
+
     func didReceive(_ notification: UNNotification) {
         guard let context = extensionContext else { return }
-        let reply = context.notificationActions.first { $0.identifier == "reply" }
+        let fallback = fallbackActions ?? context.notificationActions
+        fallbackActions = fallback
         let suggestions = NotificationService().verifiedClarificationSuggestions(for: notification.request) ?? []
+        logger.notice("Verified clarification suggestions: \(suggestions.count, privacy: .public)")
+        heading.isHidden = suggestions.isEmpty
+        guard !suggestions.isEmpty else {
+            context.notificationActions = fallback
+            return
+        }
         let actions = suggestions.enumerated().map { index, title in
             UNNotificationAction(
                 identifier: "reply_suggestion_\(index)",
@@ -14,6 +42,6 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
                 options: [.authenticationRequired, .foreground]
             )
         }
-        context.notificationActions = actions + (reply.map { [$0] } ?? [])
+        context.notificationActions = actions + fallback.filter { $0.identifier == "reply" }
     }
 }
