@@ -2705,6 +2705,12 @@ export const useWebRtcLiveStreamViewer = ({
         }
       }
 
+      const flushPendingViewerIceCandidates = () => {
+        if (offerSubmitted || !isCurrentWebRtcInstance(instanceToken, peer)) return;
+        offerSubmitted = true;
+        pendingViewerIceCandidates.splice(0).forEach(submitViewerIceCandidate);
+      };
+
       const submitOffer = async () => {
         if (!offerSdp) throw new Error('Failed to create WebRTC offer SDP');
         const offerController = new AbortController();
@@ -2760,9 +2766,7 @@ export const useWebRtcLiveStreamViewer = ({
         } finally {
           if (viewerStartupRequestRef.current === offerController) viewerStartupRequestRef.current = null;
         }
-        if (!isCurrentWebRtcInstance(instanceToken, peer)) return;
-        offerSubmitted = true;
-        pendingViewerIceCandidates.splice(0).forEach(submitViewerIceCandidate);
+        flushPendingViewerIceCandidates();
       };
 
       webRtcSinceRef.current = standby?.since ?? 0;
@@ -2856,6 +2860,8 @@ export const useWebRtcLiveStreamViewer = ({
                   type: 'answer',
                   sdp: sanitizeRemoteAnswerSdp(applyIceSdpPolicy(rawSdp, 'host')),
                 });
+                // The host has the offer even if the submission response is still pending.
+                flushPendingViewerIceCandidates();
                 recordViewerDebugStep('answer-applied', {
                   webrtcSessionId,
                   signalingState: peer.signalingState,
