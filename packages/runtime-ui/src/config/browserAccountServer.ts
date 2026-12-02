@@ -54,6 +54,12 @@ async function restoreBrowserSession(origin: string): Promise<NativeAccountSessi
  return result;
 }
 
+/** Wait on the selected account's existing cookie-to-session restoration. */
+export async function restoreCurrentBrowserAccountServerSession(): Promise<void> {
+ const origin=browserAccountServerOrigin();
+ if(origin)await restoreBrowserSession(origin);
+}
+
 export function clearBrowserAccountServerSession(){sessionStorage.removeItem(SESSION);restoreAttempt=undefined;restoreEpoch++;}
 /** Adopt only the selected installation's verified account response. */
 export function saveBrowserAccountServerSession(origin:string,value:NativeAccountSession){
