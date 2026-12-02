@@ -7098,6 +7098,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         compactSizing={useUniversalWindowedSizing}
         hasOlderHistory={hasOlderHistory}
         loadingOlderHistory={loadingOlderHistory}
+        olderHistoryLoadFailed={activeHistoryState?.olderLoadFailed}
         onLoadOlderHistory={loadOlderHistory}
         onReadingHistoryChange={props.onReadingHistoryChange}
         taskActionCard={taskActionCard}
