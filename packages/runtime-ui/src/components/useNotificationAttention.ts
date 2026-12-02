@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { useTeamInvitations } from '../hooks/useTeamInvitations';
 import { oversightKey, type OpenTodoChat, type OversightItem, type ReviewChat } from './approvalOversightModel';
 import type { ApprovalOversightDialogProps } from './ApprovalOversightDialog';
+import { useWebChatDockStore } from '../stores/webChatDockStore';
 
 /** Requests the viewer cannot decide (another person must) wait at the end of the list. */
 const undecidable = (row: OversightItem) => 'canApprove' in row && row.canApprove === false;
@@ -11,6 +12,22 @@ export type AttentionEntry =
   | { kind: 'stuck'; key: string; row: OpenTodoChat }
   | { kind: 'review'; key: string; row: ReviewChat }
   | { kind: 'invitation'; key: string; row: ReturnType<typeof useTeamInvitations>['invitations'][number] };
+
+type TaskNotice = Extract<AttentionEntry, { kind: 'stuck' | 'review' }>;
+const dismissalLimit = 200;
+const dismissalStorageKey = (scope: string) => 'aglit.task-notification-dismissals.v1:' + scope;
+const taskNoticeKey = (entry: TaskNotice) =>
+  JSON.stringify([entry.key, entry.row.raisedAt ?? entry.row.lastReplyAt ?? entry.row.finishedAt ?? null]);
+
+function readDismissals(scope: string | null): readonly string[] {
+  if (!scope) return [];
+  try {
+    const keys: unknown = JSON.parse(window.localStorage.getItem(dismissalStorageKey(scope)) ?? '[]');
+    return Array.isArray(keys) ? keys.filter((key): key is string => typeof key === 'string').slice(-dismissalLimit) : [];
+  } catch {
+    return [];
+  }
+}
 
 const stuckKey = (row: OpenTodoChat) => JSON.stringify(['stuck', row.deviceId, row.employeeId, row.sessionId]);
 const reviewKey = (row: ReviewChat) => JSON.stringify(['review', row.deviceId, row.employeeId, row.sessionId, row.taskId]);
@@ -51,6 +68,9 @@ function useSteadyQueue<T extends { key: string }>(entries: readonly T[], handle
 export function useNotificationAttention(
   { items, todoChats = [], reviewChats = [], teamInvitations, isOpen }: Pick<ApprovalOversightDialogProps, 'items' | 'todoChats' | 'reviewChats' | 'teamInvitations' | 'isOpen'>,
 ) {
+  const accountScope = useWebChatDockStore(state => state.accountScopeKey);
+  const [dismissalState, setDismissalState] = useState(() => ({ scope: accountScope, keys: readDismissals(accountScope) }));
+  const dismissed = dismissalState.scope === accountScope ? dismissalState.keys : readDismissals(accountScope);
   const [resolved, setResolved] = useState<Set<string>>(() => new Set());
   const requests = items.filter(item => !resolved.has(oversightKey(item)))
     .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
@@ -70,6 +90,17 @@ export function useNotificationAttention(
   // can decide, stopped employees, finished work to review, then requests another
   // person must decide; anything arriving later joins the end.
   const handled = useRef(new Set<string>());
+  const dismissTaskNotice = (entry: TaskNotice) => {
+    const key = taskNoticeKey(entry);
+    const keys = [...dismissed.filter(existing => existing !== key), key].slice(-dismissalLimit);
+    handled.current.add(entry.key);
+    setDismissalState({ scope: accountScope, keys });
+    if (accountScope) {
+      try {
+        window.localStorage.setItem(dismissalStorageKey(accountScope), JSON.stringify(keys));
+      } catch { /* Keep the dismissal in memory if storage is unavailable. */ }
+    }
+  };
   const invitations = teamInvitations?.invitations ?? [];
   const arrived: AttentionEntry[] = [
     ...invitations.map(row => ({ kind: 'invitation' as const, key: `invitation:${row.teamId}`, row })),
@@ -78,6 +109,9 @@ export function useNotificationAttention(
     ...reviewChats.filter(row => !hiddenReviews.has(reviewKey(row))).map(row => ({ kind: 'review' as const, key: reviewKey(row), row })),
     ...requests.filter(undecidable).map(request),
   ];
-  const { queue: attention, shown: onScreen } = useSteadyQueue(arrived, handled, isOpen);
-  return { attention, onScreen, handled, pendingActions, retryRequests, setResolved, setHiddenReviews, setHiddenStuck, invitations, actionCount: arrived.length };
+  const visible = arrived.filter(entry => (entry.kind !== 'stuck' && entry.kind !== 'review') ||
+    !dismissed.includes(taskNoticeKey(entry)));
+  const { queue: attention, shown: onScreen } = useSteadyQueue(visible, handled, isOpen);
+  return { attention, onScreen, handled, pendingActions, retryRequests, setResolved, setHiddenReviews, setHiddenStuck,
+    dismissTaskNotice, invitations, actionCount: visible.length };
 }

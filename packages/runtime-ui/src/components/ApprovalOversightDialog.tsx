@@ -247,7 +247,7 @@ export function ApprovalOversightDialog({ items, todoChats, reviewChats, ...prop
 export function NotificationAttentionDialog({
   isOpen, onClose, loading = false, teamInvitations, notice, onDecision, onResolved, onTodoChatChanged, attentionState,
 }: Omit<ApprovalOversightDialogProps, 'items' | 'todoChats' | 'reviewChats'> & { attentionState: ReturnType<typeof useNotificationAttention> }) {
-  const { attention, onScreen, handled, pendingActions, retryRequests, setResolved, setHiddenReviews, setHiddenStuck, invitations, actionCount } = attentionState;
+  const { attention, onScreen, handled, pendingActions, retryRequests, setResolved, setHiddenReviews, setHiddenStuck, dismissTaskNotice, invitations, actionCount } = attentionState;
   const [tab, setTab] = useState<'attention' | 'deploys' | 'updates' | 'settings'>('attention');
   const [settingsOpened, setSettingsOpened] = useState(false);
   // Decisions run behind the next card, so no card waits on a send.
@@ -375,6 +375,17 @@ export function NotificationAttentionDialog({
       footer={tab === 'attention' ? <>
         <div ref={setActionFooter} className="empty:hidden px-4 pb-2 sm:px-6" />
         {attentionNotice.notice && <p role="status" className="min-h-7 max-w-full break-words px-4 text-xs font-medium text-[var(--aglit-color-secondary)]">{attentionNotice.notice}</p>}
+        {(selected?.kind === 'stuck' || selected?.kind === 'review') && <button
+          type="button"
+          className="self-center min-h-9 px-3 text-xs text-[var(--aglit-color-secondary)] underline-offset-4 hover:underline focus-visible:underline"
+          disabled={sendingReply || pendingActions.current.has(selected.key)}
+          onClick={() => {
+            if (inFlight.current) return;
+            dismissTaskNotice(selected);
+            setSelectedKey(adjacentRequest(1)?.key);
+            attentionNotice.flash('Notification dismissed on this device.');
+          }}
+        >Dismiss notification</button>}
         {selected && attention.length > 1 && <NotificationPager index={selectedIndex} total={attention.length}
           disabled={Boolean(busy || sendingReply || invitationBusy)} onNavigate={navigateRequest} />}
       </> : undefined}
