@@ -3,6 +3,7 @@ import type { TeamAccessDurableObject } from './team-access-durable-object';
 import type { TeamAccessEnv } from './team-access-state';
 import type { TeamDirectoryActor, TeamDirectoryOperation } from './account-team-directory';
 import { readRequestDeviceRetirement } from './request-kv';
+import { TRANSFERRED_COMPUTER_ENROLLMENT } from './team-access-catalog-shared';
 export type { TeamDefinition } from './team-access-catalog-shared';
 
 export function computerTransferDirectory(env: TeamAccessEnv) {
@@ -23,17 +24,21 @@ export async function accountTeamDirectory(env: TeamAccessEnv, operation: TeamDi
 // across requests.
 const retiredPairs = new Map<string, string>();
 const RETIRED_PAIR_LIMIT = 4096;
-export async function retiredEnrollment(env: TeamAccessEnv, ownerId: string, deviceId: string) {
+export async function retiredEnrollment(env: TeamAccessEnv, ownerId: string, deviceId: string, fingerprint?: string) {
   if (!env.TEAM_ACCESS_STATE) throw Error('Account team directory unavailable');
   const key = ownerId + '\n' + deviceId;
   const retired = retiredPairs.get(key);
   if (retired) return retired;
   const namespace = env.TEAM_ACCESS_STATE;
-  const teamId = await readRequestDeviceRetirement(namespace, key, () => {
-    const registry = namespace.get(namespace.idFromName('account-teams:v1')) as unknown as DurableObjectStub<TeamAccessDurableObject>;
-    return registry.retiredEnrollment(ownerId, deviceId);
+  const checkKey = fingerprint === undefined ? key : key + '\n' + fingerprint;
+  const teamId = await readRequestDeviceRetirement(namespace, checkKey, () => {
+    const registry = computerTransferDirectory(env);
+    return fingerprint === undefined
+      ? registry.retiredEnrollment(ownerId, deviceId)
+      : registry.retiredEnrollment(ownerId, deviceId, fingerprint);
   });
-  if (typeof teamId === 'string' && teamId) {
+  // A transferred computer can be transferred back to its previous owner.
+  if (teamId && teamId !== TRANSFERRED_COMPUTER_ENROLLMENT) {
     if (retiredPairs.size >= RETIRED_PAIR_LIMIT) retiredPairs.clear();
     retiredPairs.set(key, teamId);
   }

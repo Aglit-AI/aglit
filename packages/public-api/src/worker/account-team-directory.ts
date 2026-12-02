@@ -1,5 +1,5 @@
 import type { DurableObjectState } from '@cloudflare/workers-types';
-import type { TeamDefinition } from './team-access-catalog-shared';
+import { TRANSFERRED_COMPUTER_ENROLLMENT, type TeamDefinition } from './team-access-catalog-shared';
 import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
 import { createHash } from 'node:crypto';
 import { AccountComputerTransfers } from './account-computer-transfers';
@@ -47,12 +47,15 @@ export class AccountTeamDirectory {
     sql.exec('CREATE TABLE IF NOT EXISTS account_retired_team_owners (team_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL)');
     this.initialized = true;
   }
-  retiredEnrollment(ownerId: string, deviceId: string): string | null {
+  retiredEnrollment(ownerId: string, deviceId: string, fingerprint?: string): string | null {
     this.initialize();
     const rows = this.ctx.storage.sql.exec<{team_id: string}>(
       'SELECT d.team_id FROM account_retired_devices d JOIN account_retired_team_owners t ON t.team_id=d.team_id WHERE d.device_id=? AND t.owner_id=?',
       deviceId, ownerId);
-    return [...rows][0]?.team_id ?? null;
+    const retiredTeamId = [...rows][0]?.team_id;
+    if (retiredTeamId) return retiredTeamId;
+    return fingerprint !== undefined && !this.transfers.mayUseIdentity(deviceId, ownerId, fingerprint)
+      ? TRANSFERRED_COMPUTER_ENROLLMENT : null;
   }
   async run(operation: TeamDirectoryOperation): Promise<TeamDefinition[]> {
     const fields: Record<TeamDirectoryOperation['action'], string[]> = {

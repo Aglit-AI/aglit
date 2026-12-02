@@ -1,3 +1,5 @@
+export const TRANSFERRED_COMPUTER_ENROLLMENT = '!transferred-computer';
+
 export type TeamDefinition = {
   kind?: 'personal' | 'managed';
   /** One-time backfill from the retired owner-list catalog. */
