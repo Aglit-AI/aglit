@@ -210,6 +210,7 @@ export const applyCorsHeaders = (
         'X-Aglit-Encrypted',
         'X-Aglit-Device-Status',
         'Retry-After',
+        'Server-Timing',
         'X-Aglit-Request-Nonce',
         'X-Aglit-Request-Signature',
         'X-Aglit-Remote-Session',

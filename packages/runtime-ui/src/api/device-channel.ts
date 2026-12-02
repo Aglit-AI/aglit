@@ -1,6 +1,6 @@
 /**
- * Device data channel (Console side). Every Console request to a device travels over one
- * WebSocket to the Public API instead of its own HTTPS request. The Public API runs each
+ * Device data channel (Console side). Device data can share a WebSocket to the Public
+ * API. WebRTC signaling uses the existing HTTPS connection. The Public API runs each
  * message through the same authenticated pipeline as HTTP, so headers, request signing and
  * end-to-end payload encryption are unchanged. See docs/remote-access/device-data-channel.md.
  */
@@ -32,7 +32,7 @@ const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 // Must match the Public API's HTTP-only list: the remote-session handshake sets cookies.
 const HTTP_ONLY_PATH =
   /^\/remote-access\/api\/(?:auth(?:\/|$)|sessions(?:\/auth)?$|channel$|voice\/ws$|ssh\/stream$)/;
-// Media setup must not share a socket with chat history and asset bodies.
+// Startup must not wait for a WebSocket handshake. HTTPS keeps the same signed and encrypted requests.
 const DESKTOP_SIGNALING_PATH =
   /^\/remote-access\/api\/chats(?:\/[^/]+)?\/remote-desktop\/webrtc\/(?:connect|sessions(?:\/[^/]+\/(?:offer|answer|events|ice))?)\/?$/;
 
@@ -56,7 +56,7 @@ type Channel = {
   idleTimer?: ReturnType<typeof setTimeout>;
 };
 
-/** Open sockets per origin, CSRF token and purpose; the first in each pool stays idle. */
+/** Open sockets per origin and CSRF token; the first in each pool stays idle. */
 const pools = new Map<string, Channel[]>();
 const load = (channel: Channel) => channel.pending.size + channel.reserved;
 let nextId = 1;
@@ -89,7 +89,7 @@ export const isDeviceChannelUrl = (input: RequestInfo | URL): boolean => {
   let url: URL;
   try { url = resolveUrl(input); } catch { return false; }
   return url.protocol === 'https:' && url.pathname.startsWith('/remote-access/api/') &&
-    !HTTP_ONLY_PATH.test(url.pathname);
+    !HTTP_ONLY_PATH.test(url.pathname) && !DESKTOP_SIGNALING_PATH.test(url.pathname);
 };
 
 const failAll = (channel: Channel, error: unknown) => {
@@ -139,24 +139,23 @@ subscribeMobileAppBackground(backgrounded => {
 });
 
 /** Pick a socket with room for one more request (reserving it), opening one if needed. */
-const acquireChannel = (origin: string, csrf: string, desktopSignaling: boolean): Channel => {
-  const authKey = origin + '\n' + csrf + '\n';
-  const key = authKey + (desktopSignaling ? 'desktop-signaling' : 'default');
-  // Sockets for an older CSRF token finish their requests and close across both pools.
+const acquireChannel = (origin: string, csrf: string): Channel => {
+  const key = origin + '\n' + csrf;
+  // Sockets for an older CSRF token finish their existing requests before closing.
   for (const [otherKey, pool] of [...pools])
-    if (otherKey.startsWith(origin + '\n') && !otherKey.startsWith(authKey))
+    if (otherKey.startsWith(origin + '\n') && otherKey !== key)
       for (const other of [...pool]) retire(other);
   const now = Date.now();
   for (const existing of [...(pools.get(key) ?? [])])
     if (existing.socket.readyState > WebSocket.OPEN || now - existing.openedAt >= MAX_SOCKET_AGE_MS) retire(existing);
   let channel = (pools.get(key) ?? []).find(candidate => load(candidate) < MAX_REQUESTS_PER_SOCKET);
-  if (!channel) channel = openChannel(origin, key, authKey);
+  if (!channel) channel = openChannel(origin, key);
   if (channel.idleTimer) { clearTimeout(channel.idleTimer); channel.idleTimer = undefined; }
   channel.reserved += 1;
   return channel;
 };
 
-const openChannel = (origin: string, key: string, authKey: string): Channel => {
+const openChannel = (origin: string, key: string): Channel => {
   const socket = new WebSocket(origin.replace(/^https:/, 'wss:') + CHANNEL_PATH, [CHANNEL_PROTOCOL]);
   const pending = new Map<number, Pending>();
   const channel: Channel = {
@@ -181,10 +180,9 @@ const openChannel = (origin: string, key: string, authKey: string): Channel => {
     if (!entry) return;
     if (message.t === 'res') {
       const status = message.status as number;
-      // Both pools opened with the same cookies. Retire all of them on an auth refusal.
+      // Retire every socket opened with these cookies on an auth refusal.
       if (AUTH_REFUSED_STATUSES.has(status)) {
-        for (const [poolKey, members] of [...pools])
-          if (poolKey.startsWith(authKey)) for (const member of [...members]) retire(member);
+        for (const member of [...(pools.get(key) ?? [])]) retire(member);
         retire(channel);
       }
       const headers = new Headers(message.headers as [string, string][]);
@@ -246,7 +244,7 @@ export async function channelFetch(input: RequestInfo | URL, init?: RequestInit)
   // Let the platform serialize every body type (JSON, FormData, Blob...) and its content type.
   const request = new Request(input instanceof Request ? input : resolveUrl(input), { ...init, signal: undefined });
   const url = new URL(request.url);
-  const channel = acquireChannel(url.origin, currentCsrfCookie(), DESKTOP_SIGNALING_PATH.test(url.pathname));
+  const channel = acquireChannel(url.origin, currentCsrfCookie());
   try {
     await channel.ready;
     if (channel.socket.readyState !== WebSocket.OPEN) throw transportError();
@@ -321,11 +319,13 @@ export async function deviceFetch(input: RequestInfo | URL, init?: RequestInit, 
   if (knownUpdate && knownUpdate.retryAt > Date.now()) {
     return desktopUpdateResponse(knownUpdate.retryAt - Date.now(), method);
   }
+  const measureRelay = (overChannel || DESKTOP_SIGNALING_PATH.test(path)) &&
+    (Boolean(operationFamily) || !/\/tools(?:\/|$)/.test(path));
   const start = performance.now();
   try {
     const response = overChannel ? await channelFetch(input, init) : await fetch(input, init);
     // Tool calls include the OpEx reporter itself. Keeping them out here avoids telemetry feedback.
-    if (overChannel && (operationFamily || !/\/tools(?:\/|$)/.test(path))) {
+    if (measureRelay) {
       recordRelayTiming(path, performance.now() - start, response, operationFamily);
     }
     const retryDelay = deviceId ? readRelayDesktopUpdateDelay(response) : null;
@@ -335,9 +335,9 @@ export async function deviceFetch(input: RequestInfo | URL, init?: RequestInit, 
     noteDesktopUpdate(deviceId, retryDelay, authGeneration);
     return desktopUpdateResponse(retryDelay, method);
   } catch (error) {
-    const timedOut = operationFamily === 'tasks' && signal?.aborted &&
-      signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError';
-    if (overChannel && (!signal?.aborted || timedOut) && (operationFamily || !/\/tools(?:\/|$)/.test(path))) {
+    const timedOut = (operationFamily === 'tasks' || DESKTOP_SIGNALING_PATH.test(path)) &&
+      signal?.aborted && signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError';
+    if (measureRelay && (!signal?.aborted || timedOut)) {
       recordRelayTiming(path, performance.now() - start, undefined, operationFamily, timedOut ? 'timeout' : undefined);
     }
     throw error;
