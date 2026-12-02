@@ -22,7 +22,7 @@ import { OverlayLayerContext } from './overlayLayer';
 import { isMobileLayoutViewport } from '../constants/responsiveLayout';
 
 type AnchoredMenuSide = 'top' | 'bottom';
-type AnchoredMenuAlign = 'start' | 'end';
+type AnchoredMenuAlign = 'start' | 'center' | 'end';
 
 interface AnchoredMenuProps {
   isOpen: boolean;
@@ -154,7 +154,9 @@ export function AnchoredMenu({
       const panelWidth = panel.offsetWidth || 220;
       const panelHeight = panel.offsetHeight || 240;
 
-      const leftBase = align === 'start' ? rect.left : rect.right - panelWidth;
+      const leftBase = align === 'center'
+        ? rect.left + (rect.width - panelWidth) / 2
+        : align === 'start' ? rect.left : rect.right - panelWidth;
       const minLeft = viewportLeft + viewportPadding;
       const maxLeft = Math.max(
         minLeft,
@@ -303,7 +305,7 @@ export function AnchoredMenu({
                   maxWidth: `calc(100vw - ${viewportPadding * 2}px)`,
                   maxHeight: 'inherit',
                   // Grow out of the button that opened the menu.
-                  transformOrigin: `${(position?.side ?? side) === 'top' ? 'bottom' : 'top'} ${align === 'start' ? 'left' : 'right'}`,
+                  transformOrigin: `${(position?.side ?? side) === 'top' ? 'bottom' : 'top'} ${align === 'center' ? 'center' : align === 'start' ? 'left' : 'right'}`,
                   ['--aglit-pop-y' as string]: (position?.side ?? side) === 'top' ? '4px' : '-4px',
                 }
           }
