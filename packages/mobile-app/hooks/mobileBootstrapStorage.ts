@@ -6,8 +6,6 @@ export type MobileBootstrapStorageKeys = {
   oauthProvider: string;
   publicSessionId: string;
   csrfToken: string;
-  remoteSessionToken: string;
-  remoteSessionId: string;
   remoteSessionMap: string;
   activeRemoteDevice: string;
   clientInstance: string;
@@ -15,52 +13,45 @@ export type MobileBootstrapStorageKeys = {
   encryptionKeys: string;
 };
 
-export const readMobileBootstrapStorage = async (
+export const readMobileBootstrapStorage = (
   keys: MobileBootstrapStorageKeys,
   readItem: (key: string) => Promise<string | null>
 ) => {
-  const [
-    storedRefreshToken,
-    storedEmail,
-    storedProvider,
-    storedPublicSessionId,
-    storedCsrfToken,
-    storedRemoteSessionToken,
-    storedRemoteSessionId,
-    storedSessionMap,
-    storedActiveDeviceId,
-    storedClientInstanceId,
-    storedSigningKeys,
-    storedEncryptionKeys,
-  ] = await Promise.all([
+  // The account probe only needs these two values. Start both groups together.
+  const publicSession = Promise.all([
+    readItem(keys.publicSessionId),
+    readItem(keys.csrfToken),
+  ]).then(([storedPublicSessionId, storedCsrfToken]) => ({ storedPublicSessionId, storedCsrfToken }));
+  const remaining = Promise.all([
     readItem(keys.refreshToken),
     readItem(keys.userEmail),
     readItem(keys.oauthProvider),
-    readItem(keys.publicSessionId),
-    readItem(keys.csrfToken),
-    readItem(keys.remoteSessionToken),
-    readItem(keys.remoteSessionId),
     readItem(keys.remoteSessionMap),
     readItem(keys.activeRemoteDevice),
     readItem(keys.clientInstance),
     readItem(keys.signingKeys),
     readItem(keys.encryptionKeys),
-  ]);
-
-  return {
+  ]).then(([
     storedRefreshToken,
     storedEmail,
     storedProvider,
-    storedPublicSessionId,
-    storedCsrfToken,
-    storedRemoteSessionToken,
-    storedRemoteSessionId,
     storedSessionMap,
     storedActiveDeviceId,
     storedClientInstanceId,
     storedSigningKeys,
     storedEncryptionKeys,
-  };
+  ]) => ({
+    storedRefreshToken,
+    storedEmail,
+    storedProvider,
+    storedSessionMap,
+    storedActiveDeviceId,
+    storedClientInstanceId,
+    storedSigningKeys,
+    storedEncryptionKeys,
+  }));
+
+  return { publicSession, remaining };
 };
 
 /** Cached routing never grants access. Restore only this account's locally pinned material. */

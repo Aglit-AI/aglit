@@ -41,10 +41,8 @@ function useMobileEmployeeRuntime() {
   return bridge;
 }
 
-export function MobileComputerEmployees({ onClose, includeRemote = true, showLocalManagement = true, inventory, onSelectRemote }: {
+export function MobileComputerEmployees({ onClose, includeRemote = true, showLocalManagement = true, inventory }: {
   onClose(): void; includeRemote?: boolean; showLocalManagement?: boolean; inventory?: EmployeeDeviceInventoryState;
-  /** Switch to a remote employee inside this Console, reusing the one WebView. */
-  onSelectRemote?(deviceId: string): void;
 }) {
   const bridge = useMobileEmployeeRuntime();
   const [managing, setManaging] = useState(false);
@@ -98,12 +96,11 @@ export function MobileComputerEmployees({ onClose, includeRemote = true, showLoc
       },
       removalKind: 'registration',
       ...(bridge.removeRemote ? { delete: (id: string) => bridge.removeRemote!({ id }) } : {}),
-      // Reuse this Console like the web picker; the native page is only for shells without it.
-      select: async id => { if (onSelectRemote) onSelectRemote(id); else await bridge.selectRemote!({ id }); },
+      select: id => bridge.selectRemote!({ id }),
       ...(bridge.editRemote ? { edit: (id: string) => bridge.editRemote!({ id }) } : {}),
     };
     return [local, ...other, remote];
-  }, [bridge, includeRemote, showLocalManagement, onSelectRemote]);
+  }, [bridge, includeRemote, showLocalManagement]);
   return <>{sources.map(source => source.label === 'Other phone employees' ? <div key={source.label}>
     <button type="button" aria-expanded={managing} className="min-h-11 px-3 text-xs underline" onClick={() => setManaging(value => !value)}>Manage phone employees</button>
     {managing && <ComputerEmployeeOptions source={source} onClose={onClose} />}

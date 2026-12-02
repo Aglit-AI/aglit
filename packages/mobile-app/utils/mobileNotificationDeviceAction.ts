@@ -43,13 +43,18 @@ function readAttachments(value: unknown): ProviderStreamPublicInput['attachments
 }
 
 export function parseMobileNotificationDeviceAction(input: unknown): NotificationAction {
-  const { type, id, operation, deviceId, scopeId, employeeId, sessionId, taskId, message, clientMessageId, attachments } = asRecord(input);
+  const fields = asRecord(input);
+  const { type, id, operation, deviceId, scopeId, employeeId, sessionId, eventId, taskId, message, clientMessageId, attachments } = fields;
   if (type !== 'nativeNotificationDeviceAction' || !isId(id) || !isId(deviceId) ||
       !isId(scopeId) || !isId(employeeId)) throw invalidAction();
   const scope = { deviceId, scopeId, employeeId, requestId: id };
   if (operation === 'completeTask' && isId(taskId) && sessionId === undefined) return { ...scope, operation, taskId };
   if (!isId(sessionId)) throw invalidAction();
   if (operation === 'chatMetadata') return { ...scope, operation, sessionId };
+  if (operation === 'presentation' && isId(eventId) &&
+      Object.keys(fields).every(key => ['type', 'id', 'operation', 'deviceId', 'scopeId', 'employeeId', 'sessionId', 'eventId'].includes(key))) {
+    return { ...scope, operation, sessionId, eventId };
+  }
   if (operation === 'sendMessage' && isId(clientMessageId) && typeof message === 'string' && message.length <= 200_000) {
     const files = readAttachments(attachments);
     if (message.trim() || files?.length) return { ...scope, operation, sessionId, message, clientMessageId, attachments: files };
@@ -63,6 +68,13 @@ export async function executeMobileNotificationDeviceAction(
   const { operation, deviceId, scopeId, employeeId } = action;
   const client = createRuntimeApiClient({ baseUrl: getContext().runtimeBaseUrl, context: 'remote' });
   const query = { deviceId, employeeId };
+  if (operation === 'presentation') {
+    const { sessionId, eventId } = action;
+    return performVerifiedMobileDeviceRequest(scopeId, deviceId, {
+      method: 'GET', sessionId, timeoutMs: 8_000,
+      path: client.url(RuntimeApiEndpoint.GET_CHAT_NOTIFICATION_PRESENTATION, { sessionId, eventId }, { query }),
+    }, getContext);
+  }
   if (operation === 'chatMetadata') {
     const { sessionId } = action;
     const payload = await performVerifiedMobileDeviceRequest(scopeId, deviceId, {

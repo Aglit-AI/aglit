@@ -39,7 +39,7 @@ const screens: Record<string, unknown> = {
 
 const queryClient = new QueryClient();
 queryClient.setQueryData(['stuck-employee-destinations', device, employee], {
-  employees: [['preview-colleague', { name: 'Jules', deviceId: 'preview-colleague-device' }]], unavailable: [],
+  employees: [['preview-colleague', { name: 'Jules', deviceId: 'preview-colleague-device' }]], blocked: [], unavailable: [],
 });
 for (const [sessionId, screen] of Object.entries(screens)) {
   queryClient.setQueryData(['notification-chat-screen', device, employee, sessionId], screen);
@@ -48,6 +48,9 @@ for (const [sessionId, screen] of Object.entries(screens)) {
 const requestedAt = new Date(Date.now() - 4 * 60_000).toISOString();
 const said = (sessionId: string, lines: Array<['user' | 'assistant', string]>) => lines.map(([role, content], index) => ({
   id: `${sessionId}-m${index}`, role, content, timestamp: new Date(Date.now() - (lines.length - index) * 90_000).toISOString(),
+  ...(role === 'user' && sessionId === 'preview-review' ? { metadata: {
+    author: { kind: 'user', id: 'preview-requester', displayName: 'Jordan' },
+  } } : {}),
 }));
 const transcripts: Record<string, Array<['user' | 'assistant', string]>> = {
   'preview-approval': [['user', 'Ship the motion changes to dev-swarm once the type-check passes.'],
@@ -59,6 +62,7 @@ const transcripts: Record<string, Array<['user' | 'assistant', string]>> = {
   'preview-stuck': [['user', 'Polish the UI motion and publish it.'],
     ['assistant', 'The motion tokens are in and the dialog uses them. I’ll verify the commit scope now.']],
   'preview-review': [['user', 'Find the largest folders and clear old caches.'],
+    ['user', 'Please include the disk space after cleanup.'],
     ['assistant', '**Done.** Listed the 10 largest folders and cleared 6 GB of caches.']],
 };
 const chat = (sessionId: string, extra: Record<string, unknown>) => ({

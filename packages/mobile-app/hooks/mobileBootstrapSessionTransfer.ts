@@ -31,7 +31,15 @@ export async function requestMobileBootstrapPublicSession(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), BOOTSTRAP_SESSION_TRANSFER_TIMEOUT_MS);
   try {
-    const response = await client.request('/users/me', {}, { ...options, signal: controller.signal });
+    const response = await client.request('/users/me', {}, {
+      ...options,
+      signal: controller.signal,
+      fetch: (input, init) => {
+        const url = new URL(String(input));
+        url.searchParams.set('view', 'identity');
+        return fetch(url.toString(), init);
+      },
+    });
     let payload: { user?: { email?: unknown } } | null = null;
     if (response.ok) {
       try {

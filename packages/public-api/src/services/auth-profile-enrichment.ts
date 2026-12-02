@@ -10,7 +10,13 @@ const AUTH_PROFILE_PATHS = new Set([
   '/auth/session/sync',
 ]);
 
-export const shouldLoadOptionalAuthUserProfile = (pathname: string): boolean => {
+export const isAccountIdentityView = (pathname: string, view: string | undefined): boolean => {
+  const path = pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+  return view === 'identity' && (path === '/me' || path === '/api/users/me');
+};
+
+export const shouldLoadOptionalAuthUserProfile = (pathname: string, view?: string): boolean => {
+  if (isAccountIdentityView(pathname, view)) return false;
   if (AUTH_PROFILE_PATHS.has(pathname)) return true;
   if (pathname.length > 1 && pathname.endsWith('/')) {
     return AUTH_PROFILE_PATHS.has(pathname.slice(0, -1));

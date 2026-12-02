@@ -1,6 +1,5 @@
 import { RemoteConnectionFailureDetails } from './components/RemoteConnectionFailureDetails';
 import { NativeWorkspaceBoundary } from './components/setup/NativeWorkspaceBoundary';
-import { DesktopWebPage } from './pages/DesktopWebPage';
 import { NativeAppLinkHandoff } from './components/NativeAppLinkHandoff';
 import { nativeAppRouteLink } from './utils/nativeAppLinks';
 import { detectMobileEmbed } from './utils/mobileEmbed';
@@ -38,7 +37,6 @@ import { ToastContainer } from './components/ToastNotification';
 import { UpdateDialogContainer } from './components/UpdateDialog';
 import { AgentConfigDialogHost } from './components/aglit/AgentConfigDialogHost';
 import { Dialog } from './components/Dialog';
-import { UniversalChatDock } from './components/chat/multi-chat/UniversalChatDock';
 import { StartupPhaseStatus } from './components/StartupPhaseStatus';
 import { getDesktopVmSetupBridge } from './components/setup/customerSetupBridge';
 const LocalEmployeeSetupPage = lazy(() => import('./components/setup/LocalEmployeeSetupPage').then(module => ({ default: module.LocalEmployeeSetupPage })));
@@ -94,6 +92,8 @@ import { buildRemoteWorkspaceHomepageLoginUrl } from './utils/remoteWorkspaceAut
 import { type SetupStepKey } from './utils/setupChecks';
 
 // Load secondary pages only when the user opens them.
+const DesktopWebPage = lazy(() => import('./pages/DesktopWebPage').then(module => ({ default: module.DesktopWebPage })));
+const UniversalChatDock = lazy(() => import('./components/chat/multi-chat/UniversalChatDock').then(module => ({ default: module.UniversalChatDock })));
 const AgentModelsSettings = lazy(() => import('./components/settings/AgentModelSettingsPanel').then(module => ({ default: module.AgentModelsSettings })));
 const RemoteTwoFactorPage = lazy(() => import('./pages/RemoteTwoFactorPage').then(module => ({ default: module.RemoteTwoFactorPage })));
 
@@ -230,7 +230,9 @@ export default function App(props: AppProps = {}) {
   const [privateNativeSurface] = useState(() =>
     Boolean(mobileNativeRuntimeBridge()) || isPrivateNativeRuntimeView()
   );
-  if (typeof window !== 'undefined' && !privateNativeSurface && !isElectronDesktopContext() && new URLSearchParams(window.location.search).get('desktopWeb') === '1') return <DesktopWebPage />;
+  if (typeof window !== 'undefined' && !privateNativeSurface && !isElectronDesktopContext() && new URLSearchParams(window.location.search).get('desktopWeb') === '1') {
+    return <React.Suspense fallback={<StartupPhaseStatus label="Opening desktop" />}><DesktopWebPage /></React.Suspense>;
+  }
   if (privateNativeSurface) return <NativeWorkspaceBoundary><AppShell {...props} remoteScoped={false} /><RemoteAccountSettings /></NativeWorkspaceBoundary>;
   // Hosted entry pages share employee authentication and never bootstrap a local desktop.
   const isHostedBrowser =
@@ -302,7 +304,9 @@ function RemoteScopedApp() {
   }, [dockAccountScopeKey]);
   const retainedChatDock =
     dockAccountScopeKey ? (
-      <UniversalChatDock accountScopeKey={dockAccountScopeKey} />
+      <React.Suspense fallback={null}>
+        <UniversalChatDock accountScopeKey={dockAccountScopeKey} />
+      </React.Suspense>
     ) : null;
   const shouldRedirectBrowserHostedRemoteLogin =
     !isElectronDesktopContext() &&
@@ -1932,7 +1936,9 @@ function AppShell({
 
       {!remoteScoped && !isPrivateNativeRuntimeView() ? <RemoteAccountSettings /> : null}
 
-      {!remoteScoped ? <UniversalChatDock accountScopeKey={dockAccountScopeKey} /> : null}
+      {!remoteScoped ? (
+        <React.Suspense fallback={null}><UniversalChatDock accountScopeKey={dockAccountScopeKey} /></React.Suspense>
+      ) : null}
       <AgentConfigDialogHost />
 
       {/* Error Toast Container */}

@@ -2,7 +2,12 @@ import { memo, useEffect, useRef, useState } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { buildEmployeeChatPath, RuntimeApiEndpoint, type RuntimeApi, type PushNotificationAuditRecord } from '@aglit-ai/types';
 
+import {
+  getNativeRemoteDeviceId, hasNativeNotificationPresentation, isNativeRemoteSessionContext, requestNativeNotificationPresentation,
+} from '@aglit-ai/public-api-client/browser-native-bootstrap';
+
 import { runtimeAPI } from '../api/runtime-api';
+import { localDeviceId } from '../api/local-device-transport';
 import { CONSOLE_LIST_PAGE_SIZE } from '../constants/listPagination';
 
 import { createDesktopPublicApiClient } from '../lib/publicApiClient';
@@ -34,17 +39,22 @@ const notificationTitle: Record<PushNotificationAuditRecord['type'], string> = {
 async function loadPresentation(row: PushNotificationAuditRecord, signal: AbortSignal) {
   const target = row.attention;
   if (!target?.eventId) return;
-  const content = await runtimeAPI.instance.requestEndpoint(RuntimeApiEndpoint.GET_CHAT_NOTIFICATION_PRESENTATION, {
-    input: {
-      deviceId: target.deviceId,
-      employeeId: target.employeeId,
-      sessionId: target.sessionId,
-      eventId: target.eventId,
-    },
-    transport: 'http',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
-  });
-  if (typeof content?.title === 'string' && typeof content.body === 'string') return content;
+  const { deviceId, employeeId, sessionId, eventId } = target;
+  // A native WebView can sign requests for the selected computer. Its native
+  // notification bridge can also reach other verified originating computers.
+  const useNativeRead = isNativeRemoteSessionContext() && deviceId !== localDeviceId() &&
+    (hasNativeNotificationPresentation() || deviceId !== getNativeRemoteDeviceId());
+  const content = (useNativeRead
+    ? await requestNativeNotificationPresentation({ deviceId, signal }, { operation: 'presentation', employeeId, sessionId, eventId })
+    : await runtimeAPI.instance.requestEndpoint(RuntimeApiEndpoint.GET_CHAT_NOTIFICATION_PRESENTATION, {
+        input: { deviceId, employeeId, sessionId, eventId },
+        transport: 'http',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+      })) as Partial<RuntimeApi.GetChatNotificationPresentationOutput> | null;
+  if (typeof content?.title === 'string' && typeof content.body === 'string') {
+    const { title, body, imageAssetUri } = content;
+    return { title, body, ...(typeof imageAssetUri === 'string' ? { imageAssetUri } : {}) };
+  }
 }
 
 /** Reads the authenticated user's durable history and resolves private text on its owning device. */
@@ -131,8 +141,11 @@ const NotificationRow = memo(function NotificationRow({ row, identityKey, accoun
           const details = presentation.data;
           const redacted = row.body === privatePushBody;
           const title = details?.title ?? (redacted ? notificationTitle[row.type] : row.title);
-          const body = details?.body || (redacted
-            ? (presentation.isPending ? 'Loading notification details…' : 'Notification details are unavailable on the original device.')
+          const needsAppUpdate = (presentation.error as { status?: number } | null)?.status === 426;
+          const body = details?.body ?? (redacted
+            ? (needsAppUpdate ? 'Update Aglit to view notification details from other computers.'
+              : presentation.isFetching ? 'Loading notification details…'
+                : 'Notification details are unavailable on the original device.')
             : row.body);
           const image = details?.imageAssetUri ?? (redacted ? undefined : row.imageUrl);
           const imageSrc = typeof image === 'string' && target && image.startsWith(`/session-assets/${encodeURIComponent(target.employeeId)}/${encodeURIComponent(target.sessionId)}/`) &&
@@ -144,7 +157,7 @@ const NotificationRow = memo(function NotificationRow({ row, identityKey, accoun
               <h3 className="min-w-0 break-words text-xs font-medium text-[var(--aglit-color-secondary)]">{title || 'Notification'}</h3>
               <time className="block text-xs text-[var(--aglit-color-secondary)]" title={new Date(row.createdAt).toLocaleString()} dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</time>
             </div>
-            {presentation.isError && <button type="button" className={`${button} mt-2`} disabled={presentation.isFetching}
+            {presentation.isError && !needsAppUpdate && <button type="button" className={`${button} mt-2`} disabled={presentation.isFetching}
               onClick={() => void presentation.refetch()}>Try loading details again</button>}
             {(body || imageSrc) && <ExpandableText text={body} title={title || 'Notification'} image={imageSrc ? { src: imageSrc, alt: 'Notification proof' } : undefined} className="mt-1 text-sm leading-5 text-[var(--aglit-color-text)]">
 

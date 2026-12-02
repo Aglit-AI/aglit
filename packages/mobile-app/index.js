@@ -1,3 +1,4 @@
+import './utils/mobileStartupTrace';
 import { registerRootComponent } from 'expo';
 import App from './App';
 

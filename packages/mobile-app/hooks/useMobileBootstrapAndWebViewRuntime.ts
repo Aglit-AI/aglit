@@ -443,28 +443,13 @@ true;
     const bootstrap = async () => {
       const bootstrapStartedAt = Date.now();
       try {
-        const {
-          storedRefreshToken,
-          storedEmail,
-          storedProvider,
-          storedPublicSessionId,
-          storedCsrfToken,
-          storedRemoteSessionToken,
-          storedRemoteSessionId,
-          storedSessionMap,
-          storedActiveDeviceId,
-          storedClientInstanceId,
-          storedSigningKeys,
-          storedEncryptionKeys,
-        } = await readMobileBootstrapStorage(
+        const storage = readMobileBootstrapStorage(
           {
             refreshToken: refreshTokenStorageKey,
             userEmail: userEmailStorageKey,
             oauthProvider: oauthProviderStorageKey,
             publicSessionId: PUBLIC_SESSION_ID_STORAGE_KEY,
             csrfToken: csrfTokenStorageKey,
-            remoteSessionToken: remoteSessionTokenStorageKey,
-            remoteSessionId: remoteSessionIdStorageKey,
             remoteSessionMap: remoteSessionMapStorageKey,
             activeRemoteDevice: activeRemoteDeviceStorageKey,
             clientInstance: clientInstanceStorageKey,
@@ -473,9 +458,35 @@ true;
           },
           SecureStore.getItemAsync
         );
+        const startStoredSessionProbe = (sessionId: string, csrfToken: string | null) => {
+          const client = createMobilePublicApiClient(apiBaseUrl);
+          const headers = buildStoredPublicSessionHeaders(sessionId, csrfToken);
+          console.info('[bootstrap] public session probe started', { elapsedMs: Date.now() - bootstrapStartedAt });
+          const pending = probeBootstrapPublicSession(client, { headers, credentials: 'omit' })
+            .then(result => result, error => ({ error }));
+          return { client, headers, pending, sessionId, csrfToken };
+        };
+        // The probe can run while the keychain reads the remaining values.
+        // Credentials are still published through the existing bootstrap path.
+        const earlyProbe = storage.publicSession.then(({ storedPublicSessionId, storedCsrfToken }) => {
+          const sessionId = publicSessionIdRef.current || storedPublicSessionId?.trim();
+          return sessionId
+            ? startStoredSessionProbe(sessionId, csrfTokenRef.current || storedCsrfToken)
+            : null;
+        }).catch(() => null);
+        const [{ storedPublicSessionId, storedCsrfToken }, {
+          storedRefreshToken,
+          storedEmail,
+          storedProvider,
+          storedSessionMap,
+          storedActiveDeviceId,
+          storedClientInstanceId,
+          storedSigningKeys,
+          storedEncryptionKeys,
+        }] = await Promise.all([storage.publicSession, storage.remaining]);
         console.info('[bootstrap] secure storage restored', {
           durationMs: Date.now() - bootstrapStartedAt,
-          readCount: 12,
+          readCount: 10,
           concurrency: 'parallel',
         });
 
@@ -507,24 +518,6 @@ true;
         if (restoredPublicAuthMaterial) {
           setAccessTokenVersion((version: number) => version + 1);
         }
-        // Start this independent public check before restoring device encryption.
-        // Rendering still awaits its result; early rejection is captured until then.
-        const storedSessionProbe = publicSessionIdRef.current
-          ? (() => {
-              const client = createMobilePublicApiClient(apiBaseUrl);
-              const headers = buildStoredPublicSessionHeaders(
-                publicSessionIdRef.current,
-                csrfTokenRef.current
-              );
-              const pending = probeBootstrapPublicSession(client, { headers, credentials: 'omit' })
-                .then(
-                  result => result,
-                  error => ({ error })
-                );
-              return { client, headers, pending };
-            })()
-          : null;
-
         if (storedSessionMap) {
           try {
             const parsed = JSON.parse(storedSessionMap);
@@ -816,16 +809,22 @@ true;
           await refreshAccessToken();
           return true;
         };
-        const canRestoreCookieBackedSession = Boolean(publicSessionIdRef.current);
+        const earlySession = await earlyProbe;
+        const sessionId = publicSessionIdRef.current;
+        const csrfToken = csrfTokenRef.current;
+        const cookieSession = !sessionId ? null
+          : earlySession?.sessionId === sessionId && earlySession?.csrfToken === csrfToken
+            ? earlySession
+            : startStoredSessionProbe(sessionId, csrfToken);
 
-        if (canRestoreWithStoredRefreshToken && !canRestoreCookieBackedSession) {
+        if (canRestoreWithStoredRefreshToken && !cookieSession) {
           await restoreWithStoredRefreshToken();
-        } else if (canRestoreCookieBackedSession) {
-          const publicApiClient = storedSessionProbe!.client;
-          const cookieHeaders = storedSessionProbe!.headers;
+        } else if (cookieSession) {
+          const { client: publicApiClient, headers: cookieHeaders } = cookieSession;
 
           try {
-            const probe = await storedSessionProbe!.pending;
+            const probe = await cookieSession.pending;
+            if (publicSessionIdRef.current !== sessionId) return;
             if ('error' in probe) throw probe.error;
             const response = probe.response;
             if (!response.ok) {
