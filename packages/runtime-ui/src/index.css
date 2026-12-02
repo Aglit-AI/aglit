@@ -2883,6 +2883,11 @@ button[aria-label='Select employee'] {
   border-radius: 20px !important;
 }
 
+html.light:is([data-aglit-mobile-layout='true'], .aglit-mobile-webview-embed)
+  .aglit-new-chat-composer-surface .aglit-new-chat-composer {
+  --aglit-new-chat-surface: var(--aglit-color-raised);
+}
+
 .aglit-new-chat-composer:focus-within {
   border-color: var(--aglit-new-chat-hairline-strong) !important;
   box-shadow: var(--aglit-new-chat-raised-shadow), 0 0 0 1px var(--aglit-new-chat-focus);
@@ -4155,11 +4160,6 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-surface .aglit-ne
 html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface .aglit-new-chat-composer {
   background: var(--aglit-composer-fill);
   border-radius: 20px;
-}
-
-html.light:is([data-aglit-mobile-layout='true'], .aglit-mobile-webview-embed)
-  .aglit-new-chat-composer-surface .aglit-new-chat-composer {
-  --aglit-composer-fill: var(--aglit-color-raised);
 }
 
 html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-surface,
