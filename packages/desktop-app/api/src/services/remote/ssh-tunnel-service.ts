@@ -279,8 +279,12 @@ export class SshTunnelService {
     let remoteId: string | undefined;
     let socket: WebSocket | undefined;
     let heartbeat: NodeJS.Timeout | undefined;
+    // A project open without a code should use the enrolled device grant.
+    const authentication = !input.project_id || (input.challenge_id && input.code)
+      ? { challenge_id: input.challenge_id, code: input.code } : undefined;
     const request = (operation: 'openSshTunnel' | 'closeSshTunnel', body: unknown) =>
-      requestPrivateDevice(operation === 'closeSshTunnel' ? { ...deps, identity: () => identity(false) } : deps, operation, body, AbortSignal.timeout(20000), { challenge_id: input.challenge_id, code: input.code });
+      requestPrivateDevice(operation === 'closeSshTunnel' ? { ...deps, identity: () => identity(false) } : deps,
+        operation, body, AbortSignal.timeout(20000), authentication);
     try {
       const identityFile = await createSshKey(directory, 'identity');
       const response = await request('openSshTunnel', { public_key: await readSshPublicKey(identityFile), ...(input.purpose ? { purpose: input.purpose } : {}), ...(input.project_id ? { project_id: input.project_id, client_platform: process.platform } : {}) });
