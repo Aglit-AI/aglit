@@ -60,7 +60,9 @@ function scheduleFlush() {
 }
 
 const relaySampleTime = new Map<string, number>();
-export function recordRelayTiming(path: string, elapsedMs: number, result?: Response, operationFamily?: 'tasks') {
+export function recordRelayTiming(
+  path: string, elapsedMs: number, result?: Response, operationFamily?: 'tasks', failure?: 'timeout',
+) {
   if (!active()) return;
   const { deviceId, cacheEpoch } = useRemoteScopeStore.getState();
   if (!deviceId || queue.length >= 125 || document.visibilityState !== 'visible') return;
@@ -69,8 +71,8 @@ export function recordRelayTiming(path: string, elapsedMs: number, result?: Resp
     : path.includes('/chats') ? 'chat'
     : 'device');
   const now = performance.now(), ok = result?.ok === true;
-  const outcome = ok ? 'healthy' : !result || result.status === 0 ? 'network_error' :
-    result.status === 504 || result.status === 524 ? 'timeout' : 'unhealthy';
+  const outcome = failure ?? (ok ? 'healthy' : !result || result.status === 0 ? 'network_error' :
+    result.status === 504 || result.status === 524 ? 'timeout' : 'unhealthy');
   // Bound background polling traffic while retaining terminal errors.
   if (ok && now - (relaySampleTime.get(family) ?? -Infinity) < 5000) return;
   if (ok) relaySampleTime.set(family, now);
