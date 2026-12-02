@@ -33,6 +33,7 @@ import {
 } from 'react-native';
 import { PublicApiClientError } from '@aglit-ai/public-api-client';
 import { cancelMobileNativeDeviceTask, listMobileNativeDeviceTasks, parseMobileNativeTaskCancel, parseMobileNativeTaskList, readMobileNativeDeviceRequest, type NativeDeviceAssetContext } from './utils/mobileNativeDeviceAssetRead';
+import { executeMobileNotificationDeviceAction, parseMobileNotificationDeviceAction } from './utils/mobileNotificationDeviceAction';
 import type WebView from 'react-native-webview';
 
 import {
@@ -3278,6 +3279,28 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     const getRequestContext = () => ({ ...getNativeDeviceReadContext(), signal: controller.signal });
     try {
     const messageType = (message as { type?: unknown })?.type;
+    if (messageType === 'nativeNotificationDeviceAction') {
+      const action = parseMobileNotificationDeviceAction(message);
+      const original = getRequestContext();
+      if (original.scopeId !== action.scopeId || !original.deviceIds.includes(action.deviceId)) {
+        throw Object.assign(new Error('Verified notification computer unavailable'), { status: 403 });
+      }
+      const execute = () => executeMobileNotificationDeviceAction(action, getRequestContext);
+      // A stored session still has to pass the native identity pin and the actual
+      // authenticated device request. Never refresh a session for every tap.
+      try { return await execute(); }
+      catch (error) {
+        if (action.operation !== 'chatMetadata' || !nativeEmployeeTool ||
+            (error as { status?: unknown })?.status !== 401) throw error;
+      }
+      await nativeEmployeeTool.ensureSession(action.deviceId, controller.signal, false);
+      const current = getRequestContext();
+      if (current.accountId !== original.accountId || current.scopeId !== original.scopeId ||
+          current.signing !== original.signing || current.encryption !== original.encryption) {
+        throw Object.assign(new Error('Verified notification account changed'), { status: 403 });
+      }
+      return execute();
+    }
     if (messageType === 'nativeDeviceTaskCancel' || messageType === 'nativeDeviceTaskList') {
       const list = messageType === 'nativeDeviceTaskList';
       const action = list ? parseMobileNativeTaskList(message) : parseMobileNativeTaskCancel(message);

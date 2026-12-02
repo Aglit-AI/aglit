@@ -1,0 +1,83 @@
+import { useEffect, useRef, useState } from 'react';
+import type { useTeamInvitations } from '../hooks/useTeamInvitations';
+import { oversightKey, type OpenTodoChat, type OversightItem, type ReviewChat } from './approvalOversightModel';
+import type { ApprovalOversightDialogProps } from './ApprovalOversightDialog';
+
+/** Requests the viewer cannot decide (another person must) wait at the end of the list. */
+const undecidable = (row: OversightItem) => 'canApprove' in row && row.canApprove === false;
+
+export type AttentionEntry =
+  | { kind: 'request'; key: string; row: OversightItem }
+  | { kind: 'stuck'; key: string; row: OpenTodoChat }
+  | { kind: 'review'; key: string; row: ReviewChat }
+  | { kind: 'invitation'; key: string; row: ReturnType<typeof useTeamInvitations>['invitations'][number] };
+
+const stuckKey = (row: OpenTodoChat) => JSON.stringify(['stuck', row.deviceId, row.employeeId, row.sessionId]);
+const reviewKey = (row: ReviewChat) => JSON.stringify(['review', row.deviceId, row.employeeId, row.sessionId, row.taskId]);
+
+/** How long the card on screen stays when it drops out of a refresh, in case it was only a blip. */
+const HOLD_MS = 2_500;
+
+/**
+ * A steady queue: entries keep the order they first arrived in, so new ones join
+ * at the end and a refresh never shuffles the list. If the card on screen drops
+ * out without this person acting, it stays for HOLD_MS: a blip in a computer's
+ * feed comes back in place; one a teammate cleared then disappears.
+ */
+function useSteadyQueue<T extends { key: string }>(entries: readonly T[], handled: { current: Set<string> }, isOpen: boolean) {
+  const arrival = useRef(new Map<string, number>());
+  for (const entry of entries) if (!arrival.current.has(entry.key)) arrival.current.set(entry.key, arrival.current.size);
+  /** The card on screen; the caller records it after choosing. */
+  const shown = useRef<T | undefined>(undefined);
+  if (!isOpen) shown.current = undefined;
+  const missing = useRef<{ key: string; since: number } | null>(null);
+  const [, recheck] = useState(0);
+  const queue = [...entries];
+  const onScreen = shown.current;
+  if (onScreen && !handled.current.has(onScreen.key) && !entries.some(entry => entry.key === onScreen.key)) {
+    if (missing.current?.key !== onScreen.key) missing.current = { key: onScreen.key, since: Date.now() };
+    if (Date.now() - missing.current.since < HOLD_MS) queue.push(onScreen);
+  } else missing.current = null;
+  queue.sort((a, b) => (arrival.current.get(a.key) ?? 0) - (arrival.current.get(b.key) ?? 0));
+  const missingKey = missing.current?.key;
+  useEffect(() => {
+    if (!missingKey) return;
+    const timer = window.setTimeout(() => recheck(value => value + 1), HOLD_MS);
+    return () => window.clearTimeout(timer);
+  }, [missingKey]);
+  return { queue, shown };
+}
+
+export function useNotificationAttention(
+  { items, todoChats = [], reviewChats = [], teamInvitations, isOpen }: Pick<ApprovalOversightDialogProps, 'items' | 'todoChats' | 'reviewChats' | 'teamInvitations' | 'isOpen'>,
+) {
+  const [resolved, setResolved] = useState<Set<string>>(() => new Set());
+  const requests = items.filter(item => !resolved.has(oversightKey(item)))
+    .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+  const pendingActions = useRef(new Set<string>());
+  const retryRequests = useRef(new Map<string, string>());
+  const [hiddenStuck, setHiddenStuck] = useState<Set<string>>(() => new Set());
+  const request = (row: OversightItem) => ({ kind: 'request' as const, key: oversightKey(row), row });
+  const [hiddenReviews, setHiddenReviews] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    const present = new Set(reviewChats.map(reviewKey));
+    setHiddenReviews(previous => {
+      const next = new Set([...previous].filter(key => present.has(key) || pendingActions.current.has(key)));
+      return next.size === previous.size ? previous : next;
+    });
+  }, [reviewChats]);
+  // Everything waiting on you, in one queue. The first load is ordered: what you
+  // can decide, stopped employees, finished work to review, then requests another
+  // person must decide; anything arriving later joins the end.
+  const handled = useRef(new Set<string>());
+  const invitations = teamInvitations?.invitations ?? [];
+  const arrived: AttentionEntry[] = [
+    ...invitations.map(row => ({ kind: 'invitation' as const, key: `invitation:${row.teamId}`, row })),
+    ...requests.filter(row => !undecidable(row)).map(request),
+    ...todoChats.filter(row => !hiddenStuck.has(stuckKey(row))).map(row => ({ kind: 'stuck' as const, key: stuckKey(row), row })),
+    ...reviewChats.filter(row => !hiddenReviews.has(reviewKey(row))).map(row => ({ kind: 'review' as const, key: reviewKey(row), row })),
+    ...requests.filter(undecidable).map(request),
+  ];
+  const { queue: attention, shown: onScreen } = useSteadyQueue(arrived, handled, isOpen);
+  return { attention, onScreen, handled, pendingActions, retryRequests, setResolved, setHiddenReviews, setHiddenStuck, invitations, actionCount: arrived.length };
+}
