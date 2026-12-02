@@ -1904,6 +1904,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         var target = new URL(${JSON.stringify(path)}, location.href);
         var current = new URL(location.href);
         var onRoute = current.pathname === target.pathname &&
+          current.searchParams.get('deviceId') === target.searchParams.get('deviceId') &&
+          current.searchParams.get('employeeId') === target.searchParams.get('employeeId') &&
           current.searchParams.get('sessionId') === target.searchParams.get('sessionId');
         // The URL can already name the chat while the Console never heard about
         // it; tell it again either way until it confirms the chat.
