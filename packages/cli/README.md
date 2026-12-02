@@ -432,6 +432,30 @@ computer running the command. Run it only from the computer you want to register
 For enrollment, request a security code, then save the selected computer ID
 and its code in a private JSON file.
 
+### Transfer a computer to another owner
+
+Use the original computer and the current owners of both teams. Sign the
+source owner out on that computer to revoke its old access, then sign in as the
+destination owner. Run these commands in order.
+
+```sh
+# On the computer being transferred, signed in as the destination owner
+aglit teams transfer request --source-team SOURCE_TEAM_ID --team DESTINATION_TEAM_ID
+
+# On a computer signed in as the source owner
+aglit teams transfer approve REQUEST_ID --device DEVICE_ID --to OWNER_EMAIL --fingerprint FINGERPRINT
+
+# On the computer being transferred
+aglit teams transfer finish --team DESTINATION_TEAM_ID
+```
+
+Confirm the device ID and fingerprint shown on the original computer before
+approving. Use `--leave-source-without-manager` for the approval if this computer manages
+the source team and you want to keep that team without a manager. The transfer
+keeps the original computer ID and leaves each team's membership and history in
+its original team. The request is valid for 30 minutes. Finish reports whether
+the computer's remote connection is available.
+
 ### Repos
 
 ```sh

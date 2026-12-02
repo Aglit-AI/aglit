@@ -1,4 +1,4 @@
-import { createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { shell } from 'electron';
 import { container } from 'tsyringe';
 import { openRemoteBootstrapEnvelope } from '@aglit-ai/crypto/remote-bootstrap-envelope';
@@ -67,6 +67,10 @@ export function createComputerAccountControl(deps: {
     if (route === '/team/enrollment' && response.status === 503) {
       const failure = await response.json().catch(() => null) as {error?: unknown} | null;
       if (failure?.error === noApprovalDevicesMessage) throw Error(noApprovalDevicesMessage);
+    }
+    if (route === '/team/computer-transfer' && [400, 403, 409, 503].includes(response.status)) {
+      const issue = await response.json().catch(() => null) as { error?: unknown } | null;
+      if (typeof issue?.error === 'string' && issue.error.length <= 256) throw Error(issue.error);
     }
     if (!response.ok) throw new Error(`Account/team request denied (${response.status})`);
     return response.json();
@@ -224,6 +228,24 @@ export function createComputerAccountControl(deps: {
         return { opened: true, url: `${getAppBaseUrl()}/?settings=teams` };
       }
       case 'teams': return teams().list();
+      case 'team-transfer-request': {
+        const actor = await account();
+        const deviceId = (await settings.getSettings()).remoteAccessDeviceId;
+        if (!deviceId) throw Error('This computer has no existing enrollment to transfer');
+        const { sourceTeamId, targetTeamId } = input;
+        const requestId = randomUUID();
+        const { key, publicKey } = await readRemoteDeviceIdentity(storage.userDataPath);
+        const challenge = JSON.stringify(['aglit-computer-transfer:v1', requestId, deviceId, sourceTeamId, targetTeamId, actor.userId]);
+        const signature = sign('RSA-SHA256', Buffer.from(challenge), key).toString('base64');
+        return publicRequest('/team/computer-transfer',
+          { action: 'request', requestId, deviceId, sourceTeamId, targetTeamId, publicKey, signature }, 'POST', actor.userId);
+      }
+      case 'team-transfer-approve': {
+        const { requestId, deviceId, recipientEmail, fingerprint, leaveSourceWithoutManager } = input;
+        return publicRequest('/team/computer-transfer', {
+          action: 'approve', requestId, deviceId, recipientEmail, fingerprint, leaveSourceWithoutManager: leaveSourceWithoutManager === 'true',
+        }, 'POST');
+      }
       case 'register-team': {
         const actor = await account();
         const config = await settings.getSettings();

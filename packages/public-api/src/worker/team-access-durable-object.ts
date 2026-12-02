@@ -2,7 +2,8 @@
 import { DurableObject } from 'cloudflare:workers';
 import { accountTeamDirectory, type TeamDefinition } from './team-access-catalog';
 import type { TeamAccessEnv } from './team-access-state';
-import { AccountTeamDirectory, type TeamDirectoryOperation } from './account-team-directory';
+import { AccountTeamDirectory, type TeamDirectoryActor, type TeamDirectoryOperation } from './account-team-directory';
+import type { TransferApproval, TransferRequest } from './account-computer-transfers';
 import {
   TeamAccessState,
   TeamPolicyError,
@@ -17,6 +18,24 @@ export class TeamAccessDurableObject extends DurableObject {
   private readonly accountDirectory = new AccountTeamDirectory(this.ctx as unknown as ConstructorParameters<typeof AccountTeamDirectory>[0]);
   directory(operation: TeamDirectoryOperation) { return this.accountDirectory.run(operation); }
   retiredEnrollment(ownerId: string, deviceId: string) { return this.accountDirectory.retiredEnrollment(ownerId, deviceId); }
+  requestComputerTransfer(actor: TeamDirectoryActor, input: TransferRequest) {
+    return this.accountDirectory.computerTransfers().request(actor, input);
+  }
+  computerTransferApproval(actor: TeamDirectoryActor, input: TransferApproval) {
+    return this.accountDirectory.computerTransfers().approval(actor, input);
+  }
+  approveComputerTransfer(actor: TeamDirectoryActor, input: TransferApproval) {
+    return this.accountDirectory.computerTransfers().approve(actor, input);
+  }
+  computerMayUseIdentity(deviceId: string, ownerId: string, fingerprint?: string) {
+    return this.accountDirectory.computerTransfers().mayUseIdentity(deviceId, ownerId, fingerprint);
+  }
+  computerEnrollmentAllowed(deviceId: string, ownerId: string, fingerprint: string) {
+    return !this.accountDirectory.retiredEnrollment(ownerId, deviceId) && this.computerMayUseIdentity(deviceId, ownerId, fingerprint);
+  }
+  computerMayRegister(deviceId: string, ownerId: string, fingerprint?: string) {
+    return this.accountDirectory.computerTransfers().mayRegister(deviceId, ownerId, fingerprint);
+  }
   async alarm() {
     const record = await this.ctx.storage.get<{ teamId: string; actor: { userId: string; email: string } }>('pending-directory-retirement');
     if (!record) return;

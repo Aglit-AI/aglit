@@ -12,7 +12,7 @@ import { getTeamManagementActor } from './team-management-access';
 import { isDeviceHeartbeat } from './device-telemetry';
 import { accountLoginAllowed } from './account-login-access';
 import { createPublicKey, createHash } from 'node:crypto';
-import { accountTeamDirectory, accountTeams, type TeamDefinition } from './team-access-catalog';
+import { accountTeamDirectory, accountTeams, computerTransferDirectory, type TeamDefinition } from './team-access-catalog';
 import { extractBearerCredential } from './bearer-credential';
 /**
  * Public API - Cloudflare Worker for User Management Service
@@ -6066,6 +6066,10 @@ app.post('/me/devices', requireAuth, clearSharedDeviceLists, async c => {
       );
     }
 
+    if (!isProjectPhoneDeviceId(deviceId) && c.env.TEAM_ACCESS_STATE &&
+        !await computerTransferDirectory(c.env).computerMayRegister(deviceId, authenticatedUser.id, publicKeyFingerprint))
+      return c.json({ error: 'The computer is assigned to another account or requires its original transfer key' }, 409);
+
     const ownershipCheck = await assertGlobalRemoteDeviceOwnershipAvailable(
       c.env,
       authenticatedUser,
@@ -6253,6 +6257,10 @@ app.delete('/me/devices/:deviceId', requireAuth, clearSharedDeviceLists, async c
         400
       );
     }
+
+    if (!isProjectPhoneDeviceId(deviceId) && c.env.TEAM_ACCESS_STATE &&
+        !await computerTransferDirectory(c.env).computerMayUseIdentity(deviceId, authenticatedUser.id))
+      return c.json({ error: 'This computer transfer has already been approved' }, 409);
 
     const existingStr = await c.env.USER_TUNNELS.get(authenticatedUser.id, {
       type: 'text',
