@@ -29,6 +29,7 @@ import {
 import { announceTaskCompletion } from '../components/tasks/TaskCompletionIndicator';
 import { readHumanTaskCompletion } from '../utils/persistedTaskTitle';
 import { normalizeTaskChatTarget } from '../utils/taskChatTarget';
+import { startOperationsTiming } from '../utils/operationsTiming';
 import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
 
 type ApiTask = components['schemas']['Task'];
@@ -993,7 +994,16 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true, directoryEr
       }
       return task;
     },
-    onSuccess: (task, { updates }) => {
+    onMutate: ({ updates, deviceId }) => {
+      const cancelled = updates.status === 'cancelled' || updates.resolution === 'cancelled' ||
+        updates.resolution === 'duplicate' || updates.resolution === 'wont_do';
+      if (cancelled || updates.status === 'completed') {
+        return startOperationsTiming(cancelled ? 'task_cancel' : 'task_complete', 90_000, deviceId ?? scope?.deviceId);
+      }
+    },
+    onError: (_error, _request, timing) => { timing?.finish('unhealthy'); },
+    onSuccess: (task, { updates }, timing) => {
+      timing?.finish(task.status === 'completed' || task.status === 'cancelled' ? 'healthy' : 'unhealthy');
       const completedAt = readHumanTaskCompletion(task);
       if (updates.status !== undefined || updates.resolution !== undefined) {
         announceTaskCompletion({ taskId: task.id, completedAt, animate: Boolean(completedAt && completedAt === task.updatedAt) });
@@ -1122,11 +1132,14 @@ export function useCancelTaskChat(scope?: TaskActionScope, ready = true, directo
         }
         if (result.data.closedOnThisComputerOnly === true) console.warn('[aglit-action-failed]', JSON.stringify({
           action: 'cancel', taskId, partial: true, advisory: result.data.advisory }));
+        return result.data.closedOnThisComputerOnly !== true;
       } finally {
         window.clearTimeout(timer);
       }
     },
-    onSettled: (_data, _error, { taskId }) => {
+    onMutate: ({ deviceId }) => startOperationsTiming('task_cancel', 90_000, deviceId ?? scope?.deviceId),
+    onSettled: (confirmed, error, { taskId }, timing) => {
+      timing?.finish(error || !confirmed ? 'unhealthy' : 'healthy');
       queryClient.invalidateQueries({ queryKey: taskKeys.runs(taskId) });
       syncTaskListCaches(queryClient);
     },
