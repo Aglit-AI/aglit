@@ -49,6 +49,10 @@
 		LIVE001000000000000004 /* VoiceLiveActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = LIVE003000000000000001 /* VoiceLiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		NOTIF001000000000000001 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = NOTIF002000000000000001 /* NotificationService.swift */; };
 		NOTIF001000000000000002 /* NotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = NOTIF003000000000000001 /* NotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		AB670C000000000000000001 /* NotificationViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB670C000000000000000005 /* NotificationViewController.swift */; };
+		AB670C000000000000000002 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = NOTIF002000000000000001 /* NotificationService.swift */; };
+		AB670C000000000000000003 /* NotificationContent.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AB670C000000000000000008 /* NotificationContent.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		AB670C000000000000000004 /* MainInterface.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = AB670C000000000000000007 /* MainInterface.storyboard */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -65,6 +69,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = NOTIF005000000000000001;
 			remoteInfo = NotificationService;
+		};
+		AB670C000000000000000009 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 83CBB9F71A601CBA00E9B192 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AB670C00000000000000000A;
+			remoteInfo = NotificationContent;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -134,6 +145,10 @@
 		NOTIF002000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		NOTIF002000000000000003 /* NotificationService.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NotificationService.entitlements; sourceTree = "<group>"; };
 		NOTIF003000000000000001 /* NotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		AB670C000000000000000005 /* NotificationViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationViewController.swift; sourceTree = "<group>"; };
+		AB670C000000000000000006 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		AB670C000000000000000007 /* MainInterface.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = MainInterface.storyboard; sourceTree = "<group>"; };
+		AB670C000000000000000008 /* NotificationContent.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NotificationContent.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -157,6 +172,12 @@
 			buildActionMask = 2147483647;
 			files = (
 			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AB670C00000000000000000F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
@@ -229,6 +250,7 @@
 			children = (
 				13B07FAE1A68108700A75B9A /* AglitAI */,
 				NOTIF007000000000000001 /* NotificationService */,
+				AB670C00000000000000000B /* NotificationContent */,
 				LIVE007000000000000001 /* VoiceLiveActivity */,
 				832341AE1AAA6A7D00B99B32 /* Libraries */,
 				83CBBA001A601CBA00E9B192 /* Products */,
@@ -246,6 +268,7 @@
 			children = (
 				13B07F961A680F5B00A75B9A /* AglitAI.app */,
 				NOTIF003000000000000001 /* NotificationService.appex */,
+				AB670C000000000000000008 /* NotificationContent.appex */,
 				LIVE003000000000000001 /* VoiceLiveActivity.appex */,
 			);
 			name = Products;
@@ -303,6 +326,16 @@
 				NOTIF002000000000000003 /* NotificationService.entitlements */,
 			);
 			path = NotificationService;
+			sourceTree = "<group>";
+		};
+		AB670C00000000000000000B /* NotificationContent */ = {
+			isa = PBXGroup;
+			children = (
+				AB670C000000000000000005 /* NotificationViewController.swift */,
+				AB670C000000000000000006 /* Info.plist */,
+				AB670C000000000000000007 /* MainInterface.storyboard */,
+			);
+			path = NotificationContent;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -368,6 +401,21 @@
 			productReference = NOTIF003000000000000001 /* NotificationService.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		AB670C00000000000000000A /* NotificationContent */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AB670C00000000000000000D /* Build configuration list for PBXNativeTarget "NotificationContent" */;
+			buildPhases = (
+				AB670C00000000000000000E /* Sources */,
+				AB670C00000000000000000F /* Frameworks */,
+				AB670C000000000000000010 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = NotificationContent;
+			productName = NotificationContent;
+			productReference = AB670C000000000000000008 /* NotificationContent.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -411,6 +459,7 @@
 			targets = (
 				13B07F861A680F5B00A75B9A /* AglitAI */,
 				NOTIF005000000000000001 /* NotificationService */,
+				AB670C00000000000000000A /* NotificationContent */,
 				LIVE005000000000000001 /* VoiceLiveActivity */,
 			);
 		};
@@ -441,6 +490,14 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AB670C000000000000000010 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AB670C000000000000000004 /* MainInterface.storyboard in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -672,6 +729,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AB670C00000000000000000E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AB670C000000000000000001 /* NotificationViewController.swift in Sources */,
+				AB670C000000000000000002 /* NotificationService.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -684,6 +750,11 @@
 			isa = PBXTargetDependency;
 			target = NOTIF005000000000000001 /* NotificationService */;
 			targetProxy = NOTIF004000000000000001 /* PBXContainerItemProxy */;
+		};
+		AB670C00000000000000000C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AB670C00000000000000000A /* NotificationContent */;
+			targetProxy = AB670C000000000000000009 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1057,6 +1128,48 @@
 			};
 			name = Release;
 		};
+		AB670C000000000000000011 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = NotificationContent/NotificationContent.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 408;
+				DEVELOPMENT_TEAM = JXF6MR68Q8;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = NotificationContent/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.1;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks");
+				MARKETING_VERSION = 1.4.16331;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile.NotificationContent;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		AB670C000000000000000012 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = NotificationContent/NotificationContent.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 408;
+				DEVELOPMENT_TEAM = JXF6MR68Q8;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = NotificationContent/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.1;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks");
+				MARKETING_VERSION = 1.4.16331;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile.NotificationContent;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1092,6 +1205,15 @@
 			buildConfigurations = (
 				NOTIF00D000000000000001 /* Debug */,
 				NOTIF00D000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AB670C00000000000000000D /* Build configuration list for PBXNativeTarget "NotificationContent" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AB670C000000000000000011 /* Debug */,
+				AB670C000000000000000012 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

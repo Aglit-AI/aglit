@@ -20,6 +20,7 @@ else:
  reuse=ready.get('nativeComponentReuse');assert isinstance(reuse,dict)and isinstance(reuse.get('manifestSha256'),str)and len(reuse['manifestSha256'])==64 and all(c in '0123456789abcdef'for c in reuse['manifestSha256'])
  native_manifest_receipt={'nativeDependencyReuseManifest':reuse['manifestSha256']}
 private=Path.home()/'.aglit-ai/development/environment-auth-registration/staging';config=json.loads(config_file.read_text());reg=json.loads((private/'ios-registration.json').read_text());assert set(config)=={'version','teamId','certificateSha1','keychain','profiles'}and config['version']==1 and config['teamId']=='JXF6MR68Q8'and config['certificateSha1']=='8E4B9C8251D10AC7CBB9A220AD75FB31924C5329';assert set(config['profiles'])=={bundle,bundle+'.NotificationServiceV2',bundle+'.VoiceLiveActivityV2'}
+config['profiles'][bundle+'.NotificationContent']=str(Path.home()/'.aglit-ai/staging/mobile-ios-notification-content.mobileprovision')
 from types import SimpleNamespace
 m=SimpleNamespace(TEAM='JXF6MR68Q8',CERT=config['certificateSha1'])
 secret=Path.home()/'.aglit-ai/deploy/secrets/peak-tide-473203-f4/aglit-ios-distribution-signing-JXF6MR68Q8.json';st=secret.lstat();assert not secret.is_symlink() and st.st_uid==os.getuid() and not(st.st_mode&0o077) and st.st_nlink==1
@@ -40,7 +41,7 @@ for k in['googleLoginWebClientId','googleToolsWebClientId','googleLoginIosClient
 assert b'staging.aglit.ai'in js
 state=out/'file-signing-custody.json';audit={'kind':'memory-only-stage-ios-signing-v1','phase':'preflight','pid':os.getpid(),'sourceCommit':r['sourceCommit'],'identityImportedToMemoryOnly':True,'persistentKeychainUsed':False,'credentialValuesLogged':False}
 def save():state.write_text(json.dumps(audit,indent=2));state.chmod(0o600)
-save();targets=[(bundle+'.NotificationServiceV2',app/'PlugIns/NotificationService.appex','NotificationService'),(bundle+'.VoiceLiveActivityV2',app/'PlugIns/VoiceLiveActivity.appex','VoiceLiveActivity'),(bundle,app,'AglitAI')];prepared={}
+save();targets=[(bundle+'.NotificationServiceV2',app/'PlugIns/NotificationService.appex','NotificationService'),(bundle+'.NotificationContent',app/'PlugIns/NotificationContent.appex','NotificationContent'),(bundle+'.VoiceLiveActivityV2',app/'PlugIns/VoiceLiveActivity.appex','VoiceLiveActivity'),(bundle,app,'AglitAI')];prepared={}
 def admits(v,a):
  if isinstance(v,list):return all(any(admits(x,y)for y in(a if isinstance(a,list)else[a]))for x in v)
  if isinstance(v,str)and isinstance(a,str):return fnmatch.fnmatchcase(v,a)
