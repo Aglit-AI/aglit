@@ -1,5 +1,7 @@
 const crypto=require('node:crypto'),WebSocket=require('ws');
 const {channel}=require('./channel.cjs');
+const {attachHttpRelay}=require('./http-desktop.cjs');
+const {PROTOCOL: sharedRelayProtocol, MAX_FRAME_BYTES, ROUTE_BYTES}=require('./http-frames.cjs');
 const {GENERATED_PUBLIC_API_ROUTE_SPECS}=require('../../../public-api-client/src/generated-routes.ts');
 const route=GENERATED_PUBLIC_API_ROUTE_SPECS['/devices/relay'];
 const CONNECT_PATH=(route.target==='api'?'/api':'')+route.pathTemplate;
@@ -16,13 +18,13 @@ function startDeviceRelay(config){
   const timestamp=new Date().toISOString(),nonce=crypto.randomBytes(24).toString('base64url'),bodySha256=crypto.createHash('sha256').update('').digest('hex');
   const canonical=['method=GET','path='+CONNECT_PATH,'timestamp='+timestamp,'nonce='+nonce,'deviceId='+config.deviceId,'bodySha256='+bodySha256].join('\n');
   const url=new URL(CONNECT_PATH,origin);url.protocol=url.protocol==='https:'?'wss:':'ws:';
-  const socket=new WebSocket(url,'aglit-relay-v1',{ca:config.ca,followRedirects:false,handshakeTimeout:10000,maxPayload:65540,perMessageDeflate:false,headers:{'x-aglit-device-id':config.deviceId,'x-aglit-request-timestamp':timestamp,'x-aglit-request-nonce':nonce,'x-aglit-signed-path':CONNECT_PATH,'x-aglit-body-sha256':bodySha256,'x-aglit-request-signature':config.sign(Buffer.from(canonical)),'x-aglit-signature-version':'v1','x-aglit-signature-algorithm':'RSA-SHA256'}});
+  const socket=new WebSocket(url,config.shared ? sharedRelayProtocol : 'aglit-relay-v1',{ca:config.ca,followRedirects:false,handshakeTimeout:10000,maxPayload:config.shared ? MAX_FRAME_BYTES+ROUTE_BYTES : 65540,perMessageDeflate:false,headers:{'x-aglit-device-id':config.deviceId,'x-aglit-request-timestamp':timestamp,'x-aglit-request-nonce':nonce,'x-aglit-signed-path':CONNECT_PATH,'x-aglit-body-sha256':bodySha256,'x-aglit-request-signature':config.sign(Buffer.from(canonical)),'x-aglit-signature-version':'v1','x-aglit-signature-algorithm':'RSA-SHA256'}});
   const owned={socket,pipe:null};current=owned;
-  socket.on('open',()=>{if(stopping)return socket.terminate();owned.pipe=channel(socket,{initiator:false,target:config.localPort});connected=true;clearTimeout(deadline);resolveReady();config.onState?.(true);});
+  socket.on('open',()=>{if(stopping)return socket.terminate();owned.pipe=config.shared ? attachHttpRelay(socket,config.localPort) : channel(socket,{initiator:false,target:config.localPort});connected=true;clearTimeout(deadline);resolveReady();config.onState?.(true);});
   socket.on('error',()=>{});
   socket.on('unexpected-response',(_request,response)=>{response.resume();socket.terminate();});
   socket.on('close',()=>{owned.pipe?.close();if(current===owned){connected=false;config.onState?.(false);if(!stopping){retry=setTimeout(attempt,2000+Math.floor(Math.random()*2000));retry.unref?.();}}});
  }
  attempt();return {ready,done,stop,get connected(){return connected;}};
 }
-module.exports={startDeviceRelay};
+module.exports={startDeviceRelay,sharedRelayProtocol};

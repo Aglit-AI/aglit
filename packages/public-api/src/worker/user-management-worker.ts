@@ -13,6 +13,7 @@ import { isDeviceHeartbeat } from './device-telemetry';
 import { accountLoginAllowed } from './account-login-access';
 import { createPublicKey, createHash } from 'node:crypto';
 import { accountTeamDirectory, accountTeams, computerTransferDirectory, type TeamDefinition } from './team-access-catalog';
+import { updateHostedRelayEnrollment, type HostedRelayBindings } from './remote-access/hosted-relay-routing';
 import { extractBearerCredential } from './bearer-credential';
 /**
  * Public API - Cloudflare Worker for User Management Service
@@ -147,7 +148,7 @@ type Variables = {
   verifiedSessionCookieValue?: string | null;
 };
 
-interface Env extends DatadogMetricsEnv, DatadogLogsEnv, DeploymentEnv {
+interface Env extends DatadogMetricsEnv, DatadogLogsEnv, DeploymentEnv, HostedRelayBindings {
   /** Server-owned unlicensed login ledger; absent for hosted or licensed runtimes. */
   __aglitReportLogin?: (email: string) => Promise<void>;
   PASSKEY_STATE?: DurableObjectNamespace;
@@ -5886,6 +5887,10 @@ const deregisterRemoteAccess = async (c: any) => {
     }
   }
 
+  await Promise.all(
+    getStoredDevices(existingRecord ?? { userId: authenticatedUser.id })
+      .map(device => updateHostedRelayEnrollment(c.env, device.deviceId, authenticatedUser.id, null))
+  );
   await c.env.USER_TUNNELS.delete(authenticatedUser.id);
   await Promise.all(
     getStoredDevices(existingRecord ?? { userId: authenticatedUser.id })
@@ -6163,6 +6168,7 @@ app.post('/me/devices', requireAuth, clearSharedDeviceLists, async c => {
         await writeCurrentDeviceTelemetry(c.env, { deviceId, platform: normalizedPlatform,
           specs: normalizedSpecs, ...(newDevice.attachedDevices !== undefined ? {attachedDevices:newDevice.attachedDevices} : {}), lastSeen: now })) {
       await accountTeamDirectory(c.env, { action: 'register_personal', actor: { userId: authenticatedUser.id, email: authenticatedUser.email }, device: { deviceId, deviceName } });
+      await updateHostedRelayEnrollment(c.env, deviceId, authenticatedUser.id, newDevice.publicKeyFingerprint ?? null);
       return c.json({ success: true, deviceId, deviceName, totalDevices: record.devices.length });
     }
 
@@ -6175,10 +6181,12 @@ app.post('/me/devices', requireAuth, clearSharedDeviceLists, async c => {
     await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(record));
 
     try {
+      if (!newDevice.enabled) await updateHostedRelayEnrollment(c.env, deviceId, authenticatedUser.id, null);
       await upsertGlobalRemoteDevice(c.env, authenticatedUser, newDevice);
       const identity = await enrolledComputerIdentity(c.env, deviceId);
       if (identity?.ownerUserId !== authenticatedUser.id) throw Error('Enrolled computer owner required');
       await accountTeamDirectory(c.env, { action: 'register_personal', actor: { userId: authenticatedUser.id, email: authenticatedUser.email }, device: { deviceId, deviceName } });
+      if (newDevice.enabled) await updateHostedRelayEnrollment(c.env, deviceId, authenticatedUser.id, newDevice.publicKeyFingerprint ?? null);
     } catch (error) {
       console.warn('[UserManagement] Failed to mirror global remote device registration:', {
         userId: authenticatedUser.id,
@@ -6291,6 +6299,7 @@ app.delete('/me/devices/:deviceId', requireAuth, clearSharedDeviceLists, async c
       });
     }
 
+    await updateHostedRelayEnrollment(c.env, deviceId, authenticatedUser.id, null);
     const nextRecord: UserTunnelRecord = {
       ...record,
       devices: nextDevices,

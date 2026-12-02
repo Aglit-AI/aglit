@@ -1,8 +1,9 @@
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { enrolledComputerIdentity } from '../computer-identity';
+import { fetchHostedRelay, hostedRelaySelected, type HostedRelayEnv } from './hosted-relay-routing';
 
 /** Private routing is transport only; callers must authorize the device first. */
-export type PrivateDeviceTransportEnv = {
+export type PrivateDeviceTransportEnv = HostedRelayEnv & {
   ENVIRONMENT?: string;
   AGLIT_DEPLOYMENT_MODE?: string;
   AGLIT_REVERSE_RELAY?: { fetch(request: Request): Promise<Response> };
@@ -60,6 +61,7 @@ export async function registeredTailscaleOrigin(env: PrivateDeviceTransportEnv, 
 }
 
 export function permitsPrivateSshTransport(env: PrivateDeviceTransportEnv, deviceId: string): boolean {
+  if (hostedRelaySelected(env, deviceId)) return false;
   if (env.AGLIT_DEVICE_TRANSPORT_PROVIDER === 'tailscale' && env.AGLIT_TAILSCALE_DOMAIN) return true;
   if (env.ENVIRONMENT === 'development' || env.ENVIRONMENT === 'staging') return developmentTailscaleOrigin(env, deviceId) !== null;
   return env.ENVIRONMENT === 'production' && usesPrivateDeviceTransport(env);
@@ -87,7 +89,7 @@ export const usesPrivateDeviceTransport = (env: PrivateDeviceTransportEnv): bool
 export const privateDevicePort = (env: PrivateDeviceTransportEnv, deviceId: string): number => {
   const name = privateDeviceBindingName(deviceId);
   const binding = (env as Record<string, unknown>)[name] as { fetch?: unknown } | undefined;
-  const ports = env.AGLIT_PRIVATE_DEVICE_PORTS;
+  const ports = env.AGLIT_PRIVATE_DEVICE_ROUTES?.ports ?? env.AGLIT_PRIVATE_DEVICE_PORTS;
   const port = ports && Object.prototype.hasOwnProperty.call(ports, deviceId) ? ports[deviceId] : undefined;
   if (typeof binding?.fetch !== 'function' || !Number.isInteger(port) || port! < 1 || port! > 65535) {
     throw new Error('Private device transport is not configured');
@@ -170,6 +172,12 @@ export const fetchDeviceRequest = async (
   options?: RequestInit,
   timing?: { originLookupMs?: number }
 ): Promise<Response> => {
+  if (hostedRelaySelected(env, deviceId)) {
+    const signal = options?.signal ? AbortSignal.any([request.signal, options.signal]) : request.signal;
+    const upstream = new Request(request, { ...options, signal, redirect: 'manual' });
+    if (upstream.headers.has('Upgrade')) return new Response(null, { status: 501 });
+    return fetchHostedRelay(env, deviceId, upstream);
+  }
   if(env.AGLIT_DEPLOYMENT_MODE==='self-hosted'&&env.AGLIT_REVERSE_RELAY){
     if(!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(deviceId))throw Error('Invalid relay device');
     const upstream=new Request(request,options);

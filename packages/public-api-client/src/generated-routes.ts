@@ -158,7 +158,9 @@ export interface GeneratedPublicApiRoutes {
   };
   '/devices/relay': {
     input: {};
-    output: unknown;
+    output: {
+  "sharedRelay": true;
+};
   };
   '/downloads/customer/mac': {
     input: {};
@@ -1382,7 +1384,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'GET',
     methods: ["GET"],
     target: 'api',
-    responseKind: 'void',
+    responseKind: 'json',
     requestBodyKeys: null,
   },
   '/downloads/customer/mac': {

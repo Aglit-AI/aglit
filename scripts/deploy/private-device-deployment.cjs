@@ -16,7 +16,10 @@ function validateRouting(value,name){
  const keys=['ports','bindings','sites','routes'];
  // Accept the retired selector in existing operator files. It no longer changes routing.
  if(name==='wrangler.toml'&&value&&Object.hasOwn(value,'hostedRelayDeviceId'))keys.push('hostedRelayDeviceId');
+ if(name==='wrangler.toml'&&value&&Object.hasOwn(value,'relayDeviceIds'))keys.push('relayDeviceIds');
  closed(value,keys);need(value.ports&&typeof value.ports==='object'&&!Array.isArray(value.ports)&&Array.isArray(value.bindings)&&Array.isArray(value.sites)&&Array.isArray(value.routes));
+ const relayIds=value.relayDeviceIds ?? [];
+ need(Array.isArray(relayIds)&&relayIds.length<=32&&relayIds.every(device=>typeof device==='string'&&id.test(device))&&new Set(relayIds).size===relayIds.length);
  const ids=Object.keys(value.ports);
  need(ids.length<=256&&value.bindings.length===ids.length&&value.sites.length<=64&&value.routes.length<=64);
  const names=new Set();for(const entry of value.bindings){closed(entry,['binding','tunnel_id']);need(typeof entry.binding==='string'&&!names.has(entry.binding)&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(entry.tunnel_id));names.add(entry.binding);}
@@ -30,8 +33,17 @@ function deploymentConfiguration(name,sourceBytes,packageRoot,env=process.env){
  // Workers without private device transport have no device setup dependency.
  if(config.vars?.AGLIT_DEVICE_TRANSPORT!=='private')return null;
  const setup=readSetup(env),routing=validateRouting(setup.value.workers[name],name);
- need(!(config.vpc_networks||[]).some(v=>v.binding?.startsWith('DEVICE_VPC_'))&&!config.vars.AGLIT_PRIVATE_DEVICE_PORTS&&!Object.hasOwn(config.vars,'AGLIT_HOSTED_RELAY_DEVICE_IDS'));
- config.vars={...config.vars,AGLIT_PRIVATE_DEVICE_PORTS:routing.ports,AGLIT_HOSTED_SITES:routing.sites};
+ const main=validateRouting(setup.value.workers['wrangler.toml'],'wrangler.toml');
+ const relayDeviceIds=main.relayDeviceIds ?? [];
+ need(!(config.vpc_networks||[]).some(v=>v.binding?.startsWith('DEVICE_VPC_'))&&!config.vars.AGLIT_PRIVATE_DEVICE_PORTS&&!Object.hasOwn(config.vars,'AGLIT_PRIVATE_DEVICE_ROUTES'));
+ config.vars={...config.vars,AGLIT_PRIVATE_DEVICE_ROUTES:{ports:routing.ports,relayDeviceIds},AGLIT_HOSTED_SITES:routing.sites};
+ if(relayDeviceIds.length){
+  const bindings=config.durable_objects?.bindings ?? [];
+  need(!bindings.some(binding=>binding.name==='AGLIT_HOSTED_RELAY'));
+  const relay={name:'AGLIT_HOSTED_RELAY',class_name:'HostedRelayState',
+   ...(name==='wrangler.toml'?{}:{script_name:'aglit-public-api'})};
+  config.durable_objects={...config.durable_objects,bindings:[...bindings,relay]};
+ }
  config.vpc_networks=[...(config.vpc_networks||[]),...routing.bindings];config.routes=[...(config.routes||[]),...routing.routes];
  for(const key of ['main','tsconfig'])if(config[key])config[key]=path.resolve(packageRoot,config[key]);
  if(config.assets?.directory)config.assets.directory=path.resolve(packageRoot,config.assets.directory);

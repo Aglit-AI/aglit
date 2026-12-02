@@ -21,6 +21,9 @@ async function main(){
  // Only binding NAMES and compatibility settings cross this boundary. No hosted
  // variables, resource IDs, routes, assets, secrets or account configuration do.
  const manifest={version:1,compatibilityDate:template.compatibility_date,compatibilityFlags:template.compatibility_flags,kv:template.kv_namespaces.map(v=>v.binding),r2:template.r2_buckets.map(v=>v.binding),durableObjects:Object.fromEntries(template.durable_objects.bindings.map(v=>[v.name,{className:v.class_name,useSQLite:true}]))};
+ // Reuse the relay class already covered by the deployed migration. OpenOrange binds
+ // it only when the private server configuration selects relay devices.
+ manifest.durableObjects.AGLIT_HOSTED_RELAY={className:'HostedRelayState',useSQLite:true};
  fs.writeFileSync(path.join(out,'bindings.json'),JSON.stringify(manifest));
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'aglit-server-build-'));fs.chmodSync(temp,0o700);
  try{

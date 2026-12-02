@@ -589,12 +589,18 @@ export class RemoteAccessService extends EventEmitter {
       if(this.currentRelayOrigin()!==origin||generation!==this.companyRelayGeneration)throw new Error('Account server changed during enrollment');
       const key=crypto.createPrivateKey(identity.privateKey);
       const {startDeviceRelay}=require('../../../../../host-setup-shared/src/remote-relay/connector.cjs');
-      const transport=startDeviceRelay({serverOrigin:origin,deviceId,localPort:this.getUserRemoteAccessTunnelPort(),allowLoopbackHttp:process.env.NODE_ENV==='development'&&process.env.AGLIT_ACCOUNT_ALLOW_LOOPBACK_HTTP==='1',sign:(payload:Buffer)=>crypto.sign('RSA-SHA256',payload,key).toString('base64')});
+      const shared = this.privateRoutePolicy?.provider === 'relay' && this.privateRoutePolicy.shared === true;
+      const transport=startDeviceRelay({serverOrigin:origin,deviceId,shared,localPort:this.getUserRemoteAccessTunnelPort(),allowLoopbackHttp:process.env.NODE_ENV==='development'&&process.env.AGLIT_ACCOUNT_ALLOW_LOOPBACK_HTTP==='1',sign:(payload:Buffer)=>crypto.sign('RSA-SHA256',payload,key).toString('base64')});
       this.companyRelay={origin,userId,transport};
     }
     const owned=this.companyRelay;
     try { if(!owned.transport.connected) await owned.transport.ready; }
     catch(error){ if(this.companyRelay===owned)this.stopCompanyRelay(); throw error; }
+    if (this.privateRoutePolicy?.provider === 'relay' && this.privateRoutePolicy.shared &&
+        !await this.checkRegisteredDeviceHealth()) {
+      if (this.companyRelay === owned) this.stopCompanyRelay();
+      throw Error('Shared relay guest health is unavailable');
+    }
     if(this.currentRelayOrigin()!==origin||this.companyRelay!==owned||generation!==this.companyRelayGeneration){owned.transport.stop();throw new Error('Account server changed during relay startup');}
     this.userRemoteAccessUserId=userId;
     return origin+'/remote-access?deviceId='+encodeURIComponent(await this.getRegisteredDeviceId());
@@ -609,7 +615,8 @@ export class RemoteAccessService extends EventEmitter {
   private privateDevelopmentReachable = false;
   private privateRoutePolicy:
     | { origin: string; provider: 'tailscale'; tailnet: string; port: number }
-    | { origin: string; provider: 'cloudflare' | 'custom' | 'relay' }
+    | { origin: string; provider: 'cloudflare' | 'custom' }
+    | { origin: string; provider: 'relay'; shared?: true }
     | null = null;
   private privateRouteStartup: Promise<string> | null = null;
   private localTailscaleOrigin: string | null = null;
@@ -1914,6 +1921,44 @@ export class RemoteAccessService extends EventEmitter {
     if (this.privateRoutePolicy?.provider !== 'tailscale' || this.localTailscaleOrigin !== origin) return null;
     const { privateKey } = await this.getOrGenerateAppRSAKeypair();
     return crypto.sign('RSA-SHA256', Buffer.from(JSON.stringify(['aglit-device-route-v1', origin, nonce])), privateKey).toString('base64');
+  }
+
+  private async discoverSharedRelayPolicy(userId: string): Promise<RemoteAccessService['privateRoutePolicy']> {
+    const origin = new URL(this.managementServiceUrl).origin;
+    if (new URL(origin).protocol !== 'https:') return null;
+    const route = GENERATED_PUBLIC_API_ROUTE_SPECS['/devices/relay'];
+    const path = (route.target === 'api' ? '/api' : '') + route.pathTemplate;
+    const { sharedRelayProtocol } = require('../../../../../host-setup-shared/src/remote-relay/connector.cjs');
+    try {
+      const device = await this.getRegisteredDeviceInfo();
+      const key = await this.getOrGenerateAppRSAKeypair();
+      const fetchImpl = (await getFetch()) as typeof fetch;
+      const probe = () => signedManagedDeviceRequest({
+        baseUrl: origin, path, method: 'GET', deviceId: device.deviceId, privateKey: key.privateKey,
+        timeoutMs: 5000,
+        fetchImpl: (url, options) => {
+          const headers = new Headers(options?.headers);
+          headers.set('sec-websocket-protocol', sharedRelayProtocol);
+          return fetchImpl(url, { ...options, headers });
+        },
+      });
+      let result;
+      try { result = await probe(); }
+      catch (error) {
+        // A new or transferred device may need to refresh enrollment first.
+        if (![401, 428].includes((error as { status?: number }).status ?? 0) ||
+            !await this.isSystemAnywhereAccessEnabled() || !await this.getUserRemoteAccessSetting(userId)) return null;
+        this.userRemoteAccessRegistrationSignature = null;
+        await this.refreshUserRemoteAccessDevice(userId);
+        result = await probe();
+      }
+      if (result.sharedRelay === true && origin === new URL(this.managementServiceUrl).origin &&
+          device.deviceId === await this.getRegisteredDeviceId())
+        return { origin, provider: 'relay', shared: true };
+    } catch {
+      // An unselected device retains its existing private route.
+    }
+    return null;
   }
 
   private async discoverPrivateRoutePolicy(): Promise<RemoteAccessService['privateRoutePolicy']> {
@@ -7650,8 +7695,10 @@ export class RemoteAccessService extends EventEmitter {
   private async enableUserRemoteAccess(userId: string): Promise<string> {
     if (!this.ensureWorkerModeEnabled('user remote access enable')) throw Error('Worker mode disabled');
     void this.ensureRemoteDesktopTurn(userId);
-    if (selectedAccountServerOrigin() || this.canDiscoverPrivateEnvironmentTransport()) {
-      const policy = await this.discoverPrivateRoutePolicy().catch(error => {
+    const existingRelay = this.privateRoutePolicy?.provider === 'relay' ? this.privateRoutePolicy : null;
+    const sharedRelay = existingRelay?.shared ? existingRelay : await this.discoverSharedRelayPolicy(userId);
+    if (sharedRelay || selectedAccountServerOrigin() || this.canDiscoverPrivateEnvironmentTransport()) {
+      const policy = sharedRelay ?? await this.discoverPrivateRoutePolicy().catch(error => {
         console.error('[RemoteAccess] Private route startup failed', {phase: 'transport-policy'});
         throw error;
       }) ??

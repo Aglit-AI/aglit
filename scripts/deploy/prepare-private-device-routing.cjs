@@ -61,7 +61,8 @@ async function main() {
     const sites=(previous?.sites??[]).filter(site=>deviceIds.includes(site.deviceId));
     const hosts=new Set(sites.map(site=>`${site.name}.${site.deviceId}.sites.aglit.ai`));
     const routes=file==='wrangler.toml'?(previous?.routes??[]).filter(route=>hosts.has(route.pattern)):[];
-    workers[file]={ports,bindings,sites:file==='wrangler-notification.toml'?[]:sites,routes};
+    workers[file]={ports,bindings,sites:file==='wrangler-notification.toml'?[]:sites,routes,
+      ...(file==='wrangler.toml'&&previous?.relayDeviceIds?{relayDeviceIds:previous.relayDeviceIds}:{})};
   }
   fs.writeFileSync(path.join(output,'routing.json'),JSON.stringify({version:1,workers},null,2)+'\n',{flag:'wx',mode:0o600});
   console.log(`Prepared private routing for ${devices.length} selected devices. No deployment, DNS or tunnel mutation performed.`);
