@@ -2970,7 +2970,13 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       const navigationDeviceId = options?.deviceId || effectiveRemoteDeviceId || taskRouteDeviceId || null;
       if (trimmedSessionId) {
         if (shouldUseRemoteRoute && navigationDeviceId) {
-          if (desktopLiveStream?.streamId && (!options?.deviceId || options.deviceId === effectiveRemoteDeviceId)) {
+          if (isMobileEmbeddedNewChat && mode === 'text') {
+            // The mobile chat has its own desktop button. Copying and serializing
+            // the stream on every text launch blocks the first transcript frame.
+            if (readPreferredRemoteChatSurface(trimmedSessionId) === 'desktop') {
+              setPreferredRemoteChatSurface(trimmedSessionId, null);
+            }
+          } else if (desktopLiveStream?.streamId && (!options?.deviceId || options.deviceId === effectiveRemoteDeviceId)) {
             setPreferredRemoteChatSurface(
               trimmedSessionId,
               isCompactStreamViewport ? null : 'desktop'
@@ -3024,6 +3030,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       effectiveRemoteDeviceId,
       taskRouteDeviceId,
       isCompactStreamViewport,
+      isMobileEmbeddedNewChat,
       pushRemoteRoute,
       setCurrentView,
     ]

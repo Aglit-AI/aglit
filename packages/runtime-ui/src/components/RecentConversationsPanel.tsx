@@ -1116,7 +1116,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const lastHistoryPageAttemptRef = React.useRef<string | null>(null);
   const lastResumeRefreshAtRef = React.useRef(0);
   const fetchSummaries = React.useCallback(
-    async (limit: number, offset = 0, options?: { force?: boolean }) => {
+    async (limit: number, offset = 0, options?: { force?: boolean; retryDeniedTargets?: boolean }) => {
       const requestStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const requestId = Math.random().toString(36).slice(2, 10);
       const normalizedOffset = Math.max(0, offset);
@@ -1138,6 +1138,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           normalizedOffset,
           {
             ...(options?.force ? { force: true } : {}),
+            ...(options?.retryDeniedTargets ? { retryDeniedTargets: true } : {}),
             ...(isRemoteWorkspaceContext && employeeScope.deviceId
               ? {
                   employeeScope: {
@@ -2254,7 +2255,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       toolExecutionCount: 0,
       hasErrors: false,
       sessionContext: {
-        ticketId: result.ticketId,
+        ...(result.ticketId ? { ticketId: result.ticketId } : {}),
         deviceId: employeeScope.deviceId ??
           (isRemoteWorkspaceContext ? effectiveRemoteDeviceId ?? undefined : undefined),
       },
@@ -2551,7 +2552,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               aria-label={`${recentHistoryError} Retry`}
               title={`${recentHistoryError} Retry`}
               className="flex h-9 w-full items-center justify-center text-slate-500"
-              onClick={() => { void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true }); }}
+              onClick={() => { void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true, retryDeniedTargets: true }); }}
             >
               <AlertTriangle size={14} />
             </button>
@@ -3109,7 +3110,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             <div role="alert" className="px-2 py-1 text-xs text-slate-500">
               {recentHistoryError}{' '}
               <button type="button" className="underline underline-offset-2"
-                onClick={() => { void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true }); }}>
+                onClick={() => { void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true, retryDeniedTargets: true }); }}>
                 Retry
               </button>
             </div>
@@ -3122,7 +3123,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               <button
                 type="button"
                 className="mt-1 underline underline-offset-2"
-                onClick={() => { void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true }); }}
+                onClick={() => { void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true, retryDeniedTargets: true }); }}
               >
                 Retry
               </button>

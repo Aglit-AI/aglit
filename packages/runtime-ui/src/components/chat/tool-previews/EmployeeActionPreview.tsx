@@ -2,6 +2,7 @@ import { MessageCircle, Users } from 'lucide-react';
 import { EmployeeCapacityPreview } from './EmployeeCapacityPreview';
 import { readLatestChatMessage } from './ChatResultPreview';
 import { TaskActivityCard } from '../shared/TaskActivityCard';
+import { resolveToolPreviewNavigation } from '../shared/ToolPreviewDestination';
 import { readableToolMessage, readableToolSummary } from './readable-tool-summary';
 
 type RecordValue = Record<string, unknown>;
@@ -57,7 +58,7 @@ export function readEmployeeActionResult(value: unknown, depth = 0): RecordValue
 }
 
 const taskTitle = (task: RecordValue): string =>
-  [text(task.ticket_id) ?? text(task.ticketId), text(task.name)].filter(Boolean).join(': ') ||
+  [text(task.ticket_id) ?? text(task.ticketId), text(task.name) ?? text(task.title)].filter(Boolean).join(': ') ||
   'Task details';
 
 function taskSummary(task: RecordValue): string {
@@ -65,9 +66,10 @@ function taskSummary(task: RecordValue): string {
   const detail = record(task.task_details);
   const parts = [
     text(task.employee_name),
-    text(task.status) ?? text(detail?.status),
+    `Task: ${text(task.status) ?? text(detail?.status) ?? 'unknown'}`,
+    `Run: ${text(execution?.state) ?? text(task.run_state) ?? 'unknown'}`,
+    text(task.device_name) ?? text(record(task.device)?.displayName),
     text(task.priority) ?? text(detail?.priority),
-    execution ? text(execution.state) : text(task.run_state),
   ].filter(Boolean);
   const reason = shortText(execution?.reason ?? task.run_reason ?? task.attentionReason);
   return [...parts, reason].filter(Boolean).join(' · ');
@@ -108,7 +110,7 @@ export function EmployeeActionPreview({
     readEmployeeActionResult(result) ??
     readEmployeeActionResult(metadata);
   const failed = isError || data?.success === false;
-  const rows: Array<{ title: string; detail?: string | null; chat?: boolean }> = [];
+  const rows: Array<{ title: string; detail?: string | null; chat?: boolean; navigation?: unknown }> = [];
   const action = text(args.action) ?? text(data?.action);
   if (!response) {
     const scope = [
@@ -151,6 +153,7 @@ export function EmployeeActionPreview({
     rows.push({
       title: taskTitle(detail ? { ...task, ...detail } : task),
       detail: taskSummary(task),
+      navigation: resolveToolPreviewNavigation(task.navigation ?? detail?.navigation),
     });
   }
   const chats = [...records(data?.summaries), ...records(data?.matches), ...records([data?.conversation])];
@@ -210,6 +213,12 @@ export function EmployeeActionPreview({
         : null;
   return (
     <section aria-label="Employee result" className="min-w-0 space-y-1 text-[10px] leading-[14px]">
+      {action === 'list_tasks' ? (
+        <div className="min-w-0 break-words tool-preview-secondary">
+          {text(args.search) ? <p>Search: “{text(args.search)}”</p> : null}
+          <p>Showing {Math.min(records(data?.tasks).length, 8)} of {records(data?.tasks).length} returned tasks{typeof data?.total === 'number' ? ` (${data.total} matching)` : ''}.</p>
+        </div>
+      ) : null}
       {capacities.slice(0, 8).map((employee, index) => (
         <article key={`capacity-${index}`} className="min-w-0 rounded-lg border tool-preview-border tool-preview-surface px-2 py-1.5 tool-preview-text">
           <h4 className="mb-0.5 break-words text-[11px] font-semibold">
@@ -219,7 +228,7 @@ export function EmployeeActionPreview({
         </article>
       ))}
       {rows.map((row, index) => (
-        <TaskActivityCard key={index} icon={row.chat ? MessageCircle : Users} navigation={null}>
+        <TaskActivityCard key={index} icon={row.chat ? MessageCircle : Users} navigation={row.navigation ?? null}>
           <p className="break-words text-[11px] font-semibold tool-preview-text">{row.title}</p>
           {row.detail ? <p className="mt-1 break-words tool-preview-secondary">{row.detail}</p> : null}
         </TaskActivityCard>
@@ -233,7 +242,7 @@ export function EmployeeActionPreview({
               : 'Employee result details unavailable.')}
         </p>
       ) : null}
-      {records(data?.unavailable_devices).map((device, index) => (
+      {[...records(data?.unavailable_devices), ...records(data?.unavailable_owners)].slice(0, 8).map((device, index) => (
         <TaskActivityCard key={`unavailable-${index}`} icon={Users} navigation={null}>
           <p className="break-words text-[11px] font-semibold">
             {text(device.device_name) ?? 'Computer unavailable'}

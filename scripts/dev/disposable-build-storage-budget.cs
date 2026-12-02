@@ -273,14 +273,15 @@ public static class AglitStorageBudget {
   if(!string.Equals(Binary,target,StringComparison.OrdinalIgnoreCase)) File.Copy(Binary,target,true);
   dynamic scheduler=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service")); scheduler.Connect();
   dynamic definition=scheduler.NewTask(0); definition.RegistrationInfo.Description="Bounded retention of idle generated build outputs; preserves source, profiles, active writers and VMs.";
-  definition.Principal.UserId=Sid; definition.Principal.LogonType=3; definition.Principal.RunLevel=0;
+  const int backgroundLogonType=2; // TASK_LOGON_S4U keeps the console off the user's desktop.
+  definition.Principal.UserId=Sid; definition.Principal.LogonType=backgroundLogonType; definition.Principal.RunLevel=0;
   definition.Settings.Enabled=true; definition.Settings.Hidden=true; definition.Settings.MultipleInstances=2; definition.Settings.ExecutionTimeLimit="PT5M"; definition.Settings.DisallowStartIfOnBatteries=false; definition.Settings.StopIfGoingOnBatteries=false;
   dynamic daily=definition.Triggers.Create(2); daily.StartBoundary=DateTime.Now.AddMinutes(1).ToString("s"); daily.DaysInterval=1; daily.Repetition.Interval="PT15M"; daily.Repetition.Duration="P1D"; daily.Enabled=true;
   dynamic logon=definition.Triggers.Create(9); logon.UserId=Sid; logon.Enabled=true;
   dynamic action=definition.Actions.Create(0); action.Path=target; action.Arguments="--apply"; action.WorkingDirectory=State;
   string name="Aglit-Disposable-Build-Budget-"+Sid;
-  dynamic folder=scheduler.GetFolder("\\"); dynamic task=folder.RegisterTaskDefinition(name,definition,6,Sid,null,3,null); task.Run(null);
-  Console.WriteLine(Json.Serialize(new{installed=true,taskName=name,runLevel="LeastPrivilege",logonType="InteractiveToken",binary=target,intervalMinutes=15})); return 0;
+  dynamic folder=scheduler.GetFolder("\\"); dynamic task=folder.RegisterTaskDefinition(name,definition,6,Sid,null,backgroundLogonType,null); task.Run(null);
+  Console.WriteLine(Json.Serialize(new{installed=true,taskName=name,runLevel="LeastPrivilege",logonType="S4U",binary=target,intervalMinutes=15})); return 0;
  }
  public static int Main(string[] args) {
   if(Environment.OSVersion.Platform!=PlatformID.Win32NT) return 2;
