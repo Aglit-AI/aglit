@@ -127,7 +127,7 @@ import {
   type AuthorizedChatHistorySnapshot,
 } from '../utils/chatRouteSessionRead';
 import { resolveChatRouteTarget } from '../utils/chatRouteTarget';
-import { hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
+import { hasMobileRemoteAuthMaterial, requestMobileRemoteSessionMaterial } from '../utils/mobileEmbed';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
 import { publishRemoteChatSessionId } from '../utils/publishRemoteChatSessionId';
 import {
@@ -3231,10 +3231,10 @@ function ResolvedRemoteChatPage({
       };
 
       try {
-        // Native owns the saved pairing. Restore it before a cold document or
-        // HMR decides that missing page globals require another approval.
+        // Reuse a pairing already restored for this device. A missing pairing
+        // still asks native to restore it before starting server authentication.
         if (isMobileEmbed && !isPublicChat) {
-          await runtimeAPI.requestMobileRemoteSessionMaterial({ timeoutMs: 15000 });
+          await requestMobileRemoteSessionMaterial(remoteRouteDeviceId || getRemoteDeviceId(), 15_000);
         }
         const headers: Record<string, string> = {
           ...(isPublicChat ? getRemotePublicApiAuthHeaders() : getRemoteUserAuthHeaders()),
