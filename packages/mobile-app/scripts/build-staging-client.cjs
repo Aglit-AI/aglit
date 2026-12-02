@@ -60,11 +60,17 @@ function signingConfiguration(file) {
   if(Object.keys(config).sort().join(',')!=='certificateSha1,keychain,profiles,teamId,version'||config.version!==1||config.teamId!==teamId||!/^[a-fA-F0-9]{40}$/.test(config.certificateSha1)||typeof config.keychain!=='string'||!path.isAbsolute(config.keychain))throw Error('Explicit original staging signer and profiles required');
   const key=fs.lstatSync(config.keychain);
   if(!key.isFile()||key.isSymbolicLink()||key.uid!==process.getuid()||key.mode&0o077)throw Error('Original private signing keychain required');
-  const bundles=[bundleId,bundleId+'.NotificationServiceV2',bundleId+'.VoiceLiveActivityV2'];
-  if(!config.profiles||Object.keys(config.profiles).sort().join(',')!==[...bundles].sort().join(','))throw Error('Exactly three staging distribution profiles required');
+  // Preserve the original three-profile descriptor for older admitted runs.
+  const originalBundles=[bundleId,bundleId+'.NotificationServiceV2',bundleId+'.VoiceLiveActivityV2'];
+  if(!config.profiles||Object.keys(config.profiles).sort().join(',')!==[...originalBundles].sort().join(','))throw Error('Exact original staging distribution profiles required');
+  const profileFiles={
+    ...config.profiles,
+    [bundleId+'.NotificationContent']:path.join(os.homedir(),'.aglit-ai/staging/mobile-ios-notification-content.mobileprovision'),
+  };
+  const bundles=Object.keys(profileFiles);
   const profiles={};
   for(const bundle of bundles){
-    const file=config.profiles[bundle];
+    const file=profileFiles[bundle];
     if(typeof file!=='string'||!path.isAbsolute(file))throw Error('Explicit installed staging profile path required');
     const stat=fs.lstatSync(file);if(!stat.isFile()||stat.isSymbolicLink()||stat.uid!==process.getuid()||stat.size>1024**2)throw Error('Original bounded local staging profile required');
     const raw=execFileSync('/usr/bin/security',['cms','-D','-i',file],{stdio:['ignore','pipe','pipe'],timeout:10000,maxBuffer:1024**2});

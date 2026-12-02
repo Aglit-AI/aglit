@@ -148,6 +148,19 @@ async function prepareInput(output, options, channelSettings = settings, pipelin
   };
   if (options.platform === 'ios') {
     replaceNative(path.join(appRoot, 'ios'));
+    // Only the Staging signing lane provisions the dynamic notification extension.
+    const projectFile = path.join(appRoot, 'ios/AglitAI.xcodeproj/project.pbxproj');
+    let project = fs.readFileSync(projectFile, 'utf8');
+    for (const [marker, entry] of [
+      ['NOTIF001000000000000002 /* NotificationService.appex in Embed Foundation Extensions */,',
+        'AB670C000000000000000003 /* NotificationContent.appex in Embed Foundation Extensions */,'],
+      ['NOTIF008000000000000001 /* PBXTargetDependency */,',
+        'AB670C00000000000000000C /* PBXTargetDependency */,'],
+    ]) {
+      if (project.split(marker).length !== 2 || project.includes(entry)) throw Error('Unexpected iOS extension embedding configuration');
+      project = project.replace(marker, marker + '\n\t\t\t\t' + entry);
+    }
+    fs.writeFileSync(projectFile, project);
     const plist = path.join(appRoot, 'ios/AglitAI/Info.plist');
     const callbacks = [registration.googleLoginIosClientId, registration.googleToolsIosClientId]
       .map(client => 'com.googleusercontent.apps.' + client.split('.apps.googleusercontent.com')[0]);
@@ -167,7 +180,7 @@ with open(p,'rb') as f: info=plistlib.load(f)
 info['WKAppBoundDomains']=[sys.argv[2],'accounts.google.com','remotedesktop.google.com']
 with open(p,'wb') as f: plistlib.dump(info,f)
 `, plist, new URL(selectedSettings.appOrigin).hostname]);
-    for (const extension of ['NotificationService', 'VoiceLiveActivity']) {
+    for (const extension of ['NotificationService', 'NotificationContent', 'VoiceLiveActivity']) {
       const info = path.join(appRoot, 'ios', extension, 'Info.plist');
       if (fs.existsSync(info)) execFileSync('python3', ['-c', `import plistlib,sys
 p=sys.argv[1]

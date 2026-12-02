@@ -217,7 +217,7 @@ private final class AglitForegroundNotificationDelegate: NSObject, UNUserNotific
     let request = response.notification.request
     let isApproval = ["tool_approval", "tool_approval_resource"].contains(request.content.categoryIdentifier) &&
       (response.actionIdentifier == "approve" || response.actionIdentifier == "reject")
-    let isReply = ["session_reply", "task_actions", "todo_actions"].contains(request.content.categoryIdentifier) &&
+    let isReply = ["session_reply", "session_clarification", "task_actions", "todo_actions"].contains(request.content.categoryIdentifier) &&
       response.actionIdentifier == "reply" &&
       (response as? UNTextInputNotificationResponse)?.userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
     if isApproval || isReply {

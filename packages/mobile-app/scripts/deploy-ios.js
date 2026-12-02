@@ -907,6 +907,7 @@ function resolveIosBundleIds(bundleId) {
   return {
     app: bundleId,
     notificationService: `${bundleId}.NotificationServiceV2`,
+    ...(bundleId === 'ai.aglit.mobile.staging' ? { notificationContent: `${bundleId}.NotificationContent` } : {}),
     voiceLiveActivity: `${bundleId}.VoiceLiveActivityV2`,
   };
 }
@@ -1301,7 +1302,7 @@ function resolveUnsignedArchiveIdentifierPrefix(signingConfig, { readProfile = d
   return prefixes[0];
 }
 
-function assertNotificationKeychainAccess({ appPrefix, extensionPrefix, appEntitlements, extensionEntitlements, bundleId }) {
+function assertNotificationKeychainAccess({ appPrefix, extensionPrefix, appEntitlements, extensionEntitlements, bundleId, extensionSuffix = 'NotificationServiceV2' }) {
   const appGroup = `group.${bundleId}.shared`;
   const applicationIdentifier = appEntitlements['application-identifier'];
   const suffix = `.${bundleId}`;
@@ -1317,7 +1318,7 @@ function assertNotificationKeychainAccess({ appPrefix, extensionPrefix, appEntit
     normalized(extensionPrefix) !== expectedPrefix ||
     !appEntitlements['keychain-access-groups']?.includes(accessGroup) ||
     !extensionEntitlements['keychain-access-groups']?.includes(accessGroup) ||
-    extensionEntitlements['application-identifier'] !== `${expectedPrefix}${bundleId}.NotificationServiceV2`
+    extensionEntitlements['application-identifier'] !== `${expectedPrefix}${bundleId}.${extensionSuffix}`
   ) {
     throw new Error('Exported IPA AppIdentifierPrefix does not resolve to the signed shared keychain group');
   }
@@ -1579,6 +1580,9 @@ function signImportedArchive(archivePath, exportPath, signingConfig, options = {
   if (!['ai.aglit.mobile', 'ai.aglit.mobile.dev', 'ai.aglit.mobile.staging'].includes(signingConfig.bundleId)) throw new Error('Explicit admitted mobile signing identity required');
   const targets = [
     {bundle:signingConfig.bundleId + '.NotificationServiceV2',app:path.join(app,'PlugIns/NotificationService.appex'),source:path.join(iosProjectPath,'NotificationService/NotificationService.entitlements')},
+    ...(signingConfig.bundleId === 'ai.aglit.mobile.staging' ? [
+        {bundle:signingConfig.bundleId + '.NotificationContent',app:path.join(app,'PlugIns/NotificationContent.appex'),source:path.join(iosProjectPath,'NotificationContent/NotificationContent.entitlements')},
+    ] : []),
     {bundle:signingConfig.bundleId + '.VoiceLiveActivityV2',app:path.join(app,'PlugIns/VoiceLiveActivity.appex'),source:path.join(iosProjectPath,'VoiceLiveActivity/VoiceLiveActivity.entitlements')},
     {bundle:signingConfig.bundleId,app,source:path.join(iosProjectPath,'AglitAI/AglitAI.entitlements')},
   ];
@@ -1761,54 +1765,43 @@ function assertExportedIpaApnsEnvironment(ipaPath) {
       return JSON.parse(converted.stdout);
     };
 
-    // A valid APNs app can still deliver text-only pushes when its Notification
-    // Service extension is absent, mis-signed, or cannot read the app's keychain.
-    const extensionPath = path.join(appPath, 'PlugIns', 'NotificationService.appex');
-    const extensionInfoPath = path.join(extensionPath, 'Info.plist');
-    const extensionExecutable = path.join(extensionPath, 'NotificationService');
-    if (!fs.existsSync(extensionInfoPath) || !fs.existsSync(extensionExecutable)) {
-      throw new Error('Exported IPA is missing the Notification Service extension');
-    }
     const appVersion = readPlistValue(infoPlistPath, 'CFBundleVersion');
-    const extensionVersion = readPlistValue(extensionInfoPath, 'CFBundleVersion');
-    const extensionPoint = readPlistValue(
-      extensionInfoPath,
-      'NSExtension.NSExtensionPointIdentifier'
-    );
     const bundleId = process.env.APPLE_BUNDLE_ID || 'ai.aglit.mobile';
-    const extensionBundleId = readPlistValue(extensionInfoPath, 'CFBundleIdentifier');
-    if (
-      extensionVersion !== appVersion ||
-      extensionPoint !== 'com.apple.usernotifications.service' ||
-      extensionBundleId !== `${bundleId}.NotificationServiceV2`
-    ) {
-      throw new Error('Exported IPA Notification Service metadata does not match the app');
-    }
     const appEntitlements = readSignedEntitlements(appPath, codeSignResult);
-    const extensionEntitlements = readSignedEntitlements(extensionPath);
-    assertNotificationKeychainAccess({
-      appPrefix: readPlistValue(infoPlistPath, 'AppIdentifierPrefix'),
-      extensionPrefix: readPlistValue(extensionInfoPath, 'AppIdentifierPrefix'),
-      appEntitlements,
-      extensionEntitlements,
-      bundleId,
-    });
-    const teamPrefix = String(appEntitlements['application-identifier'] || '').split('.')[0];
+    const appPrefix = readPlistValue(infoPlistPath, 'AppIdentifierPrefix');
     const appGroup = `group.${bundleId}.shared`;
-    if (
-      !teamPrefix ||
-      extensionEntitlements['application-identifier'] !==
-        `${teamPrefix}.${bundleId}.NotificationServiceV2` ||
-      !extensionEntitlements['com.apple.security.application-groups']?.includes(appGroup) ||
-      !extensionEntitlements['keychain-access-groups']?.includes(`${teamPrefix}.${appGroup}`)
-    ) {
-      throw new Error('Exported IPA Notification Service cannot access the shared image key');
-    }
-    const verified = spawnSync('codesign', ['--verify', '--strict', extensionPath], {
-      encoding: 'utf8',
-    });
-    if (verified.status !== 0) {
-      throw new Error('Exported IPA Notification Service signature verification failed');
+    for (const { name, suffix, point } of [
+      { name: 'NotificationService', suffix: 'NotificationServiceV2', point: 'com.apple.usernotifications.service' },
+      ...(bundleId === 'ai.aglit.mobile.staging' ? [
+        { name: 'NotificationContent', suffix: 'NotificationContent', point: 'com.apple.usernotifications.content-extension' },
+      ] : []),
+    ]) {
+      const extensionPath = path.join(appPath, 'PlugIns', `${name}.appex`);
+      const extensionInfoPath = path.join(extensionPath, 'Info.plist');
+      if (!fs.existsSync(extensionInfoPath) || !fs.existsSync(path.join(extensionPath, name))) {
+        throw new Error(`Exported IPA is missing ${name}`);
+      }
+      if (readPlistValue(extensionInfoPath, 'CFBundleVersion') !== appVersion ||
+          readPlistValue(extensionInfoPath, 'NSExtension.NSExtensionPointIdentifier') !== point ||
+          readPlistValue(extensionInfoPath, 'CFBundleIdentifier') !== `${bundleId}.${suffix}`) {
+        throw new Error(`Exported IPA ${name} metadata does not match the app`);
+      }
+      const extensionEntitlements = readSignedEntitlements(extensionPath);
+      assertNotificationKeychainAccess({
+        appPrefix,
+        extensionPrefix: readPlistValue(extensionInfoPath, 'AppIdentifierPrefix'),
+        appEntitlements,
+        extensionEntitlements,
+        bundleId,
+        extensionSuffix: suffix,
+      });
+      if (!extensionEntitlements['com.apple.security.application-groups']?.includes(appGroup)) {
+        throw new Error(`Exported IPA ${name} cannot access the shared app group`);
+      }
+      const verified = spawnSync('codesign', ['--verify', '--strict', extensionPath], { encoding: 'utf8' });
+      if (verified.status !== 0) {
+        throw new Error(`Exported IPA ${name} signature verification failed`);
+      }
     }
     const artifactBundleId = readPlistValue(infoPlistPath, 'CFBundleIdentifier');
     const version = readPlistValue(infoPlistPath, 'CFBundleShortVersionString');
