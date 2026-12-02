@@ -15,6 +15,7 @@ import { buildRemoteAccessViewPath } from '@/config/api';
 import { matchRemoteBrowserRoute } from '@aglit-ai/types';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useNativeWorkspaceEmployees } from '../../hooks/useNativeWorkspaceEmployees';
+import { useLocalDeviceId } from '../../hooks/useLocalDevice';
 import { normalizeDesktopPlatform } from '../chat/shared/DesktopPlatformIcon';
 import { isLocalComputerSetupSurface, readComputerSetupCapabilities, type ComputerSetupCapabilities, type ComputerSetupKind } from '../../api/computer-setup-capabilities';
 import { AddEmployeeComputerDialog } from './AddEmployeeComputerDialog';
@@ -131,6 +132,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   onOpenAgentSettings,
 }: RemoteEmployeeSelectorProps) {
   const workspace = useNativeWorkspaceEmployees();
+  const phoneDeviceId = useLocalDeviceId();
   const localEmployee = workspace.computers.find(employee => employee.local);
   const effectiveSelectedDeviceId = workspace.peer?.deviceId ?? localEmployee?.deviceId ?? selectedDeviceId;
   const [actionError, setActionError] = useState('');
@@ -305,9 +307,15 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
       ? lastNonEmptyEmployeeOptionsRef.current
       : employeeOptions;
   const useNativeEmployeeCatalog = Boolean(mobileNativeRuntimeBridge());
+  // The phone is already listed by the mobile picker, including when another computer is selected.
+  const phonePickerDeviceId = getMobileComputersBridge() ? phoneDeviceId : null;
   const employeeSections = Array.from(
     visibleEmployeeOptions
-      .filter(option => !useNativeEmployeeCatalog && option.device.deviceId !== mobileNativeRuntimeDeviceId())
+      .filter(option =>
+        !useNativeEmployeeCatalog &&
+        option.device.deviceId !== phonePickerDeviceId &&
+        option.device.deviceId !== mobileNativeRuntimeDeviceId()
+      )
       .reduce((sections, option) => {
         const team = option.device.employeeTeam;
         const key = team ? `team:${team.id}` : 'personal';
