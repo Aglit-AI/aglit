@@ -47,6 +47,10 @@ import { nextWebRtcHttpSignalingPollDelayMs } from './live-stream/webRtcSignalin
 import { createRegisteredDeviceWebRtcCapture } from './registeredDeviceWebRtcCapture';
 import { createScreenControlAudioTrack } from './nativeScreenControlAudio';
 import { createScreenControlVideoTrack } from './nativeScreenControlVideo';
+import {
+  DIRECT_DESKTOP_STANDBY_CHANNEL,
+  DIRECT_DESKTOP_STANDBY_MS,
+} from './live-stream/directDesktopStandby';
 import { isCursorFreeNativeVideoTrack } from './registeredDeviceNativeVideo';
 import {
   REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID,
@@ -2660,6 +2664,39 @@ export function RemoteDesktopWebRtcHostProvider({
         void reportHostError({code:'speaker-audio-unavailable', recoverable:true,
           message:'Screen Control speaker audio stopped. Check its recording permission and reconnect the display stream.'});
       };
+      const acquireMacScreenControlCapture = async () => {
+        const invoke = window.electronAPI?.invoke;
+        if (!invoke) throw new Error('Screen Control video requires the native host');
+        const capture = await createScreenControlVideoTrack(invoke, {
+          sessionId: normalizedRequest.webrtcSessionId,
+          chatSessionId: normalizedRequest.chatSessionId,
+          employeeId: normalizedRequest.employeeId,
+          streamId: normalizedRequest.streamId,
+          registeredDeviceId: normalizedRequest.registeredDeviceId,
+          primaryLaptopDeviceId: normalizedRequest.primaryLaptopDeviceId,
+          streamType: normalizedRequest.streamType ?? 'desktop',
+          displayId: normalizedRequest.displayId,
+          windowId: normalizedRequest.windowId,
+          appId: normalizedRequest.appId,
+          captureSpeakerAudio: request.captureSpeakerAudio === true,
+        });
+        try {
+          if (request.captureSpeakerAudio === true) {
+            const audio = await createMacWebRtcSpeakerAudio(invoke, normalizedRequest, onNativeAudioUnavailable);
+            if (audio) {
+              capture.mediaStream.addTrack(audio.track);
+              return {
+                ...capture,
+                cleanup: () => { try { audio.cleanup(); } finally { capture.cleanup(); } },
+              };
+            }
+          }
+          return capture;
+        } catch (error) {
+          capture.cleanup();
+          throw error;
+        }
+      };
       try {
         requireDirectWebRtcMedia(normalizedRequest);
         const tryIpcFrameFallback = async (
@@ -3115,30 +3152,9 @@ export function RemoteDesktopWebRtcHostProvider({
         }
 
         if (!displayStream && usesMacScreenControlCapture()) {
-          const invoke = window.electronAPI?.invoke;
-          if (!invoke) throw new Error('Screen Control video requires the native host');
-          const capture = await createScreenControlVideoTrack(invoke, {
-            sessionId: normalizedRequest.webrtcSessionId,
-            chatSessionId: normalizedRequest.chatSessionId,
-            employeeId: normalizedRequest.employeeId,
-            streamId: normalizedRequest.streamId,
-            registeredDeviceId: normalizedRequest.registeredDeviceId,
-            primaryLaptopDeviceId: normalizedRequest.primaryLaptopDeviceId,
-            streamType: normalizedRequest.streamType ?? 'desktop',
-            displayId: normalizedRequest.displayId,
-            windowId: normalizedRequest.windowId,
-            appId: normalizedRequest.appId,
-            captureSpeakerAudio: request.captureSpeakerAudio === true,
-          });
+          const capture = await acquireMacScreenControlCapture();
           displayStream = capture.mediaStream;
           mediaCleanup = capture.cleanup;
-          if (request.captureSpeakerAudio === true) {
-            const audio = await createMacWebRtcSpeakerAudio(invoke, normalizedRequest, onNativeAudioUnavailable);
-            if (audio) {
-              mediaCleanup = () => { try { audio.cleanup(); } finally { capture.cleanup(); } };
-              displayStream.addTrack(audio.track);
-            }
-          }
         }
         if (!displayStream) {
           throw new Error('No native WebRTC capture path available');
@@ -3313,7 +3329,7 @@ export function RemoteDesktopWebRtcHostProvider({
         }
         startingHostSessionIdsRef.current.delete(request.webrtcSessionId);
         connection.perfStatsTimer = window.setInterval(() => {
-          void collectWebRtcHostPerfStatsWhenIdle(connection);
+          if (!connection.inputQueueClosed) void collectWebRtcHostPerfStatsWhenIdle(connection);
         }, WEBRTC_HOST_PERF_LOG_INTERVAL_MS);
         const reportPeerState = (
           connectionState: 'connected' | 'disconnected' | 'failed' | 'closed'
@@ -3328,7 +3344,7 @@ export function RemoteDesktopWebRtcHostProvider({
           }).catch(() => {});
         };
 
-        for (const track of displayStream.getVideoTracks()) {
+        const monitorVideoTrack = (track: MediaStreamTrack) => {
           track.contentHint = 'detail';
           track.addEventListener(
             'ended',
@@ -3348,7 +3364,9 @@ export function RemoteDesktopWebRtcHostProvider({
             },
             { once: true }
           );
-        }
+        };
+
+        for (const track of displayStream.getVideoTracks()) monitorVideoTrack(track);
 
         let disconnectedCleanupTimer: number | null = null;
         let hostCandidateCount = 0;
@@ -3716,8 +3734,125 @@ export function RemoteDesktopWebRtcHostProvider({
           }
         };
 
+        const joinInputCollaboration = (channel: RTCDataChannel) => {
+          const key = collaborationTargetKey(request);
+          let room = collaborationRoomsRef.current.get(key);
+          if (!room) {
+            room = new StreamCollaborationRoom();
+            collaborationRoomsRef.current.set(key, room);
+          }
+          room.join(request.webrtcSessionId, request.viewerEmail, state => {
+            if (isCurrentHost() && channel.readyState === 'open' && channel.bufferedAmount < 128 * 1024)
+              channel.send(JSON.stringify(state));
+          });
+        };
+
+        let standbyChannel: RTCDataChannel | null = null;
+        const attachStandbyChannel = (channel: RTCDataChannel) => {
+          if (!import.meta.env.DEV || standbyChannel || tailnetOnly || !usesMacScreenControlCapture() ||
+              !normalizedRequest.chatSessionId?.startsWith('stream-only-') ||
+              normalizedRequest.registeredDeviceId || normalizedRequest.sendViewerMicrophoneAudio ||
+              (normalizedRequest.streamType ?? 'desktop') !== 'desktop' ||
+              !channel.ordered || channel.maxRetransmits !== null || channel.maxPacketLifeTime !== null) {
+            channel.close();
+            return;
+          }
+          standbyChannel = channel;
+          let expiry: number | undefined;
+          let busy = false;
+          let senders: { sender: RTCRtpSender; kind: string }[] = [];
+          const close = () => {
+            window.clearTimeout(expiry);
+            expiry = undefined;
+            if (connection.inputQueueClosed && isCurrentHost()) stopHostForCurrentRequest();
+          };
+          channel.addEventListener('close', close, { once: true });
+          channel.onmessage = ({ data }) => {
+            if (busy || !isCurrentHost() || (data !== 'park' && data !== 'resume')) return;
+            const reply = (available: boolean) => {
+              if (channel.readyState === 'open') channel.send(data + (available ? ':ok' : ':unavailable'));
+            };
+            busy = true;
+            void (async () => {
+              if (data === 'park') {
+                if (!connection.mediaCleanup || connection.inputQueueClosed || connection.desktopPointerDown || connection.webAuthnCleanup ||
+                    connection.reliableInputPendingCount || connection.moveInputInFlight ||
+                    connection.pendingMoveMessage || connection.pendingTypeInputBatch ||
+                    connection.typeInputDispatchesPending || connection.pendingScrollInputBatch ||
+                    connection.scrollInputDispatchesPending || connection.recoveringStalledCapture) {
+                  reply(false);
+                  return;
+                }
+                senders = peer.getSenders().flatMap(sender =>
+                  sender.track ? [{ sender, kind: sender.track.kind }] : []);
+                if (!senders.some(entry => entry.kind === 'video')) {
+                  reply(false);
+                  return;
+                }
+                connection.inputQueueClosed = true;
+                collaborationRoomsRef.current.get(collaborationTargetKey(request))?.leave(request.webrtcSessionId);
+                if (connection.cursorMetadataTimer != null) {
+                  window.clearInterval(connection.cursorMetadataTimer);
+                  connection.cursorMetadataTimer = null;
+                }
+                expiry = window.setTimeout(close, DIRECT_DESKTOP_STANDBY_MS);
+                await Promise.all(senders.map(({ sender }) => sender.replaceTrack(null)));
+                if (!isCurrentHost() || channel.readyState !== 'open') return;
+                const releaseCapture = connection.mediaCleanup;
+                connection.mediaStream = new MediaStream();
+                connection.mediaCleanup = null;
+                releaseCapture?.();
+                reply(true);
+                console.info('[RemoteDesktopWebRtcHost] Direct desktop standby parked');
+                return;
+              }
+              if (!connection.inputQueueClosed || expiry === undefined) {
+                reply(false);
+                return;
+              }
+              // Reacquire through native IPC for this exact still-authorized session.
+              // Reusing an already-live shared capture would skip that fresh check.
+              const capture = await acquireMacScreenControlCapture();
+              if (!isCurrentHost() || channel.readyState !== 'open') {
+                capture.cleanup();
+                stopMediaStreamTracks(capture.mediaStream);
+                return;
+              }
+              connection.mediaStream = capture.mediaStream;
+              connection.mediaCleanup = () => {
+                try { capture.cleanup(); } finally { stopMediaStreamTracks(capture.mediaStream); }
+              };
+              for (const track of capture.mediaStream.getVideoTracks()) monitorVideoTrack(track);
+              await Promise.all(senders.map(({ sender, kind }) =>
+                sender.replaceTrack(capture.mediaStream.getTracks().find(track => track.kind === kind) ?? null)));
+              if (!isCurrentHost() || channel.readyState !== 'open') return;
+              capture.refresh();
+              window.clearTimeout(expiry);
+              expiry = undefined;
+              connection.lastHostStatsSample = null;
+              connection.stalledCaptureSampleCount = 0;
+              connection.inputQueueClosed = false;
+              for (const input of openInputChannels) {
+                if (input.label === WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL) joinInputCollaboration(input);
+              }
+              if (connection.cursorMetadataChannel?.readyState === 'open') {
+                startHostCursorMetadataPublisher(connection, connection.cursorMetadataChannel);
+              }
+              reply(true);
+              console.info('[RemoteDesktopWebRtcHost] Direct desktop standby resumed');
+            })().catch(error => {
+              console.warn('[RemoteDesktopWebRtcHost] Direct desktop standby failed', error);
+              close();
+            }).finally(() => { busy = false; });
+          };
+        };
+
         peer.ondatachannel = event => {
           const channel = event.channel;
+          if (channel.label === DIRECT_DESKTOP_STANDBY_CHANNEL) {
+            attachStandbyChannel(channel);
+            return;
+          }
           if (channel.label === WEB_AUTHN_CHANNEL_LABEL) {
             const invokeWebAuthn = getElectronInvoke();
             if (!invokeWebAuthn || !isCurrentHost() || connection.webAuthnCleanup ||
@@ -3755,17 +3890,8 @@ export function RemoteDesktopWebRtcHostProvider({
           const markChannelOpen = () => {
             if (isCurrentHost()) {
               openInputChannels.add(channel);
-              if (channel.label === WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL) {
-                const key = collaborationTargetKey(request);
-                let room = collaborationRoomsRef.current.get(key);
-                if (!room) {
-                  room = new StreamCollaborationRoom();
-                  collaborationRoomsRef.current.set(key, room);
-                }
-                room.join(request.webrtcSessionId, request.viewerEmail, state => {
-                  if (isCurrentHost() && channel.readyState === 'open' && channel.bufferedAmount < 128 * 1024)
-                    channel.send(JSON.stringify(state));
-                });
+              if (channel.label === WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL && !connection.inputQueueClosed) {
+                joinInputCollaboration(channel);
               }
               logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Input data channel opened', {
                 label: channel.label,
@@ -3807,7 +3933,7 @@ export function RemoteDesktopWebRtcHostProvider({
             // disconnected/failed handlers decide lifecycle so input bursts cannot tear down video.
           };
           channel.onmessage = nextEvent => {
-            if (!isCurrentHost() || (tailnetGuard && !tailnetGuard.refresh())) {
+            if (!isCurrentHost() || connection.inputQueueClosed || (tailnetGuard && !tailnetGuard.refresh())) {
               return;
             }
             let parsed: unknown;
