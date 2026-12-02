@@ -169,7 +169,10 @@ export interface ClaudeCodeInvocationOptions {
 
 export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOptions): Promise<ProviderInvocationHandle> {
   if (stoppingForUpdate) throw new Error('Desktop update is closing provider processes');
-  const { cli, reason } = await resolveClaudeCodeCli(options.sharedAccount ? CLAUDE_CODE_SHARED_MINIMUM_VERSION : CLAUDE_CODE_MINIMUM_VERSION);
+  // Anthropic requires Claude Code 2.1.280 or later for Opus 5.5, including through the proxy.
+  const minimumVersion = options.model === 'claude-opus-5-5' ? '2.1.280'
+    : options.sharedAccount ? CLAUDE_CODE_SHARED_MINIMUM_VERSION : CLAUDE_CODE_MINIMUM_VERSION;
+  const { cli, reason } = await resolveClaudeCodeCli(minimumVersion);
   if (!cli) throw new Error(reason ?? 'Claude Code is unavailable on this computer');
   if (stoppingForUpdate) throw new Error('Desktop update is closing provider processes');
   const resumeId = readClaudeSessionId(options.sessionPath);
