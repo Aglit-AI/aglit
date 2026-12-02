@@ -140,6 +140,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   window.__AGLIT_NATIVE_DEVICE_READ_VERSION__ = 1;
   window.__AGLIT_NATIVE_DEVICE_TASK_CANCEL_VERSION__ = 1;
   window.__AGLIT_NATIVE_DEVICE_TASK_LIST_VERSION__ = 1;
+  window.__AGLIT_NATIVE_NOTIFICATION_ACTIONS_VERSION__ = 1;
   ${MOBILE_WEB_AUTHN_SCRIPT}
   var nativeCryptoScope = function () {
     return {

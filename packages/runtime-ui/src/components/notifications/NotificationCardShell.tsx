@@ -2,6 +2,11 @@ import { createContext, lazy, type ReactNode, Suspense, useContext, useEffect, u
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { runtimeAPI } from '../../api/runtime-api';
+import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
+import {
+  getNativeRemoteDeviceId, hasNativeNotificationDeviceActions, isNativeRemoteSessionContext,
+  requestNativeNotificationDeviceAction,
+} from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { HoverScrollTitle } from '../chat/shared/HoverScrollTitle';
 import { LiquidGlass } from '../glass/LiquidGlass';
 import type { ChatScope } from './ChatScreenStage';
@@ -68,13 +73,21 @@ function NotificationTime({ at, loading }: { at?: string; loading?: boolean }) {
 export function NotificationCardHeader({ title, status, at, scope, identity, error, attributes }: {
   title: ReactNode; status: string; at?: string; scope?: ChatScope & { employeeName?: string; taskId?: string }; identity?: string; error?: string; attributes?: Record<string, string | number | undefined>;
 }) {
+  const queryIdentity = useTaskQueryIdentity(scope?.deviceId);
+  const remoteNativeChat = isNativeRemoteSessionContext() && scope?.deviceId !== getNativeRemoteDeviceId();
+  const canLoadChat = !remoteNativeChat || hasNativeNotificationDeviceActions();
   const chat = useQuery({
-    queryKey: ['notification-header', scope?.deviceId, scope?.employeeId, scope?.sessionId],
-    enabled: Boolean(scope), staleTime: 60_000, retry: false,
+    queryKey: ['notification-header', queryIdentity.key, scope?.deviceId, scope?.employeeId, scope?.sessionId],
+    enabled: Boolean(scope) && queryIdentity.ready && canLoadChat, staleTime: 60_000, retry: false,
     queryFn: async ({ signal }) => {
-      const response = await runtimeAPI.instance.getChat(scope!.sessionId, scope!.employeeId,
-        { includeMessages: false, includeToolExecutions: false }, scope!.deviceId,
-        { signal, timeoutMs: 8_000, revalidateAuthorization: true });
+      const { deviceId, employeeId, sessionId } = scope!;
+      const response = remoteNativeChat
+        ? await requestNativeNotificationDeviceAction<Awaited<ReturnType<typeof runtimeAPI.instance.getChat>>>(
+          { deviceId, signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]) },
+          { operation: 'chatMetadata', employeeId, sessionId })
+        : await runtimeAPI.instance.getChat(sessionId, employeeId,
+          { includeMessages: false, includeToolExecutions: false }, deviceId,
+          { signal, timeoutMs: 8_000, revalidateAuthorization: true });
       if (response.success === false || response.conversation?.id !== scope!.sessionId) throw new Error('Chat metadata unavailable.');
       return response.conversation;
     },
@@ -85,8 +98,9 @@ export function NotificationCardHeader({ title, status, at, scope, identity, err
   const effortLabel = effort === 'xhigh' ? 'Extra high' : effort && effort.charAt(0).toUpperCase() + effort.slice(1);
   const employee = scope?.employeeName?.trim() || chat.data?.agentName?.trim();
   const time = validTime(at) ?? validTime(chat.data?.lastActivity) ?? validTime(chat.data?.startTime);
-  const employeeUnavailable = !identity && !employee && scope && (chat.isLoading ? 'Loading employee…' :
-    chat.isError ? 'Couldn’t load the linked chat’s employee details' : 'The linked chat did not include an employee name');
+  const employeeUnavailable = !identity && !employee && scope && canLoadChat && queryIdentity.ready &&
+    (chat.isLoading ? 'Loading employee…' :
+      chat.isError ? 'Open the linked chat for employee details.' : 'The linked chat did not include an employee name');
   const metadata = [status, identity || [employee, model, effortLabel].filter(Boolean).join(' · ')].filter(Boolean).join(' · ');
   const headerSlot = useContext(NotificationHeaderContext);
   const header = <header className="space-y-1" {...attributes}>

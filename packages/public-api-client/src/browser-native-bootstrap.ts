@@ -21,6 +21,36 @@ type NativeDeviceReadInput = {
   signal?: AbortSignal;
 };
 type NativeDeviceAssetInput = NativeDeviceReadInput & { path: string };
+export type NativeNotificationDeviceOperation = {
+  employeeId: string;
+  sessionId: string;
+} & (
+  | { operation: 'chatMetadata' }
+  | { operation: 'sendMessage'; message: string; clientMessageId: string; attachments?: unknown[] }
+  | { operation: 'completeTask'; taskId: string }
+);
+
+export function hasNativeNotificationDeviceActions(): boolean {
+  return typeof window !== 'undefined' && (window as any).__AGLIT_NATIVE_NOTIFICATION_ACTIONS_VERSION__ === 1;
+}
+
+export async function requestNativeNotificationDeviceAction<T>(
+  input: NativeDeviceReadInput, operation: NativeNotificationDeviceOperation
+): Promise<T> {
+  if (!hasNativeNotificationDeviceActions()) {
+    throw new Error('Open the linked chat to take this action on its computer.');
+  }
+  try {
+    return await requestNativeDeviceRead(input, { type: 'nativeNotificationDeviceAction', ...operation }) as T;
+  } catch (error) {
+    if (input.signal?.aborted) throw error;
+    const status = (error as { status?: number })?.status;
+    let message = 'The computer did not confirm the request. Check the linked chat before retrying.';
+    if (status === 401 || status === 403) message = 'Open the linked chat to connect to its computer.';
+    if (status === 502 || status === 503 || status === 504) message = 'The task’s computer is unreachable. Check its connection and try again.';
+    throw Object.assign(new Error(message), { status });
+  }
+}
 
 const nativeDeviceReads = new Map<string, {
   accept(value: unknown): void;
@@ -36,7 +66,8 @@ async function requestNativeDeviceRead(
   if (!isNativeRemoteSessionContext()) throw Object.assign(new Error('Native device read unavailable'), { status: 403 });
   const target = window as any;
   // Task calls name their own verified device; they do not depend on the selected one.
-  const action = fields.type === 'nativeDeviceTaskCancel' || fields.type === 'nativeDeviceTaskList';
+  const action = fields.type === 'nativeDeviceTaskCancel' || fields.type === 'nativeDeviceTaskList' ||
+    fields.type === 'nativeNotificationDeviceAction';
   if (target.__AGLIT_NATIVE_DEVICE_READ_VERSION__ !== 1) {
     throw Object.assign(new Error('Update Aglit to load other employees on this phone'), { status: 403 });
   }
