@@ -1928,8 +1928,14 @@ export const useWebRtcLiveStreamViewer = ({
       let hasRemoteVideoTrack = Boolean(standby?.media.getVideoTracks().length);
       let offerSubmitted = Boolean(standby);
       const pendingViewerIceCandidates: RTCIceCandidateInit[] = [];
+      let offeredIceByMedia: { mid?: string; candidates: Set<string> }[] = [];
 
       const submitViewerIceCandidate = (candidate: RTCIceCandidateInit): void => {
+        const offeredMedia = candidate.sdpMid != null
+          ? offeredIceByMedia.find(media => media.mid === candidate.sdpMid)
+          : offeredIceByMedia[candidate.sdpMLineIndex ?? -1];
+        if (candidate.candidate && offeredMedia?.candidates.has(candidate.candidate)) return;
+
         void getRuntimeAPI()
           .requestEndpoint(RuntimeApiEndpoint.ADD_REMOTE_DESKTOP_WEB_RTC_ICE_CANDIDATE, {
             input: {
@@ -2701,7 +2707,9 @@ export const useWebRtcLiveStreamViewer = ({
           hasLocalDescription: Boolean(peer.localDescription?.sdp),
         });
         await waitForIceGatheringComplete(peer, {
-          timeoutMs: isMobileWebRtcClient() ? MOBILE_WEBRTC_INITIAL_ICE_GATHERING_TIMEOUT_MS : 350,
+          // Direct UDP can send later candidates through the existing trickle path.
+          timeoutMs: isMobileWebRtcClient() && iceAttempt !== 'direct-udp'
+            ? MOBILE_WEBRTC_INITIAL_ICE_GATHERING_TIMEOUT_MS : 350,
           resolveOnFirstCandidate: true,
           sessionId,
           streamId,
@@ -2731,6 +2739,15 @@ export const useWebRtcLiveStreamViewer = ({
         if (!offerSdp) {
           throw new Error('Failed to create WebRTC offer SDP');
         }
+        // Compare only candidates already sent for the same media section in
+        // the submitted offer. Candidates gathered later still trickle.
+        offeredIceByMedia = offerSdp.split(/\r?\nm=/).slice(1).map(section => {
+          const lines = section.split(/\r?\n/);
+          return {
+            mid: lines.find(line => line.startsWith('a=mid:'))?.slice('a=mid:'.length),
+            candidates: new Set(lines.filter(line => line.startsWith('a=candidate:')).map(line => line.slice(2))),
+          };
+        });
       }
 
       const flushPendingViewerIceCandidates = () => {
