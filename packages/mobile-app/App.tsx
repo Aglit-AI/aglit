@@ -3286,14 +3286,26 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         throw Object.assign(new Error('Verified notification computer unavailable'), { status: 403 });
       }
       const execute = () => executeMobileNotificationDeviceAction(action, getRequestContext);
-      // A stored session still has to pass the native identity pin and the actual
-      // authenticated device request. Never refresh a session for every tap.
-      try { return await execute(); }
-      catch (error) {
-        if (action.operation !== 'chatMetadata' || !nativeEmployeeTool ||
-            (error as { status?: unknown })?.status !== 401) throw error;
+      const stored = original.sessions[action.deviceId];
+      // Reuse the pinned session immediately. If none is available, resolve the
+      // approved native connection before sending the action once.
+      if (stored?.sessionToken && stored.serverPublicKey && stored.verifiedAccountId === original.accountId) {
+        try { return await execute(); }
+        catch (error) {
+          if (action.operation !== 'chatMetadata' || (error as { status?: unknown })?.status !== 401) throw error;
+        }
       }
-      await nativeEmployeeTool.ensureSession(action.deviceId, controller.signal, false);
+      if (!nativeEmployeeTool) throw Object.assign(new Error('Verified notification computer unavailable'), { status: 403 });
+      const key = JSON.stringify([original.accountId, action.deviceId, action.scopeId]);
+      let pending = nativeDeviceRefreshRef.current.get(key);
+      if (!pending) {
+        pending = nativeEmployeeTool.ensureSession(action.deviceId, controller.signal, false);
+        nativeDeviceRefreshRef.current.set(key, pending);
+        void pending.finally(() => {
+          if (nativeDeviceRefreshRef.current.get(key) === pending) nativeDeviceRefreshRef.current.delete(key);
+        }).catch(() => {});
+      }
+      await pending;
       const current = getRequestContext();
       if (current.accountId !== original.accountId || current.scopeId !== original.scopeId ||
           current.signing !== original.signing || current.encryption !== original.encryption) {

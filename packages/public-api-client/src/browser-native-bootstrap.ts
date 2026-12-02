@@ -43,7 +43,7 @@ export async function requestNativeNotificationDeviceAction<T>(
     if (input.signal?.aborted) throw error;
     const status = (error as { status?: number })?.status;
     let message = 'The computer did not confirm the request. Check the linked chat before retrying.';
-    if (status === 401 || status === 403) message = 'Open the linked chat to connect to its computer.';
+    if (status === 401 || status === 403 || status === 428) message = 'Open the linked chat to connect to its computer.';
     if (status === 502 || status === 503 || status === 504) message = 'The task’s computer is unreachable. Check its connection and try again.';
     throw Object.assign(new Error(message), { status });
   }
