@@ -230,6 +230,30 @@ const syncTaskListCaches = (queryClient: QueryClient, task?: Task): void => {
   queryClient.invalidateQueries({ queryKey: taskKeys.detail(task.id) });
 };
 
+// A receipt can update an already visible row in the invocation's exact account and
+// device scope. The regular query refresh still reconciles filters and peer copies.
+const applyTaskLifecycleReceipt = (
+  queryClient: QueryClient,
+  identity: string,
+  scope: { deviceId?: string; employeeId?: string | null },
+  taskId: string,
+  apply: (task: Task) => Task
+) => {
+  if (!scope.deviceId || !scope.employeeId) return;
+  queryClient.setQueriesData<Task[]>({
+    queryKey: [...taskKeys.list(scope.employeeId, scope.deviceId), identity],
+    type: 'active',
+  }, rows => {
+    const index = rows?.findIndex(task => task.id === taskId) ?? -1;
+    if (!rows || index < 0) return rows;
+    const next = apply(rows[index]);
+    if (next === rows[index]) return rows;
+    const copy = rows.slice();
+    copy[index] = next;
+    return copy;
+  });
+};
+
 const normalizeTask = (
   task: ApiTask,
   scope?: { deviceId?: string; employeeId?: string | null }
@@ -898,6 +922,7 @@ export function useCreateTask(scope?: TaskActionScope, ready = true, directoryEr
 
 export function useUpdateTask(scope?: TaskActionScope, ready = true, directoryError?: unknown) {
   const queryClient = useQueryClient();
+  const identity = useTaskQueryIdentity(scope?.deviceId);
   const requireMutationScope = useTaskMutationScope(scope, ready, directoryError);
 
   return useMutation({
@@ -923,6 +948,8 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true, directoryEr
           throw new Error('Touch ID is required to save task changes.');
         }
       }
+      const mutationScope = requireMutationScope();
+      const target = { deviceId: deviceId ?? mutationScope?.deviceId, employeeId: employeeId ?? mutationScope?.employeeId };
       const updateScope = { ...updates } as Record<string, unknown>;
       delete updateScope.workspaceId;
       delete updateScope.defaultWorkspaceId;
@@ -945,7 +972,7 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true, directoryEr
               }
             : {}),
         } as P1TaskInput,
-        ...requireMutationScope(),
+        ...mutationScope,
         x_aglit_ai_tool_reason: 'Update task from Console',
         ...(sessionId ? { sessionId } : {}),
         ...(deviceId ? { deviceId } : {}),
@@ -955,8 +982,16 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true, directoryEr
       if (!result.success || !updateData?.task) {
         throw new Error(result.error || 'Failed to update task');
       }
-      // Cast to ApiTask since P1SystemTaskOutput.task has compatible but structurally different types
-      return normalizeTask(updateData.task, scope);
+      const task = normalizeTask(updateData.task, target);
+      if (task.id === taskId && updates.status !== undefined &&
+          (task.status === 'completed' || task.status === 'cancelled')) {
+        applyTaskLifecycleReceipt(queryClient, identity.key, target, taskId, current =>
+          toTimestamp(task.updatedAt) < toTimestamp(current.updatedAt) ? current : {
+            ...current, status: task.status, resolution: task.resolution, resolutionNote: task.resolutionNote,
+            updatedAt: task.updatedAt, nextRunAt: task.nextRunAt,
+          });
+      }
+      return task;
     },
     onSuccess: (task, { updates }) => {
       const completedAt = readHumanTaskCompletion(task);
@@ -1028,6 +1063,7 @@ export function useCancelTask(scope?: TaskActionScope, ready = true) {
 
 export function useCancelTaskChat(scope?: TaskActionScope, ready = true, directoryError?: unknown) {
   const queryClient = useQueryClient();
+  const identity = useTaskQueryIdentity(scope?.deviceId);
   const requireMutationScope = useTaskMutationScope(scope, ready, directoryError);
 
   return useMutation({
@@ -1075,6 +1111,14 @@ export function useCancelTaskChat(scope?: TaskActionScope, ready = true, directo
           typeof result.data.alreadyResolved === 'string' || result.data.closedOnThisComputerOnly === true;
         if (!closed) {
           throw Object.assign(new Error(result.data.advisory || 'Task cancellation could not be confirmed.'), { code: 'unconfirmed' });
+        }
+        if (result.data.cancelled === true) {
+          const confirmedResolution = result.data.alreadyResolved;
+          const finalResolution = confirmedResolution === 'cancelled' || confirmedResolution === 'duplicate' ||
+            confirmedResolution === 'wont_do' ? confirmedResolution : resolution;
+          applyTaskLifecycleReceipt(queryClient, identity.key, { deviceId: deviceId ?? mutationScope?.deviceId, employeeId },
+            taskId, current => current.status === 'completed' || current.status === 'cancelled' ? current :
+              { ...current, status: 'cancelled', resolution: finalResolution, nextRunAt: undefined });
         }
         if (result.data.closedOnThisComputerOnly === true) console.warn('[aglit-action-failed]', JSON.stringify({
           action: 'cancel', taskId, partial: true, advisory: result.data.advisory }));

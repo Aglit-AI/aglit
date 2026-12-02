@@ -1879,6 +1879,12 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
           </button>
         ))}
       </div>
+      {busyAction === 'cancel' && (
+        <p role="status" className="mt-3 flex items-center gap-2 text-sm font-medium text-neutral-700">
+          <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          Cancelling task…
+        </p>
+      )}
     </section>
   ) : null;
   const triggers = Array.isArray(taskRecord.trigger)
@@ -1912,7 +1918,10 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
             Back
           </button>
           <button type="button" disabled={isBusy} onClick={() => void onSave({ ...draft, status: 'completed' })} className="rounded-lg bg-neutral-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
-            Complete task
+            {busyAction === 'save' ? <span role="status" className="inline-flex items-center gap-2">
+              <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              Completing task…
+            </span> : 'Complete task'}
           </button>
         </div>
       ) : reassignOnly ? (
@@ -3032,6 +3041,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       try {
         const completionArtifacts = parseTaskCompletionArtifacts(draft.completionArtifacts);
         const status = draft.status === 'cancelled' ? 'completed' : draft.status;
+        const completing = taskSettingsIntent === 'complete_task' ||
+          draft.status === 'completed' && getTaskStatusBucket(taskSettingsSummary) !== 'completed';
         const statusUpdate = draft.status === 'completed' && getTaskStatusBucket(taskSettingsSummary) === 'ready_for_review'
           ? humanReviewCompletion
           : { status };
@@ -3055,14 +3066,12 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           ...(deviceId ? { deviceId } : {}),
           ...(employeeId ? { employeeId } : {}),
         });
-        if (taskSettingsIntent === 'complete_task') {
-          if (updatedTask.status !== 'completed') throw new Error('Task completion was not confirmed.');
-          void handleTasksChanged().catch(error => console.warn('Could not refresh completed task:', error));
-        } else {
-          await handleTasksChanged();
+        if (completing && updatedTask.status !== 'completed') {
+          throw new Error('Task completion was not confirmed.');
         }
+        if (!completing) await handleTasksChanged();
         setTaskSettingsSummary(null);
-        showSuccess(taskSettingsIntent === 'complete_task' ? 'Task completed.' : 'Task settings saved.');
+        showSuccess(completing ? 'Task completed.' : 'Task settings saved.');
       } catch (error) {
         showError(error instanceof Error ? error.message : 'Failed to save task settings.');
       } finally {
@@ -3111,7 +3120,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
             ...(employeeId ? { employeeId } : {}),
           });
         }
-        await handleTasksChanged();
+        // The mutation applies the receipt and starts reconciliation. Keep slow
+        // task lists and recent-chat reads off the confirmation dialog's path.
         setTaskSettingsSummary(null);
         showSuccess(resolution === 'duplicate' ? 'Task marked as duplicate.' : 'Task cancelled.');
       } catch (error) {
@@ -3128,7 +3138,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     },
     [
       cancelTaskChat,
-      handleTasksChanged,
       showError,
       showSuccess,
       taskDeviceId,
