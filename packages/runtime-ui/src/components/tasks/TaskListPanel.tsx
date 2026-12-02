@@ -229,7 +229,7 @@ export function TaskListPanel({
         </div>
       ) : (
         <VirtualList items={summaries} estimatedHeight={compactRows ? 160 : 100}
-          itemKey={summary => summary.id} className="divide-y divide-neutral-100">
+          itemKey={summary => summary.id} className="divide-y divide-[var(--aglit-line-soft)]">
           {summary => {
             const focused = isTaskSummaryFocused(summary, focusedTaskId);
             const preview = getTaskPreview(summary);
@@ -278,7 +278,7 @@ export function TaskListPanel({
                       openChat();
                     }
                   }}
-                  className={`group flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left transition hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10 ${focused ? 'bg-cyan-50/70' : 'bg-transparent'}`}
+                  className={`group flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left transition hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10 ${focused ? 'bg-[var(--aglit-color-accent-surface)]' : 'bg-transparent'}`}
                 >
                   <span title={status} aria-label={status} className="shrink-0 text-neutral-500">
                     {status === 'Needs input' || status === 'Approval needed' ? (
@@ -358,7 +358,7 @@ export function TaskListPanel({
                   }
                 }}
                 className={`grid w-full grid-cols-1 gap-3 px-4 ${compactRows ? 'py-2.5' : 'py-4'} text-left transition hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10 ${compactRows ? '' : 'md:grid-cols-[minmax(220px,1.6fr)_minmax(260px,2fr)_160px_140px] md:gap-4'} ${
-                  focused ? 'bg-cyan-50/70' : 'bg-transparent'
+                  focused ? 'bg-[var(--aglit-color-accent-surface)]' : 'bg-transparent'
                 }`}
               >
                 <div className="min-w-0">
