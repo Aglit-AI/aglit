@@ -9,7 +9,11 @@ import { getRegisteredComputerDisplayName } from '../remote/registered-device-in
 
 /** Local enrollment is private OS authority. The partition below is only a storage
  * and inventory key; it neither creates nor authorizes a account authority. */
-export async function customerPhoneScope(storage: FileStorageManager, employeeId: string) {
+export async function customerPhoneScope(
+  storage: FileStorageManager,
+  employeeId: string,
+  { cachedComputerDisplayName = false } = {},
+) {
   const owner = readCustomerGuestLocalOwner();
   const primaryLaptopDeviceId = getLocalSessionDeviceId();
   // Reuse the native personal owner already verified by the private tunnel's
@@ -35,7 +39,8 @@ export async function customerPhoneScope(storage: FileStorageManager, employeeId
       throw Error('Original phone enrollment changed');
   } };
   const registry: RegisteredDeviceCatalog = { devices: [{ descriptor: {
-    deviceId: primaryLaptopDeviceId, displayName: await getRegisteredComputerDisplayName(),
+    deviceId: primaryLaptopDeviceId,
+    displayName: await getRegisteredComputerDisplayName({ cachedOnly: cachedComputerDisplayName }),
     platform: process.platform === 'win32' ? 'win' : process.platform === 'darwin' ? 'mac' : 'linux', kind: 'laptop',
     capabilities: ['screen_view', 'pointer_input', 'text_input'],
   } }], runtimeRegistrations: [{ deviceId: primaryLaptopDeviceId, availability: 'online',
