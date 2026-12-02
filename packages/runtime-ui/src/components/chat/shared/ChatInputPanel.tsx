@@ -1,7 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
 import {
-  type CSSProperties,
   type DragEvent,
   type KeyboardEvent,
   type ReactNode,
@@ -27,7 +26,7 @@ import { useSessionConversationStore } from '../../../stores/sessionConversation
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useVoiceSession, useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { ENABLE_QUEUE_BUTTON_DEBUG_LOGS } from '../../../utils/debugFlags';
-import { PastedContentInput } from '../PastedContentInput';
+import { ChatComposer } from '../new-chat/NewChatComposerFrame';
 import { SKETCH_APP_ID } from '../sketch/sketchConstants';
 import { VoiceWaveButton } from '../voice/VoiceWaveButton';
 import { AttachmentPill } from './AttachmentPill';
@@ -119,6 +118,7 @@ export interface ChatInputPanelProps {
   allowSketchCapture?: boolean;
   todo?: TodoProps;
   modelPicker?: ChatModelPickerProps;
+  employeePicker?: ReactNode;
   taskReassignment?: ReactNode;
   quotaNotice?: QuotaNoticeProps;
   provider?: ProviderSelectorProps;
@@ -152,6 +152,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   allowSketchCapture = true,
   todo,
   modelPicker,
+  employeePicker,
   taskReassignment,
   quotaNotice,
   provider,
@@ -375,17 +376,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     setQueueDialogOpen(false);
   }, [sessionId]);
   const isInlineLayout = layout === 'inline';
-  // A sub-16px editable field makes iPhone Safari zoom and clip the action buttons.
-  const textareaBaseClasses =
-    'chat-input-textarea-theme min-w-0 flex-1 rounded-xl border text-base sm:text-sm leading-5 resize-none transition-colors pointer-events-auto focus:outline-none';
   const hasContent = followUpMessage.trim().length > 0;
-  const textareaSizeClasses = hasContent
-    ? isInlineLayout
-      ? 'min-h-[2.5rem] max-h-[7rem] px-3 py-2 overflow-y-auto'
-      : 'min-h-9 max-h-[6rem] px-3 py-2 overflow-y-auto'
-    : isInlineLayout
-      ? 'min-h-10 px-3 py-2 overflow-y-auto'
-      : 'min-h-9 px-3 py-2 overflow-y-auto';
   const hasAttachment = pendingAttachments.length > 0;
   const showSuggestedFollowUps = (!isSending || awaitingSuggestedReply) && (!activeSessionHasRun || awaitingSuggestedReply) &&
     !hasAttachment && Boolean(suggestedFollowUpsContainer) && Boolean(suggestedFollowUps?.length);
@@ -528,10 +519,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     setNotSent(null);
     return () => clearTimeout(submitCheckTimerRef.current);
   }, [sessionId]);
-  const actionButtonSizeClass = isInlineLayout
-    ? 'h-[34px] w-[34px] min-h-[34px] min-w-[34px] shrink-0 overflow-visible'
-    : 'h-8 w-8 min-h-8 min-w-8 shrink-0 overflow-visible';
-  const actionIconSize = isInlineLayout ? 14 : 13;
+  const actionButtonSizeClass = 'h-10 w-10 shrink-0';
+  const actionIconSize = 14;
   const attachedInputs = useMemo(() => {
     return pendingAttachments.map(pendingAttachment => {
       const rawName =
@@ -675,7 +664,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               disabled={false}
               recordingState={recordingState}
               audioLevel={audioLevel}
-              size={isInlineLayout ? 34 : 32}
+              size={40}
               isVoiceMode={isVoiceActive}
               captureConfirmed={recordingState === 'recording'}
               iconOnly
@@ -777,12 +766,22 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             </p>
           </div>
         )}
-        {/* Messenger-style input bar */}
-        <div
-          className={`chat-input-mobile-friendly flex ${hasContent ? 'items-end' : 'items-center'} ${isInlineLayout ? 'gap-1' : 'gap-2'}`}
-        >
-          {/* Left buttons */}
-          <div className="chat-input-mobile-actions flex flex-col items-start gap-1">
+        <div data-aglit-chat-input-root className={employeePicker || modelPicker ? 'aglit-new-chat-composer-surface' : undefined}>
+          <ChatComposer
+            contextControls={employeePicker && <div data-testid="chat-context-controls" className="flex items-center"><div className="aglit-new-chat-employee-selector w-44 shrink-0">{employeePicker}</div></div>}
+            input={{
+              inputRef: composerRef,
+              value: followUpMessage,
+              submissionVersion,
+              onChange: onMessageChange,
+              onInputLatencySample: handleInputLatencySample,
+              onPasteFiles: handleDroppedFiles,
+              onDropFiles: handleDroppedFiles,
+              onKeyDown: handleKeyDown,
+              placeholder: resolvedPlaceholder,
+            }}
+            modelPicker={modelPicker && <ChatModelPicker key={sessionId} {...modelPicker} />}
+            controls={(
             <ChatAttachmentControls
               sessionId={sessionId}
               attachmentStorageKey={attachmentStorageKey}
@@ -791,6 +790,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               isStreaming={isStreaming}
               // Existing chats accept attachment follow-ups during a response.
               allowWhileStreaming
+              iconButtonSizeClass="h-10 w-10"
               attachmentOverride={attachment as AttachmentProps | undefined}
               allowAppCapture={allowAppCapture}
               allowCameraCapture={allowCameraCapture}
@@ -799,29 +799,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               allowSketchCapture={allowSketchCapture}
               showAttachmentSummary={false}
             />
-          </div>
-          {/* Input */}
-          <div className="chat-input-mobile-field group/model-shortcut relative flex-1">
-            <PastedContentInput
-              inputRef={composerRef}
-              value={followUpMessage}
-              submissionVersion={submissionVersion}
-              onChange={onMessageChange}
-              onInputLatencySample={handleInputLatencySample}
-              onPasteFiles={handleDroppedFiles}
-              onDropFiles={handleDroppedFiles}
-              onKeyDown={handleKeyDown}
-              placeholder={resolvedPlaceholder}
-              className={`${textareaBaseClasses} ${textareaSizeClasses}`}
-            />
-            {/* The Reassign bar pops over the field while it is hovered or focused, or one of its menus is open:
-                employee, model, reasoning, compaction, Reassign. Padding, not margin, keeps the hover unbroken. */}
-            {taskReassignment ? <div data-swipe-ignore className="invisible absolute bottom-full left-0 right-0 z-40 pb-1 group-hover/model-shortcut:visible group-focus-within/model-shortcut:visible [&:has([aria-expanded=true])]:visible">
-              <div className="rounded-lg border border-[var(--aglit-line-soft)] bg-white p-1 shadow-sm dark:bg-neutral-900">{taskReassignment}</div>
-            </div> : modelPicker ? <ChatModelPicker key={sessionId} {...modelPicker} compact /> : null}
-          </div>
-          {/* Right buttons */}
-          <div className="chat-input-mobile-actions flex items-center gap-1">
+            )}
+          >
+            {taskReassignment && <div data-swipe-ignore className="basis-full">{taskReassignment}</div>}
             {todo?.dialogProps && (
               <TodoChecklistButton
                 todos={todo.queuedMessages}
@@ -870,22 +850,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                   <button
                     onClick={handlePrimaryActionClick}
                     disabled={primaryActionDisabled}
-                    className={`aglit-accent-primary-button inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full transition-all duration-200 ${
-                      primaryActionDisabled
-                        ? 'cursor-not-allowed'
-                        : 'ring-2 ring-offset-2 ring-offset-[var(--aglit-theme-app-bg,#020617)] animate-pulse-glow'
-                    }`}
-                    style={
-                      primaryActionDisabled
-                        ? undefined
-                        : ({
-                            boxShadow:
-                              '0 0 28px rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.55), 0 0 52px -18px rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.7)',
-                            borderColor: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.44)',
-                            ['--tw-ring-color' as any]:
-                              'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.6)',
-                          } as CSSProperties)
-                    }
+                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-neutral-900 text-white transition-colors disabled:cursor-not-allowed disabled:bg-neutral-500/15 disabled:text-neutral-400 dark:bg-[#ececec] dark:text-[#171717]"
                     type="button"
                     aria-label={t('chat.sendFollowUp')}
                   >
@@ -894,7 +859,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                 ) : null}
               </>
             )}
-          </div>
+          </ChatComposer>
         </div>
         {(notSent || startupStatusText) && (
         <div

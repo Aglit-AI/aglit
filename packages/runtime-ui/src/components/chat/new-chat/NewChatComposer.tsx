@@ -7,8 +7,7 @@ import { flushSync } from 'react-dom';
 
 import { Send } from 'lucide-react';
 
-import { PastedContentInput } from '../PastedContentInput';
-import { NewChatComposerFrame } from './NewChatComposerFrame';
+import { ChatComposer } from './NewChatComposerFrame';
 import { ChatAttachmentControls } from '../shared/ChatAttachmentControls';
 import {
   buildAttachmentFromFile,
@@ -629,12 +628,11 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   );
 
   return (
-    <NewChatComposerFrame
+    <ChatComposer
       className={containerClassName}
       onDragOver={handleComposerDragOver}
       onDrop={handleComposerDrop}
-    >
-      {attachedInputs.length > 0 ? (
+      attachments={attachedInputs.length > 0 ? (
         <div className="col-span-full flex gap-2 overflow-x-auto px-2 pb-3">
           {attachedInputs.map((input, index) => (
             <NewChatAttachmentChip
@@ -648,31 +646,22 @@ export const NewChatComposer = React.memo(function NewChatComposer({
           ))}
         </div>
       ) : null}
-
-      <PastedContentInput
-        value={effectiveDraft}
-        onChange={handleDraftChange}
-        ariaLabel="Message composer"
-        onPasteFiles={handlePasteFiles}
-        onDropFiles={handleDroppedFiles}
-        inputRef={inputRef}
-        onKeyDown={event => {
+      input={{
+        value: effectiveDraft,
+        onChange: handleDraftChange,
+        onPasteFiles: handlePasteFiles,
+        onDropFiles: handleDroppedFiles,
+        inputRef,
+        onKeyDown: event => {
           if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault();
             submitWithLiveDraft();
           }
-        }}
-        placeholder={
-          placeholderText && placeholderText.trim().length > 0
-            ? placeholderText
-            : `Message ${agentDisplayName}`
-        }
-        placeholderMaxLines={2}
-        className={`aglit-new-chat-composer-input min-h-[52px] max-h-[8rem] w-full resize-none overflow-y-auto bg-transparent py-[13px] pl-4 ${modelPicker ? 'pr-[15.5rem]' : 'pr-[11.25rem]'} text-[15px] border-0 font-normal leading-[1.5] tracking-normal text-[var(--aglit-new-chat-ink)] outline-none ring-0`}
-      />
-
-      <div className="aglit-new-chat-composer-actions absolute bottom-3 right-3 flex shrink-0 items-center gap-2">
-        {modelPicker}
+        },
+        placeholder: placeholderText?.trim() ? placeholderText : `Message ${agentDisplayName}`,
+      }}
+      modelPicker={modelPicker}
+      controls={(
         <div className="flex items-center gap-1.5">
           <ChatAttachmentControls
             sessionId={attachmentSessionId}
@@ -684,7 +673,8 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             showAttachmentSummary={false}
           />
         </div>
-
+      )}
+    >
         {shouldShowSpeakAction ? (
           <VoiceWaveButton
             onClick={startVoice}
@@ -713,7 +703,6 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             <Send className="shrink-0" size={14} />
           </button>
         ) : null}
-      </div>
-    </NewChatComposerFrame>
+    </ChatComposer>
   );
 });
