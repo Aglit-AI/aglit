@@ -381,6 +381,20 @@ async function main() {
     await require('../src/team-transfer.cjs').transferComputer(command, email, values, control, ui);
     return;
   }
+  if (command === 'team-assign') {
+    if (!/^[A-Za-z0-9._:-]{1,128}$/.test(email || '')) throw Error('Provide an exact team ID.');
+    if (!state.email || !state.deviceId || state.connected !== true)
+      throw Error('Connect Anywhere Access on this computer before assigning it to a team.');
+    const catalog = await control('teams');
+    if (catalog.partial || !Array.isArray(catalog.teams)) throw Error('Team catalog unavailable.');
+    const current = catalog.teams.filter(team => team.agents.some(computer => computer.deviceId === state.deviceId));
+    const target = catalog.teams.find(team => team.teamId === email);
+    if (current.length !== 1 || !current[0].canManageDevices || !target?.canManageDevices)
+      throw Error('The signed-in account cannot verify this computer and administer the requested team.');
+    const assigned = await control('register-team', { teamId: target.teamId, sourceTeamId: current[0].teamId,
+      deviceId: state.deviceId, accountEmail: state.email });
+    ui.result(assigned); ui.finish('Computer assigned to ' + assigned.teamName); return;
+  }
   if (command === 'team-enroll') {
     if (!values.team) throw Error('Provide --team TEAM_ID. Run once to request one code, then provide --codes-file with one computer ID and its code.');
     let codes = '{}';
