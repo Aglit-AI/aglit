@@ -11,7 +11,7 @@ import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { readActiveChatSnapshot } from '../utils/activeChatSnapshot';
 
-export type NotificationDevice = { deviceId: string; employeeId?: string | null };
+export type NotificationDevice = { deviceId: string; employeeId?: string | null; deviceName?: string };
 /** A task paused by a durable wait. Informational: it never adds to the action count. */
 export type WaitingChat = {
   deviceId: string; sessionId: string; employeeId: string; taskId: string; taskName: string;
@@ -114,7 +114,7 @@ const REQUEST_READ_WAIT_MS = 6_000;
 type PendingTarget = { sessionId: string; employeeId?: string };
 type DeviceInventory = {
   items: OversightItem[]; todoChats: OpenTodoChat[]; reviewChats: ReviewChat[]; waitingChats: WaitingChat[];
-  incomplete: boolean; pending: PendingTarget[];
+  incomplete: boolean; snapshotUnavailable: boolean; pending: PendingTarget[];
 };
 
 /**
@@ -134,11 +134,12 @@ async function readDeviceInventory(
   const reviewChats: ReviewChat[] = [];
   const waitingChats: WaitingChat[] = [];
   let incomplete = false;
+  let snapshotUnavailable = false;
   const result = () => {
     const chatsWithInput = new Set([...items.values()].filter(row => row.kind !== 'approval')
       .map(row => JSON.stringify([row.deviceId, row.employeeId, row.sessionId])));
     const todoChats = [...openTodoChats.entries()].filter(([key]) => !chatsWithInput.has(key)).map(([, row]) => row);
-    return { items: [...items.values()], todoChats, reviewChats, waitingChats, incomplete, pending: discovered };
+    return { items: [...items.values()], todoChats, reviewChats, waitingChats, incomplete, snapshotUnavailable, pending: discovered };
   };
   let discovered: PendingTarget[] = [...targets];
   const snapshotSignal = AbortSignal.any([signal, AbortSignal.timeout(SNAPSHOT_WAIT_MS)]);
@@ -169,6 +170,7 @@ async function readDeviceInventory(
       sessionId && employeeId ? [{ sessionId, employeeId }] : []);
   } catch {
     incomplete = true;
+    snapshotUnavailable = true;
     if (previous) {
       // Keep the last verified inventory of a computer that did not answer.
       reviewChats.splice(0, reviewChats.length, ...previous.reviewChats);
@@ -275,7 +277,6 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     todoChats: loaded.flatMap(rows => rows.todoChats),
     reviewChats: loaded.flatMap(rows => rows.reviewChats),
     waitingChats: loaded.flatMap(rows => rows.waitingChats),
-    incomplete: loaded.some(rows => rows.incomplete),
   } : undefined;
   const dataUpdatedKey = JSON.stringify(queries.map((result, index) => [deviceScopes[index]?.deviceId, result.dataUpdatedAt]));
   const refresh = useCallback(async (options?: { cancelRefetch?: boolean }) => {
@@ -447,6 +448,17 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
       const entry = liveAttention.devices[deviceId];
       return entry?.employeeId === employeeId ? [[deviceId, entry.attention] as const] : [];
     }) : []);
+  const deviceNames = new Map(inventory.map(device => [device.deviceId, device.deviceName?.trim()]));
+  const failedChecks = deviceScopes.flatMap(({ deviceId }, index) => {
+    const query = queries[index];
+    const live = pushedByDevice.get(deviceId);
+    if (!query.isError && !query.data?.incomplete && !live?.incomplete) return [];
+    return [{
+      deviceId,
+      name: deviceNames.get(deviceId) || (deviceId === phoneDeviceId ? 'this phone' : `computer ${deviceId.slice(0, 8)}`),
+      unavailable: !live && (query.isError || query.data?.snapshotUnavailable === true),
+    }];
+  });
   const pushed = [...pushedByDevice.values()];
   const isPushed = (row: { deviceId: string }) => pushedByDevice.has(row.deviceId);
   const chatsWithInput = new Set(items.filter(row => row.kind !== 'approval')
@@ -477,7 +489,8 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     hasConfirmedCount: deviceScopes.length > 0 && deviceScopes.every(({ deviceId, employeeId }) =>
       loadedDevices.has(deviceId) || pushedByDevice.has(deviceId) ||
       (live && earlyCounts?.scope === scope && earlyCounts.devices[deviceId]?.employeeId === employeeId)),
-    incomplete: data?.incomplete === true || queries.some(result => result.isError) || pushed.some(rows => rows.incomplete),
+    incomplete: failedChecks.length > 0,
+    failedChecks,
     loading: queries.some(result => result.isFetching),
     hasDevices: deviceIds.length > 0,
     refresh,

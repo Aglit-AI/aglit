@@ -69,9 +69,9 @@ export function ApprovalCard({
   const target = preview?.frameSrc && preview.frameSrc !== failedFrame
     && (showPreview === 'always' || (showPreview === 'click' && preview.overlay)) ? preview : null;
   const details = (onDetails || moreActions) && <div className="mr-auto flex min-w-0 items-center gap-3">
+    {moreActions}
     {onDetails && <button type="button" onClick={onDetails}
       className={`text-xs font-medium ${muted} underline-offset-4 hover:underline`}>Details</button>}
-    {moreActions}
   </div>;
 
   const card = <div className="space-y-1.5">

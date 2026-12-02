@@ -121,15 +121,13 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
       onSendClick={override => void submitReply(override ?? answer)}
       followUpDisabled={busy} isLoadingOverride={busy}
       placeholder={options.length ? 'Or write an answer…' : lastQuestion ? 'Answer…' : 'Answer, then next question…'} /></div>}
-    {/* Under the input: the suggested answers on one scrolling line, and Task Actions for
-        the task (the same menu an approval card has beside Details). */}
     <div data-swipe-ignore className="flex items-center gap-3">
-      <div role="group" aria-label="Answer options" className="min-w-0 flex-1">
+      <div className="shrink-0">{more.trigger}</div>
+      <div role="group" aria-label="Answer options" className="ml-auto min-w-0">
         {suggestions && <InputOptions>
           {options.map(option => <SuggestedReplyChip key={option.label} label={option.shown} title={option.description} disabled={busy} onClick={() => void submitReply(option.shown)} />)}
         </InputOptions>}
       </div>
-      <div className="shrink-0">{more.trigger}</div>
     </div>
     {more.panel}
     {error && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>}

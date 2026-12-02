@@ -3,7 +3,7 @@ import { Loader2 } from 'lucide-react';
 import { NotificationActions, NotificationActionsContext } from './notifications/NotificationActions';
 import { buildEmployeeChatPath, isNativeApprovalPausedAction, type LiveStream, type SessionPausedAction } from '@aglit-ai/types';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { Bell, ChevronLeft, ChevronRight, Inbox, Rocket, Settings } from 'lucide-react';
+import { Bell, ChevronLeft, ChevronRight, Inbox, PartyPopper, Rocket, Settings } from 'lucide-react';
 import { DialogTabs } from './DialogTabs';
 import type { useTeamInvitations } from '../hooks/useTeamInvitations';
 
@@ -513,9 +513,13 @@ export function NotificationAttentionDialog({
             chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={selected.row} error={error} at={selected.row.requestedAt} scope={selected.row} status={selected.row.kind === 'approval' ? selected.row.canApprove ? 'Needs approval' : 'Needs another person’s approval' : selected.row.kind === 'clarification' ? 'Needs input' : 'Needs a reply'} /> }}
             onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected)}
             onSend={onSend} />;
-        })() : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-[var(--aglit-color-secondary)]">
-          {loading ? 'Loading…' : 'Nothing needs you right now.'}
-        </p>}
+        })() : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && (
+          loading ? <p role="status" className="py-6 text-sm text-[var(--aglit-color-secondary)]">Loading…</p>
+            : <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
+                <PartyPopper aria-hidden="true" size={32} strokeWidth={1.6} className="text-[var(--aglit-color-secondary)]" />
+                <p className="text-sm font-medium">Good job! Nothing for you to do here.</p>
+              </div>
+        )}
         {/* A loading or partial-check notice only matters when the queue looks empty. */}
         {notice && !selected && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">{notice}</p>}
       </div>
