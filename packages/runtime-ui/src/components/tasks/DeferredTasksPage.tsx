@@ -1,5 +1,6 @@
-import { Component, Suspense, lazy, useMemo, useState, type ErrorInfo, type ReactNode } from 'react';
+import { Component, Suspense, lazy, useLayoutEffect, useMemo, useState, type ErrorInfo, type ReactNode } from 'react';
 
+import { finishTasksPageTiming, startTasksPageTiming } from '../../utils/operationsTiming';
 import { retryTransientModuleLoad } from '../../config/stale-chunk-recovery';
 import { usePageStore } from '../../stores/pageStore';
 import { useRemoteRouteStore } from '../../stores/remoteRouteStore';
@@ -27,6 +28,7 @@ class TasksLoadBoundary extends Component<{
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('[Tasks] Page failed', error, info.componentStack);
     reportMobileWebViewRenderError(error, info);
+    finishTasksPageTiming('unhealthy');
   }
 
   render() {
@@ -52,6 +54,7 @@ class TasksLoadBoundary extends Component<{
 /** A failed task screen must leave navigation and existing chats available. */
 export function DeferredTasksPage({ active }: { active: boolean }) {
   const [attempt, setAttempt] = useState(0);
+  useLayoutEffect(() => active ? startTasksPageTiming() : undefined, [active, attempt]);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const TasksPage = useMemo(() => lazy(loadTasksPage), [attempt]);
   return (

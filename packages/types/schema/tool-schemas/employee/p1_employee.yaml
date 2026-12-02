@@ -19,6 +19,7 @@ p1_employee:
     - list_tasks
     - computer_load
     - fleet_health
+    - record_operations
     - get
     - list_runs
     - get_run
@@ -41,6 +42,7 @@ p1_employee:
       - $ref: ./list_tasks.yaml#/$defs/P1EmployeeListTasksInput
       - $ref: ./computer_load.yaml#/$defs/P1EmployeeComputerLoadInput
       - $ref: ./fleet_health.yaml#/$defs/P1EmployeeFleetHealthInput
+      - $ref: ./fleet_health.yaml#/$defs/RecordOperationsInput
       - $ref: ./reassign_task.yaml#/$defs/P1EmployeeReassignTaskInput
       - $ref: ./create.yaml#/$defs/P1EmployeeCreateInput
       - $ref: ./continue.yaml#/$defs/P1EmployeeContinueInput
@@ -75,6 +77,7 @@ p1_employee:
         list_tasks: ./list_tasks.yaml#/$defs/P1EmployeeListTasksInput
         computer_load: ./computer_load.yaml#/$defs/P1EmployeeComputerLoadInput
         fleet_health: ./fleet_health.yaml#/$defs/P1EmployeeFleetHealthInput
+        record_operations: ./fleet_health.yaml#/$defs/RecordOperationsInput
         reassign_task: ./reassign_task.yaml#/$defs/P1EmployeeReassignTaskInput
         create: ./create.yaml#/$defs/P1EmployeeCreateInput
         continue: ./continue.yaml#/$defs/P1EmployeeContinueInput
@@ -104,6 +107,7 @@ p1_employee:
       - $ref: ./list_tasks.yaml#/$defs/P1EmployeeListTasksOutput
       - $ref: ./computer_load.yaml#/$defs/P1EmployeeComputerLoadOutput
       - $ref: ./fleet_health.yaml#/$defs/P1EmployeeFleetHealthOutput
+      - $ref: ./fleet_health.yaml#/$defs/RecordOperationsOutput
       - $ref: ./reassign_task.yaml#/$defs/P1EmployeeReassignTaskOutput
       - $ref: ./create.yaml#/$defs/P1EmployeeCreateOutput
       - $ref: ./continue.yaml#/$defs/P1EmployeeContinueOutput

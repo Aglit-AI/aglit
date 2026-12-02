@@ -21,6 +21,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { promises as fsPromises } from 'fs';
+import { recordOperationsDeviceProbe } from '../devices/operations-health';
 import type { Server } from 'http';
 import { container, inject, singleton } from 'tsyringe';
 import { getPublicApiBaseUrl, getRemoteInfraConfig, type RemoteInfraConfig } from '../../config/remote-config';
@@ -2002,14 +2003,26 @@ export class RemoteAccessService extends EventEmitter {
     const key = await this.getOrGenerateAppRSAKeypair();
     const route = GENERATED_PUBLIC_API_ROUTE_SPECS['/subdomains/device-health'].pathTemplate;
     const target = new URL(route.replace(/^\//, ''), `${this.managementServiceUrl.replace(/\/+$/, '')}/`);
+    const environment = target.origin === 'https://dev.aglit.ai' ? 'Dev'
+      : target.origin === 'https://staging.aglit.ai' ? 'Staging' : undefined;
+    const at = Date.now();
+    const start = performance.now();
+    const record = (outcome: Parameters<typeof recordOperationsDeviceProbe>[3], status?: number) => {
+      if (environment) void recordOperationsDeviceProbe(environment, at, Math.round(performance.now() - start), outcome, status);
+    };
     try {
       const result = await signedManagedDeviceRequest({
         baseUrl: target.origin, path: target.pathname, method: 'GET',
         deviceId: registeredDevice.deviceId, privateKey: key.privateKey,
         fetchImpl: (await getFetch()) as typeof fetch, timeoutMs: TUNNEL_HEALTH_CHECK_TIMEOUT_MS,
       }) as { success?: boolean };
+      record(result.success === true ? 'healthy' : 'unhealthy');
       return result.success === true;
-    } catch { return false; }
+    } catch (error) {
+      const status = (error as { status?: number } | null)?.status;
+      record(status ? 'http_error' : error instanceof Error && /timed out|timeout/i.test(error.message) ? 'timeout' : 'network_error', status);
+      return false;
+    }
   }
 
   private isManagedTunnelHostname(hostname: string): boolean {

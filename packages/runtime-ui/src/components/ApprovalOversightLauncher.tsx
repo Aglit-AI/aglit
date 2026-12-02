@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { Bell } from 'lucide-react';
 
@@ -8,6 +8,7 @@ import { useNotificationActionCount, type NotificationDevice } from '../hooks/us
 import { useTeamInvitations } from '../hooks/useTeamInvitations';
 import { CountBadge } from './CountBadge';
 import { NotificationAttentionDialog, useNotificationAttention } from './ApprovalOversightDialog';
+import { startOperationsTiming } from '../utils/operationsTiming';
 import { sendApprovalDecision } from './approvals/approvalDecisions';
 
 export function ApprovalOversightLauncher({
@@ -16,6 +17,8 @@ export function ApprovalOversightLauncher({
   devices: readonly NotificationDevice[];
 }) {
   const [open, setOpen] = useState(false);
+  const countTiming = useRef<ReturnType<typeof startOperationsTiming>>(undefined);
+  const countWasReady = useRef(false);
   // Keep the dialog mounted briefly after closing so it can animate out.
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
@@ -27,13 +30,26 @@ export function ApprovalOversightLauncher({
   // open: what another window or a teammate clears leaves the bell and the list at once.
   // A hidden tab lets go and catches up from the first frame when it is shown again.
   const visible = useDocumentVisibility();
-  const { items, todoChats, reviewChats, pendingCount, loading, incomplete, hasDevices, refresh, scope } =
+  const { items, todoChats, reviewChats, pendingCount, loading, incomplete, hasDevices, hasConfirmedCount, refresh, scope } =
     useNotificationActionCount(devices, { live: open || visible });
   const teamInvitations = useTeamInvitations();
   const attentionState = useNotificationAttention({ items, todoChats, reviewChats, teamInvitations, isOpen: open });
   // Computers still loading their cards contribute their early counts.
   const actionCount = (attentionState.actionCount ?? 0) + pendingCount;
   useEffect(() => setOpen(false), [scope]);
+  useEffect(() => {
+    if (!open) {
+      countTiming.current?.cancel();
+      countTiming.current = undefined;
+    } else if ((hasConfirmedCount || !hasDevices) && teamInvitations.resolved) {
+      countTiming.current?.finish(incomplete ? 'unhealthy' : 'healthy', countWasReady.current ? 'cached' : 'fresh');
+      countTiming.current = undefined;
+    } else if (teamInvitations.error || (incomplete && !loading)) {
+      countTiming.current?.finish('unhealthy', 'fresh');
+      countTiming.current = undefined;
+    }
+  }, [open, hasConfirmedCount, hasDevices, incomplete, loading, teamInvitations.resolved, teamInvitations.error]);
+  useEffect(() => () => countTiming.current?.cancel(), []);
   return (
     <>
       <button
@@ -48,6 +64,9 @@ export function ApprovalOversightLauncher({
               document.activeElement.matches('textarea, input, [contenteditable="true"]')) {
             document.activeElement.blur();
           }
+          countTiming.current?.cancel();
+          countWasReady.current = (hasConfirmedCount || !hasDevices) && teamInvitations.resolved;
+          countTiming.current = startOperationsTiming('notification_count', 30_000);
           setOpen(true);
           void refresh({ cancelRefetch: false });
           void teamInvitations.refresh();

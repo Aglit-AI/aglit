@@ -236,6 +236,7 @@ import {
   shouldUseMobileFullscreenStreamLayout,
 } from './useLiveStreamUIHelpers';
 import { useLiveStreams } from './useLiveStreams';
+import { bindChatTiming, finishChatTiming, startChatTiming } from '../../../utils/operationsTiming';
 import { useMessageStreamEvents } from './useMessageStreamEvents';
 import { type ProviderErrorStreamEvent, useProviderErrorEvents } from './useProviderErrorEvents';
 import { useProviderQuotaDialogSync } from './useProviderQuotaDialogSync';
@@ -6604,6 +6605,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
 
+      const timing = !isVoiceMode && existingSessionId ? startChatTiming() : undefined;
+      if (existingSessionId) bindChatTiming(existingSessionId, timing);
       let attachmentPayloads: AttachmentPayload[] = [];
       setLocalSendPending(true);
       try {
@@ -6612,6 +6615,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         );
       } catch (error) {
         setLocalSendPending(false);
+        if (timing && existingSessionId) finishChatTiming(existingSessionId, 'unhealthy');
         console.error('❌ [ChatDialog] Failed to read attachment:', error);
         showError(t('chat.dialogErrors.failedPrepareAttachment'));
         return;
@@ -6724,7 +6728,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             message: trimmedMessage,
             ...(attachmentPayloads.length > 0 ? { attachments: attachmentPayloads } : {}),
             ...(sendClientMessageId ? { clientMessageId: sendClientMessageId } : {}),
-            onDeliveryFailure: restoreAttachmentsAfterFailedSend,
+            onDeliveryFailure: () => {
+              if (timing && existingSessionId) finishChatTiming(existingSessionId, 'unhealthy');
+              restoreAttachmentsAfterFailedSend();
+            },
           });
         }
       } finally {

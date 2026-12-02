@@ -378,6 +378,8 @@ function combineTaskQueries(
   });
   return {
     data: sortTasksByActivity(dedupeTasks(rows.flatMap(tasks => tasks ?? []))),
+    hasData: rows.some(tasks => tasks !== undefined),
+    dataUpdatedAt: results.reduce((latest, result) => Math.max(latest, result.dataUpdatedAt), 0),
     isLoading:
       rows.every(tasks => tasks === undefined) &&
       results.some(result => result.isLoading),

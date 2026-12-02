@@ -4,6 +4,7 @@ import type { P1EmployeeFleetHealthOutput } from '@aglit-ai/types';
 import { Dialog } from '../Dialog';
 import { DialogTabs } from '../DialogTabs';
 import { FleetBenchmarks } from './FleetBenchmarks';
+import { OperationsHealthPanel } from './OperationsHealthPanel';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
 
@@ -185,8 +186,8 @@ function FleetHealthPanel({ snapshot, loading, error }: ReturnType<typeof useFle
 /** Tasks page control that opens the Performance dialog: model evaluation and device health. */
 export function FleetHealthButton({ deviceId }: { deviceId?: string }) {
   const [open, setOpen] = useState(false);
-  const fleet = useFleetHealth(deviceId, open);
-  const [tab, setTab] = useState<'evaluation' | 'health'>('evaluation');
+  const [tab, setTab] = useState<'evaluation' | 'health' | 'opex'>('evaluation');
+  const fleet = useFleetHealth(deviceId, open && tab !== 'opex');
   return <>
     <button type="button" onClick={() => setOpen(true)} aria-label="Performance" title="Performance" aria-haspopup="dialog"
       className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm hover:bg-neutral-50 sm:h-10 sm:w-10">
@@ -194,8 +195,9 @@ export function FleetHealthButton({ deviceId }: { deviceId?: string }) {
     </button>
     <Dialog isOpen={open} onClose={() => setOpen(false)} title="Performance" maxWidth={tab === 'evaluation' ? '6xl' : '3xl'}>
       <DialogTabs label="Performance views" value={tab} onChange={value => setTab(value as typeof tab)}
-        items={[{ id: 'evaluation', label: 'Evaluation' }, { id: 'health', label: 'Health' }]}>
-        {tab === 'health' ? <FleetHealthPanel {...fleet} />
+        items={[{ id: 'evaluation', label: 'Evaluation' }, { id: 'health', label: 'Health' }, { id: 'opex', label: 'OpEx' }]}>
+        {tab === 'opex' ? (open ? <OperationsHealthPanel key={deviceId} deviceId={deviceId} /> : null)
+          : tab === 'health' ? <FleetHealthPanel {...fleet} />
           : fleet.snapshot ? <FleetBenchmarks devices={fleet.snapshot.devices} />
           : <p role="status" className="text-sm text-neutral-600 dark:text-neutral-400">
               {fleet.loading ? 'Collecting evaluation counters from every computer… this can take up to a minute.' : fleet.error ?? 'No data yet.'}

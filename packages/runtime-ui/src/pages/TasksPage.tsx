@@ -42,6 +42,7 @@ import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBo
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
 import { TaskFilterPanel } from '../components/tasks/TaskFilterPanel';
 import { TaskReassignForm, type TaskReassignScope } from '../components/tasks/TaskReassignForm';
+import { finishTasksPageTiming } from '../utils/operationsTiming';
 import { FleetHealthButton } from '../components/tasks/FleetHealthDialog';
 import { AskOncallButton, seedAskOncallPhrases } from '../components/chat/new-chat/AskOncallButton';
 import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
@@ -2797,6 +2798,14 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     (shouldLoadTasks && tasksQuery.isLoading) ||
     (!shouldLoadTasks && employeeChatLoadStatus === 'loading')
   );
+  React.useEffect(() => {
+    if (!active || !shouldLoadTasks) return;
+    if (tasksQuery.hasData) {
+      finishTasksPageTiming(tasksQuery.error && !tasksQuery.isFetching ? 'unhealthy' : 'healthy', tasksQuery.dataUpdatedAt);
+    } else if (tasksQuery.error && !tasksQuery.isFetching) {
+      finishTasksPageTiming('unhealthy');
+    }
+  }, [active, shouldLoadTasks, tasksQuery.hasData, tasksQuery.dataUpdatedAt, tasksQuery.error, tasksQuery.isFetching]);
   const handleTaskClick = React.useCallback(
     (summary: P1ChatConversationSummary) => {
       const context = getSummaryContext(summary);

@@ -8,6 +8,9 @@ $defs:
       local_only:
         type: boolean
         description: Read only the receiving computer and its assigned devices; do not query peer computers.
+      operations_only:
+        type: boolean
+        description: Read the receiving computer's recorded service and device-route probes without loading fleet evaluation.
   P1EmployeeFleetHealthOutput:
     type: object
     additionalProperties: false
@@ -21,6 +24,84 @@ $defs:
         type: array
         items:
           $ref: '#/$defs/FleetHealthDevice'
+      operations:
+        $ref: '#/$defs/FleetOperationsHealth'
+  FleetOperationsHealth:
+    type: object
+    additionalProperties: false
+    required: [observed_at, services, hosts]
+    properties:
+      observed_at: {type: integer, description: End of the rolling 24-hour period in Unix milliseconds.}
+      services:
+        type: array
+        items:
+          $ref: '#/$defs/FleetOperationsService'
+      hosts:
+        type: array
+        items:
+          $ref: '#/$defs/FleetOperationsHost'
+  FleetOperationsService:
+    type: object
+    additionalProperties: false
+    required: [category, operation, environment, variant, last_at, outcome, samples, errors, timeouts]
+    properties:
+      category: {type: string, enum: [service, feature, tool]}
+      operation: {type: string}
+      environment: {type: string, enum: [Dev, Staging, Production]}
+      variant: {type: string}
+      last_at: {type: integer}
+      outcome: {type: string, enum: [healthy, unhealthy, http_error, network_error, timeout]}
+      status: {type: integer, minimum: 100, maximum: 599}
+      samples: {type: integer, minimum: 0}
+      errors: {type: integer, minimum: 0}
+      timeouts: {type: integer, minimum: 0}
+      p99_ms: {type: integer, minimum: 0}
+      last_error_at: {type: integer}
+  FleetOperationsHost:
+    type: object
+    additionalProperties: false
+    required: [host, observed_at]
+    properties:
+      host: {type: string}
+      observed_at: {type: integer}
+      load_1m: {type: number}
+      free_memory_bytes: {type: integer}
+      total_memory_bytes: {type: integer}
+      free_disk_bytes: {type: integer}
+      total_disk_bytes: {type: integer}
+      memory_free_percent: {type: number}
+      swap_used_bytes: {type: integer}
+      api_rss_bytes: {type: integer}
+  RecordOperationsInput:
+    type: object
+    additionalProperties: false
+    required: [action, events]
+    properties:
+      action: {type: string, const: record_operations}
+      events:
+        type: array
+        minItems: 1
+        maxItems: 32
+        items:
+          $ref: '#/$defs/OperationsFeatureEvent'
+  OperationsFeatureEvent:
+    type: object
+    additionalProperties: false
+    required: [id, operation, duration_ms, outcome]
+    properties:
+      id: {type: string, pattern: '^[0-9a-f-]{36}$'}
+      operation: {type: string, enum: [stream_first_frame, chat_first_text, tasks_load, notification_count, relay_roundtrip, relay_gateway, relay_upstream]}
+      duration_ms: {type: integer, minimum: 0, maximum: 600000}
+      outcome: {type: string, enum: [healthy, unhealthy, timeout]}
+      age_ms: {type: integer, minimum: 0, maximum: 600000}
+      variant: {type: string, enum: [cached, fresh, chat, stream, tasks, notifications, tools, device]}
+  RecordOperationsOutput:
+    type: object
+    additionalProperties: false
+    required: [success, action]
+    properties:
+      success: {type: boolean, const: true}
+      action: {type: string, const: record_operations}
   FleetHealthDevice:
     type: object
     additionalProperties: false

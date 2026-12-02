@@ -474,6 +474,9 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     waitingChats,
     todoChats,
     pendingCount,
+    hasConfirmedCount: deviceScopes.length > 0 && deviceScopes.every(({ deviceId, employeeId }) =>
+      loadedDevices.has(deviceId) || pushedByDevice.has(deviceId) ||
+      (live && earlyCounts?.scope === scope && earlyCounts.devices[deviceId]?.employeeId === employeeId)),
     incomplete: data?.incomplete === true || queries.some(result => result.isError) || pushed.some(rows => rows.incomplete),
     loading: queries.some(result => result.isFetching),
     hasDevices: deviceIds.length > 0,

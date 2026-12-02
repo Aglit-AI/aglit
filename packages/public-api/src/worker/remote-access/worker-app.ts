@@ -2553,7 +2553,7 @@ const proxyEmployeeRequest = async (
 };
 
 const compactChatTimingStart = new WeakMap<Request, number>();
-const compactChatTimingPath = /^\/remote-access\/api\/chats\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/?$/i;
+// Admission timing starts before the remote scope check and is reported only after device dispatch.
 
 const handleChatRequest = async (c: HonoRequestContext) => {
   const admissionStartedAt = compactChatTimingStart.get(c.req.raw);
@@ -3661,7 +3661,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           hasDevOrigins(allowedOriginsForCookie)
         );
       }
-      if (response.status === 200 && admissionStartedAt !== undefined && admittedAt !== undefined &&
+      if (admissionStartedAt !== undefined && admittedAt !== undefined &&
           deviceStartedAt !== undefined && deviceHeadersAt !== undefined) {
         mutableHeaders.append('Server-Timing', [
           `worker_scope;dur=${admittedAt - admissionStartedAt}`,
@@ -3746,10 +3746,9 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
   const standalone = options.standalone ?? false;
   const scopedServiceMiddleware = createScopedServiceMiddleware();
   const scopedMiddlewareWithTiming: MiddlewareHandler = (c, next) => {
-    if (c.req.method === 'GET' && compactChatTimingPath.test(c.req.path) &&
-        c.req.query('compactHistory') === 'true' && c.req.query('includeMessages') !== 'false' &&
-        c.req.query('includeFullToolData') !== 'true' && getRemoteEnv(c).ENVIRONMENT === 'development' &&
-        !compactChatTimingStart.has(c.req.raw)) {
+    const environment = getRemoteEnv(c).ENVIRONMENT;
+    if ((environment === 'development' || environment === 'staging') &&
+        c.req.path.startsWith('/remote-access/api/') && !compactChatTimingStart.has(c.req.raw)) {
       compactChatTimingStart.set(c.req.raw, Date.now());
     }
     return scopedServiceMiddleware(c, next);

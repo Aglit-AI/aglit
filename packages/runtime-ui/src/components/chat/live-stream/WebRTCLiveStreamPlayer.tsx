@@ -1,3 +1,4 @@
+import { startOperationsTiming } from '../../../utils/operationsTiming';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { mobileNativeRuntimeBridge, isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { SecureImage, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
@@ -1282,6 +1283,15 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     webRtcBootstrapping,
     hasRenderableVideo,
   });
+  const firstFrameTiming = useRef<ReturnType<typeof startOperationsTiming>>(undefined);
+  useEffect(() => {
+    if (isPreview) return;
+    firstFrameTiming.current = startOperationsTiming('stream_first_frame', 30_000);
+    return () => firstFrameTiming.current?.cancel();
+  }, [isPreview, mediaScopeKey]);
+  useEffect(() => {
+    if (shouldRevealVideoSurface) firstFrameTiming.current?.finish('healthy');
+  }, [shouldRevealVideoSurface, isPreview, mediaScopeKey]);
   const prefersConnectedVideoSurface = shouldRevealVideoSurface;
 
   const { waitingForDecodedVideo } =
