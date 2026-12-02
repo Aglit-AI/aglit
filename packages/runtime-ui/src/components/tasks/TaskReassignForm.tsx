@@ -33,7 +33,7 @@ const unavailableReason = (advisory: unknown) => {
  * Hands a task, or a plain chat without one, to another employee: pick who,
  * optionally a model and effort. Shared by the stuck-employee notification and chat settings.
  */
-export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled = false, reason, onBusyChange, onPendingChange, onCompleted, ticket, onOutcome, onSend, className, compact = false, inline = false, trailing, initialSelection, modelDefaults, onSaveModel, currentCompaction }: {
+export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled = false, reason, onBusyChange, onPendingChange, onAccepted, onCompleted, ticket, onOutcome, onSend, className, compact = false, inline = false, trailing, initialSelection, modelDefaults, onSaveModel }: {
   scope: Omit<TaskReassignScope, 'deviceId'> & { deviceId?: string };
   currentEmployeeName?: string;
   /** Absent for a plain chat: the chat in scope is reassigned as its own task. */
@@ -42,6 +42,8 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
   reason?: string;
   onBusyChange?: (busy: boolean) => void;
   onPendingChange?: (pending: boolean) => void;
+  /** Runs when the original computer accepts the transfer, including pending receipts. */
+  onAccepted?: () => void;
   onCompleted?: () => void;
   /** Named in the result line and its attributes, e.g. "EFTO-276". */
   ticket?: string;
@@ -58,8 +60,6 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
   /** The chat's current model and reasoning level, shown before anything is picked. */
   initialSelection?: ProviderModelSettings | null;
   modelDefaults?: ProviderModelSettings | null;
-  /** The chat's saved compaction window in tokens; absent means the provider default. */
-  currentCompaction?: number | null;
   /** The chat's own model save (it also updates the open chat); the bar saves directly without it. */
   onSaveModel?: (selection: ProviderModelSettings) => Promise<void>;
 }) {
@@ -70,10 +70,6 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
   const [selection, setSelection] = useState<ProviderModelSettings>(initialSelection ?? {});
   const [savedSelection, setSavedSelection] = useState(JSON.stringify(initialSelection ?? {}));
   const modelChanged = JSON.stringify(selection) !== savedSelection;
-  // The compaction window in tokens; '' is the provider default.
-  const [compaction, setCompaction] = useState(currentCompaction ? String(currentCompaction) : '');
-  const [savedCompaction, setSavedCompaction] = useState(compaction);
-  const compactionChanged = compaction !== savedCompaction;
   const model = selection.chatModel ?? '';
   const effort = selection.reasoningEffort;
   const [busy, setBusy] = useState(false);
@@ -188,6 +184,7 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
       setPending(!completed); onPendingChange?.(!completed);
       show(completed ? { action: 'reassign', result: 'ok', message: `Reassigned ${label}${to ? ` to ${to}` : ''}.` }
         : { action: 'reassign', result: 'pending', message: `Transfer of ${label}${to ? ` to ${to}` : ''} is pending. Check its status here.` });
+      onAccepted?.();
       if (completed) {
         if (compact && to) setConfirmedEmployee({ id: destinationId, name: to });
         onCompleted?.();
@@ -208,18 +205,15 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
     setBusy(true); onBusyChange?.(true);
     show({ action: 'reassign', result: 'pending', message: 'Saving the model…' });
     try {
-      // Only what was picked is sent, so an untouched dropdown leaves that setting as it is.
-      const compactionPatch = compactionChanged ? { autoCompactTokens: compaction ? Number(compaction) : null } : {};
       if (modelChanged && onSaveModel) await onSaveModel(selection);
-      if ((modelChanged && !onSaveModel) || compactionChanged) {
+      if (modelChanged && !onSaveModel) {
         const result = await executeTool({ toolName: 'p1_chat', args: {
           action: 'set_provider_settings', employee_id: employeeId, session_id: scope.sessionId,
-          provider_settings: { ...(modelChanged && !onSaveModel ? selection : {}), ...compactionPatch },
+          provider_settings: selection,
         }, ...scope, x_aglit_ai_tool_reason: 'Save chat model settings' });
         if (!result.success) throw new Error(result.error || 'Could not save chat model settings.');
       }
       setSavedSelection(JSON.stringify(selection));
-      setSavedCompaction(compaction);
       show({ action: 'reassign', result: 'ok', message: 'Settings updated for this chat.' });
     } catch (failure) {
       show(failedOutcome('reassign', 'Model change failed', failure));
@@ -285,7 +279,7 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
         <option value="high">High</option>
         <option value="xhigh">Extra high</option>
       </select>
-      {/* A hand-off does not carry the compaction window yet, so it is shown but not editable for another employee. */}
+      {/* Temporarily hide the compaction limit.
       <select aria-label="Compaction window" value={keepsEmployee ? compaction : savedCompaction} disabled={locked || !keepsEmployee}
         title={keepsEmployee ? 'Context size at which this chat compacts' : 'Set after the hand-off: a reassignment does not carry the compaction window yet'}
         className={barSelectClass} style={barSelectArrow}
@@ -294,9 +288,10 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
         {[...new Set([100_000, 150_000, 200_000, 300_000, 500_000, 1_000_000, ...(Number(savedCompaction) ? [Number(savedCompaction)] : [])])].sort((left, right) => left - right).map(tokens =>
           <option key={tokens} value={tokens}>{tokens >= 1_000_000 ? '1M' : `${tokens / 1000}K`} tokens</option>)}
       </select>
+      */}
       {trailing}
       <button type="submit" className={`${glassButtonClass} ${glassPrimaryClass} ml-1 shrink-0`}
-        disabled={locked || (keepsEmployee ? !modelChanged && !compactionChanged : !target)}>
+        disabled={locked || (keepsEmployee ? !modelChanged : !target)}>
         {busy ? (keepsEmployee ? 'Saving…' : pending ? 'Checking…' : 'Reassigning…') : pending ? 'Check status' : 'Reassign'}
       </button>
     </div>

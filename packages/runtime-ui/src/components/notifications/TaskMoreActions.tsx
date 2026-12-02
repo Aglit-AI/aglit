@@ -29,10 +29,11 @@ const noTask = 'This chat has no task to complete or cancel.';
  * Returns the link and the expanding panel separately: the host puts the link in its action
  * row and the panel directly under that row.
  */
-export function useTaskMoreActions({ row, disabled = false, onResolved }: {
+export function useTaskMoreActions({ row, disabled = false, onResolved, resolveOnReassignmentAccepted = false }: {
   row: { deviceId: string; employeeId: string; sessionId: string; taskId?: string; ticketId?: string };
   disabled?: boolean;
   onResolved: () => void;
+  resolveOnReassignmentAccepted?: boolean;
 }): { trigger: ReactNode; panel: ReactNode } {
   const { deviceId, employeeId, sessionId, taskId } = row;
   const scope = { deviceId, employeeId, sessionId };
@@ -79,10 +80,11 @@ export function useTaskMoreActions({ row, disabled = false, onResolved }: {
       inFlight.current = false;
     }
   };
+  const finishReassignment = () => { setOpen(false); onResolved(); };
   const locked = disabled || Boolean(busy);
   const back = <button type="button" className={taskActionClass} disabled={Boolean(busy)} onClick={() => setStep('actions')}>Back</button>;
 
-  const trigger = <button type="button" aria-expanded={open} disabled={disabled} className={linkClass}
+  const trigger = <button type="button" aria-expanded={open} disabled={locked} className={linkClass}
     onClick={() => { setOpen(value => !value); setStep('actions'); }}>
     Task Actions<ChevronDown size={14} aria-hidden="true" className={`shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
   </button>;
@@ -115,7 +117,8 @@ export function useTaskMoreActions({ row, disabled = false, onResolved }: {
         </div>}
         {step === 'reassign' && <TaskReassignForm inline trailing={back} scope={scope} taskId={taskId} disabled={disabled || Boolean(busy && busy !== 'reassign')}
             onBusyChange={value => { inFlight.current = value; setBusy(value ? 'reassign' : null); }}
-            onCompleted={() => { setOpen(false); onResolved(); }} ticket={ticket} onOutcome={setOutcome} />}
+            onAccepted={resolveOnReassignmentAccepted ? finishReassignment : undefined}
+            onCompleted={resolveOnReassignmentAccepted ? undefined : finishReassignment} ticket={ticket} onOutcome={setOutcome} />}
       </div>}
       <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />
   </>;

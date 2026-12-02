@@ -1,4 +1,3 @@
-import { TaskReassignForm } from './tasks/TaskReassignForm';
 import { NotificationActions } from './notifications/NotificationActions';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -87,7 +86,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
 
   const busy = sending || reviewMutation.isPending;
   // Cancel Task, Reassign and Mark Complete behind Task Actions, as on every card.
-  const more = useTaskMoreActions({ row, disabled: busy, onResolved: onCompleted });
+  const more = useTaskMoreActions({ row, disabled: busy, resolveOnReassignmentAccepted: true, onResolved: onCompleted });
   /** False when a teammate already completed or cancelled this task. */
   const reviewOpen = async () => {
     if (!taskId) return false;
@@ -203,7 +202,6 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
       {more.panel}
       {changesOpen && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
         inputRef={changesInputRef}
-        taskReassignment={<TaskReassignForm inline scope={scope} taskId={taskId} />}
         attachmentStorageKey={attachmentKey} followUpMessage={reason} onMessageChange={setReason}
         onSendClick={() => void sendChanges()}
         followUpDisabled={busy} isLoadingOverride={busy}

@@ -1,4 +1,3 @@
-import { TaskReassignForm } from './tasks/TaskReassignForm';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { NotificationActions } from './notifications/NotificationActions';
@@ -140,7 +139,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
 
   const locked = Boolean(busy || confirmed);
   // Cancel Task, Reassign and Mark Complete live behind Task Actions, as on every card.
-  const more = useTaskMoreActions({ row, disabled: locked, onResolved: () => { clearCardDraft(draftKey); onResolved(); } });
+  const more = useTaskMoreActions({ row, disabled: locked, resolveOnReassignmentAccepted: true, onResolved: () => { clearCardDraft(draftKey); onResolved(); } });
   const card = (preview: ReactNode) => <>
     {chrome.header}
     <div data-swipe-ignore className={notificationMessageClass}>
@@ -172,7 +171,6 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
       {more.panel}
       {messageOpen && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
         inputRef={messageInputRef}
-        taskReassignment={<TaskReassignForm inline scope={scope} taskId={taskId} />}
         attachmentStorageKey={attachmentKey} followUpMessage={draft} onMessageChange={setDraft}
         onSendClick={() => void send()}
         followUpDisabled={locked} isLoadingOverride={busy === 'send'} placeholder="Tell it what to do…" /></div>}

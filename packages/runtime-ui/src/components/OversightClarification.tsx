@@ -1,4 +1,3 @@
-import { TaskReassignForm } from './tasks/TaskReassignForm';
 import { NotificationActions } from './notifications/NotificationActions';
 import type { NativeUserInputAnswers, SessionPausedAction } from '@aglit-ai/types';
 import { useRef, useState } from 'react';
@@ -23,7 +22,7 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
   /** Sends behind the next card instead of waiting here. */
   onSend?: (task: () => Promise<void>) => void;
 }) {
-  const more = useTaskMoreActions({ row, disabled: false, onResolved: () => { setSent(true); onAnswered(); } });
+  const more = useTaskMoreActions({ row, disabled: false, resolveOnReassignmentAccepted: true, onResolved: () => { setSent(true); onAnswered(); } });
   const [busy, setBusy] = useState(false);
   const draftKey = `clarify:${row.sessionId}`;
   const [answer, setAnswer] = useCardDraft(draftKey);
@@ -118,7 +117,6 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
       {onSkip && <button type="button" disabled={busy} onClick={onSkip} className={`${glassButtonClass} ${glassSecondaryClass}`}>Skip</button>}
     </form>
     {!question.isSecret && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={row.sessionId}
-        taskReassignment={<TaskReassignForm inline scope={{ deviceId: row.deviceId, employeeId: row.employeeId, sessionId: row.sessionId }} taskId={row.taskId} />}
       attachmentStorageKey={attachmentKey} followUpMessage={answer} onMessageChange={setAnswer}
       onSendClick={override => void submitReply(override ?? answer)}
       followUpDisabled={busy} isLoadingOverride={busy}

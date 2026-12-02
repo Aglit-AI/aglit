@@ -226,7 +226,7 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
 }) {
   const { id, deviceId, employeeId, sessionId, kind } = row;
   const scope = { deviceId, employeeId, sessionId };
-  const more = useTaskMoreActions({ row, disabled: Boolean(busy), onResolved });
+  const more = useTaskMoreActions({ row, disabled: Boolean(busy), onResolved, resolveOnReassignmentAccepted: true });
   const [read, setRead] = useState<PendingRead>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -387,7 +387,7 @@ export function NotificationAttentionDialog({
     const key = oversightKey(row);
     handled.current.add(key);
     setResolved(previous => new Set(previous).add(key));
-    if (key === currentKey) setSelectedKey(adjacentRequest(1)?.key);
+    if (key === onScreen.current?.key) setSelectedKey(adjacentRequest(1)?.key);
     setError('');
     onResolved(row);
   };
@@ -483,7 +483,7 @@ export function NotificationAttentionDialog({
             const current = selected;
             const hide = (completed: boolean) => {
               handled.current.add(current.key);
-              setSelectedKey(adjacentRequest(1)?.key);
+              if (current.key === onScreen.current?.key) setSelectedKey(adjacentRequest(1)?.key);
               setHiddenReviews(previous => new Set(previous).add(current.key));
               if (completed) onTodoChatChanged?.();
             };
@@ -501,10 +501,13 @@ export function NotificationAttentionDialog({
           }
           if (selected.kind === 'stuck') {
             const stuck = selected;
-            const sendStuck = (task: () => Promise<void>, failureLabel = 'Not sent') => {
+            const hideStuck = () => {
               handled.current.add(stuck.key);
               setHiddenStuck(previous => new Set(previous).add(stuck.key));
-              setSelectedKey(adjacentRequest(1)?.key);
+              if (stuck.key === onScreen.current?.key) setSelectedKey(adjacentRequest(1)?.key);
+            };
+            const sendStuck = (task: () => Promise<void>, failureLabel = 'Not sent') => {
+              hideStuck();
               task().then(() => onTodoChatChanged?.(), failure => {
                 handled.current.delete(stuck.key);
                 setHiddenStuck(previous => { const next = new Set(previous); next.delete(stuck.key); return next; });
@@ -513,7 +516,7 @@ export function NotificationAttentionDialog({
             };
             return <OversightStuckEmployee key={currentKey} row={stuck.row} onSend={sendStuck}
               chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={stuck.row} at={stuck.row.raisedAt ?? stuck.row.lastReplyAt} status="Employee is stuck" scope={stuck.row} /> }}
-              onResolved={() => { handled.current.add(stuck.key); onTodoChatChanged?.(); }} />;
+              onResolved={() => { hideStuck(); onTodoChatChanged?.(); }} />;
           }
           return <OversightRequest key={currentKey} row={selected.row} onClose={close} busy={busy}
             chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={selected.row} error={error} at={selected.row.requestedAt} scope={selected.row} status={selected.row.kind === 'approval' ? selected.row.canApprove ? 'Needs approval' : 'Needs another person’s approval' : selected.row.kind === 'clarification' ? 'Needs input' : 'Needs a reply'} /> }}
