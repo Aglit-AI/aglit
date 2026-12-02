@@ -87,10 +87,43 @@ const dispatchRemoteRouteChanged = (
   }
 };
 
+// TEMPORARY (2026-12-01, notification deep-link investigation): inside the phone
+// app the page cannot be inspected, so mirror a compact route trace into one
+// accessibility label that device automation can read. Remove once fixed.
+const mobileRouteTrace: string[] = [];
+const recordMobileRouteTrace = (action: string, payload: Record<string, unknown>): void => {
+  try {
+    const short = (value: unknown) => (typeof value === 'string' && value ? value.slice(0, 8) : '-');
+    const state = (payload.nextState ?? payload.parsed ?? {}) as Partial<RemoteRouteSnapshot>;
+    const query = new URLSearchParams(window.location.search);
+    const scope = window.history.state?.aglitRemoteRouteScope;
+    const frames = (new Error().stack ?? '').split('\n').slice(3, 6)
+      .map(line => line.trim().replace(/^at /, '').replace(/https?:\/\/[^/]+\//, '').slice(0, 44)).join('<');
+    mobileRouteTrace.push([
+      Math.round(performance.now()), action, state.view ?? '-', short(state.sessionId), short(state.employeeId),
+      short(state.deviceId), `url=${window.location.pathname}:${short(query.get('sessionId'))}:${short(query.get('employeeId'))}`,
+      `scope=${short(scope?.sessionId)}:${short(scope?.deviceId)}`, frames,
+    ].join('|'));
+    if (mobileRouteTrace.length > 14) mobileRouteTrace.splice(0, mobileRouteTrace.length - 14);
+    let element = document.getElementById('aglit-route-trace');
+    if (!element && document.body) {
+      element = document.createElement('div');
+      element.id = 'aglit-route-trace';
+      element.setAttribute('role', 'img');
+      element.style.cssText = 'position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:0.01;pointer-events:none;z-index:2147483647';
+      document.body.appendChild(element);
+    }
+    element?.setAttribute('aria-label', `RTRACE ${mobileRouteTrace.join(' ;; ')}`);
+  } catch {
+    // Diagnostics must never affect navigation.
+  }
+};
+
 const writeRemoteRouteDebug = (action: string, payload: Record<string, unknown>): void => {
   if (typeof window === 'undefined') {
     return;
   }
+  if (detectMobileEmbed()) recordMobileRouteTrace(action, payload);
   const debugEnabled =
     window.localStorage?.getItem('aglit.remoteRouteDebug') === '1' ||
     new URL(window.location.href).searchParams.get('remoteRouteDebug') === '1';
