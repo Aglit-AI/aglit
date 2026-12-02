@@ -18,7 +18,6 @@ const linkClass = 'inline-flex min-h-9 items-center gap-1 whitespace-nowrap text
 const menuItemClass = 'flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-sm font-medium ' +
   'hover:bg-[var(--aglit-color-raised)] focus-visible:bg-[var(--aglit-color-raised)] focus-visible:outline-none ' +
   'disabled:cursor-not-allowed disabled:opacity-50';
-const noTask = 'This chat has no task to complete or cancel.';
 
 /** Floating task controls and the result line rendered by the card. */
 export function useTaskMoreActions({ row, disabled = false, onResolved, onSend }: {
@@ -157,7 +156,6 @@ export function useTaskMoreActions({ row, disabled = false, onResolved, onSend }
             <button type="button" className={menuItemClass} disabled={locked || !taskId} onPointerEnter={hoverMainItem} onClick={complete}>
               {TASK_LIFECYCLE_ACTIONS[2].buttonTitle}
             </button>
-            {!taskId && <p className="px-3 pb-2 text-xs text-[var(--aglit-color-secondary)]">{noTask}</p>}
           </div>
           {step === 'cancel' && <div id={`${menuId}-cancel`} role="group" aria-label="Cancellation reasons"
             className="min-w-0 border-l border-[var(--aglit-color-border)] pl-1"
