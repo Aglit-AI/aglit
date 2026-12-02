@@ -5,18 +5,19 @@
 //
 // Git runs without repository hooks: project files are synced between team
 // members and must never run code on this computer. Network steps (fetch, push)
-// are asynchronous; the bundled shared-checkout helpers do the short local work.
+// are asynchronous. The bundled checkout worker handles local Git, including
+// merge planning and the shared-checkout lock, off the API event loop.
 // Policy: docs/agent-guidance/shared-checkout-concurrency.md
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { Worker } from 'node:worker_threads';
 import { DevSwarmReviewError, readReviewBranches } from './dev-swarm-review';
+import type { CheckoutAdvance, CheckoutInspection, CheckoutOperation } from './dev-swarm-checkout-worker';
 
-const shared = require('../../../../../../scripts/dev/git-shared-checkout.cjs');
-const { advanceSharedCheckout } = require('../../../../../../scripts/dev/advance-shared-checkout.cjs');
 const { mergeIntoBase } = require('../../../../../../scripts/dev/merge-into-base.cjs');
 const { verificationStatus } = require('../../../../../../scripts/dev/verify-merge-tree.cjs');
 
@@ -26,7 +27,39 @@ const networkOptions = { timeout: 90_000, maxBuffer: 4 * 1024 * 1024, windowsHid
   env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' } };
 const devProfileRoot = join(homedir(), '.aglit-ai/pipeline/pdev/Aglit Computer Use');
 
-type Conflict = { path: string; reason: string; kind: 'merge' | 'local' | 'lease' };
+function checkoutWorkerPath(): string {
+  const name = 'dev-swarm-checkout-worker.js';
+  const devDist = process.env.NODE_ENV !== 'production' && process.env.AGLIT_ELECTRON_DIST_DIR;
+  const packaged = join(__dirname, name).replace(/([\\/])app\.asar(?=[\\/])/, '$1app.asar.unpacked');
+  const candidates = [
+    ...(devDist && isAbsolute(devDist) ? [join(devDist, 'desktop-app', 'electron', name)] : []),
+    packaged,
+    join(__dirname, name),
+    resolve(__dirname, '../../../../dist-electron/desktop-app/electron', name),
+  ];
+  const workerPath = candidates.find(candidate => existsSync(candidate));
+  if (!workerPath) throw new DevSwarmReviewError('The bundled Dev Swarm checkout worker is unavailable.');
+  return workerPath;
+}
+
+let checkoutQueue = Promise.resolve();
+function runCheckout<T extends CheckoutInspection | CheckoutAdvance>(operation: CheckoutOperation): Promise<T> {
+  // Retire the worker after each command. One checkout job at a time keeps
+  // overlapping auto-sync and manual previews from increasing memory pressure.
+  const next = checkoutQueue.then(() => new Promise<T>((resolveResult, reject) => {
+    const worker = new Worker(checkoutWorkerPath(), { workerData: operation });
+    let result: T | undefined;
+    let failure: Error | undefined;
+    worker.once('message', (value: T) => { result = value; });
+    worker.once('error', error => { failure = error; });
+    worker.once('exit', code => {
+      if (code === 0 && result !== undefined) resolveResult(result);
+      else reject(failure ?? new DevSwarmReviewError('The Dev Swarm checkout worker exited before reporting a result.'));
+    });
+  }));
+  checkoutQueue = next.then(() => undefined, () => undefined);
+  return next;
+}
 
 async function git(projectPath: string, ...args: string[]) {
   return (await run('git', [...noHooks, '-C', projectPath, ...args], networkOptions)).stdout.trim();
@@ -88,10 +121,6 @@ async function count(projectPath: string, range: string) {
   return Number(await git(projectPath, 'rev-list', '--count', range).catch(() => '0')) || 0;
 }
 
-function conflictsOf(result: { conflicts: Conflict[] }) {
-  return result.conflicts.map(({ path, reason, kind }) => ({ path, reason, kind }));
-}
-
 // Credentials embedded in an https origin never leave this computer.
 async function originUrl(projectPath: string) {
   const url = await git(projectPath, 'remote', 'get-url', 'origin').catch(() => '');
@@ -130,7 +159,7 @@ export async function devRuntime(projectPath: string) {
   } catch { return undefined; }
 }
 
-export async function inspectDevSwarmCheckout(projectPath: string) {
+export async function inspectDevSwarmCheckout(projectPath: string, { background = false } = {}) {
   const names = await branches(projectPath);
   const fetch_error = await fetchedRecently(projectPath) ? undefined : await fetchBranches(projectPath, [names.baseBranch, names.integrationBranch]);
   const head = await tip(projectPath, 'HEAD');
@@ -138,21 +167,23 @@ export async function inspectDevSwarmCheckout(projectPath: string) {
   const integrationTip = await tip(projectPath, `refs/remotes/origin/${names.integrationBranch}`);
   if (!head) throw new DevSwarmReviewError('This checkout has no commits yet.');
   const gitDir = resolve(projectPath, await git(projectPath, 'rev-parse', '--git-dir'));
-  let preview: { updates: number; merged_local: number; auto_resolved: { path: string; reason: string }[]; conflicts: ReturnType<typeof conflictsOf> } | undefined;
-  if (baseTip && names.branch === names.integrationBranch) {
-    const result = advanceSharedCheckout({ root: projectPath, merge: `origin/${names.baseBranch}`, dryRun: true, hooks: false });
-    preview = {
-      updates: result.plan.filter((item: { action: string }) => item.action !== 'index').length,
-      merged_local: result.plan.filter((item: { action: string }) => item.action === 'merge').length,
-      auto_resolved: result.autoResolved,
-      conflicts: conflictsOf(result),
-    };
-  }
+  const behindBase = baseTip ? await count(projectPath, `HEAD..${baseTip}`) : 0;
+  const behindIntegration = integrationTip ? await count(projectPath, `HEAD..${integrationTip}`) : 0;
+  const skipInspection = background && (
+    Boolean(fetch_error) || names.branch !== names.integrationBranch || (!behindBase && !behindIntegration)
+  );
+  const local = skipInspection
+    ? { preview: undefined, stale: [], leases: [] }
+    : await runCheckout<CheckoutInspection>({
+        kind: 'inspect',
+        root: projectPath,
+        gitDir,
+        previewRef: baseTip && names.branch === names.integrationBranch ? `origin/${names.baseBranch}` : undefined,
+      });
   const resolutionRecord = await readFile(join(gitDir, 'aglit-auto-resolved.json'), 'utf8').then(raw => { try { return JSON.parse(raw); } catch { return null; } }).catch(() => null);
   const autoResolved = Array.isArray(resolutionRecord?.paths) ? resolutionRecord.paths.filter((item: { path?: unknown; reason?: unknown }) =>
     typeof item?.path === 'string' && typeof item?.reason === 'string') : [];
-  const gitHelper = shared.createGit(projectPath, {}, { hooks: false });
-  const dirty = (await git(projectPath, 'status', '--porcelain', '-uall').catch(() => '')).split('\n').filter(Boolean).length;
+  const dirty = skipInspection ? 0 : (await git(projectPath, 'status', '--porcelain', '-uall').catch(() => '')).split('\n').filter(Boolean).length;
   return {
     branch: names.branch ?? undefined,
     head,
@@ -160,16 +191,13 @@ export async function inspectDevSwarmCheckout(projectPath: string) {
     integration_branch: names.integrationBranch,
     base_tip: baseTip ?? undefined,
     integration_tip: integrationTip ?? undefined,
-    behind_base: baseTip ? await count(projectPath, `HEAD..${baseTip}`) : 0,
-    behind_integration: integrationTip ? await count(projectPath, `HEAD..${integrationTip}`) : 0,
+    behind_base: behindBase,
+    behind_integration: behindIntegration,
     unpublished: integrationTip ? await count(projectPath, `${integrationTip}..HEAD`) : 0,
     integration_ahead_of_base: baseTip && integrationTip ? await count(projectPath, `${baseTip}..${integrationTip}`) : 0,
     local_changes: dirty,
     auto_resolved: autoResolved,
-    preview,
-    stale: (shared.staleFiles(gitHelper, projectPath) as { path: string; commit: string }[]).slice(0, 200),
-    leases: (shared.listLeases(gitDir) as { id: string; paths: string[]; owner: string; reason: string; expires_at: string }[])
-      .map(({ id, paths, owner, reason, expires_at }) => ({ id, paths: paths.slice(0, 200), owner, reason, expires_at })),
+    ...local,
     resolve_tooling: existsSync(join(projectPath, 'scripts/dev/path-lease.cjs')),
     origin_url: await originUrl(projectPath),
     dev_runtime: await devRuntime(projectPath),
@@ -197,7 +225,7 @@ export async function syncDevSwarmCheckout(projectPath: string, expectedBaseTip?
   const autoResolved: { path: string; reason: string }[] = [];
   for (const ref of [`origin/${names.integrationBranch}`, `origin/${names.baseBranch}`]) {
     if (!await tip(projectPath, `refs/remotes/${ref}`)) continue;
-    const result = advanceSharedCheckout({ root: projectPath, merge: ref, hooks: false, label: `project page sync with ${ref}` });
+    const result = await runCheckout<CheckoutAdvance>({ kind: 'advance', root: projectPath, ref });
     autoResolved.push(...result.autoResolved);
     if (result.conflicts.length) {
       return { synced: false, pushed: false, head: await tip(projectPath, 'HEAD') ?? undefined, conflicts: conflictsOf(result), auto_resolved: autoResolved, merging: ref };
