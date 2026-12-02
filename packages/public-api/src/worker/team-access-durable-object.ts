@@ -17,7 +17,9 @@ import {
 export class TeamAccessDurableObject extends DurableObject {
   private readonly accountDirectory = new AccountTeamDirectory(this.ctx as unknown as ConstructorParameters<typeof AccountTeamDirectory>[0]);
   directory(operation: TeamDirectoryOperation) { return this.accountDirectory.run(operation); }
-  retiredEnrollment(ownerId: string, deviceId: string) { return this.accountDirectory.retiredEnrollment(ownerId, deviceId); }
+  retiredEnrollment(ownerId: string, deviceId: string, fingerprint?: string) {
+    return this.accountDirectory.retiredEnrollment(ownerId, deviceId, fingerprint);
+  }
   requestComputerTransfer(actor: TeamDirectoryActor, input: TransferRequest) {
     return this.accountDirectory.computerTransfers().request(actor, input);
   }
@@ -29,9 +31,6 @@ export class TeamAccessDurableObject extends DurableObject {
   }
   computerMayUseIdentity(deviceId: string, ownerId: string, fingerprint?: string) {
     return this.accountDirectory.computerTransfers().mayUseIdentity(deviceId, ownerId, fingerprint);
-  }
-  computerEnrollmentAllowed(deviceId: string, ownerId: string, fingerprint: string) {
-    return !this.accountDirectory.retiredEnrollment(ownerId, deviceId) && this.computerMayUseIdentity(deviceId, ownerId, fingerprint);
   }
   computerMayRegister(deviceId: string, ownerId: string, fingerprint?: string) {
     return this.accountDirectory.computerTransfers().mayRegister(deviceId, ownerId, fingerprint);

@@ -132,8 +132,8 @@ export class AccountComputerTransfers {
   }
 
   mayUseIdentity(deviceId: string, ownerId: string, fingerprint?: string): boolean {
-    const [bound] = this.database().exec<{ owner_id: string; fingerprint: string }>(
-      'SELECT owner_id,fingerprint FROM account_computer_transfer_owners WHERE device_id=?', deviceId);
+    const [bound] = [...this.database().exec<{ owner_id: string; fingerprint: string }>(
+      'SELECT owner_id,fingerprint FROM account_computer_transfer_owners WHERE device_id=?', deviceId)];
     return !bound || bound.owner_id === ownerId && (fingerprint === undefined || bound.fingerprint === fingerprint);
   }
 

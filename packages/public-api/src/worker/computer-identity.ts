@@ -1,4 +1,4 @@
-import { computerTransferDirectory } from './team-access-catalog';
+import { retiredEnrollment } from './team-access-catalog';
 import type { TeamAccessEnv } from './team-access-state';
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { createHash, createPublicKey } from 'node:crypto';
@@ -45,8 +45,7 @@ export async function enrolledComputerIdentity(env: ComputerIdentityEnv, deviceI
   if (options.requireEnabled && (row.enabled !== true || row.publicKey.trim().length < 256 || row.publicKey.length > 16384 ||
       !/^-----BEGIN PUBLIC KEY-----[\r\nA-Za-z0-9+/=]+-----END PUBLIC KEY-----$/.test(row.publicKey.trim()))) return;
   if (options.requireEnabled && !rsaKeyMatchesFingerprint(row.publicKey, row.publicKeyFingerprint)) return;
-  if (env.TEAM_ACCESS_STATE && !await computerTransferDirectory(env)
-      .computerEnrollmentAllowed(deviceId, row.ownerUserId, row.publicKeyFingerprint)) return;
+  if (env.TEAM_ACCESS_STATE && await retiredEnrollment(env, row.ownerUserId, deviceId, row.publicKeyFingerprint)) return;
   return { deviceId, publicKey: options.requireEnabled ? row.publicKey.trim() : row.publicKey, publicKeyFingerprint: row.publicKeyFingerprint,
     ownerUserId: row.ownerUserId, ownerEmail: row.ownerEmail };
 }
