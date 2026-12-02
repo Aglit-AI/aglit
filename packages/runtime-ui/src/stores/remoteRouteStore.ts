@@ -701,28 +701,42 @@ if (typeof window !== 'undefined') {
   if (previousListener) {
     window.removeEventListener('aglitMobileBridgeReady', previousListener);
     window.removeEventListener('aglitMobileBridgeRuntimeUpdated', previousListener);
+    window.removeEventListener('popstate', previousListener, true);
   }
+
+  const recoverLegacyNativeChatRoute = (): boolean => {
+    const url = new URL(window.location.href);
+    const state = window.history.state;
+    const scope = state?.aglitRemoteRouteScope;
+    if (url.pathname !== REMOTE_ROUTE_PATTERNS.employeeChat ||
+        url.searchParams.get('client') !== 'mobile' ||
+        url.searchParams.has('sessionId') || url.searchParams.has('session') ||
+        scope?.sessionId !== null) return false;
+
+    const target = readChatSessionTarget(mobileRouteWindow.__AGLIT_EMBEDDED_CHAT_TARGET__ ?? {});
+    recordMobileRouteTrace('legacyNativeRoute', { nextState: target ?? {} });
+    if (!target || target.deviceId !== scope.deviceId || target.deviceId !== getNativeRemoteDeviceId() ||
+        (scope.employeeId !== null && scope.employeeId !== target.employeeId)) return false;
+    const employeeId = url.searchParams.get('employeeId') ?? url.searchParams.get('agent');
+    const deviceId = url.searchParams.get('deviceId');
+    if ((employeeId && employeeId !== target.employeeId) || (deviceId && deviceId !== target.deviceId)) return false;
+
+    url.searchParams.set('employeeId', target.employeeId);
+    url.searchParams.set('sessionId', target.sessionId);
+    window.history.replaceState({ ...state, aglitRemoteRouteScope: target }, '', url);
+    return true;
+  };
+
   const restoreRouteAfterMobileBridgeReady = (event?: Event): void => {
-    if (!detectMobileEmbed()) {
-      return;
-    }
-    // Older native builds can push an employee chat route with both query IDs
-    // missing. The same injection publishes the intended chat before signaling
-    // that its bridge is ready. Recover only that native history entry.
-    if ((event as CustomEvent | undefined)?.detail?.reason === 'initial-auth-material-injected') {
-      const url = new URL(window.location.href);
-      const state = window.history.state;
-      const scope = state?.aglitRemoteRouteScope;
-      const target = readChatSessionTarget(mobileRouteWindow.__AGLIT_EMBEDDED_CHAT_TARGET__ ?? {});
-      if (url.pathname === REMOTE_ROUTE_PATTERNS.employeeChat &&
-          url.searchParams.get('client') === 'mobile' &&
-          !['employeeId', 'agent', 'sessionId', 'session', 'deviceId'].some(key => url.searchParams.has(key)) &&
-          scope?.employeeId === null && scope.sessionId === null &&
-          target && target.deviceId === scope.deviceId && target.deviceId === getNativeRemoteDeviceId()) {
-        url.searchParams.set('employeeId', target.employeeId);
-        url.searchParams.set('sessionId', target.sessionId);
-        window.history.replaceState({ ...state, aglitRemoteRouteScope: target }, '', url);
-      }
+    if (!detectMobileEmbed()) return;
+
+    // Older native builds can omit both chat query IDs when pushing an external
+    // route. Recover from their scoped bridge target before ordinary popstate
+    // listeners hydrate New Chat. The native retry also emits synthetic popstate.
+    if (event?.type === 'popstate') {
+      if (event.isTrusted || !recoverLegacyNativeChatRoute()) return;
+    } else if ((event as CustomEvent | undefined)?.detail?.reason === 'initial-auth-material-injected') {
+      recoverLegacyNativeChatRoute();
     }
     useRemoteRouteStore.getState().hydrateFromLocation();
     writeRemoteRouteToHistory(toRemoteRouteSnapshot(useRemoteRouteStore.getState()), true);
@@ -730,5 +744,6 @@ if (typeof window !== 'undefined') {
   mobileRouteWindow.__AGLIT_MOBILE_ROUTE_RESTORE_LISTENER__ = restoreRouteAfterMobileBridgeReady;
   window.addEventListener('aglitMobileBridgeReady', restoreRouteAfterMobileBridgeReady);
   window.addEventListener('aglitMobileBridgeRuntimeUpdated', restoreRouteAfterMobileBridgeReady);
+  window.addEventListener('popstate', restoreRouteAfterMobileBridgeReady, true);
   window.setTimeout(restoreRouteAfterMobileBridgeReady, 0);
 }
