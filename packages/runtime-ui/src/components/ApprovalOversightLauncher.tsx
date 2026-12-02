@@ -48,8 +48,14 @@ export function ApprovalOversightLauncher({
   // open: what another window or a teammate clears leaves the bell and the list at once.
   // A hidden tab lets go and catches up from the first frame when it is shown again.
   const visible = useDocumentVisibility();
-  const { items, todoChats, reviewChats, pendingCount, loading, incomplete, hasDevices, hasConfirmedCount, refresh, scope } =
+  const { items, todoChats, reviewChats, pendingCount, loading, incomplete, failedChecks, hasDevices, hasConfirmedCount, refresh, scope } =
     useNotificationActionCount(devices, { live: open || visible });
+  const unavailable = failedChecks.filter(check => check.unavailable).map(check => check.name);
+  const partial = failedChecks.filter(check => !check.unavailable).map(check => check.name);
+  const checkNotice = [
+    unavailable.length ? `Couldn’t reach ${unavailable.join(', ')} to check notifications.` : '',
+    partial.length ? `Couldn’t finish checking notifications on ${partial.join(', ')}.` : '',
+  ].filter(Boolean).join(' ');
   const teamInvitations = useTeamInvitations();
   const attentionState = useNotificationAttention({ items, todoChats, reviewChats, teamInvitations, isOpen: open });
   // Computers still loading their cards contribute their early counts.
@@ -113,8 +119,7 @@ export function ApprovalOversightLauncher({
         notice={
           !hasDevices
             ? 'No connected computers are available to review requests.'
-            : loading && !items.length && !todoChats.length ? 'Loading requests…'
-              : incomplete ? 'Some computers could not be checked.' : ''
+            : checkNotice || (loading && !items.length && !todoChats.length ? 'Loading requests…' : '')
         }
         onDecision={(row, action, reason) => sendApprovalDecision(row, action,
           () => runtimeAPI.decideApprovalOversight(row, action, reason))}

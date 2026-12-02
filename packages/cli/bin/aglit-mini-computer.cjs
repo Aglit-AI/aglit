@@ -1,6 +1,12 @@
 #!/usr/bin/env node
 'use strict';
-// Native Host entry, separate from physical Computer Use registration.
+// Native Host entry. Account and team commands use the same parser and
+// original VM profile as the installed CLI, while lifecycle commands keep their own contract.
+if (['init', 'access', 'teams'].includes(process.argv[2])) {
+  process.env.AGLIT_CLI_MINI_COMPUTER = '1';
+  require('./aglit.cjs');
+  return;
+}
 const {parseArgs} = require('node:util');
 const {values,positionals} = parseArgs({options:{json:{type:'boolean'},channel:{type:'string'},'accept-unsigned-windows':{type:'boolean'},check:{type:'boolean'}},allowPositionals:true,strict:true});
 const [command, action] = positionals;

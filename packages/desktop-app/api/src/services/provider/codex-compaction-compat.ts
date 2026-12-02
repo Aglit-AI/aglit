@@ -38,6 +38,56 @@ export function restoreCodexCompactionInput(input: unknown): unknown {
   });
 }
 
+/** Recover an ordinary turn only after the provider rejects an opaque compaction item. */
+export async function recoverCodexCompactionInput(response: Response, input: unknown): Promise<unknown[] | undefined> {
+  if (response.status !== 400 || !Array.isArray(input)) return;
+  const opaque = (item: unknown) => {
+    const entry = record(item);
+    return entry?.type === 'compaction' && typeof entry.encrypted_content === 'string' &&
+      !entry.encrypted_content.startsWith(summaryPrefix) ? entry : undefined;
+  };
+  if (!input.some(opaque)) return;
+
+  // Leave the original response readable for pass-through and bound the error preview.
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let rejectedId: string | undefined;
+  try {
+    reader = response.clone().body?.getReader();
+    if (!reader) return;
+    const decoder = new TextDecoder();
+    let bytes = 0;
+    let text = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > 16_384) return;
+      text += decoder.decode(value, { stream: true });
+    }
+    const error = record(record(JSON.parse(text + decoder.decode()))?.error);
+    if ((error?.type !== 'invalid_request_error' && error?.code !== 'invalid_encrypted_content') ||
+        typeof error.message !== 'string') return;
+    rejectedId = /encrypted content for item\s+['"]?(cmp_[\w-]+)['"]?\s+could not be verified\b/i.exec(error.message)?.[1];
+  } catch {
+    return;
+  } finally {
+    // A cloned stream can wait for the original branch to finish; never await this cancellation.
+    void reader?.cancel().catch(() => undefined);
+  }
+  if (!rejectedId) return;
+
+  // Some Codex requests omit the item ID. Prefer the exact match, and only fall
+  // back to ID-less compaction items. Keep the visible messages and tool history.
+  const match = input.some(item => opaque(item)?.id === rejectedId);
+  const recovered = input.filter(item => {
+    const entry = opaque(item);
+    return !entry || (match ? entry.id !== rejectedId : typeof entry.id === 'string');
+  });
+  if (recovered.length < input.length && recovered.some(item => record(item)?.type === 'message' && record(item)?.role === 'user')) {
+    return recovered;
+  }
+}
+
 function messageText(entry: Record<string, unknown> | undefined): string {
   if (entry?.type !== 'message' || !Array.isArray(entry.content)) return '';
   return entry.content.flatMap((value: unknown) => {

@@ -6172,6 +6172,7 @@ function ResolvedRemoteChatPage({
           sessionId,
           status: 'completed',
           employeeId: session?.employeeId ?? null,
+          deviceId: session?.deviceId ?? null,
           agentName: session?.agentName ?? null,
           title: session?.title ?? null,
           completedAt: new Date().toISOString(),

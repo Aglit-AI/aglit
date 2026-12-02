@@ -1,0 +1,23 @@
+diff --git a/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt b/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt
+--- a/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt
++++ b/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt
+@@ -21,2 +21,5 @@
+-class ExpoHandlingDelegate(protected val context: Context) : HandlingDelegate {
++class ExpoHandlingDelegate(
++  protected val context: Context,
++  private val runTaskForForegroundActions: Boolean = true
++) : HandlingDelegate {
+   companion object {
+@@ -140,9 +143,10 @@
+   override fun handleNotificationResponse(notificationResponse: NotificationResponse) {
+-    if (!isAppInForeground()) {
++    val opensApp = notificationResponse.action.opensAppToForeground()
++    if (!isAppInForeground() && (runTaskForForegroundActions || !opensApp)) {
+       // do not run in foreground for better alignment with iOS
+       // iOS doesn't run background tasks for notification responses at all
+       runTaskManagerTasks(context.applicationContext, NotificationSerializer.toBundle(notificationResponse))
+     }
+-    if (notificationResponse.action.opensAppToForeground()) {
++    if (opensApp) {
+       openAppToForeground(context, notificationResponse)
+     }

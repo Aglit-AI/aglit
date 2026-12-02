@@ -1,4 +1,3 @@
-import { TaskReassignForm } from './tasks/TaskReassignForm';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { NotificationActions } from './notifications/NotificationActions';
@@ -9,7 +8,7 @@ import { playHaptic } from '../utils/haptics';
 import { useTaskMoreActions } from './notifications/TaskMoreActions';
 import { sendTaskContinue, TaskContinueButton } from './tasks/TaskContinueButton';
 import { ActionResultLine, failedOutcome, type ActionOutcome } from './notifications/ActionResultLine';
-import type { OpenTodoChat } from './approvalOversightModel';
+import type { OpenTodoChat, SendNotificationAction } from './approvalOversightModel';
 import { ChatScreenStage, clearCardDraft, notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments, type StageChrome, useCardDraft } from './notifications/ChatScreenStage';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { MarkdownRenderer } from './MarkdownRenderer';
@@ -30,7 +29,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   chrome?: StageChrome;
   onResolved: () => void;
   /** Runs behind the next card instead of waiting here; a failure brings the card back. */
-  onSend?: (task: () => Promise<void>, failureLabel?: string) => void;
+  onSend?: SendNotificationAction;
 }) {
   const todo = useNotificationTodo(row);
   const draftKey = `stuck:${row.sessionId}`;
@@ -49,8 +48,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   const leaveTimer = useRef<number | undefined>(undefined);
   const leave = useRef<{ moveOn: () => void; resolved: () => void }>({ moveOn: () => undefined, resolved: () => undefined });
   leave.current = {
-    // With a queue, the dialog hides this card and shows the next one.
-    moveOn: () => { if (onSend) onSend(async () => undefined); else onResolved(); },
+    moveOn: onResolved,
     resolved: onResolved,
   };
   useEffect(() => () => {
@@ -114,10 +112,10 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   };
   const sendContinue = () => {
     if (inFlight.current || confirmed || continueSubmitted.current) return;
+    const send = (requestId: string) => sendTaskContinue(new RuntimeAPI({ context: 'remote', employeeId, sessionId }), scope, requestId);
+    if (onSend) { onSend(send, 'Continue failed', 'continue'); return; }
     void runAction('send', async () => {
-      const clientMessageId = continueRequest.current ??= crypto.randomUUID();
-      const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
-      await sendTaskContinue(client, scope, clientMessageId);
+      await send(continueRequest.current ??= crypto.randomUUID());
       continueSubmitted.current = true;
       confirmThenLeave({ action: 'send', result: 'ok', message: `Sent Continue to ${label}.` });
     });
@@ -140,7 +138,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
 
   const locked = Boolean(busy || confirmed);
   // Cancel Task, Reassign and Mark Complete live behind Task Actions, as on every card.
-  const more = useTaskMoreActions({ row, disabled: locked, onResolved: () => { clearCardDraft(draftKey); onResolved(); } });
+  const more = useTaskMoreActions({ row, disabled: locked, onSend, onResolved: () => { clearCardDraft(draftKey); onResolved(); } });
   const card = (preview: ReactNode) => <>
     {chrome.header}
     <div data-swipe-ignore className={notificationMessageClass}>
@@ -172,7 +170,6 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
       {more.panel}
       {messageOpen && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
         inputRef={messageInputRef}
-        taskReassignment={<TaskReassignForm inline scope={scope} taskId={taskId} />}
         attachmentStorageKey={attachmentKey} followUpMessage={draft} onMessageChange={setDraft}
         onSendClick={() => void send()}
         followUpDisabled={locked} isLoadingOverride={busy === 'send'} placeholder="Tell it what to do…" /></div>}

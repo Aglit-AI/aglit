@@ -7,7 +7,6 @@ import android.os.Parcelable
 import android.util.Log
 import com.google.firebase.messaging.RemoteMessage
 import expo.modules.notifications.notifications.enums.NotificationPriority
-import expo.modules.notifications.notifications.RemoteMessageSerializer
 import expo.modules.notifications.notifications.interfaces.INotificationContent
 import expo.modules.notifications.notifications.model.Notification
 import expo.modules.notifications.notifications.model.NotificationData
@@ -16,7 +15,6 @@ import expo.modules.notifications.notifications.model.RemoteNotificationContent
 import expo.modules.notifications.notifications.model.triggers.FirebaseNotificationTrigger
 import expo.modules.notifications.service.ExpoFirebaseMessagingService
 import expo.modules.notifications.service.NotificationsService
-import expo.modules.notifications.service.delegates.FirebaseMessagingDelegate
 import org.json.JSONObject
 import java.util.Date
 
@@ -66,10 +64,6 @@ private object AglitNotificationDecryptor {
     val notification = Notification(request, Date(remoteMessage.sentTime))
 
     NotificationsService.receive(context, notification)
-    FirebaseMessagingDelegate.runTaskManagerTasks(
-      context.applicationContext,
-      RemoteMessageSerializer.toBundle(rebuiltMessage)
-    )
     return true
   }
 

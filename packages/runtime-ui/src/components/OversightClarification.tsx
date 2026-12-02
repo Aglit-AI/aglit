@@ -1,10 +1,9 @@
-import { TaskReassignForm } from './tasks/TaskReassignForm';
 import { NotificationActions } from './notifications/NotificationActions';
 import type { NativeUserInputAnswers, SessionPausedAction } from '@aglit-ai/types';
 import { useRef, useState } from 'react';
 import { glassButtonClass, glassFieldClass, glassSecondaryClass } from './glass/LiquidGlass';
 import { clearCardDraft, notificationComposerClass, notificationComposerProps, readComposerAttachments, useCardDraft } from './notifications/ChatScreenStage';
-import type { OversightItem } from './approvalOversightModel';
+import type { OversightItem, SendNotificationAction } from './approvalOversightModel';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { RuntimeAPI } from '../api/runtime-api';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
@@ -21,9 +20,9 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
   onAnswered: () => void;
   onSkip?: () => void;
   /** Sends behind the next card instead of waiting here. */
-  onSend?: (task: () => Promise<void>) => void;
+  onSend?: SendNotificationAction;
 }) {
-  const more = useTaskMoreActions({ row, disabled: false, onResolved: () => { setSent(true); onAnswered(); } });
+  const more = useTaskMoreActions({ row, disabled: false, onSend, onResolved: () => { setSent(true); onAnswered(); } });
   const [busy, setBusy] = useState(false);
   const draftKey = `clarify:${row.sessionId}`;
   const [answer, setAnswer] = useCardDraft(draftKey);
@@ -118,20 +117,17 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
       {onSkip && <button type="button" disabled={busy} onClick={onSkip} className={`${glassButtonClass} ${glassSecondaryClass}`}>Skip</button>}
     </form>
     {!question.isSecret && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={row.sessionId}
-        taskReassignment={<TaskReassignForm inline scope={{ deviceId: row.deviceId, employeeId: row.employeeId, sessionId: row.sessionId }} taskId={row.taskId} />}
       attachmentStorageKey={attachmentKey} followUpMessage={answer} onMessageChange={setAnswer}
       onSendClick={override => void submitReply(override ?? answer)}
       followUpDisabled={busy} isLoadingOverride={busy}
       placeholder={options.length ? 'Or write an answer…' : lastQuestion ? 'Answer…' : 'Answer, then next question…'} /></div>}
-    {/* Under the input: the suggested answers on one scrolling line, and Task Actions for
-        the task (the same menu an approval card has beside Details). */}
     <div data-swipe-ignore className="flex items-center gap-3">
-      <div role="group" aria-label="Answer options" className="min-w-0 flex-1">
+      <div className="shrink-0">{more.trigger}</div>
+      <div role="group" aria-label="Answer options" className="ml-auto min-w-0">
         {suggestions && <InputOptions>
           {options.map(option => <SuggestedReplyChip key={option.label} label={option.shown} title={option.description} disabled={busy} onClick={() => void submitReply(option.shown)} />)}
         </InputOptions>}
       </div>
-      <div className="shrink-0">{more.trigger}</div>
     </div>
     {more.panel}
     {error && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>}

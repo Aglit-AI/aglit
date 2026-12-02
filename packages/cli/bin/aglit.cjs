@@ -71,8 +71,12 @@ async function main() {
   if (delegated !== null) { process.exitCode = delegated; return; }
   const [requestedCommand = 'init', email, connectionId] = require('../src/command-groups.cjs').commandGroups(positionals);
   const command = requestedCommand === 'ui' ? 'console' : requestedCommand;
-  if (installation.miniComputer && !['install','status','update','updates'].includes(command))
-    throw Error('Use the native mini computer entry; its enrollment and setup remain owned by the Host');
+  if (installation.miniComputer && !['install','status','update','updates','init','access-status',
+    'access-enable','access-disable','teams','team','team-enroll','invite'].includes(command))
+    throw Error('This command is not available on a VM computer');
+  if (installation.miniComputer && command === 'init' &&
+      Object.keys(values).some(key => !['account','server','auth-provider','anywhere-access','json','environment'].includes(key)))
+    throw Error('VM setup accepts account and Anywhere Access options. Use the Host for installation and model settings.');
   const options = {
     ...require('../src/management.cjs').options,
     'devices-discover': ['json'], 'devices-attached': ['json'], 'devices-interfaces': ['json'],
@@ -188,17 +192,18 @@ async function main() {
   const mode = 'headless';
   if (command === 'init') {
     if (!installed()) {
+      if (installation.miniComputer) throw Error('Start the existing VM from its Host before running aglit init.');
       if (!interactive && !name) throw Error('Provide --name for unattended setup');
       await ui.step('Download and verify Desktop', () => installation.install(values.channel, values['accept-unsigned-windows'] === true, interactive ? ui.unsignedWindows : undefined));
     }
   }
   if (!installed()) throw Error('Run aglit init to install and register this computer first.');
-  installation.readInstallation();
-  if (!installation.development && ['ui', 'init'].includes(command)) {
+  const installedRuntime = installation.readInstallation();
+  if (!installation.development && !installation.miniComputer && ['ui', 'init'].includes(command)) {
     const recovered = await updates.recoverActivation();
     if (recovered.updating) { ui.result(recovered); ui.finish('Update in progress'); return; }
   }
-  if (!installation.development && ['ui', 'init'].includes(command)) updates.initialize(values.channel);
+  if (!installation.development && !installation.miniComputer && ['ui', 'init'].includes(command)) updates.initialize(values.channel);
   const configPath = path.join(installation.profile, 'ipc/sdk-ipc.json');
   const control = (action, fields = {}, sdkRequest, readTimeoutMs) => require('../src/control.cjs').control(configPath, action, fields, sdkRequest, readTimeoutMs);
   const modelQuestion = interactive ? async text => {
@@ -237,6 +242,7 @@ async function main() {
   let state;
   try { state = await control('status'); } catch (error) {
     if (command === 'status') { ui.result({ product: 'Aglit Computer Use', installed: true, running: false, enabled: null, error: error.message }); ui.finish('Runtime stopped'); process.exitCode = 1; return; }
+    if (installation.miniComputer) throw Error('Start the original VM runtime from its Host, then retry.');
     state = await ui.step('Start Desktop in the background', async () => {
       // A stopped legacy runtime can make its first npm migration here without
       // terminating active work or relying on handoff commands it predates.
@@ -258,8 +264,12 @@ async function main() {
       throw Error('Computer Use did not become ready. See runtime.log in its installation directory.');
     });
   }
+  if (installation.miniComputer && command !== 'status' &&
+      (!state.running || state.miniComputerOwnerSha256 !== installation.miniComputer.ownerSha256 ||
+        state.version !== installedRuntime.version))
+    throw Error('The original VM runtime is not ready. Check its status in the Host and retry.');
   if (!installation.development && state.running && ['status', 'ui', 'init'].includes(command)) updates.rememberStatus(state);
-  if (!installation.development && state.running) {
+  if (!installation.development && state.running && (!installation.miniComputer || command === 'status')) {
     if (['ui', 'init'].includes(command)) updates.ensureWorker(state.pid);
     else {
       try { updates.ensureWorker(state.pid); } catch { /* An updater restart must not block the command. */ }
@@ -389,7 +399,12 @@ async function main() {
     ui.result(result);ui.finish(values['auth-provider']?'Complete company sign-in in your browser':'Account server');return;
   }
   if (command === 'init') {
-    assertSetupRuntime(state);
+    if (installation.miniComputer) {
+      if (state.teamRegistrationVersion !== 1)
+        throw Error('Update the VM runtime before setting up its account and team.');
+    } else {
+      assertSetupRuntime(state);
+    }
     const { selectSetupAccountServer, setupAccount } = require('../src/setup-account.cjs');
     const server = await selectSetupAccountServer(control, ui, state, {
       interactive, origin: values.server, providerId: values['auth-provider'],
@@ -400,6 +415,21 @@ async function main() {
     if (values['anywhere-access'] && !state.email) throw Error('Sign in to Aglit before enabling Anywhere Access. Rerun aglit init --account EMAIL --anywhere-access.');
     const requestedAnywhereAccess = Boolean(state.email) &&
       (values['anywhere-access'] === true || state.enabled === true || interactive && await ui.anywhereAccess());
+    if (installation.miniComputer) {
+      if (requestedAnywhereAccess && !state.enabled)
+        state = await ui.step('Enable Anywhere Access', () => control('enable', { requireTwoFactor: 'true' }));
+      const connected = Boolean(state.email && state.enabled === true && state.connected === true && state.deviceId);
+      const { chooseSetupTeam, registerSetupTeam } = require('../src/setup-team.cjs');
+      const team = connected ? await chooseSetupTeam(control, ui, state, interactive) : undefined;
+      const registrationTeam = await registerSetupTeam(control, ui, state, team);
+      const accessPending = requestedAnywhereAccess && !connected;
+      ui.result({ ...state, ...(registrationTeam ? { registrationTeam } : {}), setup: {
+        complete: !accessPending, scope: connected || accessPending ? 'anywhere-access' : 'local',
+        ...(accessPending ? { nextAction: 'finish-anywhere-access-setup' } : {}), endToEndAcceptance: 'not-checked',
+      } });
+      ui.finish(accessPending ? 'Anywhere Access is connecting' : connected ? 'Anywhere Access enabled' : state.email ? 'Signed in to Aglit' : 'VM is signed out');
+      return;
+    }
     if (requestedAnywhereAccess)
       state = await require('../src/setup-readiness.cjs').completeAnywhereAccess(control, ui, state, {interactive});
     const useAnywhereAccess = Boolean(state.email && state.enabled === true && state.connected === true && state.deviceId &&
@@ -443,12 +473,7 @@ async function main() {
     if (useAnywhereAccess && (typeof state.deviceId !== 'string' || !state.deviceId)) throw Error('Registration returned no device ID. Check aglit status before retrying.');
     let registrationTeam;
     if (useAnywhereAccess && teamSelection) {
-      if (teamSelection.accountEmail !== state.email || teamSelection.deviceId && teamSelection.deviceId !== state.deviceId)
-        throw Error('The setup account or computer changed. Rerun aglit init to choose its team.');
-      const { teamId, sourceTeamId, accountEmail } = teamSelection;
-      registrationTeam = await ui.step('Verify computer team registration', () => control('register-team', {
-        teamId, deviceId: state.deviceId, accountEmail, ...(sourceTeamId ? { sourceTeamId } : {}),
-      }));
+      registrationTeam = await require('../src/setup-team.cjs').registerSetupTeam(control, ui, state, teamSelection);
     } else if (teamSelection && !teamSelection.personal) {
       ui.info('Enable Anywhere Access to register this computer with the selected team.');
     }

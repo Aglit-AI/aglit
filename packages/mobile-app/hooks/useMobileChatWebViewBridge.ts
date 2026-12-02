@@ -9,6 +9,7 @@ import type { WebViewMessageEvent } from 'react-native-webview';
 
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
+import { readChatSessionTarget } from '@aglit-ai/types';
 import {
   decideRemoteSessionRepair,
   isRemoteSessionSetupRequiredReason,
@@ -1621,6 +1622,20 @@ export function useMobileChatWebViewBridge(props: any) {
             : undefined,
       });
 
+      // Overview updates include chats from other computers. An older bridge
+      // message can use the mounted device only when it identifies that chat.
+      const mountedDeviceId =
+        mountedChatTarget?.sessionId === sessionId &&
+        mountedChatTarget.employeeId === payload.employeeId
+          ? mountedChatTarget.deviceId
+          : undefined;
+      const notificationTarget = readChatSessionTarget({
+        sessionId,
+        employeeId: payload.employeeId,
+        deviceId: (typeof payload.deviceId === 'string' && payload.deviceId.trim()) || mountedDeviceId,
+      });
+      if (!notificationTarget) return;
+
       const handledSessions = handledSessionNotificationsRef.current;
       if (handledSessions.has(sessionId)) {
         return;
@@ -1662,10 +1677,6 @@ export function useMobileChatWebViewBridge(props: any) {
           absoluteThumbnailUrl && Platform.OS === 'ios'
             ? [{ identifier: 'preview', url: absoluteThumbnailUrl, type: 'image' as const }]
             : undefined;
-        const notificationDeviceId =
-          typeof payload.deviceId === 'string' && payload.deviceId.trim().length > 0
-            ? payload.deviceId.trim()
-            : resolveTargetDeviceId(mountedChatTarget, runtime.activeRemoteDeviceIdRef?.current);
         const notificationDeepLink =
           typeof payload.deepLink === 'string' && payload.deepLink.trim().length > 0
             ? payload.deepLink.trim()
@@ -1675,13 +1686,11 @@ export function useMobileChatWebViewBridge(props: any) {
           content: {
             title,
             body,
-            ...(notificationDeviceId && payload.employeeId ? { categoryIdentifier: 'local_chat_reply' } : {}),
+            categoryIdentifier: 'local_chat_reply',
             data: {
-              sessionId,
-              employeeId: payload.employeeId ?? null,
+              ...notificationTarget,
               status: payload.status,
               thumbnailUrl: absoluteThumbnailUrl ?? null,
-              deviceId: notificationDeviceId,
               deepLink: notificationDeepLink,
             },
             attachments,

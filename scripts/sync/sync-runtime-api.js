@@ -677,7 +677,8 @@ const buildRemoteBrowserRoutes = remoteSpec => {
   lines.push('    const value = (params as Record<string, string | undefined>)[key];');
   lines.push('    if (value) query.set(key, value);');
   lines.push('  }');
-  lines.push('  return query.size ? `${path}?${query}` : path;');
+  lines.push('  const search = query.toString();');
+  lines.push('  return search ? `${path}?${search}` : path;');
   lines.push('}');
 
   return lines.join('\n');

@@ -10,7 +10,7 @@ import { validateNativeModelResponse } from '../../routers/model-connections-rou
 import { createModelConnectionRealtimeBroker } from './model-connection-realtime-broker';
 import { forwardSharedClaudeRequest, sharedClaudeRoute } from './claude-shared-proxy';
 import { hasSourceDevelopmentModelCatalog } from '../../../source-development-model-catalog';
-import { codexCompactionEvents, codexCompactionHandoff, codexCompactionSummaryRequest, isCodexRemoteCompaction, readCodexCompactionSummary, restoreCodexCompactionInput } from './codex-compaction-compat';
+import { codexCompactionEvents, codexCompactionHandoff, codexCompactionSummaryRequest, isCodexRemoteCompaction, readCodexCompactionSummary, recoverCodexCompactionInput, restoreCodexCompactionInput } from './codex-compaction-compat';
 
 const state = globalThis as typeof globalThis & { __aglitPrepareUserModelConnections?: () => Promise<void>; __aglitUserModelBrokerPreparationV1?: Promise<void>; __aglitUserModelBrokerV1?: { ownerId: string; sessionId: string; close(): Promise<void> } };
 const isTeamPoolConnectionId = (value: unknown): value is string => typeof value === 'string' && /^local:team-pool:[a-f0-9]{32}$/.test(value);
@@ -214,7 +214,15 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
         }
         response = 'reason' in summary ? summary.upstream! : codexCompactionEvents(summary);
       } else {
-        result=await service.dispatch({...body,input,...(connectionId ? {connection_id:connectionId} : {})},caller.signal);
+        const request = {...body,input,...(connectionId ? {connection_id:connectionId} : {})};
+        result = await service.dispatch(request, caller.signal);
+        const recovered = await recoverCodexCompactionInput(result.response, input);
+        if (recovered && !caller.signal.aborted) {
+          await result.response.body?.cancel().catch(() => undefined);
+          await result.release();
+          result = undefined;
+          result = await service.dispatch({...request, input: recovered}, caller.signal);
+        }
         response = result.response;
       }
       // The provider's own retry-after reaches the chat's model client with its answer.

@@ -2,7 +2,7 @@ import { buildEmployeeChatPath } from '@aglit-ai/types';
 import { getTaskDefinitionEmployeeId } from '../services/task/task-definition-contract';
 import { listNativeEmployeeConversations, hydrateNativeConversation, isNativeHistoryDeliveryTarget, NativeHistoryAccessError } from '../services/provider/codex-session-history';
 import { readModelUsage } from '../services/task/task-session-lifecycle';
-import { assertNativeHistoryRequestAccess, isNativeHistoryIpcRequest, nativeHistoryRequestBinding, normalizeNativeHistorySelectors, projectNativeHistoryResponse } from '../middleware/native-history-routing';
+import { assertNativeHistoryRequestAccess, isNativeHistoryIpcRequest, nativeHistoryRequestBinding, normalizeNativeHistorySelectors, projectNativeActivity, projectNativeHistoryResponse, readNativeActivityThreadId } from '../middleware/native-history-routing';
 import { subscribeSessionEvents, sessionEventReplayState } from '../services/chat/chat-orchestrator-service';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
 import { isSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../../source-development-sdk-operator';
@@ -144,6 +144,9 @@ import {
 import { addRemoteDesktopWebRtcRoutes } from './remote-desktop-webrtc-subrouter';
 import { createSessionEventsSseLifecycle } from './session-events-sse-lifecycle';
 import { admitChatRead, ChatReadBusyError } from '../services/chat/chat-read-admission';
+import type { ActiveSessionSnapshot } from '@aglit-ai/types';
+
+const nativeActivityLifecycleEvents = new Set(['follow_up_received', 'session_finalized', 'session_stop', 'session_end']);
 
 type DesktopDisplayBounds = { x?: number; y?: number; width: number; height: number };
 type DesktopStartInteractiveResult = Awaited<
@@ -677,7 +680,19 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         await push();
         return;
       }
-      writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions });
+      // Retained-generation relays forward original delivery IDs to this handler.
+      // Viewers may have either the delivery chat or its native thread open.
+      const ownerRelay = isOwnerSessionEventRelay(req);
+      const presentationStorage = container.resolve(FileStorageManager);
+      const includeNativeActivity = (sessions: ActiveSessionSnapshot[]) =>
+        ownerRelay ? sessions : sessions.flatMap(session => {
+          const sourceId = session.sessionId;
+          const threadId = sourceId && readNativeActivityThreadId(presentationStorage, session.employeeId, sourceId);
+          return sourceId && threadId
+            ? [session, projectNativeActivity(session, sourceId, threadId)]
+            : [session];
+        });
+      writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: includeNativeActivity(initialSessions) });
 
       let cleanedUp = false;
       let subscriber: ((sessions: any[], changeReason: ActiveSessionsChangeReason) => void) | null =
@@ -719,9 +734,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         if (
           !writeRemoteSseData(remoteReq, res, {
             type: 'sessions',
-            sessions: sessions.filter(session =>
+            sessions: includeNativeActivity(sessions.filter(session =>
               canDeliverSession(session.sessionId, session.employeeId)
-            ),
+            )),
           })
         ) {
           cleanup();
@@ -787,14 +802,19 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         }
         // Audience constraints are server-only authorization context, not UI metadata.
         const { __attentionAudience: _attentionAudience, ...clientEvent } = evt;
-        if (
-          !writeRemoteSseData(remoteReq, res, {
-            type: 'session_event',
-            sessionId: sid,
-            employeeId: aid,
-            event: isOwnerSessionEventRelay(req) ? evt : clientEvent,
-          })
-        ) {
+        const envelope = {
+          type: 'session_event',
+          sessionId: sid,
+          employeeId: aid,
+          event: ownerRelay ? evt : clientEvent,
+        };
+        // Forward lifecycle to the thread as well so an idle dock card sees
+        // follow-ups and finalization without needing its own transcript stream.
+        const threadId = !ownerRelay && aid && nativeActivityLifecycleEvents.has(String(evt.type))
+          ? readNativeActivityThreadId(presentationStorage, aid, sid)
+          : undefined;
+        if (!writeRemoteSseData(remoteReq, res, envelope) ||
+            (threadId && !writeRemoteSseData(remoteReq, res, projectNativeActivity(envelope, sid, threadId)))) {
           cleanup();
         }
       };

@@ -1,4 +1,3 @@
-import { TaskReassignForm } from './tasks/TaskReassignForm';
 import { NotificationActions } from './notifications/NotificationActions';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -15,11 +14,10 @@ import { executeTool } from '../hooks/useToolsAPI';
 import { ChatScreenStage, clearCardDraft, notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments, type StageChrome, useCardDraft } from './notifications/ChatScreenStage';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
-import type { ReviewChat } from './approvalOversightModel';
+import type { ReviewChat, SendNotificationAction } from './approvalOversightModel';
 import { normalizeTodos } from './chat/dialog/useChatTodo';
 import { useTaskMoreActions } from './notifications/TaskMoreActions';
 import { hasReviewableTodos, humanReviewCompletion } from './tasks/taskStatus';
-import { Check } from 'lucide-react';
 import { glassButtonClass, glassPrimaryClass } from './glass/LiquidGlass';
 
 const changeRequest = (reason: string) => [
@@ -41,7 +39,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   onCompleted: () => void;
   onUnavailable?: () => void;
   /** Sends behind the next card instead of waiting here. */
-  onSend?: (task: () => Promise<void>) => void;
+  onSend?: SendNotificationAction;
 }) {
   const { deviceId, employeeId, sessionId, taskId } = row;
   const identity = useTaskQueryIdentity(deviceId);
@@ -87,7 +85,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
 
   const busy = sending || reviewMutation.isPending;
   // Cancel Task, Reassign and Mark Complete behind Task Actions, as on every card.
-  const more = useTaskMoreActions({ row, disabled: busy, onResolved: onCompleted });
+  const more = useTaskMoreActions({ row, disabled: busy, onSend, onResolved: onCompleted });
   /** False when a teammate already completed or cancelled this task. */
   const reviewOpen = async () => {
     if (!taskId) return false;
@@ -107,18 +105,25 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   // Complete accepts the work and the card moves on; no rating is asked for here.
   const complete = async () => {
     if (!taskId || busy || completedAt) return;
+    const completeTask = async () => {
+      const task = await reviewMutation.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
+      if (task.id !== taskId || (task.status !== 'completed' && task.status !== 'cancelled')) {
+        throw new Error('Task completion could not be confirmed.');
+      }
+      clearCardDraft(draftKey);
+      return task;
+    };
+    if (onSend) {
+      onSend(async () => { if (await reviewOpen()) await completeTask(); }, 'Completion failed');
+      return;
+    }
     setSending(true);
     setError('');
     try {
       if (!(await stillInReview())) return;
-      const task = await reviewMutation.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
-      clearCardDraft(draftKey);
-      setCompletedAt(readHumanTaskCompletion(task));
+      setCompletedAt(readHumanTaskCompletion(await completeTask()));
       playHaptic('success');
-      completionTimer.current = window.setTimeout(() => {
-        if (onSend) onSend(async () => undefined);
-        else onCompleted();
-      }, 600);
+      completionTimer.current = window.setTimeout(onCompleted, 600);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'The task could not be completed.');
       setSending(false);
@@ -196,14 +201,13 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
           className={`${glassButtonClass} shrink-0`}>
           Request changes
         </button>
-        <button type="button" disabled={busy} onClick={complete} className={`${glassButtonClass} ${glassPrimaryClass} shrink-0 gap-1.5`}>
-          <Check size={15} aria-hidden="true" />Mark Complete
+        <button type="button" disabled={busy} onClick={complete} className={`${glassButtonClass} ${glassPrimaryClass} shrink-0`}>
+          Mark Complete
         </button>
       </div>
       {more.panel}
       {changesOpen && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
         inputRef={changesInputRef}
-        taskReassignment={<TaskReassignForm inline scope={scope} taskId={taskId} />}
         attachmentStorageKey={attachmentKey} followUpMessage={reason} onMessageChange={setReason}
         onSendClick={() => void sendChanges()}
         followUpDisabled={busy} isLoadingOverride={busy}

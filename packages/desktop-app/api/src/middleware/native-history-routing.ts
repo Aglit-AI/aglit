@@ -6,6 +6,9 @@ import { NativeHistoryAccessError, isNativeHistoryDeliveryTarget, resolveNativeS
 import { readComputerUseHistoryOwner } from '../services/provider/computer-use-history-owner';
 import { readInstalledDesktopOwner } from '../services/provider/installed-desktop-owner';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { readSessionConfigText } from '@aglit-ai/runtime-api/node/conversations/session-config-cache';
+import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
+import path from 'node:path';
 import type { RemoteAccessRequest } from './remote-api-access-security-middleware';
 
 type Binding = NonNullable<Awaited<ReturnType<typeof resolveNativeSessionHistory>>>;
@@ -68,20 +71,54 @@ export async function normalizeNativeHistorySelectors(req: Request, storage: Fil
   }
 }
 
-function project(value: any, bindings: Map<string, Binding>, conversation = false, depth = 0): any {
+/**
+ * Device-wide activity already passed authorization for the live delivery session.
+ * Use only its selected thread and an exact reciprocal pointer. Catalogue forks
+ * and foreign profiles never inherit activity from the delivery session.
+ */
+export function readNativeActivityThreadId(
+  storage: FileStorageManager, employeeId: string, sourceSessionId: string
+): string | undefined {
+  const safeId = /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/;
+  if (!safeId.test(employeeId) || !safeId.test(sourceSessionId)) return;
+  try {
+    const sourcePath = getAgentSessionPath(storage, employeeId, sourceSessionId, { ensureParent: false });
+    const source = JSON.parse(readSessionConfigText(path.join(sourcePath, 'session-config.json')) ?? 'null');
+    const binding = source?.nativeCodexHistory;
+    const threadId = binding?.threadId;
+    const deviceId = getLocalSessionDeviceId();
+    if (!binding || !deviceId || source?.employeeId !== employeeId || source.deviceId !== deviceId ||
+        binding.employeeId !== employeeId || binding.originalDeviceId !== deviceId ||
+        typeof threadId !== 'string' || threadId === sourceSessionId || !safeId.test(threadId)) return;
+    const pointerPath = storage.getFullFilePath(['sessions', threadId, 'session-config.json'], { ensureParent: false });
+    const pointer = JSON.parse(readSessionConfigText(pointerPath) ?? 'null');
+    const selected = pointer?.nativeCodexHistory;
+    if (pointer?.sessionId === threadId && pointer.nativeHistorySourceSessionId === sourceSessionId &&
+        pointer.employeeId === employeeId && pointer.deviceId === deviceId &&
+        selected?.threadId === threadId && selected.employeeId === employeeId &&
+        selected.originalDeviceId === deviceId && selected.accountNamespace === binding.accountNamespace &&
+        selected.originalCodexHome === binding.originalCodexHome) return threadId;
+  } catch { /* An unavailable presentation pointer leaves the original activity intact. */ }
+}
+
+function project(value: any, threadIdForSession: (sessionId: string) => string | undefined, conversation = false, depth = 0): any {
   if (!value || typeof value !== 'object' || depth > 6) return value;
-  if (Array.isArray(value)) return value.map(item => project(item, bindings, conversation, depth + 1));
+  if (Array.isArray(value)) return value.map(item => project(item, threadIdForSession, conversation, depth + 1));
   const result = { ...value };
   for (const key of ['sessionId', 'session_id', 'chatSessionId', 'conversationSessionId']) {
-    const binding = typeof result[key] === 'string' ? bindings.get(result[key]) : undefined;
-    if (binding) result[key] = binding.binding.threadId;
+    const threadId = typeof result[key] === 'string' ? threadIdForSession(result[key]) : undefined;
+    if (threadId) result[key] = threadId;
   }
-  if (conversation && typeof result.id === 'string' && bindings.has(result.id)) result.id = bindings.get(result.id)!.binding.threadId;
-  for (const key of ['conversation', 'chat', 'summaries', 'defaultSummaries', 'sessions', 'message', 'messages', 'data', 'event']) {
-    if (result[key] !== undefined) result[key] = project(result[key], bindings,
+  if (conversation && typeof result.id === 'string') result.id = threadIdForSession(result.id) ?? result.id;
+  for (const key of ['conversation', 'chat', 'summaries', 'defaultSummaries', 'sessions', 'message', 'messages', 'data', 'event', 'snapshot', 'pausedAction']) {
+    if (result[key] !== undefined) result[key] = project(result[key], threadIdForSession,
       ['conversation', 'chat', 'summaries', 'defaultSummaries', 'sessions'].includes(key), depth + 1);
   }
   return result;
+}
+
+export function projectNativeActivity<T>(value: T, sourceSessionId: string, threadId: string): T {
+  return project(value, sessionId => sessionId === sourceSessionId ? threadId : undefined);
 }
 
 /** Keep native public identities while the existing metadata/tool owner uses its
@@ -90,14 +127,15 @@ export function projectNativeHistoryResponse(req: Request, res: Response): void 
   const bindings = requests.get(req);
   if (!bindings?.size || projected.has(res)) return;
   projected.add(res);
+  const threadIdForSession = (sessionId: string) => bindings.get(sessionId)?.binding.threadId;
   const json = res.json.bind(res);
-  res.json = ((value: unknown) => json(project(value, bindings))) as typeof res.json;
+  res.json = ((value: unknown) => json(project(value, threadIdForSession))) as typeof res.json;
   const write = res.write.bind(res);
   res.write = ((chunk: any, ...args: any[]) => {
     if (typeof chunk === 'string' && chunk.startsWith('data:')) {
       const newline = chunk.indexOf('\n');
       const end = newline < 0 ? chunk.length : newline;
-      try { chunk = 'data: ' + JSON.stringify(project(JSON.parse(chunk.slice(5, end)), bindings)) + chunk.slice(end); }
+      try { chunk = 'data: ' + JSON.stringify(project(JSON.parse(chunk.slice(5, end)), threadIdForSession)) + chunk.slice(end); }
       catch { /* Non-JSON heartbeat/control data keeps the original transport path. */ }
     }
     return (write as any)(chunk, ...args);

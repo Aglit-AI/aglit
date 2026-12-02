@@ -1,3 +1,8 @@
+import {
+  ROUTED_NOTIFICATION_POLICIES, TASK_LIFECYCLE_ACTIONS,
+  type RoutedNotificationPolicy, type RoutedNotificationSpecV1, type TaskNotificationSpecV1,
+} from '@aglit-ai/types';
+
 export type ClarificationNotificationSpecV1 = {
   version: 1;
   destination: 'chat';
@@ -19,4 +24,24 @@ export function createClarificationNotificationSpec(
     return undefined;
   }
   return { version: 1, destination: 'chat', actions: [{ kind: 'reply', label: 'Reply' }], suggestedReplies: [...choices] };
+}
+
+export function createTaskNotificationSpec(
+  taskId: string,
+  sessionId: string | undefined
+): TaskNotificationSpecV1 | undefined {
+  if (!sessionId?.trim() || !/^[A-Za-z0-9._:-]{1,200}$/.test(taskId)) return undefined;
+  return {
+    version: 1,
+    destination: 'task',
+    actions: [
+      ...TASK_LIFECYCLE_ACTIONS.map(({ identifier, buttonTitle }) => ({ kind: identifier, label: buttonTitle })),
+      { kind: 'continue_task', label: 'Continue' },
+    ],
+  };
+}
+
+export function createRoutedNotificationSpec(policy: RoutedNotificationPolicy): RoutedNotificationSpecV1 {
+  const { destination, actions } = ROUTED_NOTIFICATION_POLICIES[policy];
+  return { version: 1, destination, actions: [...actions].map(action => ({ ...action })) };
 }

@@ -3,13 +3,13 @@ import { Loader2 } from 'lucide-react';
 import { NotificationActions, NotificationActionsContext } from './notifications/NotificationActions';
 import { buildEmployeeChatPath, isNativeApprovalPausedAction, type LiveStream, type SessionPausedAction } from '@aglit-ai/types';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { Bell, ChevronLeft, ChevronRight, Inbox, Rocket, Settings } from 'lucide-react';
+import { Bell, ChevronLeft, ChevronRight, Inbox, PartyPopper, Rocket, Settings } from 'lucide-react';
 import { DialogTabs } from './DialogTabs';
 import type { useTeamInvitations } from '../hooks/useTeamInvitations';
 
 import { runtimeAPI } from '../api/runtime-api';
 import { NotificationChatLink } from './NotificationChatLink';
-import { useNotificationAttention } from './useNotificationAttention';
+import { useNotificationAttention, type AttentionEntry } from './useNotificationAttention';
 import { pendingApprovalItems } from '../utils/pendingApprovalGroups';
 import { CountBadge } from './CountBadge';
 import { Dialog } from './Dialog';
@@ -31,6 +31,7 @@ import {
   type ReviewChat,
   type OversightItem,
   type OversightResult,
+  type SendNotificationAction,
   oversightKey,
 } from './approvalOversightModel';
 import { resolvePendingApprovalRequest } from './chat/utils/toolReason';
@@ -172,7 +173,7 @@ function usePagedSelection<T extends { key: string }>(entries: readonly T[]) {
 
 function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, onResolved, onSend }: {
   row: OversightItem;
-  onSend: (task: () => Promise<void>) => void;
+  onSend: SendNotificationAction;
   busy: 'approve' | 'reject' | null;
   chrome: StageChrome;
   onClose: () => void;
@@ -182,7 +183,7 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
 }) {
   const { id, deviceId, employeeId, sessionId, kind } = row;
   const scope = { deviceId, employeeId, sessionId };
-  const more = useTaskMoreActions({ row, disabled: Boolean(busy), onResolved });
+  const more = useTaskMoreActions({ row, disabled: Boolean(busy), onResolved, onSend });
   const [read, setRead] = useState<PendingRead>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -246,7 +247,7 @@ export function ApprovalOversightDialog({ items, todoChats, reviewChats, ...prop
 export function NotificationAttentionDialog({
   isOpen, onClose, loading = false, teamInvitations, notice, onDecision, onResolved, onTodoChatChanged, attentionState,
 }: Omit<ApprovalOversightDialogProps, 'items' | 'todoChats' | 'reviewChats'> & { attentionState: ReturnType<typeof useNotificationAttention> }) {
-  const { attention, onScreen, handled, setResolved, setHiddenReviews, setHiddenStuck, invitations, actionCount } = attentionState;
+  const { attention, onScreen, handled, pendingActions, retryRequests, setResolved, setHiddenReviews, setHiddenStuck, invitations, actionCount } = attentionState;
   const [tab, setTab] = useState<'attention' | 'deploys' | 'updates' | 'settings'>('attention');
   const [settingsOpened, setSettingsOpened] = useState(false);
   // Decisions run behind the next card, so no card waits on a send.
@@ -307,32 +308,46 @@ export function NotificationAttentionDialog({
   }, [isOpen, tab]);
 
   const attentionNotice = useTeammateNotice(attention.map(entry => entry.key), currentKey, handled);
-  const finish = (row: OversightItem) => {
-    const key = oversightKey(row);
-    handled.current.add(key);
-    setResolved(previous => new Set(previous).add(key));
-    if (key === currentKey) setSelectedKey(adjacentRequest(1)?.key);
+  type TaskCard = Exclude<AttentionEntry, { kind: 'invitation' }>;
+  const hiddenSetter = (entry: TaskCard) => entry.kind === 'request' ? setResolved
+    : entry.kind === 'review' ? setHiddenReviews : setHiddenStuck;
+  const hideCard = (entry: TaskCard) => {
+    handled.current.add(entry.key);
+    hiddenSetter(entry)(previous => new Set(previous).add(entry.key));
+    if (entry.key === onScreen.current?.key) setSelectedKey(adjacentRequest(1)?.key);
     setError('');
-    onResolved(row);
   };
-  /** Moves to the next card at once and sends behind it; a failure puts the card back. */
-  const sendInBackground = (row: OversightItem, task: () => Promise<void>) => {
-    const key = oversightKey(row);
-    handled.current.add(key);
-    setResolved(previous => new Set(previous).add(key));
-    if (key === currentKey) setSelectedKey(adjacentRequest(1)?.key);
-    setError('');
-    task().then(() => onResolved(row), failure => {
+  const refreshCard = (entry: TaskCard) => {
+    if (entry.kind === 'request') onResolved(entry.row);
+    else onTodoChatChanged?.();
+  };
+  const finish = (entry: TaskCard) => { hideCard(entry); refreshCard(entry); };
+  /** The action owns its card until its outcome is known, even when the next card is already visible. */
+  const sendInBackground = (entry: TaskCard, work: Parameters<SendNotificationAction>[0], failureLabel = 'Not sent', retryKey?: string) => {
+    const { key } = entry;
+    if (pendingActions.current.has(key)) return;
+    pendingActions.current.add(key);
+    const retry = retryKey ? JSON.stringify([key, retryKey]) : null;
+    const requestId = (retry && retryRequests.current.get(retry)) || crypto.randomUUID();
+    if (retry) retryRequests.current.set(retry, requestId);
+    hideCard(entry);
+    void Promise.resolve().then(() => work(requestId)).then(() => {
+      pendingActions.current.delete(key);
+      if (retry) retryRequests.current.delete(retry);
+      refreshCard(entry);
+    }, failure => {
+      pendingActions.current.delete(key);
       handled.current.delete(key);
-      setResolved(previous => { const next = new Set(previous); next.delete(key); return next; });
-      attentionNotice.flash(`Not sent (${failure instanceof Error ? failure.message : 'unknown error'}). It is back in the list.`);
+      hiddenSetter(entry)(previous => { const next = new Set(previous); next.delete(key); return next; });
+      const ticket = entry.row.ticketId?.trim().toUpperCase();
+      attentionNotice.flash(`${failureLabel}${ticket ? ` (${ticket})` : ''}: ${failure instanceof Error ? failure.message : 'Unknown error'}`);
     });
   };
 
   const decide = async (row: OversightApproval, action: 'approve' | 'reject', reason?: string) => {
     if (inFlight.current || oversightKey(row) !== currentKey) return;
     playHaptic(action === 'approve' ? 'success' : 'warning');
-    sendInBackground(row, async () => {
+    sendInBackground({ kind: 'request', key: currentKey, row }, async () => {
       const outcome = await onDecision(row, action, reason);
       if (outcome.id !== row.id) throw new Error('The approval response did not match this request.');
       if (outcome.status === 'already_resolved' || outcome.status === 'approved' || outcome.status === 'rejected') return;
@@ -357,12 +372,12 @@ export function NotificationAttentionDialog({
       className="sm:mt-[8vh] sm:self-start !h-[min(82dvh,48rem)]"
       contentScrollable={false} contentClassName="flex flex-col px-4 !pb-2 sm:px-6"
       // Paging sits centred at the bottom, out of the crowded tab row.
-      // A passing notice ("Not sent…") takes the pager's place for a moment, below the card,
-      // so the card and its title never move when it comes and goes.
-      footer={tab === 'attention' ? <><div ref={setActionFooter} className="empty:hidden px-4 pb-2 sm:px-6" />{!selected ? undefined
-        : attentionNotice.notice ? <p role="status" className="flex min-h-7 max-w-full items-center truncate px-2 text-xs font-medium text-[var(--aglit-color-secondary)]">{attentionNotice.notice}</p>
-        : attention.length > 1 ? <NotificationPager index={selectedIndex} total={attention.length}
-          disabled={Boolean(busy || sendingReply || invitationBusy)} onNavigate={navigateRequest} /> : undefined}</> : undefined}
+      footer={tab === 'attention' ? <>
+        <div ref={setActionFooter} className="empty:hidden px-4 pb-2 sm:px-6" />
+        {attentionNotice.notice && <p role="status" className="min-h-7 max-w-full break-words px-4 text-xs font-medium text-[var(--aglit-color-secondary)]">{attentionNotice.notice}</p>}
+        {selected && attention.length > 1 && <NotificationPager index={selectedIndex} total={attention.length}
+          disabled={Boolean(busy || sendingReply || invitationBusy)} onNavigate={navigateRequest} />}
+      </> : undefined}
       footerClassName="flex shrink-0 flex-col items-stretch !pb-[calc(0.75rem+var(--aglit-native-safe-area-bottom,env(safe-area-inset-bottom)))] pt-3 [&>span]:self-center [&>p]:self-center">
       <DialogTabs compact scrollPanel panelHeader={tab === 'attention' && <div ref={setCardHeader} className="shrink-0 px-4 empty:hidden" />} label="Notifications" value={tab} onChange={value => {
         setTab(value as typeof tab);
@@ -401,51 +416,32 @@ export function NotificationAttentionDialog({
               </NotificationActions>
             </NotificationCardShell>;
           }
+          const onSend: SendNotificationAction = (work, label, retryKey) => sendInBackground(selected, work, label, retryKey);
           const chat = <NotificationChatLink compact {...selected.row} onOpen={close} href={selected.kind === 'request' ? selected.row.chatPath
             : buildEmployeeChatPath(selected.row.employeeId, selected.row)} />;
           if (selected.kind === 'review') {
-            const current = selected;
-            const hide = (completed: boolean) => {
-              handled.current.add(current.key);
-              setSelectedKey(adjacentRequest(1)?.key);
-              setHiddenReviews(previous => new Set(previous).add(current.key));
-              if (completed) onTodoChatChanged?.();
-            };
-            const sendReview = (task: () => Promise<void>) => {
-              hide(false);
-              task().then(() => onTodoChatChanged?.(), failure => {
-                handled.current.delete(current.key);
-                setHiddenReviews(previous => { const next = new Set(previous); next.delete(current.key); return next; });
-                attentionNotice.flash(`Not sent (${failure instanceof Error ? failure.message : 'unknown error'}). It is back in the list.`);
-              });
-            };
-            return <OversightReviewChat key={currentKey} row={current.row}
-              onUnavailable={() => hide(false)} onCompleted={() => hide(true)} onSend={sendReview}
-              chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={current.row} at={current.row.raisedAt ?? current.row.lastReplyAt} status="Ready for review" scope={current.row} /> }} />;
+            const { row } = selected;
+            return <OversightReviewChat key={currentKey} row={row}
+              onUnavailable={() => hideCard(selected)} onCompleted={() => finish(selected)} onSend={onSend}
+              chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={row} at={row.raisedAt ?? row.lastReplyAt} status="Ready for review" scope={row} /> }} />;
           }
           if (selected.kind === 'stuck') {
-            const stuck = selected;
-            const sendStuck = (task: () => Promise<void>, failureLabel = 'Not sent') => {
-              handled.current.add(stuck.key);
-              setHiddenStuck(previous => new Set(previous).add(stuck.key));
-              setSelectedKey(adjacentRequest(1)?.key);
-              task().then(() => onTodoChatChanged?.(), failure => {
-                handled.current.delete(stuck.key);
-                setHiddenStuck(previous => { const next = new Set(previous); next.delete(stuck.key); return next; });
-                attentionNotice.flash(`${failureLabel} (${failure instanceof Error ? failure.message : 'unknown error'}). It is back in the list.`);
-              });
-            };
-            return <OversightStuckEmployee key={currentKey} row={stuck.row} onSend={sendStuck}
-              chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={stuck.row} at={stuck.row.raisedAt ?? stuck.row.lastReplyAt} status="Employee is stuck" scope={stuck.row} /> }}
-              onResolved={() => { handled.current.add(stuck.key); onTodoChatChanged?.(); }} />;
+            const { row } = selected;
+            return <OversightStuckEmployee key={currentKey} row={row} onSend={onSend}
+              chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={row} at={row.raisedAt ?? row.lastReplyAt} status="Employee is stuck" scope={row} /> }}
+              onResolved={() => finish(selected)} />;
           }
           return <OversightRequest key={currentKey} row={selected.row} onClose={close} busy={busy}
             chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={selected.row} error={error} at={selected.row.requestedAt} scope={selected.row} status={selected.row.kind === 'approval' ? selected.row.canApprove ? 'Needs approval' : 'Needs another person’s approval' : selected.row.kind === 'clarification' ? 'Needs input' : 'Needs a reply'} /> }}
-            onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected.row)}
-            onSend={task => sendInBackground(selected.row, task)} />;
-        })() : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-[var(--aglit-color-secondary)]">
-          {attentionNotice.notice || (loading ? 'Loading…' : 'Nothing needs you right now.')}
-        </p>}
+            onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected)}
+            onSend={onSend} />;
+        })() : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && (
+          loading ? <p role="status" className="py-6 text-sm text-[var(--aglit-color-secondary)]">Loading…</p>
+            : <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
+                <PartyPopper aria-hidden="true" size={32} strokeWidth={1.6} className="text-[var(--aglit-color-secondary)]" />
+                <p className="text-sm font-medium">Good job! Nothing for you to do here.</p>
+              </div>
+        )}
         {/* A loading or partial-check notice only matters when the queue looks empty. */}
         {notice && !selected && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">{notice}</p>}
       </div>

@@ -1,13 +1,15 @@
 import { CircleAlert } from 'lucide-react';
 
 /** What a chat is waiting on, shown the same way in chat headers, recent chats, search and Notifications. */
-export type ChatStatus = 'input' | 'approval' | 'stuck' | 'review';
+export type ChatStatus = 'input' | 'approval' | 'stuck' | 'review' | 'running' | 'completed';
 
 export const CHAT_STATUS_LABELS: Record<ChatStatus, string> = {
   input: 'Needs input',
   approval: 'Approval needed',
   stuck: 'Stuck',
   review: 'Ready for review',
+  running: 'Running',
+  completed: 'Completed',
 };
 
 /** Maps the older text labels ('Needs input', 'Approval needed') to a status. */

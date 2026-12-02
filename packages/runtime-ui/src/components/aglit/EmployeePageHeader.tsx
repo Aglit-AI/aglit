@@ -201,8 +201,8 @@ export function EmployeePageHeader({
             role="dialog"
             aria-label="Recent chats"
           >
-            {compactHeader && React.isValidElement<{ autoFocusSearch?: boolean }>(chatsPanel)
-              ? React.cloneElement(chatsPanel, { autoFocusSearch: true })
+            {compactHeader && React.isValidElement<{ autoFocusSearch?: boolean; pickerLayout?: boolean }>(chatsPanel)
+              ? React.cloneElement(chatsPanel, { autoFocusSearch: true, pickerLayout: true })
               : chatsPanel}
           </div>
         ) : null}
@@ -219,8 +219,8 @@ export function EmployeePageHeader({
     const query = value.trim();
     chatSearchTimer.current = window.setTimeout(() => requestConversationSearch(query), query ? 120 : 0);
   };
-  const searchPanel = React.isValidElement<{ externalSearch?: boolean }>(chatsPanel)
-    ? React.cloneElement(chatsPanel, { externalSearch: true })
+  const searchPanel = React.isValidElement<{ externalSearch?: boolean; pickerLayout?: boolean }>(chatsPanel)
+    ? React.cloneElement(chatsPanel, { externalSearch: true, pickerLayout: true })
     : null;
   const chatSearch = showChatToggle && onToggleChats && searchPanel && !compactHeader ? (
     <div className="aglit-header-chat-search-slot flex min-w-0 flex-1 justify-center"
@@ -249,7 +249,7 @@ export function EmployeePageHeader({
         onClose={closeChatsMenu}
         anchorRef={chatSearchRef}
         side="bottom"
-        align="start"
+        align="center"
         mobilePresentation="popover"
         widthClassName="w-[min(440px,calc(100vw-1.5rem))]"
         bodyClassName="aglit-header-chat-panel flex h-[min(640px,calc(100dvh-6rem))] min-h-[320px] flex-col p-0"
@@ -333,45 +333,50 @@ export function EmployeePageHeader({
       <header
         className={'aglit-remote-workspace-header flex h-auto min-h-14 shrink-0 flex-wrap items-center'
           + (compactHeader ? ' gap-2' : ' gap-4')
-          + (isConsoleWeb ? ' is-console-web' : '')}
+          + (isConsoleWeb ? ' is-console-web' : '')
+          + (chatSearch ? ' has-chat-search' : '')}
         style={isElectronDesktopContext() ? { WebkitAppRegion: 'drag' } as React.CSSProperties : undefined}
       >
-        <a
-          href={brandHref ?? newChatHref ?? newTaskHref ?? '#'}
-          onClick={event => {
-            const handler = onBrandClick;
-            if (!handler || isModifiedClick(event)) {
-              return;
-            }
-            event.preventDefault();
-            handler();
-          }}
-          className="aglit-remote-workspace-brand inline-flex h-9 shrink-0 select-none items-center text-inherit no-underline transition hover:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
-          aria-label="Go to Aglit"
-        >
-          <span
-            aria-hidden="true"
-            className={`aglit-remote-workspace-wordmark aspect-[1583/152] bg-current ${compactHeader ? 'w-[84px]' : 'w-[105px]'}`}
-            style={{ mask: `url(${JSON.stringify(aglitWordmark)}) center / contain no-repeat` }}
-          />
-        </a>
-        {isConsoleWeb && !compactHeader ? <UpgradeToProButton /> : null}
-        {selector && !isConsoleWeb && !compactHeader ? <div className="h-9 w-px bg-neutral-200" /> : null}
-        {selector ? <div className={`aglit-remote-workspace-selector min-w-0 flex-1 lg:w-[220px] lg:flex-none ${compactHeader ? 'hidden' : 'block'}`}>
-          {selector}
-        </div> : null}
-        {!isConsoleWeb && !compactHeader ? <UpgradeToProButton /> : null}
+        <div className={chatSearch ? 'flex min-w-0 items-center gap-2 xl:gap-4' : 'contents'}>
+          <a
+            href={brandHref ?? newChatHref ?? newTaskHref ?? '#'}
+            onClick={event => {
+              const handler = onBrandClick;
+              if (!handler || isModifiedClick(event)) {
+                return;
+              }
+              event.preventDefault();
+              handler();
+            }}
+            className="aglit-remote-workspace-brand inline-flex h-9 shrink-0 select-none items-center text-inherit no-underline transition hover:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
+            aria-label="Go to Aglit"
+          >
+            <span
+              aria-hidden="true"
+              className={`aglit-remote-workspace-wordmark aspect-[1583/152] bg-current ${compactHeader ? 'w-[84px]' : 'w-[105px]'}`}
+              style={{ mask: `url(${JSON.stringify(aglitWordmark)}) center / contain no-repeat` }}
+            />
+          </a>
+          {isConsoleWeb && !compactHeader ? <UpgradeToProButton /> : null}
+          {selector && !isConsoleWeb && !compactHeader ? <div className="h-9 w-px bg-neutral-200" /> : null}
+          {selector ? <div className={`aglit-remote-workspace-selector min-w-0 flex-1 ${chatSearch ? '' : 'lg:w-[220px] lg:flex-none'} ${compactHeader ? 'hidden' : 'block'}`}>
+            {selector}
+          </div> : null}
+          {!isConsoleWeb && !compactHeader ? <UpgradeToProButton /> : null}
+        </div>
         {chatSearch}
-        {reviewSummary && !compactHeader ? (
-          <div className="flex min-w-0 items-center justify-center gap-2 lg:flex-1">
-            {reviewSummary}
+        <div className={chatSearch ? 'flex min-w-0 items-center justify-end gap-2' : 'contents'}>
+          {reviewSummary && !compactHeader ? (
+            <div className="flex min-w-0 items-center justify-center gap-2 lg:flex-1">
+              {reviewSummary}
+            </div>
+          ) : null}
+          <div className="aglit-remote-workspace-actions aglit-header-segment ml-auto flex shrink-0 items-center">
+            {newChat}
+            {recentChats}
+            {notifications}
+            {more}
           </div>
-        ) : null}
-        <div className="aglit-remote-workspace-actions aglit-header-segment ml-auto flex shrink-0 items-center">
-          {newChat}
-          {recentChats}
-          {notifications}
-          {more}
         </div>
       </header>
     </>

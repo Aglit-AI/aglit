@@ -1,3 +1,4 @@
+import type { SendNotificationAction } from '../approvalOversightModel';
 import { useRef, useState, type ReactNode } from 'react';
 import { glassButtonClass, glassPrimaryClass } from '../glass/LiquidGlass';
 import type { ProviderModelSettings } from '@aglit-ai/types';
@@ -33,7 +34,7 @@ const unavailableReason = (advisory: unknown) => {
  * Hands a task, or a plain chat without one, to another employee: pick who,
  * optionally a model and effort. Shared by the stuck-employee notification and chat settings.
  */
-export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled = false, reason, onBusyChange, onPendingChange, onCompleted, ticket, onOutcome, onSend, className, compact = false, inline = false, trailing, initialSelection, modelDefaults, onSaveModel, currentCompaction }: {
+export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled = false, reason, onBusyChange, onPendingChange, onCompleted, ticket, onOutcome, onSend, className, compact = false, inline = false, trailing, initialSelection, modelDefaults, onSaveModel }: {
   scope: Omit<TaskReassignScope, 'deviceId'> & { deviceId?: string };
   currentEmployeeName?: string;
   /** Absent for a plain chat: the chat in scope is reassigned as its own task. */
@@ -48,7 +49,7 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
   /** When given, progress, result and error are shown by the caller's result line instead of this form's. */
   onOutcome?: (outcome: ActionOutcome | null) => void;
   /** When given, the handoff runs behind the next card: the caller moves on at once and puts it back on failure. */
-  onSend?: (task: () => Promise<void>) => void;
+  onSend?: SendNotificationAction;
   className?: string;
   compact?: boolean;
   /** One row: employee, the chat input's model and reasoning picker, Confirm. Nothing is sent until Confirm. */
@@ -58,8 +59,6 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
   /** The chat's current model and reasoning level, shown before anything is picked. */
   initialSelection?: ProviderModelSettings | null;
   modelDefaults?: ProviderModelSettings | null;
-  /** The chat's saved compaction window in tokens; absent means the provider default. */
-  currentCompaction?: number | null;
   /** The chat's own model save (it also updates the open chat); the bar saves directly without it. */
   onSaveModel?: (selection: ProviderModelSettings) => Promise<void>;
 }) {
@@ -70,10 +69,6 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
   const [selection, setSelection] = useState<ProviderModelSettings>(initialSelection ?? {});
   const [savedSelection, setSavedSelection] = useState(JSON.stringify(initialSelection ?? {}));
   const modelChanged = JSON.stringify(selection) !== savedSelection;
-  // The compaction window in tokens; '' is the provider default.
-  const [compaction, setCompaction] = useState(currentCompaction ? String(currentCompaction) : '');
-  const [savedCompaction, setSavedCompaction] = useState(compaction);
-  const compactionChanged = compaction !== savedCompaction;
   const model = selection.chatModel ?? '';
   const effort = selection.reasoningEffort;
   const [busy, setBusy] = useState(false);
@@ -148,8 +143,7 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
     if (disabled || transferBusy.current || !destinationId) return;
     if (onSend) {
       const modelId = model.trim();
-      const request = crypto.randomUUID();
-      onSend(async () => {
+      onSend(async request => {
         const result = await executeTool({ toolName: 'p1_employee', args: {
           action: 'reassign_task', task_id: taskId || undefined, session_id: taskId ? undefined : scope.sessionId,
           employee_id: destinationId, request_id: request,
@@ -160,7 +154,7 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
         if (!result.success || typeof result.data?.task_id !== 'string' || !result.data.task_id ||
             (taskId && result.data.task_id !== taskId) || result.data.request_id !== request)
           throw new Error(result.error || `The ${noun} reassignment could not be confirmed.`);
-      });
+      }, 'Reassign failed', JSON.stringify(['reassign', destinationId, modelId, effort]));
       return;
     }
     transferBusy.current = true;
@@ -208,18 +202,15 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
     setBusy(true); onBusyChange?.(true);
     show({ action: 'reassign', result: 'pending', message: 'Saving the model…' });
     try {
-      // Only what was picked is sent, so an untouched dropdown leaves that setting as it is.
-      const compactionPatch = compactionChanged ? { autoCompactTokens: compaction ? Number(compaction) : null } : {};
       if (modelChanged && onSaveModel) await onSaveModel(selection);
-      if ((modelChanged && !onSaveModel) || compactionChanged) {
+      if (modelChanged && !onSaveModel) {
         const result = await executeTool({ toolName: 'p1_chat', args: {
           action: 'set_provider_settings', employee_id: employeeId, session_id: scope.sessionId,
-          provider_settings: { ...(modelChanged && !onSaveModel ? selection : {}), ...compactionPatch },
+          provider_settings: selection,
         }, ...scope, x_aglit_ai_tool_reason: 'Save chat model settings' });
         if (!result.success) throw new Error(result.error || 'Could not save chat model settings.');
       }
       setSavedSelection(JSON.stringify(selection));
-      setSavedCompaction(compaction);
       show({ action: 'reassign', result: 'ok', message: 'Settings updated for this chat.' });
     } catch (failure) {
       show(failedOutcome('reassign', 'Model change failed', failure));
@@ -285,7 +276,7 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
         <option value="high">High</option>
         <option value="xhigh">Extra high</option>
       </select>
-      {/* A hand-off does not carry the compaction window yet, so it is shown but not editable for another employee. */}
+      {/* Temporarily hide the compaction limit.
       <select aria-label="Compaction window" value={keepsEmployee ? compaction : savedCompaction} disabled={locked || !keepsEmployee}
         title={keepsEmployee ? 'Context size at which this chat compacts' : 'Set after the hand-off: a reassignment does not carry the compaction window yet'}
         className={barSelectClass} style={barSelectArrow}
@@ -294,9 +285,10 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
         {[...new Set([100_000, 150_000, 200_000, 300_000, 500_000, 1_000_000, ...(Number(savedCompaction) ? [Number(savedCompaction)] : [])])].sort((left, right) => left - right).map(tokens =>
           <option key={tokens} value={tokens}>{tokens >= 1_000_000 ? '1M' : `${tokens / 1000}K`} tokens</option>)}
       </select>
+      */}
       {trailing}
       <button type="submit" className={`${glassButtonClass} ${glassPrimaryClass} ml-1 shrink-0`}
-        disabled={locked || (keepsEmployee ? !modelChanged && !compactionChanged : !target)}>
+        disabled={locked || (keepsEmployee ? !modelChanged : !target)}>
         {busy ? (keepsEmployee ? 'Saving…' : pending ? 'Checking…' : 'Reassigning…') : pending ? 'Check status' : 'Reassign'}
       </button>
     </div>

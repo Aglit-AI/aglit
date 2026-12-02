@@ -1,6 +1,7 @@
 import { useEscapeToClose } from '../hooks/useEscapeToClose';
 
 import {
+  type PointerEventHandler,
   type ReactNode,
   type RefObject,
   useContext,
@@ -22,7 +23,7 @@ import { OverlayLayerContext } from './overlayLayer';
 import { isMobileLayoutViewport } from '../constants/responsiveLayout';
 
 type AnchoredMenuSide = 'top' | 'bottom';
-type AnchoredMenuAlign = 'start' | 'end';
+type AnchoredMenuAlign = 'start' | 'center' | 'end';
 
 interface AnchoredMenuProps {
   isOpen: boolean;
@@ -43,6 +44,10 @@ interface AnchoredMenuProps {
   zIndex?: number;
   mobilePresentation?: 'page' | 'popover';
   avoidOverlapRef?: RefObject<HTMLElement | null>;
+  /** Keep the launcher and its surroundings interactive for hover-open menus. */
+  anchorInteractive?: boolean;
+  onPanelPointerEnter?: PointerEventHandler<HTMLDivElement>;
+  onPanelPointerLeave?: PointerEventHandler<HTMLDivElement>;
 }
 
 interface MenuPosition {
@@ -74,6 +79,9 @@ export function AnchoredMenu({
   zIndex = 100120,
   mobilePresentation = 'page',
   avoidOverlapRef,
+  anchorInteractive = false,
+  onPanelPointerEnter,
+  onPanelPointerLeave,
 }: AnchoredMenuProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   // Stay mounted briefly after closing so the menu can animate out.
@@ -154,7 +162,9 @@ export function AnchoredMenu({
       const panelWidth = panel.offsetWidth || 220;
       const panelHeight = panel.offsetHeight || 240;
 
-      const leftBase = align === 'start' ? rect.left : rect.right - panelWidth;
+      const leftBase = align === 'center'
+        ? rect.left + (rect.width - panelWidth) / 2
+        : align === 'start' ? rect.left : rect.right - panelWidth;
       const minLeft = viewportLeft + viewportPadding;
       const maxLeft = Math.max(
         minLeft,
@@ -208,6 +218,17 @@ export function AnchoredMenu({
     };
   }, [align, anchorRef, avoidOverlapRef, isMobileSheet, present, offset, side, viewportPadding]);
 
+  useEffect(() => {
+    if (!isOpen || !anchorInteractive || isMobileSheet) return;
+    const handleOutside = (event: PointerEvent) => {
+      if (!(event.target instanceof Node) || anchorRef.current?.contains(event.target) ||
+          panelRef.current?.contains(event.target)) return;
+      onClose(false);
+    };
+    document.addEventListener('pointerdown', handleOutside, true);
+    return () => document.removeEventListener('pointerdown', handleOutside, true);
+  }, [anchorRef, isOpen, isMobileSheet, anchorInteractive, onClose]);
+
   if (!present || typeof document === 'undefined') {
     return null;
   }
@@ -254,7 +275,7 @@ export function AnchoredMenu({
     <div
       className={`fixed inset-0 ${isMobileSheet ? 'bg-white aglit-motion-page' : ''}`}
       data-motion-state={closing ? 'closed' : 'open'}
-      style={{ zIndex: resolvedZIndex, pointerEvents: closing ? 'none' : undefined }}
+      style={{ zIndex: resolvedZIndex, pointerEvents: closing || anchorInteractive ? 'none' : undefined }}
       onPointerDown={event => event.stopPropagation()}
       onPointerUp={event => event.stopPropagation()}
       onTouchStart={event => event.stopPropagation()}
@@ -278,6 +299,8 @@ export function AnchoredMenu({
     >
       <div
         ref={panelRef}
+        onPointerEnter={onPanelPointerEnter}
+        onPointerLeave={onPanelPointerLeave}
         className={isMobileSheet ? 'absolute inset-0' : 'absolute'}
         style={
           isMobileSheet
@@ -290,6 +313,7 @@ export function AnchoredMenu({
                 top: position?.top ?? -9999,
                 maxHeight: `${position?.maxHeight ?? Math.max(0, (window.visualViewport?.height ?? window.innerHeight) - viewportPadding * 2)}px`,
                 visibility: position ? 'visible' : 'hidden',
+                pointerEvents: anchorInteractive && !closing ? 'auto' : undefined,
               }
         }
       >
@@ -303,7 +327,7 @@ export function AnchoredMenu({
                   maxWidth: `calc(100vw - ${viewportPadding * 2}px)`,
                   maxHeight: 'inherit',
                   // Grow out of the button that opened the menu.
-                  transformOrigin: `${(position?.side ?? side) === 'top' ? 'bottom' : 'top'} ${align === 'start' ? 'left' : 'right'}`,
+                  transformOrigin: `${(position?.side ?? side) === 'top' ? 'bottom' : 'top'} ${align === 'center' ? 'center' : align === 'start' ? 'left' : 'right'}`,
                   ['--aglit-pop-y' as string]: (position?.side ?? side) === 'top' ? '4px' : '-4px',
                 }
           }

@@ -91,6 +91,7 @@ import {
   recentChatTaskMetadata,
 } from './recentChatFilters';
 import { resolveSessionAssetSrc, SecureImage } from './shared/SecureMedia';
+import { HorizontalScrollbar } from './shared/HorizontalScrollbar';
 import { VirtualList } from './shared/VirtualList';
 import { ChatStatusBadge, chatStatusFromLabel } from './shared/ChatStatusBadge';
 import { subscribeTaskCompletion, TaskCompletionIndicator } from './tasks/TaskCompletionIndicator';
@@ -532,6 +533,7 @@ type PreviewFrameMetadata = {
 type RecentConversationPreviewParts = {
   firstMessage?: string;
   latestMessage?: string;
+  latestFromAssistant?: boolean;
   latestIsReasoning: boolean;
   fallbackText?: string;
 };
@@ -795,6 +797,7 @@ const resolveRecentConversationPreviewParts = (
 
   let firstMessage = pickNonEmptyString(sessionContextRecord?.recentPreviewFirstMessage);
   let latestMessage = pickNonEmptyString(sessionContextRecord?.recentPreviewLatestMessage);
+  let latestFromAssistant = false;
   const fallbackText = pickNonEmptyString(summary?.preview);
 
   let latestIsReasoning = sessionContextRecord?.recentPreviewLatestIsReasoning === true;
@@ -837,6 +840,7 @@ const resolveRecentConversationPreviewParts = (
     let latestTimestamp: number | null = null;
     if (liveLatestAssistantMessage?.content) {
       latestMessage = liveLatestAssistantMessage.content.trim();
+      latestFromAssistant = true;
       latestTimestamp = toTimestampMs(liveLatestAssistantMessage.timestamp);
       const messageMetadata =
         liveLatestAssistantMessage.metadata &&
@@ -857,6 +861,7 @@ const resolveRecentConversationPreviewParts = (
           (latestTimestamp === null || liveDialogTimestamp > latestTimestamp)))
     ) {
       latestMessage = liveDialogContent;
+      latestFromAssistant = false;
       latestIsReasoning = liveContext?.lastDialogKind === 'reasoning';
       latestTimestamp = liveDialogTimestamp;
     }
@@ -869,6 +874,7 @@ const resolveRecentConversationPreviewParts = (
           (latestTimestamp === null || liveToolReason.timestamp > latestTimestamp)))
     ) {
       latestMessage = liveToolReason.text;
+      latestFromAssistant = false;
       latestIsReasoning = false;
     }
   }
@@ -876,6 +882,7 @@ const resolveRecentConversationPreviewParts = (
   return {
     firstMessage,
     latestMessage,
+    latestFromAssistant,
     latestIsReasoning,
     fallbackText,
   };
@@ -948,6 +955,7 @@ interface RecentConversationsPanelProps {
   externalSearch?: boolean;
   /** Put the cursor in the search field on open (the phone search button). */
   autoFocusSearch?: boolean;
+  pickerLayout?: boolean;
   compact?: boolean;
   employeeStreams?: readonly RemoteHeaderDeviceOption[];
   selectedEmployeeDeviceId?: string;
@@ -961,6 +969,18 @@ type ConversationSearchDeepLinkEventDetail = {
 
 const allEmployeesScope: RecentChatScope = {};
 const NO_CUSTOM_ENTRIES: CustomConversationEntry[] = [];
+
+const pickerTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+const pickerDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+
+function PickerAvatar({ src }: { src?: string | null }) {
+  return (
+    <span aria-hidden="true" className="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-neutral-200 bg-neutral-100 text-neutral-500">
+      <MessageCircle size={18} />
+      {src ? <EmployeeStreamThumbnail src={src} className="absolute inset-0 h-full w-full rounded-full" /> : null}
+    </span>
+  );
+}
 
 export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   employeeId,
@@ -976,11 +996,13 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   hideHeader = false,
   externalSearch = false,
   autoFocusSearch = false,
+  pickerLayout = false,
   compact = false,
   selectedEmployeeDeviceId,
   onEmployeeSelect,
 }: RecentConversationsPanelProps) {
   const { t } = useTypedTranslation();
+  const starredPickerScrollRef = React.useRef<HTMLDivElement>(null);
   const pathname = useCurrentPathname();
   const resolvedTitle = title ?? t('chat.chats');
   const resolvedEmptyStateMessage = emptyStateMessage ?? t('chat.noRecentSessions');
@@ -2900,10 +2922,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
       {isRemoteWorkspaceContext ? (
         <section
-          className="flex-none border-b border-neutral-100 px-3 pb-2 pt-2"
+          className={`flex-none border-b border-neutral-100 px-3 pb-2 pt-2 ${pickerLayout ? 'aglit-chat-picker-stars' : ''}`}
           aria-label="Starred chats"
         >
-          <div className="flex gap-2 overflow-x-auto overscroll-x-contain pb-1">
+          <div ref={pickerLayout ? starredPickerScrollRef : undefined} className={`overflow-x-auto overscroll-x-contain ${pickerLayout ? '[scrollbar-width:none]' : ''}`}>
+          <div className="flex w-max gap-2 pb-1">
             {starredSummaries.map(summary => {
               const context = starredContext(summary);
               const displayTitle = resolveRowTitle(summary) || 'Chat';
@@ -2911,17 +2934,17 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               const href = getConversationHref?.(summary, context);
               const previewFrameSrc = resolveRenderablePreviewFrameSrc(summary.id);
               return (
-                <div key={chatStarIdentity(ref)} className="relative w-[98.42px] shrink-0">
+                <div key={chatStarIdentity(ref)} className={`relative shrink-0 ${pickerLayout ? 'w-[76px]' : 'w-[98.42px]'}`}>
                   {React.createElement(
                     href ? 'a' : 'button',
                     {
                       ...(href ? { href } : { type: 'button' as const }),
                       onClick: (event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) =>
                         handleConversationLinkClick(event, summary, context),
-                      className:
-                        'block w-full rounded-[10px] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
+                      className: `w-full rounded-[10px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${pickerLayout ? 'flex flex-col items-center' : 'block text-left'}`,
                     },
                     <>
+                      {pickerLayout ? <PickerAvatar src={previewFrameSrc} /> : (
                       <div className="h-[74.48px] w-full overflow-hidden rounded-[10px] border border-neutral-200 bg-neutral-100">
                         {previewFrameSrc ? (
                           <EmployeeStreamThumbnail
@@ -2934,8 +2957,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           </span>
                         )}
                       </div>
+                      )}
                       <span
-                        className="mt-1 block truncate text-[11px] font-medium text-neutral-950"
+                        className="mt-1 block max-w-full truncate text-[11px] font-medium text-neutral-950"
                         title={displayTitle}
                       >
                         {displayTitle}
@@ -2952,6 +2976,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               <p className="py-2 text-xs text-neutral-500">Star a chat to keep it here.</p>
             ) : null}
           </div>
+          </div>
+          {pickerLayout ? <HorizontalScrollbar target={starredPickerScrollRef} label="Scroll starred chats" /> : null}
           {stars.error ? (
             <div role="status" className="flex items-center gap-2 py-1 text-xs text-neutral-500">
               <span>{stars.error}</span>
@@ -3107,7 +3133,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             </div>
           ) : (
             <div className="flex flex-col">
-              <VirtualList items={visibleDisplaySummaries} estimatedHeight={112}
+              <VirtualList items={visibleDisplaySummaries} estimatedHeight={pickerLayout ? 64 : 112}
                 itemKey={entry => JSON.stringify([entry.summary.sessionContext?.deviceId, entry.summary.employeeId, entry.summary.id])}>
               {entry => {
                 const {
@@ -3142,6 +3168,13 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 const assistantPreviewText = collapseDisplayText(
                   stripInvocationPreamble(previewParts.latestMessage ?? previewParts.fallbackText ?? '')
                 );
+                const previewText = pickerLayout
+                  ? [previewParts.latestMessage, previewParts.fallbackText, previewParts.firstMessage]
+                      .map(text => collapseDisplayText(stripInvocationPreamble(text ?? '')))
+                      .find(text => text && !text.startsWith('You are being invoked via `p1_chat`'))
+                  : assistantPreviewText;
+                const activityMs = pickerLayout ? getLastMessageActivityMs(summary, activeEntry, conversations[summary.id]) : 0;
+                const activityDate = activityMs ? new Date(activityMs) : null;
                 const isHighlightedConversation =
                   isConversationHighlighted?.(summary, context) === true;
                 const isSelectedConversation =
@@ -3152,6 +3185,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 const taskId = resolveSessionTaskId(summary);
                 const todoProgress = taskId ? getTaskTodoProgress(summary, conversations[summary.id]) : null;
                 const humanCompletedAt = taskPresentation?.humanCompletedAt;
+                const status = chatStatusFromLabel(attentionLabel) ?? (pickerLayout ? (
+                  taskPresentation?.status === 'ready_for_review' ? 'review' :
+                  isActive ? 'running' : humanCompletedAt ? 'completed' : null
+                ) : null);
                 const taskLabel =
                   taskPresentation?.ticketLabel?.trim() ||
                   ticketLabelFromSession(summary.sessionContext) ||
@@ -3166,6 +3203,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       conversationHref ? 'a' : 'button',
                       {
                         'data-testid': 'recent-conversation-row',
+                        'data-chat-picker-row': pickerLayout || undefined,
                         'data-focused-conversation': isHighlightedConversation ? 'true' : undefined,
                         'data-open-in-dock': isOpenInDock ? 'true' : undefined,
                         'data-unread': isUnread ? 'true' : undefined,
@@ -3186,7 +3224,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       },
                       <>
                         <div className="flex min-h-0 w-full min-w-0 items-center gap-3 overflow-hidden">
-                          {previewFrameSrc ? (
+                          {pickerLayout ? <PickerAvatar src={previewFrameSrc} /> : previewFrameSrc ? (
                             <span
                               className={`shrink-0 rounded-[10px] ${isSelectedConversation ? 'ring-2 ring-blue-400' : ''}`}
                             >
@@ -3212,11 +3250,16 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                                   {displayTitle}
                                 </div>
                               ) : null}
-                              {taskId && (todoProgress || humanCompletedAt) ? (
+                              {!pickerLayout && taskId && (todoProgress || humanCompletedAt) ? (
                                 <TaskCompletionIndicator taskId={taskId} humanCompletedAt={humanCompletedAt}
                                   progress={todoProgress ? todoProgress.completed / todoProgress.total : 0} sizeClass="h-4 w-4" iconSize={11} />
                               ) : null}
-                              {isActive ? <ActiveChatIndicator compact /> : null}
+                              {!pickerLayout && isActive ? <ActiveChatIndicator compact /> : null}
+                              {activityDate ? (
+                                <time dateTime={activityDate.toISOString()} title={activityDate.toLocaleString()} className="shrink-0 text-[11px] tabular-nums text-neutral-500">
+                                  {(activityDate.toDateString() === new Date().toDateString() ? pickerTime : pickerDate).format(activityDate)}
+                                </time>
+                              ) : null}
                             </div>
                             <div className="flex min-w-0 items-center gap-1.5">
                               {metadata?.badge ? (
@@ -3226,14 +3269,17 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                               ) : customTag === 'agent-test' || customTag === 'tool-test' ? (
                                 <Sparkles size={12} className="text-blue-300 flex-shrink-0" />
                               ) : null}
-                              {assistantPreviewText ? (
+                              {previewText ? (
                                 <div
                                   className={`min-w-0 truncate text-[13px] ${previewParts.latestIsReasoning ? 'italic' : ''} ${isUnread ? 'font-semibold text-neutral-950' : 'text-neutral-500'}`}
                                 >
-                                  {assistantPreviewText}
+                                  {pickerLayout && previewParts.latestFromAssistant && previewText === assistantPreviewText && summary.agentName ? (
+                                    <span className="font-medium">{summary.agentName}: </span>
+                                  ) : null}
+                                  {previewText}
                                 </div>
                               ) : null}
-                              {chatStatusFromLabel(attentionLabel) ? <span className="shrink-0"><ChatStatusBadge status={chatStatusFromLabel(attentionLabel)!} /></span> : null}
+                              {status ? <span className={pickerLayout ? 'ml-auto shrink-0' : 'shrink-0'}><ChatStatusBadge status={status} /></span> : null}
                             </div>
                           </div>
                         </div>

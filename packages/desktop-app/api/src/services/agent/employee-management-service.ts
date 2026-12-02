@@ -268,6 +268,9 @@ export class EmployeeManagementService {
       await this.remoteAccessService.getRegisteredDeviceId();
     }
     let identity = readInstalledEmployeeIdentity(this.storageManager.userDataPath);
+    if (!identity && process.argv.includes('--aglit-mini-computer-cli') && process.env.AGLIT_LOCAL_GUEST === '1') {
+      identity = await this.bindConfiguredMiniComputerEmployee();
+    }
     // Installed Computer Use and scoped native packages need the same persistent
     // local assignment as source Dev. This creates no account session, enrollment or remote authorization.
     if (!identity && (process.argv.includes('--computer-use') || isSourceDevelopmentSdkRuntime() ||
@@ -310,6 +313,39 @@ export class EmployeeManagementService {
     );
   }
 
+
+  private async bindConfiguredMiniComputerEmployee() {
+    const profile = this.storageManager.userDataPath;
+    const owner = readCustomerGuestLocalOwner(profile);
+    if (!owner) return null;
+
+    const receipt = await this.storageManager.get('customer-local-guest-configuration-v1', 'agent');
+    if (!matchesCustomerGuestLocalConfigurationReceipt(receipt, owner) || receipt.employeeId === ROOT_EMPLOYEE_ID)
+      return null;
+
+    const profiles = await this.storageManager.get<Array<{ id: string; deletedAt?: unknown }>>('agents', 'list');
+    if (!Array.isArray(profiles) || profiles.filter(agent => agent.id === receipt.employeeId && !agent.deletedAt).length !== 1)
+      throw Error('The configured VM employee profile is unavailable');
+    const remoteAccess = this.remoteAccessService;
+    if (!remoteAccess) throw Error('Original VM device identity unavailable');
+
+    const deviceId = await remoteAccess.getRegisteredDeviceId();
+    const fingerprint = await readRemoteDeviceFingerprint(profile).catch(async error => {
+      if (error.code !== 'ENOENT') throw error;
+      await remoteAccess.getAppPublicKey();
+      return readRemoteDeviceFingerprint(profile);
+    });
+    const currentReceipt = await this.storageManager.get('customer-local-guest-configuration-v1', 'agent');
+    if (!matchesCustomerGuestLocalConfigurationReceipt(currentReceipt, owner) ||
+        currentReceipt.employeeId !== receipt.employeeId ||
+        JSON.stringify(readCustomerGuestLocalOwner(profile)) !== JSON.stringify(owner))
+      throw Error('The VM enrollment or configured employee changed');
+
+    // Keep the employee and signing key created by the Host. The guest runtime
+    // supplies the device ID bound to its original VM enrollment.
+    return readInstalledEmployeeIdentity(profile) ??
+      writeInstalledEmployeeIdentity(profile, deviceId, fingerprint, receipt.employeeId);
+  }
 
   private async loadAgentsFromDisk(): Promise<void> {
     await this.profiles.load();

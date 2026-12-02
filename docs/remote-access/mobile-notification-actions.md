@@ -77,6 +77,33 @@ If the spec cannot fit the provider payload limit after compaction, the sender o
 uses the legacy payload. A failed verification is not a legacy notification and must not
 expose the decrypted presentation or actions.
 
+### Session, to-do, approval, and workflow specifications (version 1)
+
+Session replies, session errors, to-do updates, approval requests, and workflow results
+also include the specification in their encrypted payload. Session, to-do, and approval
+notices open the existing scoped chat; workflow results open the existing exact attempt.
+The signed action list is an allowlist within the already supported actions for the
+notification type. It cannot grant authority, change an action's confirmation or
+credentials, or supply new routing identifiers. An open-only workflow has no actions;
+a workflow with a linked local session retains its existing session actions.
+
+The native categories still determine which buttons are displayed and their labels.
+A missing specification retains the legacy action handling. A present but unsupported,
+malformed, or mismatched specification cannot dispatch an action, but the existing
+verified body tap still works.
+
+### Task notification specification (version 1)
+
+Task-created and task-updated senders with a linked chat include a signed `notificationSpec`
+with `destination: "task"` and the ordered task action descriptors. Cancel, Reassign, and Mark
+Complete can only open the matching scoped task form; the current board still owns eligibility,
+authorization, and confirmation. Continue remains the existing scoped chat follow-up. The body
+tap still opens the original chat, or the task's existing open route when no chat is available.
+The spec contains neither a URL nor a task identifier: routing uses the verified envelope's
+device, task, and session fields. A present but invalid task spec cannot dispatch a task action;
+omitting the spec preserves legacy handling. The native tray still uses each installed app's
+registered category and labels, not payload-defined buttons.
+
 Approval notifications attach a session-scoped PNG rendered from the pending request's backend
 presentation metadata, request text, safe argument summary, and reason. The renderer uses a React
 SVG card with the same compact request hierarchy as the timeline; an existing visual frame may

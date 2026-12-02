@@ -54,13 +54,15 @@ export function useNotificationAttention(
   const [resolved, setResolved] = useState<Set<string>>(() => new Set());
   const requests = items.filter(item => !resolved.has(oversightKey(item)))
     .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+  const pendingActions = useRef(new Set<string>());
+  const retryRequests = useRef(new Map<string, string>());
   const [hiddenStuck, setHiddenStuck] = useState<Set<string>>(() => new Set());
   const request = (row: OversightItem) => ({ kind: 'request' as const, key: oversightKey(row), row });
   const [hiddenReviews, setHiddenReviews] = useState<Set<string>>(() => new Set());
   useEffect(() => {
     const present = new Set(reviewChats.map(reviewKey));
     setHiddenReviews(previous => {
-      const next = new Set([...previous].filter(key => present.has(key)));
+      const next = new Set([...previous].filter(key => present.has(key) || pendingActions.current.has(key)));
       return next.size === previous.size ? previous : next;
     });
   }, [reviewChats]);
@@ -77,5 +79,5 @@ export function useNotificationAttention(
     ...requests.filter(undecidable).map(request),
   ];
   const { queue: attention, shown: onScreen } = useSteadyQueue(arrived, handled, isOpen);
-  return { attention, onScreen, handled, setResolved, setHiddenReviews, setHiddenStuck, invitations, actionCount: arrived.length };
+  return { attention, onScreen, handled, pendingActions, retryRequests, setResolved, setHiddenReviews, setHiddenStuck, invitations, actionCount: arrived.length };
 }

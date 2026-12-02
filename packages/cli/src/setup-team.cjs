@@ -39,6 +39,16 @@ async function chooseSetupTeam(control, ui, state, interactive) {
   return { teamId, personal: teamId === defaultTeam?.teamId, sourceTeamId: current?.teamId, accountEmail: state.email, deviceId: state.deviceId };
 }
 
+async function registerSetupTeam(control, ui, state, selection) {
+  if (!selection) return;
+  if (selection.accountEmail !== state.email || selection.deviceId && selection.deviceId !== state.deviceId)
+    throw Error('The setup account or computer changed. Rerun aglit init to choose its team.');
+  const { teamId, sourceTeamId, accountEmail } = selection;
+  return ui.step('Verify computer team registration', () => control('register-team', {
+    teamId, deviceId: state.deviceId, accountEmail, ...(sourceTeamId ? { sourceTeamId } : {}),
+  }));
+}
+
 async function verifySetupTeamEnrollment(control, ui, state, readStatus) {
   let catalog;
   try {
@@ -77,4 +87,4 @@ async function verifySetupTeamEnrollment(control, ui, state, readStatus) {
   return true;
 }
 
-module.exports = { chooseSetupTeam, verifySetupTeamEnrollment };
+module.exports = { chooseSetupTeam, registerSetupTeam, verifySetupTeamEnrollment };

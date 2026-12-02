@@ -1,7 +1,8 @@
 import { parseDeepLink } from '../links/mobileDeepLinks';
 import type { PipelineNavigationTarget, TaskNavigationTarget } from '../types/mobileApp';
 import {
-  isTaskLifecycleAction, readChatSessionTarget, RuntimeApiEndpoint, TASK_CONTINUE_MESSAGE, type ChatModeParam, type ChatSessionTarget,
+  isTaskLifecycleAction, readChatSessionTarget, readRoutedNotificationSpec, readTaskNotificationSpec, RuntimeApiEndpoint, TASK_CONTINUE_MESSAGE,
+  type ChatModeParam, type ChatSessionTarget, type RoutedNotificationPolicy,
   type createRuntimeApiClient, type SessionConversation, type SessionMessageAttachment,
 } from '@aglit-ai/types';
 
@@ -163,6 +164,24 @@ const buildNotificationProofAttachment = (
   return attachment;
 };
 
+function routedNotificationPolicy(type: string | undefined, data: NotificationTargetData): RoutedNotificationPolicy | undefined {
+  switch (type) {
+    case 'agent_message':
+    case 'session_completed':
+    case 'session_error':
+      return 'session';
+    case 'todo_completed':
+    case 'todo_cancelled':
+      return 'todo';
+    case 'tool_approval_required':
+      return data.hasApprovalResource === true || data.hasApprovalResource === 'true' ? 'approvalResource' : 'approval';
+    case 'task_updated':
+      if (data.pipelineId !== undefined) return readNonEmptyString(data, 'sessionId') ? 'workflowWithSession' : 'workflow';
+      return data.taskId === undefined ? 'session' : undefined;
+  }
+  return undefined;
+}
+
 /**
  * Decode selected actions once, after sender verification supplies the device ID.
  * Legacy links may complete a tap target or display options. Writes require
@@ -176,6 +195,13 @@ export function readMobileNotificationAction(
   const type = readNonEmptyString(data, 'type');
   const text = typeof userText === 'string' ? userText.trim() : '';
   const scope = readChatSessionTarget(data);
+  if (data.notificationSpec !== undefined && actionIdentifier !== 'view_notification' && actionIdentifier !== 'view_session') {
+    const policy = routedNotificationPolicy(type, data);
+    const kind = actionIdentifier === 'send_clarification' ? 'reply' : actionIdentifier;
+    if (policy && !readRoutedNotificationSpec(data.notificationSpec, policy)?.actions.some(action => action.kind === kind)) {
+      return null;
+    }
+  }
 
   if (actionIdentifier === 'open_approval_resource') {
     const approvalResourceId = readNonEmptyString(data, 'id');
@@ -209,6 +235,10 @@ export function readMobileNotificationAction(
     const taskId = readNonEmptyString(data, 'taskId');
     if ((type !== 'task_created' && type !== 'task_updated') || data.pipelineId !== undefined ||
         !taskId || !/^[A-Za-z0-9._:-]{1,200}$/.test(taskId)) return null;
+    if (data.notificationSpec !== undefined && (!scope ||
+        !readTaskNotificationSpec(data.notificationSpec)?.actions.some(action => action.kind === actionIdentifier))) {
+      return null;
+    }
     if (actionIdentifier === 'continue_task') {
       if (!scope) return null;
       return { kind: 'reply', target: { ...scope, mode: 'chat', audit: false, loginToken: null }, text: TASK_CONTINUE_MESSAGE };
