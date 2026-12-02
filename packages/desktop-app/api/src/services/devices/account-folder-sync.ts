@@ -1,4 +1,5 @@
 import { watch, type FSWatcher } from 'node:fs';
+import { projectRepositoryIdentity } from './project-pipeline-repository';
 import { ensureProjectCredentialFolder } from './credential-folder-files';
 import { projectFolderName, type AglitProjectDrive } from './aglit-project-drive.cjs';
 import { lstat, readFile, realpath } from 'node:fs/promises';
@@ -212,13 +213,24 @@ export class AccountFolderSync {
   }
   /** Served to an enrolled computer of this account over the encrypted device channel:
    * only projects this computer is the original source of, for teams both are in. */
-  async catalogFor(requester:{deviceId:string;fingerprint:string}):Promise<{groups:Group[]}>{
+  async catalogFor(requester:{deviceId:string;fingerprint:string}, projectId?: string):Promise<RuntimeApi.AccountFolderCatalog>{
     const registry=await this.snapshot(),own=getLocalSessionDeviceId();
     if(requester.deviceId===own||!registry.devices.some(d=>d.device_id===requester.deviceId&&d.identity_fingerprint===requester.fingerprint))
       throw Error('Enrolled account computer required');
     const shared=registry.teams.filter(team=>team.device_ids.includes(requester.deviceId)&&team.device_ids.includes(own));
     if(!shared.length)throw Error('Enrolled account computer required');
-    return {groups:(await this.ownGroups()).filter(group=>!group.team_id||shared.some(team=>team.team_id===group.team_id))};
+    const groups = (await this.ownGroups()).filter(group => !group.team_id || shared.some(team => team.team_id === group.team_id));
+    if (!projectId) return { groups };
+    const project = groups.find(group => group.id === projectId && group.enabled && !group.deleted);
+    if (!project) return { groups: [] };
+    const scope = await this.localScope();
+    const sources = (await this.engine.records()).filter(({ scope: candidate, folder }) =>
+      candidate.ownerId === scope.ownerId && candidate.deviceId === own && folder.enabled &&
+      folder.role === 'share' && folder.account_group_id === project.id && folder.id === project.source.folder_id &&
+      candidate.employeeId === project.source.employee_id && folder.team_id === project.team_id);
+    const directory = sources.length === 1 ? sources[0].folder.path : undefined;
+    const repository = directory ? await projectRepositoryIdentity(directory) : undefined;
+    return { groups: [project], ...(repository ? { repository_key: createHash('sha256').update(repository).digest('hex') } : {}) };
   }
   /** Projects known to this computer, for its original owner's settings UI. */
   async catalog():Promise<{groups:Group[]}>{

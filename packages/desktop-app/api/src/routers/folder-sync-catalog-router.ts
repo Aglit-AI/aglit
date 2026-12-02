@@ -78,7 +78,8 @@ export function createFolderSyncCatalogRouter(storage: FileStorageManager) {
       const peers = (await readEnrolledAccountDevices(storage))
         .filter(device => device.owned === true && device.publicKeyFingerprint === fingerprint);
       if (peers.length !== 1) throw Error('Original enrolled computer required');
-      const catalog = await folderSync(storage).account.catalogFor({ deviceId: peers[0].deviceId, fingerprint });
+      const projectId = body?.version === 2 ? body.project_id as string : undefined;
+      const catalog = await folderSync(storage).account.catalogFor({ deviceId: peers[0].deviceId, fingerprint }, projectId);
       const current = await currentModelOwner(storage);
       if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId) throw Error('Account changed');
       res.setHeader('Cache-Control', 'no-store');

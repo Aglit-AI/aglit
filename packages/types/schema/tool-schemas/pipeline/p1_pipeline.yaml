@@ -123,6 +123,11 @@
             "action": {
               "type": "string",
               "const": "list"
+            },
+            "project_id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Registered synced project. The addressed computer verifies the project and its Git origin before accessing Pipeline records."
             }
           }
         },
@@ -235,6 +240,11 @@
               "type": "string",
               "const": "inspect_repository"
             },
+            "project_id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Registered synced project. The addressed computer verifies the project and its Git origin before accessing Pipeline records."
+            },
             "repositoryUrl": {
               "type": "string",
               "minLength": 1,
@@ -258,6 +268,11 @@
             "action": {
               "type": "string",
               "const": "register_repository"
+            },
+            "project_id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Registered synced project. The addressed computer verifies the project and its Git origin before accessing Pipeline records."
             },
             "repositoryUrl": {
               "type": "string",
