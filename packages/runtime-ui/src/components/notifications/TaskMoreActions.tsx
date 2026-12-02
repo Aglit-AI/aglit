@@ -60,7 +60,7 @@ export function useTaskMoreActions({ row, disabled = false, onResolved }: {
     if (taskId) await cancelTaskChat.mutateAsync({ taskId, ...scope, resolution, authenticate: false });
   });
   const complete = () => void run('complete', 'Completing', 'Completion failed', async () => {
-    if (taskId) await updateTask.mutateAsync({ taskId, employeeId, sessionId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
+    if (taskId) await updateTask.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
   });
   const sendContinue = async () => {
     if (inFlight.current || !taskId) return;
