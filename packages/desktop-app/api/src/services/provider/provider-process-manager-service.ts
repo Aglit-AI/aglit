@@ -48,7 +48,7 @@ interface ResidentCodexOwner {
 @singleton()
 export class ProviderProcessManagerService {
   private readonly residentCodex = new Map<string, ResidentCodexOwner>();
-  private readonly nativeInvocations = new Map<CodexNativeInvocationHandle, Promise<void>>();
+  private readonly nativeInvocations = new Map<CodexNativeInvocationHandle, { sessionId: string; closed: Promise<void> }>();
   private stoppingForUpdate = false;
 
   private assertProviderAdmission(): void {
@@ -67,7 +67,7 @@ export class ProviderProcessManagerService {
         options.onNativeClosed?.();
       },
     });
-    this.nativeInvocations.set(handle, closed);
+    this.nativeInvocations.set(handle, { sessionId: options.sessionId, closed });
     return handle;
   }
 
@@ -78,7 +78,12 @@ export class ProviderProcessManagerService {
       checkpoint();
       await Promise.race([
         Promise.all([
-          ...Array.from(this.nativeInvocations, async ([handle, closed]) => {
+          ...Array.from(this.nativeInvocations, async ([handle, { sessionId, closed }]) => {
+            console.info('[ProviderProcessManager] Requesting Codex SIGKILL for Desktop update', {
+              sessionId,
+              pid: handle.pid,
+              senderPid: process.pid,
+            });
             await handle.kill('SIGKILL');
             await closed;
           }),
