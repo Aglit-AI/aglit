@@ -123,13 +123,14 @@ async function runStaging(verifyOnly) {
     }
   }
   const authority = require('../../../scripts/deploy/pipeline-publication-source-admission.cjs');
-  const paired = authority.hasPipelineContext() &&
-    authority.supervisedStaging({root,packageName:'desktop-app',platform,source}).pairedDesktop === true;
-  // Mac Staging publishes only the staging identity. The Mac Staging CLI
-  // (staging-darwin-arm64) pins only that identity, and the Production step
-  // inspects, uploads and promotes the production identity from its retained
-  // payload. Staging skipping it saves its full inspection, uploads and readback.
-  const environments = paired && platform !== 'mac' ? [defaultEnvironment, stagingEnvironment] : [stagingEnvironment];
+  const admission = authority.hasPipelineContext()
+    ? authority.supervisedStaging({root,packageName:'desktop-app',platform,source})
+    : undefined;
+  // The registered platform CLI pins the Staging identity for its own platform.
+  // The Production step inspects and publishes its retained payload separately.
+  // Older unscoped paired Windows runs still consume both identities.
+  const pairedUnscopedWindows = platform === 'win' && admission?.pairedDesktop === true && !admission.branch;
+  const environments = pairedUnscopedWindows ? [defaultEnvironment, stagingEnvironment] : [stagingEnvironment];
   if (environments.length > 1 && !verifyOnly) {
     // Stage both identities for the paired CLI concurrently. Registry writes stay
     // serial through the publisher's host lock; one identity's public readback
