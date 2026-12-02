@@ -51,7 +51,17 @@ const recentInputDispatches = new Map<
   string,
   { promise: Promise<void>; completedAt: number | null }
 >();
-const orderedInputDispatchQueues = new Map<string, { tail: Promise<void>; pendingCount: number }>();
+type QueuedDesktopMotion = {
+  employeeId: string | null | undefined;
+  message: Extract<WebRtcInputMessage, { type: 'move' | 'mouseDrag' }>;
+  completion: Promise<void>;
+};
+
+const orderedInputDispatchQueues = new Map<string, {
+  tail: Promise<void>;
+  pendingCount: number;
+  queuedMotion: QueuedDesktopMotion | null;
+}>();
 const ORDERED_INPUT_DISPATCH_MAX_PENDING = 64;
 type PointerButtonLatch = {
   x: number;
@@ -538,7 +548,10 @@ const withInputTargetGesture = <T>(
   dispatch:()=>Promise<T>
 ):Promise<T> => inputTargetScope.run({employeeId:employeeId??'',sessionId},async()=>{
   const key=inputTargetCacheKey(message.target);
-  if(message.type==='mouseDown'||message.type==='click'||message.type==='drag'){
+  // Absolute Windows desktop input already has a physical screen point.
+  const hasScreenPoint = process.platform === 'win32' && message.target.streamType === 'desktop' &&
+    !message.target.registeredDeviceId && 'coordinateSystem' in message && message.coordinateSystem === 'screen';
+  if (!hasScreenPoint && (message.type === 'mouseDown' || message.type === 'click' || message.type === 'drag')) {
     await resolveDesktopInputTarget(message.target,{fresh:true}).catch(()=>undefined);
     const entry=inputTargetCache.get(key);
     if(entry&&message.type==='mouseDown')entry.pinnedUntil=Date.now()+INPUT_TARGET_PIN_MAX_MS;
@@ -1639,9 +1652,24 @@ const dispatchWebRtcInputSerialized = (
   // the keyboard work to overtake the focus-changing pointer action on Windows.
   const queueKey = getOrderedInputDispatchKey(sessionId, message.target);
   const existingQueue = orderedInputDispatchQueues.get(queueKey);
-  const queue = existingQueue ?? { tail: Promise.resolve(), pendingCount: 0 };
+  const queue = existingQueue ?? { tail: Promise.resolve(), pendingCount: 0, queuedMotion: null };
   if (!existingQueue) {
     orderedInputDispatchQueues.set(queueKey, queue);
+  }
+  const motion = process.platform === 'win32' && serializedDesktopMotion ? message : null;
+  const queuedMotion = queue.queuedMotion;
+  if (motion && queuedMotion && queuedMotion.employeeId === employeeId &&
+      queuedMotion.message.type === motion.type &&
+      queuedMotion.message.target.webrtcSessionId === motion.target.webrtcSessionId &&
+      queuedMotion.message.target.displayId === motion.target.displayId) {
+    // Replace only the last queued sample, within the same viewer and gesture
+    // segment. A click, key, or button release closes that segment.
+    const previousSeq = (queuedMotion.message as { seq?: number }).seq;
+    const nextSeq = (motion as { seq?: number }).seq;
+    if (previousSeq === undefined || nextSeq === undefined || nextSeq > previousSeq) {
+      queuedMotion.message = motion;
+    }
+    return queuedMotion.completion;
   }
   if (
     queue.pendingCount >= ORDERED_INPUT_DISPATCH_MAX_PENDING &&
@@ -1655,23 +1683,29 @@ const dispatchWebRtcInputSerialized = (
   }
 
   queue.pendingCount += 1;
-  const dispatch = queue.tail
-    .catch(() => {
-      // A failed action must not poison later input for this target.
-    })
-    .then(() => dispatchWebRtcInputOnce(employeeId, sessionId, message));
+  const motionSlot = motion ? { employeeId, message: motion, completion: queue.tail } : null;
+  queue.queuedMotion = motionSlot;
+  const dispatch = queue.tail.then(() => {
+    if (motionSlot && queue.queuedMotion === motionSlot) {
+      queue.queuedMotion = null;
+    }
+    return dispatchWebRtcInputOnce(employeeId, sessionId, motionSlot?.message ?? message);
+  });
   const queueTail = dispatch.catch(() => {
-    // Keep the serialized tail fulfilled while returning the original rejection
-    // to this caller below.
+    // A failed action must not poison later input for this target.
   });
   queue.tail = queueTail;
 
-  return dispatch.finally(() => {
+  const completion = dispatch.finally(() => {
     queue.pendingCount = Math.max(0, queue.pendingCount - 1);
     if (queue.pendingCount === 0 && queue.tail === queueTail) {
       orderedInputDispatchQueues.delete(queueKey);
     }
   });
+  if (motionSlot) {
+    motionSlot.completion = completion;
+  }
+  return completion;
 };
 
 const getInputDispatchDedupKey = (
@@ -1799,12 +1833,13 @@ const tryDispatchDirectWindowsDesktopWebRtcInput = async (
     return false;
   }
 
-  const waitForMove = { waitForResponse: false } as const;
-  const waitForClick = { waitForResponse: true } as const;
+  const waitForCompletion = { waitForResponse: true } as const;
 
   if (message.type === 'move') {
     const point = await toScreenPoint(message.target, message, message.coordinateSystem);
-    await dispatchWinWebRtcInput({ type: 'move', x: point.x, y: point.y }, undefined, waitForMove);
+    // Keep backpressure at the ordered queue, where pending motion can be
+    // replaced, instead of buffering obsolete positions in the helper pipe.
+    await dispatchWinWebRtcInput({ type: 'move', x: point.x, y: point.y });
     return true;
   }
   if (message.type === 'scroll') {
@@ -1824,7 +1859,7 @@ const tryDispatchDirectWindowsDesktopWebRtcInput = async (
         ...(point ? { x: point.x, y: point.y } : {}),
       },
       undefined,
-      waitForMove
+      { waitForResponse: false }
     );
     return true;
   }
@@ -1843,7 +1878,7 @@ const tryDispatchDirectWindowsDesktopWebRtcInput = async (
               : 'left',
       },
       undefined,
-      waitForClick
+      waitForCompletion
     );
     validateDesktopInputSession(sessionId, message.target);
     return true;
@@ -1858,7 +1893,7 @@ const tryDispatchDirectWindowsDesktopWebRtcInput = async (
         clickType: message.clickType === 'right' ? 'right' : 'left',
       },
       undefined,
-      message.type === 'mouseDrag' ? waitForMove : waitForClick
+      waitForCompletion
     );
     if (message.type === 'mouseDown') {
       validateDesktopInputSession(sessionId, message.target);
@@ -1885,12 +1920,12 @@ const tryDispatchDirectWindowsDesktopWebRtcInput = async (
         toY: end.y,
       },
       undefined,
-      waitForClick
+      waitForCompletion
     );
     return true;
   }
   if (message.type === 'type') {
-    await dispatchWinWebRtcInput({ type: 'type', text: message.text }, undefined, waitForClick);
+    await dispatchWinWebRtcInput({ type: 'type', text: message.text }, undefined, waitForCompletion);
     return true;
   }
   if (message.type === 'key') {
@@ -1903,7 +1938,7 @@ const tryDispatchDirectWindowsDesktopWebRtcInput = async (
           modifiers: normalizeWindowsWebRtcModifiers(message.modifiers),
         },
         undefined,
-        waitForClick
+        waitForCompletion
       );
     }
     return true;
