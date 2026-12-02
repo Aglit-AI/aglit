@@ -21,12 +21,9 @@ type NativeDeviceReadInput = {
   signal?: AbortSignal;
 };
 type NativeDeviceAssetInput = NativeDeviceReadInput & { path: string };
-export type NativeNotificationDeviceOperation = {
-  employeeId: string;
-  sessionId: string;
-} & (
-  | { operation: 'chatMetadata' }
-  | { operation: 'sendMessage'; message: string; clientMessageId: string; attachments?: unknown[] }
+export type NativeNotificationDeviceOperation = { employeeId: string } & (
+  | { operation: 'chatMetadata'; sessionId: string }
+  | { operation: 'sendMessage'; sessionId: string; message: string; clientMessageId: string; attachments?: unknown[] }
   | { operation: 'completeTask'; taskId: string }
 );
 

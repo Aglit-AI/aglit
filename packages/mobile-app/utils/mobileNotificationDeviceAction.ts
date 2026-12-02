@@ -44,14 +44,15 @@ function readAttachments(value: unknown): ProviderStreamPublicInput['attachments
 
 export function parseMobileNotificationDeviceAction(input: unknown): NotificationAction {
   const { type, id, operation, deviceId, scopeId, employeeId, sessionId, taskId, message, clientMessageId, attachments } = asRecord(input);
-  if (type !== 'nativeNotificationDeviceAction' || !isId(id) || !isId(deviceId) || !isId(scopeId) ||
-      !isId(employeeId) || !isId(sessionId)) throw invalidAction();
-  const scope = { deviceId, scopeId, employeeId, sessionId, requestId: id };
-  if (operation === 'chatMetadata') return { ...scope, operation };
-  if (operation === 'completeTask' && isId(taskId)) return { ...scope, operation, taskId };
+  if (type !== 'nativeNotificationDeviceAction' || !isId(id) || !isId(deviceId) ||
+      !isId(scopeId) || !isId(employeeId)) throw invalidAction();
+  const scope = { deviceId, scopeId, employeeId, requestId: id };
+  if (operation === 'completeTask' && isId(taskId) && sessionId === undefined) return { ...scope, operation, taskId };
+  if (!isId(sessionId)) throw invalidAction();
+  if (operation === 'chatMetadata') return { ...scope, operation, sessionId };
   if (operation === 'sendMessage' && isId(clientMessageId) && typeof message === 'string' && message.length <= 200_000) {
     const files = readAttachments(attachments);
-    if (message.trim() || files?.length) return { ...scope, operation, message, clientMessageId, attachments: files };
+    if (message.trim() || files?.length) return { ...scope, operation, sessionId, message, clientMessageId, attachments: files };
   }
   throw invalidAction();
 }
@@ -59,10 +60,11 @@ export function parseMobileNotificationDeviceAction(input: unknown): Notificatio
 export async function executeMobileNotificationDeviceAction(
   action: NotificationAction, getContext: () => NativeDeviceAssetContext
 ): Promise<Record<string, unknown>> {
-  const { operation, deviceId, scopeId, sessionId, employeeId } = action;
+  const { operation, deviceId, scopeId, employeeId } = action;
   const client = createRuntimeApiClient({ baseUrl: getContext().runtimeBaseUrl, context: 'remote' });
   const query = { deviceId, employeeId };
   if (operation === 'chatMetadata') {
+    const { sessionId } = action;
     const payload = await performVerifiedMobileDeviceRequest(scopeId, deviceId, {
       method: 'GET', sessionId, timeoutMs: 8_000,
       path: client.url(RuntimeApiEndpoint.GET_CHAT, { sessionId }, {
@@ -82,6 +84,7 @@ export async function executeMobileNotificationDeviceAction(
     } };
   }
   if (operation === 'sendMessage') {
+    const { sessionId } = action;
     const payload = await performVerifiedMobileDeviceRequest(scopeId, deviceId, {
       method: 'POST', sessionId,
       path: client.url(RuntimeApiEndpoint.PROVIDER_STREAM_PUBLIC, {}, { query }),
@@ -91,16 +94,18 @@ export async function executeMobileNotificationDeviceAction(
     if (payload.success !== true || payload.sessionId !== sessionId) throw new Error('The message could not be confirmed.');
     return payload;
   }
+  // The task is completed by the operator. A caller session would make the
+  // scheduler treat it as self-completion by the task's running employee.
   return performVerifiedMobileDeviceRequest(scopeId, deviceId, {
-    method: 'POST', sessionId,
+    method: 'POST',
     path: client.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, { query }),
     body: {
       jsonrpc: '2.0', id: action.requestId, method: 'tools/call',
       params: { name: 'p1_task', arguments: { action: 'update', taskId: action.taskId,
         status: 'completed', resolution: 'completed', resolutionNote: 'Accepted after human review.',
         __userInitiated: true, x_aglit_ai_tool_reason: 'Mark task complete from Notifications' } },
-      context: { sessionId, employeeId, userHidden: true },
-      _meta: { source: 'user', stream: false, persistExecution: true, sessionId, conversationSessionId: sessionId },
+      context: { employeeId, userHidden: true },
+      _meta: { source: 'user', stream: false, persistExecution: true },
     },
   }, getContext);
 }
