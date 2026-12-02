@@ -20,11 +20,13 @@ const menuItemClass = 'flex min-h-11 w-full items-center gap-2 rounded-lg px-3 t
   'disabled:cursor-not-allowed disabled:opacity-50';
 
 /** Floating task controls and the result line rendered by the card. */
-export function useTaskMoreActions({ row, disabled = false, onResolved, onSend }: {
+export function useTaskMoreActions({ row, disabled = false, taskActionsDisabled = false, onResolved, onSend, onDismissNotification }: {
   row: { deviceId: string; employeeId: string; sessionId: string; taskId?: string; ticketId?: string };
   disabled?: boolean;
+  taskActionsDisabled?: boolean;
   onResolved: () => void;
   onSend?: SendNotificationAction;
+  onDismissNotification?: () => void;
 }): { trigger: ReactNode; panel: ReactNode } {
   const { deviceId, employeeId, sessionId, taskId } = row;
   const scope = { deviceId, employeeId, sessionId };
@@ -89,7 +91,7 @@ export function useTaskMoreActions({ row, disabled = false, onResolved, onSend }
       focusMenu.current = !open;
     }
     setOpen(true);
-    if (pin && open) cancelRef.current?.focus();
+    if (pin && open) cancelRef.current?.parentElement?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
   };
   const scheduleHoverClose = (event: PointerEvent) => {
     if (event.pointerType !== 'mouse' || pinned.current) return;
@@ -127,7 +129,7 @@ export function useTaskMoreActions({ row, disabled = false, onResolved, onSend }
     <AnchoredMenu isOpen={open} onClose={closeMenu} anchorRef={anchorRef} side="top" align="start"
       offset={4} viewportPadding={8} mobilePresentation="popover" zIndex={100141} anchorInteractive
       onPanelPointerEnter={stopHoverClose} onPanelPointerLeave={scheduleHoverClose}
-      widthClassName={step === 'reassign' ? 'w-[27rem]' : step === 'cancel' ? 'w-[20rem]' : 'w-40'} bodyClassName="p-1">
+      widthClassName={step === 'reassign' ? 'w-[27rem]' : step === 'cancel' ? 'w-[20rem]' : onDismissNotification ? 'w-44' : 'w-40'} bodyClassName="p-1">
       <div id={menuId} data-swipe-ignore className="min-w-0">
         {step === 'reassign' ? <TaskReassignForm inline scope={scope} taskId={taskId} disabled={disabled || Boolean(busy && busy !== 'reassign')}
           trailing={<button type="button" className={taskActionClass} disabled={Boolean(busy)} onClick={backFromReasons}>Back</button>}
@@ -141,7 +143,7 @@ export function useTaskMoreActions({ row, disabled = false, onResolved, onSend }
               focusMenu.current = false;
               (node.disabled ? node.parentElement?.querySelector<HTMLButtonElement>('button:not(:disabled)') : node)?.focus();
             }} type="button" className={`${menuItemClass} text-[var(--aglit-color-danger)]`}
-              disabled={locked || !taskId} aria-expanded={step === 'cancel'} aria-controls={step === 'cancel' ? `${menuId}-cancel` : undefined}
+              disabled={locked || taskActionsDisabled || !taskId} aria-expanded={step === 'cancel'} aria-controls={step === 'cancel' ? `${menuId}-cancel` : undefined}
               onPointerEnter={event => { if (event.pointerType === 'mouse' && step !== 'cancel') showReasons(false); }}
               onKeyDown={event => {
                 if (event.key !== 'ArrowRight') return;
@@ -151,11 +153,13 @@ export function useTaskMoreActions({ row, disabled = false, onResolved, onSend }
               onClick={() => showReasons(true)}>
               {TASK_LIFECYCLE_ACTIONS[0].buttonTitle}<ChevronRight size={14} className="ml-auto shrink-0" aria-hidden="true" />
             </button>
-            <button type="button" className={menuItemClass} disabled={locked} onPointerEnter={hoverMainItem}
+            <button type="button" className={menuItemClass} disabled={locked || taskActionsDisabled} onPointerEnter={hoverMainItem}
               onClick={() => { pinned.current = true; setStep('reassign'); }}>{TASK_LIFECYCLE_ACTIONS[1].buttonTitle}</button>
-            <button type="button" className={menuItemClass} disabled={locked || !taskId} onPointerEnter={hoverMainItem} onClick={complete}>
+            <button type="button" className={menuItemClass} disabled={locked || taskActionsDisabled || !taskId} onPointerEnter={hoverMainItem} onClick={complete}>
               {TASK_LIFECYCLE_ACTIONS[2].buttonTitle}
             </button>
+            {onDismissNotification && <button type="button" className={menuItemClass} disabled={locked} onPointerEnter={hoverMainItem}
+              onClick={() => { closeMenu(false); onDismissNotification(); }}>Dismiss notification</button>}
           </div>
           {step === 'cancel' && <div id={`${menuId}-cancel`} role="group" aria-label="Cancellation reasons"
             className="min-w-0 border-l border-[var(--aglit-color-border)] pl-1"

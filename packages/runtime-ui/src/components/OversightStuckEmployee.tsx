@@ -24,10 +24,11 @@ const ACTION_WORDS = { send: ['Sending to', 'Send failed'], cancel: ['Cancelling
  * do; the screen opens to take over. Before acting, the
  * chat is checked again so a teammate who already got it going is not doubled.
  */
-export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }: {
+export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend, onDismissNotification }: {
   row: OpenTodoChat;
   chrome?: StageChrome;
   onResolved: () => void;
+  onDismissNotification?: () => void;
   /** Runs behind the next card instead of waiting here; a failure brings the card back. */
   onSend?: SendNotificationAction;
 }) {
@@ -137,8 +138,10 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   });
 
   const locked = Boolean(busy || confirmed);
-  // Cancel Task, Reassign and Mark Complete live behind Task Actions, as on every card.
-  const more = useTaskMoreActions({ row, disabled: locked, onSend, onResolved: () => { clearCardDraft(draftKey); onResolved(); } });
+  const more = useTaskMoreActions({
+    row, disabled: locked, onSend, onDismissNotification,
+    onResolved: () => { clearCardDraft(draftKey); onResolved(); },
+  });
   const card = (preview: ReactNode) => <>
     {chrome.header}
     <div data-swipe-ignore className={notificationMessageClass}>
