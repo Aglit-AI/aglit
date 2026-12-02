@@ -4157,6 +4157,11 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface .aglit-new-chat
   border-radius: 20px;
 }
 
+html.light:is([data-aglit-mobile-layout='true'], .aglit-mobile-webview-embed)
+  .aglit-new-chat-composer-surface .aglit-new-chat-composer {
+  --aglit-composer-fill: var(--aglit-color-raised);
+}
+
 html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-surface,
 html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
   padding: 0;
