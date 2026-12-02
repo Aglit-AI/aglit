@@ -8,7 +8,8 @@ export type PipelineTaskReference = {taskId:string;runId:string;sessionId?:strin
 export type PipelineAgentAcceptance = {target:'cli'} | {target:'mac'|'windows'|'ios'|'android';feature:'version'|'cold-launch'|'chat'|'follow-up'|'tools'|'approvals'|'clarification'|'stream-input'|'reconnect'|'pipelines'|'google-oauth'|'company-email'|'apple-login'|'two-factor'|'send-message'|'browser-proof'|'terminal-proof'|'agent-settings';candidate:string};
 export type PipelineAgentModel = {provider:'aglit'|'claude'|'codex'|'gemini'|'grok'|'qwen'|'copilot'|'ollama'|'custom';model:string;reasoningEffort:'low'|'medium'|'high'|'xhigh'};
 export type PipelineNode = {key:string;branch:string;stageId:string;packageSource?:string;command?:string;shellCommand?:string;agent?:string;agentModel?:PipelineAgentModel;agentTimeoutMinutes?:number;acceptance?:PipelineAgentAcceptance;name:string;needs:string[];platform?:'darwin'|'win32'|'linux';employeeId?:string;workflow?:boolean;retry?:'automatic'|'manual'};
-export type DevicePipelineRepository = {id:string;repositoryUrl:string;branch:string;name:string;createdAt:string;updatedAt:string;sourceCommit?:string;pipelineIds:string[];selectedConfigPaths?:string[];configurationErrors:{configPath:string;message:string}[];lastError?:string;admissionHold?:string;admissionHoldRevision?:number};
+type ProjectRepositorySelection = {projectId:string;repositoryKey:string};
+export type DevicePipelineRepository = {id:string;projectId?:string;repositoryUrl:string;branch:string;name:string;createdAt:string;updatedAt:string;sourceCommit?:string;pipelineIds:string[];selectedConfigPaths?:string[];configurationErrors:{configPath:string;message:string}[];lastError?:string;admissionHold?:string;admissionHoldRevision?:number};
 export type PipelineConfiguration = {version:1;name:string;description?:string;watch?:string[];stages:unknown[]};
 export type PipelineTargetMetadata={stageId:string;label:string;text:string;url?:string};
 export type DevicePipelineStageCandidate = {sourceCommit:string;subject:string;runId:string;origin:'progressed'|'bypass';recordedAt:string;requestedBy?:string;reason?:string;deployments:{runId:string;status:string;startedAt?:string;completedAt?:string;requestedBy?:string}[]};
@@ -87,9 +88,9 @@ export interface DevicePipelineService {
   receiveNativeReceiptReady(event:import('@aglit-ai/types/pipeline-native-execution').PipelineNativeReceiptReady, peer:{sourceDeviceId:string;targetDeviceId:string;ownerId:string;sourceKeyFingerprint:string;targetKeyFingerprint:string;actorEmail:string}):Promise<boolean>;
   getExternalNodeLog(id:string|{authorizationId:string;runId:string;nodeKey:string;sourceAttemptId:string},verified:NativePipelinePeer & {authorizationId:string}):Promise<PipelineLogSnapshot>;
   inspectRepository(input:{repositoryUrl:string;branch?:string}):Promise<{repositoryUrl:string;branch:string;sourceCommit:string;files:{configPath:string;packagePath:string;packageName:string;name:string}[];configurationErrors:{configPath:string;message:string}[]}>;
-  registerRepository(input:{repositoryUrl:string;branch?:string;name?:string;displayName?:string;configPath?:string;sourceCommit?:string}):Promise<DevicePipelineRepository>;
-  listRepositories():Promise<{repositories:DevicePipelineRepository[]}>;
-  listPipelines(scope?:{deviceId:string;ownerId:string}):Promise<{pipelines:DevicePipeline[];runnerActivity?:PipelineRunnerActivity[]}>;
+  registerRepository(input:{repositoryUrl:string;branch?:string;name?:string;displayName?:string;configPath?:string;sourceCommit?:string;projectId?:string}):Promise<DevicePipelineRepository>;
+  listRepositories(selection?:ProjectRepositorySelection):Promise<{repositories:DevicePipelineRepository[]}>;
+  listPipelines(scope?:{deviceId:string;ownerId:string},selection?:ProjectRepositorySelection):Promise<{pipelines:DevicePipeline[];runnerActivity?:PipelineRunnerActivity[];notice?:string}>;
   getPipeline(id:string):Promise<DevicePipeline>;
   listRuns(id:string,options?:{limit?:number;before?:string}):Promise<{runs:DevicePipelineRun[];hasMore:boolean;nextCursor?:string}>;
   getRun(id:string,runId:string):Promise<DevicePipelineRun>;

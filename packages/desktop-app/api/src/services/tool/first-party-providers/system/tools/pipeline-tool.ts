@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { container } from 'tsyringe';
 import type { CallToolResult } from '@aglit-ai/types';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
@@ -6,6 +7,11 @@ import { BaseTool } from '../../base-tool';
 import { validateGeneratedToolInput } from '../../../tool-input-schema-validation';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { currentModelOwner } from '../../../../provider/user-model-connections';
+import { folderSync } from '../../../../devices/folder-sync-service';
+import { projectRepositoryIdentity } from '../../../../devices/project-pipeline-repository';
+import { requestPrivateDevice } from '../../../../provider/remote-model-connection-client';
+import { privateAccountDeviceChannel } from '../../../../remote/private-account-device-channel';
+import { repositoryIdentity } from '@aglit-ai/pipeline-app/device-service';
 import { getDevicePipelineRuntime, waitForDevicePipelineStartup } from '../../../../core/device-pipeline-runtime';
 
 const reads = new Set(['list', 'get', 'list_runs', 'get_run', 'log']);
@@ -59,6 +65,60 @@ export class PipelineTool extends BaseTool {
         return this.createSuccessResult(result);
       }
       const service = getDevicePipelineRuntime();
+      const permissions = { manage: canManage, cancelRun: canManage, cancelStep: canManage };
+      const projectId = typeof args.project_id === 'string' ? args.project_id : undefined;
+      const repositoryKey = (url: string) => createHash('sha256').update(repositoryIdentity(url)).digest('hex');
+      let projectRepositoryKey: string | undefined;
+      let projectSource = false;
+      if (projectId) {
+        if (!canManage || !context?.employeeId) throw Error('Pipeline project access requires the authenticated account owner.');
+        const sync = folderSync(storage);
+        const scope = await sync.scope(context.employeeId, deviceId);
+        const registry = await sync.account.snapshot();
+        const group = registry.groups.find(value => value.id === projectId && value.enabled && !value.deleted);
+        const records = (await sync.engine.records()).filter(({ scope: candidate, folder }) =>
+          candidate.ownerId === owner.ownerId && candidate.deviceId === scope.deviceId && candidate.employeeId === scope.employeeId &&
+          folder.enabled && folder.account_group_id === projectId && folder.team_id === group?.team_id);
+        const binding = records.length === 1 ? records[0] : undefined;
+        if (!group || !binding || group.team_id &&
+            !registry.teams.some(team => team.team_id === group.team_id && team.device_ids.includes(deviceId))) {
+          throw Error('Pipeline project is unavailable on this computer.');
+        }
+        projectSource = group.source.device_id === deviceId && group.source.folder_id === binding.folder.id && binding.folder.role === 'share';
+        if (action !== 'list' && !projectSource) throw Error('Pipeline project setup must run on the original project computer.');
+        if (projectSource) {
+          const directory = binding.folder.path;
+          const repository = directory ? await projectRepositoryIdentity(directory) : undefined;
+          if (repository) projectRepositoryKey = createHash('sha256').update(repository).digest('hex');
+        } else {
+          const source = registry.devices.find(peer => peer.device_id === group.source.device_id &&
+            peer.identity_fingerprint === group.source.identity_fingerprint);
+          if (!source) throw Error('Pipeline project source is unavailable.');
+          const response = await requestPrivateDevice(privateAccountDeviceChannel(storage, source),
+            'listFolderSyncCatalog', { version: 2, project_id: projectId }, AbortSignal.timeout(8000));
+          if (!response.ok) {
+            await response.body?.cancel();
+            throw Error('Pipeline project source could not verify its repository.');
+          }
+          const data = await response.json() as { groups?: { id?: string; source?: typeof group.source }[]; repository_key?: string };
+          if (data.groups?.length !== 1 || data.groups[0].id !== projectId ||
+              data.groups[0].source?.device_id !== source.device_id ||
+              data.groups[0].source.identity_fingerprint !== source.identity_fingerprint)
+            throw Error('Pipeline project source changed. Refresh Projects.');
+          if (typeof data.repository_key === 'string' && /^[a-f0-9]{64}$/.test(data.repository_key)) projectRepositoryKey = data.repository_key;
+        }
+        await assertCurrent();
+        if (action === 'list' && !projectRepositoryKey) return this.createSuccessResult({
+          projectId, deviceId, pipelines: [], repositories: [], permissions, canRegisterProject: false,
+        });
+        if (action !== 'list') {
+          if (!projectRepositoryKey || repositoryKey(args.repositoryUrl) !== projectRepositoryKey)
+            throw Error('Pipeline project repository does not match the registered checkout.');
+          if ((await service.listRepositories()).repositories.some(repo =>
+            repo.admissionHold && repositoryKey(repo.repositoryUrl) === projectRepositoryKey))
+            throw Error('Pipeline project is already assigned to another controller.');
+        }
+      }
       // A chat (its tool calls, or its CLI with AGLIT_SESSION_ID) or a Pipeline
       // workflow task is an agent; the Console and a terminal outside any chat are
       // the account owner acting directly. Recorded on every cancel.
@@ -73,9 +133,16 @@ export class PipelineTool extends BaseTool {
       const requesterSession = agent && actor.sessionId ? { requestedBySession: actor.sessionId } : {};
       let result: unknown;
       switch (action) {
-        case 'list': result = { ...await service.listPipelines(canManage ? { deviceId, ownerId: owner.ownerId } : undefined),
-          ...await service.listRepositories(),
-          deviceId, permissions: { manage: canManage, cancelRun: canManage, cancelStep: canManage } }; break;
+        case 'list': {
+          const selection = projectId && projectRepositoryKey ? { projectId, repositoryKey: projectRepositoryKey } : undefined;
+          const { repositories } = await service.listRepositories(selection);
+          result = {
+            ...await service.listPipelines(canManage ? { deviceId, ownerId: owner.ownerId } : undefined, selection),
+            repositories,
+            ...(projectId ? { projectId, canRegisterProject: projectSource && canManage } : {}), deviceId, permissions,
+          };
+          break;
+        }
         case 'get': result = await service.getPipeline(args.pipelineId); break;
         case 'list_runs': result = await service.listRuns(args.pipelineId,
           { limit: 20, ...(args.before !== undefined ? { before: args.before } : {}) }); break;
@@ -83,7 +150,7 @@ export class PipelineTool extends BaseTool {
         case 'log': result = await service.getCommandLog(args.pipelineId, args.runId, args.commandId, args.attemptId); break;
         case 'inspect_repository': result = await service.inspectRepository({ repositoryUrl: args.repositoryUrl, branch: args.branch }); break;
         case 'register_repository': result = await service.registerRepository({ repositoryUrl: args.repositoryUrl,
-          branch: args.branch, name: args.name, configPath: args.configPath, sourceCommit: args.sourceCommit }); break;
+          branch: args.branch, name: args.name, configPath: args.configPath, sourceCommit: args.sourceCommit, ...(projectId ? { projectId } : {}) }); break;
         case 'set_admission_hold': result = await service.setAdmissionHold(args.repositoryId, args.reason); break;
         case 'release_admission_hold': result = await service.releaseAdmissionHold(args.repositoryId,
           { expectedRevision: args.expectedRevision, expectedHold: args.expectedHold }); break;
@@ -147,7 +214,7 @@ export class PipelineTool extends BaseTool {
         return this.createErrorResult('Pipeline controller is unavailable during startup or handoff. Inspect its saved state before retrying.');
       if (error?.code === 'ENOENT' || /(?:Pipeline|Repository|run|attempt|command) (?:record )?not found/i.test(error?.message || ''))
         return this.createErrorResult('Pipeline record not found.');
-      if (/^(?:Invalid |Repository must |Unknown history cursor|Unsupported pipeline|Pipeline account or device changed|Pipeline management requires)/.test(error?.message || ''))
+      if (/^(?:Invalid |Repository must |Unknown history cursor|Unsupported pipeline|Pipeline account or device changed|Pipeline management requires|Pipeline project)/.test(error?.message || ''))
         return this.createErrorResult(error.message);
       return this.createErrorResult('Pipeline operation could not be completed. Refresh to inspect its saved state.');
     }

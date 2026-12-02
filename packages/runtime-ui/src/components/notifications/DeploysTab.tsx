@@ -1,10 +1,8 @@
-// Notifications → Deploys: pick a project, then Merge features (its Review tab: freeze,
-// review, verify each feature) or Release features (its Pipelines tab, with every gate). Below, each Pipeline
-// step reads like its phone notification: "Pipeline · step succeeded", newest first.
+// Notifications → Releases: project actions, manual promotions, and recent Pipeline steps.
 import { useEffect, useRef, useState } from 'react';
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
-import { Check, ChevronRight, Circle, GitMerge, Loader2, Rocket, X } from 'lucide-react';
+import { Check, ChevronRight, Circle, GitMerge, Loader2, X } from 'lucide-react';
 import { getRuntimeAPI } from '../../api/runtime-api';
 import { p1_systemTools } from '../../generated/tool-client';
 import { executeTool } from '../../hooks/useToolsAPI';
@@ -15,9 +13,12 @@ import { ProjectPickerButton } from '../chat/new-chat/NewChatProjectCard';
 import { isVisibleProjectDirectory, isVisibleRegisteredProject } from '../chat/new-chat/projectDirectory';
 import { readLastUsedProject, rememberLastUsedProject } from '../chat/new-chat/useNewChatProjectDirectory';
 
+import { ReadyToRelease, readReleaseCandidates, type ReleaseCandidate, type ReleasePipeline } from './ReadyToRelease';
+
 type Computer = { deviceId: string; employeeId: string; name: string };
 type Project = Computer & { id: string; key: string; projectName: string; path: string };
-type StepRow = { key: string; title: string; outcome: 'succeeded' | 'failed' | 'running' | 'waiting';
+type PipelineStepTarget = { pipelineId: string; runId: string; stage: string };
+type StepRow = PipelineStepTarget & { key: string; title: string; outcome: 'succeeded' | 'failed' | 'running' | 'waiting';
   detail?: string; commit?: string; at?: string; deviceId: string; computer: string };
 
 const hidden = (computer: Computer) => ({ employeeId: computer.employeeId, deviceId: computer.deviceId,
@@ -60,7 +61,7 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
     enabled, staleTime: 60_000, retry: false,
     queryFn: async (): Promise<Project[]> => {
       const result = await p1_systemTools.system({ action: 'get_team_projects', employee_id: computer.employeeId },
-        'Load projects for Deploys', hidden(computer));
+        'Load projects for Releases', hidden(computer));
       const data = result.data as { team_projects?: unknown; sync_unavailable?: boolean } | undefined;
       if (!result.success || result.isError || result.deferred || !Array.isArray(data?.team_projects) || data.sync_unavailable) {
         throw new Error('Project catalog unavailable');
@@ -96,20 +97,22 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
   const selected = projects.find(project => project.key === selectedKey)
     ?? (explicitSelection && (selectedCatalogFailed || loadingProjects) ? undefined : projects[0]);
 
+  const queryClient = useQueryClient();
+  const historyKey = ['deploys-steps', identity.key, account, selected?.deviceId, selected?.employeeId, selected?.id];
   const history = useQuery({
-    queryKey: ['deploys-steps', identity.key, account, selected?.deviceId, selected?.employeeId],
+    queryKey: historyKey,
     enabled: enabled && Boolean(selected), staleTime: 30_000, refetchInterval: 60_000, retry: false,
-    queryFn: async (): Promise<StepRow[]> => {
+    queryFn: async ({ signal }) => {
       const computer = selected;
-      if (!computer) return [];
-      const result = await executeTool({ toolName: 'p1_pipeline', args: { action: 'list' }, ...hidden(computer),
-        x_aglit_ai_tool_reason: 'Show recent Pipeline steps' } as Parameters<typeof executeTool>[0]);
-      const data = result.data as { pipelines?: unknown } | undefined;
-      if (!result.success || result.isError || result.deferred || !Array.isArray(data?.pipelines)) {
+      if (!computer) return { steps: [], candidates: [], unavailable: false };
+      const result = await executeTool({ toolName: 'p1_pipeline', args: { action: 'list', project_id: computer.id }, ...hidden(computer),
+        signal, x_aglit_ai_tool_reason: 'Show Pipeline steps and release candidates' } as Parameters<typeof executeTool>[0]);
+      const data = result.data as { pipelines?: unknown; projectId?: string; permissions?: { manage?: boolean } } | undefined;
+      if (!result.success || result.isError || result.deferred || data?.projectId !== computer.id || !Array.isArray(data.pipelines)) {
         throw new Error('Pipeline history unavailable');
       }
       const pipelines = data.pipelines as Array<Record<string, any>>;
-      return pipelines.flatMap(pipeline => {
+      const steps: StepRow[] = pipelines.flatMap(pipeline => {
         const run = pipeline.currentRun;
         if (!run || !Array.isArray(run.commands)) return [];
         const name = String(pipeline.name || pipeline.packagePath || pipeline.id);
@@ -121,15 +124,36 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
           const step = nodes.find(node => node.key === command.key)?.name || String(command.key);
           const detail = outcome === 'failed' ? attempt?.error : outcome === 'waiting' ? command.waitReason : undefined;
           return [{ key: `${computer.deviceId}:${pipeline.id}:${run.id}:${command.key}`, title: `${name} · ${step}`, outcome,
+            pipelineId: pipeline.id, runId: run.id, stage: command.key,
             detail: typeof detail === 'string' && detail.trim() ? detail.trim() : undefined,
             commit: typeof run.sourceCommit === 'string' ? run.sourceCommit.slice(0, 10) : undefined,
             at: attempt?.completedAt || attempt?.startedAt || run.updatedAt || run.createdAt,
             deviceId: computer.deviceId, computer: computer.name }];
         });
       });
+      const readiness = data.permissions?.manage === true
+        ? await readReleaseCandidates(data.pipelines as ReleasePipeline[], hidden(computer), signal)
+        : { candidates: [], unavailable: false };
+      return { steps, ...readiness };
     },
   });
-  const steps = [...(history.data ?? [])]
+  const promote = async (candidate: ReleaseCandidate, requestId: string) => {
+    if (!selected) throw new Error('Choose a project before promoting.');
+    const result = await executeTool({ toolName: 'p1_pipeline', ...hidden(selected), args: {
+      action: 'promote', pipeline_id: candidate.pipelineId, run_id: candidate.runId, environment: candidate.stage,
+      source_commit: candidate.commit, expected_revision: candidate.revision, request_id: requestId,
+    }, x_aglit_ai_tool_reason: 'Promote ' + candidate.title });
+    if (!result.success || result.isError || result.deferred) {
+      void queryClient.invalidateQueries({ queryKey: historyKey, exact: true });
+      throw new Error(result.error || 'Couldn’t confirm promotion. Check the Pipeline before retrying.');
+    }
+    await queryClient.cancelQueries({ queryKey: historyKey, exact: true });
+    queryClient.setQueryData<typeof history.data>(historyKey, data => data && ({
+      ...data, candidates: data.candidates.filter(row => row.key !== candidate.key),
+    }));
+    await queryClient.invalidateQueries({ queryKey: historyKey, exact: true });
+  };
+  const steps = [...(history.data?.steps ?? [])]
     .sort((a, b) => (Date.parse(b.at ?? '') || 0) - (Date.parse(a.at ?? '') || 0)).slice(0, 30);
 
   if (registry.isError) return <div className="space-y-2 py-6 text-center text-sm">
@@ -143,12 +167,20 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
     <ProjectActions projects={projects} selected={selected} loading={loadingProjects}
       showComputer={computers.length > 1} onChoose={choose} onNavigate={onNavigate} />
     <DeploysReadError label="Projects unavailable" failures={failedCatalogs} />
+    {selected && <ReadyToRelease key={JSON.stringify(historyKey)} candidates={history.isError ? [] : history.data?.candidates ?? []}
+      refreshing={history.isFetching} onPromote={promote} hrefFor={candidate => projectUrl(selected, 'pipelines', candidate)}
+      onOpen={candidate => { onNavigate?.(); openProject(selected, 'pipelines', candidate); }} />}
+    {selected && history.data?.unavailable && !history.isError &&
+      <DeploysReadError label="Some release candidates couldn’t be loaded" failures={[{ query: history, computer: selected }]} />}
     <section aria-label="Pipeline steps">
       {selected && history.isError && <DeploysReadError label="Pipeline steps unavailable" failures={[{ query: history, computer: selected }]} />}
       {selected && !steps.length && !history.isError && <p className="py-8 text-center text-sm text-[var(--aglit-color-secondary)]">
         {history.isPending ? 'Loading steps…' : 'No Pipeline steps yet.'}</p>}
-      {steps.map(step => <a key={step.key} href={`/projects?settings=pipelines&deviceId=${encodeURIComponent(step.deviceId)}`}
-        onClick={event => { event.preventDefault(); openPipelines(step.deviceId); }}
+      {selected && steps.map(step => <a key={step.key} href={projectUrl(selected, 'pipelines', step)}
+        onClick={event => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault(); onNavigate?.(); openProject(selected, 'pipelines', step);
+        }}
         className="flex gap-3 border-b border-[var(--aglit-color-border)] px-2 py-3 hover:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500">
         <StepIcon outcome={step.outcome} />
         <div className="min-w-0 flex-1">
@@ -190,18 +222,20 @@ function StepIcon({ outcome }: { outcome: StepRow['outcome'] }) {
   return <span className={`${base} text-[var(--aglit-color-secondary)]`}><Circle size={12} aria-label="Waiting" /></span>;
 }
 
-/** Opens the existing Pipelines page, where promotion keeps every gate and approval. */
-function openPipelines(deviceId?: string) {
-  const url = new URL(window.location.href);
-  url.searchParams.set('settings', 'pipelines');
-  if (deviceId) url.searchParams.set('deviceId', deviceId); else url.searchParams.delete('deviceId');
-  window.history.pushState(window.history.state, '', url.pathname + url.search + url.hash);
-  window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
-}
-
 /** Opens a project page tab for the chosen project on its own computer. */
-function openProject(project: Project, view: 'review' | 'pipelines') {
-  const path = `/projects?${new URLSearchParams({ view, project: project.path })}`;
+function projectUrl(project: Project, view: 'review' | 'pipelines', target?: PipelineStepTarget) {
+  const params = new URLSearchParams({ view, project: project.path });
+  if (target) {
+    params.set('pipelineDeviceId', project.deviceId);
+    params.set('pipelineId', target.pipelineId);
+    params.set('pipelineRunId', target.runId);
+    params.set('pipelineNodeKey', target.stage);
+  }
+  if (new URLSearchParams(window.location.search).get('client') === 'mobile') params.set('client', 'mobile');
+  return '/projects?' + params;
+}
+function openProject(project: Project, view: 'review' | 'pipelines', target?: PipelineStepTarget) {
+  const path = projectUrl(project, view, target);
   window.history.pushState({ aglitRemoteRouteScope: { deviceId: project.deviceId, employeeId: project.employeeId, sessionId: null } }, '', path);
   const state = window.history.state;
   window.dispatchEvent(new Event('aglit:remote-url-changed'));
@@ -221,19 +255,11 @@ function ProjectActions({ projects, selected, loading, showComputer, onChoose, o
     document.addEventListener('keydown', escape, true);
     return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', escape, true); };
   }, [open]);
-  const go = (view: 'review' | 'pipelines') => { if (!selected) return; onNavigate?.(); openProject(selected, view); };
   const label = (project: Project) => `${project.projectName}${showComputer ? ` · ${project.name}` : ''}`;
-  const card = (view: 'review' | 'pipelines', Icon: typeof GitMerge, title: string, text: string) =>
-    <button type="button" className={action} disabled={!selected} onClick={() => go(view)}>
-      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--aglit-color-raised)]"><Icon size={16} aria-hidden="true" /></span>
-      <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{title}</span>
-        <span className="block text-xs text-[var(--aglit-color-secondary)]">{text}</span></span>
-      <ChevronRight size={16} className="shrink-0 text-[var(--aglit-color-secondary)]" aria-hidden="true" />
-    </button>;
   return <section aria-label="Project" className="space-y-3">
     <div ref={menu} className="relative min-w-0">
       <ProjectPickerButton path={selected?.path ?? null} label={selected ? label(selected) : loading ? 'Loading projects…' : projects.length ? 'Choose a project' : 'No projects'}
-        disabled={projects.length === 0 || (Boolean(selected) && projects.length === 1)} open={open} onClick={() => setOpen(value => !value)} />
+        disabled={projects.length === 0} open={open} onClick={() => setOpen(value => !value)} />
       {open && <ul role="listbox" aria-label="Projects"
         className="absolute left-0 top-full z-10 mt-1 max-h-72 w-72 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] p-1 shadow-lg">
         {projects.map(project => <li key={project.key} role="option" aria-selected={project.key === selected?.key}>
@@ -244,9 +270,13 @@ function ProjectActions({ projects, selected, loading, showComputer, onChoose, o
         </li>)}
       </ul>}
     </div>
-    <div className="grid gap-2">
-      {card('review', GitMerge, 'Merge features', '1 Freeze code · 2 Review the code · 3 Verify each feature')}
-      {card('pipelines', Rocket, 'Release features', 'Promote the merged build through Staging and Production')}
-    </div>
+    <button type="button" className={action} disabled={!selected} onClick={() => {
+      if (selected) { onNavigate?.(); openProject(selected, 'review'); }
+    }}>
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--aglit-color-raised)]"><GitMerge size={16} aria-hidden="true" /></span>
+      <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Merge features</span>
+        <span className="block text-xs text-[var(--aglit-color-secondary)]">Merge your dev swarm changes to master</span></span>
+      <ChevronRight size={16} className="shrink-0 text-[var(--aglit-color-secondary)]" aria-hidden="true" />
+    </button>
   </section>;
 }

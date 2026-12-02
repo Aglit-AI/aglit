@@ -339,6 +339,10 @@ function createDevicePipelineService(options = {}) {
     record.configurationErrors=errors;
     return found;
   }
+  function matchesProjectRepository(record,selection) {
+    return !selection || ((!record.projectId || record.projectId===selection.projectId) &&
+      digest(repositoryIdentity(record.repositoryUrl))===selection.repositoryKey);
+  }
   function publicRun(run){
     const output=projectRun(run,repo(run.repositoryId).repositoryUrl);
     for(let index=0;index<run.commands.length;index++){
@@ -406,7 +410,8 @@ function createDevicePipelineService(options = {}) {
     save();
   }
   function validateRepositorySelection(input) {
-    if (!input || Object.keys(input).some(key=>!['repositoryUrl','branch','name','displayName','configPath','sourceCommit'].includes(key)) ||
+    if (!input || Object.keys(input).some(key=>!['repositoryUrl','branch','name','displayName','configPath','sourceCommit','projectId'].includes(key)) ||
+        input.projectId!==undefined&&!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(input.projectId) ||
         input.configPath!==undefined&&(typeof input.configPath!=='string'||input.configPath.length>1024||
           !/^(?:[A-Za-z0-9_@.-]+\/)*\.aglit\/pipelines\.yaml$/.test(input.configPath)||input.configPath.split('/').some(part=>part==='..'||part==='.')) ||
         input.sourceCommit!==undefined&&!commitId(input.sourceCommit))
@@ -423,7 +428,10 @@ function createDevicePipelineService(options = {}) {
       }
       const identity=repositoryIdentity(url);
       const existing=Object.values(state.repositories).find(record=>record.branch===requestedBranch&&repositoryIdentity(record.repositoryUrl)===identity);
-      if(existing)return clone(existing);
+      if(existing){
+        if(input.projectId&&existing.projectId&&input.projectId!==existing.projectId)throw Error('Repository already belongs to another project');
+        return clone(existing);
+      }
       const id='repository-'+digest(identity+'\0'+requestedBranch).slice(0,32);
       if (Object.keys(state.repositories).length>=MAX_REPOSITORIES) throw Error('Device repository limit reached');
       const name=input.name || input.displayName || url.split(/[/:]/).at(-1).replace(/\.git$/,'');
@@ -473,7 +481,8 @@ function createDevicePipelineService(options = {}) {
         if(input.configPath){
           if(!existing||record.selectedConfigPaths)record.selectedConfigPaths=[...new Set([...(record.selectedConfigPaths||[]),input.configPath])];
         }else delete record.selectedConfigPaths;
-      }else if(existing)return clone(existing);
+      }else if(existing&&(!input.projectId||record.projectId===input.projectId))return clone(existing);
+      if(input.projectId)record.projectId=input.projectId;
       state.repositories[record.id]=record;save();
       try {await refresh(record,true,selectedCommit);}catch(error){record.lastError=String(error.message||error).slice(0,1000);save();throw error;}
       return clone(record);
@@ -1970,17 +1979,23 @@ function createDevicePipelineService(options = {}) {
       if(input.gates){if(Object.entries(input.gates).some(([key,enabled])=>typeof enabled!=='boolean'||!value.nodes.some(node=>node.key===key)))throw Error('Invalid imported stage gates');value.gates={...input.gates};}
       save();return safePublicPipeline(value);
     }),
-    listRepositories:()=>readOnly(()=>({repositories:Object.values(state.repositories).map(({directory,...record})=>clone(record))})),
-    listPipelines:scope=>readOnly(()=>({pipelines:Object.values(state.pipelines).filter(value=>{
+    listRepositories:selection=>readOnly(()=>({repositories:Object.values(state.repositories).filter(record=>matchesProjectRepository(record,selection)).map(({directory,...record})=>clone(record))})),
+    listPipelines:(scope,selection)=>readOnly(()=>{
+      const matching=record=>matchesProjectRepository(record,selection);
+      const visible = Object.values(state.pipelines).filter(value=>{
+      if(!matching(repo(value.repositoryId)))return false;
       if(value.removedSourceCommit)return Boolean(value.activeRunId || value.preparationHold);
       if(value.activeRunId || value.status!=='configuration-error')return true;
       const repository=repo(value.repositoryId);
       return repository.pipelineIds.includes(value.id) ||
         repository.configurationErrors.some(error=>error.configPath===value.configPath);
-    }).map(safePublicPipeline),
-      ...(()=>{const holds=Object.values(state.repositories).filter(record=>record.admissionHold).map(record=>({repositoryId:record.id,name:record.name,reason:record.admissionHold}));
+      });
+      const visibleIds = selection ? new Set(visible.map(value=>value.id)) : undefined;
+      return {pipelines:visible.map(safePublicPipeline),
+      ...(()=>{const holds=Object.values(state.repositories).filter(record=>record.admissionHold&&matching(record)).map(record=>({repositoryId:record.id,name:record.name,reason:record.admissionHold}));
         return holds.length?{admissionHolds:holds,notice:'This computer is not running '+holds.map(hold=>hold.name).join(', ')+': '+holds.map(hold=>hold.reason).join('; ')+'. These pipelines show its last local state, not live progress.'}:{};})(),
-      ...(scope?{runnerActivity:external().listRunnerActivity(scope)}:{})})),
+      ...(scope?{runnerActivity:external().listRunnerActivity(scope).filter(row=>!visibleIds ||
+        row.sourceDeviceId===scope.deviceId&&visibleIds.has(row.pipelineId))}:{})};}),
     getPipeline:id=>readOnly(()=>safePublicPipeline(pipeline(id))),
     listRuns:(id,{limit=50,before}={})=>readOnly(()=>{pipeline(id);if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('Invalid run limit');const {ids,hasMore}=historyIndex.list(id,{limit,before});return {runs:ids.map(runId=>publicRun(getRunRecord(id,runId))),hasMore,...(ids.length?{nextCursor:ids.at(-1)}:{})};}),
     getRun:(id,runId)=>readOnly(()=>{pipeline(id);return publicRun(getRunRecord(id,runId));}),
