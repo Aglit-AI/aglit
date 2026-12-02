@@ -119,5 +119,6 @@ function buildRemoteBrowserRoutePath(routeId, params) {
         if (value)
             query.set(key, value);
     }
-    return query.size ? `${path}?${query}` : path;
+    const search = query.toString();
+    return search ? `${path}?${search}` : path;
 }
