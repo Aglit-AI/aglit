@@ -29,6 +29,7 @@ import { detectComputerUseProviders } from './computer-use-providers';
 import { setComputerUseStartup } from './computer-use-startup';
 import { configureBundledComputerUseHelper } from './computer-use-bundled-helper';
 import { setupComputerUseBrowser, getComputerUseBrowserStatus, refreshComputerUseBrowserRegistration, refreshManagedComputerUseExtension } from './computer-use-browser-setup';
+import type { ComputerUseTrayState } from './computer-use-tray';
 import { createComputerUseUpdateControl, recordRuntimeLiveness } from './computer-use-update';
 import { createComputerUseUpdateChatRecovery, readInterruptedComputerUseInvocations } from './computer-use-update-chats';
 import { miniComputerCliRuntime } from './mini-computer-environment';
@@ -43,6 +44,7 @@ import { runtimeReleasePublicKey } from '../api/src/services/deploy/runtime-rele
 import { getDesktopBuildInfo } from '../api/src/build-info';
 
 export const isComputerUse = (): boolean => process.argv.includes('--computer-use');
+export let readComputerUseTrayState: (() => Promise<ComputerUseTrayState>) | undefined;
 
 type NativeSetup = {
   permissions: () => Promise<unknown>;
@@ -144,6 +146,35 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   const accountControl = createComputerAccountControl({ storage, settings, remote, status: () => status(),
     permissions: () => setup.permissions() });
   const { account, publicRequest, disable } = accountControl;
+
+  async function readConsoleDevice(config: Awaited<ReturnType<typeof settings.getSettings>>) {
+    const owner = await storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
+    return { deviceId: config.remoteAccessDeviceId || '', ownerId: owner?.userId || '',
+      enabled: config.enableAnywhereAccess === true && owner?.deviceId === config.remoteAccessDeviceId };
+  }
+
+  function readStagedUpdateVersion(): string | undefined {
+    try {
+      const pending = JSON.parse(fs.readFileSync(path.join(root, 'pending-update.json'), 'utf8'));
+      if (pending?.kind === 'aglit-cli-pending-update-v1' && pending.activation === 'next-launch' &&
+          typeof pending.runtimeVersion === 'string' && pending.runtimeVersion !== installation.version)
+        return pending.runtimeVersion.slice(0, 40);
+    } catch { /* An update has not been staged. */ }
+  }
+
+  readComputerUseTrayState = async () => {
+    const [config, current] = await Promise.all([settings.getSettings(), account().catch(error => {
+      if (error?.status !== 401) throw error;
+      return undefined;
+    })]);
+    const device = current && await readConsoleDevice(config);
+    return {
+      email: current?.email,
+      anywhereAccessEnabled: config.enableAnywhereAccess === true,
+      consoleAvailable: Boolean(device?.enabled && device.deviceId && device.ownerId === current?.userId),
+      stagedUpdateVersion: readStagedUpdateVersion(),
+    };
+  };
 
   const reset = require('../shared/retired-computer-reset.cjs');
   const environment = development ? 'dev' : scope?.environment ?? 'production';
@@ -426,12 +457,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
           throw Error('The automation Chrome profile is not connected. Run aglit browser setup, then aglit console again.');
         const consoleLabel = 'Aglit ' + (input.environment === 'dev' ? 'Dev ' : input.environment === 'staging' ? 'Staging ' : '') + 'Console';
         return openComputerUseWeb({ profile, browser: automationBrowser ? 'automation' : 'default', origin: () => resolveComputerUseWebOrigin(input.environment, getPublicApiBaseUrl(), getAppBaseUrl(), selectedAccountServerOrigin(), Boolean(development)), account,
-          device: async () => {
-            const config = await settings.getSettings();
-            const owner = await storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
-            return { deviceId: config.remoteAccessDeviceId || '', ownerId: owner?.userId || '',
-              enabled: config.enableAnywhereAccess === true && owner?.deviceId === config.remoteAccessDeviceId };
-          },
+          device: async () => readConsoleDevice(await settings.getSettings()),
           sessionTransfer: async () => {
             await account();
             const data = await storage.get<UnifiedOAuthStorage>(OAuthStorageHelper.STORAGE_KEY, 'sessions');
