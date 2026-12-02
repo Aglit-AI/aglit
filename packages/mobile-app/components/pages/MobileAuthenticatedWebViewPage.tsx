@@ -39,6 +39,14 @@ type WebViewHttpErrorEvent = Parameters<NonNullable<WebViewProps['onHttpError']>
 type WebViewMessageEvent = Parameters<NonNullable<WebViewProps['onMessage']>>[0];
 type WebViewNavigationEvent = Parameters<NonNullable<WebViewProps['onLoadStart']>>[0];
 const REPLACEMENT_NAVIGATION_TIMEOUT_MS = 10_000;
+const PREWARM_URL = 'about:blank';
+// Warm WebKit and the connection to the trusted renderer without loading an
+// account page or sending an HTTP request before native authentication settles.
+const IOS_PREWARM_SOURCE = {
+  baseUrl: PREWARM_URL,
+  html: `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src ${TRUSTED_MOBILE_WEB_ORIGIN}">
+<link rel="preconnect" href="${TRUSTED_MOBILE_WEB_ORIGIN}">`,
+};
 let remainingDevFailureReports = 8;
 
 const knownDevDocuments = new Set<string>([
@@ -73,6 +81,7 @@ type MobileAuthenticatedWebViewPageProps = {
   source: WebViewSource | null;
   ready: boolean;
   active: boolean;
+  prewarm: boolean;
   webViewRef: RefObject<WebView | null>;
   bridgeScript: string;
   reloadKey: number;
@@ -96,6 +105,7 @@ export function MobileAuthenticatedWebViewPage({
   source,
   ready,
   active,
+  prewarm,
   webViewRef,
   bridgeScript,
   reloadKey,
@@ -134,6 +144,12 @@ export function MobileAuthenticatedWebViewPage({
     documentUrlRef.current = source.uri;
   }
   const documentSource = retainedSource.current;
+  const [prewarmFailed, setPrewarmFailed] = useState(false);
+  const isPrewarming = prewarm && !documentSource && !prewarmFailed;
+  const isAwaitingInitialSource = prewarm && !active && !documentSource;
+  const prewarmStarted = useRef(false);
+  if (isPrewarming) prewarmStarted.current = true;
+  const isWarmupEvent = (url: string) => isPrewarming || (prewarmStarted.current && url === PREWARM_URL);
 
   const openLegalDocument = useMobileLegalDocuments();
   const openSubscriptionPlans = useMobileSubscriptionPlans();
@@ -323,6 +339,7 @@ export function MobileAuthenticatedWebViewPage({
   }, [reopening, processGeneration]);
   useEffect(() => {
     setLoadTimedOut(false);
+    if (isAwaitingInitialSource) return;
     if ((!reopening && __DEV__ && processGeneration === 0) || ready || shellVisible) {
       if (ready) {
         setWebViewFailed(false);
@@ -335,7 +352,7 @@ export function MobileAuthenticatedWebViewPage({
       setLoadTimedOut(true);
     }, 60_000);
     return () => clearTimeout(timer);
-  }, [ready, reloadKey, source, shellVisible, processGeneration, reopening]);
+  }, [isAwaitingInitialSource, ready, reloadKey, source, shellVisible, processGeneration, reopening]);
   const failureMessage =
     loadingError ||
     (webViewFailed || loadTimedOut
@@ -585,7 +602,7 @@ export function MobileAuthenticatedWebViewPage({
     webViewRef.current?.injectJavaScript(safeAreaScript);
   }, [safeAreaScript, webViewRef]);
 
-  if (!documentSource || !('uri' in documentSource) || !isTrustedMobileWebUrl(documentSource.uri, TRUSTED_MOBILE_WEB_ORIGIN)) {
+  if (!isPrewarming && (!documentSource || !('uri' in documentSource) || !isTrustedMobileWebUrl(documentSource.uri, TRUSTED_MOBILE_WEB_ORIGIN))) {
     return <View collapsable={false} testID="aglit-remote-source-unavailable" style={[styles.mobileWebShellLoading, { backgroundColor: palette.canvas }]}>{recoveryContent}</View>;
   }
 
@@ -597,15 +614,15 @@ export function MobileAuthenticatedWebViewPage({
     >
       <WebView testID="aglit-authenticated-webview" limitsNavigationsToAppBoundDomains={mobileAppBoundDomains}
         key={processGeneration}
-        ref={webViewRef}
-        source={documentSource}
+        ref={isPrewarming ? undefined : webViewRef}
+        source={isPrewarming ? IOS_PREWARM_SOURCE : documentSource ?? undefined}
         style={webViewSurface}
         containerStyle={webViewSurface}
 
-        injectedJavaScriptBeforeContentLoaded={`${appearanceScript}\n${documentBridgeScript}\n${safeAreaScript}`}
+        injectedJavaScriptBeforeContentLoaded={isPrewarming ? undefined : `${appearanceScript}\n${documentBridgeScript}\n${safeAreaScript}`}
         // Document-start injection can run before the DOM root or an auth redirect.
         // Reapply the idempotent native bridge in the final loaded document.
-        injectedJavaScript={`${appearanceScript}\n${documentBridgeScript}\n${safeAreaScript}`}
+        injectedJavaScript={isPrewarming ? undefined : `${appearanceScript}\n${documentBridgeScript}\n${safeAreaScript}`}
         // Every document request (reloads and in-page navigations included)
         // must identify the app, or hosted Dev/Staging serve the website.
         applicationNameForUserAgent="Aglit-Mobile"
@@ -634,6 +651,7 @@ export function MobileAuthenticatedWebViewPage({
         mixedContentMode="never"
         setSupportMultipleWindows
         onShouldStartLoadWithRequest={request => {
+          if (isPrewarming) return request.url === PREWARM_URL;
           if (request.isTopFrame !== false && request.navigationType === 'click' && openLegalDocument(request.url)) return false;
           // The native-owned POST bootstrap must finish before SPA navigation can retain a document.
           if (request.isTopFrame !== false && isTrustedMobileWebUrl(request.url, TRUSTED_MOBILE_WEB_ORIGIN) &&
@@ -653,7 +671,7 @@ export function MobileAuthenticatedWebViewPage({
           return decision === 'allow';
         }}
         onOpenWindow={event => {
-          if (!isTrustedMobileWebUrl(documentUrlRef.current, TRUSTED_MOBILE_WEB_ORIGIN)) return;
+          if (isPrewarming || !isTrustedMobileWebUrl(documentUrlRef.current, TRUSTED_MOBILE_WEB_ORIGIN)) return;
           if (openLegalDocument(event.nativeEvent.targetUrl)) return;
           const url = externalMobileWebUrl(event.nativeEvent.targetUrl);
           if (url) void Linking.openURL(url).catch(() => {});
@@ -667,11 +685,17 @@ export function MobileAuthenticatedWebViewPage({
         pullToRefreshEnabled={false}
         allowsBackForwardNavigationGestures
         allowsLinkPreview={false}
-        onMessage={handleMessage}
-        onContentProcessDidTerminate={() => handleRendererTerminated('ios-content-process')}
+        onMessage={isPrewarming ? undefined : handleMessage}
+        onContentProcessDidTerminate={() => {
+          if (isPrewarming) {
+            setPrewarmFailed(true);
+            return;
+          }
+          handleRendererTerminated('ios-content-process');
+        }}
         onRenderProcessGone={() => handleRendererTerminated('android-renderer')}
         onLoadStart={event => {
-          if (!isCurrentRenderer()) return;
+          if (isWarmupEvent(event.nativeEvent.url) || !isCurrentRenderer()) return;
           if (!isTrustedMobileWebUrl(event.nativeEvent.url, TRUSTED_MOBILE_WEB_ORIGIN)) {
             documentBridgeInjectionPendingRef.current = false;
             webViewRef.current?.stopLoading();
@@ -687,7 +711,7 @@ export function MobileAuthenticatedWebViewPage({
           onLoadStart?.(event);
         }}
         onLoadEnd={event => {
-          if (!isCurrentRenderer()) return;
+          if (isWarmupEvent(event.nativeEvent.url) || !isCurrentRenderer()) return;
           if (!isTrustedMobileWebUrl(event.nativeEvent.url, TRUSTED_MOBILE_WEB_ORIGIN)) {
             documentBridgeInjectionPendingRef.current = false;
             return;
@@ -707,7 +731,7 @@ export function MobileAuthenticatedWebViewPage({
           onLoadEnd?.(event);
         }}
         onError={event => {
-          if (!isCurrentRenderer()) return;
+          if (isWarmupEvent(event.nativeEvent.url) || !isCurrentRenderer()) return;
           // WebKit cancellation follows redirects/navigation and is not document failure.
           if (Platform.OS === 'ios' && event.nativeEvent.code === -999) return;
           reportRenderer('document-error', { code: event.nativeEvent.code });
@@ -718,7 +742,7 @@ export function MobileAuthenticatedWebViewPage({
           onError?.(event);
         }}
         onHttpError={event => {
-          if (!isCurrentRenderer() || !isMobileWebViewDocumentHttpError(event.nativeEvent.url, documentUrlRef.current)) {
+          if (isPrewarming || !isCurrentRenderer() || !isMobileWebViewDocumentHttpError(event.nativeEvent.url, documentUrlRef.current)) {
             return;
           }
           const status = event.nativeEvent.statusCode;
