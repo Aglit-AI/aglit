@@ -16,19 +16,22 @@ export function parseMobileNativeTaskCancel(input: unknown) {
   const args = record(params.arguments);
   const context = record(body.context);
   const meta = record(body._meta);
+  const resolution = args.resolution;
   if (value.type !== 'nativeDeviceTaskCancel' || !identifier(value.deviceId) || !identifier(value.scopeId) ||
       !identifier(body.id) || body.jsonrpc !== '2.0' || body.method !== 'tools/call' ||
       params.name !== 'p1_task' || args.action !== 'cancel' || !identifier(args.taskId) ||
       !identifier(context.sessionId) || args.complete_session_id !== context.sessionId ||
       meta.sessionId !== context.sessionId || meta.conversationSessionId !== context.sessionId ||
       meta.source !== 'user' || args.__userInitiated !== true ||
-      Object.keys(args).some(key => !['action', 'taskId', 'complete_session_id', 'x_aglit_ai_tool_reason', '__userInitiated'].includes(key))) {
+      (resolution !== undefined && resolution !== 'cancelled' && resolution !== 'duplicate' && resolution !== 'wont_do') ||
+      Object.keys(args).some(key => !['action', 'taskId', 'complete_session_id', 'resolution', 'x_aglit_ai_tool_reason', '__userInitiated'].includes(key))) {
     throw denied('invalid_device_task_cancel', 400);
   }
   return { deviceId: value.deviceId, scopeId: value.scopeId, body: {
     jsonrpc: '2.0', id: body.id, method: 'tools/call',
     params: { name: 'p1_task', arguments: { action: 'cancel', taskId: args.taskId,
       complete_session_id: context.sessionId, __userInitiated: true,
+      ...(resolution !== undefined ? { resolution } : {}),
       x_aglit_ai_tool_reason: 'Cancel the task the person chose to cancel' } },
     context: { sessionId: context.sessionId, userHidden: true },
     _meta: { source: 'user', stream: false, persistExecution: true,
