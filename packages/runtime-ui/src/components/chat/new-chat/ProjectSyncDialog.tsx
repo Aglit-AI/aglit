@@ -31,8 +31,9 @@ type Props = {
   onSelect(path: string): void;
   onCommitLocalChanges?(path: string): Promise<void>;
   onStartProjectChat?: import('./ReviewChatProgress').StartReviewChat;
-  /** Opens a new fullscreen chat with the message in the composer, unsent. */
+  /** Opens the project chat with the message in the composer, unsent. */
   onPrefillProjectChat?(path: string, message: string): Promise<void>;
+  reviewActionScope: string;
   onAskOncall?(): void;
   askingOncall?: boolean;
   // Beside a chat the tab is not part of the chat URL; start on this ?view= value instead.
@@ -52,7 +53,7 @@ function readProjectView(requested?: string | null): typeof projectViews[number]
   return 'Review';
 }
 
-export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectLabel, projectId, projects = [], preferenceError, supported = true, standalone = false, employeeSelector, onSelect, onCommitLocalChanges, onStartProjectChat, onPrefillProjectChat, onAskOncall, askingOncall = false, besideChatView, onClose }: Props) {
+export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectLabel, projectId, projects = [], preferenceError, supported = true, standalone = false, employeeSelector, onSelect, onCommitLocalChanges, onStartProjectChat, onPrefillProjectChat, reviewActionScope, onAskOncall, askingOncall = false, besideChatView, onClose }: Props) {
   const [projectView, setProjectView] = useState(() => readProjectView(besideChatView));
   const urlScoped = standalone && besideChatView === undefined;
   const [projectPicker, setProjectPicker] = useState<'select' | 'add' | null>(null);
@@ -115,10 +116,10 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
     </div>;
   const error = preferenceError && <p role="alert" className="px-4 pt-3 text-sm text-[var(--aglit-color-danger)]">{preferenceError}</p>;
   const review = path && employeeId && <div hidden={standalone ? projectView !== 'Review' : view !== 'changes'} className={standalone ? 'space-y-4 py-4' : 'space-y-4 px-4 py-4 sm:px-6'}>
-      {standalone && <MergeSteps key={`steps:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path}
+      {standalone && <MergeSteps key={reviewActionScope} reviewActionScope={reviewActionScope} path={path}
         active={projectView === 'Review'} onStartProjectChat={onStartProjectChat}
         review={<DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded collapseLocalChanges onCommitLocalChanges={onCommitLocalChanges}
-          onDemonstrate={onStartProjectChat ? (feature, onStarted) => onStartProjectChat(path, demoMessage(path, feature), `Oncall · Demonstrate ${feature.title}`, onStarted, 'beside-projects') : undefined} />} />}
+          onDemonstrate={onStartProjectChat ? (feature, onStarted) => onStartProjectChat(path, demoMessage(path, feature), onStarted, 'beside-projects') : undefined} />} />}
       {!standalone && <DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded />}
     </div>;
   const picker = view !== 'changes' && employeeId && <div className="px-4 py-4 sm:px-6">

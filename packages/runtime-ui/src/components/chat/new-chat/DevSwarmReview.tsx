@@ -11,7 +11,7 @@ import { SplitDiffPreview } from '../live-stream/SplitDiffPreview';
 import { GuideHostProvider, type GuideDiffRendererProps } from './plannotator/host';
 import type { DiffFile } from './plannotator/types';
 import { plannotatorTheme } from './plannotator-theme';
-import { ReviewChatProgress } from './ReviewChatProgress';
+import { ReviewChatProgress, type ProjectChatRequest, type ReviewChatStarted } from './ReviewChatProgress';
 
 const GuideView = lazy(() => import('./plannotator/GuideView').then(module => ({ default: module.GuideView })));
 
@@ -27,7 +27,7 @@ type Props = {
   /** Feature chapters of the loaded review; null while loading. */
   onGuideChange?(guide: NonNullable<Review['guide']> | null): void;
   /** Starts a chat that shows one feature working; draws a Demonstrate button in each feature section. */
-  onDemonstrate?(feature: NonNullable<Review['guide']>[number], onStarted: (sessionId: string) => void): Promise<void>;
+  onDemonstrate?(feature: NonNullable<Review['guide']>[number], onStarted: ReviewChatStarted): Promise<void>;
 };
 
 class ReviewLoadError extends Error {}
@@ -260,14 +260,14 @@ function PlannotatorDiff({ files, mountCollapsed, fileScrollTarget, onFileCollap
   </details>;
 }
 
-function PublishedGuide({ review, feedback, employeeId, deviceId, onDemonstrate }: Pick<Props, 'employeeId' | 'deviceId' | 'onDemonstrate'> & { review: Review; feedback?: FeedbackScope }) {
+function PublishedGuide({ review, feedback, onDemonstrate }: Pick<Props, 'onDemonstrate'> & { review: Review; feedback?: FeedbackScope }) {
   const [starting, setStarting] = useState<number>();
-  const [demos, setDemos] = useState<Record<number, { sessionId?: string; error?: string }>>({});
+  const [demos, setDemos] = useState<Record<number, { request?: ProjectChatRequest; error?: string }>>({});
   const demonstrate = async (feature: NonNullable<Review['guide']>[number], index: number, retry = false) => {
-    if (!onDemonstrate || starting !== undefined || (!retry && demos[index]?.sessionId)) return;
+    if (!onDemonstrate || starting !== undefined || (!retry && demos[index]?.request)) return;
     setStarting(index);
     setDemos(previous => ({ ...previous, [index]: {} }));
-    try { await onDemonstrate(feature, sessionId => setDemos(previous => ({ ...previous, [index]: { sessionId } }))); }
+    try { await onDemonstrate(feature, request => setDemos(previous => ({ ...previous, [index]: { request } }))); }
     catch (failure) {
       const error = failure instanceof Error ? failure.message : 'Couldn’t start the chat.';
       setDemos(previous => ({ ...previous, [index]: { ...previous[index], error } }));
@@ -306,16 +306,16 @@ function PublishedGuide({ review, feedback, employeeId, deviceId, onDemonstrate 
       if (!feature) return null;
       const mine = demos[index];
       return <div className="min-w-0 space-y-2">
-        {!mine?.sessionId && <button type="button" disabled={starting !== undefined} aria-label={`Demonstrate ${feature.title}`} onClick={() => void demonstrate(feature, index)}
+        {!mine?.request && <button type="button" disabled={starting !== undefined} aria-label={`Demonstrate ${feature.title}`} onClick={() => void demonstrate(feature, index)}
           className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-[var(--aglit-color-border)] px-3 text-sm font-medium hover:enabled:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50">
           <Play size={14} className={starting === index ? 'animate-pulse' : undefined} aria-hidden="true" />{starting === index ? 'Starting…' : 'Demonstrate'}</button>}
-        {mine?.sessionId && <ReviewChatProgress key={mine.sessionId} employeeId={employeeId} deviceId={deviceId} sessionId={mine.sessionId} kind="demonstration"
+        {mine?.request && <ReviewChatProgress key={mine.request.requestId} {...mine.request} kind="demonstration"
           onRetry={starting === undefined ? () => void demonstrate(feature, index, true) : undefined} />}
         {mine?.error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{mine.error}</p>}
       </div>;
     } : undefined,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [review.files, review.guide, feedback, onDemonstrate, demos, starting, employeeId, deviceId]);
+  }), [review.files, review.guide, feedback, onDemonstrate, demos, starting]);
 
   const regroupRequest = async () => {
     const request = [
@@ -521,7 +521,7 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
             {embedded && !local && review.files.length > 0 && feedback && <p className="text-xs text-[var(--aglit-color-secondary)]">
               Open a file and use the comment icon next to an added line to send feedback to its publishing chat.</p>}
             {embedded && !local && !guide.length && ungroupedFiles.length > 0 && <p className="text-sm text-[var(--aglit-color-secondary)]">No feature chapters were published for this range. Files are still available below.</p>}
-            {embedded && !local && review.files.length > 0 && <PublishedGuide review={review} feedback={feedback} employeeId={employeeId} deviceId={deviceId} onDemonstrate={props.onDemonstrate} />}
+            {embedded && !local && review.files.length > 0 && <PublishedGuide review={review} feedback={feedback} onDemonstrate={props.onDemonstrate} />}
             {local && (embedded ? <LocalChangeGroups files={review.files} />
               : <div className="divide-y divide-neutral-200">{review.files.map(file => <FileDiff key={file.path} file={file} local />)}</div>)}
             {!embedded && guide.map(chapter => <article key={chapter.title + chapter.files[0]?.path} className="rounded-lg border border-[var(--aglit-color-border)]">

@@ -8,20 +8,23 @@ import { useProjectReadScope } from './project-read-cache';
 
 /** Where the started chat appears: the chat page, inline on the review, or fullscreen beside Projects. */
 export type ProjectChatView = 'chat' | 'review' | 'beside-projects';
-export type StartReviewChat = (path: string, message: string, title?: string, onStarted?: (sessionId: string) => void, view?: ProjectChatView) => Promise<void>;
+export type ProjectChatRequest = { sessionId: string; requestId: string; employeeId: string; deviceId: string };
+export type ReviewChatStarted = (request: ProjectChatRequest) => void;
+export type StartReviewChat = (path: string, message: string, onStarted?: ReviewChatStarted, view?: ProjectChatView) => Promise<void>;
 
 type Props = {
   employeeId: string;
   deviceId?: string;
   sessionId: string;
+  requestId: string;
   kind: 'demonstration' | 'resolution';
   onResult?(): void;
   onRetry?(): void;
 };
 
-export function ReviewChatProgress({ employeeId, deviceId, sessionId, kind, onResult, onRetry }: Props) {
+export function ReviewChatProgress({ employeeId, deviceId, sessionId, requestId, kind, onResult, onRetry }: Props) {
   const authScope = useProjectReadScope();
-  const readScope = JSON.stringify([authScope, employeeId, deviceId, sessionId, kind]);
+  const readScope = JSON.stringify([authScope, employeeId, deviceId, sessionId, requestId, kind]);
   const [snapshot, setSnapshot] = useState<{ readScope: string; status: string; result?: string; blocked?: boolean; images?: string[] }>();
   const current = snapshot?.readScope === readScope ? snapshot : undefined;
   const finished = !!current?.result;
@@ -40,7 +43,14 @@ export function ReviewChatProgress({ employeeId, deviceId, sessionId, kind, onRe
           (deviceId && chat.sessionContext?.deviceId !== deviceId)) return;
         const pattern = kind === 'demonstration' ? /^Demonstration (complete|blocked):[ \t]*([\s\S]*)$/i
           : /^Resolution (resolved|still conflicting):[ \t]*([\s\S]*)$/i;
-        const finals = chat.messages.filter(message => message.role === 'assistant' && !message.hidden &&
+        const request = chat.messages.findIndex(message => message.role === 'user' && !message.hidden && message.status !== 'queued' &&
+          message.content?.trimEnd().endsWith(`\n\nProject action request: ${requestId}`));
+        if (request < 0) return;
+        const nextRequest = chat.messages.findIndex((message, index) => index > request && message.role === 'user' && !message.hidden && message.status !== 'queued');
+        const waiting = nextRequest < 0 && !!chat.pausedAction &&
+          new Date(chat.pausedAction.createdAt).getTime() >= new Date(chat.messages[request].timestamp).getTime();
+        const finals = chat.messages.slice(request + 1, nextRequest < 0 ? undefined : nextRequest)
+          .filter(message => message.role === 'assistant' && !message.hidden &&
           (message.messageType === 'message' || message.finalized === true));
         const final = finals.at(-1)?.content?.trim();
         const report = kind === 'demonstration' ? pattern.exec(final ?? '')
@@ -51,14 +61,14 @@ export function ReviewChatProgress({ employeeId, deviceId, sessionId, kind, onRe
           .filter(([, , url]) => url.startsWith(assetPrefix));
         const images = [...new Set(assets.filter(([, image, url]) => image && isSessionProofImagePath(url)).map(([, , url]) => url))];
         const hasVisualProof = images.length > 0 || assets.some(([, image, url]) => !image && /\.(?:mp4|webm|mov)(?:[?#]|$)/i.test(url));
-        const blocked = kind === 'demonstration' && !!final && !chat.pausedAction &&
+        const blocked = kind === 'demonstration' && !!final && !waiting &&
           (report?.[1].toLowerCase() !== 'complete' || !hasVisualProof);
-        const status = chat.pausedAction ? 'Waiting for input' : blocked ? 'Demonstration blocked'
+        const status = waiting ? 'Waiting for input' : blocked ? 'Demonstration blocked'
           : report ? (kind === 'demonstration' ? 'Demonstration complete' : `Agent reports: ${report[1].toLowerCase()}`)
           : 'Chat started · awaiting result';
         const blockedResult = report?.[1].toLowerCase() === 'complete' ?
           `No visual proof from this demonstration chat was provided.\n\n${result ?? ''}` : result || final;
-        setSnapshot({ readScope, status, blocked, images: kind === 'demonstration' && !blocked && !chat.pausedAction ? images : undefined, result: chat.pausedAction ? undefined
+        setSnapshot({ readScope, status, blocked, images: kind === 'demonstration' && !blocked && !waiting ? images : undefined, result: waiting ? undefined
           : blocked ? blockedResult : report ? result || status : undefined });
       } catch {
         if (live) setSnapshot({ readScope, status: 'Chat started · reconnecting' });
@@ -68,7 +78,7 @@ export function ReviewChatProgress({ employeeId, deviceId, sessionId, kind, onRe
     };
     void check();
     return () => { live = false; clearTimeout(timer); };
-  }, [deviceId, employeeId, finished, kind, readScope, sessionId]);
+  }, [deviceId, employeeId, finished, kind, readScope, requestId, sessionId]);
   useEffect(() => { if (finished) onResult?.(); }, [finished, onResult]);
 
   return <div className="min-w-0 space-y-1 text-xs">

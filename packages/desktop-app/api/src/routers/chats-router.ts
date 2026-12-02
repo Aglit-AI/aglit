@@ -1668,10 +1668,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       focus,
       autoApproveTools,
       workingDirectory,
+      projectOncallId,
     } = req.body ?? {};
     const focusRequested = parseSessionFocusFlag(focus);
     const authenticatedRemoteAuth = readAuthenticatedInitRemoteAuth(req);
-    const replayKey = initSessionReplayKey(
+    if (projectOncallId !== undefined && (userInitiated !== true || (
+      (req.headers[REMOTE_ACCESS_REQUEST_HEADER] === '1' || req.originalUrl.includes('/remote-access/')) && !authenticatedRemoteAuth?.userEmail
+    ))) {
+      return res.status(403).json({ error: 'An authenticated project owner must open the Oncall chat.' });
+    }
+    const replayKey = projectOncallId !== undefined ? null : initSessionReplayKey(
       req.body?.clientRequestId, authenticatedRemoteAuth?.userEmail ?? '', normalizedEmployeeId
     );
     const replay = replayKey ? initSessionReplays.get(replayKey) : undefined;
@@ -1691,6 +1697,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         remotelyInitiated,
         autoApproveTools,
         workingDirectory,
+        projectOncallId,
         remoteAuth: authenticatedRemoteAuth,
       },
       {

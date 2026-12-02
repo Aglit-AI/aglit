@@ -6,7 +6,7 @@ import { createProjectReadCache, projectReadScope, useProjectReadScope } from '.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { p1_systemTools } from '../../../generated/tool-client';
-import { ReviewChatProgress, type StartReviewChat } from './ReviewChatProgress';
+import { ReviewChatProgress, type ProjectChatRequest, type StartReviewChat } from './ReviewChatProgress';
 
 type Conflict = { path: string; reason: string; kind: 'merge' | 'local' | 'lease' };
 type Status = {
@@ -90,7 +90,7 @@ function ScopedProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStart
   const [notice, setNotice] = useState('');
   const [result, setResult] = useState<SyncResult>();
   const [refresh, setRefresh] = useState(0);
-  const [resolutionChat, setResolutionChat] = useState<string>();
+  const [resolutionChat, setResolutionChat] = useState<ProjectChatRequest>();
   const refreshAfterResolution = useCallback(() => {
     setResult(undefined);
     setRefresh(value => value + 1);
@@ -161,7 +161,7 @@ function ScopedProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStart
   const conflictRef = result?.merging ?? `origin/${status?.base_branch ?? 'master'}`;
   const resolve = () => run('resolve', async () => {
     if (!status || !onStartProjectChat) return;
-    await onStartProjectChat(path, resolvePrompt(status, conflicts, conflictRef), 'Resolve sync conflicts', setResolutionChat, 'review');
+    await onStartProjectChat(path, resolvePrompt(status, conflicts, conflictRef), setResolutionChat, 'review');
   });
   if (!status) return error ? <p role="alert" className="text-xs text-[var(--aglit-color-secondary)]">Checkout status unavailable: {error}</p>
     : <div aria-hidden="true" className="h-[74px] animate-pulse rounded-lg bg-[var(--aglit-color-raised)]" />;
@@ -207,7 +207,7 @@ function ScopedProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStart
         : <p className="text-[var(--aglit-color-secondary)]">Resolve these in a chat on the project computer.</p>)}
       <p className="text-[var(--aglit-color-secondary)]">The agent leases only these files; everyone else keeps committing.</p>
     </div>}
-    {resolutionChat && <ReviewChatProgress key={resolutionChat} employeeId={employeeId} deviceId={deviceId} sessionId={resolutionChat} kind="resolution" onResult={refreshAfterResolution} />}
+    {resolutionChat && <ReviewChatProgress key={resolutionChat.requestId} {...resolutionChat} kind="resolution" onResult={refreshAfterResolution} />}
     {status.leases.length > 0 && <div>
       <p className="font-semibold">Sync in progress</p>
       {status.leases.map(lease => <p key={lease.id} className="break-all text-[var(--aglit-color-secondary)]">{lease.owner}: {lease.paths.slice(0, 5).join(', ')}{lease.paths.length > 5 ? ` +${lease.paths.length - 5}` : ''} (until {new Date(lease.expires_at).toLocaleTimeString()})</p>)}
