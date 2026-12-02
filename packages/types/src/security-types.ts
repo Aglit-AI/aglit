@@ -255,6 +255,31 @@ export const isTaskLifecycleAction = (value: unknown): value is TaskLifecycleAct
 
 export const TASK_CONTINUE_MESSAGE = 'Continue where you left off';
 
+export interface TaskNotificationSpecV1 {
+  version: 1;
+  destination: 'task';
+  actions: { kind: TaskLifecycleAction | 'continue_task'; label: string }[];
+}
+
+export function readTaskNotificationSpec(value: unknown): TaskNotificationSpecV1 | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const spec = value as Record<string, unknown>;
+  if (Object.keys(spec).length !== 3 || spec.version !== 1 || spec.destination !== 'task' ||
+      !Array.isArray(spec.actions) || spec.actions.length < 1 || spec.actions.length > 4) return null;
+  const actions: TaskNotificationSpecV1['actions'] = [];
+  for (const candidate of spec.actions) {
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate) ||
+        Object.keys(candidate).length !== 2) return null;
+    const { kind, label } = candidate as Record<string, unknown>;
+    if ((!isTaskLifecycleAction(kind) && kind !== 'continue_task') ||
+        typeof label !== 'string' || !label || label.trim() !== label || label.length > 48 ||
+        /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/.test(label) ||
+        actions.some(action => action.kind === kind)) return null;
+    actions.push({ kind, label });
+  }
+  return { version: 1, destination: 'task', actions };
+}
+
 /** Categories define which action buttons appear for notification types. */
 export type PushNotificationCategory =
   | 'tool_approval'

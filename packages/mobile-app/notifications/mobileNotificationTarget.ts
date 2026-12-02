@@ -1,7 +1,7 @@
 import { parseDeepLink } from '../links/mobileDeepLinks';
 import type { PipelineNavigationTarget, TaskNavigationTarget } from '../types/mobileApp';
 import {
-  isTaskLifecycleAction, readChatSessionTarget, RuntimeApiEndpoint, TASK_CONTINUE_MESSAGE, type ChatModeParam, type ChatSessionTarget,
+  isTaskLifecycleAction, readChatSessionTarget, readTaskNotificationSpec, RuntimeApiEndpoint, TASK_CONTINUE_MESSAGE, type ChatModeParam, type ChatSessionTarget,
   type createRuntimeApiClient, type SessionConversation, type SessionMessageAttachment,
 } from '@aglit-ai/types';
 
@@ -209,6 +209,10 @@ export function readMobileNotificationAction(
     const taskId = readNonEmptyString(data, 'taskId');
     if ((type !== 'task_created' && type !== 'task_updated') || data.pipelineId !== undefined ||
         !taskId || !/^[A-Za-z0-9._:-]{1,200}$/.test(taskId)) return null;
+    if (data.notificationSpec !== undefined && (!scope ||
+        !readTaskNotificationSpec(data.notificationSpec)?.actions.some(action => action.kind === actionIdentifier))) {
+      return null;
+    }
     if (actionIdentifier === 'continue_task') {
       if (!scope) return null;
       return { kind: 'reply', target: { ...scope, mode: 'chat', audit: false, loginToken: null }, text: TASK_CONTINUE_MESSAGE };

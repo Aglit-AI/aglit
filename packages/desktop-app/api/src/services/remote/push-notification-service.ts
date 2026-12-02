@@ -3,7 +3,7 @@ import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/install
 import { resolveNotificationSessionScope, resolveLocalAttentionOwner } from './notification-session-scope';
 import { preparePrivatePushPayload } from './private-push-payload';
 import { subscribeMobileSignInNotifications } from './mobile-sign-in-notification';
-import { createClarificationNotificationSpec } from './notification-spec';
+import { createClarificationNotificationSpec, createTaskNotificationSpec } from './notification-spec';
 import { RemoteSessionService } from './remote-session-service';
 import { resolveTrustedNotificationRecipient } from './trusted-notification-recipient';
 import type {
@@ -2228,8 +2228,10 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
           deviceId: notificationDeviceId,
             })
       : null;
+    const notificationSpec = createTaskNotificationSpec(taskId, options.sessionId);
     const sensitivePayload = {
       type: 'task_created',
+      ...(notificationSpec ? { notificationSpec } : {}),
       ...(actionCredential ? notificationActionCredentialPayload(actionCredential) : {}),
       title,
       body,
@@ -2370,6 +2372,7 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
       attentionKind: options.attentionKind,
       ...notificationProofImagePayload(options.imageUrl),
     };
+    const notificationSpec = createTaskNotificationSpec(taskId, options.sessionId);
     return this.sendToUser(
       accessToken,
       {
@@ -2383,6 +2386,7 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
       },
       {
         ...commonData,
+        ...(notificationSpec ? { notificationSpec } : {}),
         ...(actionCredential ? notificationActionCredentialPayload(actionCredential) : {}),
       }
     );
