@@ -921,6 +921,38 @@ export function useCreateTask(scope?: TaskActionScope, ready = true, directoryEr
   });
 }
 
+type TaskCompletionScope = { deviceId?: string; employeeId?: string; sessionId?: string };
+type TaskCompletionRecord = Pick<ApiTask, 'id'> & {
+  reassignment?: { status?: string; destination?: TaskCompletionScope };
+};
+
+async function resolveTaskCompletionScope(taskId: string, initial: TaskCompletionScope): Promise<TaskCompletionScope> {
+  let scope = initial;
+  const visited = new Set<string>();
+  for (let hop = 0; hop < 8; hop++) {
+    const key = JSON.stringify([scope.deviceId, scope.employeeId, scope.sessionId]);
+    if (visited.has(key)) break;
+    visited.add(key);
+    const result = await executeTool({
+      toolName: 'p1_task', args: { action: 'get', taskId }, ...scope, persistExecution: false,
+      x_aglit_ai_tool_reason: 'Verify the current task owner before completing it from Console',
+    });
+    const task = (result.data as { task?: TaskCompletionRecord } | undefined)?.task;
+    if (!result.success || task?.id !== taskId) {
+      throw new Error(result.error || 'The current task owner could not be verified.');
+    }
+    const transfer = task.reassignment;
+    if (transfer?.status !== 'committed' && transfer?.status !== 'completed') return scope;
+    const destination = transfer.destination;
+    if (!destination || ![destination.deviceId, destination.employeeId, destination.sessionId].every(
+      value => typeof value === 'string' && value.trim()
+    )) break;
+    // Reauthorize each receiving task on its own computer before submitting the human action there.
+    scope = { deviceId: destination.deviceId, employeeId: destination.employeeId, sessionId: destination.sessionId };
+  }
+  throw new Error('The reassigned task’s current owner could not be verified.');
+}
+
 export function useUpdateTask(scope?: TaskActionScope, ready = true, directoryError?: unknown) {
   const queryClient = useQueryClient();
   const identity = useTaskQueryIdentity(scope?.deviceId);
@@ -950,12 +982,17 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true, directoryEr
         }
       }
       const mutationScope = requireMutationScope();
-      const target = { deviceId: deviceId ?? mutationScope?.deviceId, employeeId: employeeId ?? mutationScope?.employeeId };
+      const target = { deviceId: deviceId ?? mutationScope?.deviceId, employeeId: employeeId ?? mutationScope?.employeeId, sessionId };
       const updateScope = { ...updates } as Record<string, unknown>;
       delete updateScope.workspaceId;
       delete updateScope.defaultWorkspaceId;
       const { nextRunAt, priority, resolution, resolutionNote, projectColor, completionArtifacts, ...toolUpdates } =
         updateScope as UpdateTaskRequest;
+      // Send human completion directly as a Console action. A peer-forwarded update
+      // lacks the authenticated viewer context that carries the person's decision.
+      const completionScope = updates.status === 'completed' && resolution === 'completed'
+        ? await resolveTaskCompletionScope(taskId, target) : target;
+      requireMutationScope();
       const result = await executeTool({
         toolName: 'p1_task',
         args: {
@@ -973,20 +1010,17 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true, directoryEr
               }
             : {}),
         } as P1TaskInput,
-        ...mutationScope,
+        ...completionScope,
         x_aglit_ai_tool_reason: 'Update task from Console',
-        ...(sessionId ? { sessionId } : {}),
-        ...(deviceId ? { deviceId } : {}),
-        ...(employeeId ? { employeeId } : {}),
       });
       const updateData = result.data as { task?: ApiTask } | undefined;
       if (!result.success || !updateData?.task) {
         throw new Error(result.error || 'Failed to update task');
       }
-      const task = normalizeTask(updateData.task, target);
+      const task = normalizeTask(updateData.task, completionScope);
       if (task.id === taskId && updates.status !== undefined &&
           (task.status === 'completed' || task.status === 'cancelled')) {
-        applyTaskLifecycleReceipt(queryClient, identity.key, target, taskId, current =>
+        applyTaskLifecycleReceipt(queryClient, identity.key, completionScope, taskId, current =>
           toTimestamp(task.updatedAt) < toTimestamp(current.updatedAt) ? current : {
             ...current, status: task.status, resolution: task.resolution, resolutionNote: task.resolutionNote,
             updatedAt: task.updatedAt, nextRunAt: task.nextRunAt,
