@@ -1,6 +1,8 @@
 import { buildRemoteChatReturnRoute } from '../../../utils/remoteChatReturnRoute';
+import { withNextHistoryDepth } from '../../../utils/appHistoryDepth';
 import { buildAppChatUrl, navigateWithinApp } from '../../../utils/appNavigation';
 import { hasNativeLocalChatRead } from '../../../utils/warmChatRead';
+import { useChatCompanionPageStore } from '../../../stores/chatCompanionPageStore';
 import { usePageStore } from '../../../stores/pageStore';
 import { useRemoteRouteStore } from '../../../stores/remoteRouteStore';
 import {
@@ -130,10 +132,28 @@ export async function leaveMiniChatSession(
   chat: MiniChatDescriptor,
   options?: { close?: boolean }
 ): Promise<void> {
+  const route = useRemoteRouteStore.getState();
+  const companion = options?.close ? useChatCompanionPageStore.getState() : null;
+  const companionPage = companion?.pages[chat.sessionId];
   if (options?.close) {
-    if (!(await useWebChatDockStore.getState().closeChat(chat.sessionId, chat))) return;
+    // Fullscreen launches, including Ask Oncall, can have no dock entry to dismiss.
+    await useWebChatDockStore.getState().closeChat(chat.sessionId, chat);
+    const currentRoute = useRemoteRouteStore.getState();
+    if (currentRoute.sessionId !== chat.sessionId || currentRoute.deviceId !== route.deviceId ||
+        currentRoute.employeeId !== route.employeeId) return;
   }
-  const returnView = resolveReturnView(chat);
+  if (companionPage === 'projects' && typeof window !== 'undefined') {
+    const query = new URLSearchParams();
+    const view = companion?.projectViews[chat.sessionId];
+    if (view) query.set('view', view);
+    const state = withNextHistoryDepth({
+      aglitRemoteRouteScope: { deviceId: chat.deviceId, employeeId: chat.employeeId, sessionId: null },
+    });
+    window.history.pushState(state, '', query.size ? `/projects?${query}` : '/projects');
+    window.dispatchEvent(new Event('aglit:remote-url-changed'));
+    return;
+  }
+  const returnView = companionPage === 'tasks' ? 'tasks' : resolveReturnView(chat);
   useRemoteRouteStore.getState().pushRoute(buildRemoteChatReturnRoute(chat, returnView));
   usePageStore.getState().setCurrentView(returnView);
 }
