@@ -273,7 +273,10 @@ aglit access disable
 ```
 
 Anywhere Access controls whether other devices can reach this computer.
-Enabling it requires sign-in and local approval.
+The CLI opens the local system approval dialog on the computer being enabled.
+Approve it there, then wait for the terminal to verify the device connection.
+Run `aglit access codes` on that computer when another device requests a
+verification code.
 
 ### Desktop
 
@@ -285,6 +288,79 @@ aglit desktop capture > screen.jpg
 
 Check or grant screen-control permissions with `status` and `setup`.
 `capture` writes a JPEG from the running Desktop to standard output.
+
+### VM
+
+Use the Aglit CLI on the physical computer with Aglit Desktop installed.
+VM commands use the local Desktop profile selected by your CLI environment.
+Apple silicon uses macOS Virtualization. Windows 11 x64 uses Windows Hypervisor
+Platform and OpenVMM. Windows may ask you to confirm its license terms,
+approve automatic sign-in in the VM, or select the verified Windows ISO.
+
+```sh
+aglit vm list
+aglit vm init
+aglit vm init --new --name "Design"
+aglit vm VM_ID init
+aglit vm start VM_ID
+aglit vm view VM_ID
+aglit vm ssh VM_ID
+aglit vm ssh VM_ID --command whoami
+aglit vm stop VM_ID
+```
+
+- `aglit vm init` creates and initializes a VM when the profile is empty. It
+  reuses the VM when the profile contains exactly one. Use `--name` to name the
+  first VM or `--new --name NAME` to add another. Repeating the same new name
+  resumes that VM. With several VMs, use `aglit vm VM_ID init`.
+- `aglit vm VM_ID init` starts the specified VM if necessary and runs its
+  guest setup. It uses the existing guest installation, enrollment and
+  supported permissions. If setup needs attention, open the VM console and
+  retry using the same ID. The VM can sign in to Aglit from inside the guest.
+- `aglit vm view [VM_ID]` opens the running VM's virtual monitor on the
+  physical host. You can open it during first boot, before guest enrollment
+  or Aglit setup. Wait for the hypervisor to start the display if the VM is
+  still being created. The console is live and interactive on macOS and
+  Windows. Windows opens its console after the automated initial boot handoff.
+  Use the Windows console button to send Ctrl+Alt+Delete to the guest.
+- `aglit vm ssh [VM_ID]` opens an SSH session to the original running VM using
+  its enrolled host key. It also accepts `--command COMMAND`.
+- `aglit vm start [VM_ID]` boots or resumes the selected VM. `aglit vm stop
+  [VM_ID]` stops it and keeps its files. On macOS, stop saves the VM state.
+  You can omit the ID for these commands, view or SSH when your profile
+  contains exactly one VM. Run `aglit vm list` to find the exact ID.
+
+To set up the account in the guest, run the commands below inside it. Use
+`aglit` for a standard Desktop installation. A guest initialized by `aglit vm
+VM_ID init` already has a private CLI. Use its existing launcher from the
+guest's terminal or after connecting with `aglit vm ssh VM_ID`.
+
+On macOS:
+```sh
+guest="$HOME/Library/Application Support/Aglit Customer Guest"
+aglit() { "$guest/host-transport-v1/node" "$guest/cli-installation/cli-launcher.cjs" "$@"; }
+```
+
+In Windows PowerShell:
+```powershell
+$guest = Join-Path $env:LOCALAPPDATA 'Aglit Customer Guest'
+function aglit { & "$guest\host-transport-v1\node.exe" "$guest\cli-installation\cli-launcher.cjs" @args }
+```
+
+```sh
+aglit init --auth-provider email --account OWNER_EMAIL --anywhere-access
+aglit access status --json
+aglit teams init --name "Operations" --json
+aglit teams invite MEMBER_EMAIL --team TEAM_ID
+```
+
+Enter the emailed code in the terminal. Approve Anywhere Access in the guest's
+system dialog when it appears. The Desktop runtime stays in the background.
+Use the team ID that the CLI returns. If device verification is required,
+follow the existing one-time code flow in [Teams](#teams).
+
+These commands manage VMs in the direct Desktop catalog. Store-created Mini
+Computers still use their existing app while their migration is qualified.
 
 ### SSH
 
@@ -339,13 +415,46 @@ device descriptor or attach an existing device by its ID.
 ```sh
 aglit teams list
 aglit teams init --name "Operations"
+aglit teams assign TEAM_ID
 aglit teams invite EMAIL --team TEAM_ID
 aglit teams enroll --team TEAM_ID
 aglit teams enroll --team TEAM_ID --codes-file team-codes.json
 ```
 
+`aglit teams list` shows the signed-in account's memberships. During interactive
+`aglit init` with Anywhere Access connected, choose from the teams where you can
+register computers, including Personal Team. Choosing a team changes this
+computer's registration, not your other team memberships.
+
+`aglit teams init --name "Operations"` creates a team and registers the
+computer running the command. Run it only from the computer you want to register.
+
 For enrollment, request a security code, then save the selected computer ID
 and its code in a private JSON file.
+
+### Transfer a computer to another owner
+
+Use the original computer and the current owners of both teams. Sign the
+source owner out on that computer to revoke its old access, then sign in as the
+destination owner. Run these commands in order.
+
+```sh
+# On the computer being transferred, signed in as the destination owner
+aglit teams transfer request --source-team SOURCE_TEAM_ID --team DESTINATION_TEAM_ID
+
+# On a computer signed in as the source owner
+aglit teams transfer approve REQUEST_ID --device DEVICE_ID --to OWNER_EMAIL --fingerprint FINGERPRINT
+
+# On the computer being transferred
+aglit teams transfer finish --team DESTINATION_TEAM_ID
+```
+
+Confirm the device ID and fingerprint shown on the original computer before
+approving. Use `--leave-source-without-manager` for the approval if this computer manages
+the source team and you want to keep that team without a manager. The transfer
+keeps the original computer ID and leaves each team's membership and history in
+its original team. The request is valid for 30 minutes. Finish reports whether
+the computer's remote connection is available.
 
 ### Repos
 

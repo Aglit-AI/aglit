@@ -616,7 +616,12 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
         let displayValue = VZVirtualMachineView(frame:NSRect(x:0,y:0,width:CGFloat(try number("displayWidth",640,4096)),height:CGFloat(try number("displayHeight",480,4096))))
         displayValue.automaticallyReconfiguresDisplay = false
         displayValue.virtualMachine = machineValue
-        let displayHost = NSWindow(contentRect:displayValue.frame,styleMask:.borderless,backing:.buffered,defer:false)
+#if AGLIT_DIRECT_DESKTOP_VM
+        let style: NSWindow.StyleMask = [.titled,.closable,.miniaturizable,.resizable]
+#else
+        let style: NSWindow.StyleMask = .borderless
+#endif
+        let displayHost = NSWindow(contentRect:displayValue.frame,styleMask:style,backing:.buffered,defer:false)
         displayHost.isReleasedWhenClosed = false; displayHost.contentView = displayValue
         // Attach the view to a retained window without presenting a host console.
         displayWindow = displayHost
@@ -750,8 +755,20 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
                     let packet = self.control.prefix(upTo:end); self.control.removeSubrange(...end)
                     do {
                         let value = try frame(Data(packet),keys:["kind","nonce","action"])
-                        try require(value["kind"] == "aglit-mac-store-engine-control-v1" && value["nonce"] == self.nonce && value["action"] == "suspend")
+                        try require(value["kind"] == "aglit-mac-store-engine-control-v1" && value["nonce"] == self.nonce)
                         try parentContext(); try require(getppid() == self.parent,.context)
+#if AGLIT_DIRECT_DESKTOP_VM
+                        if value["action"] == "view" {
+                            guard !self.suspending, self.vm?.state == .running, let window = self.displayWindow,
+                                  NSApp.setActivationPolicy(.regular) else { emit("view-unavailable"); continue }
+                            window.title = "Aglit Mini Computer"
+                            window.makeKeyAndOrderFront(nil)
+                            NSApp.activate(ignoringOtherApps:true)
+                            emit(window.isVisible ? "view-ready" : "view-unavailable")
+                            continue
+                        }
+#endif
+                        try require(value["action"] == "suspend")
                         self.suspend()
                     } catch { emit("refused",error as? EngineFailure ?? .input) }
                 }

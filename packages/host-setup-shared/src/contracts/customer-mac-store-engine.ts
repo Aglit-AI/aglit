@@ -47,14 +47,14 @@ export function macStoreEngineCodePrefix(bytes: Buffer): Readonly<{bytes:number;
 }
 
 export interface MacStoreEngineEvent {
-  readonly kind:'aglit-mac-store-engine-event-v1';readonly phase:'oauth-library-ready'|'image-recovered'|'image-ready'|'context-ready'|'starting'|'restoring'|'running'|'suspended'|'stopped'|'failed'|'refused';
+  readonly kind:'aglit-mac-store-engine-event-v1';readonly phase:'oauth-library-ready'|'image-recovered'|'image-ready'|'context-ready'|'starting'|'restoring'|'running'|'view-ready'|'view-unavailable'|'suspended'|'stopped'|'failed'|'refused';
   readonly pid:number;readonly code?:string;
 }
 export function parseMacStoreEngineEvent(value:unknown):Readonly<MacStoreEngineEvent> {
   const v=value as MacStoreEngineEvent,failure=v?.phase==='failed'||v?.phase==='refused';
   if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).sort().join(',')!==(failure?'code,kind,phase,pid':'kind,phase,pid')||
     v.kind!=='aglit-mac-store-engine-event-v1'||!Number.isSafeInteger(v.pid)||v.pid<2||v.pid>2147483647||
-    !['oauth-library-ready','image-recovered','image-ready','context-ready','starting','restoring','running','suspended','stopped','failed','refused'].includes(v.phase)||
+    !['oauth-library-ready','image-recovered','image-ready','context-ready','starting','restoring','running','view-ready','view-unavailable','suspended','stopped','failed','refused'].includes(v.phase)||
     (failure&&!(typeof v.code==='string'&&['MAS_VM_INPUT_INVALID','MAS_VM_CONTEXT_REQUIRED','MAS_VM_CUSTODY_REQUIRED','MAS_VM_CONFIGURATION_INVALID','MAS_VM_START_FAILED','MAS_VM_SUSPEND_FAILED','MAS_VM_STORAGE_REQUIRED'].includes(v.code))))
     throw Error('Closed native App Store engine event required');
   return Object.freeze({...v});

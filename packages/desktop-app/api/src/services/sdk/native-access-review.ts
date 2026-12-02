@@ -13,6 +13,33 @@ type Review = (entry: PendingApprovalEntry, approvals: PausedToolService) => Pro
 const native = globalThis as typeof globalThis & { __aglitAccessReviews?: WeakMap<Request, Review> };
 export const nativeAccessReviews = native.__aglitAccessReviews ??= new WeakMap<Request, Review>();
 
+export async function confirmNativeAccessChange(input: {
+  enable: boolean;
+  email: string;
+  settings: SystemSettingsService;
+  approvalId: string;
+  beforeDecision(): Promise<void>;
+  parent?: BrowserWindow;
+  signal?: AbortSignal;
+}): Promise<boolean> {
+  const verb = input.enable ? 'Enable' : 'Disable';
+  const options: Electron.MessageBoxOptions = {
+    type: 'question', buttons: ['Cancel', verb], defaultId: 0, cancelId: 0, signal: input.signal,
+    message: verb + ' Anywhere Access on this computer?',
+    detail: 'Signed in as ' + input.email + '. ' + (input.enable
+      ? 'Approved devices will be able to connect remotely.' : 'Remote connections will be disabled.'),
+  };
+  await input.beforeDecision();
+  const result = await (input.parent ? dialog.showMessageBox(input.parent, options) : dialog.showMessageBox(options));
+  if (result.response !== 1) return false;
+  await input.beforeDecision();
+  const biometric = await requireBiometricToolApproval({ cacheKey: input.approvalId, reason: verb + ' Anywhere Access',
+    systemSettingsService: input.settings });
+  if (!biometric.success) throw Error('Owner authentication required.');
+  await input.beforeDecision();
+  return true;
+}
+
 export async function prepareNativeAccessReview(contents: WebContents, ownsFrame: () => boolean,
   employeeId: string, sessionId: string, enable: boolean): Promise<Review> {
   const storage = container.resolve<FileStorageManager>('StorageManager');
@@ -43,19 +70,11 @@ export async function prepareNativeAccessReview(contents: WebContents, ownsFrame
       await check();
       const parent = BrowserWindow.fromWebContents(contents);
       if (!parent || parent.isDestroyed()) throw Error('Original application window unavailable.');
-      const verb = enable ? 'Enable' : 'Disable';
-      const result = await dialog.showMessageBox(parent, { type: 'question', buttons: ['Cancel', verb],
-        defaultId: 0, cancelId: 0, message: verb + ' Anywhere Access on this computer?',
-        detail: 'Signed in as ' + original.email + '. ' + (enable
-          ? 'Approved devices will be able to connect remotely.' : 'Remote connections will be disabled.') });
-      if (result.response !== 1) {
+      if (!await confirmNativeAccessChange({ enable, email: original.email, settings, approvalId: entry.id,
+        beforeDecision: check, parent })) {
         await employees.rejectPendingTool(employeeId, entry.id, 'Cancelled in local settings.');
         return;
       }
-      await check();
-      const biometric = await requireBiometricToolApproval({ cacheKey: entry.id, reason: verb + ' Anywhere Access',
-        systemSettingsService: settings });
-      if (!biometric.success) throw Error('Owner authentication required.');
       await employees.approvePendingTool(employeeId, entry.id, undefined, {
         beforeDecision: check, validate: current => {
           if (current !== pending || !ownsFrame()) throw Error('Original access request unavailable.');

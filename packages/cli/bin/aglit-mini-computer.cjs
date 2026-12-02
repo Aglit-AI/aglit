@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 'use strict';
-// Native Host entry. Account and team commands use the same parser and
+// Enrolled guest entry. Account and team commands use the same parser and
 // original VM profile as the installed CLI, while lifecycle commands keep their own contract.
-if (['init', 'access', 'teams'].includes(process.argv[2])) {
+if (['init', 'access', 'teams', '--help', '-h'].includes(process.argv[2])) {
   process.env.AGLIT_CLI_MINI_COMPUTER = '1';
-  require('./aglit.cjs');
+  require('./aglit.cjs').run();
   return;
 }
 const {parseArgs} = require('node:util');
@@ -16,7 +16,7 @@ if (!['install','start','run','status','update','updates'].includes(command) || 
     values.check && command !== 'update' || values['accept-unsigned-windows'] && !['install','run'].includes(command))
   throw Error('Use the native mini computer install, start, run, status, update or updates command');
 process.env.AGLIT_CLI_MINI_COMPUTER = '1';
-if (!['start','run'].includes(command)) require('./aglit.cjs');
+if (!['start','run'].includes(command)) require('./aglit.cjs').run();
 else {
   if (command === 'start' && (values.channel !== undefined || values.check || values['accept-unsigned-windows'])) throw Error('Mini computer start accepts only --json');
   const installation = require('../src/installation.cjs'), updates = require('../src/updates.cjs');

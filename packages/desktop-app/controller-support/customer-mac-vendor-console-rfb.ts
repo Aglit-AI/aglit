@@ -50,10 +50,12 @@ class RfbReader {
 }
 
 export interface VendorConsoleEndpoint { host: '127.0.0.1'; port: number; password: Buffer }
+export type VmConsoleEndpoint = VendorConsoleEndpoint |
+  { kind: 'openvmm'; host: '127.0.0.1'; port: number; password?: never };
 export interface VendorConsoleTransportAuthority {
   signal: AbortSignal;
   assertLive(): Promise<void>;
-  /** Native consumer proves this exact accepted socket belongs to its held Tart process. */
+  /** Native consumer proves this exact accepted socket belongs to its held hypervisor process. */
   assertConnected(localPort: number, remotePort: number): Promise<void>;
 }
 
@@ -68,13 +70,15 @@ export class VendorConsoleRfb {
   width = 0; height = 0;
   private closed = false;
   private abort = () => this.close();
-  private constructor(private socket: Socket, private authority: VendorConsoleTransportAuthority) {
+  private constructor(private socket: Socket, private authority: VendorConsoleTransportAuthority, private openvmm: boolean) {
     this.reader = new RfbReader(socket); authority.signal.addEventListener('abort', this.abort, { once: true });
     if (authority.signal.aborted) this.close();
   }
-  static async connect(endpoint: VendorConsoleEndpoint, authority: VendorConsoleTransportAuthority): Promise<VendorConsoleRfb> {
+  static async connect(endpoint: VmConsoleEndpoint, authority: VendorConsoleTransportAuthority): Promise<VendorConsoleRfb> {
+    const openvmm = 'kind' in endpoint && endpoint.kind === 'openvmm';
     if (endpoint.host !== '127.0.0.1' || !Number.isSafeInteger(endpoint.port) || endpoint.port < 1024 || endpoint.port > 65535 ||
-      !Buffer.isBuffer(endpoint.password) || !endpoint.password.length || endpoint.password.length > 256 || authority.signal.aborted) {
+      (openvmm ? endpoint.password !== undefined : !Buffer.isBuffer(endpoint.password) || !endpoint.password.length || endpoint.password.length > 256) ||
+      authority.signal.aborted) {
       if (Buffer.isBuffer(endpoint.password)) endpoint.password.fill(0); throw unavailable();
     }
     let client: VendorConsoleRfb | undefined;
@@ -82,7 +86,7 @@ export class VendorConsoleRfb {
       await authority.assertLive();
       if (authority.signal.aborted) throw unavailable();
       const socket = createConnection({ host: '127.0.0.1', port: endpoint.port, family: 4 }); socket.setNoDelay(true);
-      client = new VendorConsoleRfb(socket, authority);
+      client = new VendorConsoleRfb(socket, authority, openvmm);
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(fail, 10000);
         const cleanup = () => { clearTimeout(timer); socket.off('connect', ready); socket.off('error', fail); socket.off('close', fail); };
@@ -95,7 +99,7 @@ export class VendorConsoleRfb {
       await authority.assertConnected(socket.localPort, endpoint.port); await authority.assertLive();
       await client.authenticate(endpoint.password); await authority.assertLive(); return client;
     } catch { client?.close(); throw unavailable(); }
-    finally { endpoint.password.fill(0); }
+    finally { endpoint.password?.fill(0); }
   }
   private async write(bytes: Buffer): Promise<void> {
     if (this.closed || this.authority.signal.aborted || this.socket.writableLength > 65536) throw unavailable();
@@ -110,10 +114,33 @@ export class VendorConsoleRfb {
     this.coverage = new Uint8Array(width * height); this.covered = 0;
     this.pointer = { x: Math.min(this.pointer.x, width - 1), y: Math.min(this.pointer.y, height - 1) };
   }
-  private async authenticate(password: Buffer) {
+  private async authenticate(password?: Buffer) {
     const banner = await this.reader.read(12), version = banner.toString('ascii');
-    if (!['RFB 003.008\n', 'RFB 003.007\n', 'RFB 003.003\n'].includes(version)) throw unavailable();
+    if (this.openvmm ? version !== 'RFB 003.008\n' :
+      !['RFB 003.008\n', 'RFB 003.007\n', 'RFB 003.003\n'].includes(version)) throw unavailable();
     await this.write(banner);
+    if (this.openvmm) {
+      // OpenVMM offers local RFB security type 1. connect() proves the listener
+      // and the exact accepted socket before sending any protocol bytes.
+      const count = (await this.reader.read(1))[0];
+      if (!count || count > 16 || !(await this.reader.read(count)).includes(1)) throw unavailable();
+      await this.write(Buffer.from([1]));
+    } else {
+      if (!password) throw unavailable();
+      await this.authenticatePassword(version, password);
+    }
+    if ((await this.reader.read(4)).readUInt32BE() !== 0) throw unavailable();
+    await this.write(Buffer.from([1])); // Shared console connection.
+    const init = await this.reader.read(24), nameBytes = init.readUInt32BE(20);
+    if (nameBytes > 4096) throw unavailable(); this.dimensions(init.readUInt16BE(0), init.readUInt16BE(2));
+    (await this.reader.read(nameBytes)).fill(0);
+    const pixelFormat = Buffer.from([0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 0, 8, 16, 0, 0, 0]);
+    if (this.openvmm) { pixelFormat[14] = 16; pixelFormat[16] = 0; }
+    await this.write(pixelFormat);
+    const encodings = Buffer.alloc(12); encodings[0] = 2; encodings.writeUInt16BE(2, 2); encodings.writeInt32BE(0, 4); encodings.writeInt32BE(-223, 8);
+    await this.write(encodings);
+  }
+  private async authenticatePassword(version: string, password: Buffer) {
     if (version === 'RFB 003.003\n') {
       const security = await this.reader.read(4); if (security.readUInt32BE() !== 2) throw unavailable();
     } else {
@@ -132,15 +159,6 @@ export class VendorConsoleRfb {
       response = Buffer.concat([cipher.update(challenge), cipher.final()]);
       if (response.length !== 16) throw unavailable(); await this.write(response);
     } finally { password.fill(0); key.fill(0); challenge.fill(0); response?.fill(0); }
-    if ((await this.reader.read(4)).readUInt32BE() !== 0) throw unavailable();
-    await this.write(Buffer.from([1])); // Shared console connection; never displace another viewer.
-    const init = await this.reader.read(24), nameBytes = init.readUInt32BE(20);
-    if (nameBytes > 4096) throw unavailable(); this.dimensions(init.readUInt16BE(0), init.readUInt16BE(2));
-    (await this.reader.read(nameBytes)).fill(0);
-    // Raw little-endian RGBX. Clipboard, compression and cursor extensions are not requested.
-    await this.write(Buffer.from([0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 0, 8, 16, 0, 0, 0]));
-    const encodings = Buffer.alloc(12); encodings[0] = 2; encodings.writeUInt16BE(2, 2); encodings.writeInt32BE(0, 4); encodings.writeInt32BE(-223, 8);
-    await this.write(encodings);
   }
   async frame(): Promise<Buffer | undefined> {
     await this.authority.assertLive();
@@ -169,7 +187,12 @@ export class VendorConsoleRfb {
             const start = (y + row) * this.width + x;
             raw.copy(this.pixels, start * 4, row * width * 4, (row + 1) * width * 4);
             for (let pixel = start; pixel < start + width; pixel++) {
-              if (!this.coverage[pixel]) { this.coverage[pixel] = 1; this.covered++; } this.pixels[pixel * 4 + 3] = 255;
+              if (!this.coverage[pixel]) { this.coverage[pixel] = 1; this.covered++; }
+              const at = pixel * 4;
+              if (this.openvmm) {
+                const blue = this.pixels[at]; this.pixels[at] = this.pixels[at + 2]; this.pixels[at + 2] = blue;
+              }
+              this.pixels[at + 3] = 255;
             }
           }
         } finally { raw.fill(0); }

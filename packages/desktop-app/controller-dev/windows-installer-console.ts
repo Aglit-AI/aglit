@@ -2,10 +2,11 @@ import {BrowserWindow,nativeImage,app} from 'electron';
 import net from 'node:net';
 import path from 'node:path';
 import {execFile} from 'node:child_process';
+import { openCustomerVendorConsole } from '../controller-support/customer-mac-vendor-console';
 import type {CustomerWindowsInstallerConsoleContext} from '../controller-support/customer-windows-guest-custody';
 
-// Native owner/peer proof is identical to the fixed boot worker. The transport
-// below is separate: it has no boot/blank-disk authority and sends no input.
+// Both viewers check the original OpenVMM process and console socket. The
+// development installer snapshot only sends framebuffer requests.
 const peerProgram="$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'\n$r=[Console]::In.ReadToEnd()|ConvertFrom-Json\nif((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'clientPort,engine,enginePath,parent,parentPath,port,profile,sid'){throw 'Closed original console request required'}\nforeach($name in @('engine','parent','port','clientPort')){if($r.$name -isnot [int]){throw 'Native console bounds required'}}\nif($r.engine -lt 2 -or $r.parent -lt 2 -or $r.port -lt 1025 -or $r.port -gt 65535 -or $r.clientPort -lt 0 -or $r.clientPort -gt 65535 -or $r.sid -cnotmatch '^S-1-5-21-(\\d+-){3}\\d+$'){throw 'Native original console identity required'}\nforeach($name in @('enginePath','parentPath','profile')){if($r.$name -isnot [string] -or $r.$name.Length -gt 4096 -or [IO.Path]::GetFullPath($r.$name) -ine $r.$name){throw 'Canonical original native path required'}}\nif([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -cne $r.sid){throw 'Original console user required'}\n$self=Get-CimInstance Win32_Process -Filter ('ProcessId='+$PID);if(!$self -or $self.ParentProcessId -ne $r.parent){throw 'Original native console caller required'}\n$engine=Get-CimInstance Win32_Process -Filter ('ProcessId='+$r.engine);$parent=Get-CimInstance Win32_Process -Filter ('ProcessId='+$r.parent)\nif(!$engine -or !$parent -or $engine.ParentProcessId -ne $r.parent -or $engine.ExecutablePath -ine $r.enginePath -or $parent.ExecutablePath -ine $r.parentPath){throw 'Original live console process required'}\nforeach($p in @($engine,$parent)){if((Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid).Sid -cne $r.sid){throw 'Original console process user required'}}\n$profile=Get-Item -LiteralPath $r.profile -Force;$acl=Get-Acl -LiteralPath $r.profile\nif(!$profile.PSIsContainer -or ($profile.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $r.sid -or !$acl.AreAccessRulesProtected){throw 'Original private console profile required'}\nforeach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($r.sid,'S-1-5-18')){throw 'Original private console access required'}}\n$security=[Convert]::ToBase64String($acl.GetSecurityDescriptorBinaryForm())\n$listener=@(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $r.port -State Listen -ErrorAction Stop);if($listener.Count -ne 1 -or $listener[0].OwningProcess -ne $r.engine){throw 'Original kernel console listener required'}\nif($r.clientPort -ne 0){$peer=@(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $r.port -RemoteAddress 127.0.0.1 -RemotePort $r.clientPort -State Established -ErrorAction Stop);if($peer.Count -ne 1 -or $peer[0].OwningProcess -ne $r.engine){throw 'Original connected kernel peer required'}}\n[ordered]@{engine=$engine.ProcessId;parent=$parent.ProcessId;engineBorn=$engine.CreationDate.ToString('o');parentBorn=$parent.CreationDate.ToString('o');security=$security}|ConvertTo-Json -Compress";
 const MAX_PIXELS=4194304,MAX_BYTES=MAX_PIXELS*4;
 const unavailable=()=>Error('Original Windows setup view unavailable');
@@ -62,14 +63,40 @@ const views=new Map<number,BrowserWindow>();
 /** Fixed source-menu action. Endpoint/owner fields come only from live custody. */
 export async function showWindowsInstallerConsole(parent:BrowserWindow,context:CustomerWindowsInstallerConsoleContext){
  if(app.isPackaged||process.env.NODE_ENV!=='development'||parent.isDestroyed()){context.dispose();throw unavailable();}
+ return showWindowsConsole(context, 'Windows setup (view only)', parent);
+}
+
+export async function showDesktopWindowsVmConsole(context: CustomerWindowsInstallerConsoleContext) {
+  try {
+    const ownerProof = await nativeProof(context, 0);
+    const console = await openCustomerVendorConsole({
+      title: 'Windows Mini Computer',
+      waitForFirstFrame: true,
+      preload: path.join(__dirname, 'customer-vm-console-preload.js'),
+      signal: context.signal,
+      async endpoint() { return { kind: 'openvmm', host: '127.0.0.1', port: context.port }; },
+      async assertLive() { context.assertCurrent(); },
+      async assertConnected(localPort) {
+        if (await nativeProof(context, localPort) !== ownerProof) throw unavailable();
+      },
+    });
+    void console.closed.then(() => context.dispose());
+  } catch (error) {
+    context.dispose();
+    throw error;
+  }
+}
+
+async function showWindowsConsole(context:CustomerWindowsInstallerConsoleContext,title:string,parent?:BrowserWindow){
+ const key = context.enginePid;
  let view:BrowserWindow|undefined;
  try{
-  const captured=await frame(context);context.assertCurrent();if(parent.isDestroyed())throw unavailable();views.get(parent.id)?.close();
-  view=new BrowserWindow({parent,title:'Windows setup (view only)',width:Math.min(captured.width+28,1280),height:Math.min(captured.height+94,900),show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,devTools:false}});views.set(parent.id,view);
+  const captured=await frame(context);context.assertCurrent();if(parent?.isDestroyed())throw unavailable();views.get(key)?.close();
+  view=new BrowserWindow({parent,title,width:Math.min(captured.width+28,1280),height:Math.min(captured.height+94,900),show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,devTools:false}});views.set(key,view);
   view.webContents.setWindowOpenHandler(()=>({action:'deny'}));view.webContents.on('will-navigate',e=>e.preventDefault());
-  const close=()=>{if(view&&!view.isDestroyed())view.close();};context.signal.addEventListener('abort',close,{once:true});parent.once('closed',close);const timer=setTimeout(close,180000);
-  view.once('closed',()=>{clearTimeout(timer);context.signal.removeEventListener('abort',close);parent.off('closed',close);if(views.get(parent.id)===view)views.delete(parent.id);context.dispose();});
-  const html='<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'"><style>body{margin:0;background:#161616;color:#fff;font:13px system-ui}p{margin:12px}img{display:block;max-width:100%;height:auto;margin:auto}</style><p>View only · Snapshot '+new Date().toISOString()+'. Close and reopen this view to refresh.</p><img alt="Windows setup snapshot" src="data:image/png;base64,'+captured.png.toString('base64')+'">';captured.png.fill(0);
+  const close=()=>{if(view&&!view.isDestroyed())view.close();};context.signal.addEventListener('abort',close,{once:true});parent?.once('closed',close);const timer=setTimeout(close,180000);
+  view.once('closed',()=>{clearTimeout(timer);context.signal.removeEventListener('abort',close);parent?.off('closed',close);if(views.get(key)===view)views.delete(key);context.dispose();});
+  const html='<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'"><style>body{margin:0;background:#161616;color:#fff;font:13px system-ui}p{margin:12px}img{display:block;max-width:100%;height:auto;margin:auto}</style><p>View only · Snapshot '+new Date().toISOString()+'. Close and reopen this view to refresh.</p><img alt="Windows VM snapshot" src="data:image/png;base64,'+captured.png.toString('base64')+'">';captured.png.fill(0);
   await view.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(html));context.assertCurrent();view.show();
  }catch{const cancelled=context.signal.aborted;if(view&&!view.isDestroyed())view.close();else context.dispose();const error=unavailable() as Error&{code?:string};if(cancelled)error.code='AGLIT_INSTALLER_VIEW_CANCELLED';throw error;}
 }

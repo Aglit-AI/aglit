@@ -20,6 +20,7 @@ import {openCustomerWindowsOpenVmmAssets} from './customer-windows-openvmm-asset
 import {isPrivateCustomerProfile} from './customer-host-package';
 import {isAdmittedDesktopWindowsVm,type AdmittedDesktopWindowsVm} from './desktop-windows-vm-runtime';
 import {bootCustomerWindowsOpenVmmBlankDisk} from '../controller-support/customer-windows-openvmm-first-boot';
+import {VmUserFacingError} from './vm-error-chain';
 import {customerVmResourceLimits,parseCustomerVmResources,type CustomerVmResourceState,type CustomerVmResources} from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import {parseComputerSetupResources,type ComputerSetupResources} from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import sshBootstrap from '../controller-support/customer-windows-openvmm-guest-ssh.ps1';
@@ -59,6 +60,7 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
  private readonly root:string;
  private binding?:{sid:string;hostBinding:string};
  private opening?:Promise<void>;
+ private firstBootConsoleOwner?:OwnedEngine;
  private resumed?:Promise<void>;
  private booting=false;
  private assetHandle?:ReturnType<typeof openCustomerWindowsOpenVmmAssets>;
@@ -290,7 +292,7 @@ if([AglitPrivateGuestFile]::Exists($file)){$existing=[AglitPrivateGuestFile]::Re
   if(!spawned.stdin){spawned.kill();throw Error('Original native engine input pipe unavailable');}
   const c:OwnedEngine=Object.assign(spawned,{stdin:spawned.stdin});
   const runningFile=path.join(paths.machine,'running.json'),runningJson=JSON.stringify({pid:c.pid,vmId:r.vmId,sshPort:s.sshPort,vncPort:s.vncPort});
-  let launchFailure:Error|undefined;c.once('error',error=>{launchFailure=error;});c.stdin.on('error',()=>{});live.set(this.root,c);if(process.env.NODE_ENV==='development')sourceConsoleOwnership.set(c,{record:recordBytes,settings:settingsBytes,diskDev:original.dev,diskIno:original.ino});
+  let launchFailure:Error|undefined;c.once('error',error=>{launchFailure=error;});c.stdin.on('error',()=>{});live.set(this.root,c);if(this.desktop||process.env.NODE_ENV==='development')sourceConsoleOwnership.set(c,{record:recordBytes,settings:settingsBytes,diskDev:original.dev,diskIno:original.ino});
   const log=firstBoot?undefined:fs.createWriteStream(logPath,{flags:'a',mode:0o600});if(log){c.stdout!.pipe(log,{end:false});c.stderr!.pipe(log,{end:false});}
   c.once('close',code=>{if(live.get(this.root)===c)live.delete(this.root);log?.end();fs.writeFileSync(path.join(paths.machine,'engine-exit.json'),JSON.stringify({pid:c.pid,exitCode:code,at:Date.now()}),{mode:0o600});try{const st=fs.lstatSync(runningFile);if(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1&&st.size<512&&fs.readFileSync(runningFile,'utf8')===runningJson)fs.unlinkSync(runningFile);}catch{};});
   if(c.pid)fs.writeFileSync(runningFile,runningJson,{mode:0o600});
@@ -309,8 +311,11 @@ if([AglitPrivateGuestFile]::Exists($file)){$existing=[AglitPrivateGuestFile]::Re
     if(!held.isFile()||held.nlink!==1n||named.isSymbolicLink()||held.dev!==logIdentity.dev||held.ino!==logIdentity.ino||held.dev!==named.dev||held.ino!==named.ino||held.size>67108864n)throw Error('Original held engine log changed');
     const length=Math.min(16384,Number(held.size)),bytes=Buffer.alloc(length);if(fs.readSync(directLogFd!,bytes,0,length,Number(held.size)-length)!==length)throw Error('Original held engine log unavailable');return bytes.toString('utf8');
    };
-   const result=await bootCustomerWindowsOpenVmmBlankDisk({child:c,enginePath:assets.engine,profile:this.deps.profile,sid:r.sid,port:s.vncPort,assertBlank,diskIdentity:original,recordBytes,settingsBytes,readEngineLog,signal});
-   console.log(JSON.stringify({kind:'aglit-openvmm-first-boot-v1',pulses:result.pulses,diskWritten:result.diskWritten}));
+   this.firstBootConsoleOwner=c;
+   try {
+    const result=await bootCustomerWindowsOpenVmmBlankDisk({child:c,enginePath:assets.engine,profile:this.deps.profile,sid:r.sid,port:s.vncPort,assertBlank,diskIdentity:original,recordBytes,settingsBytes,readEngineLog,signal});
+    console.log(JSON.stringify({kind:'aglit-openvmm-first-boot-v1',pulses:result.pulses,diskWritten:result.diskWritten}));
+   } finally { this.firstBootConsoleOwner=undefined; }
   }else{
    await new Promise<void>((resolve,reject)=>setTimeout(()=>launchFailure||c.exitCode!==null?reject(Error('OpenVMM launch failed; inspect private engine log')):resolve(),2500));
   }
@@ -347,9 +352,35 @@ if([AglitPrivateGuestFile]::Exists($file)){$existing=[AglitPrivateGuestFile]::Re
 
  async developmentInstallerConsole():Promise<CustomerWindowsInstallerConsoleContext>{
   if(process.env.NODE_ENV!=='development'||require('electron').app.isPackaged)throw Error('Source installer console required');
+  return this.consoleContext(false);
+ }
+ async desktopConsole():Promise<CustomerWindowsInstallerConsoleContext>{
+  if(!this.desktop)throw Error('Original Desktop VM owner required');
+  return this.consoleContext(true);
+ }
+ async desktopSsh() {
+  if(!this.desktop)throw Error('Original Desktop VM owner required');
+  await this.native();
+  await this.ownedPaths();
+  const child=live.get(this.root);
+  if(!child||child.exitCode!==null||child.signalCode!==null)throw Error('Original running OpenVMM guest required');
+  for (const name of ['client', 'known_hosts']) readOriginalMetadataBytes(path.join(this.root,name));
+  const args=this.sshArgs(this.settings().user,'').slice(0,-1).filter(argument=>argument!=='-T').map(argument=>
+    argument.startsWith('UserKnownHostsFile=') ? 'UserKnownHostsFile="'+argument.slice('UserKnownHostsFile='.length).replaceAll('\\','/')+'"' : argument);
+  return {executable:this.ssh,args:[
+   '-o','GlobalKnownHostsFile=NUL','-o','IdentityAgent=none','-o','ForwardAgent=no',
+   '-o','PasswordAuthentication=no','-o','KbdInteractiveAuthentication=no',...args,
+  ]};
+ }
+ private async consoleContext(desktop:boolean):Promise<CustomerWindowsInstallerConsoleContext>{
   await this.native();const record=await this.ownerRecord(),settings=this.settings(),paths=await this.ownedPaths(),assets=await this.assetsVerified();
   const child=live.get(this.root),held=child&&sourceConsoleOwnership.get(child);
-  if(settings.installed||!child||!held||!Number.isSafeInteger(child.pid)||child.exitCode!==null||child.signalCode!==null)throw Error('Original owned installer engine required');
+  if(desktop&&child&&this.firstBootConsoleOwner===child)throw new VmUserFacingError('Windows is starting. Retry after the initial boot hands off the console.');
+  if((!desktop&&settings.installed)||!child||!held||!Number.isSafeInteger(child.pid)||child.exitCode!==null||child.signalCode!==null)throw Error('Original owned OpenVMM engine required');
+  // First boot can change the install checkpoint while the display is open.
+  // The listener must still belong to the same engine, disk, and original port.
+  const portAtLaunch=JSON.parse(held.settings.toString()).vncPort;
+  if(desktop&&portAtLaunch!==settings.vncPort)throw Error('Original OpenVMM console port changed');
   const directories=[this.deps.profile,this.root,paths.machine].map(file=>({file,stat:fs.lstatSync(file,{bigint:true})}));
   const cancel=new AbortController(),closed=()=>cancel.abort();child.once('close',closed);
   let released=false;
@@ -358,7 +389,9 @@ if([AglitPrivateGuestFile]::Exists($file)){$existing=[AglitPrivateGuestFile]::Re
    if(released||cancel.signal.aborted||live.get(this.root)!==child||child.exitCode!==null||child.signalCode!==null)throw Error('Original installer console lease expired');
    for(const {file,stat} of directories){const now=fs.lstatSync(file,{bigint:true});if(!now.isDirectory()||now.isSymbolicLink()||now.dev!==stat.dev||now.ino!==stat.ino||fs.realpathSync(file).toLowerCase()!==file.toLowerCase())throw Error('Original installer console profile changed');}
    const disk=fs.lstatSync(path.join(paths.machine,'system.vhdx'),{bigint:true});
-   if(!disk.isFile()||disk.isSymbolicLink()||disk.nlink!==1n||disk.dev!==held.diskDev||disk.ino!==held.diskIno||!readOriginalMetadataBytes(path.join(this.root,'current.json')).equals(held.record)||!readOriginalMetadataBytes(path.join(this.root,'settings.json')).equals(held.settings))throw Error('Original installer console custody changed');
+   const settingsMatch=desktop?this.settings().vncPort===portAtLaunch:readOriginalMetadataBytes(path.join(this.root,'settings.json')).equals(held.settings);
+   if(!disk.isFile()||disk.isSymbolicLink()||disk.nlink!==1n||disk.dev!==held.diskDev||disk.ino!==held.diskIno||
+     !readOriginalMetadataBytes(path.join(this.root,'current.json')).equals(held.record)||!settingsMatch)throw Error('Original installer console custody changed');
    this.assetHandle!.assertCurrent();
   };
   const dispose=()=>{if(released)return;released=true;child.off('close',closed);cancel.abort();};
