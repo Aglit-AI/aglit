@@ -30,7 +30,7 @@ export type ModelUsageRow = {
   model: string | null; inputTokens: number; outputTokens: number; cachedInputTokens: number | null;
 };
 
-const USD_PER_MILLION_TOKENS: ReadonlyMap<string, readonly [number, number, number]> = new Map([
+export const USD_PER_MILLION_TOKENS: ReadonlyMap<string, readonly [number, number, number]> = new Map([
   ['gpt-6.2-sol', [2, 0.10, 10]],
   ['gpt-6.1-sol', [2, 0.10, 10]],
   ['gpt-5.4', [2.50, 0.25, 15]],

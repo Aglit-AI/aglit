@@ -59,6 +59,20 @@ $defs:
         type: string
         minLength: 1
         description: Match an exact saved task tag before paging.
+      model:
+        type: string
+        minLength: 1
+        maxLength: 200
+        description: Match an exact recorded model name before paging; may be combined with search and category.
+      assignee:
+        type: string
+        minLength: 1
+        maxLength: 256
+        description: Filter authorized tasks by assigned employee ID before paging.
+      sort:
+        type: string
+        enum: [updated-desc, updated-asc, title-asc, duration-desc, cost-desc, input-desc, output-desc]
+        description: Order all matching tasks before paging. Metric sorts put tasks without a recorded value last.
       limit:
         type: integer
         minimum: 1

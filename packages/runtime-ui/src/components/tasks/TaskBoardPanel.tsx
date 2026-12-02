@@ -30,16 +30,12 @@ import {
   Play,
   Search,
   Settings2,
-  ShieldCheck,
-  Square,
   Terminal,
-  Trash2,
 } from 'lucide-react';
 
 import { isRemoteAccessAuthReady } from '../../config/api';
 import { getRemoteRuntime } from '../../config/remote-runtime';
 import { useToast } from '../../hooks/useToast';
-import { executeTool } from '../../hooks/useToolsAPI';
 import { useSessionConversationStore } from '../../stores/sessionConversationStore';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
@@ -107,7 +103,6 @@ type TaskBoardPanelProps = {
   boardHref?: string;
   listHref?: string;
   onViewChange?: (view: 'board' | 'list') => void;
-  onTasksChanged?: () => void | Promise<void>;
   onRunTask?: (summary: P1ChatConversationSummary) => void;
   onMoveTask?: (summary: P1ChatConversationSummary, source: TaskStatusBucket, destination: TaskStatusBucket) => Promise<void>;
   runningTaskId?: string | null;
@@ -128,17 +123,20 @@ type TaskBoardColumn = {
 
 const TASK_BOARD_RICH_CONVERSATION_LIMIT = 12;
 
-type TaskColumnSortMode = 'updated-desc' | 'updated-asc' | 'title-asc';
-
+const TASK_METRIC_SORTS = {
+  'duration-desc': 'Longest duration',
+  'cost-desc': 'Highest estimated cost',
+  'input-desc': 'Most input tokens',
+  'output-desc': 'Most output tokens',
+} as const;
+export type TaskColumnSortMode = 'updated-desc' | 'updated-asc' | 'title-asc' | keyof typeof TASK_METRIC_SORTS;
 const DEFAULT_COLUMN_SORT_MODE: TaskColumnSortMode = 'updated-desc';
-
 const SORT_MODE_LABELS: Record<TaskColumnSortMode, string> = {
   'updated-desc': 'Newest updated',
   'updated-asc': 'Oldest updated',
   'title-asc': 'Title',
+  ...TASK_METRIC_SORTS,
 };
-
-const SORT_MODE_SEQUENCE: TaskColumnSortMode[] = ['updated-desc', 'updated-asc', 'title-asc'];
 
 const getLastActivityMs = (summary: P1ChatConversationSummary): number => {
   const value = summary.lastActivity;
@@ -161,16 +159,6 @@ const parseTimestampMs = (value: unknown): number => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
-const getCreatedMs = (summary: P1ChatConversationSummary): number => {
-  const context = getSummaryContext(summary);
-  const value =
-    context?.createdAt ??
-    (context?.task && typeof context.task === 'object'
-      ? (context.task as Record<string, unknown>).createdAt
-      : undefined);
-  const parsed = value ? Date.parse(String(value)) : NaN;
-  return Number.isFinite(parsed) ? parsed : 0;
-};
 
 const formatRelativeTimestamp = (timestamp: number, emptyLabel: string): string => {
   if (!timestamp) {
@@ -756,16 +744,40 @@ const buildColumns = (
     columnId: TaskBoardColumnId
   ): P1ChatConversationSummary[] => {
     const mode = sortModes[columnId] ?? DEFAULT_COLUMN_SORT_MODE;
+    const getMetric = (summary: P1ChatConversationSummary) => {
+      const task = asRecord(getSummaryContext(summary)?.task);
+      const usage = asRecord(task?.usage);
+      const value = mode === 'duration-desc' ? task?.runDurationMs
+        : mode === 'cost-desc' ? usage?.estimatedCostUsd
+        : mode === 'input-desc' ? usage?.inputTokens : usage?.outputTokens;
+      return typeof value === 'number' && Number.isFinite(value) ? value : -Infinity;
+    };
+    const getSortTitle = (summary: P1ChatConversationSummary) => {
+      const name = asRecord(getSummaryContext(summary)?.task)?.name;
+      return (typeof name === 'string' && name ? name : summary.title || summary.id)
+        .replace(/[A-Z]/g, letter => letter.toLowerCase());
+    };
+    const getSortTime = (summary: P1ChatConversationSummary) => {
+      const task = asRecord(getSummaryContext(summary)?.task);
+      return parseTimestampMs(task?.updatedAt) || parseTimestampMs(task?.createdAt) || getLastActivityMs(summary);
+    };
     return [...items].sort((a, b) => {
       if (mode === 'title-asc') {
-        return (a.title || a.id).localeCompare(b.title || b.id);
+        const left = getSortTitle(a);
+        const right = getSortTitle(b);
+        if (left !== right) return left < right ? -1 : 1;
       }
-      const aActivity = getLastActivityMs(a);
-      const bActivity = getLastActivityMs(b);
+      if (mode in TASK_METRIC_SORTS) {
+        const left = getMetric(a);
+        const right = getMetric(b);
+        if (left !== right) return right - left;
+      }
+      const aActivity = getSortTime(a);
+      const bActivity = getSortTime(b);
       if (aActivity !== bActivity) {
         return mode === 'updated-asc' ? aActivity - bActivity : bActivity - aActivity;
       }
-      return getCreatedMs(b) - getCreatedMs(a);
+      return a.id === b.id ? 0 : a.id > b.id ? -1 : 1;
     });
   };
 
@@ -825,12 +837,13 @@ export function TaskBoardPanel({
   boardHref,
   listHref,
   onViewChange,
-  onTasksChanged,
   onRunTask,
   onMoveTask,
   runningTaskId,
   loading = false,
-}: TaskBoardPanelProps) {
+  boardSort,
+  onBoardSortChange,
+}: TaskBoardPanelProps & { boardSort?: TaskColumnSortMode; onBoardSortChange?: (mode: TaskColumnSortMode) => void }) {
   const taskAgentName = agentName.trim() || 'Aglit AI';
   const storeSummaries = useSessionHistoryStore(state => state.summaries);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
@@ -838,14 +851,12 @@ export function TaskBoardPanel({
   const clearPausedAction = useSessionStreamingStore(state => state.clearPausedAction);
   const { success: showSuccess, error: showError } = useToast();
   const [approvingId, setApprovingId] = React.useState<string | null>(null);
-  const [openColumnMenuId, setOpenColumnMenuId] = React.useState<TaskBoardColumnId | null>(null);
+  const [sortMenuColumn, setSortMenuColumn] = React.useState<TaskBoardColumnId | null>(null);
+  const sortMenuAnchor = React.useRef<HTMLElement | null>(null);
   const [columnSortModes, setColumnSortModes] = React.useState<
     Partial<Record<TaskBoardColumnId, TaskColumnSortMode>>
   >({});
-  const [columnActionState, setColumnActionState] = React.useState<{
-    columnId: TaskBoardColumnId;
-    action: 'approve' | 'stop' | 'delete';
-  } | null>(null);
+  const getSortMode = (columnId: TaskBoardColumnId) => boardSort ?? columnSortModes[columnId] ?? DEFAULT_COLUMN_SORT_MODE;
   const sourceSummaries = summariesOverride ?? storeSummaries;
   const issueKeyBySummaryId = React.useMemo(
     () => providedIssueKeyBySummaryId ?? buildTaskIssueKeyMap(sourceSummaries, issuePrefix),
@@ -868,7 +879,7 @@ export function TaskBoardPanel({
     summaries,
     issueKeyBySummaryId,
     dependencySummaries,
-    columnSortModes,
+    boardSort ? { draft: boardSort, active: boardSort, paused: boardSort, completed: boardSort, cancelled: boardSort } : columnSortModes,
     conversations
   );
   const columns = pendingMove ? derivedColumns.map(column => {
@@ -949,17 +960,6 @@ export function TaskBoardPanel({
     void loadRecentConversations(TASK_BOARD_RICH_CONVERSATION_LIMIT, undefined, 0, { force: true });
   }, [loadRecentConversations, hydrateConversations]);
 
-  const cycleColumnSortMode = React.useCallback((columnId: TaskBoardColumnId) => {
-    setColumnSortModes(current => {
-      const currentMode = current[columnId] ?? DEFAULT_COLUMN_SORT_MODE;
-      const currentIndex = SORT_MODE_SEQUENCE.indexOf(currentMode);
-      const nextMode = SORT_MODE_SEQUENCE[(currentIndex + 1) % SORT_MODE_SEQUENCE.length];
-      return {
-        ...current,
-        [columnId]: nextMode,
-      };
-    });
-  }, []);
 
   const handleApproveTask = React.useCallback(
     async (event: React.MouseEvent, summary: P1ChatConversationSummary) => {
@@ -994,181 +994,6 @@ export function TaskBoardPanel({
     [approvingId, clearPausedAction, loadRecentConversations, showError, showSuccess]
   );
 
-  const refreshTasksBoard = React.useCallback(async () => {
-    await Promise.allSettled([
-      loadRecentConversations(TASK_BOARD_RICH_CONVERSATION_LIMIT, undefined, 0, { force: true }),
-      Promise.resolve(onTasksChanged?.()),
-    ]);
-  }, [loadRecentConversations, onTasksChanged]);
-
-  const approveColumnTasks = React.useCallback(
-    async (column: TaskBoardColumn) => {
-      const sessionIds = Array.from(new Set(column.items.map(getChatSessionId).filter(Boolean)));
-      if (sessionIds.length === 0 || columnActionState) {
-        return;
-      }
-      setColumnActionState({ columnId: column.id, action: 'approve' });
-      setOpenColumnMenuId(null);
-      try {
-        const results = await Promise.allSettled(
-          sessionIds.map(sessionId =>
-            executeTool({
-              toolName: 'p1_approvals',
-              args: {
-                action: 'approve_all',
-                sessionId,
-                skipTouchId: true,
-                reason: `approve all pending tools in ${column.title} from Console`,
-              },
-              x_aglit_ai_tool_reason: 'Approve all pending task column tools from Console',
-            })
-          )
-        );
-        const failed = results.filter(
-          result =>
-            result.status === 'rejected' ||
-            (result.status === 'fulfilled' &&
-              (!result.value ||
-                typeof result.value !== 'object' ||
-                (result.value as { success?: boolean }).success === false))
-        );
-        await refreshTasksBoard();
-        if (failed.length > 0) {
-          showError(`Approved some sessions, but ${failed.length} failed.`);
-          return;
-        }
-        showSuccess(`Approved pending tools for ${sessionIds.length} session(s).`);
-      } catch (error) {
-        console.error('[TaskBoardPanel] Failed to approve column tasks', error);
-        showError('Unable to approve tasks. Please try again.');
-      } finally {
-        setColumnActionState(null);
-      }
-    },
-    [columnActionState, refreshTasksBoard, showError, showSuccess]
-  );
-
-  const stopColumnTasks = React.useCallback(
-    async (column: TaskBoardColumn) => {
-      const count = column.items.length;
-      if (count === 0 || columnActionState) {
-        return;
-      }
-      const confirmed = window.confirm(
-        `Stop ${count} ${count === 1 ? 'task' : 'tasks'} in ${column.title}?`
-      );
-      if (!confirmed) {
-        return;
-      }
-
-      setColumnActionState({ columnId: column.id, action: 'stop' });
-      setOpenColumnMenuId(null);
-      try {
-        const operations: Promise<unknown>[] = [];
-        const taskIds = new Set<string>();
-        const sessionIds = new Set<string>();
-        for (const summary of column.items) {
-          const taskId = getTaskActionId(summary);
-          if (taskId && !taskIds.has(taskId)) {
-            taskIds.add(taskId);
-            operations.push(
-              executeTool({
-                toolName: 'p1_task',
-                args: { action: 'cancel', taskId },
-                x_aglit_ai_tool_reason: 'Stop task column tasks from Console',
-              })
-            );
-          }
-
-          const sessionId = getChatSessionId(summary);
-          if (sessionId && !sessionIds.has(sessionId)) {
-            sessionIds.add(sessionId);
-            operations.push(
-              executeTool({
-                toolName: 'p1_system',
-                args: { action: 'stop_session', sessionId },
-                employeeId: summary.employeeId?.trim() || undefined,
-                x_aglit_ai_tool_reason: 'Stop task column sessions from Console',
-              })
-            );
-          }
-        }
-
-        const results = await Promise.allSettled(operations);
-        const failed = results.filter(
-          result =>
-            result.status === 'rejected' ||
-            (result.status === 'fulfilled' &&
-              (!result.value ||
-                typeof result.value !== 'object' ||
-                (result.value as { success?: boolean }).success === false))
-        );
-        await refreshTasksBoard();
-        if (failed.length > 0) {
-          showError(`Stopped some tasks, but ${failed.length} action failed.`);
-          return;
-        }
-        showSuccess(`Stopped ${count} ${count === 1 ? 'task' : 'tasks'}.`);
-      } catch (error) {
-        console.error('[TaskBoardPanel] Failed to stop column tasks', error);
-        showError('Unable to stop tasks. Please try again.');
-      } finally {
-        setColumnActionState(null);
-      }
-    },
-    [columnActionState, refreshTasksBoard, showError, showSuccess]
-  );
-
-  const deleteColumnTasks = React.useCallback(
-    async (column: TaskBoardColumn) => {
-      const taskIds = Array.from(
-        new Set(column.items.map(summary => getTaskActionId(summary)).filter(Boolean))
-      ) as string[];
-      if (taskIds.length === 0 || columnActionState) {
-        return;
-      }
-      const confirmed = window.confirm(
-        `Delete ${taskIds.length} ${taskIds.length === 1 ? 'task' : 'tasks'} from ${column.title}? This cannot be undone.`
-      );
-      if (!confirmed) {
-        return;
-      }
-
-      setColumnActionState({ columnId: column.id, action: 'delete' });
-      setOpenColumnMenuId(null);
-      try {
-        const results = await Promise.allSettled(
-          taskIds.map(taskId =>
-            executeTool({
-              toolName: 'p1_task',
-              args: { action: 'delete', taskId },
-              x_aglit_ai_tool_reason: 'Delete task column tasks from Console',
-            })
-          )
-        );
-        const failed = results.filter(
-          result =>
-            result.status === 'rejected' ||
-            (result.status === 'fulfilled' &&
-              (!result.value ||
-                typeof result.value !== 'object' ||
-                (result.value as { success?: boolean }).success === false))
-        );
-        await refreshTasksBoard();
-        if (failed.length > 0) {
-          showError(`Deleted some tasks, but ${failed.length} failed.`);
-          return;
-        }
-        showSuccess(`Deleted ${taskIds.length} ${taskIds.length === 1 ? 'task' : 'tasks'}.`);
-      } catch (error) {
-        console.error('[TaskBoardPanel] Failed to delete column tasks', error);
-        showError('Unable to delete tasks. Please try again.');
-      } finally {
-        setColumnActionState(null);
-      }
-    },
-    [columnActionState, refreshTasksBoard, showError, showSuccess]
-  );
 
   return (
     <div
@@ -1352,83 +1177,23 @@ export function TaskBoardPanel({
                 onClick={event => {
                   event.preventDefault();
                   event.stopPropagation();
-                  cycleColumnSortMode(column.id);
+                  sortMenuAnchor.current = event.currentTarget;
+                  setSortMenuColumn(current => current === column.id ? null : column.id);
                 }}
                 className="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition hover:bg-neutral-100 hover:text-neutral-700"
-                aria-label={`${column.title} sort: ${SORT_MODE_LABELS[columnSortModes[column.id] ?? DEFAULT_COLUMN_SORT_MODE]}`}
-                title={`Sort: ${SORT_MODE_LABELS[columnSortModes[column.id] ?? DEFAULT_COLUMN_SORT_MODE]}`}
+                aria-label={`${onBoardSortChange ? 'Board' : column.title} sort: ${SORT_MODE_LABELS[getSortMode(column.id)]}`}
+                title={`${onBoardSortChange ? 'Sort board' : 'Sort'}: ${SORT_MODE_LABELS[getSortMode(column.id)]}`}
+                aria-haspopup="menu"
+                aria-expanded={sortMenuColumn === column.id}
               >
-                {(columnSortModes[column.id] ?? DEFAULT_COLUMN_SORT_MODE) === 'updated-asc' ? (
+                {getSortMode(column.id) === 'updated-asc' ? (
                   <ArrowUpWideNarrow className="h-3.5 w-3.5" />
-                ) : (columnSortModes[column.id] ?? DEFAULT_COLUMN_SORT_MODE) === 'title-asc' ? (
+                ) : getSortMode(column.id) === 'title-asc' ? (
                   <ArrowDownAZ className="h-3.5 w-3.5" />
                 ) : (
                   <ArrowDownWideNarrow className="h-3.5 w-3.5" />
                 )}
               </button>
-              {showActions ? (
-                <button
-                  type="button"
-                  onClick={event => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    setOpenColumnMenuId(current => (current === column.id ? null : column.id));
-                  }}
-                  disabled={columnActionState != null}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition hover:bg-neutral-100 hover:text-neutral-700 disabled:cursor-wait disabled:opacity-50"
-                  aria-label={`${column.title} settings`}
-                  aria-expanded={openColumnMenuId === column.id}
-                >
-                  {columnActionState?.columnId === column.id ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Settings2 className="h-3.5 w-3.5" />
-                  )}
-                </button>
-              ) : null}
-              {showActions && openColumnMenuId === column.id ? (
-                <div className="absolute right-3 top-11 z-20 w-44 overflow-hidden rounded-lg border border-neutral-200 bg-white py-1 text-left shadow-xl">
-                  <button
-                    type="button"
-                    onClick={event => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      void approveColumnTasks(column);
-                    }}
-                    disabled={column.items.length === 0 || columnActionState != null}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-50 disabled:cursor-not-allowed disabled:text-neutral-300"
-                  >
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    <span>Approve all</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={event => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      void stopColumnTasks(column);
-                    }}
-                    disabled={column.items.length === 0 || columnActionState != null}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-50 disabled:cursor-not-allowed disabled:text-neutral-300"
-                  >
-                    <Square className="h-3.5 w-3.5" />
-                    <span>Stop tasks</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={event => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      void deleteColumnTasks(column);
-                    }}
-                    disabled={column.items.length === 0 || columnActionState != null}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-xs font-semibold text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:text-neutral-300"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>Delete tasks</span>
-                  </button>
-                </div>
-              ) : null}
             </div>
             <div className="flex min-h-0 flex-1 flex-col">
               <div
@@ -1713,6 +1478,42 @@ export function TaskBoardPanel({
         ))}
       </div>
       </div>
+      <AnchoredMenu
+        isOpen={sortMenuColumn !== null}
+        onClose={() => setSortMenuColumn(null)}
+        anchorRef={sortMenuAnchor}
+        side="bottom"
+        align="end"
+        mobilePresentation="popover"
+        widthClassName="w-52"
+        bodyClassName="p-1"
+        title="Sort tasks"
+      >
+        <div role="menu" aria-label="Sort tasks">
+          {(Object.keys(SORT_MODE_LABELS) as TaskColumnSortMode[]).map(mode => {
+            const selected = sortMenuColumn !== null && getSortMode(sortMenuColumn) === mode;
+            return (
+              <button
+                key={mode}
+                type="button"
+                role="menuitemradio"
+                aria-checked={selected}
+                data-responsive-overlay-menu-item="true"
+                className={`min-h-12 w-full rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-950/70 ${
+                  selected ? 'bg-neutral-100 text-neutral-950' : 'text-neutral-700 hover:bg-neutral-100 hover:text-neutral-950'
+                }`}
+                onClick={() => {
+                  if (onBoardSortChange) onBoardSortChange(mode);
+                  else if (sortMenuColumn) setColumnSortModes(current => ({ ...current, [sortMenuColumn]: mode }));
+                  setSortMenuColumn(null);
+                }}
+              >
+                {SORT_MODE_LABELS[mode]}
+              </button>
+            );
+          })}
+        </div>
+      </AnchoredMenu>
       <AnchoredMenu
         isOpen={Boolean(moveSheet)}
         onClose={() => {

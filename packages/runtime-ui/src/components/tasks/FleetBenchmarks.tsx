@@ -23,6 +23,7 @@ const per = (value: number) => value < 10 ? value.toFixed(1) : Math.round(value)
 const tokens = (value: number) => value >= 1e6 ? `${(value / 1e6).toFixed(1)}M` : value >= 1e3 ? `${Math.round(value / 1e3)}k` : String(Math.round(value));
 const minutes = (ms: number) => ms >= 360_000_000 ? `${Math.round(ms / 3_600_000).toLocaleString()} h` : ms >= 3_600_000 ? `${(ms / 3_600_000).toFixed(1)} h` : ms >= 60_000 ? `${(ms / 60_000).toFixed(1)} min` : `${Math.round(ms / 1000)} s`;
 const effortLabel = (effort: string) => effort === 'default' ? 'Provider default' : effort.replace(/^\w/, letter => letter.toUpperCase());
+const hasModel = (model: string) => Boolean(model.trim()) && model.trim().toLowerCase() !== 'unknown';
 
 const METRICS: Metric[] = [
   { id: 'incidents', label: 'Incidents', hint: 'Recorded incidents credited to the model in the originating task or chat at the time of recording.',
@@ -132,10 +133,11 @@ function combine(devices: Device[], view: View): Row[] {
   for (const device of devices) for (const row of device.model_benchmarks ?? []) {
     // System failures (CPU starvation, crashed runs, restarts) are the harness, not the model.
     if (row.interrupted) continue;
+    const modelTitle = hasModel(row.model) ? row.model : 'Unattributed model';
     const label = view === 'employee'
       ? { key: `${device.device_id}\u0000${row.employee_id}`, title: row.employee_name }
-      : view === 'model' ? { key: row.model, title: row.model }
-      : { key: `${row.model}\u0000${row.effort}`, title: `${row.model} · ${effortLabel(row.effort)}` };
+      : view === 'model' ? { key: row.model, title: modelTitle }
+      : { key: `${row.model}\u0000${row.effort}`, title: `${modelTitle} · ${effortLabel(row.effort)}` };
     const total = groups.get(label.key);
     if (!total) { const tools: ToolCount[] = []; addTools(tools, row.tools); groups.set(label.key, { ...row, ...label, tools }); continue; }
     addTools(total.tools ??= [], row.tools);
@@ -189,14 +191,14 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
     }));
   }, [groups]);
   const reporting = devices.filter(device => device.model_benchmarks).length;
-  const scored = useMemo(() => scoreRows(groups, BOARD_COLUMNS, gsdScore, gsdDetail), [groups]);
+  const scored = useMemo(() => scoreRows(groups, BOARD_COLUMNS,
+    group => view === 'employee' || hasModel(group.model) ? gsdScore(group) : undefined, gsdDetail), [groups, view]);
   // The trend uses the same groups as the scoreboard, ordered by chat count.
   const trendSeries = useMemo(() => scored.filter(item => item.score !== undefined).sort((a, b) => b.row.sessions - a.row.sessions)
     .map(item => ({ key: item.row.key, title: item.row.title })), [scored]);
   const trendKey = useCallback((day: Day, device: Device) => view === 'employee' ? `${device.device_id}\u0000${day.employee_id}`
     : view === 'model' ? day.model : `${day.model}\u0000${day.effort}`, [view]);
   const leader = scored[0]?.score !== undefined ? scored[0] : undefined;
-  const filling = devices.filter(device => device.benchmark_history === 'running').map(device => device.name);
   const work = useMemo(() => {
     let working = 0, waiting = 0;
     for (const device of devices) for (const row of device.model_benchmarks ?? []) {
@@ -212,15 +214,12 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
   return <div className="min-w-0 space-y-3">
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
       <Tile label="Top score" value={leader ? leader.row.title : '–'}
-        detail={leader ? `GSD ${leader.score} · ${leader.row.tasks.toLocaleString()} linked tasks` : 'Needs linked tasks'} />
+        detail={leader ? `GSD ${leader.score} · ${leader.row.tasks.toLocaleString()} linked tasks` : 'No eligible score yet'} />
       <Tile label="Chats, past 7 days" value={totals.chats.toLocaleString()} detail={`${reporting} ${reporting === 1 ? 'computer' : 'computers'} reporting`} />
       <Tile label="Model working time" value={minutes(work.working)} detail={`+ ${minutes(work.waiting)} waiting on people`} />
       <Tile label="Hit a system failure" value={totals.chats ? pct(totals.interrupted / totals.chats) : '–'} tone={totals.interrupted / totals.chats > 0.2 ? 'warn' : undefined}
         detail={`${totals.interrupted.toLocaleString()} chats, left out below`} />
     </div>
-    {filling.length > 0 && <p role="status" className="text-sm text-amber-700 dark:text-amber-400">
-      Filling in history from chat timelines on {filling.join(', ')}. Refresh in a minute for working time and quits before this update.
-    </p>}
     <p className="text-xs text-neutral-600 dark:text-neutral-400">
       Each chat’s metrics go to the model with the most recorded output, or its configured model when usage is unavailable. Incidents use the model captured at the time of recording.
     </p>

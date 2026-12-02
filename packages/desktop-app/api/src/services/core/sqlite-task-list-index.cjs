@@ -2,25 +2,60 @@
 // bundled definitions remain owned by FileStorageManager and TaskService respectively.
 const { createHash } = require('node:crypto');
 
+const nonEmptyString = value => typeof value === 'string' ? value.trim() || null : null;
+const taskAssignee = task => nonEmptyString(task.employeeId) ??
+  (Array.isArray(task.sequence?.nodes)
+    ? task.sequence.nodes.map(node => nonEmptyString(node?.config?.employeeId)).find(Boolean)
+    : null) ?? null;
+
+const metricSort = (expression, join = '') => `COALESCE((SELECT ${expression}
+  FROM task_runtime_runs AS runs ${join} WHERE runs.task_id = task_list_index.id), -1)`;
+const usageJoin = 'JOIN chat_session_model_usage AS usage ON usage.run_id = runs.id';
+const sortExpressions = new Map([
+  ['updated-desc', 'updated'],
+  ['updated-asc', '-updated'],
+  ['title-asc', "lower(COALESCE(NULLIF(json_extract(value, '$.name'), ''), id))"],
+  ['duration-desc', `COALESCE((SELECT SUM(runs.finished_at - runs.started_at) FROM task_runtime_runs AS runs
+    WHERE runs.task_id = task_list_index.id AND runs.finished_at >= runs.started_at), -1)`],
+  ['input-desc', metricSort('SUM(usage.input_tokens)', usageJoin)],
+  ['output-desc', metricSort('SUM(usage.output_tokens)', usageJoin)],
+  ['cost-desc', `COALESCE((SELECT CASE WHEN COUNT(*) = COUNT(rates.key) THEN
+      SUM((model_input - MIN(model_input, model_cached)) * json_extract(rates.value, '$[0]')
+        + MIN(model_input, model_cached) * json_extract(rates.value, '$[1]')
+        + model_output * json_extract(rates.value, '$[2]')) / 1000000.0 END
+    FROM (SELECT usage.model AS model, SUM(usage.input_tokens) AS model_input,
+      SUM(usage.output_tokens) AS model_output, COALESCE(SUM(usage.cached_input_tokens), 0) AS model_cached
+      FROM task_runtime_runs AS runs ${usageJoin}
+      WHERE runs.task_id = task_list_index.id GROUP BY usage.model) AS totals
+    LEFT JOIN json_each(?) AS rates ON rates.key = totals.model), -1)`],
+]);
+
 module.exports = function createTaskListIndex(database) {
   database.exec(`
     CREATE TEMP TABLE task_list_index (
       snapshot TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL,
       created REAL NOT NULL, updated REAL NOT NULL, activity REAL NOT NULL,
-      priority INTEGER NOT NULL, status TEXT NOT NULL, search TEXT NOT NULL,
+      priority INTEGER NOT NULL, status TEXT NOT NULL, search TEXT NOT NULL, assignee TEXT,
       PRIMARY KEY (snapshot, id)
     );
     CREATE INDEX task_list_created ON task_list_index(snapshot, created DESC, id DESC);
     CREATE INDEX task_list_updated ON task_list_index(snapshot, updated DESC, id DESC);
     CREATE INDEX task_list_activity ON task_list_index(snapshot, activity DESC, id DESC);
+    CREATE INDEX task_list_assignee ON task_list_index(snapshot, assignee);
     CREATE INDEX task_list_actionable ON task_list_index(snapshot, priority, activity DESC, id DESC);
     CREATE INDEX task_list_actionable_created ON task_list_index(snapshot, priority, created DESC, id DESC);
     CREATE INDEX task_list_actionable_updated ON task_list_index(snapshot, priority, updated DESC, id DESC);
+    CREATE TEMP TABLE task_list_tags (
+      snapshot TEXT NOT NULL, tag TEXT NOT NULL, task_id TEXT NOT NULL,
+      PRIMARY KEY (snapshot, tag, task_id)
+    ) WITHOUT ROWID;
   `);
   const snapshots = new Map();
   const catalogueDescription = database.prepare('SELECT description FROM task_board_catalogue_v2 WHERE key = ?');
-  const insert = database.prepare('INSERT INTO task_list_index VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  const insert = database.prepare('INSERT INTO task_list_index VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const remove = database.prepare('DELETE FROM task_list_index WHERE snapshot = ?');
+  const removeTags = database.prepare('DELETE FROM task_list_tags WHERE snapshot = ?');
+  const insertTag = database.prepare('INSERT OR IGNORE INTO task_list_tags VALUES (?, ?, ?)');
   const timestamp = value => {
     const parsed = Date.parse(value);
     return Number.isFinite(parsed) ? parsed : 0;
@@ -29,6 +64,7 @@ module.exports = function createTaskListIndex(database) {
     database.exec('SAVEPOINT task_list_snapshot');
     try {
       remove.run(snapshot);
+      removeTags.run(snapshot);
       for (const task of tasks) {
         const created = timestamp(task.createdAt);
         const updated = timestamp(task.updatedAt) || created;
@@ -50,8 +86,12 @@ module.exports = function createTaskListIndex(database) {
                 ? 2
                 : 3,
           task.status || '',
-          `${task.id}\n${task.ticketId || ''}\n${task.name || ''}\n${task.description ?? catalogueDescription.get('task:' + task.id)?.description ?? ''}`.toLowerCase()
+          `${task.id}\n${task.ticketId || ''}\n${task.name || ''}\n${task.description ?? catalogueDescription.get('task:' + task.id)?.description ?? ''}`.toLowerCase(),
+          taskAssignee(task)
         );
+        for (const tag of Array.isArray(task.categories) ? task.categories : []) {
+          if (typeof tag === 'string' && tag.trim()) insertTag.run(snapshot, tag.trim(), task.id);
+        }
       }
       database.exec('RELEASE task_list_snapshot');
     } catch (error) {
@@ -67,6 +107,7 @@ module.exports = function createTaskListIndex(database) {
       while (snapshots.size > 32) {
         const oldest = snapshots.keys().next().value;
         remove.run(oldest);
+        removeTags.run(oldest);
         snapshots.delete(oldest);
       }
     }
@@ -132,7 +173,25 @@ module.exports = function createTaskListIndex(database) {
       where.push(exact ? 'id = ?' : 'instr(search, ?) > 0');
       params.push(exact ? exact.id : search);
     }
-    const priority = query.prioritizeActionable ? 'priority' : '0';
+    if (query.category) {
+      where.push('id IN (SELECT task_id FROM task_list_tags WHERE snapshot = ? AND tag = ?)');
+      params.push(snapshot, query.category);
+    }
+    if (query.assignee) {
+      where.push(!query.defaultAssignee || query.assignee === query.defaultAssignee
+        ? '(assignee = ? OR assignee IS NULL)' : 'assignee = ?');
+      params.push(query.assignee);
+    }
+    if (query.model) {
+      where.push(`EXISTS (SELECT 1 FROM task_runtime_runs AS runs
+        JOIN chat_session_model_usage AS usage ON usage.run_id = runs.id
+        WHERE runs.task_id = task_list_index.id AND usage.model = ? COLLATE NOCASE)`);
+      params.push(query.model);
+    }
+    const sortExpression = sortExpressions.get(query.sort);
+    if (query.sort !== undefined && !sortExpression) throw new Error('Invalid task sort');
+    const titleSort = query.sort === 'title-asc';
+    const priority = query.prioritizeActionable && !sortExpression ? 'priority' : '0';
     const signature = createHash('sha256')
       .update(
         JSON.stringify([
@@ -142,7 +201,12 @@ module.exports = function createTaskListIndex(database) {
           query.rangeEnd,
           query.status,
           query.search,
+          query.category,
+          query.model,
+          query.assignee,
+          query.defaultAssignee,
           Boolean(query.prioritizeActionable),
+          ...(sortExpression ? [query.sort, query.modelRates] : []),
         ])
       )
       .digest('hex')
@@ -150,6 +214,8 @@ module.exports = function createTaskListIndex(database) {
     const total = database
       .prepare(`SELECT COUNT(*) AS count FROM task_list_index WHERE ${where.join(' AND ')}`)
       .get(...params).count;
+    let cursorFilter = '';
+    const cursorParams = [];
     if (query.cursor) {
       let cursor;
       try {
@@ -160,17 +226,30 @@ module.exports = function createTaskListIndex(database) {
         cursor.signature !== signature ||
         !Number.isFinite(cursor.time) ||
         !Number.isInteger(cursor.priority) ||
-        typeof cursor.id !== 'string'
+        typeof cursor.id !== 'string' ||
+        (sortExpression && (titleSort ? typeof cursor.sortValue !== 'string' : !Number.isFinite(cursor.sortValue)))
       ) {
         throw new Error('Invalid task cursor. Restart the list with the current filters.');
       }
-      where.push(
-        `(${priority} > ? OR (${priority} = ? AND (${field} < ? OR (${field} = ? AND id < ?))))`
-      );
-      params.push(cursor.priority, cursor.priority, cursor.time, cursor.time, cursor.id);
+      if (sortExpression) {
+        cursorFilter = `WHERE (sort_value ${titleSort ? '>' : '<'} ? OR
+          (sort_value = ? AND (time < ? OR (time = ? AND id < ?))))`;
+        cursorParams.push(cursor.sortValue, cursor.sortValue, cursor.time, cursor.time, cursor.id);
+      } else {
+        where.push(
+          `(${priority} > ? OR (${priority} = ? AND (${field} < ? OR (${field} = ? AND id < ?))))`
+        );
+        params.push(cursor.priority, cursor.priority, cursor.time, cursor.time, cursor.id);
+      }
     }
     const limit = Math.max(1, Math.min(100, Math.floor(query.limit || 50)));
-    const rows = database
+    const rows = sortExpression ? database.prepare(`WITH candidates AS MATERIALIZED (
+        SELECT value, id, updated AS time, 0 AS rank, ${sortExpression} AS sort_value
+        FROM task_list_index WHERE ${where.join(' AND ')}
+      ) SELECT * FROM candidates ${cursorFilter}
+      ORDER BY sort_value ${titleSort ? 'ASC' : 'DESC'}, time DESC, id DESC LIMIT ?`)
+      .all(...(query.sort === 'cost-desc' ? [JSON.stringify(query.modelRates ?? {})] : []), ...params, ...cursorParams, limit + 1)
+      : database
       .prepare(
         `SELECT value, id, ${field} AS time, ${priority} AS rank
       FROM task_list_index WHERE ${where.join(' AND ')}
@@ -192,6 +271,7 @@ module.exports = function createTaskListIndex(database) {
                 time: last.time,
                 priority: last.rank,
                 id: last.id,
+                ...(sortExpression ? { sortValue: last.sort_value } : {}),
               })
             ).toString('base64url'),
           }
