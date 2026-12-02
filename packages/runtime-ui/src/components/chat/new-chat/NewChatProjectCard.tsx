@@ -35,7 +35,7 @@ export function ProjectPickerButton({ path, label, disabled, open, onClick }: {
     <FolderOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
     <span className="flex min-w-0 flex-col">
       <span className="text-[10px] font-medium leading-3 text-neutral-500">Project</span>
-      <span className="max-w-[220px] truncate text-xs font-medium leading-4">{path ? label || projectName(path) : 'Select project'}</span>
+      <span className="max-w-[220px] truncate text-xs font-medium leading-4">{label || (path ? projectName(path) : 'Select project')}</span>
     </span>
     <ChevronDown className="h-3 w-3 shrink-0 text-neutral-500" aria-hidden="true" />
   </button>;

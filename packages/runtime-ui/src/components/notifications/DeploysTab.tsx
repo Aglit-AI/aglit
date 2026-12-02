@@ -1,8 +1,6 @@
-// Notifications → Deploys: pick a project, then Merge features (its Review tab: freeze,
-// review, verify each feature) or Release features (its Pipelines tab, with every gate). Below, each Pipeline
-// step reads like its phone notification: "Pipeline · step succeeded", newest first.
+// Notifications → Releases: project actions, manual promotions, and recent Pipeline steps.
 import { useEffect, useRef, useState } from 'react';
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
 import { Check, ChevronRight, Circle, GitMerge, Loader2, Rocket, X } from 'lucide-react';
 import { getRuntimeAPI } from '../../api/runtime-api';
@@ -14,6 +12,8 @@ import { useWebChatDockStore } from '../../stores/webChatDockStore';
 import { ProjectPickerButton } from '../chat/new-chat/NewChatProjectCard';
 import { isVisibleProjectDirectory, isVisibleRegisteredProject } from '../chat/new-chat/projectDirectory';
 import { readLastUsedProject, rememberLastUsedProject } from '../chat/new-chat/useNewChatProjectDirectory';
+
+import { ReadyToRelease, readReleaseCandidates, type ReleaseCandidate, type ReleasePipeline } from './ReadyToRelease';
 
 type Computer = { deviceId: string; employeeId: string; name: string };
 type Project = Computer & { id: string; key: string; projectName: string; path: string };
@@ -60,7 +60,7 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
     enabled, staleTime: 60_000, retry: false,
     queryFn: async (): Promise<Project[]> => {
       const result = await p1_systemTools.system({ action: 'get_team_projects', employee_id: computer.employeeId },
-        'Load projects for Deploys', hidden(computer));
+        'Load projects for Releases', hidden(computer));
       const data = result.data as { team_projects?: unknown; sync_unavailable?: boolean } | undefined;
       if (!result.success || result.isError || result.deferred || !Array.isArray(data?.team_projects) || data.sync_unavailable) {
         throw new Error('Project catalog unavailable');
@@ -96,20 +96,22 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
   const selected = projects.find(project => project.key === selectedKey)
     ?? (explicitSelection && (selectedCatalogFailed || loadingProjects) ? undefined : projects[0]);
 
+  const queryClient = useQueryClient();
+  const historyKey = ['deploys-steps', identity.key, account, selected?.deviceId, selected?.employeeId, selected?.id];
   const history = useQuery({
-    queryKey: ['deploys-steps', identity.key, account, selected?.deviceId, selected?.employeeId, selected?.id],
+    queryKey: historyKey,
     enabled: enabled && Boolean(selected), staleTime: 30_000, refetchInterval: 60_000, retry: false,
-    queryFn: async (): Promise<StepRow[]> => {
+    queryFn: async ({ signal }) => {
       const computer = selected;
-      if (!computer) return [];
+      if (!computer) return { steps: [], candidates: [], unavailable: false };
       const result = await executeTool({ toolName: 'p1_pipeline', args: { action: 'list', project_id: computer.id }, ...hidden(computer),
-        x_aglit_ai_tool_reason: 'Show recent Pipeline steps' } as Parameters<typeof executeTool>[0]);
-      const data = result.data as { pipelines?: unknown; projectId?: string } | undefined;
+        signal, x_aglit_ai_tool_reason: 'Show Pipeline steps and release candidates' } as Parameters<typeof executeTool>[0]);
+      const data = result.data as { pipelines?: unknown; projectId?: string; permissions?: { manage?: boolean } } | undefined;
       if (!result.success || result.isError || result.deferred || data?.projectId !== computer.id || !Array.isArray(data.pipelines)) {
         throw new Error('Pipeline history unavailable');
       }
       const pipelines = data.pipelines as Array<Record<string, any>>;
-      return pipelines.flatMap(pipeline => {
+      const steps: StepRow[] = pipelines.flatMap(pipeline => {
         const run = pipeline.currentRun;
         if (!run || !Array.isArray(run.commands)) return [];
         const name = String(pipeline.name || pipeline.packagePath || pipeline.id);
@@ -127,9 +129,29 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
             deviceId: computer.deviceId, computer: computer.name }];
         });
       });
+      const readiness = data.permissions?.manage === true
+        ? await readReleaseCandidates(data.pipelines as ReleasePipeline[], hidden(computer), signal)
+        : { candidates: [], unavailable: false };
+      return { steps, ...readiness };
     },
   });
-  const steps = [...(history.data ?? [])]
+  const promote = async (candidate: ReleaseCandidate, requestId: string) => {
+    if (!selected) throw new Error('Choose a project before promoting.');
+    const result = await executeTool({ toolName: 'p1_pipeline', ...hidden(selected), args: {
+      action: 'promote', pipeline_id: candidate.pipelineId, run_id: candidate.runId, environment: candidate.stage,
+      source_commit: candidate.commit, expected_revision: candidate.revision, request_id: requestId,
+    }, x_aglit_ai_tool_reason: 'Promote ' + candidate.title });
+    if (!result.success || result.isError || result.deferred) {
+      void queryClient.invalidateQueries({ queryKey: historyKey, exact: true });
+      throw new Error(result.error || 'Couldn’t confirm promotion. Check the Pipeline before retrying.');
+    }
+    await queryClient.cancelQueries({ queryKey: historyKey, exact: true });
+    queryClient.setQueryData<typeof history.data>(historyKey, data => data && ({
+      ...data, candidates: data.candidates.filter(row => row.key !== candidate.key),
+    }));
+    await queryClient.invalidateQueries({ queryKey: historyKey, exact: true });
+  };
+  const steps = [...(history.data?.steps ?? [])]
     .sort((a, b) => (Date.parse(b.at ?? '') || 0) - (Date.parse(a.at ?? '') || 0)).slice(0, 30);
 
   if (registry.isError) return <div className="space-y-2 py-6 text-center text-sm">
@@ -143,6 +165,10 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
     <ProjectActions projects={projects} selected={selected} loading={loadingProjects}
       showComputer={computers.length > 1} onChoose={choose} onNavigate={onNavigate} />
     <DeploysReadError label="Projects unavailable" failures={failedCatalogs} />
+    {selected && <ReadyToRelease key={JSON.stringify(historyKey)} candidates={history.isError ? [] : history.data?.candidates ?? []}
+      refreshing={history.isFetching} onPromote={promote} />}
+    {selected && history.data?.unavailable && !history.isError &&
+      <DeploysReadError label="Some release candidates couldn’t be loaded" failures={[{ query: history, computer: selected }]} />}
     <section aria-label="Pipeline steps">
       {selected && history.isError && <DeploysReadError label="Pipeline steps unavailable" failures={[{ query: history, computer: selected }]} />}
       {selected && !steps.length && !history.isError && <p className="py-8 text-center text-sm text-[var(--aglit-color-secondary)]">
@@ -224,7 +250,7 @@ function ProjectActions({ projects, selected, loading, showComputer, onChoose, o
   return <section aria-label="Project" className="space-y-3">
     <div ref={menu} className="relative min-w-0">
       <ProjectPickerButton path={selected?.path ?? null} label={selected ? label(selected) : loading ? 'Loading projects…' : projects.length ? 'Choose a project' : 'No projects'}
-        disabled={projects.length === 0 || (Boolean(selected) && projects.length === 1)} open={open} onClick={() => setOpen(value => !value)} />
+        disabled={projects.length === 0} open={open} onClick={() => setOpen(value => !value)} />
       {open && <ul role="listbox" aria-label="Projects"
         className="absolute left-0 top-full z-10 mt-1 max-h-72 w-72 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] p-1 shadow-lg">
         {projects.map(project => <li key={project.key} role="option" aria-selected={project.key === selected?.key}>
@@ -236,7 +262,7 @@ function ProjectActions({ projects, selected, loading, showComputer, onChoose, o
       </ul>}
     </div>
     <div className="grid gap-2">
-      {card('review', GitMerge, 'Merge features', '1 Freeze code · 2 Review the code · 3 Verify each feature')}
+      {card('review', GitMerge, 'Merge features', 'Merge your dev swarm changes to master')}
       {card('pipelines', Rocket, 'Release features', 'Promote the merged build through Staging and Production')}
     </div>
   </section>;

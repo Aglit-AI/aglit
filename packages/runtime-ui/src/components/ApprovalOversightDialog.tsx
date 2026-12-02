@@ -384,7 +384,7 @@ export function NotificationAttentionDialog({
         if (value === 'settings') setSettingsOpened(true);
       }} items={[
         { id: 'attention', label: <span className="inline-flex items-center gap-2">For You <CountBadge count={actionCount} /></span>, icon: <Inbox className="h-3.5 w-3.5 shrink-0" /> },
-        { id: 'deploys', label: 'Deploys', icon: <Rocket className="h-3.5 w-3.5 shrink-0" /> },
+        { id: 'deploys', label: 'Releases', icon: <Rocket className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'updates', label: 'Updates', icon: <Bell className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'settings', label: 'Settings', icon: <Settings className="h-3.5 w-3.5 shrink-0" /> },
       ]}>
