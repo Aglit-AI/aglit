@@ -283,8 +283,8 @@ const getRegisteredDeviceModelSpecs = (): Promise<Partial<RegisteredDeviceSpecs>
   return deviceModelRefresh;
 };
 
-export async function getRegisteredComputerDisplayName(): Promise<string> {
-  const specs = await getRegisteredDeviceModelSpecs();
+export async function getRegisteredComputerDisplayName({ cachedOnly = false } = {}): Promise<string> {
+  const specs = cachedOnly ? deviceModelCache?.value ?? {} : await getRegisteredDeviceModelSpecs();
   return specs.modelName ?? specs.marketingName ?? specs.productName ??
     specs.model ?? specs.hardwareModel ??
     (process.platform === 'darwin' ? 'Mac' :

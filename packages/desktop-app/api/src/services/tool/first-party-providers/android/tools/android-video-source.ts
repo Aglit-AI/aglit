@@ -1,5 +1,6 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { createConnection, type Socket } from 'node:net';
 import { PassThrough } from 'node:stream';
 import { promisify } from 'node:util';
@@ -205,12 +206,22 @@ async function runSource(source: Source) {
   const remoteServer = '/data/local/tmp/aglit-scrcpy-' + options.serverVersion + '.jar';
   // Existing ADB server only; no adb start-server, port-forward listener,
   // desktop window, screenshot polling, or independently exposed HTTP endpoint.
-  await execute(options.adbPath, [...prefix, 'push', options.serverPath, remoteServer], {
-    timeout: 30_000,
-    maxBuffer: 1024 * 1024,
-    windowsHide: true,
-    signal: abort.signal,
-  });
+  const commandOptions = { maxBuffer: 1024 * 1024, windowsHide: true, signal: abort.signal };
+  const localServer = await readFile(options.serverPath, { signal: abort.signal });
+  const expectedDigest = createHash('sha256').update(localServer).digest('hex');
+  // Reuse only the exact packaged helper. Older Androids without sha256sum
+  // and devices with a missing or stale file still use the existing upload.
+  const remoteDigest = await execute(options.adbPath, [...prefix, 'shell', 'sha256sum', remoteServer], {
+    ...commandOptions,
+    timeout: 1_200,
+  }).then(({ stdout }) => stdout.trim().split(/\s+/, 1)[0], () => undefined);
+  abort.signal.throwIfAborted();
+  if (remoteDigest !== expectedDigest) {
+    await execute(options.adbPath, [...prefix, 'push', options.serverPath, remoteServer], {
+      ...commandOptions,
+      timeout: 30_000,
+    });
+  }
   let failures = 0;
   let lastTimestamp = 0n;
   while (!abort.signal.aborted) {

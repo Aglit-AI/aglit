@@ -11,7 +11,7 @@ export async function admitRegisteredDevice(employeeId: string, selector: { devi
   capability: RegisteredDeviceDescriptor['capabilities'][number]) {
   if (!employeeId) throw Error('Scoped employee required for native device control');
   const storage = container.resolve(FileStorageManager), host = getLocalSessionDeviceId();
-  const local = await customerPhoneScope(storage, employeeId);
+  const local = await customerPhoneScope(storage, employeeId, { cachedComputerDisplayName: true });
   if (!local || local.scope.employeeId !== employeeId || local.scope.primaryLaptopDeviceId !== host)
     throw Error('Original enrolled employee required for native device control');
   const { scope, assignments, registry } = local;
