@@ -304,10 +304,14 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       const stage = dock
         ?.closest('.aglit-new-chat-desktop-frame')
         ?.querySelector<HTMLElement>('.aglit-new-chat-stream-stage');
-      if (root.dataset.aglitNativePlatform === 'ios' && keyboardVisible && dock && stage) {
-        const desktopVideo = stage.querySelector<HTMLVideoElement>(
-          '[data-aglit-stream-type="desktop"] video'
-        );
+      const desktopVideo = stage?.querySelector<HTMLVideoElement>(
+        '[data-aglit-stream-type="desktop"] video'
+      );
+      const nativePlatform = root.dataset.aglitNativePlatform;
+      const fitStreamPreview =
+        (nativePlatform === 'ios' && keyboardVisible) ||
+        (nativePlatform === 'android' && desktopVideo);
+      if (dock && stage && fitStreamPreview) {
         const video = desktopVideo?.videoWidth ? desktopVideo : stage.querySelector('video');
         const aspectRatio =
           video?.videoWidth && video.videoHeight
@@ -325,11 +329,11 @@ export const NewChatComposer = React.memo(function NewChatComposer({
           Math.min(stageBounds.width / aspectRatio, roomAboveComposer)
         );
         root.style.setProperty(
-          '--aglit-new-chat-stream-keyboard-height',
+          '--aglit-new-chat-stream-preview-height',
           `${Math.round(stageHeight)}px`
         );
       } else {
-        root.style.removeProperty('--aglit-new-chat-stream-keyboard-height');
+        root.style.removeProperty('--aglit-new-chat-stream-preview-height');
       }
       if (
         root.dataset.aglitNativePlatform === 'ios' &&
@@ -381,6 +385,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     const resizeObserver = dock ? new ResizeObserver(updateKeyboardInset) : null;
     if (dock && resizeObserver) resizeObserver.observe(dock);
     stage?.addEventListener('loadedmetadata', updateKeyboardInset, true);
+    stage?.addEventListener('resize', updateKeyboardInset, true);
     const streamObserver = stage ? new MutationObserver(updateKeyboardInset) : null;
     if (stage && streamObserver) streamObserver.observe(stage, { childList: true, subtree: true });
     return () => {
@@ -393,10 +398,11 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       window.cancelAnimationFrame(focusUpdateFrame);
       resizeObserver?.disconnect();
       stage?.removeEventListener('loadedmetadata', updateKeyboardInset, true);
+      stage?.removeEventListener('resize', updateKeyboardInset, true);
       streamObserver?.disconnect();
       stage?.style.removeProperty('--aglit-new-chat-loading-height');
       root.style.removeProperty('--aglit-new-chat-keyboard-inset');
-      root.style.removeProperty('--aglit-new-chat-stream-keyboard-height');
+      root.style.removeProperty('--aglit-new-chat-stream-preview-height');
       root.style.removeProperty('--aglit-new-chat-composer-offset');
       delete root.dataset.aglitNewChatKeyboardVisible;
     };
