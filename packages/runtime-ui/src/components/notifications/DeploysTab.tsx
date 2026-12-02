@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
-import { Check, ChevronRight, Circle, GitMerge, Loader2, Rocket, X } from 'lucide-react';
+import { Check, ChevronRight, Circle, GitMerge, Loader2, X } from 'lucide-react';
 import { getRuntimeAPI } from '../../api/runtime-api';
 import { p1_systemTools } from '../../generated/tool-client';
 import { executeTool } from '../../hooks/useToolsAPI';
@@ -17,7 +17,8 @@ import { ReadyToRelease, readReleaseCandidates, type ReleaseCandidate, type Rele
 
 type Computer = { deviceId: string; employeeId: string; name: string };
 type Project = Computer & { id: string; key: string; projectName: string; path: string };
-type StepRow = { key: string; title: string; outcome: 'succeeded' | 'failed' | 'running' | 'waiting';
+type PipelineStepTarget = { pipelineId: string; runId: string; stage: string };
+type StepRow = PipelineStepTarget & { key: string; title: string; outcome: 'succeeded' | 'failed' | 'running' | 'waiting';
   detail?: string; commit?: string; at?: string; deviceId: string; computer: string };
 
 const hidden = (computer: Computer) => ({ employeeId: computer.employeeId, deviceId: computer.deviceId,
@@ -123,6 +124,7 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
           const step = nodes.find(node => node.key === command.key)?.name || String(command.key);
           const detail = outcome === 'failed' ? attempt?.error : outcome === 'waiting' ? command.waitReason : undefined;
           return [{ key: `${computer.deviceId}:${pipeline.id}:${run.id}:${command.key}`, title: `${name} · ${step}`, outcome,
+            pipelineId: pipeline.id, runId: run.id, stage: command.key,
             detail: typeof detail === 'string' && detail.trim() ? detail.trim() : undefined,
             commit: typeof run.sourceCommit === 'string' ? run.sourceCommit.slice(0, 10) : undefined,
             at: attempt?.completedAt || attempt?.startedAt || run.updatedAt || run.createdAt,
@@ -166,15 +168,19 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
       showComputer={computers.length > 1} onChoose={choose} onNavigate={onNavigate} />
     <DeploysReadError label="Projects unavailable" failures={failedCatalogs} />
     {selected && <ReadyToRelease key={JSON.stringify(historyKey)} candidates={history.isError ? [] : history.data?.candidates ?? []}
-      refreshing={history.isFetching} onPromote={promote} />}
+      refreshing={history.isFetching} onPromote={promote} hrefFor={candidate => projectUrl(selected, 'pipelines', candidate)}
+      onOpen={candidate => { onNavigate?.(); openProject(selected, 'pipelines', candidate); }} />}
     {selected && history.data?.unavailable && !history.isError &&
       <DeploysReadError label="Some release candidates couldn’t be loaded" failures={[{ query: history, computer: selected }]} />}
     <section aria-label="Pipeline steps">
       {selected && history.isError && <DeploysReadError label="Pipeline steps unavailable" failures={[{ query: history, computer: selected }]} />}
       {selected && !steps.length && !history.isError && <p className="py-8 text-center text-sm text-[var(--aglit-color-secondary)]">
         {history.isPending ? 'Loading steps…' : 'No Pipeline steps yet.'}</p>}
-      {selected && steps.map(step => <a key={step.key} href={`/projects?${new URLSearchParams({ view: 'pipelines', project: selected.path })}`}
-        onClick={event => { event.preventDefault(); onNavigate?.(); openProject(selected, 'pipelines'); }}
+      {selected && steps.map(step => <a key={step.key} href={projectUrl(selected, 'pipelines', step)}
+        onClick={event => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault(); onNavigate?.(); openProject(selected, 'pipelines', step);
+        }}
         className="flex gap-3 border-b border-[var(--aglit-color-border)] px-2 py-3 hover:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500">
         <StepIcon outcome={step.outcome} />
         <div className="min-w-0 flex-1">
@@ -217,8 +223,19 @@ function StepIcon({ outcome }: { outcome: StepRow['outcome'] }) {
 }
 
 /** Opens a project page tab for the chosen project on its own computer. */
-function openProject(project: Project, view: 'review' | 'pipelines') {
-  const path = `/projects?${new URLSearchParams({ view, project: project.path })}`;
+function projectUrl(project: Project, view: 'review' | 'pipelines', target?: PipelineStepTarget) {
+  const params = new URLSearchParams({ view, project: project.path });
+  if (target) {
+    params.set('pipelineDeviceId', project.deviceId);
+    params.set('pipelineId', target.pipelineId);
+    params.set('pipelineRunId', target.runId);
+    params.set('pipelineNodeKey', target.stage);
+  }
+  if (new URLSearchParams(window.location.search).get('client') === 'mobile') params.set('client', 'mobile');
+  return '/projects?' + params;
+}
+function openProject(project: Project, view: 'review' | 'pipelines', target?: PipelineStepTarget) {
+  const path = projectUrl(project, view, target);
   window.history.pushState({ aglitRemoteRouteScope: { deviceId: project.deviceId, employeeId: project.employeeId, sessionId: null } }, '', path);
   const state = window.history.state;
   window.dispatchEvent(new Event('aglit:remote-url-changed'));
@@ -238,15 +255,7 @@ function ProjectActions({ projects, selected, loading, showComputer, onChoose, o
     document.addEventListener('keydown', escape, true);
     return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', escape, true); };
   }, [open]);
-  const go = (view: 'review' | 'pipelines') => { if (!selected) return; onNavigate?.(); openProject(selected, view); };
   const label = (project: Project) => `${project.projectName}${showComputer ? ` · ${project.name}` : ''}`;
-  const card = (view: 'review' | 'pipelines', Icon: typeof GitMerge, title: string, text: string) =>
-    <button type="button" className={action} disabled={!selected} onClick={() => go(view)}>
-      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--aglit-color-raised)]"><Icon size={16} aria-hidden="true" /></span>
-      <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{title}</span>
-        <span className="block text-xs text-[var(--aglit-color-secondary)]">{text}</span></span>
-      <ChevronRight size={16} className="shrink-0 text-[var(--aglit-color-secondary)]" aria-hidden="true" />
-    </button>;
   return <section aria-label="Project" className="space-y-3">
     <div ref={menu} className="relative min-w-0">
       <ProjectPickerButton path={selected?.path ?? null} label={selected ? label(selected) : loading ? 'Loading projects…' : projects.length ? 'Choose a project' : 'No projects'}
@@ -261,9 +270,13 @@ function ProjectActions({ projects, selected, loading, showComputer, onChoose, o
         </li>)}
       </ul>}
     </div>
-    <div className="grid gap-2">
-      {card('review', GitMerge, 'Merge features', 'Merge your dev swarm changes to master')}
-      {card('pipelines', Rocket, 'Release features', 'Promote the merged build through Staging and Production')}
-    </div>
+    <button type="button" className={action} disabled={!selected} onClick={() => {
+      if (selected) { onNavigate?.(); openProject(selected, 'review'); }
+    }}>
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--aglit-color-raised)]"><GitMerge size={16} aria-hidden="true" /></span>
+      <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Merge features</span>
+        <span className="block text-xs text-[var(--aglit-color-secondary)]">Merge your dev swarm changes to master</span></span>
+      <ChevronRight size={16} className="shrink-0 text-[var(--aglit-color-secondary)]" aria-hidden="true" />
+    </button>
   </section>;
 }

@@ -1,8 +1,11 @@
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
+import { ChevronRight } from 'lucide-react';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { primaryApprovalActionClass } from '../approvalActionStyles';
 import { ConfirmDialog } from '../Dialog';
+
+const platformNames = new Map([['mac', 'Mac'], ['windows', 'Windows'], ['ios', 'iOS'], ['android', 'Android']]);
 
 type CandidateRecord = {
   sourceCommit: string;
@@ -93,8 +96,12 @@ export async function readReleaseCandidates(pipelines: ReleasePipeline[], scope:
         if (node?.manualApproval !== true || node.workflow || command?.status !== 'pending' || command.attempts.length ||
             command.cancelRequestedAt || command.retryAt || command.capacityRetryAt || command.repair || command.resourceBlockage ||
             (entry.runId !== run.id && command.waitReason !== 'Awaiting manual approval')) continue;
+        const lane = stage.slice(0, Math.max(0, stage.lastIndexOf('/')));
+        const laneLabel = lane.split('/').map(part => platformNames.get(part) ?? part).join(' / ');
+        const title = laneLabel && !node.name.toLowerCase().split(/\W+/).includes(lane.toLowerCase())
+          ? laneLabel + ' / ' + node.name : node.name;
         return [{ key: JSON.stringify([pipeline.id, stage, entry.sourceCommit]),
-          title: `${pipeline.name} · ${node.name}`, pipelineId: pipeline.id, runId: run.id, stage, commit: entry.sourceCommit,
+          title: `${pipeline.name} · ${title}`, pipelineId: pipeline.id, runId: run.id, stage, commit: entry.sourceCommit,
           subject: entry.subject, revision: pipeline.gateRevision ?? 0, recordedAt: entry.recordedAt }];
       }
       return [];
@@ -103,9 +110,11 @@ export async function readReleaseCandidates(pipelines: ReleasePipeline[], scope:
   return { candidates: candidates.sort((a, b) => b.recordedAt.localeCompare(a.recordedAt)), unavailable };
 }
 
-export function ReadyToRelease({ candidates, refreshing, onPromote }: {
+export function ReadyToRelease({ candidates, refreshing, onPromote, hrefFor, onOpen }: {
   candidates: ReleaseCandidate[];
   refreshing: boolean;
+  hrefFor(candidate: ReleaseCandidate): string;
+  onOpen(candidate: ReleaseCandidate): void;
   onPromote(candidate: ReleaseCandidate, requestId: string): Promise<void>;
 }) {
   const [confirmation, setConfirmation] = useState<ReleaseCandidate>();
@@ -121,13 +130,18 @@ export function ReadyToRelease({ candidates, refreshing, onPromote }: {
     <ul className="px-3">
       {candidates.map(candidate => (
         <li key={candidate.key} className="flex min-w-0 items-center gap-3 border-b border-[var(--aglit-color-border)] py-2.5 last:border-b-0">
-          <div className="min-w-0 flex-1">
-            <p className="break-words text-sm font-medium">{candidate.title}</p>
+          <a href={hrefFor(candidate)} onClick={event => {
+            if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault(); onOpen(candidate);
+          }} className="group min-w-0 flex-1 rounded-lg py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500">
+            <p className="break-words text-sm font-medium group-hover:underline">
+              {candidate.title}<ChevronRight size={14} aria-hidden="true" className="ml-1 inline text-[var(--aglit-color-secondary)]" />
+            </p>
             <p className="mt-0.5 break-words text-xs text-[var(--aglit-color-secondary)]">
               <code title={candidate.commit} className="mr-2 whitespace-nowrap">{candidate.commit.slice(0, 8)}</code>
               {candidate.subject || 'No commit message'}
             </p>
-          </div>
+          </a>
           <button type="button" disabled={refreshing || promote.isPending}
             aria-label={`Promote ${candidate.title} at ${candidate.commit.slice(0, 8)}`}
             className={`${primaryApprovalActionClass} min-h-11 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500`}
