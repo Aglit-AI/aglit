@@ -10,7 +10,9 @@ $defs:
         description: Read only the receiving computer and its assigned devices; do not query peer computers.
       operations_only:
         type: boolean
-        description: Read the receiving computer's recorded service and device-route probes without loading fleet evaluation.
+        description: Read the receiving computer's recorded performance metrics without loading fleet evaluation.
+      operations_metric:
+        $ref: '#/$defs/FleetOperationsMetric'
   P1EmployeeFleetHealthOutput:
     type: object
     additionalProperties: false
@@ -40,6 +42,46 @@ $defs:
         type: array
         items:
           $ref: '#/$defs/FleetOperationsHost'
+      failures:
+        type: array
+        maxItems: 40
+        items:
+          $ref: '#/$defs/FleetOperationsFailure'
+      series:
+        type: array
+        maxItems: 25
+        items:
+          $ref: '#/$defs/FleetOperationsPoint'
+  FleetOperationsMetric:
+    type: object
+    additionalProperties: false
+    required: [category, environment, operation, variant]
+    properties:
+      category: {type: string, enum: [service, feature, tool]}
+      environment: {type: string, enum: [Dev, Staging, Production]}
+      operation: {type: string, minLength: 1, maxLength: 128}
+      variant: {type: string, maxLength: 128}
+  FleetOperationsFailure:
+    type: object
+    additionalProperties: false
+    required: [category, environment, operation, variant, observed_at, outcome]
+    properties:
+      category: {type: string, enum: [service, feature, tool]}
+      environment: {type: string, enum: [Dev, Staging, Production]}
+      operation: {type: string}
+      variant: {type: string}
+      observed_at: {type: integer}
+      outcome: {type: string, enum: [unhealthy, http_error, network_error, timeout]}
+      status: {type: integer, minimum: 100, maximum: 599}
+  FleetOperationsPoint:
+    type: object
+    additionalProperties: false
+    required: [bucket_start, samples, errors]
+    properties:
+      bucket_start: {type: integer, description: Start of the UTC hour in Unix milliseconds.}
+      samples: {type: integer, minimum: 1}
+      errors: {type: integer, minimum: 0}
+      p99_ms: {type: integer, minimum: 0}
   FleetOperationsService:
     type: object
     additionalProperties: false
@@ -90,7 +132,7 @@ $defs:
     required: [id, operation, duration_ms, outcome]
     properties:
       id: {type: string, pattern: '^[0-9a-f-]{36}$'}
-      operation: {type: string, enum: [stream_first_frame, chat_first_text, tasks_load, notification_count, relay_roundtrip, relay_gateway, relay_upstream]}
+      operation: {type: string, enum: [stream_first_frame, chat_first_text, tasks_load, task_complete, task_cancel, notification_count, relay_roundtrip, relay_gateway, relay_upstream]}
       duration_ms: {type: integer, minimum: 0, maximum: 600000}
       outcome: {type: string, enum: [healthy, unhealthy, timeout]}
       age_ms: {type: integer, minimum: 0, maximum: 600000}
