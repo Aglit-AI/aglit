@@ -2,6 +2,7 @@ import { withNextHistoryDepth } from '../utils/appHistoryDepth';
 import { mobileNativeRuntimeBridge } from '../api/private-native-runtime';
 import {
   buildEmployeeChatPath,
+  readChatSessionTarget,
   REMOTE_ROUTE_PATTERNS,
   REMOTE_ROUTE_CHANGED_EVENT,
   type ChatUIMode,
@@ -693,16 +694,35 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
 
 if (typeof window !== 'undefined') {
   const mobileRouteWindow = window as Window & {
-    __AGLIT_MOBILE_ROUTE_RESTORE_LISTENER__?: () => void;
+    __AGLIT_MOBILE_ROUTE_RESTORE_LISTENER__?: (event?: Event) => void;
+    __AGLIT_EMBEDDED_CHAT_TARGET__?: Parameters<typeof readChatSessionTarget>[0];
   };
   const previousListener = mobileRouteWindow.__AGLIT_MOBILE_ROUTE_RESTORE_LISTENER__;
   if (previousListener) {
     window.removeEventListener('aglitMobileBridgeReady', previousListener);
     window.removeEventListener('aglitMobileBridgeRuntimeUpdated', previousListener);
   }
-  const restoreRouteAfterMobileBridgeReady = (): void => {
+  const restoreRouteAfterMobileBridgeReady = (event?: Event): void => {
     if (!detectMobileEmbed()) {
       return;
+    }
+    // Older native builds can push an employee chat route with both query IDs
+    // missing. The same injection publishes the intended chat before signaling
+    // that its bridge is ready. Recover only that native history entry.
+    if ((event as CustomEvent | undefined)?.detail?.reason === 'initial-auth-material-injected') {
+      const url = new URL(window.location.href);
+      const state = window.history.state;
+      const scope = state?.aglitRemoteRouteScope;
+      const target = readChatSessionTarget(mobileRouteWindow.__AGLIT_EMBEDDED_CHAT_TARGET__ ?? {});
+      if (url.pathname === REMOTE_ROUTE_PATTERNS.employeeChat &&
+          url.searchParams.get('client') === 'mobile' &&
+          !['employeeId', 'agent', 'sessionId', 'session', 'deviceId'].some(key => url.searchParams.has(key)) &&
+          scope?.employeeId === null && scope.sessionId === null &&
+          target && target.deviceId === scope.deviceId && target.deviceId === getNativeRemoteDeviceId()) {
+        url.searchParams.set('employeeId', target.employeeId);
+        url.searchParams.set('sessionId', target.sessionId);
+        window.history.replaceState({ ...state, aglitRemoteRouteScope: target }, '', url);
+      }
     }
     useRemoteRouteStore.getState().hydrateFromLocation();
     writeRemoteRouteToHistory(toRemoteRouteSnapshot(useRemoteRouteStore.getState()), true);
