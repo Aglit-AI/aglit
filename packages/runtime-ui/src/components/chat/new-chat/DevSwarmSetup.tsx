@@ -20,7 +20,6 @@ type Setup = {
     git_access: ReadyCheck;
     stress: { state: StressRun['state']; finished?: string; message?: string; passed: Record<string, boolean | 'skipped'> } | null;
   };
-  automation: { auto_sync: boolean; stress_every_hours: 0 | 6 | 24; last_auto_sync: { at: string; outcome: string; message: string } | null };
 };
 
 type Props = {
@@ -114,10 +113,6 @@ function DevSwarmChecklist({ employeeId, deviceId, teamId, path, onStartProjectC
     setNotice({ text: update?.message ?? 'Saved.', step: 'branches' });
     reload();
   }, 'branches');
-  const setAutoSync = (value: boolean) => act('automation', async () => {
-    await call('set_dev_swarm_automation', 'Change dev swarm automation on this computer', { auto_sync: value });
-    reload();
-  }, 'sync');
   const rebuild = () => act('rebuild', async () => {
     await call('rebuild_dev_runtime', 'Rebuild this computer’s Dev runtime');
     setNotice({ text: 'Rebuild requested. The checklist updates when the build finishes.', step: 'dev' });
@@ -143,7 +138,7 @@ function DevSwarmChecklist({ employeeId, deviceId, teamId, path, onStartProjectC
   if (!setup) return error ? <p role="alert" className="py-4 text-sm text-[var(--aglit-color-danger)]">Setup unavailable: {error}</p>
     : <div aria-hidden="true" className="my-4 h-64 animate-pulse rounded-lg bg-[var(--aglit-color-raised)]" />;
 
-  const { branches, readiness: r, automation } = setup;
+  const { branches, readiness: r } = setup;
   const dev = r.dev_runtime;
   const stressOk = r.stress?.state === 'passed' ? true : r.stress?.state === 'failed' ? false : null;
   const branchesChanged = draft && (draft.base.trim() !== (branches.base ?? '') || draft.integration.trim() !== branches.integration);
@@ -186,10 +181,6 @@ function DevSwarmChecklist({ employeeId, deviceId, teamId, path, onStartProjectC
       status: r.pipelines.ok ? `${r.pipelines.files.length} package(s) committed` : 'No .aglit/pipelines.yaml committed',
       agent: 'Commit .aglit/pipelines.yaml for the packages that build or deploy (docs/agent-guidance/package-pipelines.md), then register the repository on the Pipelines tab.',
       actions: <button type="button" className={small} onClick={() => onOpenView?.('Pipelines')}>Open Pipelines</button> },
-    { id: 'sync', title: 'Regular syncs', ok: automation.auto_sync ? true : null,
-      what: `Every 15 minutes, this computer syncs ${branches.integration} from ${branches.base ?? 'master'} when the preview has no conflicts. Conflicts wait for you on the Review tab.`,
-      status: automation.last_auto_sync ? `Last sync ${when(automation.last_auto_sync.at)}: ${automation.last_auto_sync.message}` : '',
-      actions: <Toggle label="Sync automatically" on={automation.auto_sync} disabled={!!busy} onChange={value => void setAutoSync(value)} /> },
     { id: 'stress', title: 'Load test for concurrent changes', ok: stressOk,
       what: 'Simulated agents publish from one shared checkout in a throwaway repository while this checkout and the Dev API are loaded read-only. It stops early if memory runs low. About a minute.',
       status: !r.stress ? 'Not run yet' : r.stress.state === 'passed' ? `Passed ${when(r.stress.finished)}`
@@ -207,7 +198,7 @@ function DevSwarmChecklist({ employeeId, deviceId, teamId, path, onStartProjectC
         <div className="min-w-0 flex-1 space-y-1">
           <h2 className="text-base font-semibold">Dev swarm setup</h2>
           <p className="max-w-2xl text-sm text-[var(--aglit-color-secondary)]">
-            Many agents edit this checkout at once and publish to <span className="font-mono">{branches.integration}</span>. The Review tab shows what landed, keeps it in sync with <span className="font-mono">{branches.base ?? 'master'}</span> and merges what you approve.
+            Many agents edit this checkout at once and publish to <span className="font-mono">{branches.integration}</span>. Use Review to see what landed, sync from <span className="font-mono">{branches.base ?? 'master'}</span>, and merge approved changes.
             Finish the steps below once per project computer.
           </p>
         </div>
@@ -252,14 +243,4 @@ function StepMark({ ok, index }: { ok: boolean | null; index: number }) {
   return <span aria-label={ok === true ? 'Done' : ok === false ? 'Needs work' : 'Optional'} className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${tone}`}>
     {ok === true ? <Check size={13} aria-hidden="true" /> : ok === false ? <X size={13} aria-hidden="true" /> : index ? index : <Circle size={10} aria-hidden="true" />}
   </span>;
-}
-
-function Toggle({ label, on, disabled, onChange }: { label: string; on: boolean; disabled?: boolean; onChange(value: boolean): void }) {
-  return <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}
-    className="inline-flex min-h-10 items-center gap-2 rounded-md px-2 hover:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50">
-    <span className={`relative inline-block h-5 w-9 rounded-full transition-colors ${on ? 'bg-[var(--aglit-color-success)]' : 'bg-[var(--aglit-color-border)]'}`}>
-      <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${on ? 'translate-x-4' : 'translate-x-0.5'}`} />
-    </span>
-    <span>{on ? 'On' : 'Off'}</span>
-  </button>;
 }

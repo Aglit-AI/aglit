@@ -17,7 +17,6 @@ $defs:
       head_line: {type: integer, minimum: 1, description: 'Added line number on the head side of the review.'}
       base_branch: {type: string, minLength: 1, maxLength: 255, pattern: '^[A-Za-z0-9._/-]{1,255}$', description: 'set_dev_swarm_branches: branch reviewed ranges merge into (branches.base in .aglit/repo.yaml).'}
       integration_branch: {type: string, minLength: 1, maxLength: 255, pattern: '^[A-Za-z0-9._/-]{1,255}$', description: 'set_dev_swarm_branches: branch agents integrate on (branches.integration).'}
-      auto_sync: {type: boolean, description: 'set_dev_swarm_automation: sync the checkout from its base whenever the preview is conflict-free. Stored on this computer.'}
       stress_every_hours: {type: integer, enum: [0, 6, 24], description: 'set_dev_swarm_automation: run the dev swarm stress test every N hours (0 = off). Stored on this computer.'}
       note: {type: string, maxLength: 2000, description: 'start_merge_coordinator: optional instruction for the coordinator chat, such as which features to include.'}
       since_hours: {type: integer, minimum: 1, maximum: 168, description: 'list_project_chats: include chats whose latest turn is newer than this many hours (default 24).'}
@@ -50,6 +49,11 @@ $defs:
       - if:
           properties: {action: {const: set_dev_swarm_branches}}
         then: {required: [base_branch, integration_branch]}
+      - if:
+          properties: {action: {const: set_dev_swarm_automation}}
+        then: {required: [stress_every_hours]}
+        else:
+          not: {required: [stress_every_hours]}
       - if:
           properties: {action: {enum: [merge_dev_swarm_range, check_dev_swarm_range]}}
         then: {required: [commit_sha]}
