@@ -47,7 +47,7 @@ export const isComputerUse = (): boolean => process.argv.includes('--computer-us
 export let readComputerUseTrayState: (() => Promise<ComputerUseTrayState>) | undefined;
 
 type NativeSetup = {
-  permissions: () => Promise<unknown>;
+  permissions: typeof getComputerUsePermissionStatus;
   requestPermissions: (options?: { permission?: 'screen-recording' | 'accessibility'; signal?: AbortSignal }) => Promise<unknown>;
   setWindowMode: (mode: 'headless' | 'headed') => Promise<void>;
   windowVisible: () => boolean;
@@ -163,15 +163,19 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   }
 
   readComputerUseTrayState = async () => {
-    const [config, current] = await Promise.all([settings.getSettings(), account().catch(error => {
+    const [config, permissions, current] = await Promise.all([settings.getSettings(), setup.permissions(), account().catch(error => {
       if (error?.status !== 401) throw error;
       return undefined;
     })]);
     const device = current && await readConsoleDevice(config);
+    const consoleAvailable = Boolean(device?.enabled && device.deviceId && device.ownerId === current?.userId);
+    const missingPermissions = permissions.supported &&
+      (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted');
     return {
       email: current?.email,
       anywhereAccessEnabled: config.enableAnywhereAccess === true,
-      consoleAvailable: Boolean(device?.enabled && device.deviceId && device.ownerId === current?.userId),
+      consoleAvailable,
+      setupIncomplete: missingPermissions || Boolean(current && config.enableAnywhereAccess && !consoleAvailable),
       stagedUpdateVersion: readStagedUpdateVersion(),
     };
   };

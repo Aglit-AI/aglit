@@ -6,12 +6,14 @@ export type ComputerUseTrayState = {
   email?: string;
   anywhereAccessEnabled: boolean;
   consoleAvailable: boolean;
+  setupIncomplete: boolean;
   stagedUpdateVersion?: string;
 };
 
 type TrayActions = {
   openConsole(): void;
   signIn(): void;
+  finishSetup(): void;
   setAnywhereAccess(enabled: boolean): void;
   restartForUpdate(): void;
   quit(): void;
@@ -65,6 +67,9 @@ export function configureComputerUseTray(
     { label: state?.email || (state ? 'Not signed in' : 'Account unavailable'), enabled: false },
   );
   if (!state?.email) items.push({ label: 'Sign In', click: actions.signIn });
+  if (state?.setupIncomplete) {
+    items.push({ label: 'Setup not complete. Finish setup.', click: actions.finishSetup });
+  }
   items.push({ type: 'separator' });
   if (state?.stagedUpdateVersion) {
     items.push({ label: `Restart to Update (${state.stagedUpdateVersion})`, enabled: !changingAccess, click: actions.restartForUpdate });
