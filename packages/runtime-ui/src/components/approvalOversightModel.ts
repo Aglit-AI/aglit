@@ -13,6 +13,10 @@ export type ReviewChat = Pick<RuntimeApi.ApprovalOversightContext,
     /** Raw to-do records (normalize before use). */
     todos?: unknown[];
   };
+export type SendNotificationAction = (
+  work: (requestId: string) => Promise<void>, failureLabel?: string, retryKey?: string
+) => void;
+
 export type OpenTodoChat = Omit<ReviewChat, 'todos'> & {
     openTodoCount: number;
     /** The first unfinished to-dos, raw (normalize before use). */

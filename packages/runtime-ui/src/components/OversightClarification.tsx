@@ -3,7 +3,7 @@ import type { NativeUserInputAnswers, SessionPausedAction } from '@aglit-ai/type
 import { useRef, useState } from 'react';
 import { glassButtonClass, glassFieldClass, glassSecondaryClass } from './glass/LiquidGlass';
 import { clearCardDraft, notificationComposerClass, notificationComposerProps, readComposerAttachments, useCardDraft } from './notifications/ChatScreenStage';
-import type { OversightItem } from './approvalOversightModel';
+import type { OversightItem, SendNotificationAction } from './approvalOversightModel';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { RuntimeAPI } from '../api/runtime-api';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
@@ -13,17 +13,16 @@ import { SuggestedReplyChip } from './chat/shared/SuggestedReplyChip';
 import { useTaskMoreActions } from './notifications/TaskMoreActions';
 import { InputOptions } from './chat/NativeUserInputCard';
 
-export function OversightClarification({ row, action, onBusyChange, onAnswered, onSkip, onSend, onReassignmentBusyChange }: {
+export function OversightClarification({ row, action, onBusyChange, onAnswered, onSkip, onSend }: {
   row: Extract<OversightItem, { kind: 'clarification' }>;
   action: SessionPausedAction;
   onBusyChange: (value: boolean) => void;
   onAnswered: () => void;
   onSkip?: () => void;
-  onReassignmentBusyChange?: (busy: boolean) => void;
   /** Sends behind the next card instead of waiting here. */
-  onSend?: (task: () => Promise<void>) => void;
+  onSend?: SendNotificationAction;
 }) {
-  const more = useTaskMoreActions({ row, disabled: false, onReassignmentBusyChange, onResolved: () => { setSent(true); onAnswered(); } });
+  const more = useTaskMoreActions({ row, disabled: false, onSend, onResolved: () => { setSent(true); onAnswered(); } });
   const [busy, setBusy] = useState(false);
   const draftKey = `clarify:${row.sessionId}`;
   const [answer, setAnswer] = useCardDraft(draftKey);

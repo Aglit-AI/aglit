@@ -14,7 +14,7 @@ import { executeTool } from '../hooks/useToolsAPI';
 import { ChatScreenStage, clearCardDraft, notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments, type StageChrome, useCardDraft } from './notifications/ChatScreenStage';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
-import type { ReviewChat } from './approvalOversightModel';
+import type { ReviewChat, SendNotificationAction } from './approvalOversightModel';
 import { normalizeTodos } from './chat/dialog/useChatTodo';
 import { useTaskMoreActions } from './notifications/TaskMoreActions';
 import { hasReviewableTodos, humanReviewCompletion } from './tasks/taskStatus';
@@ -34,14 +34,13 @@ const changeRequest = (reason: string) => [
  * work and moves on; the chat input sends what should change back to the chat.
  * Both first check that the task is still open.
  */
-export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailable, onSend, onReassignmentBusyChange }: {
+export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailable, onSend }: {
   row: ReviewChat;
   chrome?: StageChrome;
   onCompleted: () => void;
   onUnavailable?: () => void;
-  onReassignmentBusyChange?: (busy: boolean) => void;
   /** Sends behind the next card instead of waiting here. */
-  onSend?: (task: () => Promise<void>) => void;
+  onSend?: SendNotificationAction;
 }) {
   const { deviceId, employeeId, sessionId, taskId } = row;
   const identity = useTaskQueryIdentity(deviceId);
@@ -87,7 +86,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
 
   const busy = sending || reviewMutation.isPending;
   // Cancel Task, Reassign and Mark Complete behind Task Actions, as on every card.
-  const more = useTaskMoreActions({ row, disabled: busy, onReassignmentBusyChange, onResolved: onCompleted });
+  const more = useTaskMoreActions({ row, disabled: busy, onSend, onResolved: onCompleted });
   /** False when a teammate already completed or cancelled this task. */
   const reviewOpen = async () => {
     if (!taskId) return false;
@@ -107,18 +106,25 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   // Complete accepts the work and the card moves on; no rating is asked for here.
   const complete = async () => {
     if (!taskId || busy || completedAt) return;
+    const completeTask = async () => {
+      const task = await reviewMutation.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
+      if (task.id !== taskId || (task.status !== 'completed' && task.status !== 'cancelled')) {
+        throw new Error('Task completion could not be confirmed.');
+      }
+      clearCardDraft(draftKey);
+      return task;
+    };
+    if (onSend) {
+      onSend(async () => { if (await reviewOpen()) await completeTask(); }, 'Completion failed');
+      return;
+    }
     setSending(true);
     setError('');
     try {
       if (!(await stillInReview())) return;
-      const task = await reviewMutation.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
-      clearCardDraft(draftKey);
-      setCompletedAt(readHumanTaskCompletion(task));
+      setCompletedAt(readHumanTaskCompletion(await completeTask()));
       playHaptic('success');
-      completionTimer.current = window.setTimeout(() => {
-        if (onSend) onSend(async () => undefined);
-        else onCompleted();
-      }, 600);
+      completionTimer.current = window.setTimeout(onCompleted, 600);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'The task could not be completed.');
       setSending(false);

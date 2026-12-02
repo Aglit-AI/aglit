@@ -1,3 +1,4 @@
+import type { SendNotificationAction } from '../approvalOversightModel';
 import { useRef, useState, type ReactNode } from 'react';
 import { glassButtonClass, glassPrimaryClass } from '../glass/LiquidGlass';
 import type { ProviderModelSettings } from '@aglit-ai/types';
@@ -33,7 +34,7 @@ const unavailableReason = (advisory: unknown) => {
  * Hands a task, or a plain chat without one, to another employee: pick who,
  * optionally a model and effort. Shared by the stuck-employee notification and chat settings.
  */
-export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled = false, reason, onBusyChange, onPendingChange, onAccepted, onCompleted, ticket, onOutcome, onSend, className, compact = false, inline = false, trailing, initialSelection, modelDefaults, onSaveModel }: {
+export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled = false, reason, onBusyChange, onPendingChange, onCompleted, ticket, onOutcome, onSend, className, compact = false, inline = false, trailing, initialSelection, modelDefaults, onSaveModel }: {
   scope: Omit<TaskReassignScope, 'deviceId'> & { deviceId?: string };
   currentEmployeeName?: string;
   /** Absent for a plain chat: the chat in scope is reassigned as its own task. */
@@ -42,15 +43,13 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
   reason?: string;
   onBusyChange?: (busy: boolean) => void;
   onPendingChange?: (pending: boolean) => void;
-  /** Runs when the original computer accepts the transfer, including pending receipts. */
-  onAccepted?: () => void;
   onCompleted?: () => void;
   /** Named in the result line and its attributes, e.g. "EFTO-276". */
   ticket?: string;
   /** When given, progress, result and error are shown by the caller's result line instead of this form's. */
   onOutcome?: (outcome: ActionOutcome | null) => void;
   /** When given, the handoff runs behind the next card: the caller moves on at once and puts it back on failure. */
-  onSend?: (task: () => Promise<void>) => void;
+  onSend?: SendNotificationAction;
   className?: string;
   compact?: boolean;
   /** One row: employee, the chat input's model and reasoning picker, Confirm. Nothing is sent until Confirm. */
@@ -144,8 +143,7 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
     if (disabled || transferBusy.current || !destinationId) return;
     if (onSend) {
       const modelId = model.trim();
-      const request = crypto.randomUUID();
-      onSend(async () => {
+      onSend(async request => {
         const result = await executeTool({ toolName: 'p1_employee', args: {
           action: 'reassign_task', task_id: taskId || undefined, session_id: taskId ? undefined : scope.sessionId,
           employee_id: destinationId, request_id: request,
@@ -156,7 +154,7 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
         if (!result.success || typeof result.data?.task_id !== 'string' || !result.data.task_id ||
             (taskId && result.data.task_id !== taskId) || result.data.request_id !== request)
           throw new Error(result.error || `The ${noun} reassignment could not be confirmed.`);
-      });
+      }, 'Reassign failed', JSON.stringify(['reassign', destinationId, modelId, effort]));
       return;
     }
     transferBusy.current = true;
@@ -184,7 +182,6 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
       setPending(!completed); onPendingChange?.(!completed);
       show(completed ? { action: 'reassign', result: 'ok', message: `Reassigned ${label}${to ? ` to ${to}` : ''}.` }
         : { action: 'reassign', result: 'pending', message: `Transfer of ${label}${to ? ` to ${to}` : ''} is pending. Check its status here.` });
-      onAccepted?.();
       if (completed) {
         if (compact && to) setConfirmedEmployee({ id: destinationId, name: to });
         onCompleted?.();
