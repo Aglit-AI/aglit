@@ -1538,7 +1538,8 @@ const getTrustedOAuthEmail = (req: RemoteAccessRequest): string | null => {
 const REMOTE_CONVERSATION_SESSION_HEADER = 'x-aglit-conversation-session-id';
 
 const resolveScopedOwnerSessionPayload = async (
-  req: RemoteAccessRequest
+  req: RemoteAccessRequest,
+  installedEmployeeId?: string | null
 ): Promise<{ sessionId: string; ownerToken: string } | null> => {
   const explicitSessionId = sanitizeHeaderValue(
     req.headers?.[REMOTE_CONVERSATION_SESSION_HEADER]
@@ -1547,7 +1548,9 @@ const resolveScopedOwnerSessionPayload = async (
     return null;
   }
 
-  const employeeId = await resolveDeviceAuthEmployeeId(req);
+  const employeeId = installedEmployeeId === undefined
+    ? await resolveDeviceAuthEmployeeId(req)
+    : installedEmployeeId;
   if (!employeeId) {
     return null;
   }
@@ -2393,10 +2396,10 @@ export const handleGetEstablishedRemoteAuthSession = async (
       return;
     }
     const resolvedEmployeeId = await resolveDeviceAuthEmployeeId(req);
-    const ownerSession = await resolveScopedOwnerSessionPayload(req);
-    const resolvedContext = await buildRemoteResolvedContextPayload({
-      authenticatedEmail, deviceId, resolvedEmployeeId,
-    });
+    const [ownerSession, resolvedContext] = await Promise.all([
+      resolveScopedOwnerSessionPayload(req, resolvedEmployeeId),
+      buildRemoteResolvedContextPayload({ authenticatedEmail, deviceId, resolvedEmployeeId }),
+    ]);
     identityProofResponse(req, res);
     if (startedAt !== undefined) {
       res.append('Server-Timing', `device_session_handler;dur=${Math.round(performance.now() - startedAt)}`);
