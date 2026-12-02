@@ -197,6 +197,7 @@ const requestRemoteSurfaceAuthEndpoint = async (
       }),
       body: options.body,
       signal: authSignal.signal,
+      remoteAuthProbe: establishedSessionRead,
     })) as RemoteSurfaceAuthPayload | null | undefined;
 
     noteDeviceResponse(options.deviceId, 200);
