@@ -10,7 +10,8 @@ import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { desktopOAuthCallbackTarget } from '@aglit-ai/host-setup-shared/desktop-oauth-callback';
 import { isRemoteClientUpdateRequired, REMOTE_CLIENT_UPDATE_REQUIRED } from '../utils/remoteClientCompatibility';
 /* eslint-disable max-lines */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { DESKTOP_UPDATING, finishDesktopUpdate, readDesktopUpdate, subscribeDesktopUpdates } from '../utils/desktopUpdate';
 
 import {
   PublicApiClientError,
@@ -1031,6 +1032,7 @@ export type RemoteBootstrapStatus =
   | 'authenticated';
 
 export interface RemoteAppBootstrapState {
+  desktopUpdating: boolean;
   status: RemoteBootstrapStatus;
   accountScopeEmail: string | null;
   isUnscopedConsoleLanding: boolean;
@@ -1444,7 +1446,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     shouldIgnoreInjectedDeviceSelection,
   ]);
 
-  const runAuthCheck = useCallback(async () => {
+  const updateDeviceId = deviceId || remoteHeaderSelectedDeviceId;
+  const desktopUpdate = useSyncExternalStore(
+    subscribeDesktopUpdates, () => readDesktopUpdate(updateDeviceId), () => null
+  );
+
+  const runAuthCheck = useCallback(async (reconnectAfterUpdate = false) => {
     // A failed callback has not established public authentication. Preserve its
     // specific error instead of replacing it with a device lookup failure.
     if (hasOAuthCallbackFailed) {
@@ -1502,6 +1509,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     }
 
     const effectiveDeviceId = currentEffectiveDeviceId;
+    const updateAtStart = readDesktopUpdate(effectiveDeviceId);
+    if (updateAtStart && !reconnectAfterUpdate) {
+      setIsInitializing(false);
+      return;
+    }
     if (effectiveDeviceId && effectiveDeviceId === localDeviceId()) {
       // This phone's own employee answers in this document through
       // window.aglitLocalDevice; it has no relay session to authenticate.
@@ -1910,6 +1922,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     // Bridge credentials are transport inputs, not resolved employee context.
     // Every surface hydrates identity through the same scoped auth response.
     if (
+      !reconnectAfterUpdate &&
       effectiveDeviceId &&
       isAuthenticated &&
       remoteRuntimeAuthReady &&
@@ -2059,6 +2072,17 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           currentRouteDeviceId,
         });
         return;
+      }
+
+      // Keep this exact shell, auth context and chat while the replacement starts.
+      // Genuine access denials still pass through the normal authorization flow.
+      if (!ok && (status >= 500 || status === 429) && readDesktopUpdate(effectiveDeviceId)) {
+        logHydrationPhase('desktop-update-wait', { status });
+        return;
+      }
+      if (status === 401 || status === 403 || payload?.requiresTwoFactor === true ||
+          payload?.requiresEmail === true) {
+        finishDesktopUpdate(effectiveDeviceId, updateAtStart);
       }
 
       applyRemoteResolvedContextPayload(payload);
@@ -2394,6 +2418,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           deviceId: payloadDeviceId || effectiveDeviceId || null,
           hadBootstrapPayload: Boolean(bootstrap),
         });
+        if (updateAtStart) {
+          finishDesktopUpdate(effectiveDeviceId, updateAtStart);
+          logHydrationPhase('desktop-update-reconnected');
+        }
 
         void (async () => {
           const metadataStartedAt = getTimingNow();
@@ -2544,6 +2572,13 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       );
     } catch (authError) {
       if (!isCurrentAuthCheck()) return;
+      const failure = authError as { status?: number; code?: string } | null;
+      if (failure?.status === 401 || failure?.status === 403) {
+        finishDesktopUpdate(effectiveDeviceId, updateAtStart);
+      } else if (readDesktopUpdate(effectiveDeviceId) &&
+          (failure?.code === DESKTOP_UPDATING || !failure?.status || failure.status >= 500)) {
+        return;
+      }
       // Stale-route cancellations were discarded above. A cancellation that
       // still owns this route must finish through recovery below; silently
       // returning would clear initialization without a ready runtime, error,
@@ -2663,6 +2698,28 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
   const runAuthCheckRef = useRef(runAuthCheck);
   runAuthCheckRef.current = runAuthCheck;
+  useEffect(() => {
+    if (!desktopUpdate || !isDocumentVisible) return;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const probe = async () => {
+      if (disposed || desktopUpdate !== readDesktopUpdate(updateDeviceId)) return;
+      if (Date.now() >= desktopUpdate.expiresAt) {
+        finishDesktopUpdate(updateDeviceId, desktopUpdate);
+        await runAuthCheckRef.current(true);
+        return;
+      }
+      await runAuthCheckRef.current(true);
+      if (!disposed && desktopUpdate === readDesktopUpdate(updateDeviceId)) {
+        timer = setTimeout(probe, Math.min(2_000, Math.max(0, desktopUpdate.expiresAt - Date.now())));
+      }
+    };
+    timer = setTimeout(probe, Math.max(0, desktopUpdate.retryAt - Date.now()));
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [desktopUpdate, isDocumentVisible, updateDeviceId]);
 
   useEffect(() => {
     if (!loginRecheckPending || showLoginDialog || showTwoFactorPage) return;
@@ -2775,6 +2832,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       !hasOAuthCallbackFailed &&
       !showLoginDialog &&
       !showTwoFactorPage &&
+      !desktopUpdate &&
       (!isAuthenticated || !remoteRuntimeAuthReady || isRemoteScopeSwitching),
     () => {
       // Supersede the suspended read without allowing its late result/finally
@@ -2787,7 +2845,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   );
 
   useEffect(() => {
-    if (!isDocumentVisible) {
+    if (!isDocumentVisible || desktopUpdate) {
       return;
     }
     const retryableBootstrapError = transientBootstrapError ?? error;
@@ -2819,6 +2877,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
     return () => window.clearTimeout(timer);
   }, [
+    desktopUpdate,
     error,
     getCurrentRouteDeviceId,
     isInitializing,
@@ -3263,6 +3322,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   return {
     status,
     accountScopeEmail,
+    desktopUpdating: Boolean(desktopUpdate),
     isUnscopedConsoleLanding,
     hasNoConsoleEmployees: isUnscopedConsoleLanding && !effectiveRemoteHeaderSelectedDeviceId &&
       Boolean(accountScopeEmail && accountScopeEmail === emptyConsoleAccount),

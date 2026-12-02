@@ -342,6 +342,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
     // Pipeline recovers interrupted custody on startup.
     forceInstalledRestart: () => app.isPackaged && !applicationRestartPending,
     checkpointChats: updateChatRecovery.checkpoint,
+    announceRemoteUpdate: signal => remote.announceDesktopUpdate(signal),
     stopProviders: checkpoint => container.resolve(ProviderProcessManagerService).stopForDesktopUpdate(checkpoint),
     retirementFailed: () => {
       if (!applicationRestartPending) return;

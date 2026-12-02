@@ -77,6 +77,7 @@ import { useAgentStore } from './stores/agentStore';
 import { View, resolveActiveView, usePageStore } from './stores/pageStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
 import { useRemoteBootstrapStore } from './stores/remoteBootstrapStore';
+import { DESKTOP_UPDATE_NOTICE } from './utils/desktopUpdate';
 import { useRemoteRouteStore } from './stores/remoteRouteStore';
 import { useSessionConversationStore } from './stores/sessionConversationStore';
 import { useSettingsStore } from './stores/settingsStore';
@@ -368,6 +369,15 @@ function RemoteScopedApp() {
           </React.Suspense>
           : canMountEmployeeShell ? <AppShell remoteScoped={true} /> : bootstrapFallback
         : bootstrapFallback}
+      {remote.desktopUpdating && (
+        <div
+          role="status"
+          className="pointer-events-none fixed left-1/2 z-[60] w-max -translate-x-1/2 rounded-xl bg-neutral-900 px-4 py-2 text-center text-sm text-white shadow-lg"
+          style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 5rem)', maxWidth: 'calc(100% - 2rem)' }}
+        >
+          {DESKTOP_UPDATE_NOTICE}
+        </div>
+      )}
       <React.Activity mode={remote.status === 'needs_2fa' ? 'hidden' : 'visible'}>
         {retainedChatDock}
       </React.Activity>

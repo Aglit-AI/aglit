@@ -6,6 +6,9 @@
  */
 import { recordRelayTiming } from '../utils/operationsTiming';
 import { subscribeMobileAppBackground } from '../utils/mobileAppLifecycle';
+import { getPublicChatAuthGeneration } from '../config/api-auth-storage';
+import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
+import { desktopUpdateResponse, noteDesktopUpdate, readDesktopUpdate, readRelayDesktopUpdateDelay } from '../utils/desktopUpdate';
 
 const CHANNEL_PATH = '/remote-access/api/channel';
 const CHANNEL_PROTOCOL = 'aglit-channel-v1';
@@ -302,19 +305,39 @@ export async function channelFetch(input: RequestInfo | URL, init?: RequestInit)
 
 /** fetch() for any URL: device requests use the channel, everything else is unchanged. */
 export async function deviceFetch(input: RequestInfo | URL, init?: RequestInit, operationFamily?: 'tasks'): Promise<Response> {
-  if (!isDeviceChannelUrl(input)) return fetch(input, init);
-  const path = resolveUrl(input).pathname;
+  const overChannel = isDeviceChannelUrl(input);
+  const url = resolveUrl(input);
+  const path = url.pathname;
+  const scopedRelay = typeof window !== 'undefined' && url.protocol === 'https:' &&
+    path.startsWith('/remote-access/api/') &&
+    (url.origin === window.location.origin || url.origin === resolvePublicAccountOrigin(window.location.origin));
+  const deviceId = scopedRelay ? url.searchParams.get('deviceId')?.trim() : undefined;
+  if (!overChannel && !deviceId) return fetch(input, init);
+  const authGeneration = getPublicChatAuthGeneration();
+  const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+  const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+  if (signal?.aborted) throw abortError(signal);
+  const knownUpdate = readDesktopUpdate(deviceId);
+  if (knownUpdate && knownUpdate.retryAt > Date.now()) {
+    return desktopUpdateResponse(knownUpdate.retryAt - Date.now(), method);
+  }
   const start = performance.now();
   try {
-    const response = await channelFetch(input, init);
+    const response = overChannel ? await channelFetch(input, init) : await fetch(input, init);
     // Tool calls include the OpEx reporter itself. Keeping them out here avoids telemetry feedback.
-    if (operationFamily || !/\/tools(?:\/|$)/.test(path)) recordRelayTiming(path, performance.now() - start, response, operationFamily);
-    return response;
+    if (overChannel && (operationFamily || !/\/tools(?:\/|$)/.test(path))) {
+      recordRelayTiming(path, performance.now() - start, response, operationFamily);
+    }
+    const retryDelay = deviceId ? readRelayDesktopUpdateDelay(response) : null;
+    if (!deviceId || retryDelay === null) return response;
+    // Rebuild the fixed control response. It cannot carry unsigned application data.
+    void response.body?.cancel().catch(() => undefined);
+    noteDesktopUpdate(deviceId, retryDelay, authGeneration);
+    return desktopUpdateResponse(retryDelay, method);
   } catch (error) {
-    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
     const timedOut = operationFamily === 'tasks' && signal?.aborted &&
       signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError';
-    if ((!signal?.aborted || timedOut) && (operationFamily || !/\/tools(?:\/|$)/.test(path))) {
+    if (overChannel && (!signal?.aborted || timedOut) && (operationFamily || !/\/tools(?:\/|$)/.test(path))) {
       recordRelayTiming(path, performance.now() - start, undefined, operationFamily, timedOut ? 'timeout' : undefined);
     }
     throw error;

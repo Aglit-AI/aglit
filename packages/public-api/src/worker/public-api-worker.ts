@@ -489,7 +489,7 @@ const CORS_ALLOW_HEADERS = Array.from(
   new Set([...REMOTE_ACCESS_CORS_ALLOWED_HEADERS, 'X-AGLIT-CSRF', 'stripe-signature'])
 ).join(', ');
 const CORS_EXPOSE_HEADERS =
-  'Content-Type, Set-Cookie, X-Aglit-Encrypted, X-Aglit-Server-Encryption-Key, X-Aglit-Proxied-Origin';
+  'Content-Type, Set-Cookie, X-Aglit-Encrypted, X-Aglit-Server-Encryption-Key, X-Aglit-Proxied-Origin, X-Aglit-Device-Status, Retry-After';
 const CORS_MAX_AGE = '86400';
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DEMO_REQUEST_NOTIFICATION_RECIPIENT = 'allen@aglit.ai';
