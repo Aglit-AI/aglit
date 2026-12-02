@@ -352,7 +352,7 @@ async function main() {
     ui.result(await control('configure', { name: values.name })); ui.finish('Computer renamed'); return;
   }
   if (command.startsWith('team-transfer-')) {
-    await require('../src/team-transfer.cjs').transferComputer(command, email, values, control, ui);
+    await require('../src/setup-team.cjs').transferComputer(command, email, values, control, ui);
     return;
   }
   if (command === 'team-enroll') {
