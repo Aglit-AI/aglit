@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { finishChatTiming } from '../../../utils/operationsTiming';
 
 import type { SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
 import { isSameSessionMessage } from '../../../stores/dedupeSessionMessages';
@@ -59,6 +60,7 @@ export const useMessageStreamEvents = (params: UseMessageStreamEventsParams) => 
                 clearSlowTextFillers();
                 if (!isSyntheticFillerOutput(bufferedText)) {
                   syntheticFillerTextRef.current = null;
+                  finishChatTiming(trackedSessionId, 'healthy');
                 }
                 setStreamingOutput(bufferedText);
               }
@@ -238,6 +240,10 @@ export const useMessageStreamEvents = (params: UseMessageStreamEventsParams) => 
             rebuildConversationFromEvents(trackedSessionId);
           }
         } else if (!alreadyInEvents) {
+          if (normalizedRole === 'assistant' && normalizedMessageType !== 'thought' &&
+              mergedMetadata?.nativeVoicePartial !== true && !isSyntheticFillerOutput(normalizedContent)) {
+            finishChatTiming(trackedSessionId, 'healthy');
+          }
           const messageEvent: any = {
             kind: 'message' as const,
             timestamp: resolvedTimestamp,

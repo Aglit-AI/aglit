@@ -501,6 +501,7 @@ const buildOAuth1AuthorizationHeader = ({
 export const createAuthorizationService = (env: SessionAuthorityEnv & {
   USER_SESSIONS: KVNamespace;
   PASSKEY_STATE?: PasskeyEnv['PASSKEY_STATE'];
+  ENVIRONMENT?: PasskeyEnv['ENVIRONMENT'];
   SESSION_HMAC_SECRET?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
 }, sessionActivity?: SessionActivity): AuthorizationService =>
@@ -2190,6 +2191,11 @@ export class AuthorizationService {
   ): Promise<boolean> {
     try {
       const canonicalSessionId = this.canonicalSessionId(sessionId);
+      if (this.passkeyEnv?.ENVIRONMENT === 'development') {
+        // OpenOrange's Cache API and KV share the local engine. A cache hit can
+        // wait on actor turnover too, so read the authoritative marker directly.
+        return Boolean(await this.sessions.get(SESSION_REVOKE_PREFIX + canonicalSessionId, 'text'));
+      }
       const local = isolateRevokeChecks.get(canonicalSessionId);
       if (local?.revoked) {
         return true;

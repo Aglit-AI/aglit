@@ -2650,7 +2650,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       } satisfies SessionMessage,
     };
   }, [hasTaskReviewCard, showTaskCompletionSummary, todos, sessionId]);
-  const historicalTaskCompletionItem = hasTaskReviewCard ? null : taskCompletionItem;
+  const hasLaterTaskPrompt = useMemo(() => {
+    const completedAt = taskCompletionItem?.timestamp.getTime();
+    return Boolean(completedAt && items.some(item =>
+      isTimelineUserPrompt(item) && item.timestamp.getTime() > completedAt
+    ));
+  }, [items, taskCompletionItem]);
+  const reviewTaskCompletionItem = hasTaskReviewCard && !hasLaterTaskPrompt ? taskCompletionItem : null;
+  const historicalTaskCompletionItem = reviewTaskCompletionItem ? null : taskCompletionItem;
   const displayItems = useMemo(() => {
     const baseTimeline = getMemoizedCollapsedTimelineItems(
       items,
@@ -4304,7 +4311,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const showFollowUpHelper = Boolean(followUpHelperText);
   const taskReviewSlot = taskReviewCard && (
     <>
-      {taskCompletionItem ? renderTimelineItem(taskCompletionItem, displayItems.length) : null}
+      {reviewTaskCompletionItem ? renderTimelineItem(reviewTaskCompletionItem, displayItems.length) : null}
       <div className={`mt-2 w-full min-w-0 ${timelineMessagePaddingClass}`}>{taskReviewCard}</div>
     </>
   );

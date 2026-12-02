@@ -29,6 +29,7 @@ function createOutputTrack(
 ): {
   mediaStream: MediaStream;
   push: (frame: VideoFrame) => Promise<void>;
+  refresh: () => void;
   stop: () => void;
 } {
   // MediaStreamTrackGenerator is present in Electron but WebRTC does not
@@ -66,6 +67,13 @@ function createOutputTrack(
     lastPublishedAt = lastRequestedAt = performance.now();
   };
   let idleRepeat: ReturnType<typeof setInterval> | null = null;
+  // A sender can attach after the first canvas draw on a static desktop.
+  const refresh = () => {
+    if (track?.readyState !== 'live' || !track.requestFrame) return;
+    context.drawImage(canvas, 0, 0);
+    track.requestFrame();
+    lastRequestedAt = performance.now();
+  };
   const ensureStream = () => {
     if (stream) return stream;
     stream = canvas.captureStream(0);
@@ -84,9 +92,7 @@ function createOutputTrack(
         }
         const now = performance.now();
         if (now - lastRequestedAt < NATIVE_VIDEO_IDLE_REPEAT_MS - 1) return;
-        context.drawImage(canvas, 0, 0);
-        track.requestFrame?.();
-        lastRequestedAt = now;
+        refresh();
       }, NATIVE_VIDEO_IDLE_REPEAT_MS);
     }
     return stream;
@@ -118,6 +124,7 @@ function createOutputTrack(
         }
       }, waitMs);
     },
+    refresh,
     stop: () => {
       releaseHeld();
       if (idleRepeat) clearInterval(idleRepeat);
@@ -323,7 +330,7 @@ export async function createRegisteredNativeVideo(
     if (stopped) throw new Error('Native video stopped during startup');
     const videoTrack = mediaStream.getVideoTracks()[0];
     if (videoTrack && videoCursorFree) cursorFreeNativeVideoTracks.add(videoTrack);
-    return { mediaStream, cleanup };
+    return { mediaStream, cleanup, refresh: () => publisher?.refresh() };
   } catch (error) {
     cleanup();
     throw error;

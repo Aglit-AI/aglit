@@ -1497,20 +1497,25 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   }) : null, [localComputers.computers, mobileEmployeeComputers, computerToken, mobileComputerAccount]);
   // The Console document reaches this phone's own employee as one more device.
   // Unused until the Console addresses a request to the phone's device id.
-  const localDeviceRuntime = useRef<LocalDeviceRuntime | null>(null);
+  const localDeviceScope = useMemo(() => ({ account: isSwitchingAccount ? null : mobileComputerAccount }),
+    [computerAdmissionSelectionKey, isSwitchingAccount, mobileComputerAccount]);
+  const currentLocalDeviceScope = useRef(localDeviceScope);
+  currentLocalDeviceScope.current = localDeviceScope;
+  const localDeviceRuntime = useRef<{ scope: typeof localDeviceScope; runtime: LocalDeviceRuntime } | null>(null);
   const localDeviceEndpoint = useMemo(() => createLocalDeviceEndpoint({
     origin: TRUSTED_MOBILE_WEB_ORIGIN, token: ExpoCrypto.randomUUID(),
-    current: () => Boolean(mobileComputerAccount) && computerScope.current === mobileComputerAccount,
-    runtime: () => localDeviceRuntime.current,
+    current: () => Boolean(localDeviceScope.account) && currentLocalDeviceScope.current === localDeviceScope,
+    runtime: () => localDeviceRuntime.current?.scope === localDeviceScope ? localDeviceRuntime.current.runtime : null,
     send: script => chatWebViewRef.current?.injectJavaScript(script),
-  }), [mobileComputerAccount]);
-  const localDeviceEndpointRef = useRef(localDeviceEndpoint);
-  localDeviceEndpointRef.current = localDeviceEndpoint;
+  }), [localDeviceScope]);
+  useEffect(() => () => localDeviceEndpoint.reset(), [localDeviceEndpoint]);
   const publishLocalDeviceRuntime = useCallback((runtime: LocalDeviceRuntime | null) => {
-    if (localDeviceRuntime.current === runtime) return;
-    localDeviceRuntime.current = runtime;
-    localDeviceEndpointRef.current.runtimeChanged();
-  }, []);
+    if (!localDeviceScope.account || currentLocalDeviceScope.current !== localDeviceScope) return;
+    const previous = localDeviceRuntime.current;
+    if (runtime ? previous?.scope === localDeviceScope && previous.runtime === runtime : previous?.scope !== localDeviceScope) return;
+    localDeviceRuntime.current = runtime ? { scope: localDeviceScope, runtime } : null;
+    localDeviceEndpoint.runtimeChanged();
+  }, [localDeviceEndpoint, localDeviceScope]);
 
   const effectiveMobileWebRouteEmployeeId = mobileWebRouteEmployeeId;
   const effectiveMobileWebChatTarget = useMemo<ActiveChatTarget | null>(() => {
@@ -1904,6 +1909,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         var target = new URL(${JSON.stringify(path)}, location.href);
         var current = new URL(location.href);
         var onRoute = current.pathname === target.pathname &&
+          current.searchParams.get('deviceId') === target.searchParams.get('deviceId') &&
+          current.searchParams.get('employeeId') === target.searchParams.get('employeeId') &&
           current.searchParams.get('sessionId') === target.searchParams.get('sessionId');
         // The URL can already name the chat while the Console never heard about
         // it; tell it again either way until it confirms the chat.

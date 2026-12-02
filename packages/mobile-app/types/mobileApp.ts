@@ -160,7 +160,7 @@ export type PipelineNavigationTarget = { pipelineId: string; runId: string; atte
 
 export type TaskNavigationTarget = {
   taskId: string;
-  action?: 'cancel_task' | 'reassign_task' | 'complete_task';
+  action?: import('@aglit-ai/types').TaskLifecycleAction;
 };
 
 export type ActiveChatTarget = {

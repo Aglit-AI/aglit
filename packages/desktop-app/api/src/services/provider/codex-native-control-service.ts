@@ -37,10 +37,12 @@ export interface NativeControlProjection {
   result: NativeRecord;
   metadata: NativeRecord;
 }
+type NativeBrowserFocusResult = { success: boolean; error?: string; targetUnavailable?: boolean; timingMs?: Record<string, number> };
+
 export interface NativeControlPorts {
   publish(context: NativeControlContext, snapshot: LiveStream): Promise<void>;
   record(context: NativeControlContext, projection: NativeControlProjection): Promise<void>;
-  focusChromeTab(tabId: number, assertCurrent?: () => Promise<void>): Promise<{ success: boolean; error?: string; targetUnavailable?: boolean }>;
+  focusChromeTab(tabId: number, assertCurrent?: () => Promise<void>): Promise<NativeBrowserFocusResult>;
   focusAppWindow?(windowId: number, appId: string, assertCurrent?: () => Promise<void>): Promise<void>;
   /** Bring the exact browser app forward before the extension verifies window focus.
    *  macOS refuses self-activation by a background browser, so a remote thumbnail tap
@@ -270,9 +272,11 @@ export class CodexNativeControlService {
   /** Saved bindings locate an exact live target; they never grant caller authority. */
   async focusStream(context: NativeControlContext, streamId: string,
     requested: { kind: 'browser' } | { kind: 'app'; windowId: NativeWindowId },
-    focusTab?:(target:Readonly<NativeBrowserTarget>)=>Promise<{success:boolean;error?:string;targetUnavailable?:boolean}>,
+    focusTab?:(target:Readonly<NativeBrowserTarget>)=>Promise<NativeBrowserFocusResult>,
     assertCurrent?:()=>Promise<void>,
     focusApp?:(target:Readonly<NativeAppTarget>)=>Promise<void>): Promise<NativeRecord> {
+    const startedAt = performance.now();
+    let browserFocusTimingMs: Record<string, number> | undefined;
     const browserOnly = requested.kind === 'browser';
     const target=await this.focusTarget(context,streamId,browserOnly);
     if (requested.kind === 'app' &&
@@ -296,13 +300,22 @@ export class CodexNativeControlService {
     await assertTargetCurrent();
     if (target.streamType === 'browser') {
       if (target.key.startsWith('open-automation:') && !focusTab) throw new Error('Scoped open browser focus adapter required.');
+      const activationStartedAt = performance.now();
       if (target.appId && this.ports.activateApp) await this.ports.activateApp(target.appId);
+      const activationFinishedAt = performance.now();
       const result = focusTab?await focusTab(target):await this.ports.focusChromeTab(Number(target.tabId),assertTargetCurrent);
+      const browserFinishedAt = performance.now();
       await assertTargetCurrent();
       if (!result.success) {
         if (result.targetUnavailable) await this.ports.publish(context, this.snapshot({ ...context, nativeCaptureTransport: true }, target, Date.now(), undefined, true));
         throw new Error(result.error ?? 'Native browser focus failed.');
       }
+      browserFocusTimingMs = {
+        ...result.timingMs,
+        targetChecks: Math.round(activationStartedAt - startedAt + performance.now() - browserFinishedAt),
+        activation: Math.round(activationFinishedAt - activationStartedAt),
+        browser: Math.round(browserFinishedAt - activationFinishedAt),
+      };
     } else if (focusApp || this.ports.focusAppWindow) {
       try {
         await assertTargetCurrent();
@@ -317,9 +330,13 @@ export class CodexNativeControlService {
         throw error;
       }
     } else throw new Error('Native stream has no exact supported focus target.');
+    const publishStartedAt = performance.now();
     await this.ports.publish(context, this.snapshot({ ...context, nativeCaptureTransport: true }, target, Date.now()));
+    const finishedAt = performance.now();
     return { success: true, streamId, appId: target.appId, windowId: target.windowId,
       appIcon: target.appIcon ?? nativeControlPresentationIcon(target.streamType === 'browser'), focusSupported:true,
+      ...(browserFocusTimingMs && { browserFocusTimingMs: { ...browserFocusTimingMs,
+        publish: Math.round(finishedAt - publishStartedAt), total: Math.round(finishedAt - startedAt) } }),
       ...(target.tabId ? { tabId: Number(target.tabId) } : {}) };
   }
 

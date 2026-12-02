@@ -10,7 +10,13 @@ const PREFIXES = new Set(['workspace-device', 'user', 'user_public', 'company-me
   'remote-desktop-realtime-source-scope', 'remote-desktop-realtime-source-active', 'email-login']);
 type Operation = 'get' | 'getWithMetadata' | 'put' | 'delete' | 'list';
 type ReadCache = Map<string, Promise<unknown>>;
-type Scope = { reads: Map<object, ReadCache>; counts: Map<string, number>; closed: boolean; dev: boolean };
+type Scope = {
+  reads: Map<object, ReadCache>;
+  counts: Map<string, number>;
+  closed: boolean;
+  dev: boolean;
+  deviceRetirements?: WeakMap<object, Map<string, Promise<string | null>>>;
+};
 // Development only: Dev's KV runs on one loaded Mac and its reads fail under load,
 // which every request's device authorization turned into authorization_unavailable.
 // There, a read is served from the last value this process saw and refreshed in
@@ -20,6 +26,23 @@ type DevEntry = { value: unknown; at: number; refreshing?: boolean };
 const DEV_FRESH_MS = 15_000, DEV_MAX_AGE_MS = 5 * 60_000, DEV_ENTRIES = 2_000;
 const devReads = new WeakMap<object, Map<string, DevEntry>>();
 const scopes = new AsyncLocalStorage<Scope>();
+
+/** Authorization and forwarding share one retirement read for an exact device
+ * on session and WebRTC routes, which never mutate the enrollment. */
+export function readRequestDeviceRetirement(
+  namespace: object, key: string, read: () => Promise<string | null>
+): Promise<string | null> {
+  const scope = scopes.getStore();
+  const retirements = scope && !scope.closed ? scope.deviceRetirements : undefined;
+  if (!retirements) return read();
+  let checks = retirements.get(namespace);
+  if (!checks) retirements.set(namespace, checks = new Map());
+  const existing = checks.get(key);
+  if (existing) return existing;
+  const pending = read();
+  checks.set(key, pending);
+  return pending;
+}
 // Stable wrapper identity preserves the existing auth/profile isolate caches. Values
 // live only in AsyncLocalStorage for one request, never across principals or requests.
 const wrappers = new WeakMap<object, Map<string, KVNamespace>>();
@@ -113,7 +136,15 @@ function bindingWrapper(kv: KVNamespace, binding: string): KVNamespace {
  * and repeated reads of one key inside that request share it. */
 export const requestKvMiddleware = (): MiddlewareHandler => async (c, next) => {
   if (scopes.getStore() && !scopes.getStore()!.closed) return next();
-  const scope: Scope = { reads: new Map(), counts: new Map(), closed: false, dev: c.env?.ENVIRONMENT === 'development' };
+  const checksDesktopSession = c.req.path === '/remote-access/api/auth/session' ||
+    /^\/remote-access\/api\/chats\/(?:[^/]+\/)?remote-desktop\/webrtc(?:\/|$)/.test(c.req.path);
+  const scope: Scope = {
+    reads: new Map(),
+    counts: new Map(),
+    closed: false,
+    dev: c.env?.ENVIRONMENT === 'development',
+    ...(checksDesktopSession ? { deviceRetirements: new WeakMap() } : {}),
+  };
   const env = { ...c.env };
   for (const name of BINDINGS) if (env[name]) env[name] = bindingWrapper(env[name], name);
   c.env = env;

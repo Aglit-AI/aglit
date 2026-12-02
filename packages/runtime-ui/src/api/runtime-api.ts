@@ -606,6 +606,7 @@ export interface LiveStreamSnapshotQueryOptions {
 const DEFAULT_LIVE_STREAM_EVENT_TAIL = 80;
 
 type RuntimeRequestOptions = {
+  operationsFamily?: 'tasks';
   transport?: 'auto' | 'http';
   sessionId?: string;
   headers?: Record<string, string>;
@@ -2430,7 +2431,7 @@ const makeRequest = async <T>(
       credentials: browserAccountServerRequestCredentials(),
       ...(options?.cache ? { cache: options.cache } : {}),
       ...(options?.signal ? { signal: options.signal } : {}),
-    });
+    }, options?.operationsFamily);
   } catch (fetchError) {
     throwIfRequestAborted(options?.signal);
     // Dev only: a backend flip drops reads in flight. Re-run the request (re-signed).
@@ -4866,7 +4867,9 @@ export class RuntimeAPI {
           return requestScopedRemoteJson<T>({ deviceId: targetDeviceId }, basePath, 'POST', requestWithAgentContext, options);
         }
       }
-      return this.fetchJson<T>('POST', basePath, requestWithAgentContext, options);
+      return this.fetchJson<T>('POST', basePath, requestWithAgentContext,
+        request.params.name === 'p1_task' && args?.action === 'list'
+          ? { ...options, operationsFamily: 'tasks' } : options);
     }
 
     const path = this.getRoutePath(RuntimeApiEndpoint.EXECUTE_AGENT_TOOL, {

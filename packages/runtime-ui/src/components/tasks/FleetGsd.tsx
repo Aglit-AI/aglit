@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { P1EmployeeFleetHealthOutput } from '@aglit-ai/types';
+import { HorizontalScrollbar } from '../shared/HorizontalScrollbar';
 
 // GSD score: out of 100 tasks, how many get done start to finish on their own.
 // It multiplies four rates, each nudged toward the middle (+1 / +2) so a handful of chats cannot hit 0 or 100.
@@ -44,27 +45,31 @@ const FILL = ['fill-[#2a78d6] dark:fill-[#3987e5]', 'fill-[#eb6834] dark:fill-[#
 const SWATCH = ['bg-[#2a78d6] dark:bg-[#3987e5]', 'bg-[#eb6834] dark:bg-[#d95926]', 'bg-[#1baf7a] dark:bg-[#199e70]',
   'bg-[#eda100] dark:bg-[#c98500]', 'bg-[#e87ba4] dark:bg-[#d55181]'];
 const MAX_SERIES = STROKE.length;
-// A day's score needs a few tasks behind it, or one task swings it from 0 to 100.
-const MIN_DAY_TASKS = 3;
 const DAYS = 7;
 
 export type TrendSeries = { key: string; title: string };
 type Point = { score?: number; tasks: number; detail?: string };
 
-const W = 640, H = 200, PAD = { left: 30, right: 12, top: 10, bottom: 24 };
+const W = 640, H = 200, PAD = { left: 30, right: 26, top: 12, bottom: 24 };
 
 /** Daily GSD per row, last 7 days. `keyOf` places a day's counters in the same row the scoreboard uses. */
 export function GsdTrend({ devices, series, keyOf }: {
   devices: Device[]; series: TrendSeries[]; keyOf: (day: Day, device: Device) => string;
 }) {
   const [hover, setHover] = useState<number>();
+  const [selected, setSelected] = useState('');
+  const viewport = useRef<HTMLDivElement>(null);
   const dates = useMemo(() => Array.from({ length: DAYS }, (_, index) => {
     const date = new Date(); date.setDate(date.getDate() - (DAYS - 1 - index));
     return date.toLocaleDateString('en-CA');
   }), []);
-  const shown = series.slice(0, MAX_SERIES);
-  // Slot by name, not by rank, so filtering never repaints a model.
-  const slots = useMemo(() => new Map([...shown].sort((a, b) => a.key.localeCompare(b.key)).map((item, index) => [item.key, index])), [shown]);
+  const selectedSeries = series.find(item => item.key === selected);
+  const shown = useMemo(() => selectedSeries ? [selectedSeries] : series.slice(0, MAX_SERIES), [selectedSeries, series]);
+  const slots = useMemo(() => {
+    const defaults = series.slice(0, MAX_SERIES).sort((a, b) => a.key.localeCompare(b.key));
+    if (selectedSeries && !defaults.includes(selectedSeries)) return new Map([[selectedSeries.key, 0]]);
+    return new Map(defaults.map((item, index) => [item.key, index]));
+  }, [selectedSeries, series]);
   const points = useMemo(() => {
     const sums = new Map<string, GsdCounts>();
     for (const device of devices) for (const day of device.model_benchmark_days ?? []) {
@@ -75,16 +80,16 @@ export function GsdTrend({ devices, series, keyOf }: {
     }
     return new Map(shown.map(item => [item.key, dates.map((date): Point => {
       const counts = sums.get(`${item.key}\u0001${date}`);
-      if (!counts) return { tasks: 0 };
-      return counts.tasks >= MIN_DAY_TASKS ? { score: gsdScore(counts), tasks: counts.tasks, detail: gsdDetail(counts) } : { tasks: counts.tasks };
+      if (!counts?.tasks) return { tasks: 0 };
+      return { score: gsdScore(counts), tasks: counts.tasks, detail: gsdDetail(counts) };
     })] as const));
   }, [devices, shown, dates, keyOf]);
   const hasData = [...points.values()].some(list => list.some(point => point.score !== undefined));
-  if (!devices.some(device => device.model_benchmark_days)) return null;
+  if (!devices.some(device => device.model_benchmark_days?.length)) return null;
 
   const x = (index: number) => PAD.left + (index * (W - PAD.left - PAD.right)) / (DAYS - 1);
   const y = (score: number) => PAD.top + ((100 - score) * (H - PAD.top - PAD.bottom)) / 100;
-  const dayLabel = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short' });
+  const dayLabel = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   const onMove = (event: React.PointerEvent<SVGSVGElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
     const at = ((event.clientX - box.left) / box.width) * W;
@@ -92,57 +97,83 @@ export function GsdTrend({ devices, series, keyOf }: {
   };
 
   return <figure className="min-w-0 rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-700 dark:bg-neutral-900">
-    <figcaption className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-      <span className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">GSD score by day</span>
-      <span className="text-xs text-neutral-500 dark:text-neutral-400">Each chat counts on the day it was last active · days with fewer than {MIN_DAY_TASKS} tasks are skipped</span>
+    <figcaption className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+      <div>
+        <div className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">GSD score by day</div>
+        <div className="text-xs text-neutral-500 dark:text-neutral-400">Each chat counts on the day it was last active.</div>
+      </div>
+      {series.length > 1 && <select aria-label="Trend series" value={selectedSeries?.key ?? ''} onChange={event => {
+        setSelected(event.target.value);
+        setHover(undefined);
+      }} className="max-w-full rounded-md border border-neutral-300 bg-white px-2 py-1.5 text-xs dark:border-neutral-600 dark:bg-neutral-900">
+        <option value="">Most active groups</option>
+        {series.map(item => <option key={item.key} value={item.key}>{item.title}</option>)}
+      </select>}
     </figcaption>
     <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-neutral-700 dark:text-neutral-300" aria-label="Legend">
       {shown.map(item => <li key={item.key} className="flex min-w-0 items-center gap-1.5">
         <span aria-hidden="true" className={`h-2 w-3 shrink-0 rounded-sm ${SWATCH[slots.get(item.key)!]}`} />
-        <span className="truncate">{item.title}</span>
+        <span className="[overflow-wrap:anywhere]">{item.title}</span>
       </li>)}
     </ul>
-    {!hasData ? <p className="mt-3 text-sm text-neutral-600 dark:text-neutral-400">Not enough tasks per day yet.</p> : <div className="relative mt-1">
-      <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full touch-pan-y" role="img"
-        aria-label="Daily GSD score for each row; values are in the table below the chart"
-        onPointerMove={onMove} onPointerDown={onMove} onPointerLeave={() => setHover(undefined)}>
-        {[0, 25, 50, 75, 100].map(tick => <g key={tick}>
-          <line x1={PAD.left} x2={W - PAD.right} y1={y(tick)} y2={y(tick)} className="stroke-neutral-200 dark:stroke-neutral-700" strokeWidth={1} />
-          <text x={PAD.left - 6} y={y(tick)} dy="0.32em" textAnchor="end" className="fill-neutral-500 text-[11px] dark:fill-neutral-400">{tick}</text>
-        </g>)}
-        {dates.map((date, index) => <text key={date} x={x(index)} y={H - 6} textAnchor="middle" className="fill-neutral-500 text-[11px] dark:fill-neutral-400">{dayLabel(date)}</text>)}
-        {hover !== undefined && <line x1={x(hover)} x2={x(hover)} y1={PAD.top} y2={H - PAD.bottom} className="stroke-neutral-400 dark:stroke-neutral-500" strokeWidth={1} />}
-        {shown.map(item => {
-          const list = points.get(item.key) ?? [], slot = slots.get(item.key)!;
-          // Break the line over skipped days rather than drawing through them.
-          const path = list.map((point, index) => point.score === undefined ? '' :
-            `${index === 0 || list[index - 1].score === undefined ? 'M' : 'L'}${x(index)},${y(point.score)}`).join('');
-          return <g key={item.key}>
-            <path d={path} fill="none" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" className={STROKE[slot]} />
-            {list.map((point, index) => point.score === undefined ? null :
-              <circle key={index} cx={x(index)} cy={y(point.score)} r={hover === index ? 5 : 4} strokeWidth={2}
-                className={`${FILL[slot]} stroke-white dark:stroke-neutral-900`} />)}
-          </g>;
-        })}
-      </svg>
-      {hover !== undefined && <div role="status" className={`pointer-events-none absolute top-1 z-10 w-max max-w-[16rem] rounded-lg border border-neutral-200 bg-white px-2.5 py-2 text-xs shadow-md dark:border-neutral-700 dark:bg-neutral-800 ${hover > DAYS / 2 ? 'left-2' : 'right-2'}`}>
-        <div className="mb-1 font-semibold text-neutral-900 dark:text-neutral-100">{new Date(`${dates[hover]}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</div>
-        {shown.map(item => { const point = points.get(item.key)?.[hover]; return <div key={item.key} className="flex items-center gap-1.5 text-neutral-700 dark:text-neutral-300" title={point?.detail}>
-          <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${SWATCH[slots.get(item.key)!]}`} />
-          <span className="min-w-0 flex-1 truncate">{item.title}</span>
-          <span className="pl-2 font-semibold tabular-nums text-neutral-900 dark:text-neutral-100">{point?.score ?? '–'}</span>
-          <span className="w-12 text-right tabular-nums text-neutral-500 dark:text-neutral-400">{point?.tasks ? `${point.tasks} tasks` : ''}</span>
-        </div>; })}
+    <div className="group mt-1">
+      <div className="[&>input:disabled]:hidden group-hover:[&>input:not(:disabled)]:opacity-100">
+        <HorizontalScrollbar target={viewport} label="Scroll GSD trend" />
+      </div>
+      <div ref={viewport} role="region" aria-label="Daily GSD trend" tabIndex={hasData ? 0 : undefined}
+        className="overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2">
+        {!hasData ? <p className="my-2 text-sm text-neutral-600 dark:text-neutral-400">No linked tasks in this date range.</p> : <div className="relative min-w-[36rem]">
+        <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role="img"
+          aria-label="Daily GSD score for each group. Values are in the table below the chart."
+          onPointerMove={event => { if (event.pointerType === 'mouse') onMove(event); }}
+          onPointerDown={onMove} onPointerCancel={() => setHover(undefined)} onPointerLeave={() => setHover(undefined)}>
+          {[0, 25, 50, 75, 100].map(tick => <g key={tick}>
+            <line x1={PAD.left} x2={W - PAD.right} y1={y(tick)} y2={y(tick)} className="stroke-neutral-200 dark:stroke-neutral-700" strokeWidth={1} />
+            <text x={PAD.left - 6} y={y(tick)} dy="0.32em" textAnchor="end" className="fill-neutral-500 text-[11px] dark:fill-neutral-400">{tick}</text>
+          </g>)}
+          {dates.map((date, index) => <text key={date} x={x(index)} y={H - 6} textAnchor="middle" className="fill-neutral-500 text-[11px] dark:fill-neutral-400">{dayLabel(date)}</text>)}
+          {hover !== undefined && <line x1={x(hover)} x2={x(hover)} y1={PAD.top} y2={H - PAD.bottom} className="stroke-neutral-400 dark:stroke-neutral-500" strokeWidth={1} />}
+          {shown.map(item => {
+            const list = points.get(item.key) ?? [], slot = slots.get(item.key)!;
+            // Break the line over skipped days rather than drawing through them.
+            const path = list.map((point, index) => point.score === undefined ? '' :
+              `${index === 0 || list[index - 1].score === undefined ? 'M' : 'L'}${x(index)},${y(point.score)}`).join('');
+            return <g key={item.key}>
+              <path d={path} fill="none" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" className={STROKE[slot]} />
+              {list.map((point, index) => point.score === undefined ? null :
+                <circle key={index} cx={x(index)} cy={y(point.score)} r={hover === index ? 5 : 4} strokeWidth={2}
+                  className={`${FILL[slot]} stroke-white dark:stroke-neutral-900`} />)}
+            </g>;
+          })}
+        </svg>
+        {hover !== undefined && <div role="status" className={`pointer-events-none absolute top-1 z-10 w-max max-w-[16rem] rounded-lg border border-neutral-200 bg-white px-2.5 py-2 text-xs shadow-md dark:border-neutral-700 dark:bg-neutral-800 ${hover > DAYS / 2 ? 'left-2' : 'right-2'}`}>
+          <div className="mb-1 font-semibold text-neutral-900 dark:text-neutral-100">{new Date(`${dates[hover]}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</div>
+          {shown.map(item => { const point = points.get(item.key)?.[hover]; return <div key={item.key} className="flex items-center gap-1.5 text-neutral-700 dark:text-neutral-300" title={point?.detail}>
+            <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${SWATCH[slots.get(item.key)!]}`} />
+            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{item.title}</span>
+            <span className="pl-2 font-semibold tabular-nums text-neutral-900 dark:text-neutral-100">{point?.score ?? '–'}</span>
+            <span className="w-12 text-right tabular-nums text-neutral-500 dark:text-neutral-400">{point?.tasks ? `${point.tasks} tasks` : ''}</span>
+          </div>; })}
+        </div>}
       </div>}
-    </div>}
-    <details className="mt-2 text-xs text-neutral-700 dark:text-neutral-300">
-      <summary className="cursor-pointer">Table</summary>
-      <table className="mt-1 w-full table-fixed tabular-nums">
-        <thead><tr><th scope="col" className="w-2/5 text-left font-semibold">Row</th>
-          {dates.map(date => <th key={date} scope="col" className="text-right font-semibold">{dayLabel(date)}</th>)}</tr></thead>
-        <tbody>{shown.map(item => <tr key={item.key}><th scope="row" className="truncate text-left font-normal">{item.title}</th>
-          {(points.get(item.key) ?? []).map((point, index) => <td key={index} className="text-right" title={point.detail}>{point.score ?? '–'}</td>)}</tr>)}</tbody>
-      </table>
-    </details>
+      </div>
+    </div>
+    {hasData && <details className="mt-2 text-xs text-neutral-700 dark:text-neutral-300">
+      <summary className="cursor-pointer">Daily scores and task counts</summary>
+      <div className="overflow-x-auto">
+        <table className="mt-1 min-w-full tabular-nums">
+          <thead><tr><th scope="col" className="min-w-32 text-left font-semibold">Group</th>
+            {dates.map(date => <th key={date} scope="col" className="whitespace-nowrap px-2 py-1 text-right font-semibold">{dayLabel(date)}</th>)}</tr></thead>
+          <tbody>{shown.map(item => <tr key={item.key}>
+            <th scope="row" className="max-w-52 py-1 text-left font-normal [overflow-wrap:anywhere]">{item.title}</th>
+            {(points.get(item.key) ?? []).map((point, index) => <td key={index} className="whitespace-nowrap px-2 py-1 text-right" title={point.detail}>
+              {point.score === undefined ? '–' : <>{point.score}<span className="block text-neutral-500 dark:text-neutral-400">
+                {point.tasks} {point.tasks === 1 ? 'task' : 'tasks'}
+              </span></>}
+            </td>)}
+          </tr>)}</tbody>
+        </table>
+      </div>
+    </details>}
   </figure>;
 }

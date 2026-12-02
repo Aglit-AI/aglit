@@ -65,6 +65,8 @@ const FATAL_SESSION_ERROR_TOKENS = [
   'session id is required',
   'session not found',
 ];
+import { finishChatTiming } from '../../utils/operationsTiming';
+
 const PROVIDER_ERROR_EVENT_TYPES = new Set(['provider_error', 'provider_quota_exceeded']);
 
 // Reconnection configuration
@@ -1319,6 +1321,7 @@ class SessionEventsManager {
 
     // Track provider errors in Google Analytics
     if (normalizedType && PROVIDER_ERROR_EVENT_TYPES.has(normalizedType)) {
+      finishChatTiming(sessionId, 'unhealthy');
       const eventData = (event as Record<string, unknown>).data as
         | Record<string, unknown>
         | undefined;

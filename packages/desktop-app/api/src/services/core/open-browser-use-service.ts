@@ -521,7 +521,7 @@ export class OpenBrowserUseService {
   }
 
   async focusTab(employeeId: string, sessionId: string, exactTabId: string, signal?: AbortSignal,
-    assertAdmitted?: () => Promise<void>, toolReason = 'Focus the browser tab'): Promise<{success:boolean;error?:string;targetUnavailable?:boolean}> {
+    assertAdmitted?: () => Promise<void>, toolReason = 'Focus the browser tab'): Promise<{success:boolean;error?:string;targetUnavailable?:boolean;timingMs?:Record<string, number>}> {
     try {
       if (!assertAdmitted) throw new Error('Canonical browser tool admission is required.');
       const id=tabId(exactTabId), key=this.key(employeeId,sessionId);
@@ -530,7 +530,9 @@ export class OpenBrowserUseService {
       if (session.queued>=8) throw new Error('Browser execution queue is full.');
       if (session.idle) clearTimeout(session.idle);
       session.queued++;
+      const queuedAt = performance.now();
       const focus=session.queue.catch(()=>{}).then(async()=>{
+        const dequeuedAt = performance.now();
         if(session.closed || signal?.aborted)throw new Error('Browser focus cancelled.');
         if(session.idle)clearTimeout(session.idle);
         const invocation:Invocation={id:randomUUID(),employeeId,sessionId,signal,captureOnly:false,toolReason,
@@ -541,11 +543,18 @@ export class OpenBrowserUseService {
         try{
           // Host-owned UI focus never trusts evaluated JavaScript as proof of
           // success. The actual extension must confirm this exact native tab.
+          const claimStartedAt = performance.now();
           await this.native(session,invocation,'claimUserTab',{tabId:id,publishCursor:false});
+          const claimFinishedAt = performance.now();
           const result=record(await this.native(session,invocation,'focusTab',{tabId:id}));
+          const focusFinishedAt = performance.now();
           if(result.success!==true || tabId(result.tabId)!==id)
             throw new Error('Original native browser tab focus could not be verified.');
-          return {success:true};
+          return {success:true,timingMs:{
+            queue: Math.round(dequeuedAt - queuedAt),
+            claimRpc: Math.round(claimFinishedAt - claimStartedAt),
+            focusRpc: Math.round(focusFinishedAt - claimFinishedAt),
+          }};
         }finally{
           signal?.removeEventListener('abort',cancel);
           if(session.active===invocation)session.active=undefined;

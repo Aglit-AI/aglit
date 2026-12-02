@@ -63,6 +63,22 @@ export function summarizeModelUsage(rows: ModelUsageRow[]) {
   return { inputTokens, outputTokens, cachedInputTokens, estimatedCostUsd: costEstimateComplete ? estimatedCostUsd : null, models };
 }
 
+export async function readTaskListCardFacts(taskIds: string[], scope?: {
+  ownerId: string;
+  projects: { teamId: string; projectId: string }[];
+}) {
+  type Row = { taskId: string; runDurationMs: number | null; highSeverity: number; lowSeverity: number; reviewRating: 'good' | 'poor' | null };
+  const rows = taskIds.length
+    ? await container.resolve<FileStorageManager>('StorageManager').taskRuntime<Row[]>(
+        'session.lifecycle.taskListCardFacts', { taskIds, scope },
+      )
+    : [];
+  return new Map(rows.map(({ taskId, runDurationMs, highSeverity, lowSeverity, reviewRating }) => [taskId, {
+    runDurationMs,
+    reviewRating,
+    incidentSeverities: [...(highSeverity ? ['high'] : []), ...(lowSeverity ? ['low'] : [])],
+  }]));
+}
 export async function readTaskListModelUsage(taskIds: string[]) {
   const grouped = new Map<string, ModelUsageRow[]>();
   if (taskIds.length) {

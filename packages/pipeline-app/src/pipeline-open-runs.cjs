@@ -107,9 +107,8 @@ function busySteps(value, run, {isRunPromoted, isRepairActive}) {
     : activeStep(command, isRepairActive) || command.status === 'pending' && !held.has(command.id));
 }
 
-const releaseRehearsal = 'examples/pipeline-release-rehearsal';
 function isRehearsalBranch(run, branch) {
-  return run.isolatedReleaseRehearsal === true && run.packagePath === releaseRehearsal && branch === 'mac' &&
+  return run.isolatedReleaseRehearsal === true && run.packagePath === '.' && branch === 'mac' &&
     !run.imported && !run.historicalOnly && !run.deployment;
 }
 
@@ -117,7 +116,7 @@ function laneBlocksStep(value, older, newer, node, policies) {
   const branches = busyBranches(value, older, policies);
   if (!branches || !node.branch) return true;
   if (!branches.has(node.branch)) return false;
-  if (!isRehearsalBranch(older, node.branch) || !isRehearsalBranch(newer, node.branch) ||
+  if (!isRehearsalBranch(older, node.branch) || !isRehearsalBranch(newer, node.branch) || older.repositoryId !== newer.repositoryId ||
       node.command !== 'build' || node.needs.length || node.manualApproval || node.workflow) return true;
   const oldBuild = older.nodes.find(item => item.key === node.key && item.branch === node.branch &&
     item.command === 'build' && !item.needs.length && !item.workflow && !item.manualApproval);

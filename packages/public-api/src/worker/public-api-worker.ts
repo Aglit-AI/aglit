@@ -95,8 +95,9 @@ import { authenticateRemotePrincipal } from './remote-access/principal-adapter';
 import { resolveRemoteRouteInputs } from './remote-access/request-scope';
 import { hasAuthorizedRemoteContext } from './remote-access/authorized-context';
 import { enrolledComputerIdentity } from './computer-identity';
+import { readAccountSession, type SessionAuthorityEnv } from '../services/session-authority';
 
-interface Env extends DatadogMetricsEnv, DatadogLogsEnv, PipelineEnv, MobileBillingEnv, DeploymentEnv {
+interface Env extends DatadogMetricsEnv, DatadogLogsEnv, PipelineEnv, MobileBillingEnv, DeploymentEnv, SessionAuthorityEnv {
   SITES_STATE?: DurableObjectNamespace;
   VM_RESTART_STATE?: DurableObjectNamespace;
   USER_OPENED_CHATS?: KVNamespace;
@@ -851,9 +852,12 @@ app.get('/health', async c => {
     if (c.req.query('probe') !== 'liveness') {
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
+        const sessionStoreReady = c.env.USER_SESSIONS.get('__aglit_readiness__');
+        const authority = environment === 'development' ? c.env.SESSION_AUTHORITY : undefined;
         await Promise.race([
-          // A missing key still proves the session store answered. No session data is read or written.
-          c.env.USER_SESSIONS.get('__aglit_readiness__'),
+          // Impossible session keys verify both Dev auth stores without touching account data.
+          authority ? Promise.all([sessionStoreReady, readAccountSession(authority, '__aglit_readiness__')])
+            : sessionStoreReady,
           new Promise<never>((_resolve, reject) => {
             timeout = setTimeout(() => reject(new Error('Session store readiness timed out')), 2_000);
           }),

@@ -37,9 +37,15 @@ export async function requireAuthenticatedRemoteChannel(
   next: NextFunction
 ): Promise<void> {
   if (getAuthenticatedRemoteChannel(req)) return continueAdmitted(req, res, next);
+  const authTimingStartedAt = process.env.AGLIT_DEV_USER_DATA_PATH && req.method === 'GET' &&
+    req.baseUrl === '/remote-access/api' && /^\/auth\/session\/?$/.test(req.path)
+    ? performance.now() : undefined;
   if (await authenticateManagedDeviceChannel(req, res)) return continueAdmitted(req, res, next);
   await requireTwoFactorSession(req, res, (error) => {
     if (error) return next(error);
+    if (authTimingStartedAt !== undefined && getAuthenticatedRemoteChannel(req) && !closed(res)) {
+      res.append('Server-Timing', `device_session_admission;dur=${Math.round(performance.now() - authTimingStartedAt)}`);
+    }
     continueAdmitted(req, res, next);
   });
 }

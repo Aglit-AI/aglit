@@ -83,7 +83,7 @@ import type { ApiAgent } from '../../../types/api';
 import type { MCPTool } from '../../../types/toolTypes';
 import { resolveConversationDisplayTitle } from '../../../utils/conversationDisplayTitle';
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
-import { readPersistedTaskPresentationMetadata, resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
+import { readPersistedTaskPresentationMetadata, resolveSessionTaskId, type PersistedTaskPresentationMetadata } from '../../../utils/persistedTaskTitle';
 import {
   isRemoteScopedLocation,
   readPreferredRemoteChatDesktopSnapshot,
@@ -218,8 +218,9 @@ import {
 import { useChatSessionEventCache } from './useChatSessionEventCache';
 import { useChatTitleRename } from './useChatTitleRename';
 import { TaskReviewCompletion } from '../../tasks/TaskReviewCompletion';
-import { hasReviewableTodos } from '../../tasks/taskStatus';
-import { useTaskMoreActions } from '../../notifications/TaskMoreActions';
+import { hasReviewableTodos, taskCancellationReasons } from '../../tasks/taskStatus';
+import { taskActionClass, useTaskMoreActions } from '../../notifications/TaskMoreActions';
+import { useUpdateTask } from '../../../hooks/useTasks';
 import { isTodoPendingLikeStatus } from './todoPendingCount';
 import { useChatTodo } from './useChatTodo';
 import { useDialogState } from './useDialogState';
@@ -236,6 +237,7 @@ import {
   shouldUseMobileFullscreenStreamLayout,
 } from './useLiveStreamUIHelpers';
 import { useLiveStreams } from './useLiveStreams';
+import { bindChatTiming, finishChatTiming, startChatTiming } from '../../../utils/operationsTiming';
 import { useMessageStreamEvents } from './useMessageStreamEvents';
 import { type ProviderErrorStreamEvent, useProviderErrorEvents } from './useProviderErrorEvents';
 import { useProviderQuotaDialogSync } from './useProviderQuotaDialogSync';
@@ -265,6 +267,36 @@ import { isLegacyDuplicateVoiceTranscript } from './voiceTranscriptFilter';
 function TodoTaskActions(props: Parameters<typeof useTaskMoreActions>[0]) {
   const { trigger, panel } = useTaskMoreActions(props);
   return <>{trigger}{panel}</>;
+}
+function ClosedTodoTaskActions({ status, taskId, employeeId, deviceId, sessionId, onReopened }: {
+  status: 'completed' | 'cancelled';
+  taskId: string;
+  employeeId: string;
+  deviceId?: string;
+  sessionId: string;
+  onReopened: (task: PersistedTaskPresentationMetadata) => void;
+}) {
+  const updateTask = useUpdateTask(deviceId ? { deviceId, employeeId } : undefined);
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+        <span className="text-[var(--aglit-color-secondary)]">
+          Task status: <strong>{status === 'cancelled' ? 'Cancelled' : 'Completed'}</strong>
+        </span>
+        <button
+          type="button"
+          className={taskActionClass}
+          disabled={updateTask.isPending || updateTask.isSuccess}
+          onClick={() => updateTask.mutate({ taskId, employeeId, deviceId, sessionId, updates: { status: 'active' } }, {
+            onSuccess: task => onReopened(readPersistedTaskPresentationMetadata(task)),
+          })}
+        >
+          {updateTask.isPending ? 'Reopening…' : 'Reopen task'}
+        </button>
+      </div>
+      {updateTask.error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{updateTask.error.message}</p>}
+    </div>
+  );
 }
 
 function openNativeMobileDesktop(stream: LiveStream | null | undefined): boolean {
@@ -3204,7 +3236,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     (!item.type || item.type === 'todo') && isTodoPendingLikeStatus(item.status));
   // The task this chat just completed; its rating step stays until rated.
   const [ratingTaskId, setRatingTaskId] = useState<string | null>(null);
-  const { data: persistedTaskMetadata, isPending: taskMetadataPending, refetch: refreshReviewStatus } = usePersistedTaskMetadata({
+  const {
+    data: persistedTaskMetadata,
+    isPending: taskMetadataPending,
+    refetch: refreshReviewStatus,
+    applyTaskState,
+  } = usePersistedTaskMetadata({
     taskId: linkedTaskId,
     sessionId: sessionTitleSource?.id ?? sessionId,
     employeeId,
@@ -3215,6 +3252,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const embeddedTaskMetadata = readPersistedTaskPresentationMetadata(
     savedTaskContext && 'task' in savedTaskContext ? savedTaskContext.task : null
   );
+  const taskStatus = persistedTaskMetadata?.status || embeddedTaskMetadata.status;
+  const taskResolution = persistedTaskMetadata?.status
+    ? persistedTaskMetadata.resolution
+    : embeddedTaskMetadata.resolution;
+  const taskCancelled = taskStatus === 'cancelled' || taskResolution === 'cancelled' ||
+    taskCancellationReasons.some(reason => reason.resolution === taskResolution);
+  const closedTaskStatus = taskCancelled ? 'cancelled' : taskStatus === 'completed' ? 'completed' : null;
   const baseSessionTitle = useMemo(() => {
     if (!sessionTitleSource) {
       return '';
@@ -6604,6 +6648,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
 
+      const timing = !isVoiceMode && existingSessionId ? startChatTiming() : undefined;
+      if (existingSessionId) bindChatTiming(existingSessionId, timing);
       let attachmentPayloads: AttachmentPayload[] = [];
       setLocalSendPending(true);
       try {
@@ -6612,6 +6658,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         );
       } catch (error) {
         setLocalSendPending(false);
+        if (timing && existingSessionId) finishChatTiming(existingSessionId, 'unhealthy');
         console.error('❌ [ChatDialog] Failed to read attachment:', error);
         showError(t('chat.dialogErrors.failedPrepareAttachment'));
         return;
@@ -6724,7 +6771,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             message: trimmedMessage,
             ...(attachmentPayloads.length > 0 ? { attachments: attachmentPayloads } : {}),
             ...(sendClientMessageId ? { clientMessageId: sendClientMessageId } : {}),
-            onDeliveryFailure: restoreAttachmentsAfterFailedSend,
+            onDeliveryFailure: () => {
+              if (timing && existingSessionId) finishChatTiming(existingSessionId, 'unhealthy');
+              restoreAttachmentsAfterFailedSend();
+            },
           });
         }
       } finally {
@@ -6907,13 +6957,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const canUseSessionActions = Boolean(effectiveSessionId && allowSessionActions);
   const chatModelSettings = currentSession?.sessionContext?.providerSettings;
   const chatModelDefaults = resolvedApiAgent?.providerSettings ?? agent?.providerSettings;
+  const hasChatModelSelection = Boolean(chatModelSettings?.chatEndpointId || (
+    chatModelSettings?.chatModel &&
+    (chatModelSettings.chatModel !== chatModelDefaults?.chatModel || chatModelSettings.chatProvider !== chatModelDefaults?.chatProvider)
+  ));
   const chatModelPicker: ChatModelPickerProps | undefined = settingsSessionId && employeeId && !nativeHistoryReadOnly ? {
     employeeId,
     deviceId: effectiveRemoteDeviceId,
     defaults: chatModelDefaults,
     value: {
-      ...chatModelSettings,
-      reasoningEffort: currentSession?.sessionContext?.reasoningEffortOverride ?? chatModelSettings?.reasoningEffort,
+      ...(hasChatModelSelection ? chatModelSettings : {}),
+      reasoningEffort: currentSession?.sessionContext?.reasoningEffortOverride ?? undefined,
     },
     // A running turn is released and continued on the new model by the backend.
     disabled: !canUseSessionActions || localSendPending || modelSavePending,
@@ -7169,6 +7223,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     () => orderedStreams.filter(canRenderInLiveStreamSurface),
     [orderedStreams]
   );
+  const showTodoReassign = !!(chatModelPicker && canUseSessionActions && employeeId && settingsSessionId);
   const visibleCollapsedStreams = useMemo(() => {
     if (isVoiceMode) {
       // Voice/avatars retain stream navigation without mounting extra live viewers.
@@ -7418,18 +7473,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             stopAvailable
           }
           quotaNotice={providerQuotaNotice ?? undefined}
-          modelPicker={chatModelPicker}
-          employeePicker={chatModelPicker && employeeId && settingsSessionId ? (
-            <TaskReassignForm
-              key={JSON.stringify([effectiveRemoteDeviceId, employeeId, settingsSessionId])}
-              compact
-              disabled={chatModelPicker.disabled}
-              currentEmployeeName={resolvedAgentName}
-              taskId={linkedTaskId ?? undefined}
-              scope={{ deviceId: effectiveRemoteDeviceId ?? undefined, employeeId, sessionId: settingsSessionId }}
-              onCompleted={() => { void refreshQueuedMessages(); void refreshReviewStatus(); }}
-            />
-          ) : undefined}
+          modelPicker={canUseSessionActions ? undefined : chatModelPicker}
           todo={{
             onEnqueueClick: canReplyToNativeInput ? handleSend : handleQueue,
             onQueuePendingMessage: canReplyToNativeInput ? handleSend : handleQueuePendingMessage,
@@ -7443,27 +7487,42 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             queuedMessages,
             taskId: linkedTaskId || undefined,
             humanCompletedAt: persistedTaskMetadata?.humanCompletedAt,
+            taskCancelled,
             completionPending: Boolean(linkedTaskId && taskMetadataPending),
             dialogProps: {
               sessionId: sessionIdForStreams,
+              showReassignHint: showTodoReassign,
               quickActions: <div className="max-sm:[&_form>div:first-child]:flex-wrap">
-                {chatModelPicker && canUseSessionActions && employeeId && settingsSessionId ? (
-                  <TaskReassignForm
-                    // The chat's settings arrive after the first render; the bar restarts from them when they do.
-                    key={`${effectiveRemoteDeviceId}:${employeeId}:${settingsSessionId}:${JSON.stringify([chatModelPicker.value, (chatModelSettings as { autoCompactTokens?: number | null } | undefined)?.autoCompactTokens ?? null])}`}
-                    inline
-                    initialSelection={chatModelPicker.value}
-                    modelDefaults={chatModelPicker.defaults}
-                    onSaveModel={chatModelPicker.onChange}
-                    currentCompaction={(chatModelSettings as { autoCompactTokens?: number | null } | undefined)?.autoCompactTokens}
-                    disabled={chatModelPicker.disabled}
-                    currentEmployeeName={resolvedAgentName}
-                    taskId={linkedTaskId ?? undefined}
-                    scope={{ deviceId: effectiveRemoteDeviceId ?? undefined, employeeId, sessionId: settingsSessionId }}
-                  />
+                {showTodoReassign ? (
+                  <div className="pb-2">
+                    <TaskReassignForm
+                      // The chat's settings arrive after the first render; the bar restarts from them when they do.
+                      key={`${effectiveRemoteDeviceId}:${employeeId}:${settingsSessionId}:${JSON.stringify([chatModelPicker.value, (chatModelSettings as { autoCompactTokens?: number | null } | undefined)?.autoCompactTokens ?? null])}`}
+                      inline
+                      initialSelection={chatModelPicker.value}
+                      modelDefaults={chatModelPicker.defaults}
+                      onSaveModel={chatModelPicker.onChange}
+                      currentCompaction={(chatModelSettings as { autoCompactTokens?: number | null } | undefined)?.autoCompactTokens}
+                      disabled={chatModelPicker.disabled}
+                      currentEmployeeName={resolvedAgentName}
+                      taskId={linkedTaskId ?? undefined}
+                      scope={{ deviceId: effectiveRemoteDeviceId ?? undefined, employeeId, sessionId: settingsSessionId }}
+                    />
+                  </div>
                 ) : null}
-                {linkedTaskId && employeeId && sessionIdForStreams && !nativeHistoryReadOnly && persistedTaskMetadata?.status !== 'completed' && persistedTaskMetadata?.status !== 'cancelled' ? (
-                  <TodoTaskActions
+                {linkedTaskId && employeeId && sessionIdForStreams && !nativeHistoryReadOnly ? (
+                  closedTaskStatus ? <ClosedTodoTaskActions
+                    key={linkedTaskId}
+                    status={closedTaskStatus}
+                    taskId={linkedTaskId}
+                    employeeId={employeeId}
+                    deviceId={effectiveRemoteDeviceId ?? undefined}
+                    sessionId={sessionIdForStreams}
+                    onReopened={task => {
+                      void applyTaskState(task);
+                      void refreshQueuedMessages();
+                    }}
+                  /> : <TodoTaskActions
                     key={linkedTaskId}
                     row={{
                       deviceId: effectiveRemoteDeviceId ?? '',

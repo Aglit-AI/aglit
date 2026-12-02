@@ -20,6 +20,8 @@ An explicit follow-up can resume a task chat through its scheduler lease. The co
 
 An active turn does not prove a follow-up was delivered. Human follow-ups use [native provider input](provider-runtime.md#complete-human-input-delivery) and remain pending until the provider confirms receipt. The active-session stream follows the authenticated device and workspace; switching agents within that scope does not restart it.
 
+New chats use the new-chat composer. Existing conversations use their session composer so employee selection and task reassignment stay scoped to the active chat.
+
 ## Viewed state and motion
 
 Viewed receipts are scoped to the authenticated participant and session. Prefetch, restore, and credential refresh are not intentional views. Acknowledging an update does not close a chat.

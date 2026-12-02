@@ -3,7 +3,7 @@ import { createPublicApiClient } from '@aglit-ai/public-api-client';
 
 import { getRemotePublicApiAuthHeaders } from '../config/api';
 import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
-import { useWebChatDockStore } from '../stores/webChatDockStore';
+import { hasPersistedDockLayout, useWebChatDockStore } from '../stores/webChatDockStore';
 
 const client = createPublicApiClient({
   baseUrl: typeof window === 'undefined' ? '' : resolvePublicAccountOrigin(window.location.origin),
@@ -26,7 +26,8 @@ export function useOpenedChatLayout(accountScopeKey: string | null): boolean {
     try {
       if (localStorage.getItem(markerKey) !== null) return;
       // A legacy receipt can represent a deliberately empty dock.
-      if (initial.chats.length > 0 || localStorage.getItem(legacyReceiptKey) !== null) {
+      if (hasPersistedDockLayout(accountScopeKey) || initial.chats.length > 0 ||
+          localStorage.getItem(legacyReceiptKey) !== null) {
         markImported();
         return;
       }
@@ -55,7 +56,7 @@ export function useOpenedChatLayout(accountScopeKey: string | null): boolean {
         const current = useWebChatDockStore.getState();
         if (current.chats !== initial.chats) return;
         markImported();
-        if (response.chats?.length) {
+        if (!hasPersistedDockLayout(accountScopeKey) && response.chats?.length) {
           unsubscribe();
           current.replaceSavedChats(response.chats.map(chat => ({
             ...chat,

@@ -1,0 +1,86 @@
+'use strict';
+
+const os = require('node:os');
+const path = require('node:path');
+const operationsDbPath = path.join(os.homedir(), '.aglit-ai', 'operations-health', 'metrics.sqlite');
+
+// Self-contained so the Desktop API can run it in a worker, while the sampler runs it directly.
+function runOperationsDb(filename, command, payload) {
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(filename, { readOnly: command === 'read' });
+  try {
+    db.exec('PRAGMA busy_timeout=1000');
+    if (command === 'initialize') {
+      if (db.prepare('PRAGMA user_version').get().user_version === 1) return;
+      db.exec([
+        'PRAGMA journal_mode=WAL;',
+        'BEGIN IMMEDIATE;',
+        'CREATE TABLE IF NOT EXISTS measurements (id TEXT PRIMARY KEY, observed_at INTEGER NOT NULL,',
+        'category TEXT NOT NULL, environment TEXT NOT NULL, operation TEXT NOT NULL,',
+        'outcome TEXT NOT NULL, duration_ms INTEGER NOT NULL, status INTEGER, variant TEXT NOT NULL DEFAULT \'\');',
+        'CREATE INDEX IF NOT EXISTS measurements_time ON measurements(observed_at);',
+        'CREATE TABLE IF NOT EXISTS host_snapshots (host TEXT NOT NULL, observed_at INTEGER NOT NULL,',
+        'load_1m REAL, free_memory_bytes INTEGER, total_memory_bytes INTEGER, free_disk_bytes INTEGER,',
+        'total_disk_bytes INTEGER, memory_free_percent REAL, swap_used_bytes INTEGER, api_rss_bytes INTEGER,',
+        'PRIMARY KEY(host, observed_at));',
+        'CREATE INDEX IF NOT EXISTS host_snapshots_time ON host_snapshots(observed_at);',
+        'PRAGMA user_version=1;',
+        'COMMIT;',
+      ].join(' '));
+      return;
+    }
+    if (command === 'write') {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const insert = db.prepare('INSERT OR IGNORE INTO measurements VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        for (const row of payload.events ?? []) {
+          insert.run(row.id, row.at, row.category, row.environment, row.operation,
+            row.outcome, row.duration_ms, row.status ?? null, row.variant ?? '');
+        }
+        const snapshot = db.prepare('INSERT OR IGNORE INTO host_snapshots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        for (const row of payload.hosts ?? []) {
+          snapshot.run(row.host, row.at, row.load_1m ?? null, row.free_memory_bytes ?? null, row.total_memory_bytes ?? null,
+            row.free_disk_bytes ?? null, row.total_disk_bytes ?? null, row.memory_free_percent ?? null,
+            row.swap_used_bytes ?? null, row.api_rss_bytes ?? null);
+        }
+        if (payload.pruneBefore) {
+          db.prepare('DELETE FROM measurements WHERE observed_at < ?').run(payload.pruneBefore);
+          db.prepare('DELETE FROM host_snapshots WHERE observed_at < ?').run(payload.pruneBefore);
+        }
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+      return;
+    }
+    const now = Date.now();
+    const since = now - 86_400_000;
+    const rows = db.prepare([
+      'WITH recent AS (SELECT * FROM measurements WHERE observed_at > ? AND observed_at <= ?),',
+      'measured AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY category, environment, operation, variant ORDER BY observed_at DESC, id) AS latest FROM recent),',
+      'successes AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY category, environment, operation, variant ORDER BY duration_ms) AS rank,',
+      'COUNT(*) OVER (PARTITION BY category, environment, operation, variant) AS n FROM recent WHERE outcome = \'healthy\'),',
+      'tails AS (SELECT category, environment, operation, variant, duration_ms FROM successes WHERE rank = (99 * n + 99) / 100)',
+      'SELECT category, environment, operation, variant, COUNT(*) AS samples, SUM(outcome <> \'healthy\') AS errors,',
+      'SUM(outcome = \'timeout\') AS timeouts, MAX(observed_at) AS last_at, MAX(CASE WHEN latest = 1 THEN outcome END) AS outcome,',
+      'MAX(CASE WHEN latest = 1 THEN status END) AS status, MAX(CASE WHEN outcome <> \'healthy\' THEN observed_at END) AS last_error_at,',
+      '(SELECT duration_ms FROM tails t WHERE t.category = m.category AND t.environment = m.environment AND t.operation = m.operation AND t.variant = m.variant) AS p99_ms',
+      'FROM measured m GROUP BY category, environment, operation, variant',
+      'ORDER BY category, CASE WHEN category = \'tool\' THEN samples END DESC, environment, operation, variant LIMIT 200',
+    ].join(' ')).all(since, now);
+    const hosts = db.prepare([
+      'SELECT host, observed_at, load_1m, free_memory_bytes, total_memory_bytes, free_disk_bytes, total_disk_bytes,',
+      'memory_free_percent, swap_used_bytes, api_rss_bytes FROM (',
+      'SELECT *, ROW_NUMBER() OVER (PARTITION BY host, CAST((observed_at - ?) / 3600000 AS INTEGER) ORDER BY observed_at DESC) AS latest',
+      'FROM host_snapshots WHERE observed_at > ? AND observed_at <= ?)',
+      'WHERE latest = 1 ORDER BY observed_at DESC LIMIT 100',
+    ].join(' ')).all(since, since, now);
+    const withoutNulls = row => Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null));
+    return { observed_at: now, services: rows.map(withoutNulls), hosts: hosts.map(withoutNulls) };
+  } finally {
+    db.close();
+  }
+}
+
+module.exports = { operationsDbPath, runOperationsDb };

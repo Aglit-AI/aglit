@@ -2,6 +2,7 @@ import type { DurableObjectStub } from '@cloudflare/workers-types';
 import type { TeamAccessDurableObject } from './team-access-durable-object';
 import type { TeamAccessEnv } from './team-access-state';
 import type { TeamDirectoryActor, TeamDirectoryOperation } from './account-team-directory';
+import { readRequestDeviceRetirement } from './request-kv';
 export type { TeamDefinition } from './team-access-catalog-shared';
 
 /** Definitions are account registrations. Deployment inventory never supplies teams. */
@@ -24,8 +25,11 @@ export async function retiredEnrollment(env: TeamAccessEnv, ownerId: string, dev
   const key = ownerId + '\n' + deviceId;
   const retired = retiredPairs.get(key);
   if (retired) return retired;
-  const registry = env.TEAM_ACCESS_STATE.get(env.TEAM_ACCESS_STATE.idFromName('account-teams:v1')) as unknown as DurableObjectStub<TeamAccessDurableObject>;
-  const teamId = await registry.retiredEnrollment(ownerId, deviceId);
+  const namespace = env.TEAM_ACCESS_STATE;
+  const teamId = await readRequestDeviceRetirement(namespace, key, () => {
+    const registry = namespace.get(namespace.idFromName('account-teams:v1')) as unknown as DurableObjectStub<TeamAccessDurableObject>;
+    return registry.retiredEnrollment(ownerId, deviceId);
+  });
   if (typeof teamId === 'string' && teamId) {
     if (retiredPairs.size >= RETIRED_PAIR_LIMIT) retiredPairs.clear();
     retiredPairs.set(key, teamId);

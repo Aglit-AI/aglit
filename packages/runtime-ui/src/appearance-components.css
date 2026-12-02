@@ -27,6 +27,10 @@
   background: var(--aglit-color-success);
   color: var(--aglit-color-on-success);
 }
+.aglit-task-completion-indicator[data-task-completion-indicator='cancelled'] {
+  background: var(--aglit-color-danger);
+  color: var(--aglit-color-surface);
+}
 .aglit-task-completion-indicator .aglit-todo-track { color: var(--aglit-color-border); }
 .aglit-task-completion-indicator .aglit-todo-progress { color: var(--aglit-color-success); }
 .aglit-task-completion-splash { display: none; }

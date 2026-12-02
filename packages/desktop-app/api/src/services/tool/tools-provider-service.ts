@@ -1,6 +1,6 @@
 import { ToolRegistry } from '@aglit-ai/runtime-api/provider/tools';
 import { isCustomerVmOnlyHost } from '../../middleware/customer-vm-host-boundary';
-import { CallToolResult, getToolSchema, isRetiredCustomTool, retiredCustomToolMessage } from '@aglit-ai/types';
+import { CallToolResult, getToolActionInputSchema, getToolSchema, isRetiredCustomTool, retiredCustomToolMessage } from '@aglit-ai/types';
 import {
   withTaskLifecycleActor,
   resolveTaskLifecycleActor,
@@ -30,6 +30,7 @@ import { FirstPartyToolsProviderService } from './first-party-tools-provider-ser
 import type { EmployeeManagementService } from '../agent/employee-management-service';
 import { ToolExecutionStreamingInterceptor } from './tool-execution-streaming-interceptor';
 import { ToolMetricsService } from './tool-metrics-service';
+import { recordOperationsTool } from '../devices/operations-health';
 import {
   PendingUserMessageService,
   unwrapInternalFollowUpEnvelope,
@@ -647,8 +648,9 @@ export class ToolsProviderService extends ToolRegistry {
         toolNameForMetrics,
         resolvedDisplayName,
         durationMs,
-        false,
-        this.resolveExplicitWaitDurationMs(toolId, args, durationMs)
+        finalResult.isError === true,
+        this.resolveExplicitWaitDurationMs(toolId, args, durationMs),
+        args.action
       );
       return finalResult;
     } catch (error) {
@@ -660,7 +662,8 @@ export class ToolsProviderService extends ToolRegistry {
         resolvedDisplayName,
         durationMs,
         true,
-        this.resolveExplicitWaitDurationMs(toolId, args, durationMs)
+        this.resolveExplicitWaitDurationMs(toolId, args, durationMs),
+        args.action
       );
       // Preserve consumed coordination if the adapter throws before returning a result.
       if (enrichedContext?.sessionId && this.pendingUserMessageService) {
@@ -681,8 +684,13 @@ export class ToolsProviderService extends ToolRegistry {
     displayName: string | undefined,
     durationMs: number,
     isError: boolean,
-    explicitWaitDurationMs?: number
+    explicitWaitDurationMs?: number,
+    action?: unknown
   ): void {
+    if (toolId.startsWith('p1_') && !(toolId === 'p1_employee' && (action === 'fleet_health' || action === 'record_operations'))) {
+      const actionName = typeof action === 'string' && getToolActionInputSchema(toolId, action) ? action : undefined;
+      void recordOperationsTool(toolId, actionName, Math.max(0, durationMs - (explicitWaitDurationMs ?? 0)), isError);
+    }
     if (!this.toolMetricsService) {
       return;
     }

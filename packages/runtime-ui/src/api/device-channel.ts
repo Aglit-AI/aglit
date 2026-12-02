@@ -4,6 +4,7 @@
  * message through the same authenticated pipeline as HTTP, so headers, request signing and
  * end-to-end payload encryption are unchanged. See docs/remote-access/device-data-channel.md.
  */
+import { recordRelayTiming } from '../utils/operationsTiming';
 import { subscribeMobileAppBackground } from '../utils/mobileAppLifecycle';
 
 const CHANNEL_PATH = '/remote-access/api/channel';
@@ -291,5 +292,19 @@ export async function channelFetch(input: RequestInfo | URL, init?: RequestInit)
 }
 
 /** fetch() for any URL: device requests use the channel, everything else is unchanged. */
-export const deviceFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
-  isDeviceChannelUrl(input) ? channelFetch(input, init) : fetch(input, init);
+export async function deviceFetch(input: RequestInfo | URL, init?: RequestInit, operationFamily?: 'tasks'): Promise<Response> {
+  if (!isDeviceChannelUrl(input)) return fetch(input, init);
+  const path = resolveUrl(input).pathname;
+  const start = performance.now();
+  try {
+    const response = await channelFetch(input, init);
+    // Tool calls include the OpEx reporter itself. Keeping them out here avoids telemetry feedback.
+    if (operationFamily || !/\/tools(?:\/|$)/.test(path)) recordRelayTiming(path, performance.now() - start, response, operationFamily);
+    return response;
+  } catch (error) {
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    if (!signal?.aborted && (operationFamily || !/\/tools(?:\/|$)/.test(path)))
+      recordRelayTiming(path, performance.now() - start, undefined, operationFamily);
+    throw error;
+  }
+}

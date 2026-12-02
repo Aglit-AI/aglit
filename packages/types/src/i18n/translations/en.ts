@@ -2516,8 +2516,7 @@ export const en = {
       removeAttachment: 'Remove attachment',
       // Todo list dialog
       sessionTodoList: 'Todos',
-      todoListDescription:
-        'Todos to complete before the response can be sent. Completed todos show proof of completion.',
+      todoReassignHint: 'Is your employee struggling with todos? You can reassign below',
       noTasksYet: 'No todos yet. The agent will add todos here as it works through your request.',
       total: 'total',
       resolved: 'resolved',

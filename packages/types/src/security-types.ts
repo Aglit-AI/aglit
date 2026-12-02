@@ -242,11 +242,25 @@ export interface PushNotificationActionCredential {
   allowedActions: PushNotificationActionKind[];
 }
 
+export const TASK_LIFECYCLE_ACTIONS = [
+  { identifier: 'cancel_task', buttonTitle: 'Cancel Task' },
+  { identifier: 'reassign_task', buttonTitle: 'Reassign' },
+  { identifier: 'complete_task', buttonTitle: 'Mark Complete' },
+] as const;
+
+export type TaskLifecycleAction = (typeof TASK_LIFECYCLE_ACTIONS)[number]['identifier'];
+
+export const isTaskLifecycleAction = (value: unknown): value is TaskLifecycleAction =>
+  TASK_LIFECYCLE_ACTIONS.some(({ identifier }) => identifier === value);
+
+export const TASK_CONTINUE_MESSAGE = 'Continue where you left off';
+
 /** Categories define which action buttons appear for notification types. */
 export type PushNotificationCategory =
   | 'tool_approval'
   | 'session_reply'
   | 'task_actions'
+  | 'task_management'
   | 'todo_actions'
   | 'session_reply_1'
   | 'session_reply_2'

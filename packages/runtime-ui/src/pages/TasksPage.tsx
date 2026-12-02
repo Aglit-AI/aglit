@@ -11,7 +11,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
-import { parseTaskCompletionArtifacts, type TaskCompletionArtifact } from '@aglit-ai/types';
+import { isTaskLifecycleAction, parseTaskCompletionArtifacts, type TaskCompletionArtifact, type TaskLifecycleAction } from '@aglit-ai/types';
 import { TaskResults, TaskResultsEditor, readTaskResults } from '../components/tasks/TaskResults';
 import {
   CalendarClock,
@@ -42,6 +42,7 @@ import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBo
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
 import { TaskFilterPanel } from '../components/tasks/TaskFilterPanel';
 import { TaskReassignForm, type TaskReassignScope } from '../components/tasks/TaskReassignForm';
+import { finishTasksPageTiming } from '../utils/operationsTiming';
 import { FleetHealthButton } from '../components/tasks/FleetHealthDialog';
 import { AskOncallButton, seedAskOncallPhrases } from '../components/chat/new-chat/AskOncallButton';
 import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
@@ -54,6 +55,7 @@ import { resolveTaskRecordProofPath } from '../components/tasks/taskProofPreview
 import {
   humanReviewCompletion,
   type TaskStatusBucket,
+  getTaskBoardColumnId,
   getTaskDependencyIds,
   getTaskStatusBucket,
   isOnDemandTaskSummary,
@@ -729,7 +731,7 @@ const TASK_STATUS_COLUMN_OPTIONS: Array<{
   { id: 'completed', label: 'Completed' },
 ];
 const TASK_FILTER_COLUMN_OPTIONS: Array<{ id: TaskStatusBucket; label: string }> = [
-  ...TASK_STATUS_COLUMN_OPTIONS,
+  ...TASK_STATUS_COLUMN_OPTIONS.filter(option => getTaskBoardColumnId(option.id) === option.id),
   { id: 'cancelled', label: 'Cancelled' },
 ];
 
@@ -1801,7 +1803,7 @@ const taskCancellationNotes: Record<TaskCancellationResolution, string> = {
   wont_do: 'Marked as not needed from task settings.',
 };
 
-type TaskSettingsIntent = 'cancel_task' | 'complete_task' | 'reassign_task';
+type TaskSettingsIntent = TaskLifecycleAction;
 type TaskSettingsBusyAction = 'save' | 'cancel' | 'duplicate' | 'reassign' | null;
 
 type TaskSettingsDialogProps = {
@@ -1878,6 +1880,12 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
           </button>
         ))}
       </div>
+      {busyAction === 'cancel' && (
+        <p role="status" className="mt-3 flex items-center gap-2 text-sm font-medium text-neutral-700">
+          <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          Cancelling task…
+        </p>
+      )}
     </section>
   ) : null;
   const triggers = Array.isArray(taskRecord.trigger)
@@ -1911,7 +1919,10 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
             Back
           </button>
           <button type="button" disabled={isBusy} onClick={() => void onSave({ ...draft, status: 'completed' })} className="rounded-lg bg-neutral-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
-            Complete task
+            {busyAction === 'save' ? <span role="status" className="inline-flex items-center gap-2">
+              <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              Completing task…
+            </span> : 'Complete task'}
           </button>
         </div>
       ) : reassignOnly ? (
@@ -2319,7 +2330,10 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     return () => window.clearInterval(timer);
   }, []);
   const [taskFiltersOpen, setTaskFiltersOpen] = React.useState(false);
-  const taskColumns = taskFilter.columns;
+  const taskColumns = React.useMemo(
+    () => taskFilter.columns && [...new Set(taskFilter.columns.map(getTaskBoardColumnId))],
+    [taskFilter.columns]
+  );
   const setTaskColumns = (columns: TaskStatusBucket[] | undefined) =>
     setTaskFilter(filterScopeKey, { columns });
   const taskRange = taskFilter.range ?? defaultTaskRange(calendarClock);
@@ -2797,6 +2811,14 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     (shouldLoadTasks && tasksQuery.isLoading) ||
     (!shouldLoadTasks && employeeChatLoadStatus === 'loading')
   );
+  React.useEffect(() => {
+    if (!active || !shouldLoadTasks) return;
+    if (tasksQuery.hasData) {
+      finishTasksPageTiming(tasksQuery.error && !tasksQuery.isFetching ? 'unhealthy' : 'healthy', tasksQuery.dataUpdatedAt);
+    } else if (tasksQuery.error && !tasksQuery.isFetching) {
+      finishTasksPageTiming('unhealthy');
+    }
+  }, [active, shouldLoadTasks, tasksQuery.hasData, tasksQuery.dataUpdatedAt, tasksQuery.error, tasksQuery.isFetching]);
   const handleTaskClick = React.useCallback(
     (summary: P1ChatConversationSummary) => {
       const context = getSummaryContext(summary);
@@ -2978,7 +3000,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       const params = new URLSearchParams(search);
       const intent = params.get('taskAction');
       if (params.get('client') !== 'mobile' || params.get('deviceId') !== routeTaskDeviceId ||
-          (intent !== 'cancel_task' && intent !== 'complete_task' && intent !== 'reassign_task')) {
+          !isTaskLifecycleAction(intent)) {
         handledTaskActionRoute.current = null;
         return;
       }
@@ -2990,7 +3012,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       handledTaskActionRoute.current = href;
       const status = getTaskStatusBucket(summary);
       if (status === 'cancelled' || status === 'completed' || getTaskSettingsRecord(summary).isSystemTask === true) return;
-      if (intent === 'complete_task' && status !== 'ready_for_review') return;
       handleOpenTaskSettings(summary, intent);
     };
     openTaskAction();
@@ -3023,7 +3044,9 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       try {
         const completionArtifacts = parseTaskCompletionArtifacts(draft.completionArtifacts);
         const status = draft.status === 'cancelled' ? 'completed' : draft.status;
-        const statusUpdate = draft.status === 'completed' && getTaskStatusBucket(taskSettingsSummary) === 'ready_for_review'
+        const completing = taskSettingsIntent === 'complete_task' ||
+          draft.status === 'completed' && getTaskStatusBucket(taskSettingsSummary) !== 'completed';
+        const statusUpdate = draft.status === 'completed' && (taskSettingsIntent === 'complete_task' || getTaskStatusBucket(taskSettingsSummary) === 'ready_for_review')
           ? humanReviewCompletion
           : { status };
         const updatedTask = await updateTaskMutation.mutateAsync({
@@ -3046,14 +3069,12 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           ...(deviceId ? { deviceId } : {}),
           ...(employeeId ? { employeeId } : {}),
         });
-        if (taskSettingsIntent === 'complete_task') {
-          if (updatedTask.status !== 'completed') throw new Error('Task completion was not confirmed.');
-          void handleTasksChanged().catch(error => console.warn('Could not refresh completed task:', error));
-        } else {
-          await handleTasksChanged();
+        if (completing && updatedTask.status !== 'completed') {
+          throw new Error('Task completion was not confirmed.');
         }
+        if (!completing) await handleTasksChanged();
         setTaskSettingsSummary(null);
-        showSuccess(taskSettingsIntent === 'complete_task' ? 'Task completed.' : 'Task settings saved.');
+        showSuccess(completing ? 'Task completed.' : 'Task settings saved.');
       } catch (error) {
         showError(error instanceof Error ? error.message : 'Failed to save task settings.');
       } finally {
@@ -3102,7 +3123,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
             ...(employeeId ? { employeeId } : {}),
           });
         }
-        await handleTasksChanged();
+        // The mutation applies the receipt and starts reconciliation. Keep slow
+        // task lists and recent-chat reads off the confirmation dialog's path.
         setTaskSettingsSummary(null);
         showSuccess(resolution === 'duplicate' ? 'Task marked as duplicate.' : 'Task cancelled.');
       } catch (error) {
@@ -3119,7 +3141,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     },
     [
       cancelTaskChat,
-      handleTasksChanged,
       showError,
       showSuccess,
       taskDeviceId,
@@ -3140,7 +3161,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         taskId,
         updates: destination === 'cancelled'
           ? { status: 'completed', resolution: 'cancelled', resolutionNote: 'Cancelled from the Tasks board.' }
-          : source === 'ready_for_review' && destination === 'completed'
+          : destination === 'completed' && getTaskStatusBucket(summary) === 'ready_for_review'
             ? humanReviewCompletion : { status: destination },
         sessionId: getSummaryChatSessionId(summary),
         ...(deviceId ? { deviceId } : {}),
@@ -3285,7 +3306,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           normalizeTaskCategoryList(getTaskSettingsRecord(summary).categories).includes(
             selectedTaskTag
           )) &&
-        (!taskColumns || taskColumns.includes(getTaskStatusBucket(summary))) &&
+        (!taskColumns || taskColumns.includes(getTaskBoardColumnId(getTaskStatusBucket(summary)))) &&
         // The calendar has its own week; list and board show work inside the chosen range.
         // Backlog is an undated to-do pile: a draft has no run activity, so the range would hide it.
         (tasksView === 'timeline' || getTaskStatusBucket(summary) === 'draft' || (() => {

@@ -3,10 +3,8 @@ import { glassButtonClass, glassPrimaryClass } from '../glass/LiquidGlass';
 import type { ProviderModelSettings } from '@aglit-ai/types';
 import { ChatModelPicker } from '../chat/shared/ChatModelPicker';
 import { peekRemoteDeviceInventory } from '../../stores/remoteDeviceInventory';
-import { RemoteEmployeeSelector } from '../aglit/RemoteEmployeeSelector';
 import { getDeviceEmployeeEmployeeId, toEmployeeNameFromDevice } from '../aglit/RemoteEmployeeSelector.model';
 import type { RemoteHeaderDeviceOption } from '../aglit/RemoteDeviceSelector';
-import { Dialog } from '../Dialog';
 import { useQuery } from '@tanstack/react-query';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { primaryApprovalActionClass } from '../approvalActionStyles';
@@ -68,6 +66,7 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
   const { deviceId, employeeId } = scope;
   // Inline starts on the chat's own employee: Confirm then changes the model without moving the chat.
   const [destination, setDestination] = useState(inline ? employeeId : '');
+  const [confirmedEmployee, setConfirmedEmployee] = useState<{ id: string; name: string } | null>(null);
   const [selection, setSelection] = useState<ProviderModelSettings>(initialSelection ?? {});
   const [savedSelection, setSavedSelection] = useState(JSON.stringify(initialSelection ?? {}));
   const modelChanged = JSON.stringify(selection) !== savedSelection;
@@ -80,7 +79,6 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
   const [busy, setBusy] = useState(false);
   const transferBusy = useRef(false);
   const [pending, setPending] = useState(false);
-  const [confirmOpen, setConfirmOpen] = useState(false);
   const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
   const transfer = useRef<{ fingerprint: string; id: string } | null>(null);
   // A plain chat gets its task ID from the first reply; retries then name that task.
@@ -190,7 +188,10 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
       setPending(!completed); onPendingChange?.(!completed);
       show(completed ? { action: 'reassign', result: 'ok', message: `Reassigned ${label}${to ? ` to ${to}` : ''}.` }
         : { action: 'reassign', result: 'pending', message: `Transfer of ${label}${to ? ` to ${to}` : ''} is pending. Check its status here.` });
-      if (completed) onCompleted?.();
+      if (completed) {
+        if (compact && to) setConfirmedEmployee({ id: destinationId, name: to });
+        onCompleted?.();
+      }
     } catch (failure) {
       show(failedOutcome('reassign', 'Reassign failed', failure));
     } finally {
@@ -228,57 +229,36 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
     }
   };
   const target = listing?.employees.find(([id]) => id === destination)?.[1];
-  if (compact) {
-    const roster = (peekRemoteDeviceInventory() as { devices?: RemoteHeaderDeviceOption[] } | null | undefined)?.devices ?? [];
-    const selectedDeviceId = deviceId ?? roster.find(device => getDeviceEmployeeEmployeeId(device) === employeeId)?.deviceId ?? `agent:${employeeId}`;
-    const available = new Map(directory.data?.employees.map(([id, entry]) => [entry.deviceId, id]));
-    const devices = new Map(roster.map(device => [device.deviceId, device]));
-    for (const [id, entry] of directory.data?.employees ?? []) {
-      if (!devices.has(entry.deviceId)) devices.set(entry.deviceId, { deviceId: entry.deviceId, employeeId: id, deviceName: entry.name });
-    }
-    for (const [id, entry] of directory.data?.unavailable ?? []) {
-      if (!devices.has(id)) devices.set(id, { deviceId: id, deviceName: entry.name });
-    }
-    if (!devices.has(selectedDeviceId)) devices.set(selectedDeviceId, {
-      deviceId: selectedDeviceId, employeeId, deviceName: directory.data?.currentEmployeeName || currentEmployeeName || 'Current employee',
-    });
-    const completed = outcome?.result === 'ok';
-    return <>
-      <RemoteEmployeeSelector devices={[...devices.values()]} selectedDeviceId={selectedDeviceId}
-        reassignment={{ disabled: locked || pending || completed, unavailableReason: id => {
-          if (available.has(id)) return undefined;
-          const candidate = devices.get(id);
-          return directory.data?.blocked.find(([employee]) => candidate && employee === getDeviceEmployeeEmployeeId(candidate))?.[1].reason
-            ?? directory.data?.unavailable.find(([device]) => device === id)?.[1].reason
-            ?? (directory.isPending ? 'Checking availability…' : 'Not available for reassignment');
-        } }}
-        onRefreshDevices={async () => { if (directory.isError || directory.isStale) await directory.refetch(); }}
-        onSelectDevice={id => {
-          const employee = available.get(id);
-          if (!employee) return;
-          setDestination(employee);
-          setSelection({});
-          show(null);
-          setConfirmOpen(true);
-        }} />
-      {(pending || completed) && !confirmOpen && <button type="button" className="text-xs underline" onClick={() => setConfirmOpen(true)}>
-        {completed ? 'Transfer completed' : 'Check transfer status'}
-      </button>}
-      {confirmOpen && <Dialog isOpen title={`Reassign ${noun}${target ? ` to ${target.name}` : ''}`} maxWidth="sm" onClose={() => setConfirmOpen(false)}>
-        <form className="space-y-3 p-4" onSubmit={event => { event.preventDefault(); if (model && !completed) void reassign(); }}>
-          {!completed && <>
-            <p className="text-sm">Choose a model for this chat on the destination computer. The destination uses its own authorized account.</p>
-            {target && <ChatModelPicker key={destination} forReassignment employeeId={destination} deviceId={target.deviceId}
-              disabled={locked || pending} value={selection} onChange={async next => setSelection(next)} />}
-            <button type="submit" disabled={locked || !model || !target} className={primaryApprovalActionClass}>
-              {busy ? 'Checking transfer…' : pending ? 'Check status' : `Reassign ${noun}`}
-            </button>
-          </>}
-          {outcome && <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />}
-        </form>
-      </Dialog>}
-    </>;
-  }
+  const compactLabel = confirmedEmployee?.name || directory.data?.currentEmployeeName?.trim() || currentEmployeeName?.trim() || 'Employee';
+  const compactEmployeeId = confirmedEmployee?.id ?? employeeId;
+  const compactStatus = busy ? (pending ? 'Checking…' : 'Transfer in progress…')
+    : pending ? 'Transfer pending'
+    : disabled ? 'Employee transfer unavailable for this chat'
+    : directory.isPending ? 'Loading employees…'
+    : directory.isError ? 'Could not load employees'
+    : directory.data?.employees.length ? compactLabel : 'No eligible employees';
+  // The chat's employee stays changeable: only an in-flight request blocks another pick.
+  const compactDisabled = locked;
+  const pickEmployee = (destinationId: string) => {
+    setDestination(destinationId);
+    void reassign(destinationId);
+  };
+  const compactOutcome = outcome && <>
+    <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />
+    {pending && <button type="button" className="text-xs underline" disabled={locked} onClick={() => void reassign()}>Check status</button>}
+    {!pending && !busy && <button type="button" className="text-xs underline" onClick={() => show(null)}>Dismiss</button>}
+  </>;
+  if (compact) return <div className="relative inline-flex min-w-0 max-w-[min(11rem,45%)] shrink-0 items-center">
+    <select aria-label="Current employee" title={compactStatus} onFocus={() => { if (directory.isError || directory.isStale) void directory.refetch(); }} className="h-8 min-w-0 max-w-full rounded-md border border-[var(--aglit-line-soft)] bg-white px-2 text-xs shadow-sm [field-sizing:content] dark:bg-neutral-900"
+      value={compactEmployeeId} disabled={compactDisabled} onChange={event => pickEmployee(event.target.value)}>
+      <option value={compactEmployeeId}>{compactLabel}</option>
+      {directory.data?.employees.filter(([id]) => id !== compactEmployeeId).map(([id, employee]) => <option key={id} value={id}>{employee.name}</option>)}
+      {directory.data?.blocked.filter(([id]) => id !== compactEmployeeId).map(([id, employee]) => <option key={'blocked:' + id} value={'blocked:' + id} disabled>{employee.name} — {employee.reason}</option>)}
+      {directory.data?.unavailable.map(([id, computer]) => <option key={'offline:' + id} value={'offline:' + id} disabled>{computer.name} — {computer.reason}</option>)}
+      {directory.isError && <option value="" disabled>Could not load employees</option>}
+    </select>
+    {compactOutcome && <div className="absolute bottom-full right-0 z-20 mb-2 w-max max-w-56 rounded-xl border border-neutral-200 bg-white p-2 dark:border-white/10 dark:bg-neutral-900">{compactOutcome}</div>}
+  </div>;
   if (inline) return <form className={className ?? 'space-y-1'} onSubmit={event => { event.preventDefault(); void (keepsEmployee ? changeModelHere() : reassign()); }}>
     {/* The same two chips the chat input shows: employee, then model and reasoning. Nothing is sent until Confirm. */}
     <div className="flex flex-nowrap items-center justify-start gap-1 overflow-x-auto">

@@ -4,6 +4,8 @@ import { EmployeeManagementService } from '../../../../agent/employee-management
 import { RemoteAccessService } from '../../../../remote/remote-access-service';
 import { employeeDeviceSettings } from '../../../../devices/employee-device-settings';
 import { readFleetHealth } from '../../../../devices/fleet-health';
+import { readOperationsHealth, recordOperationsFeatures } from '../../../../devices/operations-health';
+import type { OperationsFeatureEvent } from '@aglit-ai/types';
 import type { CallToolResult } from '@aglit-ai/types';
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
@@ -78,10 +80,24 @@ export class EmployeeTool extends BaseTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    if (args.action === 'record_operations') {
+      if (!validateGeneratedToolInput('p1_employee', args).ok || !context?.employeeId || context.employeeTaskDelegation ||
+          (await container.resolve(EmployeeManagementService).getInstalledEmployee()).id !== context.employeeId)
+        return this.createErrorResult('Original enrolled computer and valid performance observations required');
+      await recordOperationsFeatures(args.events as OperationsFeatureEvent[]);
+      return this.createSuccessResult({ success: true, action: 'record_operations' }, 'Recorded performance observations');
+    }
     if (args.action === 'fleet_health') {
       if (!validateGeneratedToolInput('p1_employee', args).ok || !context?.employeeId || context.employeeTaskDelegation ||
         (await container.resolve(EmployeeManagementService).getInstalledEmployee()).id !== context.employeeId)
         return this.createErrorResult('Original enrolled computer and valid fleet health inputs required');
+      if (args.operations_only === true) {
+        const operations = await readOperationsHealth();
+        return this.createSuccessResult({
+          success: true, action: 'fleet_health', observed_at: new Date(operations.observed_at).toISOString(),
+          partial: false, devices: [], operations,
+        }, 'Read service health history');
+      }
       return this.createSuccessResult(await readFleetHealth(args.local_only === true, context));
     }
     if (args.action === 'team_task_ids') {

@@ -167,7 +167,8 @@ export const fetchDeviceRequest = async (
   env: PrivateDeviceTransportEnv,
   deviceId: string,
   request: Request,
-  options?: RequestInit
+  options?: RequestInit,
+  timing?: { originLookupMs?: number }
 ): Promise<Response> => {
   if(env.AGLIT_DEPLOYMENT_MODE==='self-hosted'&&env.AGLIT_REVERSE_RELAY){
     if(!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(deviceId))throw Error('Invalid relay device');
@@ -181,7 +182,9 @@ export const fetchDeviceRequest = async (
       .get('upgrade')?.toLowerCase() === 'websocket') return fetchSelfHostedWebSocket(new Request(request, options));
     return fetch(request, options);
   }
+  const lookupStartedAt = timing ? Date.now() : 0;
   const developmentOrigin = await registeredTailscaleOrigin(env, deviceId) ?? developmentTailscaleOrigin(env, deviceId);
+  if (timing) timing.originLookupMs = Date.now() - lookupStartedAt;
   if (developmentOrigin) {
     const original = new URL(request.url);
     const destination = new URL(developmentOrigin);

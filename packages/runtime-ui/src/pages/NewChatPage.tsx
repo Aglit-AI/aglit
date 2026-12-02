@@ -1,3 +1,4 @@
+import { bindChatTiming, finishChatTiming, startChatTiming } from '../utils/operationsTiming';
 import { RemoteConnectionFailureDetails } from '../components/RemoteConnectionFailureDetails';
 import { SecureImage } from '../components/shared/SecureMedia';
 import { isSessionProofImagePath } from '../utils/sessionAssetPath';
@@ -4373,6 +4374,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
           revokeSubmissionPreviewAttachments(submittedPreview);
           return;
         }
+        const chatTiming = startChatTiming();
+        let measuredSessionId: string | undefined;
         const submittedDraftRevision = mobileDraftScopeRef.current.revision;
         setLaunchingText(true);
         let launchHandedOff = false;
@@ -4416,6 +4419,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
           // Dispatch acknowledgement may arrive much later than initialization.
           let dispatch: Promise<void> | undefined;
           if (trimmedDraft.length > 0 || (initialAttachments?.length ?? 0) > 0) {
+            measuredSessionId = resolvedSessionId;
+            bindChatTiming(resolvedSessionId, chatTiming);
             dispatch = queuePendingRemoteNewChatLaunch({
               sessionId: resolvedSessionId,
               employeeId: launchEmployeeId,
@@ -4453,6 +4458,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
             hasPendingInitialSend: trimmedDraft.length > 0 || (initialAttachments?.length ?? 0) > 0,
           });
         } catch (error) {
+          if (measuredSessionId) finishChatTiming(measuredSessionId, 'unhealthy');
+          else chatTiming?.finish('unhealthy');
           clearSubmissionHandoff();
           revokeSubmissionPreviewAttachments(submittedPreview);
           // The launched chat owns retries after handoff. Restoring here would

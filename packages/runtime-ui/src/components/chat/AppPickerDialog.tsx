@@ -1,4 +1,4 @@
-import { useTypedTranslation } from '@/i18n';
+import { useTypedTranslation } from '../../i18n';
 
 import { memo, useCallback, useEffect, useState } from 'react';
 

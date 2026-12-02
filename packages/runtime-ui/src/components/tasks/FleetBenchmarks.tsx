@@ -8,9 +8,6 @@ type Group = NonNullable<Device['model_benchmarks']>[number];
 type Day = NonNullable<Device['model_benchmark_days']>[number];
 type Counter = Exclude<keyof Group, 'model' | 'effort' | 'cost_usd' | 'cost_partial'>;
 
-// A group needs this many chats before it is compared with the others.
-const MIN_SESSIONS = 10;
-
 type Metric = {
   id: string; label: string; hint: string;
   // Higher is better (1), lower is better (-1); undefined is not ranked.
@@ -28,6 +25,10 @@ const minutes = (ms: number) => ms >= 360_000_000 ? `${Math.round(ms / 3_600_000
 const effortLabel = (effort: string) => effort === 'default' ? 'Provider default' : effort.replace(/^\w/, letter => letter.toUpperCase());
 
 const METRICS: Metric[] = [
+  { id: 'incidents', label: 'Incidents', hint: 'Recorded incidents credited to the model in the originating task or chat at the time of recording.',
+    value: group => group.high_severity_events === undefined && group.low_severity_events === undefined
+      ? undefined : (group.high_severity_events ?? 0) + (group.low_severity_events ?? 0),
+    format: value => value.toLocaleString(), detail: group => `${(group.high_severity_events ?? 0).toLocaleString()} high · ${(group.low_severity_events ?? 0).toLocaleString()} low` },
   { id: 'highSeverity', label: 'High severity events', hint: 'High severity incidents recorded for this model in the evaluation window.',
     value: group => group.high_severity_events, format: value => value.toLocaleString() },
   { id: 'lowSeverity', label: 'Low severity events', hint: 'Low severity incidents recorded for this model in the evaluation window.',
@@ -85,7 +86,7 @@ const METRICS: Metric[] = [
     format: value => `$${value.toFixed(2)}` },
 ];
 
-type Row = Group & { key: string; title: string; subtitle?: string };
+type Row = Group & { key: string; title: string };
 type ToolCount = NonNullable<Group['tools']>[number];
 
 // Adds tool + action counts from one more computer or employee into a group's list.
@@ -147,16 +148,16 @@ function combine(devices: Device[], view: View): Row[] {
 }
 
 // The scoreboard's shaded columns: the metrics that say most about getting work done.
-const BOARD: Array<{ id: string; short: string; mobile?: boolean }> = [
-  { id: 'done', short: 'Done', mobile: true }, { id: 'rating', short: 'Liked' },
-  { id: 'wrongwork', short: 'Wrong work', mobile: true }, { id: 'stops', short: 'Quits', mobile: true },
-  { id: 'interruptions', short: 'Interruptions' }, { id: 'questionsTurn', short: 'Questions/turn' }, { id: 'questionsTask', short: 'Questions/task' },
-  { id: 'gaveup', short: 'Gave up' }, { id: 'throughput', short: 'Done/h' }, { id: 'tools', short: 'Tool fails' },
-  { id: 'highSeverity', short: 'High severity', mobile: true }, { id: 'lowSeverity', short: 'Low severity', mobile: true },
+const BOARD = [
+  { id: 'done', short: 'Done' }, { id: 'incidents', short: 'Incidents' }, { id: 'rating', short: 'Liked' },
+  { id: 'wrongwork', short: 'Wrong work' }, { id: 'stops', short: 'Quits' }, { id: 'interruptions', short: 'Interruptions' },
+  { id: 'questionsTurn', short: 'Questions / turn' }, { id: 'questionsTask', short: 'Questions / task' },
+  { id: 'gaveup', short: 'Gave up' }, { id: 'throughput', short: 'Done / hour' }, { id: 'tools', short: 'Tool failures' },
 ];
 const BOARD_COLUMNS: ScoreColumn<Row>[] = BOARD.map(column => {
   const metric = METRICS.find(candidate => candidate.id === column.id)!;
-  return { ...column, label: metric.label, hint: metric.hint, better: metric.better ?? 1, value: metric.value, format: metric.format };
+  return { ...column, label: metric.label, hint: metric.hint, better: metric.better, value: metric.value, format: metric.format,
+    detail: column.id === 'incidents' ? metric.detail : undefined };
 });
 
 function Tile({ label, value, detail, tone }: { label: string; value: string; detail?: string; tone?: 'warn' }) {
@@ -169,7 +170,6 @@ function Tile({ label, value, detail, tone }: { label: string; value: string; de
 
 /** Evaluation tab: the GSD index, summed across every computer that answered, one row per model, model + reasoning effort, or employee. */
 export function FleetBenchmarks({ devices }: { devices: Device[] }) {
-  const [showSmall, setShowSmall] = useState(false);
   const [view, setView] = useState<View>('model_effort');
   const groups = useMemo(() => combine(devices, view), [devices, view]);
   const totals = useMemo(() => {
@@ -180,16 +180,17 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
     }
     return { chats, interrupted };
   }, [devices]);
-  const compared = groups.filter(group => group.sessions >= MIN_SESSIONS);
-  const shown = showSmall ? groups : groups.filter(group => group.sessions >= MIN_SESSIONS || group.high_severity_events || group.low_severity_events);
-  // Best value per metric among groups large enough to compare.
-  const best = useMemo(() => new Map(METRICS.filter(metric => metric.better).map(metric => {
-    const values = compared.map(group => metric.value(group)).filter((value): value is number => value !== undefined);
-    return [metric.id, values.length > 1 ? (metric.better === 1 ? Math.max(...values) : Math.min(...values)) : undefined] as const;
-  })), [compared]);
+  // Best value per metric among groups with measured chats.
+  const best = useMemo(() => {
+    const withChats = groups.filter(group => group.sessions > 0);
+    return new Map(METRICS.filter(metric => metric.better).map(metric => {
+      const values = withChats.map(group => metric.value(group)).filter((value): value is number => value !== undefined);
+      return [metric.id, values.length > 1 ? (metric.better === 1 ? Math.max(...values) : Math.min(...values)) : undefined] as const;
+    }));
+  }, [groups]);
   const reporting = devices.filter(device => device.model_benchmarks).length;
-  const scored = useMemo(() => scoreRows(shown, BOARD_COLUMNS, group => group.sessions >= MIN_SESSIONS, gsdScore, gsdDetail), [shown]);
-  // The trend follows the same rows as the board: the largest few that have a score.
+  const scored = useMemo(() => scoreRows(groups, BOARD_COLUMNS, gsdScore, gsdDetail), [groups]);
+  // The trend uses the same groups as the scoreboard, ordered by chat count.
   const trendSeries = useMemo(() => scored.filter(item => item.score !== undefined).sort((a, b) => b.row.sessions - a.row.sessions)
     .map(item => ({ key: item.row.key, title: item.row.title })), [scored]);
   const trendKey = useCallback((day: Day, device: Device) => view === 'employee' ? `${device.device_id}\u0000${day.employee_id}`
@@ -205,23 +206,23 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
     return { working, waiting };
   }, [devices]);
 
-  if (!totals.chats) return <p className="text-sm text-neutral-600 dark:text-neutral-400">
+  if (!totals.chats && !groups.length) return <p className="text-sm text-neutral-600 dark:text-neutral-400">
     No evaluation counters yet. Computers report them once they run this version.
   </p>;
   return <div className="min-w-0 space-y-3">
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
       <Tile label="Top score" value={leader ? leader.row.title : '–'}
-        detail={leader ? `GSD ${leader.score}: ~${leader.score} of 100 tasks done solo` : `Needs ${MIN_SESSIONS}+ chats each`} />
+        detail={leader ? `GSD ${leader.score} · ${leader.row.tasks.toLocaleString()} linked tasks` : 'Needs linked tasks'} />
       <Tile label="Chats, past 7 days" value={totals.chats.toLocaleString()} detail={`${reporting} ${reporting === 1 ? 'computer' : 'computers'} reporting`} />
       <Tile label="Model working time" value={minutes(work.working)} detail={`+ ${minutes(work.waiting)} waiting on people`} />
-      <Tile label="Hit a system failure" value={pct(totals.interrupted / totals.chats)} tone={totals.interrupted / totals.chats > 0.2 ? 'warn' : undefined}
+      <Tile label="Hit a system failure" value={totals.chats ? pct(totals.interrupted / totals.chats) : '–'} tone={totals.interrupted / totals.chats > 0.2 ? 'warn' : undefined}
         detail={`${totals.interrupted.toLocaleString()} chats, left out below`} />
     </div>
     {filling.length > 0 && <p role="status" className="text-sm text-amber-700 dark:text-amber-400">
       Filling in history from chat timelines on {filling.join(', ')}. Refresh in a minute for working time and quits before this update.
     </p>}
     <p className="text-xs text-neutral-600 dark:text-neutral-400">
-      A person stopping or redirecting a working employee has the biggest impact on the score. Question counts show how often an employee asked, not whether it needed to ask. Older turns without reliable event records are not inferred from chat text.
+      Each chat’s metrics go to the model with the most recorded output, or its configured model when usage is unavailable. Incidents use the model captured at the time of recording.
     </p>
     <div role="radiogroup" aria-label="Compare by" className="flex flex-wrap gap-1">
       {VIEWS.map(option => <button key={option.id} type="button" role="radio" aria-checked={view === option.id} onClick={() => setView(option.id)}
@@ -231,37 +232,31 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
         {option.label}
       </button>)}
     </div>
-    <div className="flex flex-col gap-1.5 text-sm text-neutral-700 dark:text-neutral-300">
-      {groups.length > compared.length && <label className="flex items-center gap-2">
-        <input type="checkbox" checked={showSmall} onChange={event => setShowSmall(event.target.checked)} className="h-4 w-4" />
-        Show {groups.length - compared.length} more with fewer than {MIN_SESSIONS} chats
-      </label>}
-    </div>
-    {!shown.length && <p className="text-sm text-neutral-600 dark:text-neutral-400">Nothing has {MIN_SESSIONS} chats yet.</p>}
-    {shown.length > 0 && <FleetScoreboard scored={scored} columns={BOARD_COLUMNS} heading={VIEWS.find(option => option.id === view)?.heading ?? 'Model'} />}
+    {!groups.length && <p className="text-sm text-neutral-600 dark:text-neutral-400">All measured chats hit a system failure.</p>}
+    {groups.length > 0 && <FleetScoreboard scored={scored} columns={BOARD_COLUMNS} heading={VIEWS.find(option => option.id === view)?.heading ?? 'Model'} />}
     {trendSeries.length > 0 && <GsdTrend devices={devices} series={trendSeries} keyOf={trendKey} />}
-    {shown.length > 0 && <details>
+    {groups.length > 0 && <details>
       <summary className="cursor-pointer text-sm font-medium text-neutral-800 dark:text-neutral-200">
         Details per group <span className="font-normal text-neutral-500 dark:text-neutral-400">· every metric and tool mix; green is the best</span>
       </summary>
     <ul className="mt-2 space-y-3" aria-label={`Evaluation by ${VIEWS.find(option => option.id === view)?.heading}`}>
-      {shown.map(group => <li key={`${group.title}:${group.subtitle ?? ''}`}
+      {groups.map(group => <li key={group.key}
         className="rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-700 dark:bg-neutral-900">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
           <h3 className="min-w-0 text-sm font-semibold text-neutral-900 [overflow-wrap:anywhere] dark:text-neutral-100">
-            {group.title}{group.subtitle && <span className="font-normal text-neutral-500 dark:text-neutral-400"> · {group.subtitle}</span>}
+            {group.title}
           </h3>
           <span className="text-xs tabular-nums text-neutral-500 dark:text-neutral-400">
-            {group.sessions} chats · {group.turns} turns{group.sessions < MIN_SESSIONS ? ' · too few to compare' : ''}
+            {group.sessions} chats · {group.turns} turns
           </span>
         </div>
         <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3 md:grid-cols-5">
           {METRICS.map(metric => {
             const value = metric.value(group);
-            const top = value !== undefined && group.sessions >= MIN_SESSIONS && best.get(metric.id) === value;
+            const top = value !== undefined && group.sessions > 0 && best.get(metric.id) === value;
             const detail = value !== undefined ? metric.detail?.(group) : undefined;
             return <div key={metric.id} className="min-w-0" title={metric.hint}>
-              <dt className="truncate text-xs text-neutral-600 dark:text-neutral-400">{metric.label}</dt>
+              <dt className="text-xs text-neutral-600 dark:text-neutral-400">{metric.label}</dt>
               <dd className={`text-sm font-semibold tabular-nums ${top ? 'text-emerald-700 dark:text-emerald-400' : 'text-neutral-900 dark:text-neutral-100'}`}>
                 {value === undefined ? <span className="font-normal text-neutral-400">–</span> : metric.format(value)}
               </dd>
