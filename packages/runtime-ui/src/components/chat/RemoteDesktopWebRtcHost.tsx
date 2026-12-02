@@ -3749,7 +3749,7 @@ export function RemoteDesktopWebRtcHostProvider({
 
         let standbyChannel: RTCDataChannel | null = null;
         const attachStandbyChannel = (channel: RTCDataChannel) => {
-          if (!import.meta.env.DEV || standbyChannel || tailnetOnly || !usesMacScreenControlCapture() ||
+          if (standbyChannel || tailnetOnly || !usesMacScreenControlCapture() ||
               !normalizedRequest.chatSessionId?.startsWith('stream-only-') ||
               normalizedRequest.registeredDeviceId || normalizedRequest.sendViewerMicrophoneAudio ||
               (normalizedRequest.streamType ?? 'desktop') !== 'desktop' ||
