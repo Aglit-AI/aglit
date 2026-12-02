@@ -218,9 +218,9 @@ import {
 import { useChatSessionEventCache } from './useChatSessionEventCache';
 import { useChatTitleRename } from './useChatTitleRename';
 import { TaskReviewCompletion } from '../../tasks/TaskReviewCompletion';
-import { hasReviewableTodos, humanReviewCompletion } from '../../tasks/taskStatus';
+import { hasReviewableTodos } from '../../tasks/taskStatus';
+import { useTaskMoreActions } from '../../notifications/TaskMoreActions';
 import { isTodoPendingLikeStatus } from './todoPendingCount';
-import { useUpdateTask } from '../../../hooks/useTasks';
 import { useChatTodo } from './useChatTodo';
 import { useDialogState } from './useDialogState';
 import { useLiveStreamEnvelopeEvents } from './useLiveStreamEnvelopeEvents';
@@ -261,6 +261,11 @@ import { useToolStateEvents } from './useToolStateEvents';
 import { useToolSummary } from './useToolSummary';
 import { useToolTimelineEvents } from './useToolTimelineEvents';
 import { isLegacyDuplicateVoiceTranscript } from './voiceTranscriptFilter';
+
+function TodoTaskActions(props: Parameters<typeof useTaskMoreActions>[0]) {
+  const { trigger, panel } = useTaskMoreActions(props);
+  return <>{trigger}{panel}</>;
+}
 
 function openNativeMobileDesktop(stream: LiveStream | null | undefined): boolean {
   const nativeBrowser = stream?.type === 'browser' && stream.appId === 'app.aglit.mobile-browser' &&
@@ -3197,9 +3202,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const linkedTaskId = resolveSessionTaskId(sessionTitleSource);
   const hasPendingTodos = queuedMessages.some(item =>
     (!item.type || item.type === 'todo') && isTodoPendingLikeStatus(item.status));
-  const updateChecklistTask = useUpdateTask(effectiveRemoteDeviceId ? { deviceId: effectiveRemoteDeviceId } : undefined);
-  const checklistActionLock = useRef(false);
-  const [checklistAction, setChecklistAction] = useState<'cancel' | 'complete' | null>(null);
   // The task this chat just completed; its rating step stays until rated.
   const [ratingTaskId, setRatingTaskId] = useState<string | null>(null);
   const { data: persistedTaskMetadata, isPending: taskMetadataPending, refetch: refreshReviewStatus } = usePersistedTaskMetadata({
@@ -7420,22 +7422,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             stopAvailable
           }
           quotaNotice={providerQuotaNotice ?? undefined}
-          modelPicker={chatModelPicker}
-          taskReassignment={chatModelPicker && canUseSessionActions && employeeId && settingsSessionId ? (
-            <TaskReassignForm
-              // The chat's settings arrive after the first render; the bar restarts from them when they do.
-              key={`${effectiveRemoteDeviceId}:${employeeId}:${settingsSessionId}:${JSON.stringify([chatModelPicker.value, (chatModelSettings as { autoCompactTokens?: number | null } | undefined)?.autoCompactTokens ?? null])}`}
-              inline
-              initialSelection={chatModelPicker.value}
-              modelDefaults={chatModelPicker.defaults}
-              onSaveModel={chatModelPicker.onChange}
-              currentCompaction={(chatModelSettings as { autoCompactTokens?: number | null } | undefined)?.autoCompactTokens}
-              disabled={chatModelPicker.disabled}
-              currentEmployeeName={resolvedAgentName}
-              taskId={linkedTaskId ?? undefined}
-              scope={{ deviceId: effectiveRemoteDeviceId ?? undefined, employeeId, sessionId: settingsSessionId }}
-            />
-          ) : undefined}
+          modelPicker={canUseSessionActions ? undefined : chatModelPicker}
           todo={{
             onEnqueueClick: canReplyToNativeInput ? handleSend : handleQueue,
             onQueuePendingMessage: canReplyToNativeInput ? handleSend : handleQueuePendingMessage,
@@ -7452,40 +7439,39 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             completionPending: Boolean(linkedTaskId && taskMetadataPending),
             dialogProps: {
               sessionId: sessionIdForStreams,
-              quickActions: linkedTaskId && employeeId && sessionIdForStreams && !nativeHistoryReadOnly && persistedTaskMetadata?.status !== 'completed' && persistedTaskMetadata?.status !== 'cancelled' ? (
-                <div role="group" aria-label="Quick Actions" className="flex flex-wrap items-center gap-2 text-xs">
-                  {(['cancel', 'complete'] as const).map(action => (
-                    <button key={action} type="button" disabled={checklistAction !== null}
-                      className="rounded-md border border-neutral-200 px-2 py-1 text-neutral-700 transition-colors hover:border-neutral-300 hover:bg-neutral-100 disabled:opacity-50 dark:border-white/10 dark:text-neutral-300 dark:hover:border-white/15 dark:hover:bg-white/5"
-                      onClick={async () => {
-                        if (checklistActionLock.current) return;
-                        checklistActionLock.current = true;
-                        setChecklistAction(action);
-                        const scope = { employeeId, sessionId: sessionIdForStreams, deviceId: effectiveRemoteDeviceId || undefined };
-                        try {
-                          if (action === 'cancel') {
-                            const result = await executeTool({ ...scope, toolName: 'p1_task', args: { action: 'cancel', taskId: linkedTaskId, complete_session_id: scope.sessionId }, x_aglit_ai_tool_reason: 'Cancel task from checklist' });
-                            if (!result.success || result.data?.taskId !== linkedTaskId) throw new Error(result.error || 'Task cancellation was not confirmed.');
-                          } else {
-                            // The computer closes leftover to-dos when the task closes; nothing is marked done one by one here.
-                            const task = await updateChecklistTask.mutateAsync({ taskId: linkedTaskId, ...scope, updates: humanReviewCompletion });
-                            if (task.status !== 'completed') throw new Error('Task completion was not confirmed.');
-                          }
-                          if (action === 'cancel') showInfo('Task cancelled.');
-                        } catch (error) {
-                          showError(error instanceof Error ? error.message : 'Could not update the task.');
-                        } finally {
-                          checklistActionLock.current = false;
-                          setChecklistAction(null);
-                          void refreshQueuedMessages();
-                          void refreshReviewStatus();
-                        }
-                      }}>
-                      {action === 'cancel' ? (checklistAction === 'cancel' ? 'Cancelling…' : 'Cancel Task') : (checklistAction === 'complete' ? 'Completing…' : 'Complete Task')}
-                    </button>
-                  ))}
-                </div>
-              ) : undefined,
+              quickActions: <div className="max-sm:[&_form>div:first-child]:flex-wrap">
+                {chatModelPicker && canUseSessionActions && employeeId && settingsSessionId ? (
+                  <TaskReassignForm
+                    // The chat's settings arrive after the first render; the bar restarts from them when they do.
+                    key={`${effectiveRemoteDeviceId}:${employeeId}:${settingsSessionId}:${JSON.stringify([chatModelPicker.value, (chatModelSettings as { autoCompactTokens?: number | null } | undefined)?.autoCompactTokens ?? null])}`}
+                    inline
+                    initialSelection={chatModelPicker.value}
+                    modelDefaults={chatModelPicker.defaults}
+                    onSaveModel={chatModelPicker.onChange}
+                    currentCompaction={(chatModelSettings as { autoCompactTokens?: number | null } | undefined)?.autoCompactTokens}
+                    disabled={chatModelPicker.disabled}
+                    currentEmployeeName={resolvedAgentName}
+                    taskId={linkedTaskId ?? undefined}
+                    scope={{ deviceId: effectiveRemoteDeviceId ?? undefined, employeeId, sessionId: settingsSessionId }}
+                  />
+                ) : null}
+                {linkedTaskId && employeeId && sessionIdForStreams && !nativeHistoryReadOnly && persistedTaskMetadata?.status !== 'completed' && persistedTaskMetadata?.status !== 'cancelled' ? (
+                  <TodoTaskActions
+                    key={linkedTaskId}
+                    row={{
+                      deviceId: effectiveRemoteDeviceId ?? '',
+                      employeeId,
+                      sessionId: sessionIdForStreams,
+                      taskId: linkedTaskId,
+                      ticketId: persistedTaskMetadata?.ticketLabel || embeddedTaskMetadata.ticketLabel || undefined,
+                    }}
+                    onResolved={() => {
+                      void refreshQueuedMessages();
+                      void refreshReviewStatus();
+                    }}
+                  />
+                ) : null}
+              </div>,
               onCancelTodo: handleCancelTodo,
               onMarkTodoDone: handleMarkTodoDone,
               onAddTodo: handleAddTodo,
