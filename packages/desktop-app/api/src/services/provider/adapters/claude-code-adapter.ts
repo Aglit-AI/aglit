@@ -96,8 +96,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     return {
       providerEvent: {
         type: limited ? 'provider_quota_exceeded' : 'provider_error',
-        message: `⚠️ **Claude Code on this computer ${limited ? 'reached a limit' : 'could not finish the turn'}**\n\n${detail}\n\n` +
-          'Claude chats use this computer\'s own Claude sign-in and share its subscription limits.',
+        message: `⚠️ **Claude Code ${limited ? 'reached a limit' : 'could not finish the turn'}**\n\n${detail}`,
         details: { error: detail, metadata: { provider: 'claude',
           providerEventType: limited ? 'provider_quota_exceeded' : 'provider_error' } },
       },
