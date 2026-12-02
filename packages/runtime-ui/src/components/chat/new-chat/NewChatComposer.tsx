@@ -123,6 +123,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     let lastNativeKeyboardRequestAt = 0;
     let refocusing = false;
     let retries: number[] = [];
+    let overlayExitFrame: number | undefined;
     const isKeyboardVisible = () =>
       window.innerHeight - viewportHeight() > 160 || fullHeight - viewportHeight() > 160;
     const overlaySelector =
@@ -194,7 +195,8 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       if (open) {
         if (document.activeElement === input) input.blur();
       } else {
-        // A shared Dialog stays in the DOM until its exit animation finishes.
+        // Start the keyboard on the first frame after the last dialog exits.
+        overlayExitFrame = window.requestAnimationFrame(() => focusComposer());
         scheduleFocus();
       }
     });
@@ -216,6 +218,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
 
     return () => {
       observer.disconnect();
+      if (overlayExitFrame !== undefined) window.cancelAnimationFrame(overlayExitFrame);
       retries.forEach(retry => window.clearTimeout(retry));
       document.removeEventListener('focusout', onFocusOut);
       viewport?.removeEventListener('resize', onViewportResize);
