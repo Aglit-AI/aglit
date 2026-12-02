@@ -758,7 +758,7 @@ export async function registeredDeviceScopeMiddleware(
     try {
       const storage = container.resolve(FileStorageManager);
       const native = customerGuestConsoleReceipt(req);
-      const local = await customerPhoneScope(storage, employeeId);
+      const local = await customerPhoneScope(storage, employeeId, { cachedComputerDisplayName: true });
       const personal = local?.personalOwner;
       const personalCaller = personal && (isAuthenticatedLocalSdkRequest(req) || isNativeHistoryIpcRequest(req) ||
         getAuthenticatedRemoteChannel(req)?.kind === 'viewer' &&

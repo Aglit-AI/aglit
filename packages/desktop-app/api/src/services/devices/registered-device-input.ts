@@ -61,7 +61,7 @@ export async function dispatchRegisteredDeviceInput(
       : message.type === 'key' || message.type === 'gesture'
         ? 'hardware_buttons'
         : 'pointer_input';
-  const local = await customerPhoneScope(container.resolve(FileStorageManager), employeeId);
+  const local = await customerPhoneScope(container.resolve(FileStorageManager), employeeId, { cachedComputerDisplayName: true });
   if (!local || local.scope.attachmentOwnerKey !== attachmentOwnerKey || local.scope.primaryLaptopDeviceId !== primaryLaptopDeviceId)
     throw Error('Original phone enrollment required');
   const { registry: catalog, assignments } = local;
