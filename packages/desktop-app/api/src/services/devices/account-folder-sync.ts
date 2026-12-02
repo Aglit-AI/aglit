@@ -173,11 +173,12 @@ export class AccountFolderSync {
   }
   /** Reads each online enrolled computer's catalog over the encrypted private device
    * channel. Returns the computers that answered; their catalogs are authoritative. */
-  private async refreshPeers(registry:Registry):Promise<Set<string>>{
+  private async refreshPeers(registry:Registry, sourceDeviceId?:string):Promise<Set<string>>{
     const owner=await currentModelOwner(this.storage),own=getLocalSessionDeviceId();
     const roster=await readEnrolledAccountDevices(this.storage);
     const online=new Set(roster.filter(d=>d.isHealthy!==false).map(d=>d.deviceId));
-    const peers=registry.devices.filter(d=>d.device_id!==own&&online.has(d.device_id)&&!d.device_id.startsWith('mobile-')).slice(0,PEER_LIMIT);
+    const peers=registry.devices.filter(d=>d.device_id!==own&&online.has(d.device_id)&&
+      !d.device_id.startsWith('mobile-')&&(!sourceDeviceId||d.device_id===sourceDeviceId)).slice(0,PEER_LIMIT);
     const { requestPrivateDevice } = await import('../provider/remote-model-connection-client');
     const { privateAccountDeviceChannel } = await import('../remote/private-account-device-channel');
     const answered=new Set<string>();let next=0;
@@ -185,8 +186,9 @@ export class AccountFolderSync {
       while(next<peers.length){
         const peer=peers[next++];
         try{
-          const response=await requestPrivateDevice(privateAccountDeviceChannel(this.storage,
-            {device_id:peer.device_id,identity_fingerprint:peer.identity_fingerprint},undefined,undefined,roster),
+          const channel=privateAccountDeviceChannel(this.storage,
+            {device_id:peer.device_id,identity_fingerprint:peer.identity_fingerprint},undefined,undefined,roster);
+          const response=await requestPrivateDevice({...channel,nativeDeviceOnly:true},
             'listFolderSyncCatalog',{version:1},AbortSignal.timeout(PEER_TIMEOUT_MS));
           if(!response.ok){console.warn('[account-folder-sync] peer catalog refused',{peer:peer.device_id,status:response.status});await response.body?.cancel().catch(()=>undefined);continue;}
           const data:unknown=await response.json();
@@ -479,10 +481,25 @@ export class AccountFolderSync {
     }).catch(error=>{this.error=error instanceof Error?error.message:'Account folder synchronization unavailable';console.warn('[account-folder-sync] reconcile failed',{error:this.error});throw error;});
   }
   async admission(groupId:string){
-    const registry=await this.snapshot(),scope=await this.localScope();
-    const group=registry.groups.find(g=>g.id===groupId&&g.enabled&&!g.deleted);
-    const record=(await this.engine.records()).find(r=>r.scope.ownerId===scope.ownerId&&r.folder.account_group_id===groupId&&r.folder.enabled);
-    if(!group||!record)throw Error('Account folder is not enabled on this computer');
+    const scope=await this.localScope();
+    const findRecord=async()=>(await this.engine.records()).find(r=>r.scope.ownerId===scope.ownerId&&
+      r.scope.deviceId===scope.deviceId&&r.folder.account_group_id===groupId&&r.folder.enabled);
+    let record=await findRecord();
+    if(!record)throw Error('Project is not shared with this computer');
+    let registry=await this.snapshot();
+    let group=registry.groups.find(g=>g.id===groupId);
+    // Opening a saved share can race the first catalog refresh after sign-in.
+    // Ask only that share's registered source before reporting it unavailable.
+    if(!group&&record.folder.role==='follow'&&record.folder.source){
+      await this.refreshPeers(registry,record.folder.source.device_id);
+      const current=await this.localScope();
+      if(current.ownerId!==scope.ownerId||current.deviceId!==scope.deviceId||current.employeeId!==scope.employeeId)
+        throw Error('Project account changed');
+      registry=await this.snapshot();
+      group=registry.groups.find(g=>g.id===groupId);
+      record=await findRecord();
+    }
+    if(!record||!group?.enabled||group.deleted)throw Error('Project is unavailable from its registered source');
     if(group.team_id&&!registry.teams.some(team=>team.team_id===group.team_id&&team.device_ids.includes(scope.deviceId)))throw Error('Computer is not enrolled in the project team');
     return {registry,record};
   }
@@ -561,18 +578,18 @@ export class AccountFolderSync {
         clearInterval(grantRenewal);
         grantRenewal = undefined;
         startFallback();
-        if (scope !== undefined) {
-          this.cache = undefined;
-          refreshFolders();
-          refreshProviders();
-        }
+        this.cache = undefined;
+        refreshFolders();
+        if (scope !== undefined) refreshProviders();
         scope = notice.scope;
       }
       if (notice.revision?.topic === 'devices') {
-        if (devicesRevision !== undefined && devicesRevision !== notice.revision.revision) {
-          emptyProviderLeases = new Map();
+        if (devicesRevision !== notice.revision.revision) {
           refreshFolders();
-          refreshProviders();
+          if (devicesRevision !== undefined) {
+            emptyProviderLeases = new Map();
+            refreshProviders();
+          }
         }
         devicesRevision = notice.revision.revision;
       }

@@ -203,8 +203,8 @@ export class SshTunnelService {
     const team = await personalDeviceEnrollmentTeam(this.storage, record.scope.deviceId);
     if (trustedSshFingerprint(source.device_id,team?.computers ?? []) !== source.identity_fingerprint)
       throw Error('Project source identity changed');
-    // Same enrolled client as employee requests, so a restart never falls back to a code.
-    const deps = {...privateAccountDeviceChannel(this.storage, source), origin:getPublicApiBaseUrl(), consoleOrigin:getAppBaseUrl(), identity,
+    // The project host matches the signing key to the enrolled computer.
+    const deps = {...privateAccountDeviceChannel(this.storage, source), nativeDeviceOnly:true, origin:getPublicApiBaseUrl(), consoleOrigin:getAppBaseUrl(), identity,
       assertDevice:async (id:string) => { await this.assertRegisteredOwner(await identity(),id); }};
     const response = await requestPrivateDevice(deps,'openSshTunnel',
       {purpose:'project-smb',project_id:group,client_platform:'win32'},AbortSignal.timeout(20000),authentication);
@@ -272,7 +272,7 @@ export class SshTunnelService {
     // SSH depended on an employee read having authenticated the shared in-memory client
     // first; after a restart or a slow peer it fell back to a fresh code challenge.
     const deps = { ...privateAccountDeviceChannel(this.storage, endpoint),
-      endpoint, origin: getPublicApiBaseUrl(), consoleOrigin: getAppBaseUrl(),
+      nativeDeviceOnly: Boolean(input.project_id), endpoint, origin: getPublicApiBaseUrl(), consoleOrigin: getAppBaseUrl(),
       identity: () => identity(true),
       assertDevice: async (deviceId: string) => this.assertRegisteredOwner(await identity(true), deviceId) };
     const directory = await createPrivateSshSession(this.storage.userDataPath, 'client-');
