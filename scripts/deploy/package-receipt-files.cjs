@@ -2,19 +2,9 @@
 // Private receipt bytes and held artifact identities; no output retirement authority.
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 const windows = () => require('./pipeline-windows-private.cjs');
-const need = (value, message) => { if (!value) throw Error(message); };
+const { need, canonical } = require('./package-evidence-path.cjs');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const stamp = s => [s.dev, s.ino, s.size, s.mode, s.uid, s.gid, s.nlink, s.mtimeNs, s.ctimeNs].map(String).join(':');
-function canonical(file) {
-  need(typeof file === 'string' && path.isAbsolute(file) && path.normalize(file) === file, 'Canonical package evidence path required');
-  let current = file;
-  while (!fs.existsSync(current)) {
-    try { fs.lstatSync(current); throw Error('Package evidence link is unavailable'); }
-    catch (error) { if (error.code !== 'ENOENT') throw error; }
-    need(current !== path.dirname(current), 'Package evidence ancestor unavailable'); current = path.dirname(current);
-  }
-  need(fs.realpathSync(current) === current, 'Package evidence symlink protected');
-}
 function directory(file, privateOnly = false) {
   canonical(file); const s = fs.lstatSync(file);
   need(s.isDirectory() && !s.isSymbolicLink() && (typeof process.getuid !== 'function' || s.uid === process.getuid()) && (process.platform === 'win32' || !(s.mode & (privateOnly ? 0o077 : 0o022))), 'Original package evidence directory required');
