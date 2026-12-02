@@ -1,4 +1,11 @@
-const REMOTE_AUTH_CHECK_RETRY_REASONS = new Set(['invalid_session', 'missing_session']);
+const REMOTE_AUTH_CHECK_RETRY_REASONS = new Set([
+  'invalid_session',
+  'missing_session',
+  'missing_signing_key',
+  'signing_key_missing',
+  'key_bound_session_required',
+  'encrypted_session_required',
+]);
 
 type RemoteSurfaceAuthRetryPayload = {
   message?: unknown;

@@ -607,6 +607,7 @@ export interface LiveStreamSnapshotQueryOptions {
 const DEFAULT_LIVE_STREAM_EVENT_TAIL = 80;
 
 type RuntimeRequestOptions = {
+  remoteAuthProbe?: boolean;
   operationsFamily?: 'tasks';
   transport?: 'auto' | 'http';
   sessionId?: string;
@@ -2033,7 +2034,7 @@ const buildHeaders = async (
     if (!sessionToken) {
       const pairingError = pairingRequiredRepairError();
       if (pairingError) throw pairingError;
-      dispatchRemoteSessionAuthRequired('runtime-api', 'missing_session');
+      if (!options?.remoteAuthProbe) dispatchRemoteSessionAuthRequired('runtime-api', 'missing_session');
       const error = new Error('Remote session required - please re-authenticate');
       (error as any).status = 401;
       (error as any).body = { reason: 'missing_session' };
@@ -2246,13 +2247,17 @@ const makeRequest = async <T>(
   }
 
   const isRemoteSessionContext = context === 'remote';
+  // Bootstrap already owns recovery and will retry with the correct device binding.
+  // The encrypted established-session probe must only inspect the saved credential.
+  const remoteAuthProbe = options?.remoteAuthProbe === true && isRemoteSessionContext &&
+    method === 'GET' && isEstablishedRemoteAuthPath(path);
   const publicAuthRecoveryAttempted = retryState?.publicAuthRecoveryAttempted === true;
   const publicOwnerRecoveryAttempted = retryState?.publicOwnerRecoveryAttempted === true;
   const remoteDecryptRecoveryAttempted = retryState?.remoteDecryptRecoveryAttempted === true;
   const remoteCredentialDriftRecoveryAttempted =
     retryState?.remoteCredentialDriftRecoveryAttempted === true;
   const remoteTunnelRetryAttempt = retryState?.remoteTunnelRetryAttempt ?? 0;
-  const remoteTunnelRetryLimit = getRemoteTunnelRetryLimit(options);
+  const remoteTunnelRetryLimit = remoteAuthProbe ? 0 : getRemoteTunnelRetryLimit(options);
   const requestSessionId =
     options?.sessionId?.trim() ||
     extractSessionIdFromPath(path) ||
@@ -2276,7 +2281,7 @@ const makeRequest = async <T>(
 
   const willEncryptRemotePayload = shouldEncryptRemote && payload !== undefined;
 
-  if (shouldEncryptRemote) {
+  if (shouldEncryptRemote && !remoteAuthProbe) {
     await ensureFreshRemoteSessionBindingForRequest(context, path);
     await waitForStableRemoteSessionCredentials(context, path, 'before-protected-request');
   }
@@ -2408,7 +2413,7 @@ const makeRequest = async <T>(
     ? (remoteSessionAesKeyForEncryptedPayload ?? (await tryGetDerivedAesKeyBase64()))
     : null;
 
-  if (isRemoteSessionContext && !options?.confirmUserWrite) {
+  if (isRemoteSessionContext && !remoteAuthProbe && !options?.confirmUserWrite) {
     await waitForSharedRemoteTunnelCooldown(method, path, body, options?.signal);
   }
 
@@ -2487,6 +2492,7 @@ const makeRequest = async <T>(
   if (
     response.status === 401 &&
     isRemoteSessionContext &&
+    !remoteAuthProbe &&
     !remoteCredentialDriftRecoveryAttempted
   ) {
     const currentRemoteSessionToken = getRemoteSessionToken();
@@ -2541,7 +2547,7 @@ const makeRequest = async <T>(
       );
     }
     if (
-      isRemoteSessionContext &&
+      isRemoteSessionContext && !remoteAuthProbe &&
       (parseErrorCode === 'encrypted_response_decrypt_failed' ||
         canRepairRemoteChannelRead(method, parseError, remoteDecryptRecoveryAttempted)) &&
       typeof window !== 'undefined'
@@ -2613,7 +2619,7 @@ const makeRequest = async <T>(
     // Bootstrap owns its challenge and enrollment responses. Treating one
     // as a stale data-session error starts a second bootstrap and can
     // invalidate the route that needs to display the original challenge.
-    const remoteSessionSetupReason = isPublicAuthPath(path)
+    const remoteSessionSetupReason = remoteAuthProbe || isPublicAuthPath(path)
       ? null
       : isRemoteSessionContext && response.status === 401 && (!reason || reason === 'not_authorized')
         ? 'invalid_session'
@@ -5080,6 +5086,7 @@ export class RuntimeAPI {
     options: {
       input?: RuntimeApiInput<RuntimeApiEndpointType>;
       method?: string;
+      remoteAuthProbe?: boolean;
       params?: Record<string, string>;
       body?: unknown;
       sessionId?: string;
@@ -5131,7 +5138,7 @@ export class RuntimeAPI {
       return dispatch() as Promise<T>;
     }
 
-    const { method, params, body, sessionId, query, headers, cache, signal, transport } = options;
+    const { method, params, body, sessionId, query, headers, cache, signal, transport, remoteAuthProbe } = options;
     let path = this.getRoutePath(endpoint, params);
 
     if (query && Object.keys(query).length > 0) {
@@ -5148,6 +5155,7 @@ export class RuntimeAPI {
       (params?.sessionId && typeof params.sessionId === 'string' ? params.sessionId : undefined);
 
     return makeRequest<T>(this.context, method ?? 'GET', path, body, {
+      remoteAuthProbe,
       sessionId: resolvedSessionId,
       headers,
       cache,
