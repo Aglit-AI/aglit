@@ -52,13 +52,12 @@ export function initializeMiniComputerCli(interruptedChats: ReturnType<typeof re
     return {
     product:'Aglit Mini Computer', running:true, pid:process.pid, version:app.getVersion(),
     bootstrapVersion:1,sourceCommit:getDesktopBuildInfo()?.gitCommit||null,fingerprint:getDesktopBuildInfo()?.fingerprint||null,
-    // Continuity identity only. The authenticated native socket and original
-    // enrollment remain the authorization boundary, not this identifier.
-    deviceId:config.remoteAccessDeviceId||`mini-computer:${runtime.ownerSha256}`,email,
+    deviceId:config.remoteAccessDeviceId||null,email,
     enabled:config.enableAnywhereAccess===true,
     connected:Boolean(email&&config.enableAnywhereAccess&&access?.enabled&&access.tunnelUrl),
     provider:config.providerSettings?.chatProvider||null,mode:'headless',miniComputerOwnerSha256:runtime.ownerSha256,
-    teamRegistrationVersion:1,
+    teamRegistrationVersion:1,nativeAccessApprovalVersion:1,
+    requireTwoFactor:await settings.isAnywhereAccessTwoFactorRequired(),
     teamId:email?(await storage.get<{teamId?:string}>('computer-use','team'))?.teamId??null:null,
   };};
   // Same sign-in, registration and team actions as this machine. The VM's
@@ -89,6 +88,6 @@ export function initializeMiniComputerCli(interruptedChats: ReturnType<typeof re
       });
     },
   });
-  registerMiniComputerNativeControl(async input=>input.action === 'status' ? status()
-    : COMPUTER_ACCOUNT_ACTIONS.includes(input.action) ? account.run(input) : update(input.action));
+  registerMiniComputerNativeControl(async (input, approvalSignal)=>input.action === 'status' ? status()
+    : COMPUTER_ACCOUNT_ACTIONS.includes(input.action) ? account.run(input, approvalSignal) : update(input.action));
 }

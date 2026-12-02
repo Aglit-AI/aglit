@@ -18,7 +18,7 @@ function parseCommandLine() {
     environment: {type:'string'}, file: {type:'string'}, to:{type:'string'}, run:{type:'string'}, source:{type:'string'}, bypass:{type:'boolean'}, reason:{type:'string'}, rebuild:{type:'boolean'}, 'request-id':{type:'string'}, 'source-team':{type:'string'}, 'leave-source-without-manager':{type:'boolean'},
     employee:{type:'string',multiple:true}, any:{type:'boolean'}, 'all-employees':{type:'boolean'}, task:{type:'string'}, chat:{type:'string'}, choice:{type:'string'}, message:{type:'string'}, 'source-session':{type:'string'},
     capacity:{type:'boolean'}, search:{type:'string'}, status:{type:'string'}, limit:{type:'string'}, cursor:{type:'string'}, last:{type:'string'}, timeout:{type:'string'},
-    repair:{type:'boolean'}, 'anywhere-access':{type:'boolean'}, server:{type:'string'}, 'auth-provider':{type:'string'},
+    new:{type:'boolean'}, tty:{type:'boolean'}, 'keep-team':{type:'boolean'}, repair:{type:'boolean'}, 'anywhere-access':{type:'boolean'}, server:{type:'string'}, 'auth-provider':{type:'string'},
     'codes-file': { type: 'string' }, 'allow-ssh': { type: 'string' }, command: { type: 'string' }, 'smb-port': { type: 'string' }, 'smb-share': { type: 'string' }, 'smb-project': { type: 'string' }, 'smb-user': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
     harness: { type: 'boolean' }, 'accept-unsigned-windows': {type: 'boolean'}, 'migrate-existing-profile': {type:'boolean'}, application: {type: 'string'}, build: {type: 'string'},
     device: { type: 'string' }, fingerprint: { type: 'string' }, challenge: { type: 'string' }, code: { type: 'string' }, connection: { type: 'string' }, model: { type: 'string' }, name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
@@ -69,14 +69,19 @@ async function main() {
   }
   const delegated = installation.development ? null : updates.delegate(__filename);
   if (delegated !== null) { process.exitCode = delegated; return; }
+  if (positionals[0] === 'vm') {
+    if (installation.miniComputer) throw Error('Run VM management on the physical computer.');
+    await require('../src/vm.cjs').runVm(positionals.slice(1), values, installation);
+    return;
+  }
   const [requestedCommand = 'init', email, connectionId] = require('../src/command-groups.cjs').commandGroups(positionals);
   const command = requestedCommand === 'ui' ? 'console' : requestedCommand;
   if (installation.miniComputer && !['install','status','update','updates','init','access-status',
-    'access-enable','access-disable','teams','team','team-enroll','invite','team-transfer-request','team-transfer-approve','team-transfer-finish'].includes(command))
+    'access-enable','access-disable','access-codes','teams','team','team-assign','team-enroll','invite','team-transfer-request','team-transfer-approve','team-transfer-finish'].includes(command))
     throw Error('This command is not available on a VM computer');
   if (installation.miniComputer && command === 'init' &&
-      Object.keys(values).some(key => !['account','server','auth-provider','anywhere-access','json','environment'].includes(key)))
-    throw Error('VM setup accepts account and Anywhere Access options. Use the Host for installation and model settings.');
+      Object.keys(values).some(key => !['account','server','auth-provider','anywhere-access','keep-team','json','environment'].includes(key)))
+    throw Error('VM setup accepts account and Anywhere Access options. Use aglit vm VM_ID init on the host for guest installation and permissions.');
   const options = {
     ...require('../src/management.cjs').options,
     'team-transfer-request': ['source-team','team','json'], 'team-transfer-approve': ['device','to','fingerprint','leave-source-without-manager','json'], 'team-transfer-finish': ['team','json'],
@@ -89,16 +94,16 @@ async function main() {
     'account-server':['server','auth-provider','json'], 'access-codes': ['json'],
     'projects-mount': ['smb-port'], 'projects-list': ['team','json'], 'projects-register': ['team','name','json'], 'projects-rename': ['team','name','json'], 'projects-remove': ['team','json'],
     models: ['home','device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
-    install: ['json', 'channel', 'accept-unsigned-windows', 'migrate-existing-profile', 'build'], init: ['repair', 'name', 'provider', 'account', 'server', 'auth-provider', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh', 'anywhere-access'],
-    ssh: ['command', 'smb-port', 'smb-share', 'smb-user', 'smb-project', 'json'], ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application', 'build'], updates: ['json'], rename: ['name', 'json'], console: ['device', 'employee', 'json'], teams: ['json'], 'team-enroll': ['team','codes-file','json'], team: ['name', 'team', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team'], uninstall: [], 'account-reset': ['json'],
+    install: ['json', 'channel', 'accept-unsigned-windows', 'migrate-existing-profile', 'build'], init: ['repair', 'name', 'provider', 'account', 'server', 'auth-provider', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh', 'anywhere-access', 'keep-team'],
+    ssh: ['command', 'smb-port', 'smb-share', 'smb-user', 'smb-project', 'json'], ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application', 'build'], updates: ['json'], rename: ['name', 'json'], console: ['device', 'employee', 'json'], teams: ['json'], 'team-assign': ['json'], 'team-enroll': ['team','codes-file','json'], team: ['name', 'team', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team', 'json'], uninstall: [], 'account-reset': ['json'],
   };
-  if (!Object.hasOwn(options, command) || Object.keys(values).some(key => key !== 'environment' && !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['approvals-approve','approvals-reject','pipelines-promote','pipelines-candidates','pipelines-deploy','pipelines-cancel','pipelines-retry','tasks-get','tasks-send','chats-get','chats-wait', 'invite', 'team-transfer-approve', 'updates', 'browser', 'ssh', 'projects-mount', 'projects-register', 'projects-rename', 'projects-remove', 'devices-attach', 'devices-detach', 'devices-verify'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
+  if (!Object.hasOwn(options, command) || Object.keys(values).some(key => key !== 'environment' && !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['approvals-approve','approvals-reject','pipelines-promote','pipelines-candidates','pipelines-deploy','pipelines-cancel','pipelines-retry','tasks-get','tasks-send','chats-get','chats-wait', 'invite', 'team-assign', 'team-transfer-approve', 'updates', 'browser', 'ssh', 'projects-mount', 'projects-register', 'projects-rename', 'projects-remove', 'devices-attach', 'devices-detach', 'devices-verify'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
   const management = Object.hasOwn(require('../src/management.cjs').options,command);
   if (management) require('../src/management.cjs').validate(command,email,values);
   if (values['allow-ssh'] !== undefined) throw Error('SSH follows Anywhere Access. Remove --allow-ssh and change Anywhere Access in local user settings.');
   if (command === 'ssh' && ['on','off'].includes(email)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
   if (command === 'ssh' && (!email || (['on','off','status','list'].includes(email) ? values.fingerprint || values.command || ['smb-port','smb-share','smb-user','smb-project'].some(key => values[key] !== undefined) : !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) || values.json))) throw Error('Use aglit ssh status|list or aglit ssh DEVICE_ID [--command COMMAND].');
-  if (installation.development && !management && !['devices-verify','devices-discover','devices-attached','devices-interfaces','devices-attach','devices-detach','devices-register','desktop-capture','desktop-status','desktop-setup','codex','projects-mount','projects-list','projects-register','projects-rename','projects-remove','account-server','ssh','devices-list','models','status','init','models-accounts','ui','browser','teams','team','team-enroll','invite','team-transfer-request','team-transfer-approve','team-transfer-finish','console','pipelines','pipelines-list','pipelines-init','access-codes'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
+  if (installation.development && !management && !['devices-verify','devices-discover','devices-attached','devices-interfaces','devices-attach','devices-detach','devices-register','desktop-capture','desktop-status','desktop-setup','codex','projects-mount','projects-list','projects-register','projects-rename','projects-remove','account-server','ssh','devices-list','models','status','init','models-accounts','ui','browser','teams','team','team-assign','team-enroll','invite','team-transfer-request','team-transfer-approve','team-transfer-finish','console','pipelines','pipelines-list','pipelines-init','access-codes'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
   if (command === 'projects-rename' && !values.name) throw Error('Provide --name for the project');
   if (command === 'browser' && !['setup','status'].includes(email)) throw Error('Use aglit browser setup|status');
   if (command === 'updates' && email !== 'status') throw Error('Use aglit updates status');
@@ -123,7 +128,7 @@ async function main() {
   if (command === 'invite' && (!recipient || !values.team)) throw Error('Invitations require an email address and --team TEAM_ID');
   if (values.name !== undefined && (!values.name.trim() || values.name.length > 100 || /[\x00-\x1f\x7f-\x9f]/.test(values.name))) throw Error((command.startsWith('projects-') ? 'Repository' : command === 'tasks-create' ? 'Task' : 'Computer') + ' name must contain 1–100 printable characters');
   if (command === 'codex') { await require('../src/native-codex.cjs').runCodex(installation, parsedArguments.nativeCodexArguments ?? []); return; }
-  const ui = await createUi(interactive && !management && !(command === 'ssh' && !['on','off','status','list'].includes(email)));
+  const ui = await createUi(interactive && (!management || command === 'access-enable') && !(command === 'ssh' && !['on','off','status','list'].includes(email)));
   const installed = () => fs.existsSync(path.join(installation.root, 'installation.json'));
   if (command === 'init' && values.repair) {
     if (Object.keys(values).some(key => !['repair','json','environment'].includes(key)))
@@ -193,7 +198,7 @@ async function main() {
   const mode = 'headless';
   if (command === 'init') {
     if (!installed()) {
-      if (installation.miniComputer) throw Error('Start the existing VM from its Host before running aglit init.');
+      if (installation.miniComputer) throw Error('Initialize this VM on its physical computer before running guest setup.');
       if (!interactive && !name) throw Error('Provide --name for unattended setup');
       await ui.step('Download and verify Desktop', () => installation.install(values.channel, values['accept-unsigned-windows'] === true, interactive ? ui.unsignedWindows : undefined));
     }
@@ -211,7 +216,7 @@ async function main() {
     const prompt = createInterface({ input: process.stdin, output: process.stderr });
     try { return await prompt.question(text); } finally { prompt.close(); }
   } : undefined;
-  if (management) {
+  if (management && command !== 'access-enable') {
     if (command === 'tasks-send') process.stderr.write('Deprecated: use aglit messages send --task TASK_ID instead.\n');
     const result = await require('../src/management.cjs').managementCommand(configPath,control,command,email,values,modelQuestion);
     if (result.forwarded) return;
@@ -243,7 +248,7 @@ async function main() {
   let state;
   try { state = await control('status'); } catch (error) {
     if (command === 'status') { ui.result({ product: 'Aglit Computer Use', installed: true, running: false, enabled: null, error: error.message }); ui.finish('Runtime stopped'); process.exitCode = 1; return; }
-    if (installation.miniComputer) throw Error('Start the original VM runtime from its Host, then retry.');
+    if (installation.miniComputer) throw Error('Start this VM on its physical computer, then retry. For a Desktop-managed VM, use aglit vm start VM_ID.');
     state = await ui.step('Start Desktop in the background', async () => {
       // A stopped legacy runtime can make its first npm migration here without
       // terminating active work or relying on handoff commands it predates.
@@ -268,7 +273,7 @@ async function main() {
   if (installation.miniComputer && command !== 'status' &&
       (!state.running || state.miniComputerOwnerSha256 !== installation.miniComputer.ownerSha256 ||
         state.version !== installedRuntime.version))
-    throw Error('The original VM runtime is not ready. Check its status in the Host and retry.');
+    throw Error('The original VM runtime is still starting. Check the VM on its physical computer, then retry.');
   if (!installation.development && state.running && ['status', 'ui', 'init'].includes(command)) updates.rememberStatus(state);
   if (!installation.development && state.running && (!installation.miniComputer || command === 'status')) {
     if (['ui', 'init'].includes(command)) updates.ensureWorker(state.pid);
@@ -298,6 +303,13 @@ async function main() {
   }
   if (command === 'models-accounts') { const view=await require('../src/model-connections.cjs').listModelConnections(control,true);ui.result({accounts:view.connections.filter(value=>value.kind==='local'&&!value.id.startsWith('local:team-pool:')),warnings:view.warnings||[]});ui.finish('Model accounts');return; }
   if (command === 'status') { ui.result(state); ui.finish('Computer status'); return; }
+  if (command === 'access-enable') {
+    const result = await require('../src/setup-readiness.cjs').completeAnywhereAccess(control, ui, state, {interactive});
+    ui.result(result);
+    if (result.setup?.complete === false) process.exitCode = 1;
+    ui.finish(result.connected ? 'Anywhere Access connected' : 'Anywhere Access setup pending');
+    return;
+  }
   if (command === 'access-codes') {
     const codes = require('../src/access-codes.cjs');
     if (!interactive) { ui.result(await control('remote-codes')); ui.finish('Verification codes'); return; }
@@ -355,6 +367,20 @@ async function main() {
     await require('../src/setup-team.cjs').transferComputer(command, email, values, control, ui);
     return;
   }
+  if (command === 'team-assign') {
+    if (!/^[A-Za-z0-9._:-]{1,128}$/.test(email || '')) throw Error('Provide an exact team ID.');
+    if (!state.email || !state.deviceId || state.connected !== true)
+      throw Error('Connect Anywhere Access on this computer before assigning it to a team.');
+    const catalog = await control('teams');
+    if (catalog.partial || !Array.isArray(catalog.teams)) throw Error('Team catalog unavailable.');
+    const current = catalog.teams.filter(team => team.agents.some(computer => computer.deviceId === state.deviceId));
+    const target = catalog.teams.find(team => team.teamId === email);
+    if (current.length !== 1 || !current[0].canManageDevices || !target?.canManageDevices)
+      throw Error('The signed-in account cannot verify this computer and administer the requested team.');
+    const assigned = await control('register-team', { teamId: target.teamId, sourceTeamId: current[0].teamId,
+      deviceId: state.deviceId, accountEmail: state.email });
+    ui.result(assigned); ui.finish('Computer assigned to ' + assigned.teamName); return;
+  }
   if (command === 'team-enroll') {
     if (!values.team) throw Error('Provide --team TEAM_ID. Run once to request one code, then provide --codes-file with one computer ID and its code.');
     let codes = '{}';
@@ -375,7 +401,7 @@ async function main() {
     ui.result(await ui.step('Set up your team', () => control('setup-team', {
       name: values.name, ...(values.team ? { teamId: values.team } : {}),
     })));
-    ui.finish('Manage your team in Console settings: https://console.aglit.ai/?settings=teams'); return;
+    ui.finish('Team configured. Use aglit teams invite EMAIL --team TEAM_ID to invite a member.'); return;
   }
   if (command === 'pipelines-list' || command === 'pipelines-init') {
     let fields = {};
@@ -420,30 +446,29 @@ async function main() {
     if (values['anywhere-access'] && !state.email) throw Error('Sign in to Aglit before enabling Anywhere Access. Rerun aglit init --account EMAIL --anywhere-access.');
     const requestedAnywhereAccess = Boolean(state.email) &&
       (values['anywhere-access'] === true || state.enabled === true || interactive && await ui.anywhereAccess());
+    if (requestedAnywhereAccess && !installation.miniComputer) await requestSetupPermissions();
+    if (requestedAnywhereAccess)
+      state = await require('../src/setup-readiness.cjs').completeAnywhereAccess(control, ui, state, {interactive});
     if (installation.miniComputer) {
-      if (requestedAnywhereAccess && !state.enabled)
-        state = await ui.step('Enable Anywhere Access', () => control('enable', { requireTwoFactor: 'true' }));
       const connected = Boolean(state.email && state.enabled === true && state.connected === true && state.deviceId);
       const { chooseSetupTeam, registerSetupTeam } = require('../src/setup-team.cjs');
-      const team = connected ? await chooseSetupTeam(control, ui, state, interactive) : undefined;
+      const team = connected && !values['keep-team'] ? await chooseSetupTeam(control, ui, state, interactive) : undefined;
       const registrationTeam = await registerSetupTeam(control, ui, state, team);
       const accessPending = requestedAnywhereAccess && !connected;
       ui.result({ ...state, ...(registrationTeam ? { registrationTeam } : {}), setup: {
-        complete: !accessPending, scope: connected || accessPending ? 'anywhere-access' : 'local',
-        ...(accessPending ? { nextAction: 'finish-anywhere-access-setup' } : {}), endToEndAcceptance: 'not-checked',
+        ...(accessPending ? state.setup : { complete: true, scope: connected ? 'anywhere-access' : 'local' }),
+        endToEndAcceptance: 'not-checked',
       } });
-      ui.finish(accessPending ? 'Anywhere Access is connecting' : connected ? 'Anywhere Access enabled' : state.email ? 'Signed in to Aglit' : 'VM is signed out');
+      if (accessPending && values['anywhere-access']) process.exitCode = 1;
+      ui.finish(accessPending ? 'Anywhere Access setup pending' : connected ? 'Anywhere Access connected' : state.email ? 'Signed in to Aglit' : 'VM is signed out');
       return;
     }
-    if (requestedAnywhereAccess)
-      state = await require('../src/setup-readiness.cjs').completeAnywhereAccess(control, ui, state, {interactive});
     const useAnywhereAccess = Boolean(state.email && state.enabled === true && state.connected === true && state.deviceId &&
       state.setup?.complete !== false);
     const accessPending = requestedAnywhereAccess && !useAnywhereAccess;
     const pendingAccess = accessPending ? { requiresLocalApproval: state.requiresLocalApproval === true,
-      nextAction: state.setup?.nextAction } : undefined;
-    if (accessPending) ui.info('Anywhere Access is not connected. Continue with models on this computer, then rerun aglit init to finish access setup.');
-    const teamSelection = useAnywhereAccess
+      setup: state.setup } : undefined;
+    const teamSelection = useAnywhereAccess && !values['keep-team']
       ? await require('../src/setup-team.cjs').chooseSetupTeam(control, ui, state, interactive) : undefined;
     if (!values.name && interactive) name = await ui.name(state.name || os.hostname());
     name ||= state.name;
@@ -458,21 +483,7 @@ async function main() {
     await ui.step('Save computer settings', () => control('configure', { name,
       ...(selected?.connectionId ? { model_connection_id: selected.connectionId,
         ...(selected.modelId ? {model_id:selected.modelId,provider:selected.provider} : {}) } : !selected.unavailable && values.provider && values.provider !== 'auto' ? { provider: values.provider } : {}) }));
-    if (process.platform === 'darwin') {
-      ui.permissions();
-    }
-    if (process.platform === 'darwin' && state.permissionStepsVersion !== 1)
-      throw Error('Update the Aglit runtime before guided permission setup. No permission request was sent.');
-    for (const [permission, key, label] of [
-      ['screen-recording', 'screenRecording', 'Step 1 of 2: Allow screen capture'],
-      ['accessibility', 'accessibility', 'Step 2 of 2: Allow screen control (keyboard and mouse)'],
-    ]) {
-      if (!interactive) ui.info(label + ': waiting for macOS approval.');
-      const result = await ui.step(label, () => control('permissions', { permission }));
-      if (!interactive) ui.result(result);
-      if (result.permissions?.supported && result.permissions[key] !== 'granted')
-        throw Error(label + ' was not approved. Setup has not advanced. Rerun aglit init to continue.');
-    }
+    if (!requestedAnywhereAccess) await requestSetupPermissions();
     state = await control('status');
     if (!installation.development) updates.rememberStatus(state);
     if (useAnywhereAccess && (typeof state.deviceId !== 'string' || !state.deviceId)) throw Error('Registration returned no device ID. Check aglit status before retrying.');
@@ -484,22 +495,41 @@ async function main() {
     }
     const ssh = useAnywhereAccess ? await require('../src/ssh.cjs').setupSsh(control, ui) : undefined;
     const browser = await require('../src/browser-setup.cjs').setupOptionalBrowser(control, ui, interactive, {environment: installation.development ? 'dev' : installation.environment.name});
-    await control('window', { mode });
     state = await require('../src/setup-readiness.cjs').verifySetup(setupControl, {
       name, connectionId: selected.connectionId, anywhereAccess: useAnywhereAccess,
       deferModelCheck: selected.unavailable === true, allowUnavailableDiscovery: true, localOnly: !useAnywhereAccess,
     });
     if (pendingAccess) {
-      state.setup.anywhereAccessStatus = 'pending';
-      state.setup.nextAction = pendingAccess.nextAction;
+      state.setup = { ...state.setup, ...pendingAccess.setup };
       if (pendingAccess.requiresLocalApproval) state.requiresLocalApproval = true;
+      if (values['anywhere-access']) process.exitCode = 1;
     }
     if (state.setup.modelStatus === 'deferred')
       ui.info('Model setup deferred. Run aglit models setup when you are ready to choose a model.');
     state = { ...state, ...(ssh ? {ssh} : {}), ...(registrationTeam ? {registrationTeam} : {}), browser, ...(useAnywhereAccess ?
       {employeeUrl: new URL(buildRemoteBrowserRoutePath('deviceHome', {deviceId: state.deviceId}), state.consoleUrl).href} : {}) };
-    ui.result(state); ui.finish(useAnywhereAccess ? 'Anywhere Access enabled' : 'Ready for local use'); return;
+    ui.result(state);
+    ui.finish(useAnywhereAccess ? 'Anywhere Access connected' : accessPending ? 'Anywhere Access setup pending' : 'Ready for local use');
+    return;
   }
+
+  async function requestSetupPermissions() {
+    if (process.platform === 'darwin') {
+      if (state.permissionStepsVersion !== 1) throw Error('Update the Aglit runtime before guided permission setup.');
+      ui.permissions();
+    }
+    for (const [permission, key, label] of [
+      ['screen-recording', 'screenRecording', 'Step 1 of 2: Allow screen capture'],
+      ['accessibility', 'accessibility', 'Step 2 of 2: Allow screen control (keyboard and mouse)'],
+    ]) {
+      if (!interactive && process.platform === 'darwin') ui.info(label + ' is waiting for macOS approval.');
+      const result = await ui.step(label, () => control('permissions', { permission }));
+      if (!interactive) ui.result(result);
+      if (result.permissions?.supported && result.permissions[key] !== 'granted')
+        throw Error(label + ' was not approved. Rerun aglit init to continue.');
+    }
+  }
+
   if (command === 'account-reset') {
     const result = await control('account-reset');
     if (result?.reset !== true) throw Error('Account reset was not confirmed');

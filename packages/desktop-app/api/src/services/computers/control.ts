@@ -16,6 +16,15 @@ export const computerControlFields = {
   'computers-remove': ['id'],
 } satisfies Record<string, string[]>;
 
+export const vmCliControlFields = {
+  'vm-list': [],
+  'vm-init': ['id', 'name', 'create'],
+  'vm-start': ['id'],
+  'vm-stop': ['id'],
+  'vm-view': ['id'],
+  'vm-ssh': ['id'],
+} satisfies Record<string, string[]>;
+
 declare const __AGLIT_DESKTOP_VM_ONLY__: boolean;
 
 const pendingCatalogMutations = new Map<string, Promise<void>>();
@@ -66,6 +75,91 @@ export async function executeDesktopVmControl(request: unknown, scope: DesktopVm
   return executeComputerCatalogControl(control, scope);
 }
 
+export async function executeVmCliControl(input: Record<string, string>, scope: DesktopVmScope): Promise<unknown> {
+  const profile = process.env.AGLIT_USER_DATA_PATH;
+  const platform = process.platform;
+  if (!profile || !isAbsolute(profile) || (platform !== 'darwin' && platform !== 'win32'))
+    throw Error('The local Desktop VM runtime is unavailable.');
+  const store = new ComputerStore(profile);
+  const list = () => store.list().computers.filter((entry): entry is VmComputer =>
+    entry.kind === 'vm' && entry.platform === platform && entry.employeeId === scope.employeeId);
+  if (input.action === 'vm-list') {
+    await scope.assertCurrent();
+    return { computers: list() };
+  }
+  if (input.id !== undefined && !computerIdPattern.test(input.id)) throw Error('Provide an exact VM ID.');
+  if (input.name !== undefined && (input.id || !computerNamePattern.test(input.name))) throw Error('Provide a name when creating a VM.');
+  if (input.create !== undefined && (input.create !== 'true' || !input.name || input.id))
+    throw Error('Creating another VM requires a name.');
+
+  const select = () => {
+    const entries = list();
+    const candidates = input.id ? entries.filter(entry => entry.id === input.id)
+      : input.create ? entries.filter(entry => entry.name === input.name) : entries;
+    if (candidates.length > 1) throw Error('Several VMs match. Run aglit vm list and specify the VM ID.');
+    return candidates[0];
+  };
+  const vm = desktopVmModule(profile, platform);
+  if (!vm) return unavailableVm(platform);
+  if (input.action === 'vm-view' || input.action === 'vm-ssh') {
+    // A console or SSH session may be needed while setup waits on a guest
+    // prompt. Both paths recheck live native custody before connecting.
+    await scope.assertCurrent();
+    const computer = select();
+    if (!computer) throw Error('VM not found in this Desktop profile. Run aglit vm list.');
+    if (input.action === 'vm-view' && vm.view) {
+      const viewed = await vm.view(computer);
+      return viewed.ok ? { id: computer.id, name: computer.name, viewed: true } : viewed;
+    }
+    if (input.action === 'vm-ssh' && vm.ssh) return vm.ssh(computer);
+    return { ok: false, code: 'not-available', reason: 'This VM action is unavailable on the installed Desktop build.' };
+  }
+
+  return serializeCatalogMutation(profile, async () => {
+    await scope.assertCurrent();
+    const initializing = input.action === 'vm-init';
+    // Creation and default selection use the same lock as Desktop UI actions.
+    // An explicit new name is also a retry key within this employee's catalog.
+    let computer = select();
+    if (!computer) {
+      if (!initializing || input.id) throw Error('VM not found in this Desktop profile. Run aglit vm list.');
+      const created = await mutateComputerCatalog({
+        action: 'computers-add', kind: 'vm', employee_id: scope.employeeId,
+        name: input.name ?? 'Mini computer', resources: JSON.stringify({ cpuCount: 2, memoryMiB: 4096 }),
+      }, profile, store, scope) as { id?: string; ok?: boolean; reason?: string };
+      if (!created.id) return created;
+      const added = list().find(entry => entry.id === created.id);
+      if (!added) throw Error('The newly recorded VM is unavailable in this Desktop profile.');
+      computer = added;
+    } else if (input.name && !input.create && input.name !== computer.name) {
+      throw Error('The existing VM has a different name. Use its VM ID or pass --new with a name.');
+    }
+
+    const { id, name } = computer;
+    if (input.action === 'vm-stop') {
+      const stopped = await mutateComputerCatalog({ action: 'computers-stop', id }, profile, store, scope) as VmResult;
+      return stopped.ok ? { id, name, status: 'stopped' } : stopped;
+    }
+    if (initializing || input.action === 'vm-start') {
+      const observed = await vm.inspect(computer);
+      if (!observed.ok) return observed;
+      if (observed.value !== 'running') {
+        const started = await mutateComputerCatalog({ action: 'computers-start', id }, profile, store, scope) as VmResult;
+        if (!started.ok) return { ...started, id };
+      } else {
+        store.recordVmState(id, 'running');
+      }
+      if (initializing && vm.initializeGuest) {
+        await scope.assertCurrent();
+        const initialized = await vm.initializeGuest(computer);
+        if (!initialized.ok) return { ...initialized, id };
+      }
+      return { id, name, status: 'running' };
+    }
+    throw Error('Unknown VM lifecycle action.');
+  });
+}
+
 export async function executeComputerCatalogControl(input: Record<string, string>, scope?: DesktopVmScope): Promise<unknown> {
   const profile = process.env.AGLIT_USER_DATA_PATH;
   if (!profile || !isAbsolute(profile)) throw Error('The Desktop runtime profile is not initialized.');
@@ -78,8 +172,7 @@ export async function executeComputerCatalogControl(input: Record<string, string
     await scope?.assertCurrent();
     return scopedCatalog(store.list());
   }
-  const previous = pendingCatalogMutations.get(profile) ?? Promise.resolve();
-  const mutation = previous.then(async () => {
+  return serializeCatalogMutation(profile, async () => {
     await scope?.assertCurrent();
     if (scope && input.action !== 'computers-add' && !scopedCatalog(store.list()).computers.some(entry => entry.id === input.id))
       throw Error('Computer not found.');
@@ -88,6 +181,11 @@ export async function executeComputerCatalogControl(input: Record<string, string
       return scopedCatalog(result as ReturnType<ComputerStore['list']>);
     return result;
   });
+}
+
+async function serializeCatalogMutation<T>(profile: string, operation: () => Promise<T>): Promise<T> {
+  const previous = pendingCatalogMutations.get(profile) ?? Promise.resolve();
+  const mutation = previous.then(operation);
   const settled = mutation.then(() => {}, () => {});
   pendingCatalogMutations.set(profile, settled);
   try {

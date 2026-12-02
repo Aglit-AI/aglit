@@ -50,7 +50,7 @@
           "pattern": "^[a-f0-9]{64}$"
         },
         "action": {
-          "const": "suspend"
+          "enum": ["suspend", "view"]
         }
       }
     },
@@ -325,6 +325,8 @@
             "starting",
             "restoring",
             "running",
+            "view-ready",
+            "view-unavailable",
             "suspended",
             "stopped",
             "failed",

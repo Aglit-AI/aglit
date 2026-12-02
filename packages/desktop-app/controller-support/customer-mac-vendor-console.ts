@@ -2,16 +2,19 @@ import { app, BrowserWindow, ipcMain, session, type IpcMainInvokeEvent } from 'e
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { parseVendorConsoleInput, vendorConsoleChannels } from './customer-mac-vendor-console-contract';
-import { VendorConsoleRfb, type VendorConsoleEndpoint } from './customer-mac-vendor-console-rfb';
+import { VendorConsoleRfb, type VmConsoleEndpoint } from './customer-mac-vendor-console-rfb';
 
 export interface CustomerVendorConsoleOptions {
   parent?: BrowserWindow;
+  preload?: string;
+  title?: string;
+  waitForFirstFrame?: boolean;
   signal: AbortSignal;
   /** Re-admit the held, original Tart process and the current VM ownership. */
   assertLive(): Promise<void>;
   /** The returned password Buffer is transferred to this console and erased after authentication. */
-  endpoint(): Promise<VendorConsoleEndpoint>;
-  /** Prove that this exact connected loopback socket belongs to that held Tart process. */
+  endpoint(): Promise<VmConsoleEndpoint>;
+  /** Prove that this exact connected loopback socket belongs to that held hypervisor process. */
   assertConnected(localPort: number, remotePort: number): Promise<void>;
 }
 export interface CustomerVendorConsoleHandle { focus(): void; close(): Promise<void>; readonly closed: Promise<void> }
@@ -46,13 +49,21 @@ canvas.addEventListener('keydown',event=>{event.preventDefault();if(!available)r
 canvas.addEventListener('keyup',event=>{event.preventDefault();const value=held.get(event.code);held.delete(event.code);if(available&&value)void send({kind:'key',keysym:value,down:false});});
 window.addEventListener('blur',()=>{held.clear();mouse.mask=0;void send({kind:'release'});});
 for(const name of ['contextmenu','paste','copy','cut','drop','dragover'])document.addEventListener(name,event=>event.preventDefault());
+document.getElementById('secure-attention')?.addEventListener('click',async()=>{
+ if(!available)return;
+ canvas.focus();
+ const keys=[0xffe3,0xffe9,0xffff];
+ for(const keysym of keys){if(!available)return;await send({kind:'key',keysym,down:true});}
+ for(const keysym of keys.reverse()){if(!available)return;await send({kind:'key',keysym,down:false});}
+});
 void send({kind:'ready'});
 `;
 
-function documentBytes(nonce: string): string {
+function documentBytes(nonce: string, showWindowsKeys: boolean): string {
+  const windowsKeys = showWindowsKeys ? '<button id="secure-attention" type="button">Send Ctrl+Alt+Delete</button>' : '';
   return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Your mini computer</title><style nonce="'+nonce+'">'+
     'html,body{margin:0;height:100%;background:#17191d;color:#f3f4f6;font:14px system-ui}body{display:flex;flex-direction:column}header{padding:12px 16px;background:#24272d}#status{margin:0}main{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:auto}canvas{display:block;max-width:100%;max-height:100%;object-fit:contain;outline:none;touch-action:none}canvas:focus-visible{outline:2px solid #91baff;outline-offset:-2px}'+
-    '</style></head><body><header><p id="status" role="status">Connecting to your mini computer…</p></header><main><canvas id="screen" width="1" height="1" tabindex="0" aria-label="Mini computer screen"></canvas></main><script nonce="'+nonce+'">'+renderer+'</script></body></html>';
+    '</style></head><body><header><p id="status" role="status">Connecting to your mini computer…</p></header><main><canvas id="screen" width="1" height="1" tabindex="0" aria-label="Mini computer screen"></canvas></main>'+windowsKeys+'<script nonce="'+nonce+'">'+renderer+'</script></body></html>';
 }
 
 /** Only the held VM's console is closed here. The VM and its launch job are never stopped. */
@@ -78,12 +89,14 @@ export async function openCustomerVendorConsole(options: CustomerVendorConsoleOp
   };
   let resolveClosed!: () => void;
   const closed = new Promise<void>(resolve => { resolveClosed = resolve; });
+  let firstFrameDisplayed!: () => void;
+  const firstFrame = new Promise<void>(resolve => { firstFrameDisplayed = resolve; });
   const partition = 'customer-vendor-console-'+randomBytes(16).toString('hex');
   let privateSession: ReturnType<typeof session.fromPartition>;
   try { privateSession = session.fromPartition(partition, { cache: false }); }
   catch { active = false; throw unavailable(); }
   const url = 'https://console-'+randomBytes(16).toString('hex')+'.aglit.invalid/';
-  const nonce = randomBytes(24).toString('base64'), html = documentBytes(nonce);
+  const nonce = randomBytes(24).toString('base64'), html = documentBytes(nonce, options.waitForFirstFrame === true);
   const bounded = <T>(work: Promise<T>, milliseconds = 10000): Promise<T> => new Promise((resolve, reject) => {
     if (signal.aborted) { reject(unavailable()); return; }
     const ended = () => { cleanup(); reject(unavailable()); };
@@ -140,7 +153,7 @@ export async function openCustomerVendorConsole(options: CustomerVendorConsoleOp
         window.webContents.send(vendorConsoleChannels.frame, { width: rfb.width, height: rfb.height, sequence, rgba: new Uint8Array(pixels) });
         operation = 'ack';
         await acknowledged;
-        if (sequence === 1) trace('first-frame');
+        if (sequence === 1) { firstFrameDisplayed(); trace('first-frame'); }
         await bounded(new Promise<void>(resolve => setTimeout(resolve, 400)), 1000);
       }
     } catch { if (!cleaned) fail(operation); }
@@ -156,9 +169,9 @@ export async function openCustomerVendorConsole(options: CustomerVendorConsoleOp
       'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; connect-src 'none'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
     } }) : new Response('', { status: 403 }));
-    window = new BrowserWindow({ title: 'Your mini computer', width: 1100, height: 800, minWidth: 640, minHeight: 480, show: false,
+    window = new BrowserWindow({ title: options.title ?? 'Your mini computer', width: 1100, height: 800, minWidth: 640, minHeight: 480, show: false,
       ...(options.parent ? { parent: options.parent } : {}), autoHideMenuBar: true,
-      webPreferences: { session: privateSession, preload: path.join(__dirname, 'setup-preload.cjs'), sandbox: true,
+      webPreferences: { session: privateSession, preload: options.preload ?? path.join(__dirname, 'setup-preload.cjs'), sandbox: true,
         contextIsolation: true, nodeIntegration: false, devTools: false, webSecurity: true, spellcheck: false, navigateOnDragDrop: false } });
     diagnostic('window-created');
     window.setMenu(null); window.webContents.setIgnoreMenuShortcuts(true);
@@ -167,6 +180,13 @@ export async function openCustomerVendorConsole(options: CustomerVendorConsoleOp
     window.webContents.on('will-redirect', event => event.preventDefault());
     window.webContents.on('will-attach-webview', event => event.preventDefault());
     window.webContents.on('render-process-gone', () => fail('renderer'));
+    let closing = false;
+    window.on('close', event => {
+      event.preventDefault();
+      if (closing) return;
+      closing = true;
+      void bounded(inputTail.then(async () => { await assertLive(); await rfb?.release(); }), 1500).catch(() => {}).finally(stop);
+    });
     window.on('closed', cleanup);
     ipcMain.handle(vendorConsoleChannels.input, async (event, value: unknown) => {
       try {
@@ -203,6 +223,7 @@ export async function openCustomerVendorConsole(options: CustomerVendorConsoleOp
     await bounded(window.loadURL(url), 15000); if (cleaned || window.isDestroyed()) throw unavailable();
     diagnostic('document-loaded');
     window.show(); diagnostic('window-shown'); window.focus(); diagnostic('window-focused');
-    return { closed, async close() { stop(); await closed; }, focus() { if (!cleaned && window && !window.isDestroyed()) { window.show(); window.focus(); } } };
+    if (options.waitForFirstFrame) await bounded(firstFrame, 20000);
+    return { closed, async close() { if (window && !window.isDestroyed()) window.close(); else stop(); await closed; }, focus() { if (!cleaned && window && !window.isDestroyed()) { window.show(); window.focus(); } } };
   } catch { diagnostic('open-failed'); trace('failed-'+phase); stop(); throw unavailable(); }
 }

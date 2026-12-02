@@ -45,7 +45,8 @@ function commandGroups(positionals) {
     if (action === 'enroll' && positionals.length === 2) return ['team-enroll'];
     if (action === 'init' && positionals.length === 2) return ['team'];
     if (action === 'invite' && argument && positionals.length === 3) return ['invite',argument];
-    throw Error('Use aglit teams list, teams init, teams enroll, or teams invite EMAIL.');
+    if (action === 'assign' && argument && positionals.length === 3) return ['team-assign',argument];
+    throw Error('Use aglit teams list, teams init, teams assign TEAM_ID, teams enroll, or teams invite EMAIL.');
   }
   if (group === 'repos') {
     if (action === 'list' && positionals.length === 2) return ['projects-list'];

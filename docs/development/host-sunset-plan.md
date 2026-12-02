@@ -197,6 +197,50 @@ Each phase ends with the local release check below, on Mac first and then Window
   `unallocated`. Unknown observations preserve the record and any capacity
   reservation. Keep the existing setup UI and guest account sign-in.
 
+## CLI and migration qualification
+
+The CLI VM commands use the authenticated SDK socket of the local Desktop
+profile. New and existing Desktop-catalog VMs use their original native
+engine, per-VM custody and stored SSH trust. Guest setup runs through the
+enrollment-bound CLI bootstrap. On Windows the bootstrap installs under the
+enrolled guest's local application data in its own `Aglit Customer Guest`
+directory. A Windows guest with a Staging identity in the legacy shared
+native-device directory must retain that identity at its original path.
+Keep the standalone installer and its production root out of this bootstrap.
+An unrelated active Desktop runtime in the guest requires a separate handoff.
+
+For the demo workflow, run `node scripts/vm/setup-demo.cjs --help` from the
+synced project on the VM's physical host. Use `--new NAME` to create or resume
+a VM by name, or `--vm VM_ID` to initialize an existing VM. Run the first VM
+with `--team-name` to create or reuse the team and subsequent VMs with the
+returned `--team-id`.
+The script checks the guest account, connects Anywhere Access, and verifies
+team membership. Use `--invite` on one run to send the reviewer invitation.
+Enter the email code and approve local prompts when requested. Verify reviewer
+sign-in and an actual remote-control action from the reviewer's client.
+
+Keep the Store owner available until migration is qualified on both platforms.
+The Store and direct Desktop deliberately use different custody roots. The Mac
+helper derives its root from the signed parent and never takes an arbitrary
+Store-container path. Windows Desktop admits only its own signed OpenVMM
+resources and binds the hardware ID to the Desktop catalog and the original
+Windows owner. An in-place migration needs verified release of the old native
+owner and verified admission by the new one. A catalog record or a guessed
+path does not transfer custody.
+
+Qualify a non-demo Store-created VM on each platform using its original OS user
+and a build admitted by the normal release process. Before the handoff, record
+its VM ID, guest installation and enrollment IDs, SSH host-key fingerprint,
+and native disk identity. Verify the original Mac machine identity or Windows
+VHDX and VMGS identity as well. Close the Store owner after gracefully stopping
+or saving this exact guest and confirm that its engine has exited. After the
+handoff, use the same VM ID to initialize, open the console, run an SSH command,
+and stop and restart using the CLI. Check the original guest data and profile,
+the pinned SSH host key, and the saved Staging enrollment when present.
+Verify actual guest capture and input after the native prerequisites finish.
+Check that the Store owner can safely recover the guest if the handoff fails
+before activation. Live demos stay outside the qualification run.
+
 ## Local release check (required before any promotion)
 
 Run on a clean test profile with no other Aglit environment installed, in dark and

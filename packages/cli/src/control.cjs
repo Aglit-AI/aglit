@@ -105,11 +105,14 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
       : action === 'pipelines-cli-acceptance' ? 75_000
       // The native SSH owner can retry a 15s registration read before returning.
       // Connect also admits the device and opens its authenticated WebSocket.
+      : ['vm-init','vm-start'].includes(action) ? 140 * 60000
+      : action === 'vm-stop' ? 4 * 60000
+      : ['vm-view','vm-ssh'].includes(action) ? 75_000
       : action === 'ssh-exchange' ? 45_000
       : action === 'ssh-connect' ? 75_000
       : action === 'login' && fields.provider_id === 'email' ? 90_000
-      : ['permissions','enroll-team'].includes(action) ? 5 * 60000
-      : ['models-list','configure','models-setup','enable','models-test','models-login'].includes(action) ? 120000 : 30000;
+      : ['permissions','enroll-team','enable'].includes(action) ? 5 * 60000
+      : ['models-list','configure','models-setup','models-test','models-login'].includes(action) ? 120000 : 30000;
     const timeout = setTimeout(() => {
       const phase = authenticated ? 'waiting for the reply' : 'waiting for the Desktop handshake';
       const guidance = authenticated ? ' Its outcome may be uncertain. Check aglit status before retrying.' : '';

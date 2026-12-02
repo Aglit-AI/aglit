@@ -6,6 +6,7 @@ export type AnywhereAccessSettingDependencies = {
   deviceId: () => Promise<string>;
   owner: () => Promise<Owner | null | undefined>;
   rememberOwner: (owner: Owner) => Promise<unknown>;
+  beforeApply?: (owner: { userId: string; deviceId?: string }) => Promise<void>;
   apply: (userId: string, enabled: boolean, requireTwoFactor?: true) => Promise<AccessResult>;
 };
 export class AnywhereAccessSettingError extends Error {
@@ -38,6 +39,7 @@ export async function changeAnywhereAccessSetting(body: unknown, deps: AnywhereA
   if (requireTwoFactor !== undefined && requireTwoFactor !== true)
     throw new AnywhereAccessSettingError(400, 'Security codes are required and cannot be disabled');
   const { account, deviceId } = await requireAnywhereAccessOwner(deps);
+  await deps.beforeApply?.({ userId: account.userId, deviceId });
   if (deviceId !== undefined && enableAnywhereAccess) await deps.rememberOwner({ userId: account.userId, deviceId });
   const result = await deps.apply(account.userId, enableAnywhereAccess, requireTwoFactor as true | undefined);
   return { success: true as const, message: 'Anywhere access setting updated successfully',

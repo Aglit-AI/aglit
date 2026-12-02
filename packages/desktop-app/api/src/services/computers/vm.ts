@@ -8,7 +8,12 @@ export type VmResult<Value = void> = { ok: true; value: Value } | {
 
 export type VmObservation = 'unallocated' | 'setup-stopped' | 'stopped' | 'running' | 'unresolved';
 
+export type VmSshConnection = { executable: string; args: string[] };
+
 export interface VmModule {
+  initializeGuest?(computer: VmComputer): Promise<VmResult>;
+  view?(computer: VmComputer): Promise<VmResult>;
+  ssh?(computer: VmComputer): Promise<VmResult<VmSshConnection>>;
   checkAvailability?(): Promise<VmResult>;
   /** Inspect verified native custody without mutating it. Report stopped/running only for an owned, bootstrapped VM. Report setup-stopped for an owned VM which can resume setup. Report unallocated only if allocation and guest setup never took effect. */
   inspect(computer: VmComputer): Promise<VmResult<VmObservation>>;

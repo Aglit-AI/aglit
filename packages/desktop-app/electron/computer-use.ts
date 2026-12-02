@@ -271,6 +271,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       product: 'Aglit Computer Use', setupVersion: 2, setupRepairVersion: 1, setupRepairRuntimeId,
       setupRepair: { ...setupRepair, ...(includeRepairActivity ? { activity: await readRepairActivity() } : {}) }, permissionStepsVersion: 1, teamRegistrationVersion: 1, version: app.getVersion(), running: true, pid: process.pid,
       applicationSource: getDesktopBuildInfo()?.gitCommit || null,
+      nativeAccessApprovalVersion: 1,
       mode: 'headless', windowVisible: setup.windowVisible(),
       email, name: employee.name, deviceId: config.remoteAccessDeviceId || null,
       teamId,
@@ -385,7 +386,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   });
 
   registerComputerUseNativeControl(async (input, permissionSignal) => {
-    if (COMPUTER_ACCOUNT_ACTIONS.includes(input.action)) return accountControl.run(input);
+    if (COMPUTER_ACCOUNT_ACTIONS.includes(input.action)) return accountControl.run(input, permissionSignal);
     switch (input.action) {
       case 'application-status':
       case 'application-accept':
@@ -474,16 +475,6 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
         }, { employeeId: input.employee_id, deviceId: input.device_id });
       }
       case 'status': return status(input.repair_activity === 'true');
-      // Same pending codes Settings > Anywhere Access shows, for this computer's own terminal.
-      case 'remote-codes': {
-        const summary = await container.resolve(RemoteSessionService).getSummary({ includeCodes: true });
-        const now = Date.now();
-        return { twoFactorRequired: await container.resolve(SystemSettingsService).isAnywhereAccessTwoFactorRequired(),
-          codes: summary.challenges.filter(challenge => challenge.status === 'pending' && typeof challenge.code === 'string' &&
-            /^[0-9]{4,12}$/.test(challenge.code) && Date.parse(challenge.expiresAt) > now)
-            .map(({ challengeId, code, deviceLabel, userEmail, userAgentSummary, expiresAt }) =>
-              ({ challengeId, code, deviceLabel, userEmail, userAgentSummary: userAgentSummary ?? null, expiresAt })) };
-      }
       case 'window': {
         await setup.setWindowMode('headless');
         return { mode: 'headless', windowVisible: setup.windowVisible() };

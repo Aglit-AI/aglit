@@ -8468,6 +8468,22 @@ async function initializeServices() {
           }));
         } else console.warn('[Desktop VM] Windows VM engine manifest is missing from this build');
       }
+      if (isDirectVmOwner()) {
+        const { registerVmCliNativeControl } = await import('../api/src/services/sdk/computer-use-control');
+        const { executeVmCliControl } = await import('../api/src/services/computers/control');
+        const employees = container.resolve(EmployeeManagementService);
+        registerVmCliNativeControl(async request => {
+          if (!isDirectVmOwner()) throw Error('Original Desktop VM owner required.');
+          const employeeId = (await employees.getInstalledEmployee()).id;
+          return executeVmCliControl(request, {
+            employeeId,
+            async assertCurrent() {
+              if (!isDirectVmOwner() || (await employees.getInstalledEmployee()).id !== employeeId || !isDirectVmOwner())
+                throw Error('The owning Desktop profile or installed employee changed.');
+            },
+          });
+        });
+      }
       const customerAccounts = customerRuntime && customerHostModule
         ? (await import('./customer-local-accounts')).mountCustomerLocalAccounts(storageManager, () => {
             if (!customerHostModule.isCustomerHostRuntime()) throw new Error('Packaged customer owner runtime required');

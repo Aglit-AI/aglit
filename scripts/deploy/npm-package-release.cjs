@@ -15,7 +15,7 @@ files.push('src/access-codes.cjs');
 // management.cjs runs `chats wait --any` through this module (e40f660221).
 files.push('src/chat-attention-wait.cjs');
 // management.cjs runs `aglit passwords` through this module.
-files.push('src/passwords.cjs');
+files.push('src/passwords.cjs', 'src/vm.cjs');
 // ssh.cjs mounts projects through this module, which runs the expect login helper.
 const smbProjectFiles = ['src/smb-project-mount.cjs', 'src/smb-project-login.exp'];
 files.push(...smbProjectFiles);
@@ -29,7 +29,7 @@ const vendorFile = 'src/npm-vendors.json';
 files.push(...installers, 'LICENSE');
 // Only these historical closed inventories are supported: the original CLI,
  // the scoped startup owner, and that owner plus the native Codex helper pair.
-const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs','src/software-retention.cjs','src/staging-host-recovery.cjs','src/devices.cjs','src/screen-control.cjs','src/screen-control-identity.cjs','src/management.cjs','src/passwords.cjs','src/setup-team.cjs','src/setup-repair.cjs','src/access-codes.cjs','src/chat-attention-wait.cjs',...serverFiles,...optionalServerFiles,consoleRoutes,...smbProjectFiles,...installers,'LICENSE']);
+const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs','src/software-retention.cjs','src/staging-host-recovery.cjs','src/devices.cjs','src/screen-control.cjs','src/screen-control-identity.cjs','src/management.cjs','src/passwords.cjs','src/vm.cjs','src/setup-team.cjs','src/setup-repair.cjs','src/access-codes.cjs','src/chat-attention-wait.cjs',...serverFiles,...optionalServerFiles,consoleRoutes,...smbProjectFiles,...installers,'LICENSE']);
 function sourceFiles(revision, bootstrap = false){
  const source=path.join(root,'packages/cli');
  let present,modes;
@@ -100,6 +100,8 @@ function minifyCli(directory, members, version) {
     // the privacy scanner. Other modules use safe compression without unsafe
     // assumptions about globals, getters, function arguments or property names.
     const {code} = minify_sync(source, {
+      // The mini computer entry returns from Node's CommonJS wrapper.
+      parse: {bare_returns: name === 'bin/aglit-mini-computer.cjs'},
       compress: name === 'src/updates.cjs' ? false : {passes: 2},
       mangle: {toplevel: true, reserved: ['need', 'value', 'name']},
       format: {quote_style: 1, comments: /@license|@preserve|^!/i},

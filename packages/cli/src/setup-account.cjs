@@ -59,7 +59,7 @@ async function setupAccount(control, ui, state, {
   delay = ms => new Promise(resolve => setTimeout(resolve, ms)),
 } = {}) {
   let loginRequested = Boolean(expectedEmail || providerId);
-  if (state.email && interactive) {
+  if (state.email && interactive && (!expectedEmail || state.email.toLowerCase() !== expectedEmail.toLowerCase())) {
     const choice = await ui.account(state.email);
     if (choice === 'change') {
       loginRequested = true;
@@ -75,6 +75,7 @@ async function setupAccount(control, ui, state, {
     }
     if (!providerId && interactive && !accountServer?.custom) providerId = await ui.aglitProvider();
     if (providerId === 'email') {
+      if (!interactive) throw Error('Run aglit init with email sign-in in an interactive terminal so you can enter the one-time code privately.');
       // The code goes from the person to this computer's runtime; it is never stored.
       const email = expectedEmail ?? await ui.signInEmail();
       await ui.step('Send a sign-in code', () => control('login', { provider_id: 'email', email }));

@@ -295,6 +295,7 @@ export class CustomerMacStoreVm {
   private readonly child:ChildProcessWithoutNullStreams;
   private readonly nonce=randomBytes(32).toString('hex');
   private phase='starting';
+  private viewResult?: (error?: Error) => void;
   private startupFailureClosed=false;
   private readonly identity:Readonly<MacStoreVmIdentity>;
   private readonly admission:Readonly<AdmittedMacStoreRuntime>;
@@ -320,6 +321,7 @@ export class CustomerMacStoreVm {
     this.closed=new Promise<void>((resolve,reject)=>{
       child.once('error',()=>{invalid=true;clearTimeout(timer);rejectReady(denied());reject(denied())});
       child.once('close',(code,signal)=>{
+        this.viewResult?.(denied());
         closed=true;clearTimeout(timer);const complete=buffer.length===0;buffer.fill(0);
         const clean=!invalid&&complete&&signal===null&&stderrBytes===0;
         // The admitted native catch refuses with exit 1. Its start/restore
@@ -338,12 +340,16 @@ export class CustomerMacStoreVm {
         if(invalid||closed||buffer.length+chunk.length>8192)throw denied();
         const previous=buffer;buffer=Buffer.concat([previous,chunk]);previous.fill(0);
         for(let end;(end=buffer.indexOf(10))>=0;) {
-          if(++eventCount>32)throw denied();
           const packet=Buffer.from(buffer.subarray(0,end)),remaining=Buffer.from(buffer.subarray(end+1));buffer.fill(0);buffer=remaining;
           let value:ReturnType<typeof parseMacStoreEngineEvent>;
           try {value=parseMacStoreEngineEvent(parseFactoryJson(packet.toString('utf8')))} finally {packet.fill(0)}
           const failure=value.phase==='failed'||value.phase==='refused';
           if(value.pid!==this.pid||['context-ready','image-ready','image-recovered','oauth-library-ready'].includes(value.phase))throw denied();
+          if(value.phase==='view-ready'||value.phase==='view-unavailable') {
+            this.viewResult?.(value.phase==='view-ready'?undefined:denied());
+            continue;
+          }
+          if(++eventCount>32)throw denied();
           this.phase=value.phase;
           if(value.phase==='running'){everRunning=true;clearTimeout(timer);resolveReady()}
           if(failure){
@@ -422,7 +428,22 @@ export class CustomerMacStoreVm {
   }
   /** Positive child closure after a refused startup is not a guest shutdown. */
   get closedBeforeRunning():boolean {return this.startupFailureClosed}
-  private control(action:'suspend'):void {
+  async openView(): Promise<void> {
+    await this.assertLive();
+    if (this.admission.mode !== 'desktop' || this.viewResult) throw denied();
+    await new Promise<void>((resolve, reject) => {
+      const finish = (error?: Error) => {
+        clearTimeout(timer);
+        this.viewResult = undefined;
+        if (error) reject(error);
+        else resolve();
+      };
+      const timer = setTimeout(() => finish(denied()), 5000);
+      this.viewResult = finish;
+      try { this.control('view'); } catch { finish(denied()); }
+    });
+  }
+  private control(action:'suspend'|'view'):void {
     if(this.child.exitCode!==null||this.child.signalCode!==null||this.child.stdin.destroyed)throw denied();
     this.child.stdin.write(JSON.stringify({kind:'aglit-mac-store-engine-control-v1',nonce:this.nonce,action})+'\n');
   }

@@ -15,6 +15,7 @@ import baselineCatalog from '../../host-setup-shared/src/contracts/customer-mac-
 import {parseCustomerGuestBaseline,type NativeCustomerGuestBaseline as CustomerGuestBaseline} from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
 import {acquireCustomerGuestBaseline,recoverCustomerGuestBaseline,installedCustomerGuestBaseline} from '../controller-support/customer-guest-baseline';
 import {installCustomerGuestApp,resumeCustomerGuestApp,repairUnconfiguredCustomerGuestApp,customerGuestExistingAppCommand,customerGuestSshOptions,runCustomerGuestCommand,type CustomerGuestArtifact} from '../controller-support/customer-mac-guest-provisioning';
+import {bootstrapCustomerGuestNative} from '../controller-support/customer-guest-native-bootstrap';
 import {customerMacGuestAwakeCommand} from '../controller-support/customer-mac-guest-awake';
 import {CustomerMacStoreEnrollmentProbeError,readCustomerMacStoreEnrollment,stableCustomerMacStoreEnrollment} from './customer-mac-store-enrollment';
 import {admittedCustomerGuestBaseline} from './customer-development-guest-baseline';
@@ -331,6 +332,39 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   async stop(enrollment:Readonly<NativeCustomerGuestEnrollment>,_ssh:readonly string[],_destination:string){
     const held=this.issued;if(!held||JSON.stringify(held.enrollment)!==JSON.stringify(enrollment))throw denied();const transport=this.transports.get(enrollment.revision);await transport?.close();this.transports.delete(enrollment.revision);if(this.developmentGuest?.enrollment.revision===enrollment.revision)this.developmentGuest=undefined;
   }
+  async desktopSsh() {
+    if (this.admission.mode !== 'desktop' || !this.issued) throw denied();
+    const { record, enrollment } = this.issued;
+    await this.assertLive(enrollment);
+    const address = await this.consumer.privateAddress(record, AbortSignal.timeout(15000));
+    await this.assertLive(enrollment);
+    const options = enrollment.options;
+    return {
+      executable: '/usr/bin/ssh',
+      args: [...customerGuestSshOptions(options).filter(argument => argument !== '-T'), `${options.sshUser}@${address}`],
+    };
+  }
+
+  async openDesktopView() {
+    if (this.admission.mode !== 'desktop') throw denied();
+    this.live();
+    await this.consumer.openDesktopView();
+  }
+
+  async initializeDesktopGuest() {
+    if (this.admission.mode !== 'desktop' || !this.issued?.enrollment.artifact.cliBootstrap) throw denied();
+    const { enrollment, record } = this.issued;
+    const assertLive = () => this.assertLive(enrollment);
+    const signal = AbortSignal.any([this.cancellation.signal, AbortSignal.timeout(45 * 60000)]);
+    const address = () => this.consumer.privateAddress(record, signal);
+    const privateIp = await address();
+    await bootstrapCustomerGuestNative({ enrollment, privateIp, assertLive, assertConsent: assertLive, signal });
+    // The native prerequisite script may reboot the guest to settle login or audio.
+    const { options, artifact, publisherTeamId } = enrollment;
+    await resumeCustomerGuestApp(options.vmId, artifact, publisherTeamId, customerGuestSshOptions(options, 'bootstrap'),
+      `${options.sshUser}@${await address()}`, assertLive, signal, options.guestApiPort);
+  }
+
   async options(){return(await this.activate()).options}
   async renew(){await this.options()}
   async openSetup(signal?:AbortSignal){if(signal?.aborted)throw denied();this.live();return this.consumer.openSetup()}
