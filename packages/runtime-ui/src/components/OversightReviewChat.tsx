@@ -33,11 +33,12 @@ const changeRequest = (reason: string) => [
  * work and moves on; the chat input sends what should change back to the chat.
  * Both first check that the task is still open.
  */
-export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailable, onSend }: {
+export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailable, onSend, onDismissNotification }: {
   row: ReviewChat;
   chrome?: StageChrome;
   onCompleted: () => void;
   onUnavailable?: () => void;
+  onDismissNotification?: () => void;
   /** Sends behind the next card instead of waiting here. */
   onSend?: SendNotificationAction;
 }) {
@@ -84,8 +85,11 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   }, [todosKnown, reviewable, sending, completedAt, onUnavailable]);
 
   const busy = sending || reviewMutation.isPending;
-  // Cancel Task, Reassign and Mark Complete behind Task Actions, as on every card.
-  const more = useTaskMoreActions({ row, disabled: busy, onSend, onResolved: onCompleted });
+  const canDecide = Boolean(taskId && reviewable);
+  const showDecisions = Boolean(canDecide || completedAt);
+  const more = useTaskMoreActions({
+    row, disabled: busy, taskActionsDisabled: !showDecisions, onSend, onResolved: onCompleted, onDismissNotification,
+  });
   /** False when a teammate already completed or cancelled this task. */
   const reviewOpen = async () => {
     if (!taskId) return false;
@@ -169,7 +173,6 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     }
   };
   const scope = { deviceId, employeeId, sessionId };
-  const canDecide = Boolean(taskId && reviewable);
 
   const card = <>
     {chrome.header}
@@ -186,27 +189,28 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     </div>
     {todos.isError && !todoItems && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">To-dos could not be loaded.</p>}
     <NotificationActions>
-    {(canDecide || completedAt) && <div className="space-y-2">
-      {/* The decision this card waits for: two buttons, the filled one completes. */}
+    {(showDecisions || onDismissNotification) && <div className="space-y-2">
       <div className="flex items-center justify-end gap-2">
         <div className="mr-auto">{more.trigger}</div>
-        <button type="button" disabled={busy} aria-expanded={changesOpen} onClick={() => {
-          if (changesOpen) {
-            setChangesOpen(false);
-            return;
-          }
-          flushSync(() => setChangesOpen(true));
-          changesInputRef.current?.focus();
-        }}
-          className={`${glassButtonClass} shrink-0`}>
-          Request changes
-        </button>
-        <button type="button" disabled={busy} onClick={complete} className={`${glassButtonClass} ${glassPrimaryClass} shrink-0`}>
-          Mark Complete
-        </button>
+        {showDecisions && <>
+          <button type="button" disabled={busy} aria-expanded={changesOpen} onClick={() => {
+            if (changesOpen) {
+              setChangesOpen(false);
+              return;
+            }
+            flushSync(() => setChangesOpen(true));
+            changesInputRef.current?.focus();
+          }}
+            className={`${glassButtonClass} shrink-0`}>
+            Request changes
+          </button>
+          <button type="button" disabled={busy} onClick={complete} className={`${glassButtonClass} ${glassPrimaryClass} shrink-0`}>
+            Mark Complete
+          </button>
+        </>}
       </div>
       {more.panel}
-      {changesOpen && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
+      {showDecisions && changesOpen && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
         inputRef={changesInputRef}
         attachmentStorageKey={attachmentKey} followUpMessage={reason} onMessageChange={setReason}
         onSendClick={() => void sendChanges()}
