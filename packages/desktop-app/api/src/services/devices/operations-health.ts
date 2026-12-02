@@ -31,7 +31,12 @@ function recorderEnabled() {
 }
 
 function environment(): Environment | undefined {
-  const origin = getPublicApiBaseUrl().replace(/\/$/, '');
+  let origin: string;
+  try {
+    origin = new URL(getPublicApiBaseUrl()).origin;
+  } catch {
+    return undefined;
+  }
   if (origin === 'https://dev.aglit.ai') return 'Dev';
   if (origin === 'https://staging.aglit.ai') return 'Staging';
   return undefined;
