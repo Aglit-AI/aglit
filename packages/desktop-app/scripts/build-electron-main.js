@@ -34,6 +34,7 @@ const entryPoints = {
   'customer-windows-guest-worker': path.join(electronDir, 'customer-windows-guest-worker.ts'),
   'codex-peer-worker': path.resolve(packageDir, '../runtime-api/src/node/providers/voice-bridge/codex-peer-worker.ts'),
   'conversation-search-worker': path.resolve(packageDir, '../runtime-api/src/node/conversations/conversation-search-worker.ts'),
+  'dev-swarm-checkout-worker': path.join(packageDir, 'api/src/services/provider/dev-swarm-checkout-worker.ts'),
   'codex-history-index-worker': path.resolve(packageDir, '../runtime-api/provider/codex-history-index-worker.cjs'),
   main: path.join(electronDir, 'main.ts'),
   'runtime-supervisor': path.join(electronDir, 'runtime-supervisor.ts'),

@@ -375,6 +375,10 @@ if (process.platform === 'win32' && !config.asarUnpack.includes('dist-electron/d
   config.asarUnpack.push('dist-electron/desktop-app/**');
 }
 
+// The checkout worker starts through Node's worker_threads loader.
+const checkoutWorkerPattern = 'dist-electron/desktop-app/electron/dev-swarm-checkout-worker.js';
+if (!config.asarUnpack.includes(checkoutWorkerPattern)) config.asarUnpack.push(checkoutWorkerPattern);
+
 // The storage backend also runs from the standalone MCP/Node runtime, which cannot read files
 // through Electron's virtual app.asar filesystem. Keep its worker on the real filesystem so both
 // Electron main and candidate-generation MCP verification resolve the same packaged artifact.
