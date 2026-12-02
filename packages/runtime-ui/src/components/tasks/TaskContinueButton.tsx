@@ -27,15 +27,15 @@ export function TaskContinueButton({ onClick, disabled, className, label = TASK_
     title={TASK_CONTINUE_MESSAGE} aria-label={TASK_CONTINUE_MESSAGE}>{label}</button>;
 }
 
-export function TaskContinueSuggestion({ disabled, onSend, onError }: {
-  disabled?: boolean;
+export function TaskContinueSuggestion({ available, onSend, onError }: {
+  available: boolean;
   onSend: (clientMessageId: string) => Promise<void>;
   onError: (message: string) => void;
 }) {
   const [locked, setLocked] = useState(false);
   const submission = useRef({ locked: false, id: '' });
   const send = async () => {
-    if (disabled || submission.current.locked) return;
+    if (!available || submission.current.locked) return;
     const current = submission.current;
     current.id ||= crypto.randomUUID();
     current.locked = true;
@@ -48,5 +48,6 @@ export function TaskContinueSuggestion({ disabled, onSend, onError }: {
       onError(error instanceof Error ? error.message : 'Continue could not be sent.');
     }
   };
-  return <SuggestedReplyChip label={TASK_CONTINUE_MESSAGE} disabled={disabled || locked} onClick={() => void send()} />;
+  if (!available || locked) return null;
+  return <SuggestedReplyChip label={TASK_CONTINUE_MESSAGE} onClick={() => void send()} />;
 }
