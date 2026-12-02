@@ -73,6 +73,7 @@ $defs:
       observed_at: {type: integer}
       outcome: {type: string, enum: [unhealthy, http_error, network_error, timeout]}
       status: {type: integer, minimum: 100, maximum: 599}
+      occurrences: {type: integer, minimum: 1, description: Number of matching measurements in the last 24 hours.}
   FleetOperationsPoint:
     type: object
     additionalProperties: false
@@ -134,8 +135,9 @@ $defs:
       id: {type: string, pattern: '^[0-9a-f-]{36}$'}
       operation: {type: string, enum: [stream_first_frame, chat_first_text, tasks_load, task_complete, task_cancel, notification_count, relay_roundtrip, relay_gateway, relay_upstream]}
       duration_ms: {type: integer, minimum: 0, maximum: 600000}
-      outcome: {type: string, enum: [healthy, unhealthy, timeout]}
+      outcome: {type: string, enum: [healthy, unhealthy, network_error, timeout]}
       age_ms: {type: integer, minimum: 0, maximum: 600000}
+      status: {type: integer, minimum: 400, maximum: 599, description: HTTP status for a failed browser relay response.}
       variant: {type: string, enum: [cached, fresh, chat, stream, tasks, notifications, tools, device]}
   RecordOperationsOutput:
     type: object
@@ -144,6 +146,7 @@ $defs:
     properties:
       success: {type: boolean, const: true}
       action: {type: string, const: record_operations}
+      supports_relay_errors: {type: boolean, const: true}
   FleetHealthDevice:
     type: object
     additionalProperties: false

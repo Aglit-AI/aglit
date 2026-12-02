@@ -5,6 +5,7 @@ import { getCustomerLocalSetupBridge } from './components/setup/customerSetupBri
 import { installMobileDevRefresh } from './config/mobile-dev-refresh';
 import { mobileNativeRuntimeBridge, privateNativeRuntimeBridge } from './api/private-native-runtime';
 import { startStartupTiming, reportStartupTiming } from './utils/startupTiming';
+import { installRendererErrorLogging, reportRendererError } from './utils/rendererErrors';
 import { Suspense, lazy } from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
@@ -291,7 +292,13 @@ if (typeof window !== 'undefined') {
 const SessionAssetViewer = lazy(() => import('./components/shared/SessionAssetViewer'));
 const isDirectSessionAsset = /^\/session-assets\/[^/]+\/[^/]+\//.test(window.location.pathname);
 
-const root = ReactDOM.createRoot(document.getElementById('root')!);
+installRendererErrorLogging();
+const root = ReactDOM.createRoot(document.getElementById('root')!, {
+  onCaughtError(error, info) {
+    reportRendererError('render_error', error);
+    console.error(error, info.componentStack);
+  },
+});
 
 if (typeof window !== 'undefined') {
   (window as { __AGLIT_MAIN_STAGE__?: string }).__AGLIT_MAIN_STAGE__ = 'after-root-create';
