@@ -407,7 +407,11 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    const activation=selected.phase==='ready'?selected.activation:undefined;
    if(selected.phase==='ready'&&!activation)throw Error('Original ready controller activation required');
    const relocation=candidate?(nativeMetadata?.readyRelocation?await nativeMetadata.readyRelocation(selected,candidate):process.platform==='darwin'?readyControllerRelocation(stateRoot,selected,candidate):undefined):undefined;
-   const restored=relocation?.candidate||selected.candidate;
+   // The saved handoff already closed the old worker. If its installation
+   // was removed, open the admitted candidate against that same handoff.
+   const closedCandidateWasRemoved=selected.phase==='closed'&&receipt&&candidate&&
+    !fs.lstatSync(selected.candidate.root,{throwIfNoEntry:false});
+   const restored=relocation?.candidate||(closedCandidateWasRemoved?candidate:selected.candidate);
    try{const next=await open(restored,receipt);
    const actual=await activateConfirmed(restored,next,receipt,activation,relocation);active=next;phase='active';return actual;}finally{await relocation?.close?.();}
   });
