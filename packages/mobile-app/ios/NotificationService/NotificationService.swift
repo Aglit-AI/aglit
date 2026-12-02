@@ -183,7 +183,10 @@ class NotificationService: UNNotificationServiceExtension {
             case "task_created", "task_updated",
                  "session_completed", "session_error", "agent_message":
                 if nonEmptyString(decryptedData["sessionId"]) != nil {
-                    bestAttemptContent.categoryIdentifier = "task_actions"
+                    let type = decryptedData["type"] as? String
+                    bestAttemptContent.categoryIdentifier = (type == "task_created" || type == "task_updated") &&
+                        decryptedData["pipelineId"] == nil && nonEmptyString(decryptedData["taskId"]) != nil
+                        ? "task_management" : "task_actions"
                 }
             case "todo_completed", "todo_cancelled":
                 if nonEmptyString(decryptedData["sessionId"]) != nil && nonEmptyString(decryptedData["todoId"]) != nil {

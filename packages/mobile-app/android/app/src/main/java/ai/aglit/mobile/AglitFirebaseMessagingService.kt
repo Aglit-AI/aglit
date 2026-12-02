@@ -105,7 +105,11 @@ private object AglitNotificationDecryptor {
         has("sessionId") && !decrypted.optBoolean("nativeQuestionRequiresChat") &&
         (if (decrypted.has("notificationSpec")) suggestions != null else hasQuestionTarget || isStalled)
       ) "session_reply" else null
-      "task_created", "task_updated",
+      "task_created", "task_updated" -> when {
+        !has("sessionId") -> null
+        has("taskId") && !decrypted.has("pipelineId") -> "task_management"
+        else -> "task_actions"
+      }
       "session_completed", "session_error", "agent_message" ->
         if (has("sessionId")) "task_actions" else null
       "todo_completed", "todo_cancelled" ->

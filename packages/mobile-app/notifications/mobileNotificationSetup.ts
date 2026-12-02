@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import { TASK_LIFECYCLE_ACTIONS } from '@aglit-ai/types';
 import { SharedKeychainModule } from '../config/mobileAppConstants';
 
 import * as Notifications from 'expo-notifications';
@@ -118,6 +119,11 @@ export function configureMobileNotificationSetup(refresh = false): void {
 
   void setMobileNotificationCategoryAsync('session_reply', [replyAction]);
   void setMobileNotificationCategoryAsync('local_chat_reply', [foregroundReplyAction]);
+  const taskActionOptions = { opensAppToForeground: true, isAuthenticationRequired: true };
+  void setMobileNotificationCategoryAsync('task_management', [
+    ...TASK_LIFECYCLE_ACTIONS.map(action => ({ ...action, options: taskActionOptions })),
+    ...(Platform.OS === 'ios' ? [{ identifier: 'continue_task', buttonTitle: 'Continue', options: taskActionOptions }] : []),
+  ]);
   void setMobileNotificationCategoryAsync('task_actions', [
     replyAction,
     {

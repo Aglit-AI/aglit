@@ -104,6 +104,8 @@ class SharedKeychainModule: NSObject {
              ("task_actions", "task_clarification_required"), ("task_actions", "session_completed"),
              ("task_actions", "session_error"), ("task_actions", "agent_message"):
             return has("sessionId")
+        case ("task_management", "task_created"), ("task_management", "task_updated"):
+            return has("sessionId") && has("taskId") && payload["pipelineId"] == nil
         case ("todo_actions", "todo_completed"), ("todo_actions", "todo_cancelled"):
             return has("sessionId") && has("todoId")
         default: return false
