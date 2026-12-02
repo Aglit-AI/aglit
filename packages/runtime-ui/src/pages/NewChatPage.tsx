@@ -10,7 +10,7 @@ import { useAvatarMonitorPlacement } from '@/components/chat/avatar/AvatarRoom';
 import { isHostDesktopStream } from '../components/chat/live-stream/hostDesktopStream';
 import { EmployeeStreamThumbnail } from '../components/aglit/EmployeeStreamThumbnail';
 import { useCodexVoiceAvailability } from '../hooks/useCodexVoiceAvailability';
-import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId, mobileNativeRuntimeVoiceAvailable } from '../api/private-native-runtime';
+import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId, mobileNativeRuntimeEmployeeId, mobileNativeRuntimeVoiceAvailable } from '../api/private-native-runtime';
 import { reportDevVoice } from '../utils/devVoiceDiagnostics';
 import { getMobileVoiceLaunchScope, rememberMobileVoiceLaunch } from '../utils/mobileVoiceLaunch';
 import { resolvedRemoteAssistantId } from '../utils/remoteAssistantReadiness';
@@ -100,7 +100,7 @@ import { buildTitleFromMessage } from '../utils/conversationDisplayTitle';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import { deriveQueuedTodoPendingCount } from '../components/chat/dialog/todoPendingCount';
 import { chatPresentationTransitionName } from '../components/chat/multi-chat/chatPresentationTransition';
-import { openRegisteredDeviceStream } from '../components/chat/live-stream/registeredDeviceStreamNavigation';
+import { getRegisteredDeviceStreamId, openRegisteredDeviceStream } from '../components/chat/live-stream/registeredDeviceStreamNavigation';
 import type { ChatDialogProps } from '../components/chat/dialog/types';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import { ChatModelPicker, saveChatModelSelection } from '../components/chat/shared/ChatModelPicker';
@@ -210,10 +210,14 @@ const hasLiveStreamEntries = (streams: Record<string, LiveStream> | null | undef
   Boolean(streams && Object.keys(streams).length > 0);
 
 function openNativeMobileDesktop(stream: LiveStream | null | undefined): boolean {
-  const nativeBrowser = stream?.type === 'browser' && stream.appId === 'app.aglit.mobile-browser' &&
+  const deviceId = mobileNativeRuntimeDeviceId();
+  const employeeId = mobileNativeRuntimeEmployeeId();
+  if (!stream || !deviceId || !employeeId || stream.employeeId !== employeeId ||
+      getRegisteredDeviceStreamId(stream) || readDeviceViewLaunchIntent({ employeeId, deviceId }).registeredDeviceId) return false;
+  const nativeBrowser = stream.type === 'browser' && stream.appId === 'app.aglit.mobile-browser' &&
     stream.streamId === 'mobile-browser' && stream.windowId === 'mobile-browser' &&
     stream.captureTransport === 'native-screenshot-frames';
-  const bridge = isMobileNativeRuntimeView() && (stream?.type === 'desktop' || nativeBrowser) ? mobileNativeRuntimeBridge() : null;
+  const bridge = stream.type === 'desktop' || nativeBrowser ? mobileNativeRuntimeBridge() : null;
   if (!bridge?.openComputer) return false;
   // Defer one microtask so mount-time launch effects cannot precede the
   // retained chat's presentation listener.

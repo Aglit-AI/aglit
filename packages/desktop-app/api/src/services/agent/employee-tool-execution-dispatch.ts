@@ -1,5 +1,6 @@
 import { executeToolCall } from '@aglit-ai/runtime-api/provider/tools';
 import { manualTodoActor } from '../chat/todo-manual-completion';
+import { explicitTaskCancel } from '../tool/first-party-providers/system/tools/task-action-authorization';
 import { readTodoEditFollowUp } from '../chat/todo-edit-follow-up';
 import { resolveAuthenticatedMessageAuthor } from '../chat/authenticated-message-author';
 import { withTaskContinuationAuthor } from '../chat/task-continuation-author';
@@ -462,6 +463,11 @@ export async function dispatchEmployeeTool(
       (args.action === 'add' ||
         (args.action === 'mark_done' && typeof args.cancelledType === 'string'));
     const executionContext = {
+      [explicitTaskCancel]: toolName === 'p1_task' && args.action === 'cancel' &&
+        args.__userInitiated === true && _meta.source === 'user' &&
+        (isDesktopRendererRequest(req) || (!isAuthenticatedLocalSdkRequest(req) &&
+          (Boolean(customerGuestConsoleReceipt(req)) ||
+            (getAuthenticatedRemoteChannel(req)?.kind === 'viewer' && Boolean(userAuthor))))),
       [manualTodoActor]: authenticatedTodoActor && args.action === 'mark_done' &&
         args.manualCompletion === true ? authenticatedSenderEmail : undefined,
       // Only the native approval resolution above may authorize credential consumption.

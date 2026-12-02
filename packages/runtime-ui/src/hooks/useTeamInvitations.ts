@@ -6,7 +6,7 @@ import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { invitationStreamEvent } from './useUserNotificationAttention';
 
 /** Account invitations remain available before a computer is connected. */
-export function useTeamInvitations() {
+export function useTeamInvitations(onAccepted?: () => void) {
   const account = useWebChatDockStore(state => state.accountScopeKey);
   const client = useMemo(() => createDesktopPublicApiClient(), [account]);
   const cache = useQueryClient();
@@ -33,12 +33,14 @@ export function useTeamInvitations() {
   return {
     invitations: account ? query.data ?? [] : [],
     loading: query.isFetching,
+    resolved: Boolean(account) && query.isSuccess,
     error: query.isError ? 'Team invitations could not be loaded.' : '',
     refresh: query.refetch,
     decide: async (teamId: string, action: 'accept' | 'reject') => {
       if (action === 'accept') await client.invoke('/companies/teams/:teamId/accept', { teamId });
       else await client.invoke('/companies/teams/:teamId/reject', { teamId });
       await query.refetch();
+      if (action === 'accept') onAccepted?.();
     },
   };
 }

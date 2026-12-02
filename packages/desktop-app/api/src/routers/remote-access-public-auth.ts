@@ -850,8 +850,11 @@ const handleRemoteDevicePairing = async (
       res.json({ authenticated: false, requiresTwoFactor: true, pairing: response });
       return true;
     }
+    const finishStartedAt = Date.now();
     const result = await service.finishDevicePairing(binding, pairing.exchangeId!, pairing.message, {
       userAgent: req.get('user-agent'), ipAddress: getClientIpAddress(req), signingKeyAlgorithm: body.signingKeyAlgorithm });
+    const sessionReadyAt = Date.now();
+    let rosterReadyAt = 0, accessReadyAt = 0;
     if (!result.success || !result.session || !result.sessionToken) throw new Error('Pairing session unavailable');
     // Native-only response context, never a request/body claim. The proof wrapper
     // authenticates the exact signature/transcript it actually returns.
@@ -862,10 +865,12 @@ const handleRemoteDevicePairing = async (
     res.locals.clientEnrollment = await (async () => {
       const storage = getStorageManager();
       const team: EnrollmentTeam | null = body.teamEnrollment ?? await currentEnrollmentTeam(storage, deviceId);
+      rosterReadyAt = Date.now();
       // An invited member's one approval covers the team's computers, like the owner's.
       enrollmentIssueStage = 'account_access';
       const acceptedMember = Boolean(team?.account && team.account !== authenticatedEmail) &&
         await isCurrentEmailAllowed(req, authenticatedEmail, normalizeAllowedEmailPatterns({ allowedEmailPatterns: [] }));
+      accessReadyAt = Date.now();
       enrollmentIssueStage = 'certificate';
       const certificate = await issueClientEnrollment({ profile: storage.userDataPath,
         deviceId, account: authenticatedEmail, team, acceptedMember,
@@ -879,7 +884,10 @@ const handleRemoteDevicePairing = async (
       if (body.teamEnrollment && !body.teamEnrollment.security) {
         if (!certificate) throw Error('Local team approval unavailable');
         await rememberTeamApproval(storage, body.teamEnrollment, certificate);
-      } else if (!body.teamEnrollment?.security && certificate && team) await broadcastClientEnrollment(storage, certificate, team).catch(() => undefined);
+      } else if (!body.teamEnrollment?.security && certificate && team) {
+        // The response carries the grant, so sign-in never waits for other computers.
+        void broadcastClientEnrollment(storage, certificate, team).catch(() => undefined);
+      }
       void rememberNativeMemoryClientEnrollment(storage,result.session!,certificate);
       return certificate;
     })().catch(() => {
@@ -890,9 +898,18 @@ const handleRemoteDevicePairing = async (
       });
       return null;
     });
+    const enrollmentReadyAt = Date.now();
     const ownerSession = await resolveScopedOwnerSessionPayload(req);
+    const resolvedContext = await buildRemoteResolvedContextPayload({ authenticatedEmail, deviceId, resolvedEmployeeId });
+    // Durations only: no account, device, key or code.
+    if (Date.now() - finishStartedAt >= 2000) console.warn('[RemoteAccessAuth] pairing_finish_slow', {
+      totalMs: Date.now() - finishStartedAt, sessionMs: sessionReadyAt - finishStartedAt,
+      rosterMs: rosterReadyAt ? rosterReadyAt - sessionReadyAt : null,
+      accessMs: accessReadyAt ? accessReadyAt - rosterReadyAt : null,
+      enrollmentMs: enrollmentReadyAt - sessionReadyAt, contextMs: Date.now() - enrollmentReadyAt,
+    });
     res.json({ ...buildRemoteSessionAuthSuccessPayload(result.session, result.sessionToken, ownerSession),
-      ...(await buildRemoteResolvedContextPayload({ authenticatedEmail, deviceId, resolvedEmployeeId })),
+      ...resolvedContext,
       serverEncryptionPublicKey: result.serverEncryptionPublicKey,
       signingKeyRegistered: result.signingKeyRegistered === true, encryptionKeyRegistered: result.encryptionKeyRegistered === true });
   } catch {
@@ -984,7 +1001,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
           account: trustedOAuthEmail, team, acceptedMember: true, clientInstanceId,
           signingPublicKey: session.signingPublicKey!, signingKeyAlgorithm: session.signingKeyAlgorithm!,
           encryptionPublicKey: session.encryptionPublicKey! });
-        if (certificate && team) await broadcastClientEnrollment(storage, certificate, team).catch(() => undefined);
+        if (certificate && team) void broadcastClientEnrollment(storage, certificate, team).catch(() => undefined);
         enrollmentStage='remember';
         if(!certificate)recordNativeMemoryEnrollmentRefresh(storage,'certificate');
         void rememberNativeMemoryClientEnrollment(storage,session,certificate,reason=>recordNativeMemoryEnrollmentRefresh(storage,`remember_${reason}`));

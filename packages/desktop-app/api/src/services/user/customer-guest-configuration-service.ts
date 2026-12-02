@@ -3,6 +3,9 @@ import { prepareCustomerNativeAutomation } from '../core/desktop/customer-native
 import { ensureConfiguredNativeBrowserExtension, NativeBrowserExtensionDisabledError, NativeBrowserExtensionFileAccessRequiredError } from '../core/browser/native-browser-extension-setup';
 import { PROVIDER_MODELS } from '@aglit-ai/types';
 import { readCustomerModelCatalog } from '../provider/customer-model-catalog';
+import { teamPoolId } from '../provider/team-model-account-pool';
+import { currentEnrollmentTeam } from '../remote/team-enrollment-trust';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-storage-schema';
 import { readCustomerHostOwner } from './customer-host-owner';
@@ -78,7 +81,10 @@ export class CustomerGuestConfigurationService {
       ? { local_installation_id: owner.principal.installationId, grantId }
       : { ownerId: owner.principal.ownerId, ownerEmail: owner.principal.ownerEmail, grantId };
   }
-  async configure(input: { grantId: string; employeeName: string; systemPrompt: string; provider: 'codex' | 'grok' | 'claude' | 'muse' | 'antigravity'; model: string }) {
+  async configure(input: { grantId: string; employeeName: string; systemPrompt: string; provider: 'codex' | 'grok' | 'claude' | 'muse' | 'antigravity'; model: string; modelSource?: 'account-pool' }) {
+    // The team model account pool is an explicit choice: no provider login in this guest.
+    // This guest must be enrolled in the team, and the pool must serve the chosen model.
+    const pool = input.modelSource === 'account-pool';
     const grant = this.grants.get(input.grantId);
     this.grants.delete(input.grantId); // One use, including all failed attempts.
     if (!grant || grant.expiresAt <= Date.now()) throw new LocalHostTargetError(403, 'guest_configuration_grant_unavailable');
@@ -100,7 +106,14 @@ export class CustomerGuestConfigurationService {
         await live();
       }
       phase = 'catalog';
-      const catalog = await readCustomerModelCatalog();
+      let poolId: string | undefined;
+      if (pool) {
+        const team = await currentEnrollmentTeam(this.storage, getLocalSessionDeviceId(), true);
+        if (!team?.teamId) throw new LocalHostTargetError(409, 'guest_team_pool_unavailable');
+        poolId = teamPoolId(team.teamId);
+      }
+      const catalog = await readCustomerModelCatalog(poolId, pool ? input.model : undefined);
+      if (pool && !catalog) throw new LocalHostTargetError(409, 'guest_team_pool_unavailable');
       const allowed = catalog ? catalog.models.some(model => model.provider === input.provider && model.id === input.model) :
         (input.provider === 'codex' || input.provider === 'grok' || input.provider === 'claude') &&
           PROVIDER_MODELS[input.provider].some(model => model.id === input.model);
@@ -167,11 +180,13 @@ export class CustomerGuestConfigurationService {
       await live();
       // Reconnecting the Host must preserve a model chosen in agent settings.
       // Retain it only while the same account's fresh catalog still admits it.
-      const selectedModel = existing?.providerSettings?.chatProvider === 'codex' && catalog?.models.some(model =>
+      const selectedModel = !pool && existing?.providerSettings?.chatProvider === 'codex' && catalog?.models.some(model =>
         model.provider === input.provider && model.id === existing.providerSettings?.chatModel)
         ? existing.providerSettings.chatModel : input.model;
       const configuration = { name: input.employeeName, systemPrompt: input.systemPrompt,
-        providerSettings: { chatProvider: input.provider === 'claude' && !catalog ? 'claude' as const : 'codex' as const, chatModel: selectedModel },
+        providerSettings: pool
+          ? { chatProvider: 'codex' as const, chatModel: selectedModel, useModelProxy: true, chatEndpointId: poolId }
+          : { chatProvider: input.provider === 'claude' && !catalog ? 'claude' as const : 'codex' as const, chatModel: selectedModel },
         remoteMcpEnabled: false, remotePublicChatEnabled: false, enableAutopilotByDefault: false };
       // Copy defaults at creation; the employee owns its saved configuration.
       const naming = { ignoreCodeManagedRootName: true };

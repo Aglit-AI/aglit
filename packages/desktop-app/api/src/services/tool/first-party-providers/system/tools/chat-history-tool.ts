@@ -1030,6 +1030,7 @@ export class ChatHistoryTool extends BaseTool {
       sessionId: result.sessionId,
       employeeId: result.employeeId,
       agentName: result.agentName,
+      ticketId: result.ticketId,
       title: result.title,
       snippet: result.snippet,
       lastActivity: toIsoString(result.lastActivity) ?? new Date().toISOString(),

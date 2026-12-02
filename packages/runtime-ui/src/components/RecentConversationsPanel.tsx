@@ -2232,6 +2232,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       toolExecutionCount: 0,
       hasErrors: false,
       sessionContext: {
+        ticketId: result.ticketId,
         deviceId: employeeScope.deviceId ??
           (isRemoteWorkspaceContext ? effectiveRemoteDeviceId ?? undefined : undefined),
       },
@@ -2239,8 +2240,15 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const scopedDeviceSearchResults =
     searchResultScope?.identity === recentConversationsIdentityKey &&
     searchResultScope.query === searchQuery.trim() ? searchResults : [];
+  const searchTicketIdFor = (result: ConversationSearchResult, summary = searchSummaryFor(result)) =>
+    taskPresentationBySessionId[result.sessionId]?.ticketLabel?.trim() ||
+    ticketLabelFromSession(summary.sessionContext) ||
+    result.ticketId?.trim();
+  const normalizedSearchQuery = searchQuery.trim().toLowerCase();
+  const exactSearchTicketMatch = (ticketId?: string) =>
+    Number(ticketId?.toLowerCase() === normalizedSearchQuery);
   const filteredSearchResults =
-    searchQuery.trim()
+    normalizedSearchQuery
       ? [
           ...new Map(
             [
@@ -2254,6 +2262,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   sessionId: entry.summary.id,
                   employeeId: entry.summary.employeeId,
                   agentName: entry.summary.agentName,
+                  ticketId: taskPresentationBySessionId[entry.summary.id]?.ticketLabel ||
+                    ticketLabelFromSession(entry.summary.sessionContext) || undefined,
                   title: entry.summary.title,
                   snippet: entry.summary.preview || '',
                   lastActivity: new Date(
@@ -2268,7 +2278,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               ...scopedDeviceSearchResults,
             ].map(result => [result.sessionId, result])
           ).values(),
-        ].filter(result => {
+        ].flatMap(result => {
           const summary = searchSummaryFor(result);
           // Search returns no run status. A filtered status needs an authorized summary.
           if (
@@ -2279,7 +2289,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 matchesRecentChatScope(entry.summary, employeeScope)
             )
           )
-            return false;
+            return [];
           return (
             matchesRecentChatScope(summary, employeeScope) &&
             matchesParticipants(summary) &&
@@ -2292,8 +2302,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               filters,
               getLastMessageActivityMs(summary, undefined, conversations[summary.id])
             )
-          );
+          )
+            ? [{ result, ticketId: searchTicketIdFor(result, summary) }]
+            : [];
         })
+          .sort((left, right) => exactSearchTicketMatch(right.ticketId) - exactSearchTicketMatch(left.ticketId))
       : [];
 
   const handleSearchChange = React.useCallback(
@@ -2986,9 +2999,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           }`}
         >
           <div>
-            {filteredSearchResults.map(result => {
+            {filteredSearchResults.map(({ result, ticketId }) => {
               const isUnread = isUnreadConversation(result.sessionId);
-              const taskPresentation = taskPresentationBySessionId[result.sessionId];
               const matchingSummary =
                 summaries.find(summary => summary.id === result.sessionId) ??
                 visibleDisplaySummaries.find(entry => entry.summary.id === result.sessionId)
@@ -3005,14 +3017,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 collapseDisplayText(
                   livePreviewParts.latestMessage || matchingSummary?.preview || ''
                 ) || result.snippet;
-              const taskLabel =
-                taskPresentation?.ticketLabel?.trim() ||
-                taskLabelFromConversationTitle(matchingSummary?.title || result.title);
               const resultDisplayTitle =
                 resolveConversationDisplayTitle({
                   title: matchingSummary?.title || result.title,
                   sessionContext: matchingSummary?.sessionContext,
-                  taskId: taskLabel,
+                  taskId: ticketId,
                   fallback: extractTaskTitleFromMessage(result.snippet),
                 }).title || t('common.sessionHistory.session');
               const starSummary =
@@ -3029,7 +3038,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 <ChatSearchResultRow
                   key={`${result.sessionId}-${result.score}`}
                   title={resultDisplayTitle}
-                  taskLabel={taskLabel}
+                  taskLabel={ticketId}
                   attentionLabel={attentionLabel}
                   unread={isUnread}
                   onClick={() => handleSearchResultClick(result)}

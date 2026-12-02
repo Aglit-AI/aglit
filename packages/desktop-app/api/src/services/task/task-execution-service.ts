@@ -4858,7 +4858,7 @@ export class TaskExecutionService {
 
   public async stopTaskForTerminalStatus(
     task: Task,
-    options: { callerSessionId?: string; fromProvider?: boolean } = {}
+    options: { callerSessionId?: string; fromProvider?: boolean; excludeToolExecutionId?: string } = {}
   ): Promise<{
     cancelRequested: boolean;
     providerTerminated: boolean;
@@ -4936,7 +4936,7 @@ export class TaskExecutionService {
     let providerTerminated = false;
     let cancelledToolExecutions = 0;
     let employeeManagementService: {
-      cancelActiveToolExecutions(sessionId: string, reason?: string): number;
+      cancelActiveToolExecutions(sessionId: string, reason?: string, excludeToolExecutionId?: string): number;
     } | null = null;
     try {
       const { EmployeeManagementService } = await import('../agent/employee-management-service');
@@ -4951,7 +4951,8 @@ export class TaskExecutionService {
       cancelledToolExecutions +=
         employeeManagementService?.cancelActiveToolExecutions(
           sessionId,
-          wasCancelled ? 'Task was cancelled' : task.status === 'paused' ? 'Task was paused' : 'Task was closed'
+          wasCancelled ? 'Task was cancelled' : task.status === 'paused' ? 'Task was paused' : 'Task was closed',
+          options.excludeToolExecutionId
         ) ?? 0;
       providerTerminated =
         killProcessBySessionId(sessionId, 'SIGTERM', {

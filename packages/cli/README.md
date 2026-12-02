@@ -180,14 +180,14 @@ values. `aglit --help` shows this guide in your terminal.
 ### Local app
 
 ```sh
-aglit ui
+aglit console
 aglit status
 aglit status --json
 aglit uninstall
 aglit account reset
 ```
 
-- `aglit ui` opens the Desktop window.
+- `aglit console` opens the web Console.
 - `aglit status` checks whether Desktop is installed and running on this
   computer. When running, it reports the computer name, Desktop version,
   sign-in, provider, permissions, and Anywhere Access state. Use `--json`

@@ -384,6 +384,7 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
   const fetchApplicationsViaDesktopTool = useCallback(async () => {
     const result = await withTimeout(
       p1_desktopTools.desktop({ action: 'list_apps' }, 'List apps for stream app control from Console', {
+        deviceId: deviceId ?? undefined,
         employeeId: employeeId ?? undefined,
         sessionId: sessionId ?? undefined,
         source: 'user',
@@ -398,7 +399,7 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
     }
     const data = getToolPayload(result);
     return normalizeApplications(data?.applications ?? data?.apps);
-  }, [employeeId, sessionId, t,]);
+  }, [deviceId, employeeId, sessionId, t]);
 
   const fetchBrowserTabsViaBrowserTool = useCallback(async () => {
     const result = await withTimeout(
@@ -406,6 +407,7 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
         { action: 'list_tabs' } as any,
         'List browser tabs for stream app control from Console',
         {
+          deviceId: deviceId ?? undefined,
           employeeId: employeeId ?? undefined,
           sessionId: sessionId ?? undefined,
           source: 'user',
@@ -421,7 +423,7 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
     }
     const data = getToolPayload(result);
     return normalizeBrowserTabs(data?.tabs);
-  }, [employeeId, sessionId,]);
+  }, [deviceId, employeeId, sessionId]);
 
   const fetchApplicationsViaEndpoint = useCallback(async () => {
     if (shouldUseRemoteRuntimeForPicker()) {

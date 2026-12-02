@@ -977,11 +977,13 @@ export interface ConversationSearchResult {
   sessionId: string;
   employeeId: string;
   agentName?: string;
+  ticketId?: string;
   title: string;
   snippet: string; // Text snippet with match highlighted
   lastActivity: Date;
   score: number; // BM25 relevance score (lower is better)
 }
+
 
 /**
  * Response from conversation search API

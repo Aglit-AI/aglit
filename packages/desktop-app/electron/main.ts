@@ -12,10 +12,10 @@ import { registerLocalFolderSyncCatalogRoute } from '../api/src/routers/folder-s
 import { createLocalModelConnectionsRouter } from '../api/src/routers/local-model-connections-router';
 
 import { registerNativeChatReads } from './native-chat-read';
-import { captureInterruptedComputerUseChats, initializeComputerUse, isComputerUse, isComputerUseHeaded, readComputerUseTrayState } from './computer-use';
+import { captureInterruptedComputerUseChats, initializeComputerUse, isComputerUse } from './computer-use';
 import { setComputerUseWindowMode } from './computer-use-window';
 import { getComputerUsePermissionStatus, requestComputerUsePermissions } from './computer-use-permissions';
-import { configureComputerUseTray, setDesktopTrayIdentity } from './computer-use-tray';
+import { setDesktopTrayIdentity } from './computer-use-tray';
 import { executeComputerUseControl, COMPUTER_USE_CONTROL_PATH } from '../api/src/services/sdk/computer-use-control';
 import { configureSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../api/source-development-sdk-operator';
 import { mountSourceDevelopmentModelCatalog } from '../api/source-development-model-catalog';
@@ -3407,20 +3407,10 @@ if (process.env.AGLIT_LOCAL_GUEST === '1' && process.platform === 'darwin') {
   }
 }
 
-const hasProcessFlag = (flag: string): boolean => process.argv.includes(flag);
-
+const isTrayOnlyDesktop = (): boolean => isComputerUse() || isDevModeEarly();
 const shouldStartHiddenForManagedRuntime = (): boolean => {
   if (miniComputerCliRuntime) return true;
-  if (isComputerUse()) return !isComputerUseHeaded() && !parseBoolEnv(process.env.AGLIT_MANAGED_CREATE_LOCAL_WINDOW, false);
-  // The desktop app is a bridge/runtime, so local development should not steal focus
-  // merely because the dev stack restarted. Developers can opt into the local shell
-  // explicitly when they are working on it.
-  if (isDevModeEarly()) {
-    return (
-      !hasProcessFlag('--show-window') &&
-      !parseBoolEnv(process.env.AGLIT_DEV_CREATE_LOCAL_WINDOW, false)
-    );
-  }
+  if (isTrayOnlyDesktop()) return true;
   const managedRuntime =
     parseBoolEnv(process.env.AGLIT_MANAGED_DEVICE, false);
   // Native Mac guests keep the hidden shell and its Electron bridge initialized.
@@ -3442,7 +3432,7 @@ const shouldSkipManagedLocalWindowAtStartup = (): boolean =>
     !parseBoolEnv(process.env.AGLIT_MANAGED_CREATE_LOCAL_WINDOW, false) &&
     process.platform === 'linux');
 
-const shouldSuppressLocalProductShellReveal = (): boolean =>
+const shouldSuppressLocalProductShellReveal = (): boolean => isTrayOnlyDesktop() ||
   shouldStartHiddenForManagedRuntime() &&
   !parseBoolEnv(process.env.AGLIT_MANAGED_CREATE_LOCAL_WINDOW, false);
 
@@ -4682,7 +4672,7 @@ function focusMainApplicationWindow(options?: { forceReveal?: boolean }): void {
     console.log('[DemoMode] Suppressing app focus while Demo Mode is active.');
     return;
   }
-  if (shouldSuppressLocalProductShellReveal() && !options?.forceReveal) {
+  if (isTrayOnlyDesktop() || (shouldSuppressLocalProductShellReveal() && !options?.forceReveal)) {
     console.log(
       '[ManagedRuntime] Suppressing local product shell reveal; hosted web/mobile is the UI.'
     );
@@ -5043,6 +5033,11 @@ const restoreFromMacDemoMode = async (): Promise<{
   resetEscapeSequence();
   unregisterMacDemoModeEscapeShortcut();
 
+  if (isTrayOnlyDesktop()) {
+    macDemoModeVisibleWindowIds.clear();
+    return { success: true, hidden: false };
+  }
+
   try {
     if (typeof (app as any).setActivationPolicy === 'function') {
       (app as any).setActivationPolicy('regular');
@@ -5299,56 +5294,37 @@ const scheduleTrayMenuRefresh = () => {
 
 const getTrayEnvironment = () => desktopEnvironment?.environment ?? (isDevModeEarly() ? 'dev' : null);
 
-let computerUseTrayRefresh: Promise<void> | undefined;
-let changingTrayAccess = false;
-
 const refreshStatusTrayMenu = async (): Promise<void> => {
   if (!statusTray || !Menu) {
     return;
   }
 
-  if (isComputerUse()) {
-    if (computerUseTrayRefresh) return computerUseTrayRefresh;
-    const tray = statusTray;
-    const environment = getTrayEnvironment();
-    const control = (body: Record<string, string>) => executeComputerUseControl({ method: 'POST', path: COMPUTER_USE_CONTROL_PATH, body });
-    computerUseTrayRefresh = (async () => {
-      const state = await readComputerUseTrayState?.().catch(error => {
-        console.warn('[Tray] Could not read Computer Use tray state:', error);
-        return undefined;
+  if (isTrayOnlyDesktop()) {
+    setDesktopTrayIdentity(statusTray, getTrayEnvironment());
+    statusTray.setContextMenu(Menu.buildFromTemplate([{ label: 'Console', click: () => {
+      if (isComputerUse()) {
+        void executeComputerUseControl({
+          method: 'POST', path: COMPUTER_USE_CONTROL_PATH,
+          body: { action: 'open-web', environment: getTrayEnvironment() ?? 'production' },
+        }).catch(() => showTrayNotification('Aglit', 'Could not open Console. Check your sign-in and Anywhere Access settings.'));
+        return;
+      }
+      const consoleProcess = spawn('aglit-dev', ['console'], {
+        env: {
+          ...process.env,
+          AGLIT_CLI_ENVIRONMENT: 'dev',
+          PATH: [path.join(os.homedir(), '.local', 'bin'), process.env.PATH].filter(Boolean).join(path.delimiter),
+        },
+        shell: process.platform === 'win32',
+        stdio: 'ignore',
+        windowsHide: true,
       });
-      if (statusTray !== tray) return;
-      const actions = {
-        openDesktop: () => control({ action: 'window', mode: 'headed' }),
-        openWeb: () => control({ action: 'open-web', environment: environment ?? 'production' }),
-        setAnywhereAccess: async (enabled: boolean) => {
-          if (changingTrayAccess) return;
-          changingTrayAccess = true;
-          try {
-            configureComputerUseTray(tray, actions, environment, state, true);
-            await control({ action: enabled ? 'enable' : 'disable' });
-          } finally {
-            changingTrayAccess = false;
-            await computerUseTrayRefresh;
-            await refreshStatusTrayMenu();
-          }
-        },
-        restartForUpdate: async () => {
-          const result = await control({ action: 'update-prepare' }) as { busy?: boolean; busyReason?: string } | undefined;
-          // Pipeline work keeps the update staged; say what it waits for.
-          if (result?.busy) showTrayNotification('Aglit', 'The update waits for ' + (result.busyReason || 'running work') + '. It applies when that finishes.');
-        },
-        onError: (message: string) => showTrayNotification('Aglit', message),
-      };
-      configureComputerUseTray(tray, actions, environment, state, changingTrayAccess);
-    })().finally(() => {
-      computerUseTrayRefresh = undefined;
-      if (statusTray) scheduleTrayMenuRefresh();
-    });
-    await computerUseTrayRefresh;
+      const onError = () => showTrayNotification('Aglit', 'Could not open Console. Check aglit-dev console and try again.');
+      consoleProcess.once('error', onError);
+      consoleProcess.once('exit', code => { if (code !== 0) onError(); });
+    } }]));
     return;
   }
-
   const activeSessions = getActiveSessionsForTray();
   const visibleAgents = await getVisibleAgentsForTray();
   const template: any[] = [];
@@ -11578,8 +11554,11 @@ if (shouldRunRuntimeSupervisor) {
         stableMainPort: Number(process.env.SERVER_PORT || 49117),
         ...(persistentPublisherLifecycle ? { persistentPublisherLifecycle } : {}),
       });
+      if (isDevModeEarly()) {
+        await initializeStatusTray();
+      }
       app.on('activate', () => {
-        void supervisor.focusActiveGeneration();
+        if (!isTrayOnlyDesktop()) void supervisor.focusActiveGeneration();
       });
     })
     .catch((error: unknown) => {
@@ -12156,7 +12135,8 @@ if (shouldRunRuntimeSupervisor) {
         console.log('🔧 Running in MCP-only mode - no Electron window created');
       }
 
-      if (!isComputerUse() && (isSupervisedRuntimeGeneration || shouldStartHiddenForManagedRuntime())) {
+      if (!isComputerUse() && (isSupervisedRuntimeGeneration ||
+        (!isDevModeEarly() && shouldStartHiddenForManagedRuntime()))) {
         logStartupMilestone('initializeStatusTray_skipped', {
           reason: isSupervisedRuntimeGeneration
             ? 'supervised-runtime-generation'

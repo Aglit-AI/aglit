@@ -60,7 +60,7 @@ export interface ToolResultMeta {
   /** Durable event in the affected task's own timeline. Actor and source are trusted backend data. */
   taskLifecycle?: {
     eventId: string;
-    action: 'created' | 'paused' | 'completed';
+    action: 'created' | 'paused' | 'resumed' | 'completed';
     actorLabel: string;
     taskId: string;
     ticketId?: string;

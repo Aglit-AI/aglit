@@ -1,4 +1,6 @@
 import { canonicalStoredEmployeeId } from '../identity/installed-employee-identity';
+import type { ConversationSearchResult } from '@aglit-ai/types';
+import { isExactConversationTicketMatch, readConversationTicketId } from './conversation-search-ticket';
 import type { SearchDatabase as DatabaseType } from './conversation-search-bindings';
 import { createHash } from 'node:crypto';
 import * as fs from 'fs';
@@ -20,7 +22,7 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_SE
   ? (...args) => console.log(...args)
   : () => {};
 
-const SEARCH_INDEX_SCHEMA_VERSION = 4;
+const SEARCH_INDEX_SCHEMA_VERSION = 5;
 const MAX_INDEXED_ENTRIES_PER_SESSION = 512;
 const MAX_INDEXED_ENTRY_CHARS = 8 * 1024;
 const MAX_INDEXED_SESSION_CHARS = 512 * 1024;
@@ -31,15 +33,22 @@ type SearchMessage = { role: string; text: string; userTitle: string };
 type SearchChunk = { version: string; rows: SearchMessage[]; cost: number };
 const MAX_SEARCH_CACHE_CHARS = 4 * 1024 * 1024;
 
-export interface SearchResult {
-  sessionId: string;
-  employeeId: string;
-  agentName?: string;
-  title: string;
+export type SearchResult = ConversationSearchResult;
+
+type SearchIndexRow = {
+  session_id: string;
+  employee_id: string;
+  title: string | null;
+  last_activity: number;
   snippet: string;
-  lastActivity: Date;
   score: number;
-}
+};
+
+type SessionSearchConfig = {
+  title?: unknown;
+  hidden?: boolean;
+  hiddenUntilUserMessage?: boolean;
+};
 
 interface IndexedSession {
   sessionId: string;
@@ -162,7 +171,7 @@ export class ConversationSearchIndex {
       `);
 
       const currentSchemaVersion = Number(this.db.pragma('user_version', { simple: true })) || 0;
-      if (currentSchemaVersion < SEARCH_INDEX_SCHEMA_VERSION) {
+      if (currentSchemaVersion < 4) {
         // FTS session_id is UNINDEXED. Deleting by that column scanned every conversation for
         // each message update. Version 4 stores the FTS rowid in indexed metadata for point
         // replacement/deletion. The index is derived; rebuild it atomically without walking
@@ -183,6 +192,16 @@ export class ConversationSearchIndex {
               session_id UNINDEXED, employee_id UNINDEXED, content, tokenize='porter unicode61'
             );
             DELETE FROM indexed_sessions;
+          `);
+          this.db!.pragma('user_version = 4');
+        })();
+      }
+      if (currentSchemaVersion < SEARCH_INDEX_SCHEMA_VERSION) {
+        this.db.transaction(() => {
+          this.db!.exec(`
+            ALTER TABLE indexed_sessions ADD COLUMN ticket_id TEXT;
+            CREATE INDEX IF NOT EXISTS indexed_sessions_by_ticket
+              ON indexed_sessions (employee_id, ticket_id COLLATE NOCASE, last_activity DESC);
           `);
           this.db!.pragma(`user_version = ${SEARCH_INDEX_SCHEMA_VERSION}`);
         })();
@@ -207,7 +226,7 @@ export class ConversationSearchIndex {
   /**
    * Search conversations for matching text
    */
-  async search(query: string, limit = 20): Promise<SearchResult[]> {
+  async search(query: string, limit = 20, employeeId?: string): Promise<SearchResult[]> {
     if (!query || query.trim().length === 0) {
       return [];
     }
@@ -242,30 +261,39 @@ export class ConversationSearchIndex {
         LIMIT ?
       `);
 
-      const results = stmt.all(searchQuery, limit) as Array<{
-        session_id: string;
-        employee_id: string;
-        title: string | null;
-        last_activity: number;
-        snippet: string;
-        score: number;
-      }>;
+      const textRows = stmt.all(searchQuery, limit) as SearchIndexRow[];
+      const exactRows = employeeId ? db.prepare(`
+        SELECT session_id, employee_id, title, last_activity, '' AS snippet, 0 AS score
+        FROM indexed_sessions
+        WHERE employee_id = ? AND ticket_id = ? COLLATE NOCASE
+        ORDER BY last_activity DESC
+        LIMIT ?
+      `).all(employeeId, query.trim(), limit) as SearchIndexRow[] : [];
+      const results = new Map([...exactRows, ...textRows].map(row => [row.session_id, row]));
+      const textIds = new Set(textRows.map(row => row.session_id));
 
-      return results
-        .filter(row => !this.isSessionHidden(row.employee_id, row.session_id))
-        .map(row => {
+      return [...results.values()].flatMap(row => {
+          const sessionPath = this.storageManager.getFullFilePath([
+            'agents', row.employee_id, 'sessions', row.session_id,
+          ]);
+          const config = this.readSearchConfig(sessionPath);
+          if (row.session_id.toLowerCase().includes('hidden') ||
+            config?.hidden === true || config?.hiddenUntilUserMessage === true) return [];
+          const ticketId = readConversationTicketId(config);
+          if (!textIds.has(row.session_id) && !isExactConversationTicketMatch(query, ticketId)) return [];
           const fallbackTitle = `Session ${row.session_id.split('-').pop()}`;
           const sanitizedTitle = this.isGenericSearchTitle(row.title)
             ? fallbackTitle
             : stripPastedTags(row.title || '').trim() || fallbackTitle;
-          return {
+          return [{
             sessionId: row.session_id,
             employeeId: row.employee_id,
+            ticketId,
             title: sanitizedTitle,
             snippet: row.snippet,
             lastActivity: new Date(row.last_activity),
             score: row.score,
-          };
+          }];
         });
     } catch (error) {
       console.error('❌ [ConversationSearchService] Search failed:', error);
@@ -386,16 +414,21 @@ export class ConversationSearchIndex {
     }
 
     const fileMtime = getSessionTimelineLastModified(sessionPath);
+    const config = this.readSearchConfig(sessionPath);
+    const ticketId = readConversationTicketId(config) ?? '';
 
     // Check if already indexed and up to date
     const existing = db
       .prepare(
-        'SELECT file_mtime, fts_rowid, content_hash FROM indexed_sessions WHERE session_id = ?'
+        'SELECT file_mtime, fts_rowid, content_hash, ticket_id FROM indexed_sessions WHERE session_id = ?'
       )
       .get(sessionId) as
-      | { file_mtime: number; fts_rowid: number; content_hash: string | null }
+      | { file_mtime: number; fts_rowid: number; content_hash: string | null; ticket_id: string | null }
       | undefined;
 
+    if (existing && existing.ticket_id !== ticketId) {
+      db.prepare('UPDATE indexed_sessions SET ticket_id = ? WHERE session_id = ?').run(ticketId, sessionId);
+    }
     if (existing && existing.file_mtime >= fileMtime) {
       return 'skipped';
     }
@@ -406,7 +439,7 @@ export class ConversationSearchIndex {
     }
 
     // Extract title and last activity
-    const { title, lastActivity } = this.extractSessionMetadata(sessionPath, sessionId);
+    const { title, lastActivity } = this.extractSessionMetadata(sessionPath, sessionId, config);
     const sanitizedTitle = stripPastedTags(title).trim() || title;
     const contentHash = createHash('sha256')
       .update(JSON.stringify([employeeId, sanitizedTitle, content]))
@@ -436,8 +469,8 @@ export class ConversationSearchIndex {
       // Insert metadata
       db.prepare(
         `
-        INSERT INTO indexed_sessions (session_id, employee_id, title, last_activity, indexed_at, file_mtime, fts_rowid, content_hash)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO indexed_sessions (session_id, employee_id, title, last_activity, indexed_at, file_mtime, fts_rowid, content_hash, ticket_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `
       ).run(
         sessionId,
@@ -447,7 +480,8 @@ export class ConversationSearchIndex {
         Date.now(),
         fileMtime,
         inserted.lastInsertRowid,
-        contentHash
+        contentHash,
+        ticketId
       );
     });
 
@@ -544,23 +578,16 @@ export class ConversationSearchIndex {
    */
   private extractSessionMetadata(
     sessionPath: string,
-    sessionId: string
+    sessionId: string,
+    config: SessionSearchConfig | undefined
   ): { title: string; lastActivity: number } {
     let title = `Session ${sessionId.split('-').pop()}`;
     let lastActivity = Date.now();
 
-    const configPath = path.join(sessionPath, 'session-config.json');
-    if (fs.existsSync(configPath)) {
-      try {
-        const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-        if (config.title && typeof config.title === 'string') {
-          const sanitizedConfigTitle = stripPastedTags(config.title).trim();
-          if (sanitizedConfigTitle && !this.isGenericSearchTitle(sanitizedConfigTitle)) {
-            title = sanitizedConfigTitle;
-          }
-        }
-      } catch {
-        // Ignore parse errors
+    if (typeof config?.title === 'string') {
+      const sanitizedConfigTitle = stripPastedTags(config.title).trim();
+      if (sanitizedConfigTitle && !this.isGenericSearchTitle(sanitizedConfigTitle)) {
+        title = sanitizedConfigTitle;
       }
     }
 
@@ -584,32 +611,12 @@ export class ConversationSearchIndex {
     return { title, lastActivity };
   }
 
-  private isSessionHidden(employeeId: string, sessionId: string): boolean {
-    if (!employeeId || !sessionId) {
-      return false;
-    }
-    if (sessionId.toLowerCase().includes('hidden')) {
-      return true;
-    }
-    const sessionPath = this.storageManager.getFullFilePath([
-      'agents',
-      employeeId,
-      'sessions',
-      sessionId,
-    ]);
+  private readSearchConfig(sessionPath: string): SessionSearchConfig | undefined {
     const configPath = path.join(sessionPath, 'session-config.json');
-    if (!fs.existsSync(configPath)) {
-      return false;
-    }
     try {
-      const raw = fs.readFileSync(configPath, 'utf-8');
-      const parsed = JSON.parse(raw) as {
-        hidden?: boolean;
-        hiddenUntilUserMessage?: boolean;
-      };
-      return parsed.hidden === true || parsed.hiddenUntilUserMessage === true;
+      return JSON.parse(fs.readFileSync(configPath, 'utf-8')) as SessionSearchConfig;
     } catch {
-      return false;
+      return undefined;
     }
   }
 

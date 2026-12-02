@@ -4305,6 +4305,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       const userMessageTimestamp = Date.now();
+      let persistedRecoveryMessageId: string | undefined;
 
       // Context preparation can yield to another request. Recheck immediately before the
       // synchronous append so concurrent retries cannot both persist and execute this ID.
@@ -4622,6 +4623,33 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           const codingWorkingDirectory = resolveCodingWorkspace();
           const invocationWorkingDirectory = sessionConfigWorkingDirectory ||
             (sessionAutoApproveTools === true ? codingWorkingDirectory : defaultWorkingDirectory);
+          if (internalDispatch && isRecoverySession === true && sessionConfigTaskId && sessionConfigTaskRunId &&
+              !persistedRecoveryMessageId) {
+            const id = `task-recovery:${userTurnId}`;
+            const message = {
+              id,
+              role: 'system' as const,
+              content: 'Task resumed automatically',
+              timestamp: new Date().toISOString(),
+              metadata: {
+                source: 'task_lifecycle',
+                messageType: 'message',
+                taskLifecycle: {
+                  action: 'resumed' as const,
+                  actorLabel: 'System',
+                  eventId: id,
+                  taskId: sessionConfigTaskId,
+                },
+              },
+            };
+            try {
+              appendSessionTimelineEntry(sessionPath, message);
+              persistedRecoveryMessageId = id;
+              emitEventToSession(actualSessionId, { type: 'message_added', message });
+            } catch (error) {
+              console.warn('[ProviderInvocationRouter] Failed to record task recovery card:', error);
+            }
+          }
           sessionOrchestratorService
             .startInvocation({
               provider: effectiveProviderForAgent,
@@ -4629,8 +4657,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               sessionId: actualSessionId,
               sessionPath,
               prompt: invocationPromptForAttempt,
-              ...(!internalDispatch && !hiddenInvocation && !isPrewarmInvocation &&
-                  suppressUserMessageLog !== true ? { clientUserMessageId: userTurnId } : {}),
+              clientUserMessageId: persistedRecoveryMessageId ??
+                (!internalDispatch && !hiddenInvocation && !isPrewarmInvocation && suppressUserMessageLog !== true
+                  ? userTurnId : undefined),
               isSubInvocation: isSubInvocation === true,
               isRecoverySession: isRecoverySession === true,
               retainCodexProcess: effectiveProviderForAgent === 'codex' && residentOwnerAllowed && !hiddenInvocation && isSubInvocation !== true && !isPrewarmInvocation,

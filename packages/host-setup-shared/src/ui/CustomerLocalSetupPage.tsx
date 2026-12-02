@@ -199,7 +199,11 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const choosingBeforeActivation = state?.platform.os === 'windows' && state.providerChoicesEditable === true;
   const editable = state?.configurationAvailable && (state.vm.runtime?.state === 'stopped' || choosingBeforeActivation) && !busy;
   const aiChoicesEditable = editable && state?.vm.selectionLocked !== true;
-  const selectedAccountsAvailable = draft.providers.every(provider =>
+  // The team account pool is an explicit choice offered only with a team grant.
+  const pool = state?.accountPool ?? null;
+  const usingPool = draft.modelSource === 'account-pool' && pool !== null;
+  const withoutPool = ({ modelSource: _unused, ...rest }: CustomerLocalDraft): CustomerLocalDraft => rest;
+  const selectedAccountsAvailable = usingPool || draft.providers.every(provider =>
     state?.detectedAccounts.some(account => account.provider === provider && account.status === 'available'));
   const providerUnsupported = (provider: CustomerLocalProvider | null) => customerOAuthUnsupportedProviders.some(value => value === provider);
   const providerDeviceOnly = (provider: CustomerLocalProvider | null) => customerOAuthDeviceOnlyProviders.some(value => value === provider);
@@ -213,7 +217,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const windowsBrowserAccountReady=savedSelection||state?.platform.os!=='windows'||draft.primaryProvider==='codex'||draft.providers.includes('codex');
   const draftComplete = windowsBrowserAccountReady && draft.providers.length > 0 && draft.model !== null &&
     draft.primaryProvider !== null && draft.providers.includes(draft.primaryProvider) &&
-    (savedSelection || modelsFor(draft.primaryProvider).some(model => model === draft.model));
+    (savedSelection || (usingPool ? pool?.models.some(model => model === draft.model) === true : modelsFor(draft.primaryProvider).some(model => model === draft.model)));
   const accountAvailable = (provider: CustomerLocalProvider) => !providerUnsupported(provider) && state?.detectedAccounts.some(account => account.provider === provider && account.status === 'available') === true;
   const accountPriority = (provider: CustomerLocalProvider) => accountAvailable(provider) ? 0 :
     provider === 'codex' ? state?.detectedAccounts.some(account => account.provider === provider && account.status === 'unavailable') ? 1 : 2 :
@@ -254,13 +258,13 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       await bridge.connectProvider!({ provider: 'codex', source: 'new-login' });
       const refreshed = await readState();
       const account = refreshed.modelAccounts?.find(value => value.provider === 'codex');
-      if (live.current) setDraft(current => ({ ...current, providers: [...new Set([...current.providers, 'codex' as const])], primaryProvider: 'codex', model: selectedAccountModel(account) }));
+      if (live.current) setDraft(current => ({ ...withoutPool(current), providers: [...new Set([...current.providers, 'codex' as const])], primaryProvider: 'codex', model: selectedAccountModel(account) }));
     });
   }
   function selectProvider(provider: CustomerLocalProvider) {
     const connected = accountAvailable(provider);
     if (providerDeviceOnly(provider) && !connected) return;
-    setDraft(current => ({ ...current, primaryProvider: provider,
+    setDraft(current => ({ ...withoutPool(current), primaryProvider: provider,
       providers: connected ? [...new Set([...current.providers.filter(accountAvailable), provider])] : current.providers.filter(accountAvailable),
       model: current.primaryProvider === provider ? current.model : defaultModelFor(provider) }));
   }
@@ -491,7 +495,22 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
               <span id="customer-provider-label" className="sr-only">AI provider</span>
               {initializing && <span role="status" className="text-xs text-neutral-500">Checking accounts…</span>}
             </div>
-            <CustomerProviderModelSelection providers={orderedProviders.map(provider => ({
+            {pool && <div className="space-y-2 pb-3">
+              <button type="button" aria-pressed={usingPool} disabled={!aiChoicesEditable}
+                className={`w-full rounded-xl border px-4 py-3 text-left transition-colors disabled:opacity-60 ${usingPool ? 'border-neutral-950 bg-neutral-50' : 'border-neutral-200 hover:border-neutral-400'}`}
+                onClick={() => setDraft(current => current.modelSource === 'account-pool'
+                  ? withoutPool({ ...current, providers: current.providers.filter(accountAvailable), model: null })
+                  : { ...current, providers: ['codex'], primaryProvider: 'codex', model: pool.models[0] ?? null, modelSource: 'account-pool' })}>
+                <span className="block text-sm font-medium text-neutral-950">Use your team's account pool</span>
+                <span className="block text-xs text-neutral-500">{pool.name} · no sign-in needed</span>
+              </button>
+              {usingPool && <label className="block text-left text-sm text-neutral-700">Model
+                <select className="mt-1 w-full rounded-lg border border-neutral-200 bg-white p-2 text-sm" disabled={!aiChoicesEditable}
+                  value={draft.model ?? ''} onChange={event => setDraft({ ...draft, model: event.target.value || null })}>
+                  {pool.models.map(id => <option key={id} value={id}>{id}</option>)}
+                </select></label>}
+            </div>}
+            {!usingPool && <CustomerProviderModelSelection providers={orderedProviders.map(provider => ({
               id: provider.id, label: provider.label,
               available: !providerUnsupported(provider.id) && (!providerDeviceOnly(provider.id) || accountAvailable(provider.id)),
               connected: accountAvailable(provider.id), accountSetupRequired: oauthAccounts[provider.id]?.issue === 'provider-setup-required',
@@ -514,7 +533,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
             </div>}
             {draft.primaryProvider === 'codex' && !selectedAvailable && !bridge?.connectProvider && <p className="text-xs text-neutral-500">Open the installed Aglit app to sign in with ChatGPT for your mini computer.</p>}
             <p className="text-sm text-neutral-500"><a className="underline underline-offset-2" href={CUSTOMER_HOST_CONSOLE_ORIGIN + '/'}>Log in to use your existing models</a></p>
-            </CustomerProviderModelSelection>
+            </CustomerProviderModelSelection>}
           </div>
           {!selectedAccountsAvailable && <p role="alert" className="text-sm text-neutral-600">{draft.providers.some(provider => guestProviderPreserved(provider)) ? 'Your mini computer keeps its existing account session. Retry setup to verify the original handoff; do not sign in again.' : 'A selected account is unavailable. Check its connection or sign in again to continue.'}</p>}
           <div className="flex justify-center"><button className={primaryButton} disabled={!draft.employeeName.trim() || !draftComplete || !selectedAccountsAvailable} onClick={() => bridge && void run(accountsOnly ? 'Saving AI settings…' : 'Getting your mini computer ready…', async () => {
