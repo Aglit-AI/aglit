@@ -67,6 +67,8 @@ export type ChatDialogProps = {
   conversationLoading?: boolean;
   /** Render the cached/empty chat surface immediately while hydration continues in the background. */
   suppressConversationLoadingState?: boolean;
+  /** Keeps docked readers on their current page while the card is offscreen. */
+  onReadingHistoryChange?: (readingHistory: boolean) => void;
   messagePlaceholder?: string;
   allowSessionActions?: boolean;
   inlineModeOverride?: boolean;

@@ -1795,6 +1795,7 @@ interface TextChatTimelineProps {
   hasOlderHistory?: boolean;
   loadingOlderHistory?: boolean;
   onLoadOlderHistory?: () => Promise<void> | void;
+  onReadingHistoryChange?: (readingHistory: boolean) => void;
 
   // Optional callbacks and dialog state
   onExamplePhraseSelect?: (phrase: string) => void;
@@ -2209,6 +2210,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   hasOlderHistory,
   loadingOlderHistory,
   onLoadOlderHistory,
+  onReadingHistoryChange,
 
   // Optional callbacks and dialog state
   onExamplePhraseSelect,
@@ -2802,6 +2804,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     timelineScrollRestoration.followsEnd(session.id || sessionId || '')
   );
   const isAtBottomRef = useRef(isAtBottom);
+  useLayoutEffect(() => {
+    onReadingHistoryChange?.(!isAtBottom);
+  }, [isAtBottom, onReadingHistoryChange]);
+  useLayoutEffect(() => () => {
+    onReadingHistoryChange?.(false);
+  }, [onReadingHistoryChange]);
   const [canJumpToLatest, setCanJumpToLatest] = useState(false);
   const updateJumpToLatestVisibility = useCallback((container: HTMLDivElement) => {
     setCanJumpToLatest(
