@@ -2,8 +2,8 @@
 import { DurableObject } from 'cloudflare:workers';
 import { accountTeamDirectory, type TeamDefinition } from './team-access-catalog';
 import type { TeamAccessEnv } from './team-access-state';
-import { AccountTeamDirectory, type TeamDirectoryActor, type TeamDirectoryOperation } from './account-team-directory';
-import type { TransferApproval, TransferRequest } from './account-computer-transfers';
+import { AccountTeamDirectory, type TeamDirectoryOperation } from './account-team-directory';
+import type { TransferDirectoryOperation, TransferDirectoryResult } from './account-computer-transfers';
 import {
   TeamAccessState,
   TeamPolicyError,
@@ -16,24 +16,24 @@ import {
 /** Private namespace RPC wrapper over the original state, with no public route. */
 export class TeamAccessDurableObject extends DurableObject {
   private readonly accountDirectory = new AccountTeamDirectory(this.ctx as unknown as ConstructorParameters<typeof AccountTeamDirectory>[0]);
-  directory(operation: TeamDirectoryOperation) { return this.accountDirectory.run(operation); }
+  async directory(operation: TeamDirectoryOperation | TransferDirectoryOperation): Promise<TeamDefinition[] | TransferDirectoryResult> {
+    switch (operation.action) {
+      case 'request_transfer':
+        return { receipt: this.accountDirectory.computerTransfers().request(operation.actor, operation.input) ?? null };
+      case 'inspect_transfer':
+        return { transfer: this.accountDirectory.computerTransfers().approval(operation.actor, operation.input) ?? null };
+      case 'approve_transfer':
+        return { receipt: this.accountDirectory.computerTransfers().approve(operation.actor, operation.input) ?? null };
+      case 'register_transferred_computer':
+        return { allowed: this.accountDirectory.computerTransfers().mayRegister(operation.deviceId, operation.ownerId, operation.fingerprint) };
+      case 'use_transferred_computer':
+        return { allowed: this.accountDirectory.computerTransfers().mayUseIdentity(operation.deviceId, operation.ownerId) };
+      default:
+        return this.accountDirectory.run(operation);
+    }
+  }
   retiredEnrollment(ownerId: string, deviceId: string, fingerprint?: string) {
     return this.accountDirectory.retiredEnrollment(ownerId, deviceId, fingerprint);
-  }
-  requestComputerTransfer(actor: TeamDirectoryActor, input: TransferRequest) {
-    return this.accountDirectory.computerTransfers().request(actor, input);
-  }
-  computerTransferApproval(actor: TeamDirectoryActor, input: TransferApproval) {
-    return this.accountDirectory.computerTransfers().approval(actor, input);
-  }
-  approveComputerTransfer(actor: TeamDirectoryActor, input: TransferApproval) {
-    return this.accountDirectory.computerTransfers().approve(actor, input);
-  }
-  computerMayUseIdentity(deviceId: string, ownerId: string, fingerprint?: string) {
-    return this.accountDirectory.computerTransfers().mayUseIdentity(deviceId, ownerId, fingerprint);
-  }
-  computerMayRegister(deviceId: string, ownerId: string, fingerprint?: string) {
-    return this.accountDirectory.computerTransfers().mayRegister(deviceId, ownerId, fingerprint);
   }
   async alarm() {
     const record = await this.ctx.storage.get<{ teamId: string; actor: { userId: string; email: string } }>('pending-directory-retirement');
