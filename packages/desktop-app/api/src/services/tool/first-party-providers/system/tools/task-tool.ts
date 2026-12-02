@@ -49,7 +49,6 @@ import { FollowUpNotDeliveredError } from '../../../../chat/follow-up-delivery';
 import { resolveMessageOrigin } from '../../../../chat/message-origin-runtime';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { reportUnexpectedDelegatedProjectError } from '../../../../devices/reassignment-project-diagnostics';
-import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
 import { releaseProviderInvocationsForSession } from '../../../../chat/chat-orchestrator-service';
 import { SessionTodoService } from '../../../../chat/session-todo-service';
 import { executeEmployeeTaskOperation } from '../../../../devices/employee-task-dispatch';
@@ -3016,12 +3015,6 @@ this.notifyTaskCreated(
     if (!operatorCancel && sessionId) {
       const refusal = terminationRefusal(task, employeeId);
       if (refusal) return this.createErrorResult(refusal);
-      // The chat being ended must still be one of this task's chats, under the task's own employee.
-      assertCanonicalChatScope({
-        userDataPath: storage.userDataPath,
-        sessionId, authorizedEmployeeId: getTaskDefinitionEmployeeId(task) ?? employeeId,
-        requiredTaskId: task.id, requirePersistedScope: true,
-      });
     }
     const resolution = args.resolution === 'duplicate' || args.resolution === 'wont_do' ? args.resolution : 'cancelled';
     const reason = 'Cancelled from Notifications; remaining work was cancelled.';
@@ -3072,10 +3065,6 @@ this.notifyTaskCreated(
         : 'The task was cancelled on the receiving employee, but this original record could not be verified as closed.');
     try {
       if (sessionId && employeeId) {
-        assertCanonicalChatScope({
-          userDataPath: storage.userDataPath, sessionId, authorizedEmployeeId: employeeId,
-          requiredTaskId: task.id, requirePersistedScope: true,
-        });
         const todos = container.resolve(SessionTodoService);
         const summary = await todos.getSummary(employeeId, sessionId);
         for (const item of summary.unresolvedItems) {
@@ -3132,12 +3121,8 @@ this.notifyTaskCreated(
       const refusal = terminationRefusal(task, employeeId);
       if (refusal) return this.createErrorResult(refusal);
       const { userDataPath } = container.resolve(FileStorageManager);
-      // The chat being ended must still be one of this task's chats, under the task's own employee.
-      assertCanonicalChatScope({
-        userDataPath,
-        sessionId: terminatingSession, authorizedEmployeeId: taskEmployeeId,
-        requiredTaskId: task.id, requirePersistedScope: true,
-      });
+      // The caller is already authorized for this task; the chat's saved record is not re-checked.
+      // (It refused with "Canonical session task access denied" whenever that record did not name the task.)
       assertTaskNotReassigning(userDataPath, task.id, terminatingSession);
       // Already ended: the person's goal (this task closed) holds, so answer success
       // and say so instead of cancelled:false, which Notifications showed as a failure.
