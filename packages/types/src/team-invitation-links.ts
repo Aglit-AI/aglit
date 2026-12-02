@@ -1,5 +1,9 @@
 import { isHostedEnvironmentAppHostname } from './local-dev-origins';
 
+function isTeamInvitationId(value: string): boolean {
+  return /^(?:[a-z0-9-]{1,80}|personal:[a-f0-9]{64})$/.test(value);
+}
+
 /** Invitation identifiers select a team; they never grant access or choose the recipient. */
 export function parseTeamInvitationUrl(value: string): string | null {
   try {
@@ -14,15 +18,15 @@ export function parseTeamInvitationUrl(value: string): string | null {
     const teamId = web && url.pathname === '/'
       ? url.searchParams.get('team_invite')
       : (native || url.pathname.startsWith('/invitations/'))
-        ? path.slice(1)
+        ? decodeURIComponent(path.slice(1))
         : null;
-    return teamId && /^[a-z0-9-]{1,80}$/.test(teamId) ? teamId : null;
+    return teamId && isTeamInvitationId(teamId) ? teamId : null;
   } catch {
     return null;
   }
 }
 
 export function buildNativeTeamInvitationUrl(teamId: string): string {
-  if (!/^[a-z0-9-]{1,80}$/.test(teamId)) throw new Error('Invalid team invitation');
-  return `aglit-ai://invitations/${teamId}`;
+  if (!isTeamInvitationId(teamId)) throw new Error('Invalid team invitation');
+  return `aglit-ai://invitations/${encodeURIComponent(teamId)}`;
 }

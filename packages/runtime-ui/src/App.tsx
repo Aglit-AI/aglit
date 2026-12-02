@@ -246,7 +246,7 @@ export default function App(props: AppProps = {}) {
     return <HostedLoginHandoff />;
   }
   const inviteTeamId = typeof window !== 'undefined' ? parseTeamInvitationUrl(window.location.href) : null;
-  if (isHostedBrowser && inviteTeamId && /^[a-z0-9-]{1,80}$/.test(inviteTeamId)) return <TeamInvitationPage teamId={inviteTeamId} />;
+  if (isHostedBrowser && inviteTeamId) return <TeamInvitationPage teamId={inviteTeamId} />;
   // Browser-entitled iOS apps use an explicit custom-scheme handoff.
   const externalIOSBrowser = isHostedBrowser && !detectMobileEmbed() &&
     (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) &&
