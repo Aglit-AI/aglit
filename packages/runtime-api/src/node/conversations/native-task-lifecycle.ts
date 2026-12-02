@@ -1,17 +1,25 @@
-import { readFirstSessionTimelineEntriesAsync, readFirstSessionTimelineMatchesAsync } from './session-timeline-log';
+import {
+  readFirstSessionTimelineEntriesAsync,
+  readFirstSessionTimelineMatchesAsync,
+  type SessionTimelineLogEntry,
+} from './session-timeline-log';
 import type { ToolResultMeta } from '@aglit-ai/types';
+
+function hasPersistedId(entry: SessionTimelineLogEntry): entry is SessionTimelineLogEntry & { id: string } {
+  return 'id' in entry && typeof entry.id === 'string';
+}
 
 export async function readNativeTaskRecoveryReceipts(sessionPath: string, clientIds: string[]) {
   const recoveryIds = new Set(clientIds.filter(id => id.startsWith('task-recovery:')));
-  if (!recoveryIds.size) return new Map();
+  if (!recoveryIds.size) return new Map<string, SessionTimelineLogEntry & { id: string }>();
   const entries = await readFirstSessionTimelineMatchesAsync(sessionPath, {
     roles: ['system'],
     limit: recoveryIds.size,
-    predicate: entry => entry.role === 'system' && typeof entry.id === 'string' && recoveryIds.has(entry.id) &&
+    predicate: entry => entry.role === 'system' && hasPersistedId(entry) && recoveryIds.has(entry.id) &&
       entry.metadata?.source === 'task_lifecycle' &&
       (entry.metadata as ToolResultMeta).taskLifecycle?.action === 'resumed',
   });
-  return new Map(entries.map(entry => [entry.id, entry] as const));
+  return new Map(entries.filter(hasPersistedId).map(entry => [entry.id, entry] as const));
 }
 
 /** Native provider transcripts do not contain the app-owned creation receipt. */
