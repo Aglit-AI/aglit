@@ -279,6 +279,7 @@ import { patchSessionConfigFile, writeSessionConfigFile } from '@aglit-ai/runtim
 import { SystemSettingsService } from '../../../../system-settings-service';
 import {
   discoverExplicitModelRoute,
+  getModelProxyAvailabilityHint,
   hasUserModelConnectionBroker,
   prepareSelectedUserModelConnection,
   resolveUserModelConnection,
@@ -1121,15 +1122,32 @@ export class ChatTool extends ChatInvocationTool {
     const sessionPathForProvider =
       resolvedExistingSession?.sessionPath ??
       (sessionId && sessionId !== 'hidden' ? this.getSessionPath(employeeId, sessionId) : null);
-    // Once a chat has its own model, only set_provider_settings changes it. Schedules and
-    // task definitions keep the model they were created with, and used to switch it back.
+    // Keep an existing chat's selection unless its settings are changed explicitly.
     if (sessionPathForProvider && this.sessionExists(sessionPathForProvider)) {
       const saved = readSessionConfig(sessionPathForProvider);
       if (saved?.providerSource === 'session' && saved.providerSettings?.chatProvider) {
+        const requestedProvider = args.provider?.trim();
+        const requestedModel = args.chat_model?.trim();
+        const savedProvider = normalizeProviderInput(saved.providerSettings.chatProvider);
+        const savedModel = saved.providerSettings.chatModel;
+        if (
+          (requestedProvider && normalizeProviderInput(requestedProvider) !== savedProvider) ||
+          (requestedModel && requestedModel !== savedModel &&
+            !(isProviderDefaultModelSelection(requestedModel) && !savedModel))
+        ) {
+          const requested = [requestedProvider, requestedModel].filter(Boolean).join(' / ');
+          const current = [savedProvider, savedModel].filter(Boolean).join(' / ');
+          return this.createErrorResult(
+            `The send requested ${requested}, but this chat uses ${current}. Update the chat's model settings or send with the saved selection. No message was sent.`
+          );
+        }
         args = { ...args };
         for (const key of ['provider', 'chat_model', 'reasoning_effort', 'model_connection_source'])
           delete (args as Record<string, unknown>)[key];
       }
+    }
+    if (args.provider && !normalizeProviderInput(args.provider)) {
+      return this.createErrorResult(`Unknown provider ${args.provider}. Choose a supported provider and retry. No message was sent.`);
     }
     const provider = await this.resolveChatProvider({
       requestedProvider: args.provider,
@@ -1473,6 +1491,7 @@ export class ChatTool extends ChatInvocationTool {
         ? args.chat_model.trim()
         : null;
     let modelConnectionSource = args.model_connection_source;
+    let admittedConnectionSettings: Pick<ProviderModelSettings, 'useModelProxy' | 'chatEndpointId'> | undefined;
     if (explicitModel && !isProviderDefaultModelSelection(explicitModel)) {
       const storage = container.resolve(FileStorageManager);
       try {
@@ -1485,19 +1504,20 @@ export class ChatTool extends ChatInvocationTool {
             model: explicitModel, provider: explicitProvider ?? undefined, useModelProxy, endpointId,
           });
           const routeProvider = 'provider' in route ? normalizeProviderInput(route.provider) : null;
-          const unavailable = (message: string) => {
+          const unavailable = async (message: string) => {
             const alternatives = route.availableModels.filter(model => model !== explicitModel);
-            return this.createErrorResult(alternatives.length
-              ? `${message} Available models: ${alternatives.join(', ')}.`
-              : message);
+            const hint = await getModelProxyAvailabilityHint(storage, explicitModel, explicitProvider ?? undefined, useModelProxy);
+            return this.createErrorResult(message + hint +
+              (alternatives.length ? ` Available models: ${alternatives.join(', ')}.` : ''));
           };
           if (!routeProvider) {
-            return unavailable(route.reason === 'ambiguous_provider'
+            return unavailable('reason' in route && route.reason === 'ambiguous_provider'
               ? `${explicitModel} is listed for multiple providers. Select a provider explicitly.`
               : `No eligible ${explicitProvider ? `${explicitProvider} ` : ''}account on this employee serves ${explicitModel}.`);
           }
           try {
-            await resolveUserModelConnection(storage, routeProvider, useModelProxy, endpointId, explicitModel, true);
+            const connection = await resolveUserModelConnection(storage, routeProvider, useModelProxy, endpointId, explicitModel, true);
+            admittedConnectionSettings = { useModelProxy, ...(useModelProxy ? { chatEndpointId: connection.id } : {}) };
           } catch {
             return unavailable(`No eligible ${routeProvider} connection could be selected for ${explicitModel}.`);
           }
@@ -1516,9 +1536,9 @@ export class ChatTool extends ChatInvocationTool {
     this.maybeTransferEmailRelayTargetFromContext(context, sessionId);
     const modelForSession =
       explicitModel ??
-      resolvedAgentProviderSettings.chatModel ??
-      agentConfig.providerSettings?.chatModel ??
-      null;
+      (normalizeProviderInput(resolvedAgentProviderSettings.chatProvider ?? undefined) === providerForSession
+        ? resolvedAgentProviderSettings.chatModel ?? agentConfig.providerSettings?.chatModel ?? null
+        : null);
     const reasoningEffortForSession = this.resolveReasoningEffort(args, agentConfig);
     const requestReasoningEffort = normalizeReasoningEffortInput(args.reasoning_effort);
 
@@ -1531,7 +1551,8 @@ export class ChatTool extends ChatInvocationTool {
       normalizeExplicitToolIds(agentConfig.toolIds),
       reasoningEffortForSession,
       requestReasoningEffort,
-      modelConnectionSource
+      modelConnectionSource,
+      admittedConnectionSettings
     );
     await this.persistTaskRuntimeIdentity(sessionPath, context);
     await this.persistTaskRequesterIdentity(sessionPath, context);
@@ -2965,23 +2986,13 @@ export class ChatTool extends ChatInvocationTool {
     };
   }
 
-  private async getSystemChatDefaults(): Promise<{
-    provider: Provider | null;
-    model: string | null;
-  }> {
+  private async getSystemChatProvider(): Promise<Provider | null> {
     try {
       const settingsService = container.resolve(SystemSettingsService);
       const settings = await settingsService.getSettings();
-      const provider =
-        normalizeProviderInput(settings.providerSettings?.chatProvider ?? undefined) ?? null;
-      const model =
-        typeof settings.providerSettings?.chatModel === 'string' &&
-        settings.providerSettings.chatModel.trim().length > 0
-          ? settings.providerSettings.chatModel.trim()
-          : null;
-      return { provider: provider ?? 'codex', model };
+      return normalizeProviderInput(settings.providerSettings?.chatProvider ?? undefined) ?? null;
     } catch {
-      return { provider: 'codex', model: null };
+      return null;
     }
   }
 
@@ -3003,8 +3014,7 @@ export class ChatTool extends ChatInvocationTool {
     const agentProvider = normalizeProviderInput(
       resolvedAgentProviderSettings.chatProvider ?? undefined
     );
-    const systemDefaults = await this.getSystemChatDefaults();
-    return requestedProvider ?? sessionProvider ?? agentProvider ?? systemDefaults.provider;
+    return requestedProvider ?? sessionProvider ?? agentProvider ?? (await this.getSystemChatProvider());
   }
 
 
@@ -3877,7 +3887,8 @@ export class ChatTool extends ChatInvocationTool {
     toolIds?: string[] | null,
     reasoningEffort?: ProviderReasoningEffort | null,
     reasoningEffortOverride?: ProviderReasoningEffort | null,
-    modelConnectionSource?: 'device'
+    modelConnectionSource?: 'device',
+    admittedConnectionSettings?: Pick<ProviderModelSettings, 'useModelProxy' | 'chatEndpointId'>
   ): Promise<void> {
     const configPath = path.join(sessionPath, 'session-config.json');
     const timestamp = new Date().toISOString();
@@ -3888,7 +3899,7 @@ export class ChatTool extends ChatInvocationTool {
         const raw = await fs.promises.readFile(configPath, 'utf-8');
         existing = JSON.parse(raw);
       } catch (error) {
-        console.warn('[ChatTool] Failed to parse existing session-config.json:', error);
+        throw new Error("Could not read the chat's saved model settings. No message was sent.", { cause: error });
       }
     }
 
@@ -3898,6 +3909,7 @@ export class ChatTool extends ChatInvocationTool {
       ...existingProviderSettings,
       chatProvider: provider,
       chatModel: model ?? null,
+      ...admittedConnectionSettings,
     };
     if (reasoningEffort) {
       nextProviderSettings.reasoningEffort = reasoningEffort;
@@ -3934,7 +3946,7 @@ export class ChatTool extends ChatInvocationTool {
     try {
       await writeSessionConfigFile(configPath, nextConfig);
     } catch (error) {
-      console.warn('[ChatTool] Failed to persist session-config.json:', error);
+      throw new Error("Could not save the chat's model settings. No message was sent.", { cause: error });
     }
   }
 
@@ -4413,19 +4425,16 @@ export class ChatTool extends ChatInvocationTool {
             ? cleanedSettings.chatEndpointId
             : savedSettings?.chatEndpointId;
           const endpointId = useModelProxy ? sessionEndpoint || device?.chatEndpointId || undefined : undefined;
-          let route = await discoverExplicitModelRoute(storage, {
+          const route = await discoverExplicitModelRoute(storage, {
             model: requestedModel, provider: requestedProvider, useModelProxy, endpointId,
           });
-          if (!('provider' in route) && requestedProvider && route.reason === 'model_unavailable') {
-            // The model id decides; a provider label carried over from the previous model does not.
-            route = await discoverExplicitModelRoute(storage, { model: requestedModel, useModelProxy, endpointId });
-          }
           const routeProvider = 'provider' in route ? normalizeProviderInput(route.provider) : null;
           const alternatives = route.availableModels.filter(model => model !== requestedModel);
-          const unavailable = (message: string) => this.createErrorResult(
-            `${message} The chat's model was not changed.` +
-              (alternatives.length ? ` Available models: ${alternatives.join(', ')}.` : '')
-          );
+          const unavailable = async (message: string) => {
+            const hint = await getModelProxyAvailabilityHint(storage, requestedModel, requestedProvider, useModelProxy);
+            return this.createErrorResult(`${message} The chat's model was not changed.${hint}` +
+              (alternatives.length ? ` Available models: ${alternatives.join(', ')}.` : ''));
+          };
           if (routeProvider && routeProvider !== 'codex') {
             try {
               await resolveUserModelConnection(storage, routeProvider, useModelProxy, endpointId, requestedModel, true);
