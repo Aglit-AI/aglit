@@ -62,9 +62,14 @@ export function rememberEnrollmentRefusal(key: string, now = Date.now()): void {
   refusedEnrollmentUntil.set(key, now + REFUSED_ENROLLMENT_RETRY_MS);
 }
 let currentScope: string | undefined;
-function privateDeviceClientKey(origin: URL, deps: Pick<Parameters<typeof requestPrivateDevice>[0], 'endpoint' | 'nativeDeviceOnly'>) {
-  const { device_id, identity_fingerprint } = deps.endpoint;
-  return JSON.stringify([origin.origin, device_id, identity_fingerprint, deps.nativeDeviceOnly === true]);
+async function privateDeviceClientGrant(deps: Parameters<typeof requestPrivateDevice>[0], ownerId: string) {
+  if (deps.nativeDeviceOnly) return {};
+  const approved = await deps.approvedClient?.(ownerId) ?? undefined;
+  const recovery = await deps.recoveryClient?.(ownerId) ?? undefined;
+  return { approved, recovery };
+}
+function privateDeviceClientKey(origin: URL, endpoint: Parameters<typeof requestPrivateDevice>[0]['endpoint'], hasViewerGrant: boolean) {
+  return JSON.stringify([origin.origin, endpoint.device_id, endpoint.identity_fingerprint, hasViewerGrant]);
 }
 type PrivateTransferPhase = 'identity' | 'device-admission' | 'key-read' | 'enrollment' | 'bootstrap' | 'reauthorize' | 'send' | 'download' | 'decode' | 'total' | 'entered';
 let privateTimingWindow = 0, privateTimingCount = 0;
@@ -131,12 +136,12 @@ export async function requestPrivateDevice(deps: {
   const consoleUrl = new URL(buildRemoteBrowserRoutePath('deviceHome', { deviceId: deps.endpoint.device_id }), deps.consoleOrigin ?? original.origin).href;
   const scope = JSON.stringify([owner.ownerId,owner.email,owner.sessionId ?? '',deviceIdentity.fingerprint]);
   if (currentScope !== scope) { clients.clear(); currentScope = scope; }
-  const cacheKey = privateDeviceClientKey(original, deps);
-  const approved = deps.nativeDeviceOnly ? undefined : await deps.approvedClient?.(owner.ownerId);
-  // Once this computer revoked the shared key, only its own per-computer client is presented.
-  // Project traffic uses the original device key and its own authenticated session.
-  const recovery = deps.nativeDeviceOnly ? undefined : await deps.recoveryClient?.(owner.ownerId) ?? undefined;
-  const chosen = recovery ?? approved ?? undefined;
+  const { approved, recovery } = await privateDeviceClientGrant(deps, owner.ownerId);
+  // Recovery takes precedence once the computer has refused a shared viewer key.
+  const chosen = recovery ?? approved;
+  // Reuse one session when both paths sign with the enrolled device key. A second
+  // bootstrap with new encryption keys would revoke the first session.
+  const cacheKey = privateDeviceClientKey(original, deps.endpoint, Boolean(chosen));
   const grantSignature = recovery
     ? 'recovery:' + recovery.identity.clientInstanceId + ':' + (recovery.certificate?.signature ?? '')
     : approved?.certificate.signature;
@@ -378,7 +383,8 @@ export async function openPrivateSshWebSocket(deps: Parameters<typeof requestPri
   const owner = await deps.identity(); await deps.assertDevice(deps.endpoint.device_id);
   const origin = new URL(deps.origin);
   if (origin.protocol !== 'https:' && !(process.env.NODE_ENV === 'development' && origin.protocol === 'http:' && origin.hostname === '127.0.0.1')) throw Error('Secure Aglit origin required');
-  const client = clients.get(privateDeviceClientKey(origin, deps));
+  const { approved, recovery } = await privateDeviceClientGrant(deps, owner.ownerId);
+  const client = clients.get(privateDeviceClientKey(origin, deps.endpoint, Boolean(recovery ?? approved)));
   const identity = await readRemoteDeviceIdentity(PathManager.getUserDataPath());
   if (!client?.auth || currentScope !== JSON.stringify([owner.ownerId, owner.email, owner.sessionId ?? '', identity.fingerprint])) throw Error('Verify and prepare the SSH endpoint first');
   const url = new URL('/remote-access/api' + buildRuntimeApiPath('streamSshTunnel', {}), origin);
