@@ -330,8 +330,9 @@ async function start() {
       }
     });
   });
-  const probe = async backend => {
-    const response = await fetch(`http://127.0.0.1:${backend.port}/health`, {
+  const probe = async (backend, { liveness = false } = {}) => {
+    const suffix = liveness ? '?probe=liveness' : '';
+    const response = await fetch(`http://127.0.0.1:${backend.port}/health${suffix}`, {
       headers: privateDevHealthHeaders(origins.appHost, Boolean(account)), signal: AbortSignal.timeout(PRIVATE_DEV_API_HEALTH_TIMEOUT_MS),
     });
     const health = await response.json().catch(() => ({}));
@@ -556,7 +557,7 @@ async function start() {
     const probeFields = () => ({httpStatus, socketCount, socketLimit,
       probeMs: Math.round(performance.now() - probeStartedAt)});
     try {
-      const result = await probe(backend);
+      const result = await probe(backend, { liveness: true });
       httpStatus = result.httpStatus;
       if (shuttingDown || backend !== current) return;
       if (!result.healthy) throw Error('Development API health unavailable');
