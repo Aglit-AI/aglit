@@ -64,7 +64,7 @@ export function useTaskMoreActions({ row, disabled = false, onResolved, onSend }
   });
   const complete = () => void run('complete', 'Completing', 'Completion failed', async () => {
     if (!taskId) return;
-    const task = await updateTask.mutateAsync({ taskId, employeeId, sessionId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
+    const task = await updateTask.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
     if (task.id !== taskId || (task.status !== 'completed' && task.status !== 'cancelled')) {
       throw new Error('Task completion could not be confirmed.');
     }
