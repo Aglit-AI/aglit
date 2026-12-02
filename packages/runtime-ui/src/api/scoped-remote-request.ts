@@ -44,12 +44,12 @@ function getNativeNotificationOperation(
   target: URL, method: string, body: unknown, sessionId: string | undefined,
 ): NativeNotificationDeviceOperation | null {
   if (method !== 'POST' || !body || typeof body !== 'object' ||
-      target.origin !== window.location.origin || target.hash || !sessionId) return null;
+      target.origin !== window.location.origin || target.hash) return null;
 
   if (target.pathname === buildRuntimeApiPath(RuntimeApiEndpoint.PROVIDER_STREAM_PUBLIC, {}, 'remote')) {
     const send = body as { employeeId?: string; sessionId?: string; message?: string; query?: string; queuedMessageId?: string; attachments?: unknown[] };
     const keys = ['employeeId', 'sessionId', 'message', 'query', 'queuedMessageId', 'attachments'];
-    if (send.sessionId === sessionId && send.employeeId && send.queuedMessageId &&
+    if (sessionId && send.sessionId === sessionId && send.employeeId && send.queuedMessageId &&
         typeof send.message === 'string' && send.query === send.message && Object.keys(send).every(key => keys.includes(key))) {
       return { operation: 'sendMessage', employeeId: send.employeeId, sessionId,
         message: send.message, clientMessageId: send.queuedMessageId, attachments: send.attachments };
@@ -60,11 +60,11 @@ function getNativeNotificationOperation(
       context?: { employeeId?: string; sessionId?: string }; _meta?: { source?: string } };
     const args = task.params?.arguments;
     const keys = ['action', 'taskId', 'status', 'resolution', 'resolutionNote', 'x_aglit_ai_tool_reason', '__userInitiated'];
-    if (task.params?.name === 'p1_task' && task.context?.sessionId === sessionId && task.context.employeeId &&
+    if (task.params?.name === 'p1_task' && task.context?.employeeId && !task.context.sessionId &&
         task._meta?.source === 'user' && args?.__userInitiated === true && args.action === 'update' &&
         args.status === 'completed' && args.resolution === 'completed' && args.resolutionNote === 'Accepted after human review.' &&
         typeof args.taskId === 'string' && Object.keys(args).every(key => keys.includes(key))) {
-      return { operation: 'completeTask', employeeId: task.context.employeeId, sessionId, taskId: args.taskId };
+      return { operation: 'completeTask', employeeId: task.context.employeeId, taskId: args.taskId };
     }
   }
   return null;

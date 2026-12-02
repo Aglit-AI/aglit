@@ -1,0 +1,31 @@
+diff --git a/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt b/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt
+--- a/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt
++++ b/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt
+@@ -18,7 +18,10 @@
+ import java.lang.ref.WeakReference
+ import java.util.*
+ 
+-class ExpoHandlingDelegate(protected val context: Context) : HandlingDelegate {
++class ExpoHandlingDelegate(
++  protected val context: Context,
++  private val runTaskForForegroundActions: Boolean = true
++) : HandlingDelegate {
+   companion object {
+     const val OPEN_APP_INTENT_ACTION = "expo.modules.notifications.OPEN_APP_ACTION"
+ 
+@@ -138,12 +141,13 @@
+   }
+ 
+   override fun handleNotificationResponse(notificationResponse: NotificationResponse) {
+-    if (!isAppInForeground()) {
++    val opensApp = notificationResponse.action.opensAppToForeground()
++    if (!isAppInForeground() && (runTaskForForegroundActions || !opensApp)) {
+       // do not run in foreground for better alignment with iOS
+       // iOS doesn't run background tasks for notification responses at all
+       runTaskManagerTasks(context.applicationContext, NotificationSerializer.toBundle(notificationResponse))
+     }
+-    if (notificationResponse.action.opensAppToForeground()) {
++    if (opensApp) {
+       openAppToForeground(context, notificationResponse)
+     }
+     // NOTE the listeners are not set up when the app is killed
