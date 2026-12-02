@@ -13,16 +13,17 @@ import { SuggestedReplyChip } from './chat/shared/SuggestedReplyChip';
 import { useTaskMoreActions } from './notifications/TaskMoreActions';
 import { InputOptions } from './chat/NativeUserInputCard';
 
-export function OversightClarification({ row, action, onBusyChange, onAnswered, onSkip, onSend }: {
+export function OversightClarification({ row, action, onBusyChange, onAnswered, onSkip, onSend, onReassignmentBusyChange }: {
   row: Extract<OversightItem, { kind: 'clarification' }>;
   action: SessionPausedAction;
   onBusyChange: (value: boolean) => void;
   onAnswered: () => void;
   onSkip?: () => void;
+  onReassignmentBusyChange?: (busy: boolean) => void;
   /** Sends behind the next card instead of waiting here. */
   onSend?: (task: () => Promise<void>) => void;
 }) {
-  const more = useTaskMoreActions({ row, disabled: false, resolveOnReassignmentAccepted: true, onResolved: () => { setSent(true); onAnswered(); } });
+  const more = useTaskMoreActions({ row, disabled: false, onReassignmentBusyChange, onResolved: () => { setSent(true); onAnswered(); } });
   const [busy, setBusy] = useState(false);
   const draftKey = `clarify:${row.sessionId}`;
   const [answer, setAnswer] = useCardDraft(draftKey);

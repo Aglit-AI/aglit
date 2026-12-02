@@ -34,11 +34,12 @@ const changeRequest = (reason: string) => [
  * work and moves on; the chat input sends what should change back to the chat.
  * Both first check that the task is still open.
  */
-export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailable, onSend }: {
+export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailable, onSend, onReassignmentBusyChange }: {
   row: ReviewChat;
   chrome?: StageChrome;
   onCompleted: () => void;
   onUnavailable?: () => void;
+  onReassignmentBusyChange?: (busy: boolean) => void;
   /** Sends behind the next card instead of waiting here. */
   onSend?: (task: () => Promise<void>) => void;
 }) {
@@ -86,7 +87,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
 
   const busy = sending || reviewMutation.isPending;
   // Cancel Task, Reassign and Mark Complete behind Task Actions, as on every card.
-  const more = useTaskMoreActions({ row, disabled: busy, resolveOnReassignmentAccepted: true, onResolved: onCompleted });
+  const more = useTaskMoreActions({ row, disabled: busy, onReassignmentBusyChange, onResolved: onCompleted });
   /** False when a teammate already completed or cancelled this task. */
   const reviewOpen = async () => {
     if (!taskId) return false;

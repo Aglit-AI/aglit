@@ -29,11 +29,11 @@ const noTask = 'This chat has no task to complete or cancel.';
  * Returns the link and the expanding panel separately: the host puts the link in its action
  * row and the panel directly under that row.
  */
-export function useTaskMoreActions({ row, disabled = false, onResolved, resolveOnReassignmentAccepted = false }: {
+export function useTaskMoreActions({ row, disabled = false, onResolved, onReassignmentBusyChange }: {
   row: { deviceId: string; employeeId: string; sessionId: string; taskId?: string; ticketId?: string };
   disabled?: boolean;
   onResolved: () => void;
-  resolveOnReassignmentAccepted?: boolean;
+  onReassignmentBusyChange?: (busy: boolean) => void;
 }): { trigger: ReactNode; panel: ReactNode } {
   const { deviceId, employeeId, sessionId, taskId } = row;
   const scope = { deviceId, employeeId, sessionId };
@@ -116,9 +116,13 @@ export function useTaskMoreActions({ row, disabled = false, onResolved, resolveO
           {back}
         </div>}
         {step === 'reassign' && <TaskReassignForm inline trailing={back} scope={scope} taskId={taskId} disabled={disabled || Boolean(busy && busy !== 'reassign')}
-            onBusyChange={value => { inFlight.current = value; setBusy(value ? 'reassign' : null); }}
-            onAccepted={resolveOnReassignmentAccepted ? finishReassignment : undefined}
-            onCompleted={resolveOnReassignmentAccepted ? undefined : finishReassignment} ticket={ticket} onOutcome={setOutcome} />}
+            onBusyChange={value => {
+              inFlight.current = value;
+              setBusy(value ? 'reassign' : null);
+              onReassignmentBusyChange?.(value);
+            }}
+            onAccepted={onReassignmentBusyChange ? finishReassignment : undefined}
+            onCompleted={onReassignmentBusyChange ? undefined : finishReassignment} ticket={ticket} onOutcome={setOutcome} />}
       </div>}
       <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />
   </>;
