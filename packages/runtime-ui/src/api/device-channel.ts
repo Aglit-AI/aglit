@@ -303,8 +303,11 @@ export async function deviceFetch(input: RequestInfo | URL, init?: RequestInit, 
     return response;
   } catch (error) {
     const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-    if (!signal?.aborted && (operationFamily || !/\/tools(?:\/|$)/.test(path)))
-      recordRelayTiming(path, performance.now() - start, undefined, operationFamily);
+    const timedOut = operationFamily === 'tasks' && signal?.aborted &&
+      signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError';
+    if ((!signal?.aborted || timedOut) && (operationFamily || !/\/tools(?:\/|$)/.test(path))) {
+      recordRelayTiming(path, performance.now() - start, undefined, operationFamily, timedOut ? 'timeout' : undefined);
+    }
     throw error;
   }
 }

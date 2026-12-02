@@ -283,6 +283,16 @@ export async function executeTool<
   // A device-bound remote request may omit the employee selector during discovery.
   // Consolidated native authorization supplies that device's persisted installed employee.
 
+  // A directory or task list can stall after the device channel connects.
+  // Bound only non-persisted remote reads so the Tasks query can retry that device.
+  const taskReadTimeout = shouldUseRemoteRuntimeApi && !persistExecution &&
+    (toolName === 'p1_task' || toolName === 'p1_employee') &&
+    (args as { action?: string } | undefined)?.action === 'list'
+    ? AbortSignal.timeout(12_000)
+    : undefined;
+  const requestSignal = signal && taskReadTimeout
+    ? AbortSignal.any([signal, taskReadTimeout])
+    : signal ?? taskReadTimeout;
   const requestId = `tool:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
   const normalizedSessionId =
@@ -326,8 +336,8 @@ export async function executeTool<
   };
 
   try {
-    signal?.throwIfAborted();
-    const requestOptions = signal ? { signal } : undefined;
+    requestSignal?.throwIfAborted();
+    const requestOptions = requestSignal ? { signal: requestSignal } : undefined;
     if (isPrivateNativeRuntimeView() && !employeeId) throw new Error('Native employee identity unavailable');
     if (isPrivateNativeRuntimeView() && toolName === 'p1_chat' && (args as Record<string, unknown> | undefined)?.action === 'get_config') {
       const input = args as Record<string, unknown>;
@@ -380,7 +390,7 @@ export async function executeTool<
       )) as ToolExecutionResponse<ToolOutput<TToolId>>;
     }
 
-    signal?.throwIfAborted();
+    requestSignal?.throwIfAborted();
     if (response.error) {
       console.error(`❌ [executeTool] JSON-RPC error for ${toolName}:`, response.error);
       return {
@@ -468,7 +478,9 @@ export async function executeTool<
       raw: toolResult,
     };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = taskReadTimeout?.aborted && requestSignal?.reason === taskReadTimeout.reason
+      ? 'The task read timed out while waiting for the device.'
+      : error instanceof Error ? error.message : String(error);
     const httpStatus = error instanceof Error && 'status' in error && typeof error.status === 'number'
       ? error.status : undefined;
     const code = error instanceof Error && 'code' in error && typeof error.code === 'string'
