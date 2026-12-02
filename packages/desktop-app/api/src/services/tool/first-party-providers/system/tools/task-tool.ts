@@ -3153,7 +3153,8 @@ this.notifyTaskCreated(
         cancelled = await scheduler.reconcileOrphanedRunningRunCancellation(task, { explicit: true });
       }
       const closed = await this.taskService.updateTask(task.id, { status: 'cancelled', nextRunAt: null, resolution: 'cancelled', resolutionNote: reason });
-      if (closed.status !== 'cancelled') return this.createErrorResult('The task could not be verified as cancelled.');
+      // A cancel with a reason is saved as completed with that resolution; both mean the task is closed.
+      if (closed.status !== 'cancelled' && closed.status !== 'completed') return this.createErrorResult('The task could not be verified as cancelled.');
       this.notifyTaskUpdated(materializeTaskForOutput(closed), args._publicApiAccessToken);
       return this.createSuccessResult({ success: true, action: 'cancel', taskId: task.id, cancelled: true,
         ...(cancelled ? {} : { runCancelled: false, advisory: 'The task is closed; its last run had no active work to stop.' }) });
@@ -3169,16 +3170,28 @@ this.notifyTaskCreated(
         if (item.type !== 'message') await todos.markCancelled(taskEmployeeId, terminatingSession, item.id, 'no_longer_needed', reason);
       }
       const closed = await this.taskService.updateTask(task.id, { status: 'cancelled', nextRunAt: null, resolution, resolutionNote: reason });
-      if (closed.status !== 'cancelled') return this.createErrorResult('The task could not be verified as cancelled.');
+      // A cancel with a reason is saved as completed with that resolution; both mean the task is closed.
+      if (closed.status !== 'cancelled' && closed.status !== 'completed') return this.createErrorResult('The task could not be verified as cancelled.');
       this.notifyTaskUpdated(materializeTaskForOutput(closed), args._publicApiAccessToken);
       return this.createSuccessResult({ success: true, action: 'cancel', taskId: task.id, cancelled: true });
     }
 
+    // No chat was named: stopping a run is not enough, the task itself must close. This path used
+    // to answer success with cancelled:false and leave the task open.
+    if (task.status !== 'completed' && task.status !== 'cancelled') {
+      const resolution = args.resolution === 'duplicate' || args.resolution === 'wont_do' ? args.resolution : 'cancelled';
+      const closed = await this.taskService.updateTask(task.id, { status: 'cancelled', nextRunAt: null, resolution, resolutionNote: 'Cancelled; remaining work was cancelled.' });
+      if (closed.status !== 'cancelled' && closed.status !== 'completed') return this.createErrorResult('The task could not be verified as cancelled.');
+      this.notifyTaskUpdated(materializeTaskForOutput(closed), args._publicApiAccessToken);
+      return this.createSuccessResult({ success: true, action: 'cancel', taskId: task.id, cancelled: true,
+        ...(cancelled ? {} : { runCancelled: false }) });
+    }
     return this.createSuccessResult({
       success: true,
       action: 'cancel',
       taskId: task.id,
       cancelled,
+      alreadyClosed: true,
     });
   }
 
