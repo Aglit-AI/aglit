@@ -408,9 +408,9 @@ The source-only `--inspect-openvmm-control` flag requires bounded original-VM
 resume and sends only the native engine's read-only help command. It has compiled
 but still needs a running-engine check; its diagnostic receipt grants no access.
 
-OpenVMM is still a development backend. The shipping Windows Store package retains
-`requireAdministrator` and `allowElevation`; neither Store unelevated operation
-nor a physical Windows Home host has been qualified.
+Standalone Windows Desktop bundles the pinned OpenVMM payload when the native
+build input is configured. Qualify the signed standalone build and original-VM
+migration before transferring custody of an existing guest.
 
 ## Windows ownership split (2026-10-27)
 

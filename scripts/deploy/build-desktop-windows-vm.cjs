@@ -131,6 +131,7 @@ function admit(directory, source) {
     manifest: { from:file, to:manifestName },
     resources: names.map(to => ({ from:path.join(resourceRoot,to),to })),
     verifyInputs,
+    verifyCopiedResources: verifyResources,
     verifyCopied(resources, signed) {
       const asar = createRequire(path.join(repo,'packages/desktop-app/package.json'))('@electron/asar');
       const packageFile = path.join(resources, 'app.asar');

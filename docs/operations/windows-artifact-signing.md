@@ -101,7 +101,22 @@ defaults to `Aglit/AzureArtifactSigning`.
 - **Production** gets a signed runtime only when Allen approves that signed build's
   Production step. Nothing else changes: the approval gate, release holds and
   publication flow are the same.
-- To roll back, restore `{"kind":"aglit-package-cd-windows-native-input-v1","package":"desktop-app","windowsSigningPolicy":"unsigned-build-only","inputs":{}}`.
+- To roll back signing, restore the runner's `unsigned-build-only` policy and
+  remove its `artifactSigning` settings. Retain the OpenVMM input pin.
+
+### Include OpenVMM in standalone Desktop
+
+Between runs, add `inputs.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT` to the Desktop
+runner descriptor. Set its `path` to the absolute path of the existing
+`~/.aglit-ai/pipelines/native-inputs/host-app/windows.json` on that same runner
+and `sha256` to the SHA-256 of that file. Desktop reuses the admitted native
+assets there and builds its own helpers. The standalone build takes no Microsoft
+Store package or Partner Center credentials.
+
+The `unsigned-build-only` build carries the pinned OpenVMM payload for
+inspection. A signed build with the expected Aglit Artifact Signing publisher
+is required to start and qualify a VM. Verify on an isolated Staging VM that
+the signed Desktop can start and show the console with the old Store app closed.
 
 Check the first signed build:
 
@@ -157,12 +172,3 @@ and `.ps1`, wired into `electron-builder.config.cjs` by `configure()`.
   unsigned and SAC still blocks them. Copies of the bundled, now-signed Python keep
   their signatures. Packages a Python runtime installs on its own need either
   vendor-signed wheels or a prebuilt venv that gets signed during the build.
-- **Host Windows controller**
-  (`packages/host-app/electron-builder.windows-controller.config.cjs`). Its signed
-  mode signs only with a certificate-store thumbprint. The thumbprint is pinned
-  through the native input, the installer manifest, `install-shared-host-controller.ps1`
-  and the controller update transport. Electron's DLLs are not signed, and
-  `cli-proxy-api.exe` and the OpenVMM binaries are hash-pinned. The Store MSIX is
-  signed by the Store, but direct NSIS/ZIP Host installs would be blocked by SAC.
-  Moving Host to Artifact Signing means switching those pins from thumbprint to
-  publisher plus issuer, and adding the same tree pass. That's a separate change.

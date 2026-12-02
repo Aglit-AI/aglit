@@ -11,7 +11,6 @@ Check current official specifications for the exact product, device class and lo
 | iPad portrait | 1024 × 1366 CSS | 2048 × 2732 |
 | Android phone artwork | capture at a real phone width; 360 × 640 artwork | 1080 × 1920 |
 | Mac App Store | independently framed native desktop capture | 1280 × 800, 1440 × 900, 2560 × 1600 or 2880 × 1800 (16:10) |
-| Microsoft Store desktop | independently framed Windows app capture | PNG, at least 1366 × 768; confirm the listing's current rules |
 
 Sources: [Apple screenshots](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/), [Google Play assets](https://support.google.com/googleplay/android-developer/answer/9866151?hl=en), [Microsoft MSIX images](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/screenshots-and-images). Microsoft has product-specific guidance: read the MSI/EXE, MSIX or PWA page matching the actual listing. Do not assume a mobile promotional poster is an allowed Windows screenshot. [Duo](duo.md) has separate native requirements.
 

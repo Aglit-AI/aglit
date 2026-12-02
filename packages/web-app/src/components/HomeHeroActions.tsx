@@ -3,7 +3,7 @@ import { BookOpen, Box, Check, ChevronDown, Copy, Terminal } from 'lucide-react'
 import { DesktopPlatformIcon } from '../../../runtime-ui/src/components/chat/shared/DesktopPlatformIcon';
 import androidPlatformIcon from '../assets/android-platform.svg?inline';
 import { CustomerDownloadButton } from './CustomerDownloadButton';
-import { CUSTOMER_STORE_LINKS, MAC_SETUP_URL, useCustomerDownload } from '../hooks/useCustomerDownload';
+import { CUSTOMER_STORE_LINKS, DESKTOP_SETUP_URL, useCustomerDownload } from '../hooks/useCustomerDownload';
 import { downloadMarketing } from '../content/marketingSeo';
 
 import { CLI_INSTALL_COMMAND } from '../publicWebEnvironment';
@@ -36,8 +36,8 @@ export function HomeHeroInstallCommand() {
 export function DownloadPlatformLinks() {
   return (
     <>
-      <a href={CUSTOMER_STORE_LINKS.mac || MAC_SETUP_URL}><DesktopPlatformIcon platform="apple" width={16} height={16} />macOS</a>
-      <a href={CUSTOMER_STORE_LINKS.windows}><DesktopPlatformIcon platform="windows" width={16} height={16} />Windows</a>
+      <a href={CUSTOMER_STORE_LINKS.mac || DESKTOP_SETUP_URL}><DesktopPlatformIcon platform="apple" width={16} height={16} />macOS</a>
+      <a href={CUSTOMER_STORE_LINKS.windows || DESKTOP_SETUP_URL}><DesktopPlatformIcon platform="windows" width={16} height={16} />Windows</a>
       <a href={CUSTOMER_STORE_LINKS.android}><img src={androidPlatformIcon} alt="" width={16} height={16} />Android</a>
       <a href={CUSTOMER_STORE_LINKS.ios}><DesktopPlatformIcon platform="apple" width={16} height={16} />iOS</a>
     </>
@@ -115,7 +115,7 @@ export function HomeSandboxDownload() {
         state={download}
         fallbackHref={downloadMarketing.path}
         className="home-hero-action-button home-hero-download-button"
-        label={download.kind === 'guide' ? 'Set up on Mac' : download.kind === 'store' ? 'Download Aglit' : 'Download Sandbox'}
+        label={download.kind === 'guide' ? (download.platform === 'mac' ? 'Set up on Mac' : 'Set up on Windows') : download.kind === 'store' ? 'Download Aglit' : 'Download Sandbox'}
         leadingIcon={<Box size={16} aria-hidden="true" />}
       />
       <button

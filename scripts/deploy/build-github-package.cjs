@@ -90,8 +90,8 @@ function buildInside(packageName,platform,policy,reservation){
     run(['scripts/dev/stage-oauth-proxy.mjs',env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY],env);
    }
    if(platform==='win'&&process.env.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT){
-    need(!unsigned&&require('../../packages/desktop-app/scripts/utils/windows-artifact-signing.cjs').settings(env),
-      'Windows Desktop VM builds require the existing Windows Artifact Signing configuration');
+    need(unsigned||require('../../packages/desktop-app/scripts/utils/windows-artifact-signing.cjs').settings(env),
+      'Signed Windows Desktop VM builds require the existing Windows Artifact Signing configuration');
     run(['-e',"require('./scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies('packages/desktop-app')"],env,'desktop-native-dependencies');
     const nativeOutput=path.join(workspace,'desktop-openvmm');
     const pin=env.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT_SHA256;

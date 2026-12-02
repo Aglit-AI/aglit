@@ -8,8 +8,7 @@ receipts in the owning task's private artifacts.
 
 Mobile prepares the iPhone and iPad galleries after the production TestFlight
 upload and the Android galleries after the internal testing upload. Host prepares
-the Mac gallery after the Mac App Store upload and the Windows gallery in the
-existing certification workflow. The existing release stages submit the prepared
+the Mac gallery after the Mac App Store upload. The existing release stages submit the prepared
 listing with the app candidate. Artwork changes ship with the next corresponding
 store release.
 
@@ -34,9 +33,7 @@ store release.
    On Google Play, save the ai.aglit.mobile en-US phone and tablet changes for
    review after the internal upload has finished. Use truthful asset-specific
    AI labeling and confirm the changes are waiting to be sent in Publishing
-   overview. The existing production edit sends those changes for review. On
-   Microsoft, use the Desktop gallery on the same draft for product 9NXF276M579P
-   and preserve its manual publication setting.
+   overview. The existing production edit sends those changes for review.
 4. Reopen the draft and verify the saved placements, processing, image order and
    captions against the approved pack. If a draft is locked, a different
    submission owns the slot, or a store response is uncertain, retain the current

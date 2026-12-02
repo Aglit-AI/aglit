@@ -452,7 +452,7 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/pipeline-app/src/windows-process-native.cjs');
   for(const relative of ['packages/host-setup-shared','packages/types','scripts/vm/'+(platform==='mac'?'mac':'windows'),'scripts/sync','scripts/dev','scripts/install','packages/desktop-app/scripts/utils/build-info-fingerprint.js','packages/desktop-app/scripts/utils/customer-oauth-proxy-resources.cjs','packages/desktop-app/scripts/utils/pe-authenticode.cjs','packages/desktop-app/scripts/utils/windows-artifact-signing.cjs','packages/desktop-app/scripts/utils/windows-artifact-signing.ps1'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS]:['scripts/deploy'])paths.add(relative);
-  paths.add('packages/desktop-app/electron-builder.'+(platform==='mac'?'mac':'windows')+'-store.config.cjs');
+  if(platform==='mac')paths.add('packages/desktop-app/electron-builder.mac-store.config.cjs');
   paths.add('packages/desktop-app/scripts/store-package-commands.cjs');
   paths.add('packages/desktop-app/scripts/compile-store-controller.cjs');
   paths.add('packages/desktop-app/scripts/build-store-controller.cjs');
@@ -494,12 +494,10 @@ function releaseInputs(packageName,platform,readManifest){
    ]:[
    'packages/desktop-app/scripts/build-windows-profile-acl.cjs',
    'packages/desktop-app/schema/windows-store-identity.schema.json',
-   'packages/desktop-app/schema/windows-store-selection.schema.json',
    'packages/desktop-app/scripts/bundled-windows-guest.cjs',
    'packages/desktop-app/scripts/run-windows-native-compiler.cjs',
    'packages/desktop-app/scripts/windows-native-build-require.cjs',
    'packages/desktop-app/scripts/windows-store-options.cjs',
-   'packages/desktop-app/scripts/windows-store-selection.cjs',
    ]),
   ])paths.add(relative);
   for(const name of ['customer-mac-factory-consumer.schema.json','customer-mac-factory-runtime-handoff.schema.json','customer-tart-bootstrap-transport.schema.json','customer-tart-lifetime.schema.json'])
@@ -507,9 +505,8 @@ function releaseInputs(packageName,platform,readManifest){
   for(const name of ['customer-windows-guest-credential-policy.schema.json','host-generation.schema.json'])
    paths.add('packages/desktop-app/schema/'+name);
   paths.add('scripts/deploy/store-controller-toolchain.cjs');
-  for(const name of ['store-mac-review.cjs','store-package-mac.cjs','store-package-windows.cjs'])
+  for(const name of ['store-mac-review.cjs','store-package-mac.cjs'])
    paths.add('packages/desktop-app/scripts/'+name);
-  paths.add('packages/desktop-app/scripts/prepare-windows-store-submission.cjs');
   paths.add('packages/desktop-app/windows-store-identity.json');
   if(platform==='win'){
    for(const input of [
@@ -518,9 +515,8 @@ function releaseInputs(packageName,platform,readManifest){
     'scripts/build-windows-profile-acl.cjs','scripts/build-windows-openvmm-assets.cjs',
     'scripts/run-windows-native-compiler.cjs','scripts/run-windows-native-compiler.ps1',
     'scripts/windows-openvmm-pins.cjs','scripts/windows-native-build-require.cjs',
-    'schema/windows-store-identity.schema.json','schema/windows-store-selection.schema.json',
-    'scripts/windows-store-options.cjs','scripts/windows-store-selection.cjs',
-    'scripts/inspect-windows-store-package.py','scripts/create-windows-store-upload.py',
+    'schema/windows-store-identity.schema.json',
+    'scripts/windows-store-options.cjs',
     'resources/windows-store-manifest.xml','resources/installer.nsh',
     'resources/customer-windows-unattended.xml','resources/customer-windows-postinstall.cmd',
     'electron-builder.windows-controller.config.cjs',
