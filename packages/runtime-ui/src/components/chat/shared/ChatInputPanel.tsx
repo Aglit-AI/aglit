@@ -49,7 +49,6 @@ import { resolveChatInputPrimaryActionMode, shouldShowComposerVoiceAction } from
 import { notifyChatSendFailure, subscribeChatSendFailure } from './chatSendFailure';
 import { useMobileChatViewport } from './useMobileChatViewport';
 import { useMobileVoiceComposerFocus } from './useMobileVoiceComposerFocus';
-import { ResponsiveOverlaySurface } from '../../ResponsiveOverlay';
 
 type MobileChatLaunchIntentPayload = {
   type?: unknown;
@@ -224,10 +223,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     [placeholder]
   );
   const [queueDialogOpen, setQueueDialogOpen] = useState(false);
-  const [quickActionsSession, setQuickActionsSession] = useState<string>();
-  const quickActionsOpen = quickActionsSession === sessionId && !queueDialogOpen && Boolean(todo?.dialogProps?.quickActions);
   const openChecklist = () => {
-    setQuickActionsSession(undefined);
     setQueueDialogOpen(true);
     void todo?.onOpenDialogRequest?.();
   };
@@ -827,39 +823,16 @@ export const ChatInputPanel = memo(function ChatInputPanel({
           {/* Right buttons */}
           <div className="chat-input-mobile-actions flex items-center gap-1">
             {todo?.dialogProps && (
-              <div
-                className="relative inline-flex items-center"
-                onPointerEnter={event => {
-                  if (event.pointerType === 'mouse' && !queueDialogOpen && todo.dialogProps?.quickActions) {
-                    setQuickActionsSession(sessionId);
-                  }
-                }}
-                onPointerLeave={() => setQuickActionsSession(undefined)}
-                onKeyDown={event => {
-                  if (event.key === 'Escape' && quickActionsOpen) {
-                    setQuickActionsSession(undefined);
-                    event.stopPropagation();
-                  }
-                }}
-              >
-                <TodoChecklistButton
-                  todos={todo.queuedMessages}
-                  taskId={todo.taskId}
-                  humanCompletedAt={todo.humanCompletedAt}
-                  completionPending={todo.completionPending}
-                  expanded={queueDialogOpen}
-                  sizeClass={actionButtonSizeClass}
-                  iconSize={actionIconSize + 2}
-                  onClick={openChecklist}
-                />
-                {quickActionsOpen && (
-                  <div className="absolute right-0 bottom-full z-20 w-max max-w-[min(24rem,calc(100vw-8rem))] pb-2">
-                    <ResponsiveOverlaySurface className="flex !rounded-2xl flex-wrap items-center gap-2 p-2">
-                      {todo.dialogProps.quickActions}
-                    </ResponsiveOverlaySurface>
-                  </div>
-                )}
-              </div>
+              <TodoChecklistButton
+                todos={todo.queuedMessages}
+                taskId={todo.taskId}
+                humanCompletedAt={todo.humanCompletedAt}
+                completionPending={todo.completionPending}
+                expanded={queueDialogOpen}
+                sizeClass={actionButtonSizeClass}
+                iconSize={actionIconSize + 2}
+                onClick={openChecklist}
+              />
             )}
             {(isVoiceActive || shouldShowSpeakAction) && voiceModeButton}
 
