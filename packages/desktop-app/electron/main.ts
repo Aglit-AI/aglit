@@ -16,6 +16,7 @@ import { captureInterruptedComputerUseChats, initializeComputerUse, isComputerUs
 import { setComputerUseWindowMode } from './computer-use-window';
 import { getComputerUsePermissionStatus, requestComputerUsePermissions } from './computer-use-permissions';
 import { configureComputerUseTray, setDesktopTrayIdentity } from './computer-use-tray';
+import { openComputerUseSetupTerminal } from './computer-use-setup-terminal';
 import { executeComputerUseControl, COMPUTER_USE_CONTROL_PATH } from '../api/src/services/sdk/computer-use-control';
 import { configureSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../api/source-development-sdk-operator';
 import { mountSourceDevelopmentModelCatalog } from '../api/source-development-model-catalog';
@@ -5322,6 +5323,8 @@ const refreshComputerUseTrayMenu = () => {
         const result = await control({ action: 'login' }) as { opened?: boolean };
         if (result.opened === false) throw new Error('Sign-in browser did not open');
       }, 'Could not start sign-in. Run aglit init to choose a sign-in method.'),
+      finishSetup: () => run(() => openComputerUseSetupTerminal(environment ?? 'production'),
+        'Could not open setup in Terminal. Run aglit init for this installation.'),
       setAnywhereAccess: (enabled: boolean) => run(async () => {
         if (changingTrayAccess) return;
         changingTrayAccess = true;

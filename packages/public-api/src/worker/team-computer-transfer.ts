@@ -35,7 +35,6 @@ export async function transferTeamComputer(env: Env, actor: TeamDirectoryActor, 
   const input = body as Record<string, unknown>;
   if (!requestId(input.requestId) || !computerId(input.deviceId)) throw new TeamPolicyError('Invalid transfer or computer ID', 400);
   const base = { requestId: input.requestId, deviceId: input.deviceId };
-  const directory = computerTransferDirectory(env);
   if (!env.SCOPED_REMOTE_DEVICES || !env.USER_TUNNELS) throw Error('Computer registration unavailable');
 
   if (input.action === 'request' && exact(input, 'action,deviceId,publicKey,requestId,signature,sourceTeamId,targetTeamId') &&
@@ -55,11 +54,11 @@ export async function transferTeamComputer(env: Env, actor: TeamDirectoryActor, 
       if (!identity || ![source?.ownerUserId, actor.userId].includes(identity.ownerUserId) || fingerprint !== identity.publicKeyFingerprint)
         throw new TeamPolicyError('Use the computer enrolled to the source team to request the transfer', 403);
     }
-    const pending = await directory.requestComputerTransfer(actor, {
+    const result = await computerTransferDirectory(env, { action: 'request_transfer', actor, input: {
       ...base, sourceTeamId: input.sourceTeamId, targetTeamId: input.targetTeamId, fingerprint,
-    });
-    if (!pending) throw new TeamPolicyError('The source computer or destination team has changed', 409);
-    return pending;
+    } });
+    if ('receipt' in result && result.receipt) return result.receipt;
+    throw new TeamPolicyError('The source computer or destination team has changed', 409);
   }
 
   if (input.action === 'approve' && exact(input, 'action,deviceId,fingerprint,leaveSourceWithoutManager,recipientEmail,requestId') &&
@@ -68,11 +67,12 @@ export async function transferTeamComputer(env: Env, actor: TeamDirectoryActor, 
     if (!isIndividualEmail(recipientEmail)) throw new TeamPolicyError('A valid destination owner email is required', 400);
     const approval: TransferApproval = { ...base, recipientEmail, fingerprint: input.fingerprint,
       leaveSourceWithoutManager: input.leaveSourceWithoutManager };
-    const current = await directory.computerTransferApproval(actor, approval);
+    const inspected = await computerTransferDirectory(env, { action: 'inspect_transfer', actor, input: approval });
+    const current = 'transfer' in inspected ? inspected.transfer : null;
     if (!current) throw new TeamPolicyError('The source owner must approve the matching request and recipient', 403);
     if (current.status === 'approved') {
-      const receipt = await directory.approveComputerTransfer(actor, approval);
-      if (receipt) return receipt;
+      const result = await computerTransferDirectory(env, { action: 'approve_transfer', actor, input: approval });
+      if ('receipt' in result && result.receipt) return result.receipt;
       throw new TeamPolicyError('The transfer approval has expired', 409);
     }
     const source = await teamDefinition(env, current.sourceTeamId);
@@ -87,9 +87,9 @@ export async function transferTeamComputer(env: Env, actor: TeamDirectoryActor, 
     if ((published && (existing?.ownerUserId !== current.targetOwnerId || existing.publicKeyFingerprint !== current.fingerprint)) ||
         old?.devices?.some(device => device.deviceId === base.deviceId))
       throw new TeamPolicyError('Sign the source owner out on this computer and wait for its old access to be revoked', 409);
-    const approved = await directory.approveComputerTransfer(actor, approval);
-    if (!approved) throw new TeamPolicyError('The source or destination team changed, or removing its manager requires explicit consent', 409);
-    return approved;
+    const result = await computerTransferDirectory(env, { action: 'approve_transfer', actor, input: approval });
+    if ('receipt' in result && result.receipt) return result.receipt;
+    throw new TeamPolicyError('The source or destination team changed, or removing its manager requires explicit consent', 409);
   }
   throw new TeamPolicyError('Invalid computer transfer', 400);
 }

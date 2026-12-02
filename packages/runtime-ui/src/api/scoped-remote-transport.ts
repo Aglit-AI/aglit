@@ -1,4 +1,5 @@
 import { deviceFetch } from './device-channel';
+import { desktopUpdateDelay, desktopUpdateError } from '../utils/desktopUpdate';
 import { browserAccountServerRequestCredentials } from '../config/browserAccountServer';
 import { getApiUrl } from '../config/api';
 import type { SessionConversation } from '@aglit-ai/types';
@@ -263,7 +264,7 @@ async function authenticate(
       throw Object.assign(new Error('The device is not reachable right now. Check that Aglit is running on it, then retry.'),
         { status: 502, code: 'device_unreachable' });
     }
-    const response = await fetch(endpoint, {
+    const response = await deviceFetch(endpoint, {
       method: body ? 'POST' : 'GET',
       credentials: browserAccountServerRequestCredentials(), signal: AbortSignal.timeout(30_000),
       headers: { ...publicHeaders(), 'Content-Type': 'application/json',
@@ -274,6 +275,12 @@ async function authenticate(
         'X-Aglit-Remote-Session': '', 'X-Requested-With': 'XMLHttpRequest' },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
+    assertAccount();
+    const desktopRetryDelay = desktopUpdateDelay(response);
+    if (desktopRetryDelay !== null) {
+      void response.body?.cancel().catch(() => undefined);
+      throw desktopUpdateError(desktopRetryDelay);
+    }
     noteDeviceResponse(scope.deviceId, response.status);
     const payload = await responsePayload(response);
     if (requestNonce) {
@@ -512,6 +519,12 @@ async function requestScopedRemote<T>(
     return requestScopedRemote<T>(scope, path, method, body, options, authRecoveryAttempted, transientRetry + 1);
   }
   assertAccount();
+  const desktopRetryDelay = desktopUpdateDelay(response);
+  if (desktopRetryDelay !== null) {
+    if (options?.rawResponse) return response as T;
+    void response.body?.cancel().catch(() => undefined);
+    throw desktopUpdateError(desktopRetryDelay);
+  }
   if (devFlipRetryableResponse(method, response)) {
     const devFlipDelay = devFlipRetryDelay(transientRetry);
     if (devFlipDelay !== null) {

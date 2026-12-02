@@ -57,25 +57,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function allowsClarificationSpecReply(value: unknown): boolean {
+function readClarificationSpecReplies(value: unknown): string[] | null {
   if (!isRecord(value) || Object.keys(value).length !== 4 || value.version !== 1 ||
-      value.destination !== 'chat' || !Array.isArray(value.actions) || value.actions.length !== 1) return false;
+      value.destination !== 'chat' || !Array.isArray(value.actions) || value.actions.length !== 1) return null;
   const action: unknown = value.actions[0];
-  if (!isRecord(action) || Object.keys(action).length !== 2 || action.kind !== 'reply' || action.label !== 'Reply') return false;
+  if (!isRecord(action) || Object.keys(action).length !== 2 || action.kind !== 'reply' || action.label !== 'Reply') return null;
   const choices = value.suggestedReplies;
-  if (!Array.isArray(choices) || choices.length < 1 || choices.length > 4) return false;
+  if (!Array.isArray(choices) || choices.length < 1 || choices.length > 4) return null;
+  const replies: string[] = [];
   const unique = new Set<string>();
   for (const choice of choices) {
     if (typeof choice !== 'string' || !choice || choice.trim() !== choice ||
-        /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/.test(choice)) return false;
+        /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/.test(choice)) return null;
     try {
-      if (encodeURIComponent(choice).replace(/%[0-9A-F]{2}/g, ' ').length > 48) return false;
+      if (encodeURIComponent(choice).replace(/%[0-9A-F]{2}/g, ' ').length > 48) return null;
     } catch {
-      return false;
+      return null;
     }
+    replies.push(choice);
     unique.add(choice.normalize('NFC'));
   }
-  return unique.size === choices.length;
+  return unique.size === replies.length ? replies : null;
 }
 
 const hasProofImage = (data: NotificationTargetData): boolean =>
@@ -246,8 +248,9 @@ export function readMobileNotificationAction(
     return { kind: 'open_task', target: { deviceId: data.deviceId, taskId, action: actionIdentifier } };
   }
 
-  const isReply = actionIdentifier === 'reply' || actionIdentifier === 'send_clarification';
-  if (isReply && (!text || !scope)) return null;
+  const suggestion = /^reply_suggestion_([0-3])$/.exec(actionIdentifier);
+  const isReply = actionIdentifier === 'reply' || actionIdentifier === 'send_clarification' || suggestion !== null;
+  if (isReply && (!scope || (suggestion ? type !== 'task_clarification_required' : !text))) return null;
   if (!isReply && actionIdentifier !== 'view_notification' && actionIdentifier !== 'view_session') return null;
 
   if (!isReply && type === 'task_updated' && data.pipelineId !== undefined) {
@@ -291,12 +294,15 @@ export function readMobileNotificationAction(
   if (isReply) {
     if (type === 'task_clarification_required') {
       if (data.nativeQuestionRequiresChat === true || data.nativeQuestionRequiresChat === 'true') return null;
-      if (data.notificationSpec !== undefined && (data.clarificationReason === 'stalled' ||
-          !allowsClarificationSpecReply(data.notificationSpec))) return null;
+      const replies = readClarificationSpecReplies(data.notificationSpec);
+      if (data.notificationSpec !== undefined && (data.clarificationReason === 'stalled' || !replies)) return null;
+      const replyText = suggestion ? replies?.[Number(suggestion[1])] : text;
       const questionId = readNonEmptyString(data, 'nativeQuestionId');
       const requestId = readNonEmptyString(data, 'id');
-      if (questionId && requestId) return { kind: 'reply', target, text, question: { requestId, questionId } };
-      if (data.clarificationReason !== 'stalled') return null;
+      if (questionId && requestId && replyText) {
+        return { kind: 'reply', target, text: replyText, question: { requestId, questionId } };
+      }
+      if (suggestion || data.clarificationReason !== 'stalled') return null;
     }
     return { kind: 'reply', target, text };
   }

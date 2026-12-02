@@ -1,4 +1,4 @@
-import { Menu, type MenuItemConstructorOptions, type Tray } from 'electron';
+import { Menu, nativeImage, type MenuItemConstructorOptions, type Tray } from 'electron';
 
 type TrayEnvironment = 'dev' | 'staging' | null;
 
@@ -6,16 +6,38 @@ export type ComputerUseTrayState = {
   email?: string;
   anywhereAccessEnabled: boolean;
   consoleAvailable: boolean;
+  setupIncomplete: boolean;
   stagedUpdateVersion?: string;
 };
 
 type TrayActions = {
   openConsole(): void;
   signIn(): void;
+  finishSetup(): void;
   setAnywhereAccess(enabled: boolean): void;
   restartForUpdate(): void;
   quit(): void;
 };
+
+function accessIndicator(enabled: boolean) {
+  const width = 48;
+  const height = 28;
+  const pixels = Buffer.alloc(width * height * 4);
+  const track = enabled ? [72, 131, 22] : [126, 117, 112];
+  for (let row = 0; row < height; row++) {
+    for (let column = 0; column < width; column++) {
+      const centerY = row + 0.5 - height / 2;
+      const centerX = column + 0.5;
+      const edge = Math.hypot(centerX - Math.max(14, Math.min(34, centerX)), centerY);
+      const alpha = Math.max(0, Math.min(1, 14.5 - edge));
+      const knob = Math.max(0, Math.min(1, 9.5 - Math.hypot(centerX - (enabled ? 34 : 14), centerY)));
+      const offset = (row * width + column) * 4;
+      track.forEach((channel, index) => { pixels[offset + index] = Math.round(alpha * (channel + (255 - channel) * knob)); });
+      pixels[offset + 3] = Math.round(alpha * 255);
+    }
+  }
+  return nativeImage.createFromBitmap(pixels, { width, height, scaleFactor: 2 });
+}
 
 export function setDesktopTrayIdentity(tray: Tray, environment: TrayEnvironment, details = ''): void {
   const label = environment === 'staging' ? 'STAGING' : environment === 'dev' ? 'DEV' : '';
@@ -39,12 +61,15 @@ export function configureComputerUseTray(
   }
   items.push(
     { label: 'Console', enabled: state?.consoleAvailable === true && !changingAccess, click: actions.openConsole },
-    { label: 'Anywhere Access', type: 'checkbox', checked: accessEnabled,
+    { label: 'Anywhere Access', type: 'checkbox', checked: accessEnabled, icon: accessIndicator(accessEnabled),
       enabled: Boolean(state?.email) && !changingAccess, click: () => actions.setAnywhereAccess(!accessEnabled) },
     { type: 'separator' },
     { label: state?.email || (state ? 'Not signed in' : 'Account unavailable'), enabled: false },
   );
   if (!state?.email) items.push({ label: 'Sign In', click: actions.signIn });
+  if (state?.setupIncomplete) {
+    items.push({ label: 'Setup not complete. Finish setup.', click: actions.finishSetup });
+  }
   items.push({ type: 'separator' });
   if (state?.stagedUpdateVersion) {
     items.push({ label: `Restart to Update (${state.stagedUpdateVersion})`, enabled: !changingAccess, click: actions.restartForUpdate });

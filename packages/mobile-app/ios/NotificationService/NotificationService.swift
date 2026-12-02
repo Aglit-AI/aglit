@@ -165,7 +165,6 @@ class NotificationService: UNNotificationServiceExtension {
             case "tool_approval_required" where nonEmptyString(decryptedData["id"]) != nil:
                 bestAttemptContent.categoryIdentifier = decryptedData["hasApprovalResource"] as? Bool == true
                     && nonEmptyString(decryptedData["sessionId"]) != nil ? "tool_approval_resource" : "tool_approval"
-            // A question gets one Reply, as its Notifications card does.
             case "task_clarification_required":
                 let hasQuestionTarget = nonEmptyString(decryptedData["nativeQuestionId"]) != nil &&
                     nonEmptyString(decryptedData["id"]) != nil
@@ -176,8 +175,12 @@ class NotificationService: UNNotificationServiceExtension {
                     (decryptedData["notificationSpec"] == nil ? (hasQuestionTarget || isStalled) :
                         (hasQuestionTarget && !isStalled && suggestions != nil)) {
                     bestAttemptContent.categoryIdentifier = "session_reply"
-                    if let suggestions, !bestAttemptContent.body.isEmpty {
-                        bestAttemptContent.body += "\n\nSuggested replies: " + suggestions.joined(separator: " · ")
+                    if let suggestions {
+                        if Bundle.main.bundleIdentifier?.hasSuffix(".staging.NotificationServiceV2") == true {
+                            bestAttemptContent.categoryIdentifier = "session_clarification"
+                        } else if !bestAttemptContent.body.isEmpty {
+                            bestAttemptContent.body += "\n\nSuggested replies: " + suggestions.joined(separator: " · ")
+                        }
                     }
                 }
             case "task_created", "task_updated",
@@ -212,6 +215,30 @@ class NotificationService: UNNotificationServiceExtension {
         } else {
             deliver(bestAttemptContent)
         }
+    }
+
+    // The content extension reads the signed envelope again. The alert can
+    // outlive the short foreground presentation receipt.
+    func verifiedClarificationSuggestions(for request: UNNotificationRequest) -> [String]? {
+        let info = request.content.userInfo
+        guard request.trigger is UNPushNotificationTrigger,
+              let trust = currentPresentationTrust(),
+              info["_aglitClarificationAccountGeneration"] as? String == trust.generation,
+              let encrypted = extractEncryptedPayload(from: info),
+              let senderKey = encrypted["senderPublicKey"] as? String,
+              let envelope = encrypted["envelope"] as? [String: Any],
+              verifyNotificationSender(encrypted, recordReplay: false),
+              let data = decryptEnvelopeData(senderPublicKeyBase64: senderKey, envelope: envelope),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              payload["type"] as? String == "task_clarification_required",
+              payload["clarificationReason"] as? String != "stalled",
+              payload["nativeQuestionRequiresChat"] as? Bool != true,
+              nonEmptyString(payload["employeeId"]) != nil,
+              nonEmptyString(payload["sessionId"]) != nil,
+              nonEmptyString(payload["id"]) != nil,
+              nonEmptyString(payload["nativeQuestionId"]) != nil,
+              notificationAccountIsCurrent(trust.account, generation: trust.generation) else { return nil }
+        return clarificationSuggestions(from: payload["notificationSpec"])
     }
 
     private func clarificationSuggestions(from value: Any?) -> [String]? {
@@ -594,6 +621,7 @@ class NotificationService: UNNotificationServiceExtension {
                 json.removeValue(forKey: "_aglitNativePresentationReceipt")
                 json.removeValue(forKey: "_aglitForegroundPresentationToken")
                 json["_aglitVerifiedAccountHash"] = trust.account
+                json["_aglitClarificationAccountGeneration"] = trust.generation
                 json["encryptedPayload"] = encryptedPayload
                 os_log("Decryption successful", log: logger, type: .info)
                 return json

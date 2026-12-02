@@ -60,11 +60,21 @@ function signingConfiguration(file) {
   if(Object.keys(config).sort().join(',')!=='certificateSha1,keychain,profiles,teamId,version'||config.version!==1||config.teamId!==teamId||!/^[a-fA-F0-9]{40}$/.test(config.certificateSha1)||typeof config.keychain!=='string'||!path.isAbsolute(config.keychain))throw Error('Explicit original staging signer and profiles required');
   const key=fs.lstatSync(config.keychain);
   if(!key.isFile()||key.isSymbolicLink()||key.uid!==process.getuid()||key.mode&0o077)throw Error('Original private signing keychain required');
-  const bundles=[bundleId,bundleId+'.NotificationServiceV2',bundleId+'.VoiceLiveActivityV2'];
-  if(!config.profiles||Object.keys(config.profiles).sort().join(',')!==[...bundles].sort().join(','))throw Error('Exactly three staging distribution profiles required');
+  // Preserve the original three-profile descriptor for older admitted runs.
+  const originalBundleIds={
+    app:bundleId,
+    notificationService:bundleId+'.NotificationServiceV2',
+    voiceLiveActivity:bundleId+'.VoiceLiveActivityV2',
+  };
+  if(!config.profiles||Object.keys(config.profiles).sort().join(',')!==Object.values(originalBundleIds).sort().join(','))throw Error('Exact original staging distribution profiles required');
+  const bundleIds={...originalBundleIds,notificationContent:bundleId+'.NotificationContent'};
+  const profileFiles={
+    ...config.profiles,
+    [bundleIds.notificationContent]:path.join(os.homedir(),'.aglit-ai/staging/mobile-ios-notification-content.mobileprovision'),
+  };
   const profiles={};
-  for(const bundle of bundles){
-    const file=config.profiles[bundle];
+  for(const bundle of Object.values(bundleIds)){
+    const file=profileFiles[bundle];
     if(typeof file!=='string'||!path.isAbsolute(file))throw Error('Explicit installed staging profile path required');
     const stat=fs.lstatSync(file);if(!stat.isFile()||stat.isSymbolicLink()||stat.uid!==process.getuid()||stat.size>1024**2)throw Error('Original bounded local staging profile required');
     const raw=execFileSync('/usr/bin/security',['cms','-D','-i',file],{stdio:['ignore','pipe','pipe'],timeout:10000,maxBuffer:1024**2});
@@ -77,7 +87,7 @@ print(json.dumps({'name':p.get('Name'),'expiry':str(p.get('ExpirationDate')),'de
   }
   const identities=execFileSync('/usr/bin/security',['find-identity','-v','-p','codesigning',config.keychain],{encoding:'utf8',timeout:10000});
   if(!identities.toLowerCase().includes(config.certificateSha1.toLowerCase()))throw Error('Original local distribution signing identity unavailable');
-  return {...config,bundleId,bundleIds:{app:bundleId,notificationService:bundles[1],voiceLiveActivity:bundles[2]},hasDistributionProfiles:true,distributionProfiles:profiles,distributionCertificate:config.certificateSha1.toUpperCase()};
+  return {...config,bundleId,bundleIds,hasDistributionProfiles:true,distributionProfiles:profiles,distributionCertificate:config.certificateSha1.toUpperCase()};
 }
 // Cache ownership is operator policy, not frozen application source. Older
 // source snapshots must not restore an obsolete per-source compiler pool.

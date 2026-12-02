@@ -2,21 +2,28 @@ import type { DurableObjectStub } from '@cloudflare/workers-types';
 import type { TeamAccessDurableObject } from './team-access-durable-object';
 import type { TeamAccessEnv } from './team-access-state';
 import type { TeamDirectoryActor, TeamDirectoryOperation } from './account-team-directory';
+import type { TransferDirectoryOperation, TransferDirectoryResult } from './account-computer-transfers';
 import { readRequestDeviceRetirement } from './request-kv';
 import { TRANSFERRED_COMPUTER_ENROLLMENT } from './team-access-catalog-shared';
 export type { TeamDefinition } from './team-access-catalog-shared';
 
-export function computerTransferDirectory(env: TeamAccessEnv) {
+function accountDirectoryStub(env: TeamAccessEnv) {
   if (!env.TEAM_ACCESS_STATE) throw Error('Account team directory unavailable');
   return env.TEAM_ACCESS_STATE.get(env.TEAM_ACCESS_STATE.idFromName('account-teams:v1')) as unknown as DurableObjectStub<TeamAccessDurableObject>;
 }
 
 /** Definitions are account registrations. Deployment inventory never supplies teams. */
 export async function accountTeamDirectory(env: TeamAccessEnv, operation: TeamDirectoryOperation) {
-  const teams = await computerTransferDirectory(env).directory(operation);
+  const teams = await accountDirectoryStub(env).directory(operation);
   if (!Array.isArray(teams) || teams.length > 100) throw Error('Account team directory limit exceeded');
   return teams;
 }
+export async function computerTransferDirectory(env: TeamAccessEnv, operation: TransferDirectoryOperation): Promise<TransferDirectoryResult> {
+  const result = await accountDirectoryStub(env).directory(operation);
+  if (!result || Array.isArray(result)) throw Error('Invalid computer transfer directory result');
+  return result;
+}
+
 // Every device-signed request checks retirement against the single account directory.
 // Retirement is permanent (rows are only inserted; a retired device needs a fresh
 // enrollment), so a retired answer is kept, which can only deny. A not-retired answer is
@@ -32,7 +39,7 @@ export async function retiredEnrollment(env: TeamAccessEnv, ownerId: string, dev
   const namespace = env.TEAM_ACCESS_STATE;
   const checkKey = fingerprint === undefined ? key : key + '\n' + fingerprint;
   const teamId = await readRequestDeviceRetirement(namespace, checkKey, () => {
-    const registry = computerTransferDirectory(env);
+    const registry = accountDirectoryStub(env);
     return fingerprint === undefined
       ? registry.retiredEnrollment(ownerId, deviceId)
       : registry.retiredEnrollment(ownerId, deviceId, fingerprint);

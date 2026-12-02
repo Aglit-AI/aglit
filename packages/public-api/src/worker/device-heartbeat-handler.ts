@@ -1,6 +1,7 @@
 import type { Context } from 'hono';
 import type { RemoteAccessApiVariables } from './remote-access-api-worker';
 import { deviceTelemetryKey, isDeviceHeartbeat, loadDeviceTelemetry } from './device-telemetry';
+import { announceDesktopUpdate } from './device-update-lease';
 import { writeCurrentDeviceTelemetry, type DeviceTelemetryStoreEnv } from './device-telemetry-store';
 
 export const handleDeviceHeartbeat = async (
@@ -18,8 +19,21 @@ export const handleDeviceHeartbeat = async (
   } catch {
     return c.json({ error: 'invalid_device_telemetry' }, 400);
   }
-  if (!isDeviceHeartbeat(payload)) return c.json({ error: 'invalid_device_telemetry' }, 400);
   const kv = c.env.SCOPED_REMOTE_DEVICES;
+  if (payload && typeof payload === 'object' && !Array.isArray(payload) &&
+      Object.keys(payload).length === 1 && 'runtimeStatus' in payload &&
+      payload.runtimeStatus === 'desktop_updating') {
+    if (!kv) return c.json({ error: 'device_update_status_unavailable' }, 503);
+    try {
+      if (!await announceDesktopUpdate(kv, auth, c.req.header('x-aglit-request-timestamp') ?? '')) {
+        return c.json({ error: 'invalid_device_update_announcement' }, 400);
+      }
+      return c.json({ success: true });
+    } catch {
+      return c.json({ error: 'device_update_status_unavailable' }, 503);
+    }
+  }
+  if (!isDeviceHeartbeat(payload)) return c.json({ error: 'invalid_device_telemetry' }, 400);
   if (!kv) return c.json({ error: 'device_telemetry_unavailable' }, 503);
   // Signed sample time, not arrival time: replay never refreshes lastSeen.
   const lastSeen = c.req.header('x-aglit-request-timestamp')!;

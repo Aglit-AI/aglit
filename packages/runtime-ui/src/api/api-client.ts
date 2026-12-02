@@ -1,4 +1,5 @@
 import { deviceFetch } from './device-channel';
+import { desktopUpdateDelay, desktopUpdateError } from '../utils/desktopUpdate';
 import { browserAccountServerRequestCredentials } from '../config/browserAccountServer';
 import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
 import { isPrivateNativeRuntimeView } from './private-native-runtime';
@@ -592,6 +593,12 @@ class ApiClient {
       if (isRemoteSessionMode) assertRequestScope();
       let response = await deviceFetch(requestUrl, fetchOptions);
       if (isRemoteSessionMode) assertRequestScope();
+      const desktopRetryDelay = desktopUpdateDelay(response);
+      if (desktopRetryDelay !== null) {
+        if (request.rawResponse) return response as unknown as T;
+        void response.body?.cancel().catch(() => undefined);
+        throw desktopUpdateError(desktopRetryDelay);
+      }
       if (isRemoteSessionMode && !isPublicAuthPath) {
         response = await decodeRemoteHttpResponse(response, {
           requestNonce: headers['x-aglit-request-nonce'] ?? headers['X-Aglit-Request-Nonce'] ?? '',
