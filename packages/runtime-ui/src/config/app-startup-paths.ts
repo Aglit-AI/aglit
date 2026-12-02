@@ -6,6 +6,7 @@ export const resolveInitialLocalView = (pathname: string): View | undefined => {
   switch (pathname) {
     case '/':
     case '/projects':
+    case '/setup/local-employee':
       return 'new-chat';
     case '/home':
       return 'home';
@@ -15,8 +16,6 @@ export const resolveInitialLocalView = (pathname: string): View | undefined => {
       return 'tasks';
     case '/skills':
       return 'skills';
-    case '/setup/local-employee':
-      return 'local-employee-setup';
     case '/apps':
       return 'apps';
     case '/browser':

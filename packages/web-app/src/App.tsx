@@ -483,7 +483,9 @@ function App() {
     new URLSearchParams(window.location.search).get('login')!=='1'&&
     !matchRemoteBrowserRoute(window.location.pathname)&&!window.location.pathname.startsWith('/remote-access/');
   if(nativeHost&&window.location.pathname!=='/setup/local-employee')return <HardDocumentRedirect to="/setup/local-employee"/>;
-  if(typeof window!=='undefined'&&window.location.pathname==='/setup/local-employee')return <Suspense fallback={APP_ROUTE_FALLBACK}><CustomerHostConsolePage/></Suspense>;
+  if(typeof window!=='undefined'&&window.location.pathname==='/setup/local-employee')return nativeHost
+    ? <Suspense fallback={APP_ROUTE_FALLBACK}><CustomerHostConsolePage/></Suspense>
+    : <HardDocumentRedirect to="/"/>;
   return (
     <Router>
       <AnalyticsListener />

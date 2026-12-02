@@ -8,13 +8,11 @@ import { detectMobileEmbed } from '@/utils/mobileEmbed';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useRecentConversationsPreload } from '@/hooks/useRecentConversationsPreload';
 import { getRememberedProjectsHost, runRouteTransition } from '@/utils/appNavigation';
-import { isRemoteScopedLocation } from '@/utils/remoteScopedNavigation';
-import { getDesktopVmSetupBridge } from '../setup/customerSetupBridge';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 
 import { isBrowserHostedAppHostname } from '@aglit-ai/types';
-import { FolderOpen, ListTodo, Menu, Monitor, Plus, Search, SquarePen, User, Users } from 'lucide-react';
+import { FolderOpen, ListTodo, Menu, Plus, Search, SquarePen, User, Users } from 'lucide-react';
 import { requestConversationSearch } from '@/utils/conversationSearchHandoff';
 import { ChatSearchInput } from '../chat/search/ChatSearchInput';
 
@@ -76,16 +74,6 @@ export function EmployeePageHeader({
   const previewDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const account = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const { user } = useAuth();
-  const localVmMenu = Boolean(user?.email && isElectronDesktopContext() && !isRemoteScopedLocation());
-  const [vmMenuReady, setVmMenuReady] = useState(false);
-  useEffect(() => {
-    let current = true;
-    setVmMenuReady(false);
-    if (localVmMenu) void getDesktopVmSetupBridge()?.available().then(ready => {
-      if (current) setVmMenuReady(ready);
-    }).catch(() => {});
-    return () => { current = false; };
-  }, [localVmMenu]);
   const isConsoleWeb = typeof window !== 'undefined' && isBrowserHostedAppHostname(window.location.hostname)
     && !isElectronDesktopContext() && !detectMobileEmbed();
   const chatsMenuRef = useRef<HTMLButtonElement | null>(null);
@@ -177,18 +165,6 @@ export function EmployeePageHeader({
       id: 'projects', label: 'Projects', icon: <FolderOpen className="h-4 w-4" aria-hidden="true" />,
       href: '/projects',
       run: () => navigateTo('/projects'),
-    });
-  }
-  if (localVmMenu && vmMenuReady) {
-    moreItems.push({
-      id: 'virtual-machines', label: 'Virtual machines',
-      icon: <Monitor className="h-4 w-4" aria-hidden="true" />,
-      // Route in place: a document reload re-enters startup before auth settles
-      // and the setup view was redirected back to New chat.
-      run: () => {
-        window.history.pushState(window.history.state, '', '/setup/local-employee');
-        window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
-      },
     });
   }
 

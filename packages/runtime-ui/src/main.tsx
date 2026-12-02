@@ -1,7 +1,7 @@
 import './config/legacy-code-route';
 import { isStandaloneServer } from './config/standaloneServer';
 import { remoteSecurityBridge } from './utils/remoteSecurityBridge';
-import { getDesktopVmSetupBridge } from './components/setup/customerSetupBridge';
+import { getCustomerLocalSetupBridge } from './components/setup/customerSetupBridge';
 import { installMobileDevRefresh } from './config/mobile-dev-refresh';
 import { mobileNativeRuntimeBridge, privateNativeRuntimeBridge } from './api/private-native-runtime';
 import { startStartupTiming, reportStartupTiming } from './utils/startupTiming';
@@ -114,7 +114,7 @@ const isRemotePageMode =
   isRemoteBrowserRoutePath(startupPathname);
 const isLocalEmployeeSetupPath = startupPathname === '/setup/local-employee';
 const isNativeSetupMode = isLocalEmployeeSetupPath
-  ? isRemotePageMode || !getDesktopVmSetupBridge()
+  ? Boolean(getCustomerLocalSetupBridge())
   :
   (Boolean(mobileNativeRuntimeBridge() || privateNativeRuntimeBridge()) &&
     !startupSearchParams.has('cloud') && startupSearchParams.get('login') !== '1' &&
