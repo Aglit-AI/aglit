@@ -7013,7 +7013,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     persistedTaskMetadata?.status !== 'completed' && persistedTaskMetadata?.status !== 'cancelled' && hasPendingTodos ? (
       <TaskContinueSuggestion
         key={JSON.stringify([effectiveRemoteDeviceId, employeeId, settingsSessionId])}
-        disabled={effectiveLoading || localSendPending || modelSavePending || isConnectionDegraded}
+        available={!localSendPending && !modelSavePending && !isConnectionDegraded}
         onSend={async clientMessageId => {
           const deviceId = resolveSessionActionDeviceId(sessionForTimeline, null, effectiveRemoteDeviceId);
           if ((runtimeAPI.hasScopedRemoteContext() || runtimeAPI.isSharedRemoteContext()) && !deviceId) {

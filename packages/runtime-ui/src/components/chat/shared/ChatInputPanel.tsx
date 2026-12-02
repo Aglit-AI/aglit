@@ -691,7 +691,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               }
             />);
   const suggestionsRow = showSuggestionsRow ? (
-    <div className="min-w-0 [&:hover>.aglit-horizontal-scrollbar]:opacity-100 [&>.aglit-horizontal-scrollbar:disabled]:hidden">
+    <div className="min-w-0 [&:not(:has(button))]:hidden [&:hover>.aglit-horizontal-scrollbar]:opacity-100 [&>.aglit-horizontal-scrollbar:disabled]:hidden">
       <div ref={suggestionsRef} className="-mx-1 overflow-x-auto overscroll-x-contain bg-transparent pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Suggested follow-ups" role="region" tabIndex={0}>
       <div className="flex w-max flex-nowrap items-center gap-2 px-1">
         {suggestedFollowUpAction}
