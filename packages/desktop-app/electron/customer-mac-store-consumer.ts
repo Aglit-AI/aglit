@@ -401,6 +401,22 @@ export class CustomerMacStoreConsumer {
     const limits={...customerVmResourceLimits(os.cpus().length,os.totalmem()),cpuMin:2,memoryMinMiB:4096};
     return{values:parseCustomerVmResources({cpuCount:c.cpuCount,memoryMiB:Number(c.memoryBytes)/1048576,display:{width:c.displayWidth,height:c.displayHeight}},limits),
       limits,stopped:!this.vm,editable:false,revision:1,changeUnavailableReason:'native-restart-recovery-unavailable' as const};}
+  async openDesktopView(){
+    const vm=this.vm, launched=this.vmRecord;
+    if(this.deps.admission.mode!=='desktop'||!vm||!launched?.configurationSha256)throw denied();
+    // Setup may update the enrollment record while this console is opening.
+    // Bind to the native VM occurrence and its unchanged hardware configuration.
+    const assertDisplayOwner=async()=>{
+      const saved=await this.current();
+      if(!saved||saved.nativeVmId!==launched.nativeVmId||saved.configurationSha256!==launched.configurationSha256||
+        this.vm!==vm||this.signal().aborted)throw denied();
+    };
+    await assertDisplayOwner();
+    await vm.ready;
+    await assertDisplayOwner();
+    await vm.openView();
+    await assertDisplayOwner();
+  }
   async openSetup(){const record=await this.current();if(!record)throw denied();await this.start(record);return{vmId:record.vmId}}
   private developmentClosing?:{record:string;vm:CustomerMacStoreVm;issued:boolean};
   async coldCloseOriginal(record:Readonly<MacStoreGuestRecord>,shutdown:(issued:()=>void)=>Promise<void>){

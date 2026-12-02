@@ -1829,22 +1829,27 @@ export function createSystemRouter(
     }
   );
 
+  const updateAnywhereAccess = async (body: unknown, beforeApply?: (owner: { userId: string; deviceId?: string }) => Promise<void>) => {
+    const { changeAnywhereAccessSetting } = await import('../services/remote/anywhere-access-setting');
+    const storage = deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
+    return changeAnywhereAccessSetting(body, {
+      account: resolveAnywhereAccessSession,
+      // A VM computer binds its registration owner exactly like this machine.
+      computerUse: process.argv.includes('--computer-use') || process.argv.includes('--aglit-mini-computer-cli'),
+      deviceId: () => container.resolve<RemoteAccessService>('RemoteAccessService').getRegisteredDeviceId(),
+      owner: () => storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner'),
+      rememberOwner: owner => storage.put('computer-use', 'registration-owner', owner),
+      beforeApply,
+      apply: applyAnywhereAccessSetting,
+    });
+  };
+
   const updateAnywhereAccessHandler = createTypedHandler<'/system/settings/anywhere-access', 'put'>(
     async (req, res) => {
       try {
-        const { changeAnywhereAccessSetting, AnywhereAccessSettingError } = await import('../services/remote/anywhere-access-setting');
-        const storage = deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
+        const { AnywhereAccessSettingError } = await import('../services/remote/anywhere-access-setting');
         try {
-          const result = await changeAnywhereAccessSetting(req.body, {
-            account: resolveAnywhereAccessSession,
-            // A VM computer binds its registration owner exactly like this machine.
-            computerUse: process.argv.includes('--computer-use') || process.argv.includes('--aglit-mini-computer-cli'),
-            deviceId: () => container.resolve<RemoteAccessService>('RemoteAccessService').getRegisteredDeviceId(),
-            owner: () => storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner'),
-            rememberOwner: owner => storage.put('computer-use', 'registration-owner', owner),
-            apply: applyAnywhereAccessSetting,
-          });
-          res.json(result);
+          res.json(await updateAnywhereAccess(req.body));
         } catch (error) {
           if (error instanceof AnywhereAccessSettingError)
             return res.status(error.status).json({ success: false, error: error.message });
@@ -1857,7 +1862,7 @@ export function createSystemRouter(
     }
   );
 
-  registerComputerUseAccessControl(updateAnywhereAccessHandler);
+  registerComputerUseAccessControl(updateAnywhereAccess);
 
   const updateRemoteDesktopTailnetOnly = async (req: Request, res: Response) => {
     if (typeof req.body?.tailnetOnly !== 'boolean' || Object.keys(req.body).length !== 1) {

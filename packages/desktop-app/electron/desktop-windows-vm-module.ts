@@ -15,6 +15,7 @@ import { CUSTOMER_WINDOWS_ISO_SHA256 } from './customer-windows-acquisition';
 import { CustomerWindowsGuestRuntime } from './customer-windows-guest-runtime';
 import { CustomerWindowsOpenVmmCustody } from './customer-windows-openvmm-custody';
 import { admitDesktopWindowsVm } from './desktop-windows-vm-runtime';
+import { showDesktopWindowsVmConsole } from '../controller-dev/windows-installer-console';
 import { describeVmErrorChain, userFacingVmMessage } from './vm-error-chain';
 
 const success = <T>(value: T): VmResult<T> => ({ ok: true, value });
@@ -57,8 +58,7 @@ export function createDesktopWindowsVmModule(input: {
   function window() {
     input.assertRuntime();
     const owner = input.getWindow();
-    if (!owner || owner.isDestroyed() || !owner.isVisible()) throw Error('Open Desktop to approve Windows VM setup');
-    return owner;
+    return owner && !owner.isDestroyed() && owner.isVisible() ? owner : null;
   }
 
   async function open(computer: VmComputer, create = false): Promise<Context | null> {
@@ -96,12 +96,14 @@ export function createDesktopWindowsVmModule(input: {
         catch (error) {
           if (!(error instanceof Error) || !error.message.startsWith('Microsoft needs confirmation')) throw error;
           const owner = window();
-          const picked = await dialog.showOpenDialog(owner, {
+          const picker: Electron.OpenDialogOptions = {
             title: 'Choose the Windows ISO for this virtual machine',
             properties: ['openFile'],
             filters: [{ name: 'Windows installation image', extensions: ['iso'] }],
-          });
-          if (owner !== window() || picked.canceled || picked.filePaths.length !== 1) return null;
+          };
+          const picked = await (owner ? dialog.showOpenDialog(owner, picker) : dialog.showOpenDialog(picker));
+          assertRuntime();
+          if (owner?.isDestroyed() || picked.canceled || picked.filePaths.length !== 1) return null;
           file = await rememberCustomerWindowsIso({ ...options, file: picked.filePaths[0] });
         }
         assertRuntime();
@@ -130,12 +132,14 @@ export function createDesktopWindowsVmModule(input: {
 
   async function consent(computer: VmComputer) {
     const owner = window();
-    const decision = await dialog.showMessageBox(owner, {
+    const options: Electron.MessageBoxOptions = {
       type: 'question', title: 'Set up Windows virtual machine', message: `Set up “${computer.name}”?`,
       detail: 'Review the Microsoft license terms and continue only if you are licensed to install Windows in this virtual machine. Aglit installs Windows and its guest software and enables automatic sign-in inside the virtual machine.',
       buttons: ['Cancel', 'Continue'], defaultId: 0, cancelId: 0, noLink: true,
-    });
-    if (owner !== window() || decision.response !== 1) throw Error('Windows VM setup canceled');
+    };
+    const decision = await (owner ? dialog.showMessageBox(owner, options) : dialog.showMessageBox(options));
+    input.assertRuntime();
+    if (owner?.isDestroyed() || decision.response !== 1) throw Error('Windows VM setup canceled');
   }
 
   async function connect(computer: VmComputer, provision: boolean): Promise<VmResult> {
@@ -207,6 +211,47 @@ export function createDesktopWindowsVmModule(input: {
     inspect,
     provision: computer => connect(computer, true),
     start: computer => connect(computer, false),
+    async initializeGuest(computer) {
+      try {
+        const context = await open(computer);
+        if (!context || await context.custody.readControlState() !== 'running') throw Error('Original running VM required');
+        const signal = AbortSignal.timeout(35 * 60_000);
+        // Provisioning already runs this exact script. Reuse that checkpoint
+        // when the enrolled runtime still answers; otherwise use the original
+        // guest startup script to resume the same installation.
+        const checkpoint = await context.runtime.activationCheckpoint();
+        if (checkpoint?.state !== 'installed') {
+          const result = await context.runtime.installCliApplication(signal);
+          if (result.state !== 'installed') throw Error('Original Windows guest setup incomplete');
+          await context.runtime.recordActivation('installed');
+        }
+        if ((await context.runtime.readNativeReadiness('status', signal)).state === 'revoked')
+          throw Error('Original Windows guest setup incomplete');
+        return success(undefined);
+      } catch (error) {
+        console.error(`[Desktop Windows VM] Guest setup failed: ${describeVmErrorChain(error)}`);
+        return failed(userFacingVmMessage(error) ?? 'Windows guest setup is incomplete. Check the original guest and retry.');
+      }
+    },
+    async view(computer) {
+      try {
+        const context = await open(computer);
+        if (!context) throw Error('Original VM unavailable');
+        await showDesktopWindowsVmConsole(await context.custody.desktopConsole());
+        return success(undefined);
+      } catch (error) {
+        return failed(userFacingVmMessage(error) ?? 'The original Windows console is unavailable. Check that this VM is running on this host.');
+      }
+    },
+    async ssh(computer) {
+      try {
+        const context = await open(computer);
+        if (!context) throw Error('Original VM unavailable');
+        const owner = await context.runtime.readHostControlOwner();
+        if (owner.guestHardwareId !== computer.id) throw Error('Original guest identity changed');
+        return success(await context.custody.desktopSsh());
+      } catch { return failed('The original Windows SSH connection is unavailable. Start this VM before connecting.'); }
+    },
     async stop(computer) {
       try {
         const context = await open(computer);

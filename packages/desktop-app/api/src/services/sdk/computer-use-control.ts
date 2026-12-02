@@ -1,15 +1,16 @@
-import type { Request, Response } from 'express';
-import { computerControlFields, executeComputerCatalogControl, validateComputerControlFields } from '../computers/control';
+import { computerControlFields, executeComputerCatalogControl, validateComputerControlFields, vmCliControlFields } from '../computers/control';
 
 // This dispatcher is called ONLY after the existing native SDK handshake. It is
 // deliberately absent from RouteRegistry, HTTP and remote/tool discovery.
 export const COMPUTER_USE_CONTROL_PATH = '/computer-use/control';
-type Handler = (request: Request, response: Response) => Promise<unknown>;
+type AccessOwnerCheck = (owner: { userId: string; deviceId?: string }) => Promise<void>;
+type NativeAccessControl = (body: unknown, check?: AccessOwnerCheck) => Promise<unknown>;
 type NativeControl = (input: Record<string, string>, permissionSignal?: AbortSignal) => Promise<unknown>;
 type State = {
-  accessControl?: Handler;
+  accessControl?: NativeAccessControl;
   nativeControl?: NativeControl;
-  miniComputerControl?: (input: Record<string, string>) => Promise<unknown>;
+  vmCliControl?: NativeControl;
+  miniComputerControl?: NativeControl;
   commandTail: Promise<unknown>;
   retiring: boolean;
 };
@@ -17,8 +18,17 @@ type State = {
 const registry = globalThis as typeof globalThis & { __aglitComputerUseControlV1?: State };
 const state = registry.__aglitComputerUseControlV1 ??= { commandTail: Promise.resolve(), retiring: false };
 
-export function registerComputerUseAccessControl(handler: Handler): void {
+export function registerComputerUseAccessControl(handler: NativeAccessControl): void {
   state.accessControl = handler;
+}
+
+export function enableNativeComputerUseAccess(requireTwoFactor: boolean, check: AccessOwnerCheck): Promise<unknown> {
+  if (!state.accessControl) throw Error('The local Anywhere Access setting is unavailable.');
+  return state.accessControl({ enableAnywhereAccess: true, ...(requireTwoFactor ? { requireTwoFactor: true } : {}) }, check);
+}
+
+export function registerVmCliNativeControl(handler: NativeControl): void {
+  state.vmCliControl = handler;
 }
 
 export function registerComputerUseNativeControl(handler: NativeControl): void {
@@ -27,8 +37,8 @@ export function registerComputerUseNativeControl(handler: NativeControl): void {
 /** Account, registration and team actions every computer runs from its own runtime
  * (electron/computer-account-control.ts), on this machine and on a VM computer. */
 export const COMPUTER_ACCOUNT_ACTIONS: readonly string[] = ['login', 'account-server', 'account-sign-out', 'account-reset', 'register-local-device', 'enable', 'disable',
-  'open-teams', 'teams', 'register-team', 'setup-team', 'enroll-team', 'invite'];
-export function registerMiniComputerNativeControl(handler: (input: Record<string,string>)=>Promise<unknown>):void {
+  'open-teams', 'teams', 'register-team', 'setup-team', 'enroll-team', 'invite', 'remote-codes'];
+export function registerMiniComputerNativeControl(handler: NativeControl):void {
   if (!process.argv.includes('--aglit-mini-computer-cli') || process.env.AGLIT_LOCAL_GUEST !== '1')
     throw Error('Original CLI mini computer runtime required');
   state.miniComputerControl = handler;
@@ -39,6 +49,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   const input = value as Record<string, string>;
   const fields: Record<string, string[]> = {
     ...computerControlFields,
+    ...vmCliControlFields,
     'projects-mount-source': ['project_id'], 'projects-list': ['teamId'], 'projects-register': ['path','name','teamId'], 'projects-rename': ['path','name','teamId'], 'projects-remove': ['path','teamId'],
     'capture-display': [],
     'devices-list': [], 'devices-verify': ['device_id', 'challenge_id', 'code'],
@@ -52,10 +63,13 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'models-grant': ['connection_id','device_id','identity_fingerprint'], 'models-revoke': ['connection_id','device_id','identity_fingerprint'],
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
     'models-test': ['connection_id', 'model_id', 'harness'],
-    'register-local-device': [], enable: ['requireTwoFactor'], disable: [], teams: [], 'open-teams': [], 'setup-team': ['name', 'teamId'], 'register-team': ['teamId', 'sourceTeamId', 'deviceId', 'accountEmail'], 'enroll-team': ['teamId', 'codes'], pipelines: [], 'open-pipelines': [], invite: ['teamId', 'email'], uninstall: [],
+    'register-local-device': [], enable: ['requireTwoFactor'], disable: [], teams: [], 'open-teams': [], 'setup-team': ['name', 'teamId'], 'register-team': ['teamId', 'sourceTeamId', 'deviceId', 'accountEmail'],
+    'enroll-team': ['teamId', 'codes'], pipelines: [], 'open-pipelines': [], invite: ['teamId', 'email'], uninstall: [],
   };
   if (typeof input.action !== 'string' || !Object.hasOwn(fields, input.action) || Object.keys(input).some(key => key !== 'action' && !fields[input.action].includes(key)))
     throw new Error('Unknown Computer Use command or field');
+  if (Object.hasOwn(vmCliControlFields, input.action) && Object.values(input).some(value => typeof value !== 'string'))
+    throw Error('VM command fields must be strings.');
   if (Object.hasOwn(computerControlFields, input.action)) validateComputerControlFields(input);
   if (input.action.startsWith('devices-') && !['devices-list', 'devices-verify'].includes(input.action)) {
     const { deviceRequest } = require('../../../../../cli/src/devices.cjs');
@@ -158,13 +172,13 @@ export function executeComputerUseControl(request: ControlRequest, clientSignal?
   // Status and discovery can run independently of commands that change desktop
   // settings. Catalog discovery can wait on providers and remote devices.
   const action = (request.body as { action?: string })?.action;
-  if (action === 'status' || action === 'update-status' || action === 'remote-codes' || action === 'models-list' || action === 'teams') {
+  if (action && ['status','update-status','remote-codes','models-list','teams','vm-list','vm-view','vm-ssh'].includes(action)) {
     if (state.retiring) return Promise.reject(new Error('Computer Use is uninstalling'));
     return dispatch(request);
   }
   const command = state.commandTail.then(async () => {
     if (state.retiring) throw new Error('Computer Use is uninstalling');
-    const permissionSignal = action === 'permissions' ? clientSignal : undefined;
+    const permissionSignal = action === 'permissions' || action === 'enable' ? clientSignal : undefined;
     permissionSignal?.throwIfAborted();
     const result = await dispatch(request, action === 'update-prepare' ? clientSignal : permissionSignal);
     if (action === 'uninstall') state.retiring = true;
@@ -196,7 +210,9 @@ async function dispatch(request: ControlRequest, permissionSignal?: AbortSignal)
     return getDevicePipelineRuntime().readNativeCliAcceptanceProjection({runId:input.run_id,sourceCommit:input.source});
   }
   const { nativeControl, accessControl } = state;
-  if (Object.hasOwn(computerControlFields, String((request.body as { action?: unknown } | undefined)?.action))) {
+  const localAction = String((request.body as { action?: unknown } | undefined)?.action);
+  const vmCli = Object.hasOwn(vmCliControlFields, localAction);
+  if (vmCli || Object.hasOwn(computerControlFields, localAction)) {
     if (state.miniComputerControl || process.env.AGLIT_LOCAL_GUEST === '1' || process.env.AGLIT_MANAGED_DEVICE === '1')
       throw Error('The computers catalog is only available in the owning Desktop runtime.');
     if (request.method !== 'POST' || request.path !== COMPUTER_USE_CONTROL_PATH ||
@@ -204,7 +220,10 @@ async function dispatch(request: ControlRequest, permissionSignal?: AbortSignal)
       [request.params, request.headers].some(value => value !== undefined &&
         (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length)))
       throw Error('Invalid native computers request');
-    return executeComputerCatalogControl(validateComputerUseInput(request.body));
+    const input = validateComputerUseInput(request.body);
+    if (!vmCli) return executeComputerCatalogControl(input);
+    if (!state.vmCliControl) throw Error('VM management requires the local Desktop runtime with native VM support.');
+    return state.vmCliControl(input);
   }
   if (state.miniComputerControl) {
     if (request.method !== 'POST' || request.path !== COMPUTER_USE_CONTROL_PATH ||
@@ -215,7 +234,7 @@ async function dispatch(request: ControlRequest, permissionSignal?: AbortSignal)
     // A VM computer signs in, registers and joins teams from its own runtime, like this machine.
     if (!['status','update-status','update-prepare','update-accept',...COMPUTER_ACCOUNT_ACTIONS].includes(input.action))
       throw Error('This command is not available on a VM computer');
-    return state.miniComputerControl(input);
+    return state.miniComputerControl(input, permissionSignal);
   }
   if (!process.argv.includes('--computer-use') || process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_LOCAL_GUEST === '1' || !nativeControl || !accessControl)
     throw new Error('This runtime is not an initialized Computer Use installation');

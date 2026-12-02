@@ -31,7 +31,7 @@ export function createComputerAccountControl(deps: {
   storage: FileStorageManager;
   settings: SystemSettingsService;
   remote: RemoteAccessService;
-  status: () => Promise<unknown>;
+  status: () => Promise<Record<string, unknown>>;
   /** "This machine" requires its control permissions before Anywhere Access; a VM's are granted by its setup. */
   permissions?: () => Promise<unknown>;
 }) {
@@ -95,7 +95,17 @@ export function createComputerAccountControl(deps: {
     await storage.delete('computer-use', 'registration-owner');
   };
 
-  async function run(input: Record<string, string>): Promise<unknown> {
+  async function accessOwner() {
+    const { origin, session, credentials } = await requireApplicationAuthorization(storage);
+    const deviceId = await remote.getRegisteredDeviceId();
+    const owner = await storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
+    if (owner && (owner.userId !== session.user.id || owner.deviceId !== deviceId))
+      throw Error('Sign in as this Computer Use installation owner before changing remote access.');
+    return { email: session.user.email, userId: session.user.id, deviceId,
+      key: JSON.stringify([origin, session.user.id, credentials.sessionId, deviceId]) };
+  }
+
+  async function run(input: Record<string, string>, approvalSignal?: AbortSignal): Promise<unknown> {
     switch (input.action) {
       case 'account-sign-out': {
         await account();
@@ -167,14 +177,40 @@ export function createComputerAccountControl(deps: {
       case 'register-local-device':
         return require('./computer-use-local-device-registration.cjs').registerLocalDevice({ account, settings, storage, status });
       case 'enable': {
-        await account();
+        const original = await accessOwner();
         const permissions = await deps.permissions?.() as { supported?: boolean; screenRecording?: string; accessibility?: string } | undefined;
         if (permissions?.supported && (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted'))
-          throw new Error('Anywhere Access needs Screen Recording and Accessibility. Allow Aglit in System Settings → Privacy & Security, then run aglit enable again');
-        const result = await BaseRouter.handleApiRequest({ method: 'PUT', path: '/system/settings/anywhere-access',
-          body: { enableAnywhereAccess: true, ...(input.requireTwoFactor === 'true' ? { requireTwoFactor: true } : {}) } }, { isIpc: true }) as { success?: boolean; error?: string };
+          throw new Error('Anywhere Access needs Screen Recording and Accessibility. Allow Aglit in System Settings → Privacy & Security, then run aglit access enable again.');
+        if ((await settings.getSettings()).enableAnywhereAccess === true) return status();
+        if (!approvalSignal) throw Error('Enable Anywhere Access from the local Aglit terminal.');
+        const { confirmNativeAccessChange } = await import('../api/src/services/sdk/native-access-review');
+        const beforeDecision = async () => {
+          approvalSignal.throwIfAborted();
+          if ((await accessOwner()).key !== original.key)
+            throw Error('The signed-in account or registered computer changed during approval.');
+          approvalSignal.throwIfAborted();
+        };
+        const approved = await confirmNativeAccessChange({ enable: true, email: original.email, settings,
+          approvalId: randomUUID(), beforeDecision, signal: approvalSignal });
+        if (!approved) return { ...await status(), requiresLocalApproval: true };
+        const { enableNativeComputerUseAccess } = await import('../api/src/services/sdk/computer-use-control');
+        const result = await enableNativeComputerUseAccess(input.requireTwoFactor === 'true', async owner => {
+          if (owner.userId !== original.userId || owner.deviceId !== original.deviceId)
+            throw Error('The accepted approval belongs to a different account or computer.');
+          await beforeDecision();
+        }) as { success?: boolean; error?: string };
         if (result?.success !== true) throw Error(result?.error || 'Anywhere Access change failed');
         return status();
+      }
+      case 'remote-codes': {
+        await accessOwner();
+        const summary = await container.resolve(RemoteSessionService).getSummary({ includeCodes: true });
+        const now = Date.now();
+        return { twoFactorRequired: await settings.isAnywhereAccessTwoFactorRequired(),
+          codes: summary.challenges.filter(challenge => challenge.status === 'pending' && typeof challenge.code === 'string' &&
+            /^[0-9]{4,12}$/.test(challenge.code) && Date.parse(challenge.expiresAt) > now)
+            .map(({ challengeId, code, deviceLabel, userEmail, userAgentSummary, expiresAt }) =>
+              ({ challengeId, code, deviceLabel, userEmail, userAgentSummary: userAgentSummary ?? null, expiresAt })) };
       }
       case 'disable': {
         const result = await BaseRouter.handleApiRequest({ method: 'PUT', path: '/system/settings/anywhere-access',

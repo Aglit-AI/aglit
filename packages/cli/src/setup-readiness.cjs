@@ -11,7 +11,7 @@ async function verifySetup(control, {name, connectionId, anywhereAccess = false,
   if (permissions?.supported && (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted'))
     throw Error('Screen Recording or Accessibility permission is missing. Grant it in System Settings and rerun aglit init.');
   if (anywhereAccess && (!state.email || state.enabled !== true || state.connected !== true || !state.deviceId))
-    throw Error('Anywhere Access is not connected. Complete sign-in and approve Anywhere Access in desktop settings, then rerun aglit init.');
+    throw Error('Anywhere Access is not connected. Complete sign-in and use aglit access enable, then rerun aglit init.');
   const selection = deferModelCheck ? null : (await listModelConnections(control, localOnly)).selection;
   const modelDeferred = !selection || allowUnavailableDiscovery && selection.status === 'discovery-unavailable';
   if (!modelDeferred && (selection.status !== 'selected' || !selection.connection_id ||
@@ -22,25 +22,39 @@ async function verifySetup(control, {name, connectionId, anywhereAccess = false,
     endToEndAcceptance: 'not-checked'}};
 }
 
+function pendingAnywhereAccess(state, requiresLocalApproval) {
+  return { ...state, requiresLocalApproval, setup: { complete: false, scope: 'anywhere-access',
+    anywhereAccessStatus: 'pending',
+    nextAction: requiresLocalApproval ? 'approve-anywhere-access-locally' : 'check-anywhere-access-status' } };
+}
+
 async function completeAnywhereAccess(control, ui, state, {interactive, delay = ms => new Promise(resolve => setTimeout(resolve, ms))} = {}) {
   if (!state.email) throw Error('Sign in to Aglit before setting up Anywhere Access.');
-  const ownerEmail = state.email, deviceId = state.deviceId;
-  if (state.enabled !== true) {
-    const window = await control('window', {mode: 'headed'});
-    const pending = {...state, ...window, requiresLocalApproval: true,
-      setup: {complete: false, scope: 'anywhere-access', nextAction: 'approve-anywhere-access-in-local-settings'}};
-    ui.info('Open Settings > Anywhere Access in the desktop app, turn it on, and review the approval request. Setup will verify the connection.');
-    if (!interactive) return pending;
+  const ownerEmail = state.email;
+  let deviceId = state.deviceId;
+  const enabling = state.enabled !== true;
+  const checkIdentity = current => {
+    if (current.email !== ownerEmail || deviceId && current.deviceId !== deviceId)
+      throw Object.assign(Error('The setup account or device changed. Existing access was preserved; rerun aglit init.'), { setupIdentityChanged: true });
+    deviceId ||= current.deviceId;
+  };
+  if (enabling) {
+    if (state.nativeAccessApprovalVersion !== 1)
+      throw Error('Update Aglit Desktop before enabling Anywhere Access from the terminal.');
+    ui.info('Approve Anywhere Access in the local system dialog on this computer. For a VM, the dialog appears inside the guest.');
+    state = await ui.step('Request local Anywhere Access approval', () => control('enable', { requireTwoFactor: 'true' }));
+    checkIdentity(state);
+    if (state.enabled !== true) {
+      ui.info('Anywhere Access is still off. Run aglit access enable to request local approval again.');
+      return pendingAnywhereAccess(state, true);
+    }
   }
   return ui.step('Check Anywhere Access readiness', async () => {
-    // An existing registration can use local models while its route recovers.
-    // First-time enabling retains the full local approval window.
-    let deadline = Date.now() + (state.enabled === true ? 15000 : interactive ? 5 * 60000 : 30000);
+    const deadline = Date.now() + (enabling ? 30_000 : 15_000);
     const readStatus = async () => {
       const remaining = Math.max(1, Math.min(30000, deadline - Date.now()));
       const current = await control('status', {}, undefined, remaining);
-      if (current.email !== ownerEmail || deviceId && current.deviceId !== deviceId)
-        throw Object.assign(Error('The setup account or device changed. Existing access was preserved; rerun aglit init.'), { setupIdentityChanged: true });
+      checkIdentity(current);
       return current;
     };
     let latest = state;
@@ -61,10 +75,10 @@ async function completeAnywhereAccess(control, ui, state, {interactive, delay = 
       }
       await delay(Math.max(0, Math.min(1500, deadline - Date.now())));
     }
-    // An unfinished route must not delay on an optional code-list request.
-    // The existing connected path above still shows viewer verification codes.
-    return {...latest, requiresLocalApproval: latest.enabled !== true, setup: {complete: false, scope: 'anywhere-access',
-      nextAction: latest.enabled !== true ? 'approve-anywhere-access-in-local-settings' : 'finish-anywhere-access-setup'}};
+    ui.info(latest.enabled === true
+      ? 'Anywhere Access is connecting. Run aglit access status to check the device connection.'
+      : 'Anywhere Access is off. Run aglit access enable to request local approval.');
+    return pendingAnywhereAccess(latest, latest.enabled !== true);
   });
 }
 module.exports = {verifySetup, completeAnywhereAccess};

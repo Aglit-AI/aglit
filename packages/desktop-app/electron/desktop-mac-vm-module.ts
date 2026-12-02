@@ -12,6 +12,7 @@ import { describeVmErrorChain, userFacingVmMessage } from './vm-error-chain';
 
 const namespace = 'customer-mac-store-guest-v1';
 const bootstrapKey = 'desktop-runtime-ready';
+const permissionsKey = 'desktop-guest-permissions-ready';
 const unavailable = () => unavailableVm('darwin');
 const success = <T>(value:T):VmResult<T> => ({ok:true,value});
 const failed = (reason:string):Extract<VmResult,{ok:false}> => ({ok:false,code:'engine-failed',reason});
@@ -144,6 +145,36 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
     inspect,
     provision:computer=>connect(computer,true),
     start:computer=>connect(computer,false),
+    async initializeGuest(computer) {
+      try {
+        const context = await open(computer);
+        if (!context || await context.custody.inspectDesktop() !== 'running') throw Error('Start the original VM first.');
+        const vmId = `aglit-${computer.id}`;
+        if (await context.storage.get(namespace, permissionsKey) !== vmId) {
+          await context.custody.initializeDesktopGuest();
+          await context.storage.put(namespace, permissionsKey, vmId);
+        }
+        return success(undefined);
+      } catch (error) {
+        console.error(`[Desktop macOS VM] Guest setup failed: ${describeVmErrorChain(error)}`);
+        return failed(userFacingVmMessage(error) ?? 'Guest setup is incomplete. Open the original VM to check for permission prompts, then retry.');
+      }
+    },
+    async view(computer) {
+      try {
+        const context = await open(computer);
+        if (!context) throw Error('Original VM unavailable');
+        await context.custody.openDesktopView();
+        return success(undefined);
+      } catch { return failed('The original macOS console is unavailable. Start this VM before opening its console.'); }
+    },
+    async ssh(computer) {
+      try {
+        const context = await open(computer);
+        if (!context) throw Error('Original VM unavailable');
+        return success(await context.custody.desktopSsh());
+      } catch { return failed('The original macOS SSH connection is unavailable. Start this VM before connecting.'); }
+    },
     async stop(computer){
       try{
         const context=await open(computer);
@@ -161,6 +192,7 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
         if(!context||await context.custody.inspectDesktop()!=='stopped')return failed('Stop the original macOS VM before removing it.');
         await context.custody.deleteComputer();
         await context.storage.put(namespace,bootstrapKey,null);
+        await context.storage.put(namespace,permissionsKey,null);
         return success(undefined);
       }catch{return failed('The original macOS VM could not be removed safely.');}
     },
