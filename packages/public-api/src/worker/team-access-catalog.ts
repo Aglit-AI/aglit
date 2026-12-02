@@ -5,11 +5,14 @@ import type { TeamDirectoryActor, TeamDirectoryOperation } from './account-team-
 import { readRequestDeviceRetirement } from './request-kv';
 export type { TeamDefinition } from './team-access-catalog-shared';
 
+export function computerTransferDirectory(env: TeamAccessEnv) {
+  if (!env.TEAM_ACCESS_STATE) throw Error('Account team directory unavailable');
+  return env.TEAM_ACCESS_STATE.get(env.TEAM_ACCESS_STATE.idFromName('account-teams:v1')) as unknown as DurableObjectStub<TeamAccessDurableObject>;
+}
+
 /** Definitions are account registrations. Deployment inventory never supplies teams. */
 export async function accountTeamDirectory(env: TeamAccessEnv, operation: TeamDirectoryOperation) {
-  if (!env.TEAM_ACCESS_STATE) throw Error('Account team directory unavailable');
-  const directory = env.TEAM_ACCESS_STATE.get(env.TEAM_ACCESS_STATE.idFromName('account-teams:v1')) as unknown as DurableObjectStub<TeamAccessDurableObject>;
-  const teams = await directory.directory(operation);
+  const teams = await computerTransferDirectory(env).directory(operation);
   if (!Array.isArray(teams) || teams.length > 100) throw Error('Account team directory limit exceeded');
   return teams;
 }

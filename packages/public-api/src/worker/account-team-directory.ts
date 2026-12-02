@@ -2,6 +2,7 @@ import type { DurableObjectState } from '@cloudflare/workers-types';
 import type { TeamDefinition } from './team-access-catalog-shared';
 import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
 import { createHash } from 'node:crypto';
+import { AccountComputerTransfers } from './account-computer-transfers';
 
 export const personalTeamId = (ownerUserId: string) => `personal:${createHash('sha256').update(ownerUserId).digest('hex')}`;
 
@@ -22,7 +23,14 @@ export type TeamDirectoryOperation =
 /** A discovery directory. Every device or policy read still authorizes current membership. */
 export class AccountTeamDirectory {
   private initialized = false;
-  constructor(private readonly ctx: DurableObjectState) {}
+  private readonly transfers: AccountComputerTransfers;
+  constructor(private readonly ctx: DurableObjectState) {
+    this.transfers = new AccountComputerTransfers(ctx.storage);
+  }
+  computerTransfers() {
+    this.initialize();
+    return this.transfers;
+  }
   private initialize() {
     if (this.initialized) return;
     const sql = this.ctx.storage.sql;
