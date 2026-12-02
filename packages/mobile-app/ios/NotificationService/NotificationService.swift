@@ -221,7 +221,7 @@ class NotificationService: UNNotificationServiceExtension {
     // outlive the short foreground presentation receipt.
     func verifiedClarificationSuggestions(for request: UNNotificationRequest) -> [String]? {
         let info = request.content.userInfo
-        guard request.trigger is UNPushNotificationTrigger,
+        guard request.content.categoryIdentifier == "session_clarification",
               let trust = currentPresentationTrust(),
               info["_aglitClarificationAccountGeneration"] as? String == trust.generation,
               let encrypted = extractEncryptedPayload(from: info),

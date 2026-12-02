@@ -119,7 +119,15 @@ export function configureMobileNotificationSetup(refresh = false): void {
 
   void setMobileNotificationCategoryAsync('session_reply', [replyAction]);
   if (Platform.OS === 'ios') {
-    void setMobileNotificationCategoryAsync('session_clarification', [replyAction]);
+    // Give iOS an action menu before it can enter inline Reply.
+    void setMobileNotificationCategoryAsync('session_clarification', [
+      {
+        identifier: 'view_notification',
+        buttonTitle: 'Open Chat',
+        options: { opensAppToForeground: true, isAuthenticationRequired: true },
+      },
+      replyAction,
+    ]);
   }
   void setMobileNotificationCategoryAsync('local_chat_reply', [foregroundReplyAction]);
   const taskActionOptions = { opensAppToForeground: true, isAuthenticationRequired: true };
