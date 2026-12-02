@@ -1,7 +1,6 @@
 // Project page Setup tab: what a dev swarm on this checkout needs, what is
-// already in place, and the two automations a project computer can run on its
-// own (sync from the base when the preview is conflict-free, a periodic stress
-// test). Everything is stored and run on this computer; nothing in the cloud.
+// already in place, and the optional periodic stress test a project computer
+// can run. Everything is stored and run on the project computer.
 // Callers have already resolved an owner-only, registered, local project path
 // (project-preferences.ts). Policy: docs/agent-guidance/shared-checkout-concurrency.md
 import { execFile } from 'node:child_process';
@@ -12,7 +11,7 @@ import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { PathManager } from '../../utils/path-manager';
 import { DevSwarmReviewError, readReviewBranches } from './dev-swarm-review';
-import { devRuntime, inspectDevSwarmCheckout, onDevSwarmStressFinished, stressTestDevSwarm, syncDevSwarmCheckout, type StressRun } from './dev-swarm-checkout';
+import { devRuntime, onDevSwarmStressFinished, stressTestDevSwarm, type StressRun } from './dev-swarm-checkout';
 
 const YAML = require('yaml');
 const run = promisify(execFile);
@@ -32,14 +31,12 @@ const tip = (projectPath: string, ref: string) => git(projectPath, 'rev-parse', 
 // ---- Automation settings, per project computer ----------------------------
 
 type Automation = {
-  auto_sync: boolean;
   stress_every_hours: 0 | 6 | 24;
-  last_auto_sync?: { at: string; outcome: 'synced' | 'skipped' | 'failed'; message: string; head?: string };
   last_stress?: { state: StressRun['state']; finished?: string; message?: string; passed: Record<string, boolean | 'skipped'> };
 };
 type AutomationFile = { version: 1; projects: Record<string, Automation> };
 const automationFile = () => join(PathManager.getUserDataPath(), 'dev-swarm', 'automation.json');
-const defaults = (): Automation => ({ auto_sync: false, stress_every_hours: 0 });
+const defaults = (): Automation => ({ stress_every_hours: 0 });
 
 async function readAutomation(): Promise<AutomationFile> {
   try {
@@ -68,13 +65,16 @@ async function automationFor(projectPath: string) {
   return { ...defaults(), ...(await readAutomation()).projects[key] };
 }
 
-export async function setDevSwarmAutomation(projectPath: string, settings: { auto_sync?: boolean; stress_every_hours?: number }) {
-  if (settings.stress_every_hours !== undefined && ![0, 6, 24].includes(settings.stress_every_hours)) throw new DevSwarmReviewError('Stress test interval must be off, 6 or 24 hours.');
-  const saved = await updateAutomation(projectPath, current => ({ ...current,
-    ...(settings.auto_sync !== undefined ? { auto_sync: settings.auto_sync } : {}),
-    ...(settings.stress_every_hours !== undefined ? { stress_every_hours: settings.stress_every_hours as 0 | 6 | 24 } : {}) }));
+export async function setDevSwarmAutomation(projectPath: string, stressEveryHours: number) {
+  if (stressEveryHours !== 0 && stressEveryHours !== 6 && stressEveryHours !== 24) {
+    throw new DevSwarmReviewError('Stress test interval must be off, 6 or 24 hours.');
+  }
+  const saved = await updateAutomation(projectPath, current => ({
+    stress_every_hours: stressEveryHours,
+    last_stress: current.last_stress,
+  }));
   startDevSwarmAutomation();
-  return saved;
+  return { stress_every_hours: saved.stress_every_hours };
 }
 
 onDevSwarmStressFinished((projectPath, result) => {
@@ -98,36 +98,14 @@ async function tick() {
   try {
     const file = await readAutomation();
     for (const [projectPath, settings] of Object.entries(file.projects)) {
-      if (!settings.auto_sync && !settings.stress_every_hours) continue;
-      if (!existsSync(join(projectPath, '.git'))) continue;
-      if (settings.auto_sync) await autoSync(projectPath).catch(() => undefined);
+      if (!settings.stress_every_hours || !existsSync(join(projectPath, '.git'))) continue;
       const last = settings.last_stress?.finished ? Date.parse(settings.last_stress.finished) : 0;
-      if (settings.stress_every_hours && Date.now() - last > settings.stress_every_hours * 3600_000) {
+      if (Date.now() - last > settings.stress_every_hours * 3600_000) {
         // Starts it in the background; onDevSwarmStressFinished records the result.
         await stressTestDevSwarm(projectPath).catch(() => undefined);
       }
     }
   } finally { ticking = false; }
-}
-
-// Sync only what needs no decision: on the integration branch, origin
-// reachable, no conflicts in the preview, no resolution in progress.
-async function autoSync(projectPath: string) {
-  const record = (outcome: 'synced' | 'skipped' | 'failed', message: string, head?: string) =>
-    updateAutomation(projectPath, current => ({ ...current, last_auto_sync: { at: new Date().toISOString(), outcome, message: message.slice(0, 300), ...(head ? { head } : {}) } }));
-  try {
-    const status = await inspectDevSwarmCheckout(projectPath, { background: true });
-    if (status.branch !== status.integration_branch) return record('skipped', `Checkout is on ${status.branch ?? 'a detached HEAD'}, not ${status.integration_branch}.`);
-    if (status.fetch_error) return record('skipped', `Couldn’t fetch: ${status.fetch_error}`);
-    if (!status.behind_base && !status.behind_integration) return;
-    if (status.preview?.conflicts.length) return record('skipped', `${status.preview.conflicts.length} file(s) need a resolution; sync from the Review tab.`);
-    if (status.leases.length) return record('skipped', 'A conflict resolution is in progress.');
-    const result = await syncDevSwarmCheckout(projectPath, status.base_tip);
-    if (!result.synced) return record('skipped', `${result.conflicts.length} file(s) conflicted during the sync; resolve from the Review tab.`, result.head);
-    return record('synced', result.push_error ? `Synced; push refused: ${result.push_error}` : result.head === result.previous_head ? 'Already up to date.' : `Synced from ${status.base_branch}${result.pushed ? ' and pushed' : ''}.`, result.head);
-  } catch (error) {
-    return record('failed', error instanceof Error ? error.message : 'Sync failed.');
-  }
 }
 
 export function startDevSwarmAutomation() {
@@ -213,7 +191,7 @@ export async function inspectDevSwarmSetup(projectPath: string) {
       git_access: { ok: gitAccess.ok, ...('detail' in gitAccess ? { detail: gitAccess.detail } : {}) },
       stress: automation.last_stress ?? null,
     },
-    automation: { auto_sync: automation.auto_sync, stress_every_hours: automation.stress_every_hours, last_auto_sync: automation.last_auto_sync ?? null },
+    automation: { stress_every_hours: automation.stress_every_hours },
   };
 }
 

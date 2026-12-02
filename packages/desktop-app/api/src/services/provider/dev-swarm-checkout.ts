@@ -159,7 +159,7 @@ export async function devRuntime(projectPath: string) {
   } catch { return undefined; }
 }
 
-export async function inspectDevSwarmCheckout(projectPath: string, { background = false } = {}) {
+export async function inspectDevSwarmCheckout(projectPath: string) {
   const names = await branches(projectPath);
   const fetch_error = await fetchedRecently(projectPath) ? undefined : await fetchBranches(projectPath, [names.baseBranch, names.integrationBranch]);
   const head = await tip(projectPath, 'HEAD');
@@ -169,21 +169,16 @@ export async function inspectDevSwarmCheckout(projectPath: string, { background 
   const gitDir = resolve(projectPath, await git(projectPath, 'rev-parse', '--git-dir'));
   const behindBase = baseTip ? await count(projectPath, `HEAD..${baseTip}`) : 0;
   const behindIntegration = integrationTip ? await count(projectPath, `HEAD..${integrationTip}`) : 0;
-  const skipInspection = background && (
-    Boolean(fetch_error) || names.branch !== names.integrationBranch || (!behindBase && !behindIntegration)
-  );
-  const local = skipInspection
-    ? { preview: undefined, stale: [], leases: [] }
-    : await runCheckout<CheckoutInspection>({
-        kind: 'inspect',
-        root: projectPath,
-        gitDir,
-        previewRef: baseTip && names.branch === names.integrationBranch ? `origin/${names.baseBranch}` : undefined,
-      });
+  const local = await runCheckout<CheckoutInspection>({
+    kind: 'inspect',
+    root: projectPath,
+    gitDir,
+    previewRef: baseTip && names.branch === names.integrationBranch ? `origin/${names.baseBranch}` : undefined,
+  });
   const resolutionRecord = await readFile(join(gitDir, 'aglit-auto-resolved.json'), 'utf8').then(raw => { try { return JSON.parse(raw); } catch { return null; } }).catch(() => null);
   const autoResolved = Array.isArray(resolutionRecord?.paths) ? resolutionRecord.paths.filter((item: { path?: unknown; reason?: unknown }) =>
     typeof item?.path === 'string' && typeof item?.reason === 'string') : [];
-  const dirty = skipInspection ? 0 : (await git(projectPath, 'status', '--porcelain', '-uall').catch(() => '')).split('\n').filter(Boolean).length;
+  const dirty = (await git(projectPath, 'status', '--porcelain', '-uall').catch(() => '')).split('\n').filter(Boolean).length;
   return {
     branch: names.branch ?? undefined,
     head,
