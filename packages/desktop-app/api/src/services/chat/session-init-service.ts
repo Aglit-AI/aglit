@@ -25,7 +25,7 @@ import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/se
 import { perfLog } from '../../utils/perf-log';
 import { normalizeCodexCompatibleModel } from '../provider/codex-model-compat';
 import { hasCustomerModelCatalog, readCustomerModelCatalog } from '../provider/customer-model-catalog';
-import { discoverExplicitModelRoute, hasUserModelConnectionBroker, prepareSelectedUserModelConnection, resolveUserModelConnection } from '../provider/model-connection-broker';
+import { discoverExplicitModelRoute, getModelProxyAvailabilityHint, hasUserModelConnectionBroker, prepareSelectedUserModelConnection, resolveUserModelConnection } from '../provider/model-connection-broker';
 import { resolveProjectDirectory } from './project-directory';
 import { findSyncedProjectForDirectory, type ReassignmentProject } from '../devices/task-reassignment-project';
 
@@ -242,6 +242,7 @@ export async function initializeAgentSession(
     const explicitModel = model?.trim();
     const useDeviceModelConnection = !params.purpose && Boolean(explicitModel && !isProviderDefaultModelSelection(explicitModel));
     let catalogConnectionId: string | undefined;
+    let admittedConnectionSettings: Pick<NonNullable<SessionContext['providerSettings']>, 'useModelProxy' | 'chatEndpointId'> | undefined;
     if (useDeviceModelConnection && explicitModel) {
       try {
         await prepareSelectedUserModelConnection(storageManager);
@@ -258,11 +259,12 @@ export async function initializeAgentSession(
             const detail = reason === 'ambiguous_provider'
               ? `${explicitModel} is listed for multiple providers. Select a provider explicitly.`
               : `No eligible ${provider ? `${normalizedProvider} ` : ''}account on this employee serves ${explicitModel}.`;
+            const hint = await getModelProxyAvailabilityHint(storageManager, explicitModel, provider ? normalizedProvider : undefined, useModelProxy);
             return {
               status: 422,
               body: { success: false, code: 'MODEL_UNAVAILABLE', model: explicitModel, reason,
                 availableModels: discovery.availableModels,
-                error: discovery.availableModels.length ? `${detail} Available models: ${discovery.availableModels.join(', ')}.` : detail },
+                error: detail + hint + (discovery.availableModels.length ? ` Available models: ${discovery.availableModels.join(', ')}.` : '') },
             };
           }
           normalizedProvider = discoveredProvider;
@@ -271,12 +273,14 @@ export async function initializeAgentSession(
             const connection = await resolveUserModelConnection(storageManager, normalizedProvider, useModelProxy,
               useModelProxy ? endpointId : undefined, explicitModel, true);
             catalogConnectionId = connection.routing_connection_id ?? connection.id;
+            admittedConnectionSettings = { useModelProxy, ...(useModelProxy ? { chatEndpointId: connection.id } : {}) };
           } catch {
             const detail = `No eligible ${normalizedProvider} connection could be selected on this employee for ${explicitModel}.`;
+            const hint = await getModelProxyAvailabilityHint(storageManager, explicitModel, normalizedProvider, useModelProxy);
             return {
               status: 422,
               body: { success: false, code: 'MODEL_UNAVAILABLE', model: explicitModel, reason: 'route_unavailable',
-                availableModels: discovery.availableModels.filter(candidate => candidate !== explicitModel), error: detail },
+                availableModels: discovery.availableModels.filter(candidate => candidate !== explicitModel), error: detail + hint },
             };
           }
         }
@@ -288,9 +292,9 @@ export async function initializeAgentSession(
     let normalizedModel: string | null = null;
     if (explicitModel) {
       normalizedModel = explicitModel;
-    } else if (resolvedAgentProviderSettings.chatModel) {
+    } else if (providerFromAgent === normalizedProvider && resolvedAgentProviderSettings.chatModel) {
       normalizedModel = resolvedAgentProviderSettings.chatModel;
-    } else {
+    } else if (providerFromSystem === normalizedProvider) {
       normalizedModel = systemSettings?.providerSettings?.chatModel ?? null;
     }
     // An empty chat can save the requested selection before its account is resolved.
@@ -299,7 +303,9 @@ export async function initializeAgentSession(
       if (!normalizedModel || isProviderDefaultModelSelection(normalizedModel)) {
         normalizedModel = resolveProviderModelSelection(normalizedProvider, null) ?? null;
       }
-      normalizedModel = normalizeCodexCompatibleModel(normalizedProvider, normalizedModel);
+      if (!useDeviceModelConnection) {
+        normalizedModel = normalizeCodexCompatibleModel(normalizedProvider, normalizedModel);
+      }
     }
 
     if (useDeviceModelConnection && normalizedModel && normalizedProvider !== 'codex' && hasCustomerModelCatalog()) {
@@ -363,6 +369,7 @@ export async function initializeAgentSession(
       providerSettings: {
         chatProvider: normalizedProvider,
         chatModel: normalizedModel,
+        ...admittedConnectionSettings,
       },
       providerSource,
       ...(useDeviceModelConnection ? { modelConnectionSource: 'device' as const } : {}),

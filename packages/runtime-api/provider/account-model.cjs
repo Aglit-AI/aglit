@@ -3,23 +3,17 @@ function resolveModelProxyPreference({ session, agent }) {
   return typeof session === 'boolean' ? session : typeof agent === 'boolean' ? agent : false;
 }
 
-/** One model selection for desktop, web and mobile. Provider names select an
- * account, never a different agent loop. */
+/** Match the requested provider and any explicit model against the account catalog. */
 function resolveModelExecutionSelection({ provider, model, catalog, useModelProxy }) {
   const automatic = model == null || ['', 'default', 'auto', 'smart-auto'].includes(model);
   const requested = automatic ? '' : String(model).trim();
-  const googleModel = /^gemini-/i.test(requested);
-  const actualProvider = googleModel ? 'gemini' : provider;
-  const eligible = catalog.models.filter(entry => entry.provider === actualProvider);
+  const eligible = catalog.models.filter(entry => entry.provider === provider);
   const selected = requested || (eligible.some(entry => entry.id === catalog.defaultModel) ? catalog.defaultModel : eligible[0]?.id);
-  if (!actualProvider || !selected || !eligible.some(entry => entry.id === selected)) {
+  if (!provider || !selected || !eligible.some(entry => entry.id === selected)) {
     throw new Error('Selected model is unavailable for the connected provider');
   }
-  // Google models stay on the Antigravity account even when a saved chat still
-  // labels them as another provider. Every other account label still selects a
-  // model for the Codex harness.
-  return { harnessProvider: actualProvider === 'gemini' ? 'gemini' : 'codex', provider: actualProvider, model: selected,
-    useModelProxy: actualProvider === 'gemini' ? false : useModelProxy === true };
+  return { harnessProvider: provider === 'gemini' ? 'gemini' : 'codex', provider, model: selected,
+    useModelProxy: provider === 'gemini' ? false : useModelProxy === true };
 }
 
 function selectCodexAccountModel(options) {

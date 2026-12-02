@@ -1237,8 +1237,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
   }
 
   const fallbackSystemDefaults = (): SystemDefaults => ({
-    model: resolveProviderModelSelection('codex', null) ?? null,
-    provider: 'codex',
+    model: null,
+    provider: null,
     reasoningEffort: null,
   });
   let cachedSystemDefaults: {
@@ -1263,7 +1263,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         systemSettingsService.getSettings().then(settings => {
           const providerSettings = settings.providerSettings;
           const provider =
-            normalizeProvider(providerSettings?.chatProvider ?? undefined) ?? 'codex';
+            normalizeProvider(providerSettings?.chatProvider ?? undefined) ?? null;
           return {
             model:
               typeof providerSettings?.chatModel === 'string' &&
@@ -3623,9 +3623,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         return;
       }
 
-      // Account provider and execution harness are separate. A verified proxy catalog
-      // supplies model access; new account-backed chats all use the Codex harness.
-      // No legacy execution or resume protocol is retained.
+      // The catalog selects an execution harness for the requested account and model.
       const sourceModel = providerSource === 'request' ? requestBodyModel :
         providerSource === 'session' ? sessionConfigModel :
           providerSource === 'agent' ? agentModel : systemDefaultModel;
@@ -3643,12 +3641,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         agent: connectionSettings?.useModelProxy ??
           (sessionModelConnectionSource === 'device' && hasUserModelConnectionBroker()),
       });
-      let selectedAccountProvider = effectiveProviderForAgent;
+      const selectedAccountProvider = effectiveProviderForAgent;
+      accountResolutionFailureProvider = selectedAccountProvider;
       const configuredAccountModel = sourceModel &&
         /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(sourceModel) && !isProviderDefaultModelSelection(sourceModel)
         ? sourceModel : undefined;
-      const geminiModelRequested = /^gemini-/i.test(configuredAccountModel ?? '');
-      if (geminiModelRequested) selectedAccountProvider = 'gemini';
       const configuredCodexModel = selectedAccountProvider === 'codex' ? configuredAccountModel : undefined;
       let selectedConnection: Awaited<ReturnType<typeof resolveUserModelConnection>> | undefined;
       try {
@@ -3664,7 +3661,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         modelAccountUnavailable = error instanceof Error &&
           ['Selected model account is unavailable', 'Preferred model account is unavailable for this provider'].includes(error.message.split('\n', 1)[0]);
         if (!isExplicitUserFollowUp || !pendingUserMessageService || !modelAccountUnavailable) {
-          accountResolutionFailureProvider = selectedAccountProvider;
           throw error;
         }
         await queueFollowUpMessage(actualSessionId, query, 'model_account_rotation');
@@ -3692,13 +3688,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         ? { provider: 'codex' as const, accountProvider: 'codex', model: configuredCodexModel }
         : undefined;
       const catalogSelection = localCodexSelection ?? await resolveCustomerHarnessSelection({
-        provider: geminiModelRequested ? 'gemini' : effectiveProviderForAgent,
+        provider: effectiveProviderForAgent,
         model: sourceModel,
         connectionId: directCodexConnectionId,
         sourceConnectionId: selectedConnection?.source_connection_id,
       });
       if (catalogSelection) {
-        selectedAccountProvider=catalogSelection.accountProvider as Provider;
         // The harness that runs the turn: Codex, or Claude Code for its own connection.
         effectiveProviderForAgent = catalogSelection.provider;
       }
@@ -3743,52 +3738,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             return true;
         }
       };
-      if (catalogSelection) {
-        effectiveModelForAgent = catalogSelection.model;
-      } else if (providerSource === 'request' && requestBodyModel) {
-        if (isModelCompatibleWithProvider(requestBodyModel, effectiveProviderForAgent)) {
-          effectiveModelForAgent = requestBodyModel;
-          verboseLog(`ℹ️ [ProviderInvocationRouter] Using request body model: ${requestBodyModel}`);
-        } else {
-          verboseLog(
-            `ℹ️ [ProviderInvocationRouter] Request model ${requestBodyModel} is not compatible with provider ${effectiveProviderForAgent} - using provider default model`
-          );
-        }
-      } else if (
-        providerSource === 'session' &&
-        sessionConfigModel &&
-        isModelCompatibleWithProvider(sessionConfigModel, effectiveProviderForAgent)
-      ) {
-        effectiveModelForAgent = sessionConfigModel;
-        verboseLog(
-          `â„¹ï¸ [ProviderInvocationRouter] Using session-config model: ${sessionConfigModel}`
+      if (!catalogSelection && sourceModel && !isProviderDefaultModelSelection(sourceModel) &&
+          !isModelCompatibleWithProvider(sourceModel, effectiveProviderForAgent)) {
+        throw new Error(
+          `Model ${sourceModel} is unavailable on ${selectedAccountProvider}. Select an available model in the chat's model settings and retry.`
         );
-      } else if (providerSource === 'session') {
-        // Session-config provider override but no compatible model - let the provider use its default
-        verboseLog(
-          `â„¹ï¸ [ProviderInvocationRouter] Session-config provider ${effectiveProviderForAgent} - using provider default model`
-        );
-      } else if (providerSource === 'agent' && agentModel) {
-        if (isModelCompatibleWithProvider(agentModel, effectiveProviderForAgent)) {
-          effectiveModelForAgent = agentModel;
-          verboseLog(`â„¹ï¸ [ProviderInvocationRouter] Using agent model: ${agentModel}`);
-        } else {
-          verboseLog(
-            `â„¹ï¸ [ProviderInvocationRouter] Agent model ${agentModel} is not compatible with provider ${effectiveProviderForAgent} - using provider default model`
-          );
-        }
-      } else if (providerSource === 'system' && systemDefaultModel) {
-        if (isModelCompatibleWithProvider(systemDefaultModel, effectiveProviderForAgent)) {
-          effectiveModelForAgent = systemDefaultModel;
-          verboseLog(
-            `â„¹ï¸ [ProviderInvocationRouter] Using system default model: ${systemDefaultModel}`
-          );
-        } else {
-          verboseLog(
-            `â„¹ï¸ [ProviderInvocationRouter] System default model ${systemDefaultModel} is not compatible with provider ${effectiveProviderForAgent} - using provider default model`
-          );
-        }
       }
+      effectiveModelForAgent = catalogSelection?.model ?? sourceModel ?? null;
 
       const preferredChatModel = normalizeRequestedProviderModel(
         effectiveProviderForAgent,
@@ -3831,6 +3787,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         effectiveProviderForAgent,
         preferredResolvedChatModel ?? null
       );
+      if (configuredAccountModel && effectiveModelForAgent !== configuredAccountModel) {
+        throw new Error(
+          `Model ${configuredAccountModel} is unavailable on ${selectedAccountProvider}. Select an available model in the chat's model settings and retry.`
+        );
+      }
       let selectedProviderForSession = selectedAccountProvider;
       let selectedModelForSession = effectiveModelForAgent;
       let selectedProviderTransport: 'local' | undefined;
@@ -5203,7 +5164,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     const detail = sanitizeProviderErrorDetail(event.error?.message ?? event.message);
                     appendSessionProviderDebugLog(sessionPath, 'provider_turn_failed', { message: detail });
                     if (!providerErrorWithSpecificMessageObserved) safeWrite({ type: 'provider_error',
-                      message: buildProviderFallbackMessage('codex',detail), details: { detail } });
+                      provider: selectedAccountProvider, model: effectiveModelForAgent ?? undefined,
+                      message: buildProviderFallbackMessage(selectedAccountProvider, detail), details: { detail } });
                   }
                   const policyFailure = failure ? sanitizeProviderPolicyFailure(event) : null;
                   if (policyFailure) terminalPolicyFailure ??= policyFailure;
@@ -5481,7 +5443,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     ? `Provider invocation became idle for ${Math.round(invocationIdleTimeoutMs / 1000)}s`
                     : providerErrorDetailHint;
                   const fallbackMessage = buildProviderFallbackMessage(
-                    effectiveProviderForAgent,
+                    selectedAccountProvider,
                     fallbackDetail
                   );
                   providerEventPayload = {
@@ -5507,7 +5469,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 if (providerEventPayload) {
                   const emittedProviderEventMessage = providerEventPayload.message;
                   const emittedProviderEventDetails = providerEventPayload.details;
-                  const emittedProvider = effectiveProviderForAgent;
+                  const emittedProvider = selectedAccountProvider;
                   const providerEvent = {
                     type: providerEventPayload.type,
                     provider: emittedProvider,
@@ -5571,10 +5533,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     extractRetryableProviderHttpStatus(error.message) === 429
                       ? 'provider_quota_exceeded'
                       : 'provider_error',
-                  provider: effectiveProviderForAgent,
+                  provider: selectedAccountProvider,
                   model: effectiveModelForAgent ?? undefined,
                   message: buildProviderFallbackMessage(
-                    effectiveProviderForAgent,
+                    selectedAccountProvider,
                     sanitizeProviderErrorDetail(error.message)
                   ),
                   details: {
@@ -5638,10 +5600,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   ) === 429
                     ? 'provider_quota_exceeded'
                     : 'provider_error',
-                provider: effectiveProviderForAgent,
+                provider: selectedAccountProvider,
                 model: effectiveModelForAgent ?? undefined,
                 message: buildProviderFallbackMessage(
-                  effectiveProviderForAgent,
+                  selectedAccountProvider,
                   sanitizeProviderErrorDetail(
                     err instanceof Error ? err.message : 'Failed to create invocation spec'
                   )

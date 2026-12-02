@@ -57,6 +57,20 @@ export async function discoverExplicitModelRoute(storage: FileStorageManager, op
   return { provider: providers[0], availableModels } as const;
 }
 
+export async function getModelProxyAvailabilityHint(
+  storage: FileStorageManager, model: string, provider: string | undefined, useModelProxy: boolean
+): Promise<string> {
+  if (useModelProxy) return '';
+  try {
+    const route = await discoverExplicitModelRoute(storage, { model, provider, useModelProxy: true });
+    if (!('provider' in route)) return '';
+    await resolveUserModelConnection(storage, route.provider, true, undefined, model, true);
+    return ` ${model} is available through the model proxy. Enable Use model proxy and select a connection that serves it.`;
+  } catch {
+    return '';
+  }
+}
+
 export async function resolveUserModelConnection(storage: FileStorageManager, provider: string, useModelProxy: boolean,
   endpointId?: string, configuredModel?: string, preferRequestedModel = false) {
   const service = await userModelConnections(storage);
@@ -71,10 +85,7 @@ export async function resolveUserModelConnection(storage: FileStorageManager, pr
   const preferred = candidates.find(value => value.id === requested || value.connection_ids?.includes(requested ?? ''));
   if (connectionId && !preferred) throw Error('Selected model account is unavailable' +
     (isTeamPoolConnectionId(connectionId) ? '\n\n' + poolRouteUnavailable(connectionId) : ''));
-  const preferredSelection = selectModelConnection(candidates, preferred?.id ?? requested ?? null, configuredModel);
-  const selection = connectionId === undefined && requested?.startsWith('local:team-pool:') && preferredSelection.status === 'preferred-unavailable'
-    ? selectModelConnection(candidates, null, configuredModel)
-    : preferredSelection;
+  const selection = selectModelConnection(candidates, preferred?.id ?? requested ?? null, configuredModel);
   const selected = candidates.find(value => value.id === selection.connection_id);
   if (requested && !selected) throw Error((endpointId ? 'Selected model account is unavailable' : 'Preferred model account is unavailable for this provider') +
     (isTeamPoolConnectionId(requested) ? '\n\n' + poolRouteUnavailable(requested) : ''));

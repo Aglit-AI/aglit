@@ -9,11 +9,6 @@ function selectModelConnection(connections, preferred, model) {
   if (preferred) {
     const selected = connections.find(connection => connection.id === preferred);
     if (selected && eligible(selected)) return { status: 'selected', connection_id: selected.id };
-    if (preferred.startsWith('local:team-pool:')) {
-      const local = connections.filter(connection => connection.kind === 'local' &&
-        !connection.id.startsWith('local:team-pool:') && !explicitOnly(connection) && eligible(connection));
-      if (local.length) return selectModelConnection(local, null, model);
-    }
     return { status: 'preferred-unavailable', connection_id: null };
   }
   const available = connections.filter(connection => eligible(connection) && !explicitOnly(connection));
