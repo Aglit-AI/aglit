@@ -6914,13 +6914,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const canUseSessionActions = Boolean(effectiveSessionId && allowSessionActions);
   const chatModelSettings = currentSession?.sessionContext?.providerSettings;
   const chatModelDefaults = resolvedApiAgent?.providerSettings ?? agent?.providerSettings;
+  const hasChatModelSelection = Boolean(chatModelSettings?.chatEndpointId || (
+    chatModelSettings?.chatModel &&
+    (chatModelSettings.chatModel !== chatModelDefaults?.chatModel || chatModelSettings.chatProvider !== chatModelDefaults?.chatProvider)
+  ));
   const chatModelPicker: ChatModelPickerProps | undefined = settingsSessionId && employeeId && !nativeHistoryReadOnly ? {
     employeeId,
     deviceId: effectiveRemoteDeviceId,
     defaults: chatModelDefaults,
     value: {
-      ...chatModelSettings,
-      reasoningEffort: currentSession?.sessionContext?.reasoningEffortOverride ?? chatModelSettings?.reasoningEffort,
+      ...(hasChatModelSelection ? chatModelSettings : {}),
+      reasoningEffort: currentSession?.sessionContext?.reasoningEffortOverride ?? undefined,
     },
     // A running turn is released and continued on the new model by the backend.
     disabled: !canUseSessionActions || localSendPending || modelSavePending,
@@ -7425,18 +7429,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             stopAvailable
           }
           quotaNotice={providerQuotaNotice ?? undefined}
-          modelPicker={chatModelPicker}
-          employeePicker={chatModelPicker && employeeId && settingsSessionId ? (
-            <TaskReassignForm
-              key={JSON.stringify([effectiveRemoteDeviceId, employeeId, settingsSessionId])}
-              compact
-              disabled={chatModelPicker.disabled}
-              currentEmployeeName={resolvedAgentName}
-              taskId={linkedTaskId ?? undefined}
-              scope={{ deviceId: effectiveRemoteDeviceId ?? undefined, employeeId, sessionId: settingsSessionId }}
-              onCompleted={() => { void refreshQueuedMessages(); void refreshReviewStatus(); }}
-            />
-          ) : undefined}
+          modelPicker={canUseSessionActions ? undefined : chatModelPicker}
           todo={{
             onEnqueueClick: canReplyToNativeInput ? handleSend : handleQueue,
             onQueuePendingMessage: canReplyToNativeInput ? handleSend : handleQueuePendingMessage,
