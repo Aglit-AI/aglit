@@ -177,17 +177,28 @@ async function createUi(interactive, prompts) {
       const eligible = accounts.filter(value => value.models.some(model => model.provider === provider));
       const isAccountPool = value => (value.source_connection_id ?? value.id).startsWith('local:team-pool:');
       const defaultPool = eligible.find(value => value.kind === 'local' && isAccountPool(value)) ?? eligible.find(isAccountPool);
-      const connectionId = eligible.length === 1 ? eligible[0].id : await answer(p.select({ message: 'Choose your account',
-        initialValue: eligible.some(value => value.id === preferred) ? preferred : defaultPool?.id ?? eligible[0].id,
-        options: eligible.map(value => ({ value: value.id, label: isAccountPool(value)
-          ? 'Model Account Pool' + (eligible.filter(isAccountPool).length > 1 ? ' · ' + clean(value.name) : '')
-          : clean(value.name) })) }));
+      const ordered = defaultPool ? [defaultPool, ...eligible.filter(value => value !== defaultPool)] : eligible;
+      const connectionId = eligible.length === 1 ? eligible[0].id : await answer(p.select({
+        message: 'Choose your account or API key',
+        initialValue: defaultPool?.id ?? (eligible.some(value => value.id === preferred) ? preferred : eligible[0].id),
+        options: ordered.map(value => {
+          let label = clean(value.name);
+          if (value === defaultPool) label = 'Model Account Pool (Randomly select across all your accounts)';
+          else if (isAccountPool(value)) label = 'Model Account Pool · ' + label;
+          return { value: value.id, label };
+        }),
+      }));
       const connection = eligible.find(value => value.id === connectionId);
       const models = connection.models.filter(model => model.provider === provider);
       const modelId = await answer(p.select({ message: 'Choose your model', options: models.map(model => ({ value: model.id, label: clean(model.name || model.id), hint: model.name && model.name !== model.id ? clean(model.id) : undefined })) }));
       return { connectionId, provider, modelId };
     },
     async step(label, action) {
+      if (process.platform === 'win32') {
+        // Repeated spinner redraws can flicker in Windows consoles.
+        p.log.step(label);
+        return action();
+      }
       const spinner = p.spinner(), previous = activeSpinner; activeSpinner = spinner; spinner.start(label);
       try { const value = await action(); spinner.stop(label); return value; }
       catch (error) { spinner.stop('Setup paused'); throw error; }
