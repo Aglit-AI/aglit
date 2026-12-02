@@ -1,6 +1,6 @@
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import type { CustomerGuestConsolePrincipal } from '../../../../sdk/customer-guest-console-principal';
-import { readModelUsage, readTaskListModelUsage } from '../../../../task/task-session-lifecycle';
+import { readModelUsage, readTaskListCardFacts, readTaskListModelUsage } from '../../../../task/task-session-lifecycle';
 /**
  * Unified Task Tool - Consolidated automation task management
  * Combines: create_or_update_task, delete_task, list_tasks, view_task
@@ -42,6 +42,7 @@ import {
   hasProviderInvocationOwnerForSession,
 } from '../../../../chat/chat-orchestrator-service';
 import { compactDirectorSummary } from '../../../../chat/director-speak-sanitizer';
+import { taskCardIncidentScope } from '../../../../chat/chat-incidents';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { resolveTaskContinuationSender } from '../../../../chat/task-continuation-sender';
@@ -941,7 +942,7 @@ export class TaskTool extends BaseTool {
             context
           );
         case 'list':
-          return await this.listTasks(scopedArgs);
+          return await this.listTasks(scopedArgs, context);
         case 'attention':
           return await this.listTaskAttention(scopedArgs, context);
         case 'get_notification_preferences':
@@ -2268,7 +2269,7 @@ this.notifyTaskCreated(
     Map<string, ReturnType<typeof createTaskParentResolver>>
   >();
 
-  private async listTasks(args: TaskToolArgs): Promise<CallToolResult> {
+  private async listTasks(args: TaskToolArgs, context?: Parameters<typeof taskCardIncidentScope>[1]): Promise<CallToolResult> {
     const statusFilter = args.status as TaskStatus | undefined;
     const search = typeof args.search === 'string' ? args.search.toLowerCase().trim() : '';
     const categoryFilter = parseOptionalNonEmptyString(args.category);
@@ -2362,7 +2363,16 @@ this.notifyTaskCreated(
       undefined, args.summary_only === true ? undefined : allTasks
     );
 
-    const usageByTask = await readTaskListModelUsage(enriched.map(task => task.id));
+    const pageTaskIds = enriched.map(task => task.id);
+    const [usageByTask, cardFactsByTask] = await Promise.all([
+      readTaskListModelUsage(pageTaskIds),
+      args.summary_only === true || pageTaskIds.length === 0 ? undefined : (async () => {
+        const incidentScope = args._nativeConsoleAuthority ? undefined : await taskCardIncidentScope(
+          container.resolve(FileStorageManager), context,
+        ).catch(() => undefined);
+        return readTaskListCardFacts(pageTaskIds, incidentScope);
+      })(),
+    ]);
     const taskOutputs = materializeTasksForOutput(enriched);
     const listedTasks = args.summary_only === true
       ? taskOutputs.map(summarizeTaskForNavigation)
@@ -2372,8 +2382,9 @@ this.notifyTaskCreated(
         success: true,
         action: 'list',
         tasks: listedTasks.map(task => {
-          const usage = typeof task.id === 'string' ? usageByTask.get(task.id) : undefined;
-          return usage ? { ...task, usage } : task;
+          if (typeof task.id !== 'string') return task;
+          const usage = usageByTask.get(task.id);
+          return { ...task, ...cardFactsByTask?.get(task.id), ...(usage ? { usage } : {}) };
         }),
         total,
         hasMore,

@@ -34,6 +34,7 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
     );
     CREATE INDEX IF NOT EXISTS chat_incidents_project ON chat_incidents(owner_id, project_id, recorded_at DESC, id DESC);
     CREATE INDEX IF NOT EXISTS chat_incidents_evaluation ON chat_incidents(owner_id, recorded_at);
+    CREATE INDEX IF NOT EXISTS chat_incidents_task_severity ON chat_incidents(task_id, severity) WHERE task_id IS NOT NULL;
     CREATE TABLE IF NOT EXISTS team_incidents (
       team_id TEXT NOT NULL CHECK(length(team_id) > 0),
       project_id TEXT NOT NULL CHECK(length(project_id) > 0),
@@ -62,6 +63,8 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
     ) STRICT;
     CREATE INDEX IF NOT EXISTS team_incidents_project ON team_incidents(team_id, project_id, recorded_at DESC, id DESC);
     CREATE INDEX IF NOT EXISTS team_incidents_benchmark ON team_incidents(reporter_owner_id, recorded_at) WHERE source = 'chat';
+    CREATE INDEX IF NOT EXISTS team_incidents_reporter_task_severity ON team_incidents(reporter_task_id, severity) WHERE reporter_task_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS team_incidents_cause_task_severity ON team_incidents(cause_task_id, severity) WHERE cause_task_id IS NOT NULL;
     CREATE TABLE IF NOT EXISTS chat_session_input_waits (
       employee_id TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL,
       request_id TEXT NOT NULL,
@@ -181,6 +184,7 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
   let putModelUsage;
   let modelUsageByTask;
   let modelUsageByTasks;
+  let cardFactsByTasks;
   let modelUsageByRun;
   let insertUsageEvent;
   const usageEventQueries = new Map();
@@ -382,6 +386,31 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
         FROM json_each(?) AS selected JOIN task_runtime_runs AS runs ON runs.task_id = selected.value
         JOIN chat_session_model_usage AS usage ON usage.run_id = runs.id GROUP BY runs.task_id, model`);
       return modelUsageByTasks.all(JSON.stringify(input.taskIds));
+    }
+    if (action === 'session.lifecycle.taskListCardFacts') {
+      const hasIncident = severity => `(
+        EXISTS(SELECT 1 FROM chat_incidents WHERE task_id = selected.value AND severity = '${severity}' AND owner_id = @ownerId) OR
+        EXISTS(SELECT 1 FROM team_incidents WHERE reporter_task_id = selected.value AND severity = '${severity}'
+          AND (team_id, project_id) IN (SELECT team_id, project_id FROM visible_projects)) OR
+        EXISTS(SELECT 1 FROM team_incidents WHERE cause_task_id = selected.value AND severity = '${severity}'
+          AND (team_id, project_id) IN (SELECT team_id, project_id FROM visible_projects))
+      )`;
+      cardFactsByTasks ??= database.prepare(`WITH visible_projects AS (
+          SELECT json_extract(value, '$.teamId') AS team_id, json_extract(value, '$.projectId') AS project_id
+          FROM json_each(@projects)
+        ) SELECT selected.value AS taskId,
+        (SELECT SUM(runs.finished_at - runs.started_at) FROM task_runtime_runs AS runs
+          WHERE runs.task_id = selected.value AND runs.finished_at >= runs.started_at) AS runDurationMs,
+        ${hasIncident('high')} AS highSeverity, ${hasIncident('low')} AS lowSeverity,
+        CASE WHEN json_extract(task.value, '$.status') = 'completed' AND json_extract(task.value, '$.resolution') = 'completed' THEN
+          CASE json_extract(task.value, '$.resolutionNote')
+            WHEN 'Accepted after human review. Rating: good job.' THEN 'good'
+            WHEN 'Accepted after human review. Rating: could be better.' THEN 'poor' END
+        END AS reviewRating
+        FROM json_each(@taskIds) AS selected LEFT JOIN storage_entries AS task
+          ON task.namespace = 'tasks' AND task.key = 'task:' || selected.value AND task.deleted = 0`);
+      return cardFactsByTasks.all({ taskIds: JSON.stringify(input.taskIds), ownerId: input.scope?.ownerId ?? null,
+        projects: JSON.stringify(input.scope?.projects ?? []) });
     }
     if (action === 'session.lifecycle.runModelUsage') {
       modelUsageByRun ??= database.prepare(`SELECT ${modelUsageColumns} FROM chat_session_model_usage

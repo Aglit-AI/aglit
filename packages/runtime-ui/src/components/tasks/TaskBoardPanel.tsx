@@ -21,9 +21,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock3,
+  CircleCheck,
   Filter,
   Grid3X3,
-  ListChecks,
   ListFilter,
   Loader2,
   MoreHorizontal,
@@ -45,13 +45,12 @@ import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { approvePendingToolRequest } from '../../utils/chatApprovalRequests';
 import { resolveToolReason } from '../chat/utils/toolReason';
-import { notificationReasonLabel, type NotificationReason } from '../notifications/notificationReasons';
+import { HoverScrollTitle } from '../chat/shared/HoverScrollTitle';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
 import { VirtualList } from '../shared/VirtualList';
-import { TaskCardDetails } from './TaskCardDetails';
+import { TaskChecklistProgress } from './TaskChecklistProgress';
 import {
   type ParentTaskLabel,
-  TaskAssigneeAvatar,
   TaskCompactMetadata,
   getTaskAssigneeName,
 } from './TaskCompactMetadata';
@@ -65,26 +64,24 @@ import {
 import {
   type TaskStatusBucket,
   getTaskAttentionReason,
+  getTaskBoardColumnId,
   getTaskCancellationTag,
   getTaskDependencyIds,
-  getTaskExecution,
   getTaskExecutionLabel,
+  getTaskPendingAction,
   getTaskStatusBucket,
   isOnDemandTaskSummary,
 } from './taskStatus';
 
-function getBoardAttentionBadge(summary: P1ChatConversationSummary): { reason?: NotificationReason; label: string } {
-  const execution = getTaskExecution(summary);
+function getBoardAttentionBadge(summary: P1ChatConversationSummary) {
+  const pendingAction = getTaskPendingAction(summary);
+  if (pendingAction) return pendingAction;
   const executionLabel = getTaskExecutionLabel(summary);
-  const waitingReason = execution?.state === 'paused' ? execution.reason : undefined;
-  const reason: NotificationReason | undefined =
-    summary.hasPendingApproval || waitingReason === 'approval' ? 'approval' :
-    waitingReason === 'reply' ? 'reply' :
-    executionLabel === 'Needs input' ? 'question' :
-    executionLabel === 'Ready for review' ? 'review' :
-    summary.hasErrors || executionLabel === 'Run failed' || getTaskAttentionReason(summary) ? 'stopped' :
-    undefined;
-  return { reason, label: reason === 'stopped' ? 'Employee stuck' : reason ? notificationReasonLabel(reason) : 'Needs attention' };
+  if (executionLabel === 'Ready for review') return { reason: 'review', label: executionLabel };
+  if (summary.hasErrors || executionLabel === 'Run failed' || getTaskAttentionReason(summary)) {
+    return { reason: 'stopped', label: 'Employee stuck' };
+  }
+  return { reason: undefined, label: executionLabel === 'Paused' ? 'Paused' : 'Needs attention' };
 }
 
 type TaskBoardPanelProps = {
@@ -195,8 +192,6 @@ const formatRelativeTimestamp = (timestamp: number, emptyLabel: string): string 
   return `${Math.floor(diffMs / day)}d ago`;
 };
 
-const formatRelativeActivity = (summary: P1ChatConversationSummary): string =>
-  formatRelativeTimestamp(getLastActivityMs(summary), 'No activity');
 
 const getTaskLastAgentUpdateMs = (
   summary: P1ChatConversationSummary,
@@ -726,7 +721,6 @@ const buildColumns = (
   const notStarted: P1ChatConversationSummary[] = [];
   const inProgress: P1ChatConversationSummary[] = [];
   const blocked: P1ChatConversationSummary[] = [];
-  const readyForReview: P1ChatConversationSummary[] = [];
   const completed: P1ChatConversationSummary[] = [];
   const cancelled: P1ChatConversationSummary[] = [];
 
@@ -737,15 +731,12 @@ const buildColumns = (
       issueKeyBySummaryId,
       conversationContext: asRecord(conversation?.sessionContext),
     });
-    switch (statusBucket) {
+    switch (getTaskBoardColumnId(statusBucket)) {
       case 'draft':
         notStarted.push(summary);
         break;
       case 'paused':
         blocked.push(summary);
-        break;
-      case 'ready_for_review':
-        readyForReview.push(summary);
         break;
       case 'completed':
         completed.push(summary);
@@ -796,12 +787,6 @@ const buildColumns = (
       title: 'Needs attention',
       icon: <AlertCircle className="h-4 w-4" />,
       items: sortItems(blocked, 'paused'),
-    },
-    {
-      id: 'ready_for_review',
-      title: 'Ready for review',
-      icon: <ListChecks className="h-4 w-4" />,
-      items: sortItems(readyForReview, 'ready_for_review'),
     },
     {
       id: 'completed',
@@ -896,7 +881,7 @@ export function TaskBoardPanel({
   const showRefreshStatus = loading;
   const refreshStatusLabel = 'Loading tasks';
   const visibleColumnIdSet = React.useMemo(
-    () => (visibleColumnIds ? new Set(visibleColumnIds) : null),
+    () => (visibleColumnIds ? new Set(visibleColumnIds.map(getTaskBoardColumnId)) : null),
     [visibleColumnIds]
   );
   const visibleColumns = React.useMemo(
@@ -1464,12 +1449,13 @@ export function TaskBoardPanel({
                     const { agentUpdate, latestKind, latestIsReasoning } = previewParts;
                     const displayTitle = getTaskCardTitle(summary, previewParts);
                     const fallbackPreview = getSummaryPreview(summary);
-                    const blockedReason =
-                      column.id === 'paused'
-                        ? getBlockedReason(summary)
-                        : column.id === 'active'
-                          ? getTaskWaitingReason(summary)
-                          : null;
+                    const attentionBadge = column.id === 'paused' ? getBoardAttentionBadge(summary) : null;
+                    const statusLabel = column.id === 'completed' ? 'Completed' :
+                      column.id === 'cancelled' ? 'Cancelled' :
+                      attentionBadge?.label ?? (getTaskExecutionLabel(summary) || column.title);
+                    const blockedReason = attentionBadge && attentionBadge.reason !== 'review'
+                      ? getBlockedReason(summary)
+                      : column.id === 'active' ? getTaskWaitingReason(summary) : null;
                     const pendingApprovalId =
                       column.id === 'paused' ? getPendingApprovalId(summary) : null;
                     const previewFrameSrc = getPreviewFrameSrc(summary, conversation);
@@ -1482,7 +1468,6 @@ export function TaskBoardPanel({
                     const cancellationTag = getTaskCancellationTag(summary);
                     const triggerTags = getTaskTriggerTags(summary);
                     if (cancellationTag) triggerTags.unshift(cancellationTag);
-                    const attentionBadge = column.id === 'paused' ? getBoardAttentionBadge(summary) : null;
                     const requesterEmail = getRequesterEmail(summary);
                     const taskActionId = getTaskActionId(summary);
                     const lastAgentUpdateLabel = formatRelativeTimestamp(
@@ -1506,7 +1491,7 @@ export function TaskBoardPanel({
                           // in a narrow window holds (or right-clicks) a card to move it too.
                           if (!canMoveTask || movingTask.current || (event.pointerType !== 'touch' && (!isPhone || event.button !== 0))) return;
                           const target = event.target;
-                          if (target instanceof Element && target.closest('button, a, input') && target.closest('button, a, input') !== event.currentTarget) return;
+                          if (target instanceof Element && target.closest('button, a, input, [data-task-tag-row], [data-task-title]')) return;
                           const source = column.id;
                           const card = event.currentTarget;
                           longPress.current = {
@@ -1570,39 +1555,29 @@ export function TaskBoardPanel({
                           }
                         }}
                         data-focused-task={isFocusedTask ? 'true' : undefined}
-                        className={`block w-full rounded-lg border bg-white ${compactCards ? 'p-3' : 'p-4'} ${canMoveTask ? 'cursor-grab active:cursor-grabbing' : ''} text-left shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
+                        className={`block w-full min-w-0 rounded-xl border bg-white dark:bg-neutral-900 ${compactCards ? 'p-3' : 'p-4'} ${canMoveTask ? 'cursor-grab active:cursor-grabbing' : ''} text-left shadow-sm transition hover:border-neutral-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500/40 ${
                           isFocusedTask
                             ? 'border-cyan-400 ring-2 ring-cyan-200'
-                            : 'border-neutral-200'
+                            : 'border-neutral-200 dark:border-neutral-700'
                         }`}
                       >
                         <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
                           <span className="flex min-w-0 items-center gap-1.5">
-                            <span>{issueKey}</span>
-                            {attentionBadge ? (
-                              <span
-                                data-task-attention-reason={attentionBadge.reason}
-                                title={attentionBadge.label}
-                                className="min-w-0 truncate rounded-full bg-neutral-100 px-1.5 text-[10px] font-medium normal-case leading-none tracking-normal text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
-                              >
-                                {attentionBadge.label}
-                              </span>
-                            ) : null}
+                            <span className="shrink-0 whitespace-nowrap">{issueKey}</span>
                           </span>
-                          {compactCards ? (
-                            <TaskAssigneeAvatar
-                              name={getTaskAssigneeName(summary, assigneeNames)}
-                            />
-                          ) : (
-                            <span>{formatRelativeActivity(summary)}</span>
-                          )}
+                          <span className="flex min-w-0 items-center gap-1.5 normal-case tracking-normal text-neutral-700 dark:text-neutral-200">
+                            {column.id === 'completed' ? <CircleCheck className="size-4 shrink-0 text-emerald-500" aria-hidden="true" /> : null}
+                            <span className="min-w-0" data-task-attention-reason={attentionBadge?.reason}>
+                              <HoverScrollTitle>{statusLabel}</HoverScrollTitle>
+                            </span>
+                            <TaskChecklistProgress summary={summary} conversation={conversation} todosOnly />
+                          </span>
                         </div>
                         <div className="flex min-w-0 items-center gap-2">
-                          <div
-                            className={`min-w-0 flex-1 break-words text-sm font-medium text-neutral-950 ${compactCards ? 'line-clamp-3' : 'truncate'}`}
-                            title={displayTitle}
-                          >
-                            {displayTitle}
+                          <div data-task-title className="min-w-0 flex-1">
+                            <HoverScrollTitle holdToScroll className="text-base font-semibold leading-snug text-neutral-950 dark:text-neutral-50">
+                              {displayTitle}
+                            </HoverScrollTitle>
                           </div>
                           {canRunTask ? (
                             <button
@@ -1638,36 +1613,15 @@ export function TaskBoardPanel({
                             </button>
                           ) : null}
                         </div>
-                        {!compactCards && (isRunningTask || triggerTags.length > 0) ? (
-                          <div className="mt-2 flex flex-wrap gap-1.5">
-                            {isRunningTask ? (
-                              <span className="inline-flex h-5 items-center gap-1 rounded-full border border-cyan-200 bg-cyan-50 px-2 text-[10px] font-semibold uppercase tracking-wide text-cyan-700">
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                                Running
-                              </span>
-                            ) : null}
-                            {triggerTags.map(tag => (
-                              <span
-                                key={tag}
-                                className="inline-flex h-5 items-center rounded-full border border-neutral-200 bg-neutral-50 px-2 text-[10px] font-semibold uppercase tracking-wide text-neutral-500"
-                              >
-                                {tag}
-                              </span>
-                            ))}
-                          </div>
-                        ) : null}
-                        {!compactCards ? <TaskCardDetails summary={summary} /> : null}
                         <TaskCompactMetadata
                           summary={summary}
-                          conversation={conversation}
-                          progressLoading={loading}
                           requesterEmail={requesterEmail ?? undefined}
-                          showStatus={compactCards}
-                          showUsage="cost"
+                          boardTags={triggerTags}
+                          assigneeName={getTaskAssigneeName(summary, assigneeNames)}
                           onOpenParentTask={onOpenParentTask}
                           parentTaskLabels={parentTaskLabels}
                         />
-                        {!compactCards && blockedReason ? (
+                        {!compactCards && blockedReason && (blockedReason !== statusLabel || pendingApprovalId) ? (
                           <div
                             className={`mt-2 rounded-md border px-2 py-1.5 text-xs leading-5 ${
                               column.id === 'active'
@@ -1675,14 +1629,14 @@ export function TaskBoardPanel({
                                 : 'border-red-100 bg-red-50 text-red-700'
                             }`}
                           >
-                            <div className="flex items-start gap-1.5">
+                            {blockedReason !== statusLabel ? <div className="flex items-start gap-1.5">
                               {column.id === 'active' ? (
                                 <Clock3 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                               ) : (
                                 <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                               )}
                               <span className="line-clamp-3">{blockedReason}</span>
-                            </div>
+                            </div> : null}
                             {showActions && pendingApprovalId ? (
                               <button
                                 type="button"

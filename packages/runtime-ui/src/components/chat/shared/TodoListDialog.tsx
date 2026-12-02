@@ -299,7 +299,9 @@ const TodoItemCard = memo(function TodoItemCard({
         >
           <div
             className={`flex items-start gap-2 p-2.5 ${
-              item.status === 'completed' && item.proof ? 'md:flex-1 md:min-w-0' : ''
+              item.status === 'completed' && item.proof
+                ? proofFrameSrc ? 'md:w-2/5 md:min-w-0' : 'md:flex-1 md:min-w-0'
+                : ''
             }`}
           >
             <div className="flex-shrink-0 pt-0.5">{renderStatusIcon(item.status)}</div>
@@ -328,6 +330,16 @@ const TodoItemCard = memo(function TodoItemCard({
                   </span>
                 )}
               </div>
+              {item.status === 'completed' && item.proof && streamId && onViewProof && (
+                <button
+                  type="button"
+                  onClick={() => onViewProof(item.proof!)}
+                  className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] tool-preview-text-info transition tool-preview-hover-text"
+                >
+                  <ExternalLink size={12} aria-hidden="true" />
+                  {t('chat.viewLiveStream')}
+                </button>
+              )}
             </div>
             {item.status !== 'completed' && item.status !== 'cancelled' && (
               <div className="flex flex-shrink-0 items-center gap-0.5">
@@ -371,15 +383,18 @@ const TodoItemCard = memo(function TodoItemCard({
                 }}
                 className={`${canExpandProofStream ? 'cursor-pointer' : ''} p-2.5`}
               >
-                <div className="mb-1.5 text-[10px] uppercase tracking-wide tool-preview-secondary">
-                  {proofAction ? `${proofLabel} • ${proofAction}` : proofLabel}
-                </div>
+                {!proofFrameSrc && (
+                  <div className="mb-1.5 text-[10px] uppercase tracking-wide tool-preview-secondary">
+                    {proofAction ? `${proofLabel} • ${proofAction}` : proofLabel}
+                  </div>
+                )}
                 {proofFrameSrc ? (
                   <ExpandableSecureImage
                     src={proofFrameSrc}
                     alt={isManualUserCompletionProof ? item.proof.description || proofLabel : `${proofLabel} screenshot proof`}
                     dialogTitle={item.content}
-                    thumbnailMode="card"
+                    containerClassName="w-full"
+                    className="block h-auto max-h-[240px] w-full object-contain"
                   />
                 ) : hasFormattedProof && proofExecution ? (
                   <TimelinePreviewViewport
@@ -397,21 +412,6 @@ const TodoItemCard = memo(function TodoItemCard({
                   <div className="py-2 text-center text-[11px] tool-preview-secondary">{proofLabel}</div>
                 )}
               </div>
-              {streamId && onViewProof && (
-                <div className="px-2.5 pb-2">
-                  <button
-                    type="button"
-                    onClick={e => {
-                      e.stopPropagation();
-                      onViewProof(item.proof!);
-                    }}
-                    className="inline-flex items-center gap-1.5 text-[11px] tool-preview-text-info transition tool-preview-hover-text"
-                  >
-                    <ExternalLink size={12} />
-                    {t('chat.viewLiveStream')}
-                  </button>
-                </div>
-              )}
             </div>
           )}
         </div>
@@ -422,6 +422,7 @@ const TodoItemCard = memo(function TodoItemCard({
 
 export interface TodoListDialogProps {
   quickActions?: React.ReactNode;
+  showReassignHint?: boolean;
   /** Whether the dialog is open */
   isOpen: boolean;
   /** Callback when dialog is closed */
@@ -440,6 +441,7 @@ export interface TodoListDialogProps {
 
 export const TodoListDialog = memo(function TodoListDialog({
   quickActions,
+  showReassignHint,
   isOpen,
   onClose,
   todos,
@@ -715,7 +717,7 @@ export const TodoListDialog = memo(function TodoListDialog({
             onClose={onClose}
             title={t('chat.sessionTodoList')}
             headerExtra={quickActions}
-            description={t('chat.todoListDescription')}
+            description={showReassignHint ? t('chat.todoReassignHint') : undefined}
             widthClassName="w-full"
             compact={true}
             bodyClassName="px-3 py-3 sm:px-4 sm:py-4"

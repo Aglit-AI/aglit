@@ -73,6 +73,7 @@ export interface TodoProps {
   queuedMessages?: SessionTodoItem[];
   taskId?: string;
   humanCompletedAt?: string;
+  taskCancelled?: boolean;
   completionPending?: boolean;
   dialogProps?: Omit<TodoListDialogProps, 'isOpen' | 'onClose' | 'todos'>;
 }
@@ -827,6 +828,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                 todos={todo.queuedMessages}
                 taskId={todo.taskId}
                 humanCompletedAt={todo.humanCompletedAt}
+                taskCancelled={todo.taskCancelled}
                 completionPending={todo.completionPending}
                 expanded={queueDialogOpen}
                 sizeClass={actionButtonSizeClass}

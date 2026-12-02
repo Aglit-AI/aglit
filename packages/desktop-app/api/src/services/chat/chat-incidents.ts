@@ -156,3 +156,17 @@ export async function listChatIncidents(storage: FileStorageManager, owner: Inci
   return [...teamIncidents, ...legacyIncidents]
     .sort((left, right) => right.recordedAt - left.recordedAt || right.id.localeCompare(left.id)).slice(0, 200);
 }
+
+export async function taskCardIncidentScope(storage: FileStorageManager, context?: ToolExecutionContext) {
+  const owner = await currentModelOwner(storage);
+  if (projectPreferencePrincipal(owner, context).ownerId !== owner.ownerId) return undefined;
+  const deviceId = getLocalSessionDeviceId();
+  const registry = await folderSync(storage).account.snapshot().catch(() => undefined);
+  const teamIds = new Set(registry?.teams.filter(team => team.device_ids.includes(deviceId)).map(team => team.team_id));
+  const projects = (registry?.groups ?? []).flatMap(project =>
+    project.enabled && !project.deleted && project.team_id && teamIds.has(project.team_id) && project.source.device_id === deviceId
+      ? [{ teamId: project.team_id, projectId: project.id }]
+      : []);
+  await assertIncidentOwner(storage, owner);
+  return { ownerId: owner.ownerId, projects };
+}

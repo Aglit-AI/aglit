@@ -1,10 +1,13 @@
 import { useRef, useState } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
+import { TASK_LIFECYCLE_ACTIONS } from '@aglit-ai/types';
 import type { ReactNode } from 'react';
+import { RuntimeAPI } from '../../api/runtime-api';
 import { ActionResultLine, failedOutcome, type ActionOutcome } from './ActionResultLine';
 import { useCancelTaskChat, useUpdateTask } from '../../hooks/useTasks';
 import { humanReviewCompletion, taskCancellationReasons, type TaskCancellationResolution } from '../tasks/taskStatus';
 import { TaskReassignForm } from '../tasks/TaskReassignForm';
+import { sendTaskContinue } from '../tasks/TaskContinueButton';
 import { glassButtonClass } from '../glass/LiquidGlass';
 
 /** The compact button every card's task actions use. */
@@ -39,9 +42,10 @@ export function useTaskMoreActions({ row, disabled = false, onResolved }: {
   const updateTask = useUpdateTask(deviceId ? { deviceId } : undefined);
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<'actions' | 'cancel' | 'reassign'>('actions');
-  const [busy, setBusy] = useState<'cancel' | 'reassign' | 'complete' | null>(null);
+  const [busy, setBusy] = useState<'cancel' | 'reassign' | 'complete' | 'send' | null>(null);
   const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
   const inFlight = useRef(false);
+  const continueRequest = useRef<string | null>(null);
 
   const run = async (action: 'cancel' | 'complete', doing: string, failed: string, work: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -58,6 +62,23 @@ export function useTaskMoreActions({ row, disabled = false, onResolved }: {
   const complete = () => void run('complete', 'Completing', 'Completion failed', async () => {
     if (taskId) await updateTask.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
   });
+  const sendContinue = async () => {
+    if (inFlight.current || !taskId) return;
+    inFlight.current = true;
+    setBusy('send');
+    setOutcome({ action: 'send', result: 'pending', message: `Sending Continue to ${label}…` });
+    try {
+      const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
+      await sendTaskContinue(client, scope, continueRequest.current ??= crypto.randomUUID());
+      continueRequest.current = null;
+      setOutcome({ action: 'send', result: 'ok', message: `Sent Continue to ${label}.` });
+    } catch (failure) {
+      setOutcome(failedOutcome('send', 'Continue failed', failure));
+    } finally {
+      setBusy(null);
+      inFlight.current = false;
+    }
+  };
   const locked = disabled || Boolean(busy);
   const back = <button type="button" className={taskActionClass} disabled={Boolean(busy)} onClick={() => setStep('actions')}>Back</button>;
 
@@ -67,18 +88,29 @@ export function useTaskMoreActions({ row, disabled = false, onResolved }: {
   </button>;
   const panel = <>
       {open && <div data-swipe-ignore role="group" aria-label="Task actions" className="space-y-2">
-        {step === 'actions' && <div className={rowClass}>
-          <button type="button" className={taskActionClass} disabled={locked || !taskId} onClick={() => setStep('cancel')}>Cancel Task</button>
-          <button type="button" className={taskActionClass} disabled={locked} onClick={() => setStep('reassign')}>Reassign</button>
+        {step === 'actions' && <div className={`${rowClass} flex-wrap`}>
+          <span className="group/cancel relative inline-flex">
+            <button type="button" className={taskActionClass} disabled={locked || !taskId} onClick={() => setStep('cancel')}>{TASK_LIFECYCLE_ACTIONS[0].buttonTitle}</button>
+            {!locked && taskId && <span className="invisible absolute left-0 top-full z-20 flex min-w-max gap-1 pt-1 group-focus-within/cancel:visible group-hover/cancel:visible" role="group" aria-label="Cancellation reasons">
+              <span className="flex gap-1 rounded-lg bg-[var(--aglit-color-background)] p-1 shadow-lg">
+                {taskCancellationReasons.map(({ resolution, label: reason }) => (
+                  <button key={resolution} type="button" className={taskActionClass} onClick={() => cancel(resolution)}>{reason}</button>
+                ))}
+              </span>
+            </span>}
+          </span>
+          <button type="button" className={taskActionClass} disabled={locked} onClick={() => setStep('reassign')}>{TASK_LIFECYCLE_ACTIONS[1].buttonTitle}</button>
           <button type="button" className={`${taskActionClass} gap-1.5`} disabled={locked || !taskId} onClick={complete}>
-            <Check size={15} className="shrink-0" aria-hidden="true" />{busy === 'complete' ? 'Completing…' : 'Mark Complete'}</button>
+            <Check size={15} className="shrink-0" aria-hidden="true" />{busy === 'complete' ? 'Completing…' : TASK_LIFECYCLE_ACTIONS[2].buttonTitle}</button>
+          {taskId && <button type="button" className={taskActionClass} disabled={locked} onClick={() => void sendContinue()}>Continue</button>}
           {!taskId && <span className="min-w-0 truncate text-[11px] text-[var(--aglit-color-secondary)]">{noTask}</span>}
         </div>}
-        {step === 'cancel' && <div className={rowClass}>
+        {step === 'cancel' && <div className={`${rowClass} flex-wrap`}>
           <span className="text-xs text-[var(--aglit-color-secondary)]">Why cancel?</span>
           {taskCancellationReasons.map(({ resolution, label: reason }) => (
             <button key={resolution} type="button" className={taskActionClass} disabled={locked} onClick={() => cancel(resolution)}>{reason}</button>
           ))}
+          <button type="button" className={taskActionClass} disabled={locked} onClick={() => cancel('cancelled')}>Skip reason</button>
           {back}
         </div>}
         {step === 'reassign' && <TaskReassignForm inline trailing={back} scope={scope} taskId={taskId} disabled={disabled || Boolean(busy && busy !== 'reassign')}

@@ -120,7 +120,7 @@ const usePersistedTaskPresentationQuery = ({
     return subscribeTitleChanges(identity.key, normalizedDeviceId, queryClient);
   }, [canRead, isVisible, identity.key, normalizedDeviceId, queryClient]);
 
-  return useQuery({
+  const query = useQuery({
     queryKey,
     enabled: canRead && isVisible,
     staleTime: 30_000,
@@ -156,6 +156,16 @@ const usePersistedTaskPresentationQuery = ({
       return identity.remote ? remoteTaskMetadataReads.run(JSON.stringify(queryKey), read) : read();
     },
   });
+  const applyTaskState = async (task: PersistedTaskPresentationMetadata) => {
+    await queryClient.cancelQueries({ queryKey, exact: true });
+    queryClient.setQueryData<PersistedTaskPresentationMetadata>(queryKey, current => current ? {
+      ...current,
+      status: task.status,
+      resolution: task.resolution,
+      humanCompletedAt: task.humanCompletedAt,
+    } : task);
+  };
+  return { ...query, applyTaskState };
 };
 
 export const usePersistedTaskMetadata = (scope: TaskTitleLookupScope) =>

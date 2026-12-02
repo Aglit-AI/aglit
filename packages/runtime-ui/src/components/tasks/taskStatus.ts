@@ -9,6 +9,8 @@ export const hasReviewableTodos = (items: readonly Pick<SessionTodoItem, 'type' 
   items.some(item => (!item.type || item.type === 'todo') && item.status !== 'cancelled');
 
 export type TaskStatusBucket = 'draft' | 'active' | 'paused' | 'ready_for_review' | 'completed' | 'cancelled';
+export const getTaskBoardColumnId = (status: TaskStatusBucket): TaskStatusBucket =>
+  status === 'ready_for_review' ? 'paused' : status;
 
 export const isTerminalTaskBucket = (status: TaskStatusBucket): boolean =>
   status === 'completed' || status === 'cancelled';
@@ -177,20 +179,29 @@ const isAwaitingUserInput = (summary: P1ChatConversationSummary): boolean =>
   getSummaryContext(summary)?.awaitingUserMessage === true ||
   (summary.pausedAction?.type === 'manual' && summary.pausedAction.status === 'pending');
 
+export const getTaskPendingAction = (summary: P1ChatConversationSummary) => {
+  const execution = getTaskExecution(summary);
+  const waitingReason = execution?.state === 'paused' ? execution.reason : undefined;
+  if (isAwaitingUserInput(summary)) return { reason: 'question', label: 'Needs input' } as const;
+  if (summary.hasPendingApproval || waitingReason === 'approval') {
+    return { reason: 'approval', label: 'Approval needed' } as const;
+  }
+  if (waitingReason === 'reply') return { reason: 'reply', label: 'Needs input' } as const;
+  return null;
+};
+
 export const getTaskExecutionLabel = (summary: P1ChatConversationSummary): string => {
   const context = getSummaryContext(summary);
   const task = getTaskRecord(summary);
   const taskStatus = normalizeText(task?.status ?? context?.status);
   if (isCancelledTaskSummary(summary)) return 'Cancelled';
   if (taskStatus === 'completed') return 'Completed';
+  const pendingAction = getTaskPendingAction(summary);
+  if (pendingAction) return pendingAction.label;
   if (taskStatus === 'ready_for_review') return 'Ready for review';
-  if (isAwaitingUserInput(summary)) return 'Needs input';
-  if (summary.hasPendingApproval) return 'Approval needed';
   if (taskStatus === 'paused') return 'Paused';
   const execution = getTaskExecution(summary);
-  if (execution?.state === 'paused') {
-    return execution.reason === 'reply' ? 'Needs input' : execution.reason === 'approval' ? 'Approval needed' : 'Paused';
-  }
+  if (execution?.state === 'paused') return 'Paused';
   if (execution?.isActive && ['starting', 'running'].includes(execution.state)) {
     return 'In Progress';
   }
@@ -286,13 +297,12 @@ const hasBlockedTaskEvidence = (summary: P1ChatConversationSummary): boolean => 
 };
 
 const hasNeedsAttentionEvidence = (summary: P1ChatConversationSummary): boolean =>
-  isAwaitingUserInput(summary) ||
+  Boolean(getTaskPendingAction(summary)) ||
   Boolean(getTaskAttentionReason(summary)) ||
   (Boolean(summary.hasErrors) &&
     !(
       hasTerminalTaskResolution(summary) && COMPLETED_STATUSES.has(getTaskRecordStatus(summary))
     )) ||
-  Boolean(summary.hasPendingApproval) ||
   hasBlockedTaskEvidence(summary);
 
 export const getTaskAttentionReason = (summary: P1ChatConversationSummary): string | null => {
@@ -573,10 +583,11 @@ export const getTaskStatusBucket = (
   if (isCancelledTaskSummary(summary)) {
     return 'cancelled';
   }
-  if (taskStatus === 'ready_for_review') return 'ready_for_review';
   if (taskStatus === 'completed') {
     return 'completed';
   }
+  if (getTaskPendingAction(summary)) return 'paused';
+  if (taskStatus === 'ready_for_review') return 'ready_for_review';
   if (isBlockedByIncompleteDependency(summary, options)) {
     return 'paused';
   }

@@ -11,6 +11,7 @@ type Props = {
   conversation?: { sessionContext?: unknown };
   loading?: boolean;
   compact?: boolean;
+  todosOnly?: boolean;
 };
 
 const record = (value: unknown): Record<string, unknown> | null =>
@@ -51,6 +52,14 @@ export function TaskChecklistProgress(props: Props) {
     liveCounts && liveCounts.latestTodoUpdate >= (savedCounts?.latestTodoUpdate ?? 0)
       ? liveCounts
       : savedCounts;
+  if (props.todosOnly) {
+    return checklist && checklist.total > 0 ? (
+      <span className="shrink-0 whitespace-nowrap border-l border-neutral-300 pl-1.5 tabular-nums dark:border-neutral-700"
+        aria-label={`${checklist.completed} of ${checklist.total} todos resolved`}>
+        {checklist.completed}/{checklist.total} todos
+      </span>
+    ) : null;
+  }
   const checklistMetadata = checklist && checklist.total > 0 ? (
     <span className="block text-[10px] text-neutral-500">
       Checklist: {checklist.completed}/{checklist.total} resolved

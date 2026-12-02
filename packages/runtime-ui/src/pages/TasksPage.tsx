@@ -11,7 +11,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
-import { parseTaskCompletionArtifacts, type TaskCompletionArtifact } from '@aglit-ai/types';
+import { isTaskLifecycleAction, parseTaskCompletionArtifacts, type TaskCompletionArtifact, type TaskLifecycleAction } from '@aglit-ai/types';
 import { TaskResults, TaskResultsEditor, readTaskResults } from '../components/tasks/TaskResults';
 import {
   CalendarClock,
@@ -55,6 +55,7 @@ import { resolveTaskRecordProofPath } from '../components/tasks/taskProofPreview
 import {
   humanReviewCompletion,
   type TaskStatusBucket,
+  getTaskBoardColumnId,
   getTaskDependencyIds,
   getTaskStatusBucket,
   isOnDemandTaskSummary,
@@ -730,7 +731,7 @@ const TASK_STATUS_COLUMN_OPTIONS: Array<{
   { id: 'completed', label: 'Completed' },
 ];
 const TASK_FILTER_COLUMN_OPTIONS: Array<{ id: TaskStatusBucket; label: string }> = [
-  ...TASK_STATUS_COLUMN_OPTIONS,
+  ...TASK_STATUS_COLUMN_OPTIONS.filter(option => getTaskBoardColumnId(option.id) === option.id),
   { id: 'cancelled', label: 'Cancelled' },
 ];
 
@@ -1802,7 +1803,7 @@ const taskCancellationNotes: Record<TaskCancellationResolution, string> = {
   wont_do: 'Marked as not needed from task settings.',
 };
 
-type TaskSettingsIntent = 'cancel_task' | 'complete_task' | 'reassign_task';
+type TaskSettingsIntent = TaskLifecycleAction;
 type TaskSettingsBusyAction = 'save' | 'cancel' | 'duplicate' | 'reassign' | null;
 
 type TaskSettingsDialogProps = {
@@ -2329,7 +2330,10 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     return () => window.clearInterval(timer);
   }, []);
   const [taskFiltersOpen, setTaskFiltersOpen] = React.useState(false);
-  const taskColumns = taskFilter.columns;
+  const taskColumns = React.useMemo(
+    () => taskFilter.columns && [...new Set(taskFilter.columns.map(getTaskBoardColumnId))],
+    [taskFilter.columns]
+  );
   const setTaskColumns = (columns: TaskStatusBucket[] | undefined) =>
     setTaskFilter(filterScopeKey, { columns });
   const taskRange = taskFilter.range ?? defaultTaskRange(calendarClock);
@@ -2996,7 +3000,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       const params = new URLSearchParams(search);
       const intent = params.get('taskAction');
       if (params.get('client') !== 'mobile' || params.get('deviceId') !== routeTaskDeviceId ||
-          (intent !== 'cancel_task' && intent !== 'complete_task' && intent !== 'reassign_task')) {
+          !isTaskLifecycleAction(intent)) {
         handledTaskActionRoute.current = null;
         return;
       }
@@ -3008,7 +3012,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       handledTaskActionRoute.current = href;
       const status = getTaskStatusBucket(summary);
       if (status === 'cancelled' || status === 'completed' || getTaskSettingsRecord(summary).isSystemTask === true) return;
-      if (intent === 'complete_task' && status !== 'ready_for_review') return;
       handleOpenTaskSettings(summary, intent);
     };
     openTaskAction();
@@ -3043,7 +3046,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         const status = draft.status === 'cancelled' ? 'completed' : draft.status;
         const completing = taskSettingsIntent === 'complete_task' ||
           draft.status === 'completed' && getTaskStatusBucket(taskSettingsSummary) !== 'completed';
-        const statusUpdate = draft.status === 'completed' && getTaskStatusBucket(taskSettingsSummary) === 'ready_for_review'
+        const statusUpdate = draft.status === 'completed' && (taskSettingsIntent === 'complete_task' || getTaskStatusBucket(taskSettingsSummary) === 'ready_for_review')
           ? humanReviewCompletion
           : { status };
         const updatedTask = await updateTaskMutation.mutateAsync({
@@ -3158,7 +3161,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         taskId,
         updates: destination === 'cancelled'
           ? { status: 'completed', resolution: 'cancelled', resolutionNote: 'Cancelled from the Tasks board.' }
-          : source === 'ready_for_review' && destination === 'completed'
+          : destination === 'completed' && getTaskStatusBucket(summary) === 'ready_for_review'
             ? humanReviewCompletion : { status: destination },
         sessionId: getSummaryChatSessionId(summary),
         ...(deviceId ? { deviceId } : {}),
@@ -3303,7 +3306,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           normalizeTaskCategoryList(getTaskSettingsRecord(summary).categories).includes(
             selectedTaskTag
           )) &&
-        (!taskColumns || taskColumns.includes(getTaskStatusBucket(summary))) &&
+        (!taskColumns || taskColumns.includes(getTaskBoardColumnId(getTaskStatusBucket(summary)))) &&
         // The calendar has its own week; list and board show work inside the chosen range.
         // Backlog is an undated to-do pile: a draft has no run activity, so the range would hide it.
         (tasksView === 'timeline' || getTaskStatusBucket(summary) === 'draft' || (() => {

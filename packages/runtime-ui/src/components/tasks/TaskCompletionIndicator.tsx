@@ -15,8 +15,9 @@ export function subscribeTaskCompletion(listener: (change: TaskCompletionChange)
   return () => document.removeEventListener(completionEvent, onChange);
 }
 
-export function TaskCompletionIndicator({ taskId, humanCompletedAt, completionPending, progress, sizeClass, iconSize, showChecklist = false }: {
+export function TaskCompletionIndicator({ taskId, taskCancelled, humanCompletedAt, completionPending, progress, sizeClass, iconSize, showChecklist = false }: {
   taskId?: string;
+  taskCancelled?: boolean;
   humanCompletedAt?: string;
   completionPending?: boolean;
   progress: number;
@@ -35,7 +36,7 @@ export function TaskCompletionIndicator({ taskId, humanCompletedAt, completionPe
   }, [taskId]);
   const currentReceipt = receipt?.taskId === taskId ? receipt : undefined;
   const animate = currentReceipt?.animate === true;
-  const checked = Boolean(currentReceipt ? currentReceipt.completedAt : humanCompletedAt);
+  const checked = !taskCancelled && Boolean(currentReceipt ? currentReceipt.completedAt : humanCompletedAt);
   // Keep the confirmed change visible until the persisted task metadata catches up.
   useEffect(() => {
     if (currentReceipt && !animate && currentReceipt.completedAt === humanCompletedAt) {
@@ -43,21 +44,21 @@ export function TaskCompletionIndicator({ taskId, humanCompletedAt, completionPe
     }
   }, [animate, currentReceipt, humanCompletedAt]);
   // Wait for the initial task read before showing either completion state.
-  if (completionPending && !currentReceipt) {
+  if (completionPending && !currentReceipt && !taskCancelled) {
     return <span aria-hidden="true" className={`inline-flex shrink-0 ${sizeClass}`} />;
   }
   const todosComplete = progress === 1;
-  const label = checked ? 'Task marked complete' : todosComplete ? 'All todos resolved' : `${Math.floor(progress * 100)}% of todos resolved`;
+  const label = taskCancelled ? 'Task canceled' : checked ? 'Task marked complete' : todosComplete ? 'All todos resolved' : `${Math.floor(progress * 100)}% of todos resolved`;
 
   return (
     <span
       role="img"
       aria-label={label}
       title={label}
-      data-task-completion-indicator={checked ? 'human-completed' : todosComplete ? 'todos-complete' : 'in-progress'}
+      data-task-completion-indicator={taskCancelled ? 'cancelled' : checked ? 'human-completed' : todosComplete ? 'todos-complete' : 'in-progress'}
       className={`aglit-task-completion-indicator relative inline-flex shrink-0 ${sizeClass} items-center justify-center rounded-full`}
     >
-      {!checked && (
+      {!taskCancelled && !checked && (
         <svg viewBox="0 0 32 32" className="pointer-events-none absolute inset-0 h-full w-full -rotate-90" fill="none" aria-hidden="true">
           <circle cx="16" cy="16" r="14.5" stroke="currentColor" strokeWidth="2.5" className="aglit-todo-track" />
           {progress > 0 && (
@@ -68,7 +69,7 @@ export function TaskCompletionIndicator({ taskId, humanCompletedAt, completionPe
       )}
       {checked && <Check size={iconSize} aria-hidden="true" />}
       {!checked && (showChecklist || todosComplete) && <ListChecks size={iconSize} aria-hidden="true" />}
-      {animate && (
+      {animate && !taskCancelled && (
         <svg viewBox="0 0 32 32"
           className="aglit-task-completion-splash aglit-todo-progress pointer-events-none absolute inset-0 h-full w-full overflow-visible"
           fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"
