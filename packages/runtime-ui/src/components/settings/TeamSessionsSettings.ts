@@ -91,9 +91,10 @@ export function mountTeamSessions(host: HTMLElement, team: Team, signal: AbortSi
     if (request !== generation) return;
     if (!Array.isArray(result.sessions)) throw Error('Session inventory unavailable');
     const sessions = result.sessions as OwnSession[];
-    if (result.bulkSignOutAvailable === true && sessions.some(session => !session.current))
+    if (result.bulkSignOutAvailable === true)
       append(actions, button('Sign out all other sessions', () => signOut({ scope: 'others' }, 'your other sessions')));
-    status.textContent = sessions.length ? `${sessions.length} active ${sessions.length === 1 ? 'sign-in' : 'sign-ins'}. Older sign-ins appear after they reconnect.` : 'No sign-ins have been observed yet.';
+    const count = sessions.length ? `${sessions.length} active ${sessions.length === 1 ? 'sign-in' : 'sign-ins'}.` : 'No sign-ins have been observed yet.';
+    status.textContent = `${count} Older sign-ins appear after they reconnect if we can identify them.`;
     for (const session of sessions) {
       const name = session.deviceName || session.app || 'Unknown device';
       append(list, row(name, [describe(session), session.ipAddress].filter(Boolean).join(' · '),
