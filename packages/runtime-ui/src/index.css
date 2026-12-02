@@ -2346,6 +2346,7 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
 /* The new-chat desktop preview is an empty stage, not a letterboxed video.
    Keep the shared stream component black everywhere else. */
 .aglit-new-chat-stream-stage [data-testid='webrtc-live-stream-interactive-container'],
+.aglit-new-chat-stream-stage :has(> [data-testid='webrtc-live-stream-surface']),
 .aglit-new-chat-stream-stage [data-testid='webrtc-live-stream-surface'],
 .aglit-new-chat-stream-stage [data-testid='webrtc-live-stream-video'] {
   background: var(--aglit-new-chat-stage) !important;
