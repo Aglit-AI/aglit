@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { localDeviceId } from '../api/local-device-transport';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
+import {
+  hasNativeNotificationAttention,
+  requestNativeNotificationDeviceAction,
+} from '@aglit-ai/public-api-client/browser-native-bootstrap';
 
 import { runtimeAPI } from '../api/runtime-api';
 import { requestScopedRemoteRaw } from '../api/scoped-remote-request';
@@ -142,28 +146,35 @@ async function readDeviceInventory(
     return { items: [...items.values()], todoChats, reviewChats, waitingChats, incomplete, snapshotUnavailable, pending: discovered };
   };
   let discovered: PendingTarget[] = [...targets];
-  const snapshotSignal = AbortSignal.any([signal, AbortSignal.timeout(SNAPSHOT_WAIT_MS)]);
+  const nativeSnapshot = hasNativeNotificationAttention() && deviceId !== localDeviceId();
+  const snapshotSignal = AbortSignal.any([signal, AbortSignal.timeout(nativeSnapshot ? 10_000 : SNAPSHOT_WAIT_MS)]);
+  const appendAttention = (event: unknown) => {
+    const attention = parseAttention(event as AttentionFrame, deviceId);
+    waitingChats.push(...attention.waitingChats);
+    reviewChats.push(...attention.reviewChats);
+    if (attention.incomplete) incomplete = true;
+    for (const row of attention.openTodoChats)
+      openTodoChats.set(JSON.stringify([deviceId, row.employeeId, row.sessionId]), row);
+    return event;
+  };
   try {
-    const url = new URL(runtimeAPI.getActiveSessionsStreamUrl(null, { deviceId }), window.location.origin);
-    url.searchParams.set('todoAttention', 'true');
-    const response = await bounded(requestScopedRemoteRaw({ deviceId }, url.pathname + url.search, {
-      method: 'GET',
-      signal: snapshotSignal,
-      headers: { Accept: 'text/event-stream' },
-    }), snapshotSignal);
-    // Read one authorized snapshot and release the stream. Provider liveness
-    // must not decide whether a pending approval or clarification is counted.
-    const sessions = await bounded(readActiveChatSnapshot(response, async event => {
-      const attention = parseAttention(event as AttentionFrame, deviceId);
-      waitingChats.push(...attention.waitingChats);
-      reviewChats.push(...attention.reviewChats);
-      if (attention.incomplete) incomplete = true;
-      for (const row of attention.openTodoChats)
-        openTodoChats.set(JSON.stringify([deviceId, row.employeeId, row.sessionId]), row);
-      return event;
-    }, session =>
-      Boolean(session.hasPendingApproval || session.awaitingUserMessage ||
-        session.pausedAction?.status === 'pending')), snapshotSignal);
+    let sessions: ActiveSession[];
+    if (nativeSnapshot) {
+      const frame = await requestNativeNotificationDeviceAction<AttentionFrame>(
+        { deviceId, signal: snapshotSignal }, { operation: 'attentionSnapshot' });
+      if (!Array.isArray(frame?.sessions)) throw new Error('No verified notification inventory');
+      appendAttention(frame);
+      sessions = (frame.sessions as ActiveSession[]).filter(needsAttention);
+    } else {
+      const url = new URL(runtimeAPI.getActiveSessionsStreamUrl(null, { deviceId }), window.location.origin);
+      url.searchParams.set('todoAttention', 'true');
+      const response = await bounded(requestScopedRemoteRaw({ deviceId }, url.pathname + url.search, {
+        method: 'GET',
+        signal: snapshotSignal,
+        headers: { Accept: 'text/event-stream' },
+      }), snapshotSignal);
+      sessions = await bounded(readActiveChatSnapshot(response, async event => appendAttention(event), needsAttention), snapshotSignal);
+    }
     // A fresh snapshot owns absence too. Old client-only/native-thread rows
     // must not keep querying chats that are no longer pending.
     discovered = sessions.flatMap(({ sessionId, employeeId }) =>
@@ -227,6 +238,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     if (deviceId) deviceOwners.set(deviceId, employeeId || deviceOwners.get(deviceId) || null);
   }
   const deviceIds = [...deviceOwners.keys()].sort();
+  const nativeAttention = hasNativeNotificationAttention();
   const deviceScopes = deviceIds.map(deviceId => ({ deviceId, employeeId: deviceOwners.get(deviceId) ?? null }));
   const enabled = Boolean(account && deviceIds.length);
   const scope = JSON.stringify(account);
@@ -260,11 +272,11 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
       queryKey: ['notification-action-count', account, deviceId, employeeId],
       // A live feed supplies the first count and inventory. Use a snapshot when
       // it reports pending cards, fails to start, or the device lacks this feed.
-      enabled: enabled && !live,
+      enabled: enabled && (!live || (nativeAttention && deviceId !== phoneDeviceId)),
       retry: false,
       // A second request in a pending session changes its pausedAction id, which is
       // part of targetsKey, so the stream drives that reconciliation too.
-      refetchInterval: false as const,
+      refetchInterval: live && nativeAttention && deviceId !== phoneDeviceId ? LEGACY_ATTENTION_RECONCILE_MS : false as const,
       queryFn: ({ signal, queryKey }: { signal: AbortSignal; queryKey: readonly unknown[] }) =>
         readDeviceInventory(deviceId, targets.filter(target => target.deviceId === deviceId), signal,
           queryClient.getQueryData<DeviceInventory>(queryKey), row => settledRef.current(row)),
@@ -391,7 +403,8 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     const { signal } = controller;
     // Only old peers without the projection need periodic inventory reconciliation.
     const legacyDevices = new Set<string>();
-    const awaitingFirstFrame = new Set(deviceIds);
+    const streamingDevices = nativeAttention ? deviceScopes.filter(device => device.deviceId === phoneDeviceId) : deviceScopes;
+    const awaitingFirstFrame = new Set(streamingDevices.map(device => device.deviceId));
     const fallback = setTimeout(() => {
       for (const deviceId of awaitingFirstFrame) scheduleRefresh(deviceId, 0);
       awaitingFirstFrame.clear();
@@ -399,7 +412,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     const reconcile = setInterval(() => {
       for (const deviceId of legacyDevices) scheduleRefresh(deviceId, 0);
     }, LEGACY_ATTENTION_RECONCILE_MS);
-    for (const { deviceId, employeeId } of deviceScopes) void (async () => {
+    for (const { deviceId, employeeId } of streamingDevices) void (async () => {
       // A computer without the follow stream answers once and closes; use its plain
       // active-chat stream from then on instead of reconnecting for snapshots.
       let follows = true;
@@ -486,7 +499,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
       clearTimeout(fallback);
       clearInterval(reconcile);
     };
-  }, [live, enabled, inventoryScope, scope, scheduleRefresh]);
+  }, [live, enabled, inventoryScope, nativeAttention, phoneDeviceId, scope, scheduleRefresh]);
 
   const items = (data?.items ?? []).filter(row => !cleared.has(oversightKey(row)) && !isApprovalDecided(row.id));
   const pushedByDevice = new Map(live && liveAttention?.scope === scope

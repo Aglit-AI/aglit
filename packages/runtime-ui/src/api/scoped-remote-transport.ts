@@ -213,7 +213,7 @@ async function authenticate(
   enrollmentOnly: boolean,
   allowRosterRefresh = true
 ): Promise<Session> {
-  if (isNativeRemoteSessionContext()) throw new Error('Switch to this verified device in the native app before connecting.');
+  if (isNativeRemoteSessionContext()) throw Object.assign(new Error('This app version cannot open this device request.'), { status: 426 });
   if (dependencies.canAuthenticateDevice && !dependencies.canAuthenticateDevice(scope.deviceId))
     throw Object.assign(new Error('Connect this computer to view pipelines.'), { status: 401, code: 'device_pairing_required' });
   const authorizationEpoch = getAuthorizationEpoch();
@@ -405,7 +405,7 @@ async function requestScopedRemote<T>(
   };
   ({ method, path, body } = privateAssetRequest(method, path, body));
   path = bindScopedRemoteDevicePath(scope.deviceId, path, body, options?.headers);
-  if (isNativeRemoteSessionContext()) throw new Error('Switch to this verified device in the native app before connecting.');
+  if (isNativeRemoteSessionContext()) throw Object.assign(new Error('This app version cannot open this device request.'), { status: 426 });
   const account = getRemoteUserEmail()?.trim().toLowerCase();
   if (!account) throw new Error('Authenticated account is required for a scoped remote connection');
   const authorizationEpoch = getAuthorizationEpoch();
