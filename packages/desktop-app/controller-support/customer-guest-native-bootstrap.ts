@@ -149,7 +149,8 @@ process.stdin.on('end',()=>{try{
  // the runtime's own Screen Control flow reports readiness.
  if(cliTransportSha256===undefined)throw Error('Closed CLI transport launcher required');
  installStep='permission-grants';const cliPermissions=path.join(stage,'cli-permissions.py');fs.writeFileSync(cliPermissions,${JSON.stringify(customerGuestCliPermissionProgram)},{flag:'wx',mode:384});
- const cliGrant=JSON.parse(run('/usr/bin/python3',['-I',cliPermissions]));if(cliGrant.success!==true)throw Error('Native capture consent unavailable');` : ''}
+ const cliGrant=JSON.parse(run('/usr/bin/python3',['-I',cliPermissions]));if(cliGrant.success!==true)throw Error('Native capture consent unavailable');
+ installStep='browser-policy';if(prepareCustomerGuestBrowser(chrome.app).launch!=='requested')throw Error('Native first-login setup unavailable');` : ''}
  const current=readOwner();if(JSON.stringify(current)!==JSON.stringify(owner))throw Error('Native guest enrollment changed');
  progress('microphone');installStep='microphone';
  const microphoneCable=JSON.parse(run('/bin/sh',['-c',${JSON.stringify(blackHoleGuestInstallCommand('interactive'))}]));
