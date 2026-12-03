@@ -662,8 +662,13 @@ if (process.env.AGLIT_DESKTOP_MAC_VM_RUNTIME_BUILD) {
   };
   config.afterPack = async context => {
     await after(context);
-    runtime.verifyCopied(resources(context));
-    verifyCli(resources(context));
+    const directory = resources(context);
+    // ExtraResources filters out directories named node_modules. This
+    // separately qualified tree includes npm's complete public dependency tree.
+    fs.cpSync(cli.packagedTree, path.join(directory, desktopCliTreeName),
+      { recursive: true, force: false, errorOnExist: true });
+    runtime.verifyCopied(directory);
+    verifyCli(directory);
   };
   config.afterSign = async context => {
     await signed(context);
