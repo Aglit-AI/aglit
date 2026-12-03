@@ -11,7 +11,10 @@ const reads = new WeakMap<FileStorageManager, { requestId: string; at: number; p
 export function reconcileTeamMembership(storage: FileStorageManager, deviceId: string,
   team: ApprovedEnrollmentTeam, fresh: boolean | 'required' = false): Promise<ApprovedEnrollmentTeam | undefined> {
   const last = reads.get(storage);
-  if (last?.requestId === team.requestId && (!fresh && Date.now() - last.at < 30000)) return last.pending;
+  if (!fresh && last?.requestId === team.requestId && Date.now() - last.at < 30000) return last.pending;
+  const invalidateCachedRoster = () => {
+    if (reads.get(storage)?.requestId === team.requestId) reads.delete(storage);
+  };
   const pending = (async () => {
     try {
       const identity = await readRemoteDeviceIdentity(storage.userDataPath);
@@ -25,10 +28,16 @@ export function reconcileTeamMembership(storage: FileStorageManager, deviceId: s
         if (fresh === 'required') throw new Error('Fresh team roster unavailable');
         return fresh ? undefined : await approvedEnrollmentTeam(storage);
       }
-      if (!result.deviceIds.includes(deviceId)) return fresh ? undefined : await approvedEnrollmentTeam(storage);
-      return await pruneEnrollmentTeam(storage, team, result.deviceIds);
+      if (!result.deviceIds.includes(deviceId)) {
+        invalidateCachedRoster();
+        return fresh ? undefined : await approvedEnrollmentTeam(storage);
+      }
+      const reconciled = await pruneEnrollmentTeam(storage, team, result.deviceIds);
+      if (reconciled?.computers.length !== team.computers.length) invalidateCachedRoster();
+      return reconciled;
     } catch (error) {
       if ((error as { status?: number })?.status === 403) {
+        invalidateCachedRoster();
         await pruneEnrollmentTeam(storage, team, []);
         return;
       }
@@ -37,6 +46,8 @@ export function reconcileTeamMembership(storage: FileStorageManager, deviceId: s
       return fresh ? undefined : await approvedEnrollmentTeam(storage);
     }
   })();
-  reads.set(storage, { requestId: team.requestId, at: Date.now(), pending });
+  // A strict read deliberately fails closed on transport errors. Its result
+  // cannot replace the approval used by ordinary reads during a brief outage.
+  if (!fresh) reads.set(storage, { requestId: team.requestId, at: Date.now(), pending });
   return pending;
 }

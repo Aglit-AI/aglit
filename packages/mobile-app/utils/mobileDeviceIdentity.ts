@@ -168,6 +168,8 @@ export function createMobileDeviceIdentityVerifier(
     proof: DeviceIdentityProof;
     verifiedIdentityFingerprint?: string;
     identityVerifiedByUser?: boolean;
+    /** From the native account's authenticated computer inventory. */
+    registeredDeviceFingerprint?: string;
     clientEnrollment?: RemoteClientEnrollment;
     isScopeCurrent: () => boolean;
   }): Promise<string> => {
@@ -182,10 +184,11 @@ export function createMobileDeviceIdentityVerifier(
           account: input.accountId.trim().toLowerCase(), targetDeviceId: input.expected.deviceId,
           signingPublicKey: input.expected.clientSigningPublicKey, encryptionPublicKey: input.expected.clientEncryptionPublicKey,
         }) : null;
+        const registeredFingerprint = input.registeredDeviceFingerprint;
         const candidate =
           (input.identityVerifiedByUser === true
             ? normalizeDeviceFingerprint(input.verifiedIdentityFingerprint ?? '')
-            : (existingPin ?? enrollmentFingerprint ?? ''));
+            : (existingPin ?? enrollmentFingerprint ?? registeredFingerprint ?? ''));
         await verify(
           input.proof,
           {

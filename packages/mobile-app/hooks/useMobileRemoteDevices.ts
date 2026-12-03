@@ -147,6 +147,8 @@ const normalizeRemoteDesktopDevice = (
   return {
     deviceId,
     deviceName: normalizeDeviceName(device?.deviceName, deviceId),
+    publicKeyFingerprint: typeof device?.publicKeyFingerprint === 'string' && /^[a-f0-9]{64}$/.test(device.publicKeyFingerprint)
+      ? device.publicKeyFingerprint : undefined,
     employeeId: device && 'employeeId' in device ? normalizeString(device.employeeId) : undefined,
     ...(device?.employeeTeam &&
     typeof device.employeeTeam.id === 'string' &&

@@ -39,6 +39,8 @@ export type BootstrapVerifiedMobileDeviceSessionInput = {
   };
   headers: Record<string, string>;
   previousSession?: RemoteSessionRecord;
+  /** Trusted identity for a first foreground connection to a registered computer. */
+  registeredDeviceFingerprint?: string;
   /** Prefer an already verified native certificate when repairing its publication receipt. */
   preferEnrollment?: boolean;
   signal?: AbortSignal;
@@ -120,7 +122,9 @@ export async function bootstrapVerifiedMobileDeviceSession(
       });
     }
   }
-  if ((!oldPin && !enrollment) || (oldPin && !/^[0-9a-f]{64}$/.test(oldPin))) {
+  const registeredFingerprint = input.registeredDeviceFingerprint;
+  const hasRegisteredIdentity = typeof registeredFingerprint === 'string' && /^[a-f0-9]{64}$/.test(registeredFingerprint);
+  if ((!oldPin && !enrollment && !hasRegisteredIdentity) || (oldPin && !/^[0-9a-f]{64}$/.test(oldPin))) {
     throw sessionError('Device pairing required', 403);
   }
 
@@ -165,10 +169,9 @@ export async function bootstrapVerifiedMobileDeviceSession(
     resume = { sessionToken: previous.sessionToken, nonce, timestamp, signature };
   }
 
-  // A pinned computer key establishes the destination, not this client's
-  // pairing. Never send an unpaired silent bootstrap while native identity is
-  // restoring: older computers may turn that request into a desktop approval.
-  if (!resume && !enrollment) {
+  // Only a foreground caller with current inventory may attempt a first
+  // session. The computer still enforces its device-code policy.
+  if (!resume && !enrollment && !hasRegisteredIdentity) {
     logRemoteAuthDiagnostic('native_restore_result', { reason: 'missing_pairing',
       hadSession: Boolean(previous?.sessionToken), hadGrant: false, native: true });
     throw sessionError('Device pairing required', 403);
@@ -283,6 +286,7 @@ export async function bootstrapVerifiedMobileDeviceSession(
     fingerprint = await verifyMobileDeviceIdentity({
       accountId,
       proof,
+      registeredDeviceFingerprint: hasRegisteredIdentity ? registeredFingerprint : undefined,
       // The authenticated response may renew the team grant or its roster.
       // Verify and persist that certificate instead of re-saving the old one.
       clientEnrollment: (payload.clientEnrollment as RemoteClientEnrollment | undefined) ??

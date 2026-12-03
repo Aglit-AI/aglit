@@ -1958,8 +1958,12 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         activeRemoteDeviceIdRef.current === snapshot.deviceId &&
         encryptionKeysRef.current?.privateKeyBase64 === keys.privateKeyBase64 &&
         signingKeysRef.current?.publicKeyBase64 === signingKeys.publicKeyBase64;
+      const registeredDeviceFingerprint = readRemoteDevices(scope.accountId)?.find(device =>
+        device.deviceId === snapshot.deviceId && device.enabled !== false
+      )?.publicKeyFingerprint;
       const verifiedIdentityFingerprint = await verifyMobileDeviceIdentity({
         accountId: scope.accountId,
+        registeredDeviceFingerprint,
         expected: {
           deviceId: snapshot.deviceId, sessionId: snapshot.sessionId, sessionToken: snapshot.sessionToken,
           authenticatedEmail: scope.accountId,
@@ -2022,7 +2026,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       if (next) persistRemoteSessionMap(next);
       return true;
     },
-    [persistRemoteSessionMap]
+    [persistRemoteSessionMap, readRemoteDevices]
   );
 
   const repairMobileWebRemoteSessionAuthNative = useCallback(
@@ -3220,6 +3224,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       try {
         const session = await bootstrapVerifiedMobileDeviceSession({
           accountId: remoteEmployeeAccount, deviceId, clientInstanceId, previousSession: old,
+          registeredDeviceFingerprint: interactive && !forceRefresh
+            ? readRemoteDevices(remoteEmployeeAccount)?.find(device =>
+                device.deviceId === deviceId && device.enabled !== false
+              )?.publicKeyFingerprint
+            : undefined,
           preferEnrollment: forceRefresh,
           signing: { privateKeyBase64: captured.signing.privateKeyBase64, publicKeyBase64: captured.signing.publicKeyBase64, algorithm: captured.signing.algorithm },
           encryption: { privateKeyBase64: captured.encryption.privateKeyBase64, publicKeyBase64: captured.encryption.publicKeyBase64 },
