@@ -30,6 +30,7 @@ import {
   MonitorSmartphone,
   Plus,
   Settings,
+  Trash2,
 } from 'lucide-react';
 
 import { HostComputerOptions } from './HostComputerOptions';
@@ -137,7 +138,12 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   const effectiveSelectedDeviceId = workspace.peer?.deviceId ?? localEmployee?.deviceId ?? selectedDeviceId;
   const [actionError, setActionError] = useState('');
   const [actionStatus, setActionStatus] = useState('');
+  const [removal, setRemoval] = useState<{ id: string; name: string } | null>(null);
+  const [removing, setRemoving] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
+  useEffect(() => {
+    if (!isOpen && !removing) setRemoval(null);
+  }, [isOpen, removing]);
   const [setupCapabilities, setSetupCapabilities] = useState<ComputerSetupCapabilities | null>(null);
   const [setupKind, setSetupKind] = useState<ComputerSetupKind | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -521,6 +527,27 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
             <div ref={menuListRef} className="min-h-0 overflow-y-auto overscroll-contain pb-1 pr-1 max-sm:flex-1 max-sm:px-2 max-sm:pb-[env(safe-area-inset-bottom)]">
               {actionError && <p role="alert" className="px-3 py-2 text-xs text-[var(--aglit-color-danger)]">{actionError}</p>}
               {actionStatus && <p role="status" className="px-3 py-2 text-xs text-[var(--aglit-color-secondary)]">{actionStatus}</p>}
+              {removal && onDeleteDevice ? (
+                <div role="group" aria-label="Confirm computer removal" className="mx-2 space-y-2 rounded-xl border border-[var(--aglit-line-soft)] p-3 text-xs">
+                  <p>Remove <strong>{removal.name}</strong> from your account? Its remote access will end. Chats and files stay on that computer.</p>
+                  <div className="flex gap-3">
+                    <button type="button" disabled={removing} onClick={() => setRemoval(null)}>Cancel</button>
+                    <button type="button" disabled={removing} className="font-semibold text-[var(--aglit-color-danger)]"
+                      onClick={async () => {
+                        setRemoving(true);
+                        setActionError('');
+                        try {
+                          await onDeleteDevice(removal.id);
+                          setRemoval(null);
+                        } catch (error) {
+                          setActionError(error instanceof Error ? error.message : 'Could not remove that computer');
+                        } finally {
+                          setRemoving(false);
+                        }
+                      }}>{removing ? 'Removing…' : 'Remove computer'}</button>
+                  </div>
+                </div>
+              ) : null}
               {workspace.error && <p role="status" className="px-3 py-2 text-xs text-[var(--aglit-color-secondary)]">{workspace.error}<button type="button" className="ml-2 underline" onClick={workspace.retry}>Retry</button></p>}
               <HostComputerOptions onClose={() => setIsOpen(false)} />
               <MobileComputerEmployees inventory={deviceInventory} includeRemote={useNativeEmployeeCatalog} onClose={() => setIsOpen(false)} />
@@ -541,6 +568,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                     const tooltip = getDeviceTooltip(device, option.email, metaLine);
                     const href = getEmployeeOptionHref(device);
                     const warning = connectionWarnings.get(device.deviceId);
+                    const canRemove = device.owned === true && Boolean(onDeleteDevice);
                     return (
                       <div key={device.deviceId} className="group relative">
                         <a
@@ -562,7 +590,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                             isSelected
                               ? 'border-[var(--aglit-line-soft)] bg-[var(--aglit-color-raised)]'
                               : 'border-transparent bg-[var(--aglit-color-surface)] hover:border-[var(--aglit-line-soft)] hover:bg-[var(--aglit-color-raised)]'
-                          } pr-12`}
+                          } ${canRemove ? 'pr-20' : 'pr-12'}`}
                         >
                           <EmployeeStreamThumbnail
                             src={devicePreviewSrc}
@@ -604,6 +632,14 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                             ) : null}
                           </span>
                         </a>
+                        {canRemove && (
+                          <button type="button" aria-label={`Remove ${option.label} computer`} title="Remove computer"
+                            onClick={() => { setActionError(''); setRemoval({ id: device.deviceId, name: [option.label, deviceTypeLine].filter(Boolean).join(' · ') }); }}
+                            disabled={removing}
+                            className="absolute right-10 top-1/2 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-[var(--aglit-color-secondary)] hover:bg-[var(--aglit-color-raised)] focus-visible:ring-2">
+                            <Trash2 size={14} aria-hidden="true" />
+                          </button>
+                        )}
                         {onOpenAgentSettings && (
                           <button
                             type="button"
