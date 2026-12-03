@@ -40,8 +40,11 @@ export const remoteDeviceInventoryStore = createRemoteDeviceInventoryStore({
   getScopeKey: getInventoryScope,
   maxAgeMs: () => DEVICE_INVENTORY_MAX_AGE_MS,
 });
-export const invalidateRemoteDeviceInventory = () =>
+const employeeRosterStore = createRemoteDeviceInventoryStore({ getScopeKey: getInventoryScope });
+export const invalidateRemoteDeviceInventory = () => {
   remoteDeviceInventoryStore.getState().invalidate();
+  employeeRosterStore.getState().invalidate();
+};
 /** Reconnect replays the published revision; changed notices invalidate the snapshot. */
 export const noteDeviceInventoryRevision = (revision: number) => {
   if (revision === deviceListRevision) return;
@@ -72,15 +75,16 @@ const fetchInventory: DeviceInventoryLoader = async () => {
 };
 export const loadRemoteDeviceInventory = async (
   loader: DeviceInventoryLoader = fetchInventory,
-  options: { force?: boolean } = {}
+  options: { force?: boolean; view?: 'roster' } = {}
 ) => {
+  const store = options.view === 'roster' ? employeeRosterStore : remoteDeviceInventoryStore;
   try {
-    return await remoteDeviceInventoryStore.getState().load(loader, options);
+    return await store.getState().load(loader, options);
   } catch (error) {
     // Session repair can rotate credentials while the request is running. Retry
     // under the new identity rather than returning a snapshot from the old scope.
     if (!(error instanceof DeviceInventorySupersededError)) throw error;
-    return remoteDeviceInventoryStore.getState().load(loader, options);
+    return store.getState().load(loader, options);
   }
 };
 if (typeof window !== 'undefined') {

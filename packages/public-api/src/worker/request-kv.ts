@@ -27,8 +27,7 @@ const DEV_FRESH_MS = 15_000, DEV_MAX_AGE_MS = 5 * 60_000, DEV_ENTRIES = 2_000;
 const devReads = new WeakMap<object, Map<string, DevEntry>>();
 const scopes = new AsyncLocalStorage<Scope>();
 
-/** Authorization and forwarding share one retirement read for an exact device
- * on session and WebRTC routes, which never mutate the enrollment. */
+/** Read-only roster and session requests share one check for the same enrollment. */
 export function readRequestDeviceRetirement(
   namespace: object, key: string, read: () => Promise<string | null>
 ): Promise<string | null> {
@@ -136,14 +135,16 @@ function bindingWrapper(kv: KVNamespace, binding: string): KVNamespace {
  * and repeated reads of one key inside that request share it. */
 export const requestKvMiddleware = (): MiddlewareHandler => async (c, next) => {
   if (scopes.getStore() && !scopes.getStore()!.closed) return next();
-  const checksDesktopSession = c.req.path === '/remote-access/api/auth/session' ||
+  const sharesDeviceRetirementReads =
+    (c.req.method === 'GET' && c.req.path === '/api/users/me/devices') ||
+    c.req.path === '/remote-access/api/auth/session' ||
     /^\/remote-access\/api\/chats\/(?:[^/]+\/)?remote-desktop\/webrtc(?:\/|$)/.test(c.req.path);
   const scope: Scope = {
     reads: new Map(),
     counts: new Map(),
     closed: false,
     dev: c.env?.ENVIRONMENT === 'development',
-    ...(checksDesktopSession ? { deviceRetirements: new WeakMap() } : {}),
+    ...(sharesDeviceRetirementReads ? { deviceRetirements: new WeakMap() } : {}),
   };
   const env = { ...c.env };
   for (const name of BINDINGS) if (env[name]) env[name] = bindingWrapper(env[name], name);
