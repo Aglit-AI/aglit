@@ -19,7 +19,10 @@ export type TaskReassignment = {
   sourceDeviceId: string; sourceSessionId: string; ownerId: string; ownerSessionId?: string;
   destination: ReassignmentTarget; fingerprint: string; reason: string;
   status: 'pending' | 'staged' | 'committed' | 'completed';
-  originalStatus: string; updatedAt: number; retryAt?: number; error?: string; snapshotSha256?: string;
+  originalStatus: string; originalWaitingReason?: string;
+  updatedAt: number; retryAt?: number; error?: string; snapshotSha256?: string;
+  /** The destination cannot activate. Keep the receipt until the source has resumed. */
+  returning?: true;
   sourceName?: string; destinationName?: string; project?: ReassignmentProject;
   modelSettings?: ReassignmentModel;
   /** The receiver accepts UTF-8 history text, which gzip compresses better than base64 (~30% smaller measured). */
@@ -97,7 +100,7 @@ const id = (value: string) => {
 };
 export const taskReassignmentPath = (root: string, taskId: string) =>
   path.join(root, 'task-reassignments', 'outgoing', id(taskId) + '.json');
-export function readTaskReassignment(root: string, taskId: string): TaskReassignment | null {
+export function readTaskReassignment(root: string, taskId: string, includeReturning = false): TaskReassignment | null {
   const file = taskReassignmentPath(root, taskId);
   try {
     const stat = fs.lstatSync(file);
@@ -105,9 +108,10 @@ export function readTaskReassignment(root: string, taskId: string): TaskReassign
       throw Error('Invalid task reassignment record');
     const value = JSON.parse(fs.readFileSync(file, 'utf8')) as TaskReassignment;
     if (value.version !== 1 || value.taskId !== taskId ||
+        (value.returning !== undefined && value.returning !== true) ||
         !['pending', 'staged', 'committed', 'completed'].includes(value.status))
       throw Error('Invalid task reassignment record');
-    return value;
+    return value.returning && !includeReturning ? null : value;
   } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
 }
 export async function writeTaskReassignment(root: string, value: TaskReassignment) {
@@ -119,7 +123,8 @@ export async function writeTaskReassignment(root: string, value: TaskReassignmen
 export function taskReassignmentTarget(root: string, taskId: string, source?: ReassignmentTarget): ReassignmentTarget | null {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(taskId)) return null;
   const value = readTaskReassignment(root, taskId);
-  if (!value || (value.status !== 'committed' && value.status !== 'completed')) return null;
+  // Keep chat presentation on the source until the destination acknowledges activation.
+  if (!value || value.status !== 'completed') return null;
   if (source && (value.sourceSessionId !== source.sessionId ||
       value.sourceEmployeeId !== source.employeeId || value.sourceDeviceId !== source.deviceId))
     return null;
@@ -146,9 +151,12 @@ export function assertIncomingTaskActivated(root: string, taskId: string, sessio
 export function assertTaskNotReassigning(root: string, taskId: string, sessionId?: string, runId?: string) {
   if (sessionId) assertIncomingTaskActivated(root, taskId, sessionId, runId);
   const value = readTaskReassignment(root, taskId);
-  if (value) throw Object.assign(Error('Task execution moved or is moving to another employee. Use its reassigned task/chat.'), {
-    code: 'task_reassigned', destination: value.destination,
-  });
+  if (value) {
+    const message = value.status === 'completed'
+      ? 'This task moved to another employee. Open the receiving task to continue.'
+      : 'This task is still being handed off. Your message has not reached an agent yet. Retry once the handoff settles.';
+    throw Object.assign(Error(message), { code: 'task_reassigned', destination: value.destination });
+  }
 }
 export function assertSessionNotReassigning(root: string, sessionPath: string, runId?: string) {
   const file = path.join(sessionPath, 'session-config.json');
