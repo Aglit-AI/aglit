@@ -2495,6 +2495,7 @@ export const en = {
       reason: 'Reason:',
       viewToolDetails: 'View tool execution details',
       cancelTask: 'Cancel todo',
+      cancellingTodo: 'Cancelling…',
       viewLiveStream: 'View live stream',
       provider: 'Provider',
       confirmDataWarning:

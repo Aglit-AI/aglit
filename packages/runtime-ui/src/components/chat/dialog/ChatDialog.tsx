@@ -2589,7 +2589,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       applySnapshotsToLiveStreamStore,
       sessionContextRef,
     });
-  const { refreshQueuedMessages } = useChatTodo({
+  const { refreshQueuedMessages, confirmTodoCancellation } = useChatTodo({
     deviceId: effectiveRemoteDeviceId,
     employeeId,
     sessionId,
@@ -6242,6 +6242,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       employeeId,
       sessionId,
       refreshQueuedMessages,
+      confirmTodoCancellation,
       abortStreaming,
       showError,
       trackChatInteraction,
