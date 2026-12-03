@@ -30,6 +30,39 @@ type UseChatTodoParams = {
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : null;
 
+const todoCancellation = {
+  cancelledType: 'no_longer_needed',
+  cancelledReason: 'Cancelled by user',
+} as const;
+
+export async function cancelSessionTodo(
+  todoId: string,
+  scope: { deviceId?: string; employeeId: string; sessionId: string }
+): Promise<boolean> {
+  const result = await p1_todoTools.todo(
+    { action: 'mark_done', todoId, ...todoCancellation },
+    'User cancelled todo item',
+    { ...scope, source: 'user', userInitiated: true }
+  );
+  if (!result.success || result.isError) {
+    throw new Error(result.error || 'Failed to cancel todo');
+  }
+  const receipt = asRecord(result.data);
+  return receipt?.todoId === todoId && receipt.status === 'cancelled';
+}
+
+export function applyConfirmedTodoCancellation(
+  items: SessionTodoItem[],
+  todoId: string
+): SessionTodoItem[] {
+  const index = items.findIndex(item => item.id === todoId && isTodoPendingLikeStatus(item.status));
+  if (index < 0) return items;
+
+  const next = items.slice();
+  next[index] = { ...items[index], status: 'cancelled', ...todoCancellation };
+  return next;
+}
+
 export const normalizeTodos = (items: unknown[]): SessionTodoItem[] => {
   const nowIso = new Date().toISOString();
 
@@ -209,7 +242,47 @@ export const useChatTodo = ({
     ]
   );
 
+  const confirmTodoCancellation = useCallback(
+    (targetEmployeeId: string, targetSessionId: string, todoId: string) => {
+      const key = JSON.stringify([deviceId ?? null, targetEmployeeId, targetSessionId]);
+      const snapshot = queuedTodoRefreshCache.get(key);
+      if (!snapshot?.items.some(item => item.id === todoId)) {
+        return refreshQueuedMessages(targetSessionId, { afterMutation: true });
+      }
+
+      const items = applyConfirmedTodoCancellation(snapshot.items, todoId);
+      if (items === snapshot.items) return;
+
+      const pendingCount = deriveQueuedTodoPendingCount({ items }) ?? 0;
+      const hadInflightRead = queuedTodoRefreshInflight.delete(key);
+      // Preserve the freshness of the original full snapshot. Later reads and pushes
+      // can reconcile edits to other todos.
+      queuedTodoRefreshCache.set(key, { ...snapshot, items, pendingCount });
+      const visibleSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
+      if (visibleSessionId === targetSessionId) {
+        setQueuedMessages(items);
+        setQueuedPendingCount(pendingCount);
+      }
+      publishSessionTodoProgress(targetEmployeeId, targetSessionId, items);
+      if (hadInflightRead && visibleSessionId === targetSessionId) {
+        void refreshQueuedMessages(targetSessionId, { afterMutation: true });
+      }
+    },
+    [
+      deviceId,
+      currentSession?.id,
+      queuedTodoRefreshCache,
+      queuedTodoRefreshInflight,
+      refreshQueuedMessages,
+      sessionId,
+      sessionIdRef,
+      setQueuedMessages,
+      setQueuedPendingCount,
+    ]
+  );
+
   return {
     refreshQueuedMessages,
+    confirmTodoCancellation,
   };
 };

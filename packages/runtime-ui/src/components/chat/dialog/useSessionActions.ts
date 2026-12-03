@@ -4,6 +4,7 @@ import type { SessionConversation } from '@aglit-ai/types';
 
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { p1_todoTools } from '../../../generated/tool-client';
+import { cancelSessionTodo } from './useChatTodo';
 
 interface UseSessionActionsParams {
   deviceId?: string | null;
@@ -14,6 +15,11 @@ interface UseSessionActionsParams {
     targetSessionId?: string,
     options?: { afterMutation?: boolean }
   ) => Promise<void> | void;
+  confirmTodoCancellation: (
+    employeeId: string,
+    sessionId: string,
+    todoId: string
+  ) => void | Promise<void>;
   abortStreaming: () => Promise<void>;
   showError: (message: string) => void;
   trackChatInteraction?: (eventName: string, params?: Record<string, unknown>) => void;
@@ -32,6 +38,7 @@ export function useSessionActions({
   employeeId,
   sessionId,
   refreshQueuedMessages,
+  confirmTodoCancellation,
   abortStreaming,
   showError,
   trackChatInteraction,
@@ -62,26 +69,16 @@ export function useSessionActions({
         trackChatInteraction?.('chat_todo_cancel_clicked', {
           todo_id: todoId,
         });
-        const result = await p1_todoTools.todo(
-          {
-            action: 'mark_done',
-            todoId,
-            cancelledType: 'no_longer_needed',
-            cancelledReason: 'Cancelled by user',
-          },
-          'User cancelled todo item',
-          {
-            deviceId: deviceId ?? undefined,
-            employeeId: targetEmployeeId,
-            sessionId: targetSessionId,
-            source: 'user',
-            userInitiated: true,
-          }
-        );
-        if (!result.success || result.isError) {
-          throw new Error(result.error || 'Failed to cancel todo');
+        const confirmed = await cancelSessionTodo(todoId, {
+          deviceId: deviceId ?? undefined,
+          employeeId: targetEmployeeId,
+          sessionId: targetSessionId,
+        });
+        if (confirmed) {
+          await confirmTodoCancellation(targetEmployeeId, targetSessionId, todoId);
+        } else {
+          await refreshQueuedMessages?.(targetSessionId, { afterMutation: true });
         }
-        await refreshQueuedMessages?.(targetSessionId, { afterMutation: true });
       } catch (error) {
         console.error('[ChatDialog] Failed to cancel todo:', error);
         showError('Failed to cancel task. Please try again.');
@@ -96,6 +93,7 @@ export function useSessionActions({
       sessionId,
       showError,
       trackChatInteraction,
+      confirmTodoCancellation,
     ]
   );
 

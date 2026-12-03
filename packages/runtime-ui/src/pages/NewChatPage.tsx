@@ -123,6 +123,7 @@ import {
   PENDING_NEW_CHAT_SESSION_KEY,
   normalizeTodos,
 } from '../components/chat/new-chat/newChatUtils';
+import { applyConfirmedTodoCancellation, cancelSessionTodo } from '../components/chat/dialog/useChatTodo';
 import { isFloatingChatViewport, isMobileLayoutViewport } from '../constants/responsiveLayout';
 import { useExpandedChatDockInset } from '../components/chat/multi-chat/useExpandedChatDockInset';
 import {
@@ -4677,36 +4678,36 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
 
   const handleCancelTodo = React.useCallback(
     async (todoId: string) => {
-      const sessionId = todoSessionId;
-      if (!sessionId) {
-        return;
-      }
+      if (!todoSessionId) return;
+      const refresh = todoRefreshRef.current;
+      const requestAtStart = refresh.requestId;
       try {
-        const result = await p1_todoTools.todo(
-          {
-            action: 'mark_done',
-            todoId,
-            cancelledType: 'no_longer_needed',
-            cancelledReason: 'Cancelled by user',
-          },
-          'User cancelled todo item',
-          {
-            employeeId,
-            sessionId,
-            source: 'user',
-            userInitiated: true,
-          }
-        );
-        if (!result.success) {
-          throw new Error(result.error || 'Failed to cancel todo');
+        const confirmed = await cancelSessionTodo(todoId, {
+          deviceId: effectiveRemoteDeviceId ?? undefined,
+          employeeId,
+          sessionId: todoSessionId,
+        });
+        if (todoRefreshRef.current !== refresh) return;
+        if (!confirmed) {
+          await refreshQueuedMessages(todoSessionId);
+          return;
         }
-        await refreshQueuedMessages(sessionId);
+
+        // A read started before this write can still contain the open todo.
+        const needsReconciliation = refresh.requestId !== requestAtStart;
+        refresh.requestId++;
+        setTodoSnapshot(snapshot => {
+          if (snapshot?.scope !== refresh.scope) return snapshot;
+          const items = applyConfirmedTodoCancellation(snapshot.items, todoId);
+          return items === snapshot.items ? snapshot : { ...snapshot, items };
+        });
+        if (needsReconciliation) void refreshQueuedMessages(todoSessionId);
       } catch (error) {
         console.error('[NewChatPage] Failed to cancel todo:', error);
         showError('Failed to cancel task.');
       }
     },
-    [employeeId, refreshQueuedMessages, showError, todoSessionId]
+    [effectiveRemoteDeviceId, employeeId, refreshQueuedMessages, showError, todoSessionId]
   );
 
   const handleMarkTodoDone = React.useCallback(
