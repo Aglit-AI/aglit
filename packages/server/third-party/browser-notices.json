@@ -1,6 +1,11 @@
 {
   "version": 1,
   "packages": {
+    "micromark-util-symbol@1.1.0": {
+      "file": "browser-536804b3adbff17d-LICENSE",
+      "source": "https://raw.githubusercontent.com/micromark/micromark/94b7679646bc0221899bba034f52f4abb3700f81/license",
+      "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61"
+    },
     "micromark-util-normalize-identifier@1.1.0": {
       "file": "browser-536804b3adbff17d-LICENSE",
       "source": "https://raw.githubusercontent.com/micromark/micromark/94b7679646bc0221899bba034f52f4abb3700f81/license",
