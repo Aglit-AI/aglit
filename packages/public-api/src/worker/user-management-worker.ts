@@ -1948,10 +1948,17 @@ const getAccountTeamDeviceCatalog = async (
   }
   const teams: TeamDefinition[] = [];
   const allowed = new Set<string>();
-  for (const team of catalog) {
-    const ids = await authorizedDevicesInTeam(env, team, team.deviceIds, user.email);
-    if (ids.size || team.ownerUserId === user.id) teams.push(team);
-    for (const id of ids) allowed.add(id);
+  // Each team's current policy and enrolled owner are independent. Bound the
+  // parallel work so a large account cannot exhaust the device directory.
+  for (let offset = 0; offset < catalog.length; offset += 4) {
+    const batch = catalog.slice(offset, offset + 4);
+    const authorized = await Promise.all(batch.map(team =>
+      authorizedDevicesInTeam(env, team, team.deviceIds, user.email)));
+    batch.forEach((team, index) => {
+      const ids = authorized[index];
+      if (ids.size || team.ownerUserId === user.id) teams.push(team);
+      for (const id of ids) allowed.add(id);
+    });
   }
   const ids = [...allowed];
   const devices: Array<ScopedRemoteDeviceListRow & { shared: boolean }> = [];
