@@ -3531,6 +3531,11 @@ paths:
       operationId: get_api_users_me_devices
       summary: GET /api/users/me/devices
       description: List the authenticated user's registered remote access devices.
+      parameters:
+        - name: view
+          in: query
+          schema: { type: string, enum: [roster] }
+          description: Return authorized employee routing and team labels without live presence or enrollment metadata.
       responses:
         '200':
           description: Success

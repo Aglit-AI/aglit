@@ -920,10 +920,11 @@ const fetchRemoteUserDeviceList = async (
     deviceId?: string | null;
     repairStalePublicSession?: boolean;
     force?: boolean;
+    view?: 'roster';
   } = {}
 ): Promise<PublicApiDeviceListResponse | null> => {
   const invoke = async (): Promise<PublicApiDeviceListResponse | null> =>
-    (await publicApiClient.invoke('/users/me/devices', {})) as PublicApiDeviceListResponse | null;
+    (await publicApiClient.invoke('/users/me/devices', options.view ? { view: options.view } : {})) as PublicApiDeviceListResponse | null;
   let response: PublicApiDeviceListResponse | null;
   try {
     response = await invoke();
@@ -975,11 +976,12 @@ const loadRemoteUserDeviceList = async (
     deviceId?: string | null;
     repairStalePublicSession?: boolean;
     force?: boolean;
+    view?: 'roster';
   } = {}
 ): Promise<PublicApiDeviceListResponse | null> => {
   return loadRemoteDeviceInventory(
     () => fetchRemoteUserDeviceList(publicApiClient, options),
-    { force: options.force }
+    { force: options.force, view: options.view }
   );
 };
 
@@ -1564,9 +1566,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     const routeToFirstAvailableUserDevice = async (): Promise<
       'routed' | 'no-devices' | 'no-employee' | 'no-console-employees'
     > => {
-      const devicesResponse = await loadRemoteUserDeviceList(publicApiClient, {
-        deviceId: effectiveDeviceId,
-      });
+      // An explicit employee URL only needs the authorized route and labels.
+      // Leave health and key material in the full inventory after navigation.
+      const useRoster = isConsoleLanding && Boolean(requestedEmployeeId);
+      const devicesResponse = useRoster
+        ? peekRemoteDeviceInventory() ?? await loadRemoteUserDeviceList(publicApiClient, { view: 'roster' })
+        : await loadRemoteUserDeviceList(publicApiClient, { deviceId: effectiveDeviceId });
       if (devicesResponse?.success !== true) {
         throw new Error('Failed to load remote devices');
       }
