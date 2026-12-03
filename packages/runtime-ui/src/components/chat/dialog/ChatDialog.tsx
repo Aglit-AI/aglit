@@ -152,7 +152,6 @@ import {
   type SessionEvent,
   type StreamEvent,
   buildPausedActionFromPendingExecution,
-  createChatStreamEventOwnerId,
   ensureClientMessageId,
   ensureDate,
 
@@ -183,9 +182,9 @@ import {
 import { useChatSettingsStore } from './chatSettingsStore';
 import {
   type ChatStreamEventEnvelope,
-  publishChatStreamEvent,
+  createChatStreamEventQueue,
   useChatStreamEventSubscription,
-} from './chatStreamEventBusStore';
+} from './chatStreamEventQueue';
 import { resolveDesktopStreamPanePercent } from './publicStreamLayout';
 import { resolveChatVoiceSessionScope } from './resolveChatVoiceSessionScope';
 import {
@@ -1165,8 +1164,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     },
     [clearLiveStream, updateLiveStream]
   );
-  const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
-  const endedSessionsMap = useSessionStreamingStore(state => state.endedSessions);
   const markSessionEnded = useSessionStreamingStore(state => state.markSessionEnded);
   const markSessionActive = useSessionStreamingStore(state => state.markSessionActive);
   const storeMarkSessionStoppedLocally = useSessionStreamingStore(
@@ -1216,7 +1213,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const initialSessionId = initialSession?.id ?? null;
   const storeSessionKey = sessionId ?? initialSessionId ?? forkSessionId ?? null;
-  const storeActiveSession = storeSessionKey ? activeSessionsMap[storeSessionKey] : undefined;
+  const storeActiveSession = useSessionStreamingStore(state =>
+    storeSessionKey ? state.activeSessions[storeSessionKey] : undefined
+  );
+  const storeHasEndedSession = useSessionStreamingStore(state =>
+    Boolean(storeSessionKey && state.endedSessions[storeSessionKey])
+  );
   const pendingConversationSessionKey =
     typeof employeeId === 'string' && employeeId.trim().length > 0
       ? `pending-session-${employeeId.trim()}`
@@ -1239,8 +1241,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const storeActivityState = deriveSessionActivityState({
     ...storeActiveSession,
-    status:
-      storeSessionKey && endedSessionsMap[storeSessionKey] ? 'ended' : storeActiveSession?.status,
+    status: storeHasEndedSession ? 'ended' : storeActiveSession?.status,
   });
   const storeSessionEnded = storeActivityState.isEnded;
   const storeSessionStopped = storeActivityState.isStopped;
@@ -2482,20 +2483,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     onClose();
   }, [onClose]);
 
-  const streamEventOwnerIdRef = useRef<string>(createChatStreamEventOwnerId());
-  const isOwnedStreamEnvelope = useCallback(
-    (ownerId: string | null): boolean => ownerId === streamEventOwnerIdRef.current,
-    []
-  );
+  const [chatStreamEvents] = useState(createChatStreamEventQueue);
   const processStreamEvent = useCallback(
     (event: StreamEvent, context: { sessionId: string; markAsActive?: boolean }) => {
       const trackedSessionId = context.sessionId;
       if (!trackedSessionId) {
         return;
       }
-      publishChatStreamEvent(trackedSessionId, event, streamEventOwnerIdRef.current);
+      chatStreamEvents.publish(trackedSessionId, event);
     },
-    []
+    [chatStreamEvents]
   );
   const processStreamEventRef = useRef(processStreamEvent);
   useEffect(() => {
@@ -2763,14 +2760,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const handlePublishedStreamEvent = useCallback(
     (envelope: ChatStreamEventEnvelope) => {
-      if (!isOwnedStreamEnvelope(envelope.ownerId)) {
-        return;
-      }
-      const trackedSessionId = envelope.sessionId;
-      if (!trackedSessionId) {
-        return;
-      }
-      const { event, normalizedEventType } = envelope;
+      const { event, normalizedEventType, sessionId: trackedSessionId } = envelope;
 
       recordServerTiming(event, trackedSessionId);
       requestRemoteLiveActivityHydration(trackedSessionId, normalizedEventType);
@@ -2815,12 +2805,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       handleSessionTerminalEvent,
       handleToolStateEvent,
       handleToolTimelineEvent,
-      isOwnedStreamEnvelope,
       recordServerTiming,
       requestRemoteLiveActivityHydration,
     ]
   );
-  useChatStreamEventSubscription(handlePublishedStreamEvent);
+  useChatStreamEventSubscription(chatStreamEvents, handlePublishedStreamEvent);
   useEffect(() => {
     const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
     if (!activeSessionId) {
@@ -2862,7 +2851,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     effectiveModel,
     resolvedApiAgent: agentConfig,
     markSessionActive,
-    endedSessionsMap,
     updateAwaitingUserMessageState,
     providerQuotaDialog,
     providerQuotaDialogOpen,
