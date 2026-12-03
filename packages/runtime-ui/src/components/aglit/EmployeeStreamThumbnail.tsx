@@ -257,35 +257,3 @@ export function resolveEmployeeDesktopPreview(
         : null,
   };
 }
-
-/** Warm the same authenticated, versioned image cache used by the recent-chat rows. */
-export function EmployeeDesktopPreviewPrefetch({
-  devices,
-}: {
-  devices: readonly RemoteHeaderDeviceOption[];
-}) {
-  const visible = useDocumentVisibility();
-  const sources = Array.from(
-    new Set(
-      devices
-        .map(device => resolveEmployeeDesktopPreview(device).src)
-        .filter((src): src is string => Boolean(src))
-    )
-  ).slice(0, 8);
-  // Warm once per metadata version, not on the live thumbnail's 30-second clock.
-  // Visible thumbnails own periodic refreshes; hidden prefetches must not own a timer.
-  const currentRefreshVersion = useEmployeePreviewRefresh(false);
-  const [refreshVersion] = useState(currentRefreshVersion);
-  if (!visible) return null;
-  return (
-    <div hidden aria-hidden="true">
-      {sources.map(src => (
-        <SecureImage
-          key={src}
-          src={appendEmployeePreviewRefreshParam(src, refreshVersion)}
-          alt=""
-        />
-      ))}
-    </div>
-  );
-}
