@@ -149,6 +149,7 @@ export type CommitPublicApiSecurityBootstrapOptions = ApplyPublicApiSecurityBoot
   authenticatedEmail?: string | null;
   clearExistingSession?: boolean;
   replacementFingerprint?: string;
+  registeredDeviceFingerprint?: string;
 };
 
 export type PublicApiSecurityAuthenticationBody = {
@@ -166,6 +167,8 @@ export type PublicApiSecurityAuthenticateAndCommitOptions =
     authenticatedEmail?: string | null;
     clearExistingSession?: boolean;
     signingKeyExtractable?: boolean;
+    /** Fingerprint from this account's authenticated device inventory for the exact target. */
+    registeredDeviceFingerprint?: string;
     /** Entered from the original computer during explicit identity replacement. */
     replacementFingerprint?: string;
     /** Explicit human code pairing may establish a reusable browser client identity. */
@@ -380,7 +383,8 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
     clientEncryptionPublicKey?: string,
     clientSigningPublicKey?: string,
     assertCurrentScope = captureAuthenticationScope(),
-    replacementFingerprint?: string
+    replacementFingerprint?: string,
+    registeredDeviceFingerprint?: string
   ) => {
     const bootstrap = readPublicApiSecurityBootstrapPayload(payload);
     const deviceId = runtimeContext?.getDeviceId?.();
@@ -401,7 +405,7 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
       identityScope, deviceId, authenticatedEmail: account, sessionId: bootstrap.sessionId, sessionToken: bootstrap.sessionToken,
       serverEncryptionPublicKey: bootstrap.serverEncryptionPublicKey,
       clientEncryptionPublicKey: encryptionPublic, clientSigningPublicKey: signingPublic,
-    }, undefined, replacementFingerprint);
+    }, registeredDeviceFingerprint, replacementFingerprint);
     assertCurrentScope();
     return { ...verification, deviceIdentityProof: payload.deviceIdentityProof as DeviceIdentityProof };
   };
@@ -511,7 +515,7 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
       const { commitReplacement, ...verifiedIdentity } = await verifyBootstrapIdentity(payload,
         options.encryptionKeyPair.publicKeyBase64,
         readTrimmedString(options.clientSigningPublicKey) ?? options.signingKeyPair?.publicKeyBase64,
-        assertCurrentScope, options.replacementFingerprint);
+        assertCurrentScope, options.replacementFingerprint, options.registeredDeviceFingerprint);
       Object.assign(bootstrap, verifiedIdentity);
       assertCurrentScope();
       await bindings.onAuthenticatedBootstrapCommitted?.(bootstrap, options.encryptionKeyPair.publicKeyBase64);
@@ -553,7 +557,9 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
   ): Promise<PublicApiSecurityAuthenticationResult | null> => {
     const clientInstanceId = options.clientInstanceId.trim();
     if (signingOut?.scopeKey === getAuthenticationScopeKey()) return null;
-    const scopeKey = JSON.stringify([clientInstanceId, getAuthenticationScopeKey(), options.replacementFingerprint]);
+    const scopeKey = JSON.stringify([
+      clientInstanceId, getAuthenticationScopeKey(), options.replacementFingerprint, options.registeredDeviceFingerprint,
+    ]);
     if (authenticateAndCommitInflight && authenticateAndCommitInflightScopeKey === scopeKey) {
       return authenticateAndCommitInflight;
     }
@@ -668,6 +674,7 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
           authenticatedEmail: options.authenticatedEmail,
           clearExistingSession: options.clearExistingSession,
           replacementFingerprint: options.replacementFingerprint,
+          registeredDeviceFingerprint: options.registeredDeviceFingerprint,
           clientSigningPublicKey,
           signingKeyPair,
           encryptionKeyPair,

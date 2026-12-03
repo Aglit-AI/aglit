@@ -259,12 +259,13 @@ export const authenticateRemoteSurface = (
   requestRemoteSurfaceAuthEndpoint(RuntimeApiEndpoint.AUTHENTICATE, options);
 
 export async function authenticateRemoteSurfaceSession({
-  deviceId, authenticatedEmail, isCurrent, teamApprovalOnly, verifyPublicAccount,
+  deviceId, authenticatedEmail, isCurrent, teamApprovalOnly, verifyPublicAccount, registeredDeviceFingerprint,
 }: {
   deviceId?: string | null;
   authenticatedEmail?: string | null;
   isCurrent: () => boolean;
   teamApprovalOnly?: boolean;
+  registeredDeviceFingerprint?: string;
   verifyPublicAccount?: () => Promise<string | null>;
 }) {
   let clientInstanceId: string | undefined;
@@ -288,7 +289,8 @@ export async function authenticateRemoteSurfaceSession({
 
   let response: RemoteSurfaceAuthResult | undefined;
   const session = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
-    clientInstanceId: clientInstanceId ?? getRemoteSessionClientId(), authenticatedEmail, logPrefix: '[RemoteSurface]',
+    clientInstanceId: clientInstanceId ?? getRemoteSessionClientId(), authenticatedEmail,
+    registeredDeviceFingerprint, logPrefix: '[RemoteSurface]',
     request: async (body, { requestNonce }) => {
       if (!isCurrent() || (teamApprovalOnly && (!body.enrollment ||
           getRemoteUserEmail()?.trim().toLowerCase() !== authenticatedEmail))) return null;

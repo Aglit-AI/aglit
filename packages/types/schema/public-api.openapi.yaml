@@ -7645,6 +7645,10 @@ components:
             role: { type: string, enum: [Manager, IC] }
         deviceId:
           type: string
+        publicKeyFingerprint:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+          description: SHA-256 fingerprint of the current enabled computer registration.
         deviceName:
           type: string
         employeeId:

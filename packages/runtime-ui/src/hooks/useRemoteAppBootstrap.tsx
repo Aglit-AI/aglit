@@ -2217,17 +2217,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           throw new Error('Sign in to your account before verifying this device connection.');
         }
         const targetDeviceId = payloadDeviceId || effectiveDeviceId;
-        if (targetDeviceId && requiresRemoteDevicePairing(targetDeviceId, authenticatedAccountEmail)) {
-          // A restored public login does not verify this browser's device identity.
-          // Let the existing code flow enroll it before starting runtime requests.
-          clearStaleRemoteSessionState();
-          setIsAuthenticated(false);
-          setRemoteRuntimeAuthReady(false);
-          setError(null);
-          setShowLoginDialog(false);
-          setShowTwoFactorPage(canPromptForRemoteLogin);
-          return;
-        }
         // Root entry points must adopt the verified device route before mounting
         // the desktop: its transport is scoped by the route, not the selector.
         if (targetDeviceId && !hasExplicitScopedRoute) {
@@ -2270,6 +2259,28 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             });
             return null;
           });
+
+        let registeredDeviceFingerprint: string | undefined;
+        if (targetDeviceId && requiresRemoteDevicePairing(targetDeviceId, authenticatedAccountEmail)) {
+          const inventory = await userDevicesRequest;
+          if (!isCurrentAuthCheck()) return;
+          const registeredDevice = inventory?.devices.find(device =>
+            device.deviceId === targetDeviceId && device.enabled !== false && device.localOnly !== true
+          );
+          const fingerprint = registeredDevice?.publicKeyFingerprint;
+          if (!fingerprint || !/^[a-f0-9]{64}$/.test(fingerprint)) {
+            clearStaleRemoteSessionState();
+            setIsAuthenticated(false);
+            setRemoteRuntimeAuthReady(false);
+            setError(null);
+            setShowLoginDialog(false);
+            setShowTwoFactorPage(canPromptForRemoteLogin);
+            return;
+          }
+          // The enrollment key anchors identity proof. The guest still decides
+          // whether this authenticated account needs a code before it creates a session.
+          registeredDeviceFingerprint = fingerprint;
+        }
 
         await runtimeAPI.waitForSecurityCredentialUpdate();
         if (!isCurrentAuthCheck()) return;
@@ -2329,6 +2340,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             const result = await authenticateRemoteSurfaceSession({
               deviceId: payloadDeviceId || effectiveDeviceId,
               authenticatedEmail: authenticatedAccountEmail,
+              registeredDeviceFingerprint,
               isCurrent: isCurrentAuthCheck,
             });
             noteAuthResponse(result?.response);
