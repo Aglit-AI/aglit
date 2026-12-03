@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { access, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PipelineStepCompletion } from '@aglit-ai/pipeline-app/device-service';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
@@ -26,26 +26,21 @@ export async function sendAndroidPipelineFailureEmail(
   const directory = join(storage.userDataPath, 'pipelines', 'android-failure-email');
   const receipt = join(directory, key + '.json');
   const record = { messageId, attemptId: input.attemptId };
-  await mkdir(directory, { recursive: true, mode: 0o700 });
   try {
-    await writeFile(receipt, JSON.stringify({ ...record, status: 'claimed' }), { flag: 'wx', mode: 0o600 });
+    await access(receipt);
+    return;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return;
-    throw error;
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
 
   const auth = await UserOAuthRouter.getGoogleAccessTokensForScopes(storage, [GMAIL_SEND_SCOPE], recipient);
   const sender = auth.ok && auth.tokens.find(token => token.email === recipient);
   if (!sender) {
-    await writeFile(receipt, JSON.stringify({ ...record, status: 'mailbox-not-connected' }));
     console.warn('[Pipelines] Android failure email requires a Gmail send connection for the Pipeline owner.');
     return;
   }
   const owner = await currentModelOwner(storage);
-  if (owner.ownerId !== scope.ownerId || owner.email !== recipient) {
-    await writeFile(receipt, JSON.stringify({ ...record, status: 'owner-changed' }));
-    return;
-  }
+  if (owner.ownerId !== scope.ownerId || owner.email !== recipient) return;
 
   const link = new URL('https://console.staging.aglit.ai/');
   link.search = query.toString();
@@ -62,6 +57,15 @@ export async function sendAndroidPipelineFailureEmail(
     'Open the Pipeline to inspect the failed attempt and any retries.',
     link.href,
   ].join('\r\n');
+  // Only claim once ready to dispatch. A missing grant must not consume the alert.
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  try {
+    await writeFile(receipt, JSON.stringify({ ...record, status: 'claimed' }), { flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return;
+    throw error;
+  }
+
   // Hold the receipt when Gmail's response is lost. A retry must never duplicate an accepted send.
   const response = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
     method: 'POST',
