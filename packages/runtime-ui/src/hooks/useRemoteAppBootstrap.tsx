@@ -1901,6 +1901,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         return;
       }
 
+      // Console account restoration and authorized device discovery can run
+      // together. The roster still decides where an employee link routes.
+      if (isConsoleLanding) void verifyAccount().catch(() => undefined);
       try {
         const deviceRouteResult = await routeToFirstAvailableUserDevice();
         rootPublicDevicesAuthMissingRef.current = false;
