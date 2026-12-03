@@ -5,18 +5,17 @@ import type { RemoteAccessRequest } from '../middleware/remote-api-access-securi
 import { projectApprovalOversight } from '../services/task/approval-oversight-projection';
 
 type Scope = NonNullable<RemoteAccessRequest['authorizedApprovalOversight']>;
+const HELD_APPROVAL_MESSAGE = 'This task or chat is on hold. Open the original chat to review it.';
 export interface OversightSnapshot {
   context: RuntimeApi.ApprovalOversightContext;
   actions: SessionPausedAction[];
   hold: boolean;
-  requesterEmail?: string;
-  localOwnerEmail?: string;
   awaitingReplyAt?: string;
 }
 
-export function canDecideApprovalOversight(scope: Scope, snapshot: OversightSnapshot): boolean {
-  const ownerEmail = snapshot.requesterEmail?.trim() || snapshot.localOwnerEmail?.trim();
-  return !snapshot.hold && !!ownerEmail && ownerEmail.toLowerCase() === scope.actorEmail.trim().toLowerCase();
+export function approvalOversightDecisionBlock(scope: Scope, snapshot: OversightSnapshot): string | undefined {
+  if (!scope.canAccessSession()) return 'You no longer have access to this approval in Notifications.';
+  return snapshot.hold ? HELD_APPROVAL_MESSAGE : undefined;
 }
 
 export function createApprovalOversightHandlers(deps: {
@@ -32,7 +31,6 @@ export function createApprovalOversightHandlers(deps: {
     if (!scope || scope.sessionId !== req.params.sessionId) return undefined;
     return scope;
   };
-  const eligible = canDecideApprovalOversight;
   const checkedRead = async (scope: Scope) => {
     const snapshot = await deps.read(scope);
     for (const key of ['employeeId', 'sessionId', 'deviceId'] as const) {
@@ -46,7 +44,9 @@ export function createApprovalOversightHandlers(deps: {
       if (!scope) return res.status(403).json({ error: 'Authorized original scope required' });
       try {
         const snapshot = await checkedRead(scope);
-        const canApprove = eligible(scope, snapshot);
+        if (!scope.canAccessSession()) return res.status(403).json({ error: 'Approval session access denied' });
+        const denialReason = snapshot.hold ? HELD_APPROVAL_MESSAGE : undefined;
+        const canApprove = !snapshot.hold;
         const items = projectApprovalOversight(snapshot.context, snapshot.actions, {
           eligibility: action => ({
             canApprove,
@@ -57,13 +57,7 @@ export function createApprovalOversightHandlers(deps: {
               !isHighRiskScore(action.riskScore) &&
               action.tool?.name === 'p1_file' &&
               ['view', 'patch', 'update', 'session_write'].includes(action.tool.arguments.action),
-            ...(!canApprove
-              ? {
-                  denialReason: snapshot.hold
-                    ? 'Original task or chat is on hold.'
-                    : 'The original requester must review this approval in the originating task or chat.',
-                }
-              : {}),
+            ...(denialReason ? { denialReason } : {}),
           }),
           sanitizedReason: action =>
             typeof action.approvalRequest === 'string'
@@ -107,7 +101,7 @@ export function createApprovalOversightHandlers(deps: {
         message?: string
       ) => res.json({ id, status, ...(message ? { message } : {}) });
       const recorded = async () => {
-        try { return await deps.recorded?.(scope, id); } catch { return undefined; }
+        try { return scope.canAccessSession() ? await deps.recorded?.(scope, id) : undefined; } catch { return undefined; }
       };
       // A decision for a request that is already decided is a no-op: nothing is consumed,
       // confirmed or run again; the reply names the decision that stands.
@@ -118,11 +112,8 @@ export function createApprovalOversightHandlers(deps: {
       let authorized = false;
       try {
         let snapshot = await checkedRead(scope);
-        if (!eligible(scope, snapshot))
-          return outcome(
-            'denied',
-            'Original request authorization or hold prevents this decision.'
-          );
+        let blocked = approvalOversightDecisionBlock(scope, snapshot);
+        if (blocked) return outcome('denied', blocked);
         const original = snapshot.actions.find(
           row => row.id === id && row.employeeId === scope.employeeId && row.sessionId === scope.sessionId
         );
@@ -133,8 +124,8 @@ export function createApprovalOversightHandlers(deps: {
         await deps.audit(scope, id, action);
         // Do not prompt for a request whose authorization changed during audit.
         snapshot = await checkedRead(scope);
-        if (!eligible(scope, snapshot))
-          return outcome('denied', 'Original request is now held or unavailable.');
+        blocked = approvalOversightDecisionBlock(scope, snapshot);
+        if (blocked) return outcome('denied', blocked);
         const beforeConfirmation = snapshot.actions.find(
           row => row.id === id && row.employeeId === scope.employeeId && row.sessionId === scope.sessionId
         );
@@ -146,8 +137,8 @@ export function createApprovalOversightHandlers(deps: {
           return outcome('denied', 'Native confirmation is required.');
         // A hold, stale request or scope change while writing the audit must not be consumed.
         snapshot = await checkedRead(scope);
-        if (!eligible(scope, snapshot))
-          return outcome('denied', 'Original request is now held or unavailable.');
+        blocked = approvalOversightDecisionBlock(scope, snapshot);
+        if (blocked) return outcome('denied', blocked);
         const current = snapshot.actions.find(
           row => row.id === id && row.employeeId === scope.employeeId && row.sessionId === scope.sessionId
         );

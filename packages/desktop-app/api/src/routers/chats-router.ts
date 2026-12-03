@@ -12,8 +12,7 @@ import { resolveInitSessionEmployeeId } from '../services/chat/session-init-agen
 import { createChatViewedUpdateHandler } from './chat-viewed-update-handler';
 import { createChatStarPreferencesHandler } from './chat-star-preferences-handler';
 import { findNotificationPresentation } from '../services/remote/notification-presentation-journal';
-import { canDecideApprovalOversight, createApprovalOversightHandlers } from './approval-oversight-handler';
-import { resolveLegacyLocalApprovalOwner } from '../services/remote/notification-session-scope';
+import { approvalOversightDecisionBlock, createApprovalOversightHandlers } from './approval-oversight-handler';
 import { createCodexNativeVoiceHandler, prepareInitializedNativeVoice } from './codex-native-voice-handler';
 import { requireBiometricToolApproval } from '../services/tool/first-party-providers/system/tools/biometric-approval';
 import { createPendingChatMessageHandler } from './pending-chat-message-handler';
@@ -1768,10 +1767,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const hold = wasSessionUserCancelled(scope.sessionId) || !!(task && task.status !== 'active');
       const awaitingReplyAt = !hold && conversation.sessionContext?.awaitingUserMessage === true &&
         Number.isFinite(lastActivity.getTime()) ? lastActivity.toISOString() : undefined;
-      const requesterEmail = task ? task.requestedByEmail : conversation.sessionContext?.requestedByEmail;
-      const localOwnerEmail = !hold && !task && !requesterEmail
-        ? await resolveLegacyLocalApprovalOwner(storageManager, scope)
-        : undefined;
       return {
         awaitingReplyAt,
         context: {
@@ -1790,8 +1785,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             arguments: { action: entry.arguments.action } },
         })),
         hold,
-        requesterEmail,
-        localOwnerEmail,
       };
     };
   const oversight = createApprovalOversightHandlers({
@@ -1824,7 +1817,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const decisionGuard = async () => {
         const snapshot = await readOversight(scope);
         const original = toolApprovalService.getPendingApproval(id);
-        if (!canDecideApprovalOversight(scope, snapshot) ||
+        if (approvalOversightDecisionBlock(scope, snapshot) ||
             wasSessionUserCancelled(scope.sessionId) || !original ||
             original.employeeId !== scope.employeeId || original.sessionId !== scope.sessionId ||
             original.pausedType === 'manual') throw new Error('Original decision is held or denied');

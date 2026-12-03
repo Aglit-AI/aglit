@@ -239,20 +239,6 @@ export async function resolveLocalAttentionOwner(
   }
 }
 
-export async function resolveLegacyLocalApprovalOwner(
-  storageManager: FileStorageManager,
-  scope: { employeeId: string; sessionId: string; deviceId: string }
-): Promise<string | undefined> {
-  const ownerEmail = await resolveLocalAttentionOwner(storageManager, scope.deviceId);
-  if (!ownerEmail) return undefined;
-  const sessionPath = employeeStoragePath(PathManager.getUserDataPath(), scope.employeeId, 'sessions', scope.sessionId);
-  const config = asRecord(readSessionConfig(sessionPath));
-  if (!config || config.employeeId !== scope.employeeId || config.remoteAuth != null ||
-      readLinkedTaskId(config) || readRequestedByEmail(config)) return undefined;
-  return canReceiveSessionAttention(storageManager, {
-    ...scope, viewerEmail: ownerEmail, localOwnerEmail: ownerEmail, recipientEmails: [],
-  }) ? ownerEmail : undefined;
-}
 
 /** Canonical per-session audience check used by consolidated remote middleware. */
 export function canReceiveSessionAttention(
