@@ -19,6 +19,10 @@ class UnavailableLocalComputer extends Error {
   constructor() { super('This phone employee is no longer available. Reopen the employee list to try again.'); }
 }
 
+export class SharedDeviceLocalProviderHome extends Error {
+  constructor() { super('More than one local employee uses this provider home'); }
+}
+
 /** A capability issued only to the native composition. Never accept
  * a webpage's account/computer IDs as authority to construct or select this ref. */
 export type LocalComputerRef = Readonly<{ id: string; name: string; accountNamespace: string; createdAt: number; appearance?: number }>;
@@ -222,7 +226,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
       const providerNamespace = binding.providerNamespace ?? ref.accountNamespace;
       for (const id of await storedIds(true)) if (id !== ref.id && await read(descriptorKey(id)) !== null) {
         const other = await load(id);
-        if ((computerStorageBinding(other).providerNamespace ?? other.accountNamespace) === providerNamespace) throw new Error('More than one local employee uses this provider home');
+        if ((computerStorageBinding(other).providerNamespace ?? other.accountNamespace) === providerNamespace) throw new SharedDeviceLocalProviderHome();
       }
       const employeeId = await read(binding.keyPrefix + 'employee_id') ?? await read(binding.keyPrefix + 'agent_id');
       const deviceId = await read(binding.keyPrefix + 'device_id'); current();
