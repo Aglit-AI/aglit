@@ -216,7 +216,7 @@ type ActiveWebRtcHostConnection = {
   pollTimer: number | null;
   perfStatsTimer: number | null;
   transportQualityTimer: number | null;
-  selectedMediaRoute: { sampledAt: number; route: ReturnType<typeof classifyWebRtcCandidatePair> } | null;
+  selectedMediaRoute: { sampledAt: number; route: 'direct' | 'turn' } | null;
   perfStatsInFlight: boolean;
   lastInputReceivedAt: number;
   lastVolatileMotionAtMs: number | null;
@@ -4282,11 +4282,14 @@ export function RemoteDesktopWebRtcHostProvider({
                 connection.selectedMediaRoute = null;
                 return;
               }
-              const route = classifyWebRtcCandidatePair(
-                stats.get(pair.localCandidateId) ?? null,
-                stats.get(pair.remoteCandidateId) ?? null
-              );
-              connection.selectedMediaRoute = pair.state === 'succeeded' ? { sampledAt: Date.now(), route } : null;
+              const local = stats.get(pair.localCandidateId) ?? null;
+              const remote = stats.get(pair.remoteCandidateId) ?? null;
+              const route = classifyWebRtcCandidatePair(local, remote);
+              const candidateTypes = [local?.candidateType, remote?.candidateType];
+              const knownPair = candidateTypes.every(type => ['host', 'srflx', 'prflx', 'relay'].includes(type));
+              connection.selectedMediaRoute = pair.state === 'succeeded' && knownPair
+                ? { sampledAt: Date.now(), route: candidateTypes.includes('relay') ? 'turn' : 'direct' }
+                : null;
               const rtt = getFiniteNumber(pair.currentRoundTripTime);
               const rttSwing = pair.id === previousPairId && rtt !== undefined && previousRtt !== undefined
                 ? Math.abs(rtt - previousRtt)

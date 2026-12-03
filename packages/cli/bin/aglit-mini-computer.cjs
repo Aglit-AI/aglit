@@ -8,12 +8,12 @@ if (['init', 'access', 'teams', '--help', '-h'].includes(process.argv[2])) {
   return;
 }
 const {parseArgs} = require('node:util');
-const {values,positionals} = parseArgs({options:{json:{type:'boolean'},channel:{type:'string'},'accept-unsigned-windows':{type:'boolean'},check:{type:'boolean'}},allowPositionals:true,strict:true});
+const {values,positionals} = parseArgs({options:{json:{type:'boolean'},transport:{type:'boolean'},channel:{type:'string'},'accept-unsigned-windows':{type:'boolean'},check:{type:'boolean'}},allowPositionals:true,strict:true});
 const [command, action] = positionals;
 if (!['install','start','run','status','update','updates'].includes(command) || positionals.length !== (command === 'updates' ? 2 : 1) ||
     command === 'updates' && !['on','off','status'].includes(action) ||
     values.channel !== undefined && !['latest','staging'].includes(values.channel) ||
-    values.check && command !== 'update' || values['accept-unsigned-windows'] && !['install','run'].includes(command))
+    values.check && command !== 'update' || values.transport && command !== 'status' || values['accept-unsigned-windows'] && !['install','run'].includes(command))
   throw Error('Use the native mini computer install, start, run, status, update or updates command');
 process.env.AGLIT_CLI_MINI_COMPUTER = '1';
 if (!['start','run'].includes(command)) require('./aglit.cjs').run();
