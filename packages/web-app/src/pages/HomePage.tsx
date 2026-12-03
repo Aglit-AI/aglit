@@ -34,8 +34,6 @@ import {
 } from '@aglit-ai/types';
 
 import { Footer } from '../components/Footer';
-import { HomeOperationsSections } from './HomeOperationsSections';
-import { HomeHeroDepth } from './HomeHeroDepth';
 import { HomeHeroTerrain } from './HomeHeroTerrain';
 import './HomeLandingHero.css';
 import './HomeAppearance.css';
@@ -43,8 +41,6 @@ import aglitWordmark from '../../../runtime-ui/src/components/aglit/aglit-wordma
 import { webMarketingHeadline } from '../content/marketingSeo';
 import { homeMarketing } from '../content/marketingSeo';
 import { HomeSectionDepth } from './HomeSectionDepth';
-import { HomeTeamPreview } from './HomeTeamPreviews';
-import { COMPUTER_PREVIEW, PRODUCT_SCENES, ProductPreview, type ProductScene } from './HomeProductPreviews';
 import { HomeHeroInstallCommand, HomeHeroNavigation, HomeNextSection } from '../components/HomeHeroActions';
 import {
   APP_CHAT_BASE_URL,
@@ -404,212 +400,6 @@ const isPublicApiClientError = (
     'url' in error
   );
 };
-
-const WORKFLOW_CARDS = [
-  {
-    title: 'Delegate operational work',
-    body: 'Ask for an outcome. The employee handles the browser, desktop, terminal, and follow-up tasks needed to finish it.',
-    stat: '01',
-  },
-  {
-    title: 'Keep control while it works',
-    body: 'Watch live sessions, gate sensitive actions, and inspect proof before work moves forward.',
-    stat: '02',
-  },
-  {
-    title: 'Manage it like a teammate',
-    body: 'Use owners, recurring tasks, sprint boards, history, and shared workspaces so SI work stays accountable.',
-    stat: '03',
-  },
-] as const;
-
-function CapabilityMachine({ visual }: { visual: ProductScene['visual'] }) {
-  const labels: Record<ProductScene['visual'], string> = {
-    browser: 'BROWSER / CONTROLLED',
-    terminal: 'MAC / NATIVE EXECUTION',
-    updates: 'SESSION / LIVE',
-    board: 'WORK / TRACKED',
-    drive: 'DRIVE / CONNECTED',
-    email: 'INBOX / POLICY BOUND',
-    mobile: 'MOBILE / COMMAND SURFACE',
-  };
-
-  return (
-    <div
-      className={`capability-machine capability-machine-${visual}`}
-      aria-hidden="true"
-      onPointerMove={event => {
-        const bounds = event.currentTarget.getBoundingClientRect();
-        const x = (event.clientX - bounds.left) / bounds.width - 0.5;
-        const y = (event.clientY - bounds.top) / bounds.height - 0.5;
-        event.currentTarget.style.setProperty('--machine-tilt-x', `${x * 8}deg`);
-        event.currentTarget.style.setProperty('--machine-tilt-y', `${y * -6}deg`);
-        event.currentTarget.style.setProperty('--machine-shine-x', `${50 + x * 45}%`);
-      }}
-      onPointerLeave={event => {
-        event.currentTarget.style.removeProperty('--machine-tilt-x');
-        event.currentTarget.style.removeProperty('--machine-tilt-y');
-        event.currentTarget.style.removeProperty('--machine-shine-x');
-      }}
-    >
-      <div className="capability-machine-depth" />
-      <div className="capability-machine-face">
-        <header>
-          <span>{labels[visual]}</span>
-          <i />
-          <b>AGLE</b>
-        </header>
-        {visual === 'browser' && (
-          <div className="capability-browser">
-            <aside>
-              <i />
-              <i />
-              <i />
-              <i />
-            </aside>
-            <main>
-              <div className="capability-url">company.app / pipeline</div>
-              <h4>Account pipeline</h4>
-              <span />
-              <span />
-              <span />
-              <em>12 records selected</em>
-            </main>
-            <div className="capability-cursor">↖</div>
-          </div>
-        )}
-        {visual === 'terminal' && (
-          <div className="capability-terminal">
-            <div>
-              <b>aglit %</b> reconcile --workspace finance
-            </div>
-            <span>reading 12 vendor records</span>
-            <span>matching invoice totals</span>
-            <strong>✓ validation complete</strong>
-            <footer>
-              {['⌘', 'F', 'S', 'T', 'D'].map(item => (
-                <i key={item}>{item}</i>
-              ))}
-            </footer>
-          </div>
-        )}
-        {visual === 'updates' && (
-          <div className="capability-updates">
-            <div className="capability-timeline">
-              <i />
-              <span>Started browser research</span>
-              <i />
-              <span>Updated pipeline sheet</span>
-              <i />
-              <span>Waiting for approval</span>
-            </div>
-            <div className="capability-phone">
-              <small>AGLIT · NOW</small>
-              <strong>Pipeline review ready</strong>
-              <p>12 accounts verified. Tap to review proof.</p>
-            </div>
-          </div>
-        )}
-        {visual === 'board' && (
-          <div className="capability-board">
-            {['TO DO', 'IN PROGRESS', 'DONE'].map((column, index) => (
-              <section key={column}>
-                <b>{column}</b>
-                <div />
-                <div className={index === 1 ? 'active' : ''} />
-                <div />
-              </section>
-            ))}
-          </div>
-        )}
-        {visual === 'drive' && (
-          <div className="capability-drive">
-            <aside>
-              <b>DRIVE</b>
-              <span>My files</span>
-              <span>Shared</span>
-              <span>Recent</span>
-            </aside>
-            <main>
-              <div className="capability-sheet">
-                <b>Q3 Pipeline Review</b>
-                <i />
-                <i />
-                <i />
-                <i />
-              </div>
-              <div className="capability-doc">
-                <b>Launch Brief</b>
-                <span />
-                <span />
-                <span />
-              </div>
-            </main>
-          </div>
-        )}
-        {visual === 'email' && (
-          <div className="capability-email">
-            <aside>
-              <b>INBOX</b>
-              {['Partner follow-up', 'Invoice approval', 'Launch timing'].map(item => (
-                <span key={item}>{item}</span>
-              ))}
-            </aside>
-            <main>
-              <small>RE: PARTNER FOLLOW-UP</small>
-              <p>
-                Thanks for the context. I reviewed the latest pipeline and attached the requested
-                summary.
-              </p>
-              <div>
-                <span>Q3-pipeline.xlsx</span>
-                <button>Send reply</button>
-              </div>
-            </main>
-          </div>
-        )}
-        {visual === 'mobile' && (
-          <div className="capability-mobile">
-            <div className="capability-mobile-phone">
-              <header>
-                <b>AGLIT AI</b>
-                <span>•••</span>
-              </header>
-              <div className="capability-mobile-stream">
-                <small>LIVE COMPUTER</small>
-                <div>
-                  <i />
-                  <i />
-                  <i />
-                </div>
-              </div>
-              <div className="capability-mobile-task">
-                <small>IN PROGRESS</small>
-                <strong>Prepare pipeline review</strong>
-                <span>12 accounts verified</span>
-              </div>
-              <footer>
-                <i>⌂</i>
-                <i>◌</i>
-                <i>✓</i>
-                <i>⌘</i>
-              </footer>
-            </div>
-            <div className="capability-mobile-notification">
-              <small>AGLIT · NOW</small>
-              <strong>Approval required</strong>
-              <p>Review the draft reply before it is sent.</p>
-              <div>
-                <span>Reject</span>
-                <b>Review</b>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
 
 const HomeProductTour = lazy(() => import('./HomeProductTour').then(module => ({ default: module.HomeProductTour })));
 
@@ -1940,11 +1730,6 @@ function MarketingHomePage() {
     [closeLoginDialog, handleDemoEmailVerify]
   );
 
-  const showProductTour = window.location.hostname === 'aglit.ai' ||
-    window.location.hostname === 'staging.aglit.ai' ||
-    (import.meta.env.DEV && window.location.hostname === 'dev.aglit.ai');
-
-
   return (
     <div className="home-page home-redesign safe-area-container relative flex min-h-screen flex-col overflow-x-hidden bg-white text-black">
       {!isSignInPage && <HomeSectionDepth />}
@@ -1995,203 +1780,34 @@ function MarketingHomePage() {
             />
             <HomeHeroTerrain />
           </div>
-          {showProductTour && <HomeNextSection id="example-workflow" label="Process Supervision" className="home-hero-next" />}
+          <HomeNextSection id="example-workflow" label="Process Supervision" className="home-hero-next" />
         </section>
 
-        {showProductTour && <Suspense fallback={null}><HomeProductTour /></Suspense>}
-        {!showProductTour && (
-          <section
-            id="product-showcase"
-            className="home-capabilities w-full max-w-[1600px]"
-            data-analytics-section="product_showcase"
-          >
-            <div className="home-section-index">
-              SYSTEM CAPABILITIES <span>{String(PRODUCT_SCENES.length).padStart(3, '0')}</span>
-            </div>
-            <div className="home-capabilities-list">
-              {PRODUCT_SCENES.map((scene, index) => (
-                <article
-                  key={scene.id}
-                  className={scene.preview || scene.id === 'team-management' || scene.id === 'team-sync' ? 'home-capability-with-preview' : undefined}
-                >
-                  <span>{String(index + 1).padStart(2, '0')}</span>
-                  <div>
-                    <small>{scene.shortTitle}</small>
-                    <h2>{scene.title}</h2>
-                  </div>
-                  <p>{scene.caption}</p>
-                  {scene.id === 'team-management' || scene.id === 'team-sync' ? (
-                    <HomeTeamPreview kind={scene.id} />
-                  ) : scene.id === 'multi-chat' ? (
-                    <HomeHeroDepth />
-                  ) : scene.preview ? (
-                    <ProductPreview image={scene.preview} />
-                  ) : (
-                    <CapabilityMachine visual={scene.visual} />
-                  )}
-                </article>
-              ))}
-            </div>
-          </section>
-        )}
+        <Suspense fallback={null}><HomeProductTour /></Suspense>
 
-        {!showProductTour && (
-          <section
-            className="home-manifesto w-full max-w-[1600px]"
-            data-analytics-section="trust_features"
-          >
-            <div className="home-manifesto-heading">
-              <span>NOT A CHATBOT</span>
-              <h2>
-                A machine.
-                <br />A job.
-                <br />
-                Boundaries.
-              </h2>
-              <p>Autonomy without invisibility. Execution without ambiguity.</p>
-            </div>
-            <div className="home-manifesto-steps">
-              {WORKFLOW_CARDS.map(card => (
-                <article key={card.title}>
-                  <span>{card.stat}</span>
-                  <h3>{card.title}</h3>
-                  <p>{card.body}</p>
-                </article>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {!showProductTour && (
-          <section
-            className="home-proof-register w-full max-w-[1600px]"
-            data-analytics-section="security_resources"
-          >
-            <div className="home-proof-clock">
-              <small>ACTIVE SESSION</small>
-              <strong>00:42</strong>
-              <span>LIVE / REVIEWABLE / YOURS</span>
-            </div>
-            <div className="home-proof-copy">
-              <div className="home-section-index">
-                CONTROL SURFACE <span>004</span>
+        <section id="try-aglit" aria-labelledby="try-aglit-title" className="w-full max-w-6xl px-4 pb-20 pt-10 sm:px-6">
+          <h2 id="try-aglit-title" className="home-try-title">Put your first virtual employee to work.</h2>
+          <p className="mb-7 mt-3 max-w-xl text-neutral-600">Choose where your employee works and what it can access.</p>
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid min-w-0 gap-4 rounded-2xl border border-black/10 bg-white p-6 md:col-span-2 md:grid-cols-[1fr_1.2fr] md:items-center md:p-8">
+              <div>
+                <h3 className="text-2xl font-semibold tracking-tight">Set up a virtual employee</h3>
+                <p className="mt-2 text-neutral-600">Install the Aglit CLI, then connect an employee to your devices, from laptops and desktops to connected 3D printers.</p>
+                <Link to="/docs" className="mt-3 inline-block text-sm font-semibold underline underline-offset-4">Read the setup docs</Link>
               </div>
-              <h2>The work stays visible.</h2>
-              <p>Aglit keeps the machine, decisions, and evidence in one inspectable surface.</p>
-              <dl>
-                <div>
-                  <dt>APPROVALS</dt>
-                  <dd>Explicit gates for sensitive actions</dd>
-                </div>
-                <div>
-                  <dt>PROOF</dt>
-                  <dd>Screenshots, live sessions, and artifacts</dd>
-                </div>
-                <div>
-                  <dt>SCOPE</dt>
-                  <dd>Device and workspace routing stays explicit</dd>
-                </div>
-                <div>
-                  <dt>AUDIT</dt>
-                  <dd>Structured outputs from the underlying tools</dd>
-                </div>
-              </dl>
+              <HomeHeroInstallCommand />
             </div>
-          </section>
-        )}
-
-        {!showProductTour && (
-          <section className="home-workforce w-full max-w-[1600px]">
-            <div className="home-section-index">
-              WORKFORCE ORCHESTRATION <span>005</span>
+            <div id="request-a-demo" className="flex flex-col items-start gap-4 rounded-2xl border border-black/10 bg-white p-6 md:col-span-2 md:p-8">
+              <h3 id="enterprise-solutions" className="text-2xl font-semibold tracking-tight">Request a custom demo</h3>
+              <p className="text-neutral-600">Tell us what you want to run and what your team needs from an enterprise deployment.</p>
+              <Link to="/docs#self-hosting" className="text-sm font-semibold underline underline-offset-4">Self-hosting guide</Link>
+              <button type="button" onClick={openRequestDemoFlow}
+                className="mt-auto rounded-lg border border-[var(--aglit-color-border)] px-4 py-2 text-sm font-semibold text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)]">
+                Talk to us
+              </button>
             </div>
-            <div className="home-workforce-layout">
-              <div className="home-workforce-copy">
-                <small>ONE CONTROL PLANE</small>
-                <h2>
-                  One workforce.
-                  <br />
-                  Many machines.
-                </h2>
-                <p>
-                  Assign agents to build, test, and run work across your enrolled devices. Choose
-                  where each task runs and follow its progress from one place.
-                </p>
-                <h3 className="mt-7 text-xl font-semibold tracking-tight">Cross-agent device control</h3>
-                <p>
-                  Let agents securely SSH between your enrolled personal Macs through Aglit’s
-                  private tunnel. Access stays tied to your account and the destination’s
-                  “Allow SSH between your devices” setting.
-                </p>
-                <p className="text-sm">Available in the macOS canary with compatible runtimes.</p>
-                <a
-                  href="/blog/private-tunnels-2fa-end-to-end-encryption"
-                  className="mt-3 inline-flex font-semibold underline underline-offset-4 hover:text-neutral-600"
-                >
-                  How private SSH and device verification work →
-                </a>
-              </div>
-              <ProductPreview image={COMPUTER_PREVIEW} />
-            </div>
-          </section>
-        )}
-
-        {!showProductTour && (
-          <section className="home-system-map w-full max-w-[1600px]">
-            <div className="home-system-map-copy">
-              <div className="home-section-index">
-                EXECUTION ENVIRONMENT <span>007</span>
-              </div>
-              <h2>Connected to where work lives.</h2>
-              <p>
-                One employee can move between apps, data, communication, and tracked work without
-                hiding the path it took.
-              </p>
-            </div>
-            <div className="home-system-map-visual" aria-hidden="true">
-              <div className="home-system-core">
-                AGLIT AI
-                <br />
-                <small>WORKFORCE OS</small>
-              </div>
-              {['Browser', 'Terminal', 'Mac Apps', 'Gmail', 'Drive', 'Jira / Linear'].map(
-                (label, index) => (
-                  <div key={label} className={`home-system-node home-system-node-${index + 1}`}>
-                    <span>0{index + 1}</span>
-                    {label}
-                  </div>
-                )
-              )}
-            </div>
-          </section>
-        )}
-        {!showProductTour && <HomeOperationsSections />}
-
-        {showProductTour && (
-          <section id="try-aglit" aria-labelledby="try-aglit-title" className="w-full max-w-6xl px-4 pb-20 pt-10 sm:px-6">
-            <h2 id="try-aglit-title" className="home-try-title">Put your first virtual employee to work.</h2>
-            <p className="mb-7 mt-3 max-w-xl text-neutral-600">Choose where your employee works and what it can access.</p>
-            <div className="grid gap-4 md:grid-cols-2">
-              <div className="grid min-w-0 gap-4 rounded-2xl border border-black/10 bg-white p-6 md:col-span-2 md:grid-cols-[1fr_1.2fr] md:items-center md:p-8">
-                <div>
-                  <h3 className="text-2xl font-semibold tracking-tight">Set up a virtual employee</h3>
-                  <p className="mt-2 text-neutral-600">Install the Aglit CLI, then connect an employee to your devices, from laptops and desktops to connected 3D printers.</p>
-                  <Link to="/docs" className="mt-3 inline-block text-sm font-semibold underline underline-offset-4">Read the setup docs</Link>
-                </div>
-                <HomeHeroInstallCommand />
-              </div>
-              <div id="request-a-demo" className="flex flex-col items-start gap-4 rounded-2xl border border-black/10 bg-white p-6 md:col-span-2 md:p-8">
-                <h3 id="enterprise-solutions" className="text-2xl font-semibold tracking-tight">Request a custom demo</h3>
-                <p className="text-neutral-600">Tell us what you want to run and what your team needs from an enterprise deployment.</p>
-                <Link to="/docs#self-hosting" className="text-sm font-semibold underline underline-offset-4">Self-hosting guide</Link>
-                <button type="button" onClick={openRequestDemoFlow}
-                  className="mt-auto rounded-lg border border-[var(--aglit-color-border)] px-4 py-2 text-sm font-semibold text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)]">
-                  Talk to us
-                </button>
-              </div>
-            </div>
-          </section>
-        )}
+          </div>
+        </section>
 
       </main>}
 
