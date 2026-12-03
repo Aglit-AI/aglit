@@ -59,8 +59,9 @@ export async function restoreCurrentBrowserAccountServerSession(): Promise<strin
  const origin = browserAccountServerOrigin();
  if (!origin || session(origin)) return null;
  const restored = await restoreBrowserSession(origin);
- return browserAccountServerOrigin() === origin
-  ? restored?.user.email?.trim().toLowerCase() || null
+ const email = restored?.user.email;
+ return browserAccountServerOrigin() === origin && typeof email === 'string'
+  ? email.trim().toLowerCase() || null
   : null;
 }
 
