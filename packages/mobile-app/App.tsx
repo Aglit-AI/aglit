@@ -2669,7 +2669,12 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         });
       };
 
-      const prepareActionRequest = async (deviceId: string, body: unknown, path: string, signal?: AbortSignal) => {
+      const isSuggestedReply = Platform.OS === 'ios' && action.kind === 'reply' && Boolean(action.question) &&
+        response.notification.request.content.categoryIdentifier === 'session_clarification' &&
+        /^reply_suggestion_[0-3]$/.test(actionIdentifier);
+      const prepareActionRequest = async (
+        deviceId: string, body: unknown, path: string, signal?: AbortSignal, refreshSession = false
+      ) => {
         const isCurrent = () => Boolean(accountId) && !signal?.aborted &&
           accountId === nativeSessionScopeRef.current.accountId &&
           !notificationEnrollmentPausedRef.current &&
@@ -2677,9 +2682,13 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         if (!isCurrent()) throw new Error('Notification action scope changed');
 
         let remoteSession = remoteSessionByDeviceRef.current[deviceId];
+        if (isSuggestedReply && accountId) {
+          remoteSession = readVerifiedNotificationSource(deviceId, accountId) ?? remoteSession;
+        }
         const signingKeys = signingKeysRef.current;
         const encryptionKeys = encryptionKeysRef.current;
-        if (approvalDeadline !== undefined || !remoteSession?.sessionToken || remoteSession.verifiedAccountId !== accountId ||
+        if (refreshSession || (!isSuggestedReply && approvalDeadline !== undefined) || !remoteSession?.sessionToken ||
+            remoteSession.verifiedAccountId !== accountId ||
             !/^[0-9a-f]{64}$/.test(remoteSession.verifiedIdentityFingerprint ?? '') || !remoteSession.serverPublicKey) {
           const clientInstanceId = clientInstanceIdRef.current;
           if (!accountId || !clientInstanceId || !signingKeys?.privateKeyBase64 || !signingKeys.publicKeyBase64 ||
@@ -2736,8 +2745,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         const timeout = controller && approvalDeadline !== undefined
           ? setTimeout(() => controller.abort(), Math.max(0, approvalDeadline - Date.now()))
           : null;
-        try {
-          const prepared = await prepareActionRequest(target.deviceId, request.body, request.url, controller?.signal);
+        const send = async (refreshSession = false) => {
+          const prepared = await prepareActionRequest(
+            target.deviceId, request.body, request.url, controller?.signal, refreshSession
+          );
           if (controller && (!responseKey || Date.now() >= (approvalDeadline ?? 0) ||
               !await SharedKeychainModule?.notificationApprovalDeadline?.(responseKey))) {
             throw new Error('Notification approval expired before submission');
@@ -2757,8 +2768,22 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
             },
             body: JSON.stringify(prepared.jsonBody),
           });
-          if (!response.ok) throw new Error('Notification action returned HTTP ' + response.status);
-          return await prepared.readResponse(response);
+          return { response, prepared };
+        };
+        try {
+          // This indexed answer is bound to one native question, whose resolution
+          // is idempotent on the owning device.
+          let retried = false;
+          let result = await send().catch(error => {
+            if (!isSuggestedReply || !(error instanceof TypeError) || controller?.signal.aborted) throw error;
+            retried = true;
+            return send(true);
+          });
+          if (isSuggestedReply && !retried && result.response.status === 401 && !controller?.signal.aborted) {
+            result = await send(true);
+          }
+          if (!result.response.ok) throw new Error('Notification action returned HTTP ' + result.response.status);
+          return await result.prepared.readResponse(result.response);
         } finally {
           if (timeout !== null) clearTimeout(timeout);
         }
@@ -2838,7 +2863,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       notificationResponsesInFlightRef.current.add(inFlightKey);
       const isSuggestedReply = category === 'session_clarification' &&
         /^reply_suggestion_[0-3]$/.test(response.actionIdentifier);
-      const isNativeBackgroundAction = Platform.OS === 'ios' && responseKey &&
+      const isRetainedNativeAction = Platform.OS === 'ios' && responseKey &&
         (response.actionIdentifier === 'approve' || response.actionIdentifier === 'reject' ||
           (response.actionIdentifier === 'reply' && SharedKeychainModule?.pendingNotificationActions &&
             !['local_chat_reply', 'tool_approval', 'tool_approval_resource'].includes(category)) ||
@@ -2847,7 +2872,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       let waitingForScope = false;
       try {
         let approvalDeadline: number | undefined;
-        if (isNativeBackgroundAction) {
+        if (isRetainedNativeAction) {
           const deadline = await SharedKeychainModule?.notificationApprovalDeadline?.(responseKey);
           if (!deadline || deadline <= Date.now()) {
             await Notifications.clearLastNotificationResponseAsync();
@@ -2920,7 +2945,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         notificationResponsesInFlightRef.current.delete(inFlightKey);
         if (!waitingForScope) {
           pendingNotificationResponsesRef.current.delete(inFlightKey);
-          if (isNativeBackgroundAction && responseKey) {
+          if (isRetainedNativeAction && responseKey) {
             await SharedKeychainModule?.finishNotificationApproval?.(responseKey).catch(() => {});
           }
         }
