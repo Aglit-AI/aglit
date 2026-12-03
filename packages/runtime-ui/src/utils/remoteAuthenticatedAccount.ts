@@ -1,5 +1,6 @@
 import {getPublicAppOrigin} from '../config/service-endpoints';
 import {
+  getPublicChatAuthGeneration,
   getRemotePublicApiAuthHeaders,
   getRemoteUserEmail,
   setRemoteUserEmail,
@@ -26,48 +27,56 @@ const normalizeOptionalString = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+type AccountProbeResult = { status: number; email: string | null };
+let pendingAccountProbe: { scope: string; result: Promise<AccountProbeResult> } | undefined;
+
+function readRemoteAccountIdentity(
+  url: URL, headers: Record<string, string>, scope: string
+): Promise<AccountProbeResult> {
+  if (pendingAccountProbe?.scope === scope) return pendingAccountProbe.result;
+  const result = (async () => {
+    try {
+      const response = await fetch(url, {
+        method: 'GET',
+        headers: { ...headers, 'X-Requested-With': 'XMLHttpRequest' },
+        credentials: 'include',
+        redirect: 'error',
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (!response.ok) return { status: response.status, email: null };
+      const payload = (await response.json()) as RemoteMeResponse;
+      return { status: response.status, email: normalizeOptionalString(payload?.user?.email)?.toLowerCase() ?? null };
+    } catch {
+      return { status: 0, email: null };
+    }
+  })().finally(() => {
+    if (pendingAccountProbe?.result === result) pendingAccountProbe = undefined;
+  });
+  pendingAccountProbe = { scope, result };
+  return result;
+}
+
 export async function fetchRemoteAuthenticatedAccountEmail(
   options: { isCurrent?: () => boolean; onUnauthenticated?: () => void } = {}
 ): Promise<string | null> {
-  if (typeof window === 'undefined') {
-    return null;
-  }
+  if (typeof window === 'undefined') return null;
 
+  const origin = getPublicAppOrigin();
+  const url = new URL('/api/users/me?view=identity', origin);
   const accountAtStart = getRemoteUserEmail();
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8_000);
-  try {
-    const response = await fetch(new URL('/api/users/me?view=identity', getPublicAppOrigin()), {
-      method: 'GET',
-      headers: {
-        ...getRemotePublicApiAuthHeaders(),
-        'X-Requested-With': 'XMLHttpRequest',
-      },
-      credentials: 'include',
-      redirect: 'error',
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      if ((response.status === 401 || response.status === 403) &&
-          options.isCurrent?.() !== false && getRemoteUserEmail() === accountAtStart) {
-        options.onUnauthenticated?.();
-      }
-      return null;
-    }
-    const payload = (await response.json()) as RemoteMeResponse;
-    const email = payload?.user?.email;
-    const authenticatedEmail =
-      typeof email === 'string' && email.trim().length > 0 ? email.trim().toLowerCase() : null;
-    if (!authenticatedEmail || options.isCurrent?.() === false || getRemoteUserEmail() !== accountAtStart) return null;
-    // This principal comes from public account authentication, before endpoint
-    // bootstrap. The unsigned device bootstrap cannot choose or replace it.
-    setRemoteUserEmail(authenticatedEmail);
-    return authenticatedEmail;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timeout);
-  }
+  const generation = getPublicChatAuthGeneration();
+  const headers = getRemotePublicApiAuthHeaders();
+  // Employee routing often replaces the initial route while this request is in
+  // flight. The new route can wait on it but owns its own account/scope checks.
+  const scope = JSON.stringify([origin, generation, accountAtStart, Object.entries(headers).sort()]);
+  const { status, email } = await readRemoteAccountIdentity(url, headers, scope);
+  if (options.isCurrent?.() === false || getRemoteUserEmail() !== accountAtStart ||
+      getPublicChatAuthGeneration() !== generation || getPublicAppOrigin() !== origin) return null;
+  if (status === 401 || status === 403) options.onUnauthenticated?.();
+  if (!email) return null;
+  // A computer's bootstrap cannot choose or replace this verified account.
+  setRemoteUserEmail(email);
+  return email;
 }
 
 export function buildRemoteAuthenticatedAccountState(params: {
