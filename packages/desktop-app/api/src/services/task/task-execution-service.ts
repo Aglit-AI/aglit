@@ -1657,6 +1657,7 @@ const TASK_LAUNCH_ERROR_BACKOFF_MAX_MS = 5 * 60_000;
 export class TaskExecutionService {
   private readonly intervalMs: number;
   private readonly scheduler: TaskSchedulerService;
+  private releaseImmediateTaskListener?: () => void;
   private readonly startupAtMs = Date.now();
   private readonly leaseKey = 'worker:scheduler';
   private readonly leaseOwnerId = `${process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || 'local'}:${process.pid}`;
@@ -1759,6 +1760,7 @@ export class TaskExecutionService {
       supervisedGeneration: process.env.AGLIT_SUPERVISED_GENERATION ?? null,
       leaseKey: this.leaseKey,
     });
+    this.releaseImmediateTaskListener = this.taskService.onImmediateTaskCreated(() => this.scheduler.requestPass());
     this.scheduler.start();
     this.runTaskProgressCadenceIfIdle('Initial');
     const taskProgressScanIntervalMs = Math.min(
@@ -3463,6 +3465,8 @@ export class TaskExecutionService {
       taskTruthMaintenanceInFlight: Boolean(this.taskTruthMaintenanceInFlight),
     });
     this.disposed = true;
+    this.releaseImmediateTaskListener?.();
+    this.releaseImmediateTaskListener = undefined;
     this.scheduler.stop();
     this.unsubscribePausedWaitChanges?.();
     this.unsubscribePausedWaitChanges = null;
