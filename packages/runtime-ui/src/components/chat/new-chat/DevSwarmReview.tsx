@@ -7,6 +7,7 @@ import { runtimeAPI } from '../../../api/runtime-api';
 import { openExternalUrl } from '../../../utils/externalLinks';
 import { Dialog } from '../../Dialog';
 import { openExpandableMediaDialog } from '../../shared/ExpandableSecureMedia';
+import { VirtualList } from '../../shared/VirtualList';
 import { SplitDiffPreview } from '../live-stream/SplitDiffPreview';
 import { GuideHostProvider, type GuideDiffRendererProps } from './plannotator/host';
 import type { DiffFile } from './plannotator/types';
@@ -545,7 +546,8 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
             { label: 'Merge commits', entries: mergeCommits, open: undefined }].map(({ label, entries, open }) => entries.length > 0 && (
           <details key={label} open={open} className="space-y-2">
             <summary className="cursor-pointer text-sm font-semibold">{label} <span className="font-normal text-[var(--aglit-color-secondary)]">{entries.length}</span></summary>
-            {entries.map(commit => <article key={commit.sha} className="space-y-2 rounded-lg border border-[var(--aglit-color-border)] p-3 text-xs">
+            <VirtualList items={entries} itemKey={commit => commit.sha} estimatedHeight={100} gap={8}>
+            {commit => <article className="space-y-2 rounded-lg border border-[var(--aglit-color-border)] p-3 text-xs">
               <p className="break-words font-semibold">{commit.title}</p>
               <p className="flex flex-wrap gap-x-2 text-[var(--aglit-color-secondary)]">
                 <code>{commit.sha.slice(0, 7)}</code>
@@ -565,7 +567,8 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
                   </button>
                 </li>)}
               </ul>}
-            </article>)}
+            </article>}
+            </VirtualList>
           </details>))}
         </div>}
       </div>;

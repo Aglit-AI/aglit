@@ -5,6 +5,7 @@ import type { SharedProject } from './useNewChatProjectDirectory';
 import { p1_systemTools } from '../../../generated/tool-client';
 import { Dialog } from '../../Dialog';
 import { MiddleEllipsis } from '../../ui/MiddleEllipsis';
+import { VirtualList } from '../../shared/VirtualList';
 import { browseProject, directoryCompletionQuery, isVisibleProjectDirectory, isVisibleRegisteredProject, projectName, projectSeparator, type ProjectDirectory } from './projectDirectory';
 
 const primaryButtonStyle = { backgroundColor: 'var(--aglit-color-raised)', color: 'var(--aglit-color-text)' };
@@ -128,7 +129,7 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
   </button>;
   const content = <div className="space-y-4 text-[var(--aglit-color-text)]">
       {!creating && <label className="flex items-center gap-2 rounded-lg border border-[var(--aglit-color-border)] px-3 focus-within:ring-2 focus-within:ring-neutral-400"><Search size={16} className="shrink-0 text-[var(--aglit-color-secondary)]" /><input aria-label="Search projects" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search projects…" className="min-h-11 min-w-0 flex-1 bg-transparent text-base outline-none" /></label>}
-      {!creating && !!shared.length && <section className="space-y-2" aria-label={sharedLabel}><p className="text-xs font-semibold">{sharedLabel}</p><div>{shared.map(projectRow)}</div></section>}
+      {!creating && !!shared.length && <section className="space-y-2" aria-label={sharedLabel}><p className="text-xs font-semibold">{sharedLabel}</p><VirtualList items={shared} itemKey={project => project.id} estimatedHeight={56}>{projectRow}</VirtualList></section>}
       {!creating && loadingTeamProjects && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Loading projects…</p>}
       {!creating && !loadingTeamProjects && !shared.length && !teamError && <p className="text-sm text-[var(--aglit-color-secondary)]">{search ? 'No matching projects.' : onAddProject ? 'No synced projects yet.' : 'Add a project to start chats there.'}</p>}
       {preferenceError && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">{preferenceError}</p>}
