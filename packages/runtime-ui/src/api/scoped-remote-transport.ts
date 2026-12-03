@@ -12,12 +12,13 @@ import {
   getOrCreateRemoteEnrollmentKeys,
   getRemoteClientEnrollmentKeys,
   getRemoteEnrollmentRefreshIssuer,
+  readBrowserEnrollmentKeys,
   prepareRemoteClientEnrollment,
   requiresRemoteDevicePairing,
 } from '@aglit-ai/public-api-client/browser-device-identity';
 import { createRemoteBootstrapNonce, openPublicApiSecurityBootstrapResponse } from '@aglit-ai/public-api-client/browser-remote-session-manager';
 import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
-import { verifyRemoteBootstrapIdentity } from './verified-device-identity';
+import { readVerifiedDeviceFingerprint, verifyRemoteBootstrapIdentity } from './verified-device-identity';
 import { buildRuntimeApiPath, RuntimeApiEndpoint, privateAssetRequest } from '@aglit-ai/types';
 import { signRequestWithKey } from '@aglit-ai/crypto/request-signing';
 import {
@@ -101,6 +102,7 @@ export function createScopedRemoteTransport(dependencies: ScopedRemoteTransportD
   const { getRemoteUserEmail, getRemotePublicApiAuthHeaders, getScopeEpoch,
     rememberWarmChatRead, warmChatReadInvalidation, clearWarmChatReads, revokeWarmChatRead } = dependencies;
 type Scope = { deviceId: string };
+type AuthenticationMode = 'interactive' | 'enrolled' | 'cached-preview';
 type Session = ScopedConnection;
 
 // Explicit request scopes cannot borrow the selected page's mutable credentials.
@@ -179,7 +181,7 @@ async function getTeamApprovalKeys(deviceId: string, account: string, refresh = 
   if (!rosterRefresh || rosterRefresh.account !== account || rosterRefresh.issuer !== issuer ||
       rosterRefresh.epoch !== epoch || at - rosterRefresh.at >= 60_000) {
     rosterRefresh = { account, issuer, epoch, at,
-      pending: authenticate({ deviceId: issuer }, account, undefined, true, false).catch(() => undefined) };
+      pending: authenticate({ deviceId: issuer }, account, undefined, 'enrolled', false).catch(() => undefined) };
   }
   await rosterRefresh.pending;
   const refreshed = current() ? await read() : null;
@@ -210,7 +212,7 @@ async function authenticate(
   scope: Scope,
   account: string,
   runtimeSessionId: string | undefined,
-  enrollmentOnly: boolean,
+  mode: AuthenticationMode,
   allowRosterRefresh = true
 ): Promise<Session> {
   if (isNativeRemoteSessionContext()) throw Object.assign(new Error('This app version cannot open this device request.'), { status: 426 });
@@ -222,15 +224,21 @@ async function authenticate(
     if (getAuthorizationEpoch() !== authorizationEpoch) throw new Error('Remote authorization changed; refresh to retry.');
   };
   assertAccount();
+  const enrollmentOnly = mode !== 'interactive';
   const canPromptForPairing = !enrollmentOnly && Boolean(dependencies.requestDevicePairingCode);
   if (!canPromptForPairing && pairingRequired(account, scope.deviceId)) throw pairingRequiredError();
   const sharedClientId = getRemoteSessionClientId();
+  const identityScope = JSON.stringify([account, scope.deviceId]);
+  const canProbeCachedPreview = mode === 'cached-preview' &&
+    Boolean(readVerifiedDeviceFingerprint(scope.deviceId, identityScope));
   // A transport retry is still the same requesting browser. Creating an ephemeral
   // identity here produces unrelated native approval codes that the page cannot use.
   // Local keys do not establish enrollment; the PAKE and verified-device checks below do.
   const approvedKeys = await getTeamApprovalKeys(scope.deviceId, account, allowRosterRefresh);
   assertAccount();
-  const enrollmentKeys = approvedKeys ?? (enrollmentOnly ? null : await getOrCreateRemoteEnrollmentKeys(account, sharedClientId));
+  const enrollmentKeys = approvedKeys ?? (canProbeCachedPreview
+    ? await readBrowserEnrollmentKeys(account, sharedClientId)
+    : enrollmentOnly ? null : await getOrCreateRemoteEnrollmentKeys(account, sharedClientId));
   assertAccount();
   if (!enrollmentKeys) {
     throw Object.assign(new Error('Pair this computer before loading its preview.'), { status: 401 });
@@ -249,7 +257,7 @@ async function authenticate(
   };
   const enrollment = await prepareRemoteClientEnrollment(scope.deviceId, account, authBody, signing.privateKey);
   assertAccount();
-  if (enrollmentOnly && !enrollment) {
+  if (enrollmentOnly && !enrollment && !canProbeCachedPreview) {
     throw Object.assign(new Error('Pair this computer before loading its preview.'), { status: 401 });
   }
   const initialAuthBody = enrollment ? { ...authBody, enrollment } : authBody;
@@ -294,7 +302,15 @@ async function authenticate(
     return payload;
   };
   const registeredFingerprint = dependencies.getRegisteredDeviceFingerprint?.(scope.deviceId) ?? null;
-  const needsPairing = !enrollment && !registeredFingerprint && requiresRemoteDevicePairing(scope.deviceId, account);
+  const needsPairing = !enrollmentOnly && !enrollment && !registeredFingerprint &&
+    requiresRemoteDevicePairing(scope.deviceId, account);
+  if (canProbeCachedPreview && !enrollment) {
+    // Reuse a browser identity that already verified this guest. The metadata-only
+    // request never asks the guest to display a code or grants a preview.
+    const policy = await request();
+    if (policy?.viewerAuthorized !== true || policy?.requiresKeyEnrollment !== true ||
+        policy?.requiresTwoFactor !== false) throw pairingRequiredError();
+  }
   let payload: Awaited<ReturnType<typeof request>>;
   try {
     payload = await request(needsPairing ? undefined : initialAuthBody, needsPairing);
@@ -348,7 +364,7 @@ async function authenticate(
   }
   const sessionId = payload.remoteSessionId || payload.sessionId;
   const identity = await verifyRemoteBootstrapIdentity(payload, {
-    identityScope: JSON.stringify([account, scope.deviceId]),
+    identityScope,
     deviceId: scope.deviceId, authenticatedEmail: account, sessionId,
     sessionToken: payload.sessionToken, clientEncryptionPublicKey: encryption.publicKeyBase64,
     clientSigningPublicKey: signing.publicKeyBase64,
@@ -362,7 +378,7 @@ async function authenticate(
   assertAccount();
   if (typeof sessionId === 'string') updateSavedSession?.(sessionId, payload.sessionToken);
   return {
-    identityScope: JSON.stringify([account, scope.deviceId]),
+    identityScope,
     token: payload.sessionToken,
     deviceId: scope.deviceId,
     verifiedIdentityFingerprint: identity.verifiedIdentityFingerprint,
@@ -392,6 +408,7 @@ async function requestScopedRemote<T>(
     cache?: RequestCache;
     rawResponse?: boolean;
     enrollmentOnly?: boolean;
+    cachedDevicePreview?: boolean;
     protectedChatRead?: { sessionId: string; employeeId: string | null };
   },
   authRecoveryAttempted = false,
@@ -431,8 +448,11 @@ async function requestScopedRemote<T>(
   const connectionSessionId = pinnedToChat ? runtimeSessionId : undefined;
   const interactiveKey = JSON.stringify([scope.deviceId, connectionSessionId ?? null]);
   // A failed passive handshake must not block explicit navigation to the device.
+  const mode: AuthenticationMode = options?.enrollmentOnly
+    ? options.cachedDevicePreview ? 'cached-preview' : 'enrolled'
+    : 'interactive';
   const key = options?.enrollmentOnly && !sessions.has(interactiveKey)
-    ? JSON.stringify([scope.deviceId, connectionSessionId ?? null, 'enrollment'])
+    ? JSON.stringify([scope.deviceId, connectionSessionId ?? null, mode])
     : interactiveKey;
   const diskId = account ? connectionCacheId(account, scope.deviceId, connectionSessionId) : null;
   let pending = sessions.get(key);
@@ -444,12 +464,12 @@ async function requestScopedRemote<T>(
       // The handshake is shared by all readers in this scope. Each reader waits
       // within its own budget below; a short reader must not cancel the connection
       // that another reader or foreground retry is still waiting for.
-      const passive = options?.enrollmentOnly === true;
+      const passive = mode !== 'interactive';
       const denial = passiveDenials.get(interactiveKey);
       if (passive && denial && denial.epoch === authorizationEpoch && Date.now() < denial.until) {
         throw denial.error;
       }
-      const session = await authenticate(scope, account, connectionSessionId, passive).catch(error => {
+      const session = await authenticate(scope, account, connectionSessionId, mode).catch(error => {
         if (passive && sessionAccount === account && getAuthorizationEpoch() === authorizationEpoch &&
             (error?.status === 401 || error?.status === 403)) {
           passiveDenials.set(interactiveKey, { epoch: authorizationEpoch, until: Date.now() + 30_000, error });
