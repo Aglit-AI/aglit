@@ -336,6 +336,7 @@ async function launchProjectDevelopment(source, id, originalArguments) {
     };
     console.info('[dev] Reading the registered Staging project at ' + source);
     await synchronize();
+    if (originalArguments.includes('--sync-only')) return 0;
     const lockfileHash = () => createHash('sha256').update(fs.readFileSync(path.join(destination, 'pnpm-lock.yaml'))).digest('hex');
     const hash = lockfileHash();
     const localVite = path.join(destination, 'node_modules', 'vite', 'package.json');

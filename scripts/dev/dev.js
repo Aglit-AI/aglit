@@ -50,6 +50,10 @@ function main() {
       return;
     }
   }
+  if (process.argv.includes('--sync-only')) {
+    throw new Error('--sync-only requires a registered Windows project mount');
+  }
+
   // Resolve the native app/profile from the same local configuration as the
   // shared stack before forwarding those selectors to its children.
   const fs = require('node:fs');
