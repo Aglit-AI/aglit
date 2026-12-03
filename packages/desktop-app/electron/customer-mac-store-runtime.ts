@@ -200,7 +200,9 @@ export async function importCustomerMacStoreImage(admission:Readonly<AdmittedMac
   const transferOwner=new AbortController();
   const abort=()=>{canceled=true;transferOwner.abort();child.stdin.destroy()};
   options.signal.addEventListener('abort',abort,{once:true});
-  const timer=setTimeout(abort,(stream?115:20)*60*1000);
+  // Ranges have independent failure limits. A progressing fresh image may
+  // still need several hours on a slow connection.
+  const timer=setTimeout(abort,(stream?5*60:20)*60*1000);
   const closed=new Promise<{code:number|null;signal:NodeJS.Signals|null}>(resolve=>{
     child.once('error',()=>{spawnError=true});child.once('close',(code,signal)=>resolve({code,signal}));
   });
