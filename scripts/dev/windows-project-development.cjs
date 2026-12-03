@@ -6,11 +6,13 @@ const { cpus, homedir } = require('node:os');
 const path = require('node:path');
 const { spawn, execFile } = require('node:child_process');
 const { promisify } = require('node:util');
+const { pipeline } = require('node:stream/promises');
 
 const execute = promisify(execFile);
 const shareName = /^\\\\127\.0\.0\.1\\([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\\?$/i;
 const required = ['package.json', 'pnpm-lock.yaml', 'scripts/dev/dev.js', 'packages/desktop-app/package.json'];
 const ignoredDirectories = new Set(['.git', '.dev']);
+const windowsEpoch = 621355968000000000n;
 
 function identifyProject(source) {
   if (process.platform !== 'win32' || !(/^[a-z]:\\$/i.test(source) || shareName.test(source))) return null;
@@ -115,6 +117,20 @@ public static class RegisteredProjectInventory {
 async function syncProject(source, id, destination, previous, save) {
   const files = await readProject(source, !previous.size);
   if (identifyProject(source) !== id) throw Error('The registered project mount changed');
+  // A previously interrupted cold transfer may predate its first receipt.
+  // Only a complete atomically renamed file can retain the exact SMB stamp.
+  if (!previous.size) {
+    for (const [relative, stamp] of files) {
+      const existing = fs.lstatSync(path.join(destination, relative), { bigint: true, throwIfNoEntry: false });
+      if (existing?.isFile() && `${windowsEpoch + existing.mtimeNs / 100n}:${existing.size}` === stamp) {
+        previous.set(relative, stamp);
+      }
+    }
+    if (previous.size) {
+      console.info('[dev] Resuming from ' + previous.size + ' completed project files.');
+      save(previous);
+    }
+  }
   const changed = [...files].filter(([relative, stamp]) =>
     previous.get(relative) !== stamp || !fs.existsSync(path.join(destination, relative)));
   const keptPaths = new Set([...files.keys()].map(relative => relative.toLowerCase()));
@@ -123,7 +139,7 @@ async function syncProject(source, id, destination, previous, save) {
   console.info('[dev] Syncing registered Windows build source (' + changed.length + ' updated, ' + removed.length + ' removed).');
   const promises = fs.promises;
   const localDirectories = new Set();
-  const concurrency = Math.min(16, cpus().length * 2, changed.length);
+  const concurrency = Math.min(24, cpus().length * 2, changed.length);
   let completed = 0;
   let failed = false;
   const copyWorkers = Array.from({ length: concurrency }, async (_, worker) => {
@@ -138,7 +154,18 @@ async function syncProject(source, id, destination, previous, save) {
       // Keep incomplete writes outside the tree watched by the Dev compilers.
       const temporary = path.join(path.dirname(destination), '.sync-' + randomUUID());
       try {
-        await promises.copyFile(path.join(source, relative), temporary, fs.constants.COPYFILE_EXCL);
+        const input = path.join(source, relative);
+        const size = Number(stamp.split(':')[1]);
+        if (size >= 8 * 1024 ** 2) {
+          // A long CopyFile operation over SMB can expire despite making progress.
+          await pipeline(
+            fs.createReadStream(input, { highWaterMark: 1024 ** 2 }),
+            fs.createWriteStream(temporary, { flags: 'wx' }),
+          );
+        } else {
+          await promises.copyFile(input, temporary, fs.constants.COPYFILE_EXCL);
+        }
+        if ((await promises.stat(temporary)).size !== size) throw Error('Project file changed during transfer: ' + relative);
         await promises.rename(temporary, output);
         previous.set(relative, stamp);
         if (++completed % 500 === 0) {
