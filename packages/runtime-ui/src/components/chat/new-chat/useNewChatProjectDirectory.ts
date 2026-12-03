@@ -36,7 +36,7 @@ const readProjects = (scope: string): string[] => {
     return [...new Set([...(selected ? [selected] : []), ...saved])].slice(0, 20);
   } catch { const selected = readSelectedProject(scope); return selected ? [selected] : []; }
 };
-export type SharedProject = {id: string; name: string; path: string; enabled: boolean; hidden?: boolean; kind?: string; requires_mount?: boolean; mountedPath?: string};
+export type SharedProject = {id: string; name: string; path: string; enabled: boolean; hidden?: boolean; kind?: string; requires_mount?: boolean; mountedPath?: string; source_device_id?: string; source_employee_id?: string};
 type ProjectContext = {employeeId?: string | null; deviceId?: string | null; teamId?: string; reviewOnly?: boolean};
 const sharedProjects = (data: unknown): SharedProject[] | null => {
   if (!data || typeof data !== 'object' || !('team_projects' in data) || !Array.isArray(data.team_projects)) return null;
@@ -287,7 +287,9 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     if (fallback && !next) setRefresh(value => value + 1);
   }, [scope, identity, reviewOnly]);
   const label = selection.scope === scope ? selection.label : undefined;
-  const projectId = path && catalog.current.scope === scope ? catalog.current.projects.find(project => project.enabled &&
-    (pathKey(project.path) === pathKey(path) || project.mountedPath === path))?.id : undefined;
-  return [path, select, projects, failure.scope === scope ? failure.error : '', label, clearDraftProject, projectId] as const;
+  const project = path && catalog.current.scope === scope ? catalog.current.projects.find(project => project.enabled &&
+    (pathKey(project.path) === pathKey(path) || project.mountedPath === path)) : undefined;
+  const source = project?.source_device_id && project.source_employee_id
+    ? {device_id:project.source_device_id, employee_id:project.source_employee_id} : undefined;
+  return [path, select, projects, failure.scope === scope ? failure.error : '', label, clearDraftProject, project?.id, source] as const;
 }

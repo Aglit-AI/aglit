@@ -99,6 +99,7 @@ $defs:
             enabled: {type: boolean}
             requires_mount: {type: boolean}
             source_device_id: {type: string}
+            source_employee_id: {type: string}
       sync_unavailable: {type: boolean}
       sync_error: {type: string, description: 'Why account sync is unavailable on this computer, when known.'}
       merge_coordinator:
