@@ -66,6 +66,8 @@ type Entry = {
   assertCurrent(): Promise<void>; checking: boolean; timer: NodeJS.Timeout;
   claimed?: boolean; capture?: (bytes: Buffer) => void;
 };
+type StreamCloseCause = 'relay-error' | 'relay-close' | 'invalid-frame' | 'stream-error' | 'stream-close' | 'source-socket-error' | 'source-socket-close';
+type TunnelCloseCause = StreamCloseCause | 'idle' | 'authorization' | 'share-exit' | 'requested';
 
 /** Each authenticated viewer session prepares one
  * native sshd over a local TCP socket (macOS auditing requires a socket, not pipes).
@@ -141,7 +143,7 @@ export class SshTunnelStreams {
         assertCurrent: async () => { await assertCurrent(); await project?.assertCurrent(); }, checking: false, timer: undefined! };
       this.observe(entry);
       this.entries.set(id, entry); openedId = id;
-      void project?.closed.finally(() => this.close(id, binding)).catch(() => undefined);
+      void project?.closed.finally(() => this.close(id, binding, 'share-exit')).catch(() => undefined);
       console.info('[SshTunnel] opened', id);
       await assertCurrent();
       return { tunnel_id: id, username, host_key: await readSshPublicKey(key),
@@ -159,10 +161,10 @@ export class SshTunnelStreams {
     const {id, binding} = entry;
     if (entry.socket) this.observeSocket(entry, entry.socket);
     entry.timer = setInterval(() => {
-      if (Date.now() - entry.touched > IDLE_MS) { console.warn('[SshTunnel] closing idle tunnel'); void this.close(id, binding); return; }
+      if (Date.now() - entry.touched > IDLE_MS) { console.warn('[SshTunnel] closing idle tunnel'); void this.close(id, binding, 'idle'); return; }
       if (!entry.checking) { entry.checking = true; void entry.assertCurrent().catch(error => {
         console.warn('[SshTunnel] closing tunnel after authorization check:', error instanceof Error ? error.message : 'unknown error');
-        return this.close(id, binding);
+        return this.close(id, binding, 'authorization');
       }).finally(() => { entry.checking = false; }); }
     }, 1000); entry.timer.unref();
   }
@@ -196,7 +198,7 @@ export class SshTunnelStreams {
         assertCurrent:async () => { await assertCurrent(); await share.assertCurrent(); } };
       this.observe(entry);
       this.entries.set(id, entry);
-      void share.closed.finally(() => this.close(id,binding)).catch(() => undefined);
+      void share.closed.finally(() => this.close(id, binding, 'share-exit')).catch(() => undefined);
       await entry.assertCurrent();
       return { tunnel_id:id, project:{ groupId:share.groupId, user:share.user, password:share.password } };
     } catch (error) {
@@ -247,14 +249,16 @@ export class SshTunnelStreams {
     entry.socket.pause();
     if (entry.capture) entry.socket.off('data', entry.capture);
     const initialData = entry.output; entry.output = Buffer.alloc(0);
-    return { socket: entry.socket, initialData, touch: () => { entry.touched = Date.now(); }, close: () => this.close(id, binding) };
+    return { socket: entry.socket, initialData, touch: () => { entry.touched = Date.now(); },
+      close: (cause?: StreamCloseCause) => this.close(id, binding, cause) };
   }
-  async close(id: string, binding: string) {
+  async close(id: string, binding: string, cause: TunnelCloseCause = 'requested') {
     const closing = this.closing.get(id);
     if (closing) { if (closing.binding === binding) await closing.pending; return; }
     const entry = this.entries.get(id);
     if (!entry || entry.binding !== binding) return;
     this.entries.delete(id);
+    if (entry.project) console.info('[SshTunnel] closing project stream', { id, cause, claimed: Boolean(entry.claimed) });
     const pending = (async () => {
       clearInterval(entry.timer); entry.socket?.destroy(); entry.pendingSshd?.peer.destroy();
       await Promise.all([stopSshProcess(entry.child), entry.project?.close()]);
