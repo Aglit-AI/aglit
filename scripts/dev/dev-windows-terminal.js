@@ -4,6 +4,8 @@ const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
+const { createServer } = require('node:http');
+const { createRequire } = require('node:module');
 const { pathToFileURL } = require('url');
 
 const root = path.join(__dirname, '..', '..');
@@ -164,6 +166,13 @@ function isExpectedListener(service, listener, inventory) {
       )
     );
   }
+  if (service.name === 'Shared Dev API') {
+    return args.length === 2 &&
+      samePath(args[0], path.join(root, 'scripts/dev/dev-windows-terminal.js')) &&
+      args[1] === '--forward-shared-dev-api';
+  }
+
+
   if (service.name === 'Shared renderer' || service.name === 'Hosted web') {
     const vite = path.join(path.dirname(require.resolve('vite/package.json')), 'bin', 'vite.js');
     if (!samePath(args[0], vite)) return false;
@@ -229,6 +238,10 @@ async function isServiceReady(service) {
         remote.status === 'ok' &&
         remote.runtime?.isPackaged === false
       );
+    }
+    if (service.name === 'Shared Dev API') {
+      const api = await (await responseAt(service.ports[0], '/health')).json();
+      return api.status === 'healthy' && api.environment === 'development';
     }
     if (service.name === 'Shared renderer' || service.name === 'Hosted web') {
       const html = await (await responseAt(service.ports[0], '/')).text();
@@ -302,8 +315,37 @@ function isolateWindowsDevEnvironment(env, appData) {
   env.AGLIT_RUNTIME_MODE = 'development';
 }
 
+function forwardSharedDevApi() {
+  const requireDesktop = createRequire(path.join(root, 'packages/desktop-app/package.json'));
+  const { createProxyMiddleware } = requireDesktop('http-proxy-middleware');
+  const proxy = createProxyMiddleware({
+    target: 'https://dev.aglit.ai',
+    changeOrigin: true,
+  });
+  const validRequest = request =>
+    request.headers.host === '127.0.0.1:8787' &&
+    /^\/(?![\/\\])/.test(request.url || '');
+  const server = createServer((request, response) => {
+    if (!validRequest(request)) {
+      response.writeHead(400).end();
+      return;
+    }
+    void proxy(request, response, () => response.writeHead(502).end());
+  });
+  server.on('upgrade', (request, socket, head) => {
+    if (validRequest(request)) proxy.upgrade(request, socket, head);
+    else socket.destroy();
+  });
+  server.once('error', error => { throw error; });
+  server.listen(8787, '127.0.0.1');
+}
+
+
 async function main() {
   if (process.platform !== 'win32') throw new Error('This launcher is for Windows.');
+  if (process.argv.length === 3 && process.argv[2] === '--forward-shared-dev-api') {
+    return forwardSharedDevApi();
+  }
   const loaded = {};
   for (const name of ['.env.development', '.env.development.windows']) {
     const file = path.join(root, name);
@@ -368,7 +410,14 @@ async function main() {
       ],
     },
     {
-      // The lean preset uses a remote account server; the local Hosted API also needs a Rivet engine with no Windows npm build.
+      enabled: process.env.AGLIT_DEV_WITH_PUBLIC_API === '0',
+      name: 'Shared Dev API',
+      ports: [8787],
+      cwd: '.',
+      args: [path.join(root, 'scripts/dev/dev-windows-terminal.js'), '--forward-shared-dev-api'],
+    },
+    {
+      // The local Hosted API needs a Rivet engine with no Windows npm build.
       enabled: process.env.AGLIT_DEV_WITH_PUBLIC_API !== '0',
       name: 'Hosted API and local proxy',
       ports: [8787, 8788, 8789],
@@ -447,7 +496,7 @@ async function main() {
     console.log(
       '[dev] Hosted stack listening at http://localhost:8788/ — sign in using the configured Google account.'
     );
-  else console.log('[dev] Desktop Dev is running without the local Hosted API; choose the account server in the app.');
+  else console.log('[dev] Desktop Dev is running with the shared Dev API.');
 }
 
 module.exports = {
