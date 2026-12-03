@@ -633,12 +633,22 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
  }
  /** A restarted, newly enrolled Hyper-V guest can be at the sign-in screen.
   * Establish its already-approved automatic session before Limited interactive
-  * Desktop tasks. Never reboot a computer with an activation checkpoint. */
+  * Desktop tasks. Windows Dev can recover its saved automatic sign-in after
+  * a failed setup, before that original guest has a configured employee. */
  async ensureFirstDesktopSession(signal:AbortSignal):Promise<void>{
-  const v=await this.load();if(!this.deps.custody.runGuestProgram||!v?.enrollment||v.signInMode!=='automatic'||v.activation)return;
+  const v=await this.load();
+  if(!this.deps.custody.runGuestProgram||!v?.enrollment||v.signInMode!=='automatic'||v.pendingPassword)return;
+  const originalDevelopment=Boolean(this.deps.developmentSource&&getWindowsDevelopmentSourceCapability());
+  if(v.activation&&!(originalDevelopment&&v.activation.state==='error'&&!v.activation.employeeId))return;
   await this.assertEnrolledVm(v.vmId);
   const script=String.raw`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$name=(Get-CimInstance Win32_ComputerSystem).UserName;if($name -ceq ($env:COMPUTERNAME+'\'+$r.user)){[Console]::Write('interactive')}elseif(!$name){[Console]::Write('signed-out')}else{throw 'Existing interactive guest account preserved'}`;
   if(await this.run(script,{user:v.user},signal)==='interactive')return;
+  if(originalDevelopment){
+    // Windows can clear automatic sign-in before a retried setup reaches its
+    // interactive source task. Restore only the already saved native choice.
+    const configured=await this.runRecord(v,customerWindowsGuestSignIn,{owner:v.enrollment,user:v.user,mode:'automatic',password:v.password,oldPassword:v.password,changePassword:false},signal);
+    if(configured!=='configured')throw Error('Original automatic guest sign-in could not be restored');
+  }
   if(process.env.NODE_ENV==='development')console.log('Host computer setup: starting first automatic Desktop session');
   await this.deps.custody.stop();const stopping=Date.now()+75000;
   while((await this.deps.custody.inspect()).runtime!=='stopped'){
