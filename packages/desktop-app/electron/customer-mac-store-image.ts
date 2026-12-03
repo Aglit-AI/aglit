@@ -5,6 +5,7 @@ import os from 'node:os';
 import {createHash} from 'node:crypto';
 import {Readable,Transform,Writable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
+import {setTimeout as delay} from 'node:timers/promises';
 import {app} from 'electron';
 import {parseFactoryJson} from '../controller-support/customer-mac-factory-contract';
 import {admitCustomerVendorManifest,customerMacVendorImageForDigest} from '../controller-support/customer-mac-vendor-contract';
@@ -12,16 +13,19 @@ import {isAdmittedMacVmRuntime,isCustomerMacStoreRuntime,type AdmittedMacStoreRu
 
 const registry='https://ghcr.io';
 const refused=()=>Error('Verified App Store macOS image is unavailable');
-const transientNetworkCodes=new Set(['UND_ERR_CONNECT_TIMEOUT','UND_ERR_SOCKET','UND_ERR_HEADERS_TIMEOUT','ECONNRESET','ECONNREFUSED','ETIMEDOUT','EAI_AGAIN','ENETUNREACH','EHOSTUNREACH','EPIPE']);
-// A multi-gigabyte image download must survive a single dropped connection; retry only
-// connection-level failures (never HTTP responses) and stop immediately on abort.
+const transientNetworkCodes=new Set(['UND_ERR_CONNECT_TIMEOUT','UND_ERR_SOCKET','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT','ECONNRESET','ECONNREFUSED','ETIMEDOUT','EAI_AGAIN','ENETUNREACH','EHOSTUNREACH','EPIPE']);
+function networkCode(error:unknown):string {
+  const failure=error as NodeJS.ErrnoException|undefined;
+  return (failure?.cause as NodeJS.ErrnoException|undefined)?.code??failure?.code??'';
+}
+// Retry connection-level failures and stop immediately on cancellation.
 async function fetchWithRetry(url:string|URL,init:RequestInit&{signal:AbortSignal}):Promise<Response> {
   for(let attempt=1;;attempt++){
     try{return await fetch(url,init)}catch(error){
-      const cause=(error as {cause?:{code?:string}})?.cause,code=cause?.code??(error as NodeJS.ErrnoException)?.code??'';
+      const code=networkCode(error);
       if(init.signal.aborted||!transientNetworkCodes.has(code)||attempt>=6)throw error;
       console.warn(`[Desktop macOS VM] Image request to ${new URL(String(url)).hostname} failed with ${code}; retrying (${attempt}/5)`);
-      await new Promise<void>((resolve,reject)=>{const t=setTimeout(resolve,attempt*2000);init.signal.addEventListener('abort',()=>{clearTimeout(t);reject(init.signal.reason)},{once:true})});
+      await delay(attempt*2000,undefined,{signal:init.signal});
     }
   }
 }
@@ -277,6 +281,61 @@ export async function retireCustomerMacStoreImageSource(options:Readonly<{
   }finally{await manifest.handle.close()}
 }
 
+type ImageRange = {start:number;end:number;size:number};
+type GetImageResource = (relative:string,signal?:AbortSignal,range?:ImageRange)=>Promise<Response>;
+class InterruptedImageRange extends Error {}
+
+/** Keep one bounded OCI layer in memory. Only verified bytes enter the native
+ * importer, and a lost response can resume at the last received byte. */
+async function downloadStreamedLayer(layer:Layer,get:GetImageResource,signal:AbortSignal,report:(count:number)=>void):Promise<Buffer> {
+  const buffer=Buffer.allocUnsafe(layer.size);
+  const transfers=new AbortController(),scope=AbortSignal.any([signal,transfers.signal]);
+  const jobs=Math.min(4,Math.ceil(layer.size/(16*1024**2)));
+  let completed=0;
+  const parts=Array.from({length:jobs},async(_,index)=>{
+    let at=Math.floor(index*layer.size/jobs);
+    const end=Math.floor((index+1)*layer.size/jobs)-1;
+    let consecutiveFailures=0;
+    try{
+      while(at<=end){
+        scope.throwIfAborted();
+        const previous=at,deadline=AbortSignal.timeout(120000);
+        const requestSignal=AbortSignal.any([scope,deadline]);
+        try{
+          const response=await get(`blobs/${layer.digest}`,requestSignal,{start:at,end,size:layer.size});
+          for await(const chunk of Readable.fromWeb(response.body as never,{signal:requestSignal})){
+            if(chunk.length>end+1-at)throw refused();
+            buffer.set(chunk,at);at+=chunk.length;completed+=chunk.length;
+            report(completed);
+          }
+          if(at<=end)throw new InterruptedImageRange();
+        }catch(error){
+          scope.throwIfAborted();
+          const code=networkCode(error);
+          // A complete range with a bad trailer or an integrity/format error
+          // must fail closed. Only transfer interruptions may request more bytes.
+          if(at>end||!(error instanceof InterruptedImageRange||deadline.aborted||transientNetworkCodes.has(code)))throw error;
+          consecutiveFailures=at===previous?consecutiveFailures+1:0;
+          if(consecutiveFailures>=6)throw error;
+          console.warn('[Desktop macOS VM] Retrying an interrupted image range');
+          await delay(1000*Math.max(1,consecutiveFailures),undefined,{signal:scope});
+        }
+      }
+    }catch(error){
+      transfers.abort(error);
+      throw error;
+    }
+  });
+  try{
+    await Promise.all(parts);
+    scope.throwIfAborted();
+    if(completed!==layer.size||createHash('sha256').update(buffer).digest('hex')!==layer.digest.slice(7))throw refused();
+    return buffer;
+  }finally{
+    await Promise.allSettled(parts);
+  }
+}
+
 /** The fixed public OCI reference is the existing product image authority. No
  * employee cache, external path, registry override or caller-selected URL enters
  * this sandbox acquisition path. The token exists only for anonymous public pull. */
@@ -306,20 +365,50 @@ export async function acquireCustomerMacStoreImage(options:Readonly<{
       options.progress(image.compressedBytes,'verify');
       options.signal.throwIfAborted();await options.assertLive();await options.importImage();return;
     }
-    const auth=await fetchWithRetry(`${registry}/token?service=ghcr.io&scope=repository:${repository}:pull`,{redirect:'error',credentials:'omit',signal:options.signal,headers:{'Accept-Encoding':'identity'}});
-    const authBytes=await bytes(auth,32768);
-    let token:string;
-    try{const value=parseFactoryJson(authBytes.toString('utf8')) as Record<string,unknown>;if(!value||Object.keys(value).some(k=>!['token','expires_in','issued_at'].includes(k))||typeof value.token!=='string'||!/^[-A-Za-z0-9._~+/=]{1,16384}$/.test(value.token))throw refused();token=value.token}finally{authBytes.fill(0)}
-    const get=async(relative:string,signal=options.signal):Promise<Response>=>{
+    let token:Promise<string>|undefined;
+    async function authorize() {
+      const auth=await fetchWithRetry(`${registry}/token?service=ghcr.io&scope=repository:${repository}:pull`,{redirect:'error',credentials:'omit',signal:AbortSignal.any([options.signal,AbortSignal.timeout(30000)]),headers:{'Accept-Encoding':'identity'}});
+      const authBytes=await bytes(auth,32768);
+      try{const value=parseFactoryJson(authBytes.toString('utf8')) as Record<string,unknown>;if(!value||Object.keys(value).some(k=>!['token','expires_in','issued_at'].includes(k))||typeof value.token!=='string'||!/^[-A-Za-z0-9._~+/=]{1,16384}$/.test(value.token))throw refused();return value.token}finally{authBytes.fill(0)}
+    }
+    const get:GetImageResource=async(relative,signal=options.signal,range)=>{
+      let refreshed=false;
       let url=new URL(`${registry}/v2/${repository}/${relative}`);
       for(let redirects=0;redirects<=4;redirects++){
         await options.assertLive();
         if(url.protocol!=='https:'||url.username||url.password||url.hash||url.href.length>16384||!['ghcr.io','pkg-containers.githubusercontent.com'].includes(url.hostname))throw refused();
-        const response=await fetchWithRetry(url,{redirect:'manual',credentials:'omit',signal,headers:{'Accept-Encoding':'identity',...(url.hostname==='ghcr.io'?{Authorization:`Bearer ${token}`,Accept:'application/vnd.oci.image.manifest.v1+json'}:{})}});
+        const registryToken=url.hostname==='ghcr.io'?(token??=authorize().catch(error=>{
+          token=undefined;
+          throw error;
+        })):undefined;
+        const response=await fetchWithRetry(url,{redirect:'manual',credentials:'omit',signal,headers:{
+          'Accept-Encoding':'identity',
+          ...(range?{Range:`bytes=${range.start}-${range.end}`}:{}),
+          ...(registryToken?{Authorization:`Bearer ${await registryToken}`,Accept:'application/vnd.oci.image.manifest.v1+json'}:{}),
+        }});
+        if(response.status===401&&registryToken&&!refreshed){
+          await response.body?.cancel();
+          if(token===registryToken)token=undefined;
+          refreshed=true;
+          continue;
+        }
+        if(range&&[408,429,500,502,503,504].includes(response.status)){
+          await response.body?.cancel();
+          throw new InterruptedImageRange();
+        }
         if([301,302,303,307,308].includes(response.status)){
           const location=response.headers.get('location');await response.body?.cancel();if(!location||redirects===4)throw refused();url=new URL(location,url);continue;
         }
         if(!response.ok||!response.body||!['','identity'].includes(response.headers.get('content-encoding')??'')){await response.body?.cancel();throw refused()}
+        if(range){
+          const length=response.headers.get('content-length');
+          const full=response.status===200&&range.start===0&&range.end===range.size-1;
+          const partial=response.status===206&&response.headers.get('content-range')===`bytes ${range.start}-${range.end}/${range.size}`;
+          if((!full&&!partial)||(length!==null&&length!==String(range.end-range.start+1))){
+            await response.body.cancel();
+            throw refused();
+          }
+        }
         return response;
       }
       throw refused();
@@ -334,21 +423,9 @@ export async function acquireCustomerMacStoreImage(options:Readonly<{
         await options.importImage(async(output,signal)=>{
           for(const layer of layers){
             signal.throwIfAborted();
-            const response=await get(`blobs/${layer.digest}`,signal);
-            const length=response.headers.get('content-length');
-            if(length!==null&&length!==String(layer.size)){
-              await response.body?.cancel();
-              throw refused();
-            }
-            let received=0;
-            for await(const chunk of Readable.fromWeb(response.body as never, {signal})){
-              received+=chunk.length;
-              if(received>layer.size)throw refused();
-              await new Promise<void>((resolve,reject)=>output.write(chunk,error=>error?reject(error):resolve()));
-              options.progress(total+received,'download');
-            }
-            if(received!==layer.size)throw refused();
-            total+=received;
+            const data=await downloadStreamedLayer(layer,get,signal,count=>options.progress(total+count,'download'));
+            await new Promise<void>((resolve,reject)=>output.write(data,error=>error?reject(error):resolve()));
+            total+=data.length;
           }
           if(total!==image.compressedBytes)throw refused();
         });
@@ -364,6 +441,6 @@ export async function acquireCustomerMacStoreImage(options:Readonly<{
         await transferLayer(source,layer,()=>get(`blobs/${layer.digest}`),options.signal,options.assertLive,count=>options.progress(total+count,'download'));total+=layer.size;
       }
       if(total!==image.compressedBytes)throw refused();await options.assertLive();await options.importImage();
-    }finally{token=''}
+    }finally{token=undefined}
   }finally{await closeVerification(verified)}
 }
