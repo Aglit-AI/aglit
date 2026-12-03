@@ -474,7 +474,14 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   if(!this.deps.developmentSource||!getWindowsDevelopmentSourceCapability())return;
   if(this.sourcePreparation){await this.sourcePreparation;return;}
   if(this.sourceGuest){await this.sourceGuest.assertLive();return;}
-  if(!this.sourcePreparation)this.sourcePreparation=(async()=>{const signal=this.sourceLifetime.signal,staged=await this.stageSharedApplication(signal);await this.prepareDevelopmentSource(staged,signal);await this.deps.developmentSource!.waitForReady(staged.owner,signal)})().finally(()=>{this.sourcePreparation=undefined});
+  if(!this.sourcePreparation)this.sourcePreparation=(async()=>{
+   const signal=this.sourceLifetime.signal;
+   // Reconnecting an enrolled Dev guest also launches a Limited interactive task.
+   await this.ensureFirstDesktopSession(signal);
+   const staged=await this.stageSharedApplication(signal);
+   await this.prepareDevelopmentSource(staged,signal);
+   await this.deps.developmentSource!.waitForReady(staged.owner,signal);
+  })().finally(()=>{this.sourcePreparation=undefined});
   await this.sourcePreparation;
  }
  async originalDevelopmentGuest():Promise<WindowsOriginalDevelopmentGuest|undefined>{if(!getWindowsDevelopmentSourceCapability()||!this.deps.developmentSource||!this.sourceGuest)return;await this.sourceGuest.assertLive();return this.sourceGuest;}
@@ -633,13 +640,18 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
  }
  /** A restarted, newly enrolled Hyper-V guest can be at the sign-in screen.
   * Establish its already-approved automatic session before Limited interactive
-  * Desktop tasks. Windows Dev can recover its saved automatic sign-in after
-  * a failed setup, before that original guest has a configured employee. */
+  * Desktop tasks. Original Windows Dev guests can also recover saved automatic
+  * sign-in when resuming source after interrupted setup or a host restart. */
  async ensureFirstDesktopSession(signal:AbortSignal):Promise<void>{
   const v=await this.load();
   if(!this.deps.custody.runGuestProgram||!v?.enrollment||v.signInMode!=='automatic'||v.pendingPassword)return;
   const originalDevelopment=Boolean(this.deps.developmentSource&&getWindowsDevelopmentSourceCapability());
-  if(v.activation&&!(originalDevelopment&&v.activation.state==='error'&&!v.activation.employeeId))return;
+  const activation=v.activation;
+  const resumableDevelopment=originalDevelopment&&activation&&(
+   activation.state==='error'&&!activation.employeeId||
+   (activation.state==='installed'||activation.state==='ready')&&Boolean(activation.employeeId)
+  );
+  if(activation&&!resumableDevelopment)return;
   await this.assertEnrolledVm(v.vmId);
   const script=String.raw`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$name=(Get-CimInstance Win32_ComputerSystem).UserName;if($name -ceq ($env:COMPUTERNAME+'\'+$r.user)){[Console]::Write('interactive')}elseif(!$name){[Console]::Write('signed-out')}else{throw 'Existing interactive guest account preserved'}`;
   if(await this.run(script,{user:v.user},signal)==='interactive')return;
@@ -858,6 +870,15 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   if(!v?.enrollment||v.state!=='enrolled')throw Error('Existing native guest enrollment required');
   return Object.freeze({...v.enrollment});
  }
+ /** Account transfer runs through native guest custody before the Desktop is installed. */
+ async getProviderSetupConnection(){
+  const enrollment=await this.readHostControlOwner();
+  await this.assertEnrolledVm(enrollment.guestHardwareId);
+  return Object.freeze({enrollment,
+   configureModelWorker:(selection:{provider:'codex'|'grok'|'claude'|'muse'|'antigravity';accountId:string;model:string;browserAccountId?:string},signal:AbortSignal)=>this.configureModelWorker(selection,signal),
+   copyProviderAccounts:(references:readonly CustomerWindowsAccountReference[],credential:(reference:CustomerWindowsAccountReference)=>Promise<Buffer>,signal:AbortSignal)=>this.copyProviderAccounts(references,credential,signal),
+  });
+ }
  async getConnection(){
   await this.resumeDevelopmentSource();
   const v=await this.load();if(!v||!v.enrollment||v.state!=='enrolled')throw new Error('Actual enrolled Windows VM required');await this.assertEnrolledVm(v.vmId);
@@ -924,8 +945,6 @@ try{if(!$child.Start()){throw 'Original native observation child required'};$chi
     }catch(error){closeDiagnostic();await lease.close();throw error;}
     }catch(error){try{await recordCustomerWindowsReconnectFailure((await this.location()).root,reconnectPhase,error);}catch{}throw error;}
    },
-   configureModelWorker:(selection:{provider:'codex'|'grok'|'claude'|'muse'|'antigravity';accountId:string;model:string;browserAccountId?:string},signal:AbortSignal)=>this.configureModelWorker(selection,signal),
-   copyProviderAccounts:(references:readonly CustomerWindowsAccountReference[],credential:(reference:CustomerWindowsAccountReference)=>Promise<Buffer>,signal:AbortSignal)=>this.copyProviderAccounts(references,credential,signal),
    invokeLocalSdk:async(operation:'/customer-guest/configuration'|'/customer-guest/session-authority',body:object,signal?:AbortSignal)=>{
     if(!['/customer-guest/configuration','/customer-guest/session-authority'].includes(operation)||!body||Array.isArray(body))throw new Error('Fixed native SDK operation required');
     await this.assertEnrolledVm(v.vmId);let output:string;try{output=await this.run(localSdkScript,{owner:enrollment,path:operation,body},signal,95000);}catch(error){

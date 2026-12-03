@@ -33,7 +33,7 @@ export interface CustomerWindowsSetupDependencies {
   developmentSource?:WindowsSourceDependencies;
   profile: string;
   protectedStorage:CustomerWindowsStorage;
-  prepareGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>,signal:AbortSignal)=>Promise<void>;
+  prepareGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getProviderSetupConnection']>>,signal:AbortSignal)=>Promise<void>;
   configureGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>,signal:AbortSignal)=>Promise<{employeeId?:string;preservedRoot?:true}>;
   accounts?:ReturnType<typeof createCustomerWindowsAccounts>;
   assertRuntime(): void;
@@ -374,7 +374,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     hasCodexLogin:(signal:AbortSignal) => runtime.hasCodexLogin(signal),
     prepareCodexLogin:() => exclusive(async signal => {
       if (!deps.prepareGuest) throw Error('Native guest account setup unavailable');
-      await deps.prepareGuest(await runtime.getConnection(), signal);
+      await deps.prepareGuest(await runtime.getProviderSetupConnection(), signal);
     }),
     readNativeReadiness:(action:'start'|'status') => exclusive(signal => runtime.readNativeReadiness(action,signal)),
     activateVm:() => exclusive(async signal => {
@@ -391,12 +391,22 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
           if(JSON.stringify(await custody.ownerRecord())!==JSON.stringify(original))throw Error('Original mini computer changed during reconnect');
           return{employeeId:checkpoint.employeeId,...(checkpoint.employeeId===customerWindowsPreservedRootEmployeeId?{preservedRoot:true as const}:{})};
         }
-        const enrolled=await custody.savedState();await deps.assertConsent('bootstrap-mini-computer',enrolled.vmId);reportActivation('Preparing automatic Windows sign-in…');await runtime.configureSignIn(async () => ({mode:'automatic'}),signal);reportActivation('Checking the Windows desktop session…');await runtime.ensureFirstDesktopSession(signal);const connection=await runtime.getConnection();await runtime.recordActivation('bootstrapping');configuration={state:'bootstrapping'};reportActivation('Preparing your selected Codex account…');await deps.prepareGuest?.(connection,signal);reportActivation('Installing Aglit Desktop…');const bootstrap=await runtime.installSharedApplication(signal);
+        const enrolled=await custody.savedState();
+        await deps.assertConsent('bootstrap-mini-computer',enrolled.vmId);
+        reportActivation('Preparing automatic Windows sign-in…');
+        await runtime.configureSignIn(async () => ({mode:'automatic'}),signal);
+        reportActivation('Checking the Windows desktop session…');
+        await runtime.ensureFirstDesktopSession(signal);
+        await runtime.recordActivation('bootstrapping');configuration={state:'bootstrapping'};
+        reportActivation('Preparing your selected Codex account…');
+        if(deps.prepareGuest)await deps.prepareGuest(await runtime.getProviderSetupConnection(),signal);
+        reportActivation('Installing Aglit Desktop…');
+        const bootstrap=await runtime.installSharedApplication(signal);
         if(bootstrap.state==='waiting-for-codex-installation'){
           await runtime.recordActivation('waiting-for-codex-installation');configuration={state:'waiting-for-codex-installation'};
           return {state:'waiting-for-codex-installation' as const};
         }
-        reportActivation('Connecting your AI and browser…');const result=await deps.configureGuest(connection,signal);
+        reportActivation('Connecting your AI and browser…');const result=await deps.configureGuest(await runtime.getConnection(),signal);
         if(result.employeeId!==undefined&&(!isCustomerWindowsConfiguredEmployeeId(result.employeeId)||
           result.employeeId===customerWindowsPreservedRootEmployeeId&&result.preservedRoot!==true))throw new Error('Native configured agent unavailable');
         await runtime.recordActivation('installed',result.employeeId);configuration={state:'installed',employeeId:result.employeeId};return result;
