@@ -139,7 +139,7 @@ export class AccountFolderSync {
     const owner=await currentModelOwner(this.storage);
     if(!force&&this.cache?.owner===owner.ownerId&&this.cache.session===owner.sessionId&&Date.now()-this.cache.at<15000)return this.cache.registry;
     const device=getLocalSessionDeviceId(),identity=await readRemoteDeviceIdentity(this.storage.userDataPath);
-    const roster=await readEnrolledAccountDevices(this.storage);
+    const roster=await readEnrolledAccountDevices(this.storage, undefined, { view: 'enrollment' });
     // Same rule the account service applied: only computers enrolled by this account.
     // Another member's computer in a shared team never sees or vouches for projects.
     const devices:Registry['devices']=[];const teams=new Map<string,string[]>();

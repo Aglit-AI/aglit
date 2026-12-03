@@ -3538,8 +3538,8 @@ paths:
       parameters:
         - name: view
           in: query
-          schema: { type: string, enum: [roster] }
-          description: Return authorized employee routing and team labels without live presence or enrollment metadata.
+          schema: { type: string, enum: [roster, enrollment] }
+          description: Return authorized employee routing and team labels without live presence. The enrollment view also includes verified computer ownership and public keys.
       responses:
         '200':
           description: Success

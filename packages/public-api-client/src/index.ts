@@ -643,7 +643,8 @@ const routeSpecOverrides: RouteSpecOverrides = {
     buildJsonBody: input => input as PublicApiDeleteAccountInput,
   },
   '/users/me/devices': {
-    buildQuery: input => 'view' in input && input.view === 'roster' ? { view: input.view } : undefined,
+    buildQuery: input => 'view' in input && (input.view === 'roster' || input.view === 'enrollment')
+      ? { view: input.view } : undefined,
     buildJsonBody: input => {
       const typedInput = input as PublicApiRemoteDeviceRegistrationInput;
       return 'deviceId' in typedInput
