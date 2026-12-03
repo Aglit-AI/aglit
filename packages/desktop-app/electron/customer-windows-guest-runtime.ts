@@ -747,11 +747,15 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
    const prior=JSON.parse(await this.run(customerWindowsDevelopmentCopyIdentity,{owner:v.enrollment,nextSource:baseline.sourceCommit},signal));
    if(prior&&prior.sourceCommit!==baseline.sourceCommit){
     if(Object.keys(prior).sort().join(',')!=='manifestSha256,sourceCommit,version'||!/^[a-f0-9]{40}$/.test(prior.sourceCommit))throw Error('Existing configured development application preserved');
-    const previous=this.deps.developmentApplication.baselineForSource(prior.sourceCommit);if(!previous)throw Error('Retained previous development build required');
-    const previousFiles=previous.files.map(row=>({name:row.path.replace(/\//g,'\\'),sha256:row.sha256})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
-    const manifestSha256=createHash('sha256').update(JSON.stringify(previousFiles)).digest('hex');
-    if(previous.version!==prior.version||manifestSha256!==prior.manifestSha256)throw Error('Previous development reservation changed');
-    if(await this.run(customerWindowsDevelopmentSoftwareRefresh,{owner:v.enrollment,next:{sourceCommit:baseline.sourceCommit,version:baseline.version},previous:{kind:previous.kind,sourceCommit:previous.sourceCommit,version:previous.version,manifestSha256,files:previous.files}},signal,180000)!=='refreshed')throw Error('Development application refresh unavailable');
+    const previous=this.deps.developmentApplication.baselineForSource(prior.sourceCommit);
+    if(previous){
+     const previousFiles=previous.files.map(row=>({name:row.path.replace(/\//g,'\\'),sha256:row.sha256})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
+     const manifestSha256=createHash('sha256').update(JSON.stringify(previousFiles)).digest('hex');
+     if(previous.version!==prior.version||manifestSha256!==prior.manifestSha256)throw Error('Previous development reservation changed');
+    }
+    // A failed download can reserve a source without installing any files. The
+    // guest preserves the receipt and may advance only an empty application.
+    if(await this.run(customerWindowsDevelopmentSoftwareRefresh,{owner:v.enrollment,next:{sourceCommit:baseline.sourceCommit,version:baseline.version},previous:{...prior,kind:'aglit-development-windows-guest-v1',files:previous?.files??null}},signal,180000)!=='refreshed')throw Error('Development application refresh unavailable');
    }
   }
   const files=baseline.files.map(row=>({name:row.path.replace(/\//g,'\\'),sha256:row.sha256})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
