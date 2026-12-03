@@ -1,8 +1,40 @@
+import * as path from 'node:path';
+import { readSessionConfigText } from '@aglit-ai/runtime-api/node/conversations/session-config-cache';
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import type { Task } from '@aglit-ai/types';
+import { PathManager } from '../../utils/path-manager';
 
 type TaskChatTarget = NonNullable<Task['chatTarget']>;
 
 const nonEmpty = (value: string | undefined): string | undefined => value?.trim() || undefined;
+
+function isGeneratedRunSession(taskId: string, sessionId: unknown): sessionId is string {
+  const prefix = `task-${taskId}-`;
+  if (typeof sessionId !== 'string' ||
+      !/^[a-zA-Z0-9_-]+$/.test(taskId) ||
+      !sessionId.startsWith(prefix)) return false;
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+    sessionId.slice(prefix.length)
+  );
+}
+
+function hasPersistedRunChat(employeeId: string, sessionId: string): boolean {
+  if (!/^[a-zA-Z0-9_-]+$/.test(employeeId)) return false;
+  const profileRoot = PathManager.getUserDataPath();
+  return [
+    employeeStoragePath(profileRoot, employeeId, 'sessions', sessionId, 'session-config.json'),
+    path.join(profileRoot, 'sessions', sessionId, 'session-config.json'),
+  ].some(configPath => {
+    const text = readSessionConfigText(configPath);
+    if (!text) return false;
+    try {
+      const config = JSON.parse(text);
+      return config?.employeeId === employeeId && config.sessionId === sessionId;
+    } catch {
+      return false;
+    }
+  });
+}
 
 /** Resolve routing from persisted task state without mutating the task or trusting caller IDs. */
 export function resolveTaskChatTarget(
@@ -36,16 +68,11 @@ export function resolveTaskChatTarget(
   // A generated name alone does not make a canonical chat a placeholder. Prefer
   // the saved existing-chat selector only when the persisted run binding agrees;
   // missing or conflicting run evidence keeps the saved canonical route intact.
-  const runPrefix = `task-${task.id}-`;
-  const generatedRunId = taskSessionId?.startsWith(runPrefix)
-    ? taskSessionId.slice(runPrefix.length)
-    : undefined;
   const sessionId =
     nonEmpty(delegation?.sessionId) ??
     (configuredSessionId &&
     latestRunSessionId === configuredSessionId &&
-    generatedRunId &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(generatedRunId)
+    isGeneratedRunSession(task.id, taskSessionId)
       ? configuredSessionId
       : taskSessionId);
   const deviceId = nonEmpty(delegation?.employeeDeviceId) ?? nonEmpty(localDeviceId);
@@ -64,8 +91,23 @@ export function withResolvedTaskChatTarget(
   localDeviceId: string,
   configuredEmployeeId: string | undefined
 ): Task {
-  const { chatTarget: _storedChatTarget, workspaceId: _retiredWorkspaceId, ...persistedTask } = task;
-  const chatTarget = resolveTaskChatTarget(task, localDeviceId, configuredEmployeeId);
+  const { chatTarget: _storedChatTarget, workspaceId: _retiredWorkspaceId, ...persistedTask } =
+    task as Task & { latestRunChatSessionId?: string };
+  let chatTarget = resolveTaskChatTarget(task, localDeviceId, configuredEmployeeId);
+
+  // The scheduler reserves a run ID before the first send. A failed send can
+  // leave that reservation in old run records without ever creating a chat.
+  // Keep the run for status and recovery, but only expose a navigable chat.
+  if (!task.delegatedExecution && !task.reassignment && configuredEmployeeId) {
+    const sessionIds = new Set([persistedTask.chatSessionId, persistedTask.latestRunChatSessionId]);
+    for (const sessionId of sessionIds) {
+      if (!isGeneratedRunSession(task.id, sessionId) ||
+          hasPersistedRunChat(configuredEmployeeId, sessionId)) continue;
+      if (persistedTask.chatSessionId === sessionId) delete persistedTask.chatSessionId;
+      if (persistedTask.latestRunChatSessionId === sessionId) delete persistedTask.latestRunChatSessionId;
+      if (chatTarget?.sessionId === sessionId) chatTarget = undefined;
+    }
+  }
   return {
     ...persistedTask,
     ...(chatTarget ? { chatTarget } : {}),
