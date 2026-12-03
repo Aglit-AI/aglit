@@ -44,8 +44,12 @@ const size = (bytes?: number) => bytes == null ? undefined : (bytes / 1024 ** 3)
 const metricFor = ({ category, environment, operation, variant }: FleetOperationsService): FleetOperationsMetric =>
   ({ category, environment, operation, variant });
 const metricKey = (row: FleetOperationsService) => JSON.stringify(metricFor(row));
+const relayVariantLabels: Record<string, string> = {
+  device_auth: 'Device session auth', stream_connect: 'Create stream session', stream_offer: 'Send stream offer',
+};
 const metricLabel = (row: FleetOperationsService) =>
-  [names[row.operation] ?? row.operation, row.environment, row.variant].filter(Boolean).join(' · ');
+  [names[row.operation] ?? row.operation, row.environment, row.variant && (relayVariantLabels[row.variant] ?? row.variant)]
+    .filter(Boolean).join(' · ');
 const historyQueryOptions = { staleTime: 45_000, gcTime: 10 * 60_000, retry: false, refetchOnWindowFocus: false } as const;
 
 async function readHistory(deviceId: string | undefined, signal: AbortSignal, metric?: FleetOperationsMetric) {

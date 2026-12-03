@@ -86,7 +86,7 @@ export class EmployeeTool extends BaseTool {
         return this.createErrorResult('Original enrolled computer and valid performance observations required');
       await recordOperationsFeatures(args.events as OperationsFeatureEvent[]);
       return this.createSuccessResult({
-        success: true, action: 'record_operations', supports_relay_errors: true,
+        success: true, action: 'record_operations', supports_relay_errors: true, supports_relay_routes: true,
       }, 'Recorded performance observations');
     }
     if (args.action === 'fleet_health') {
