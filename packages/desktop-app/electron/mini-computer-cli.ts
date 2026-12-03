@@ -36,7 +36,10 @@ async function announceUpdateRetirement():Promise<void> {
   if (response.status !== 202) throw Error('Supervisor answered ' + response.status);
 }
 
-export function initializeMiniComputerCli(interruptedChats: ReturnType<typeof readInterruptedComputerUseInvocations>):void {
+export function initializeMiniComputerCli(
+  interruptedChats: ReturnType<typeof readInterruptedComputerUseInvocations>,
+  readTransportStatus: () => Promise<unknown>
+): void {
   const runtime = miniComputerCliRuntime;
   if (!runtime) return;
   configureBundledComputerUseHelper(process.resourcesPath);
@@ -89,6 +92,10 @@ export function initializeMiniComputerCli(interruptedChats: ReturnType<typeof re
       });
     },
   });
-  registerMiniComputerNativeControl(async (input, approvalSignal)=>input.action === 'status' ? status()
-    : COMPUTER_ACCOUNT_ACTIONS.includes(input.action) ? account.run(input, approvalSignal) : update(input.action));
+  registerMiniComputerNativeControl(async (input, approvalSignal) => {
+    if (input.action === 'status') return status();
+    if (input.action === 'transport-status') return readTransportStatus();
+    if (COMPUTER_ACCOUNT_ACTIONS.includes(input.action)) return account.run(input, approvalSignal);
+    return update(input.action);
+  });
 }

@@ -1276,6 +1276,7 @@ export function addRemoteDesktopWebRtcRoutes(
         if (
           inputMessage.type === 'click' &&
           /^device-ios-[0-9a-f]{24}$/.test(inputTarget.registeredDeviceId ?? '') &&
+          'inputDebugId' in inputMessage &&
           typeof inputMessage.inputDebugId === 'string' &&
           /^click-[a-z0-9]{1,16}-\d{1,16}$/.test(inputMessage.inputDebugId)
         ) {

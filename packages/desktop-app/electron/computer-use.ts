@@ -52,6 +52,7 @@ type NativeSetup = {
   requestPermissions: (options?: { permission?: 'screen-recording' | 'accessibility'; signal?: AbortSignal }) => Promise<unknown>;
   setWindowMode: (mode: 'headless' | 'headed') => Promise<void>;
   windowVisible: () => boolean;
+  readTransportStatus: () => Promise<unknown>;
 };
 
 export function captureInterruptedComputerUseChats() {
@@ -482,6 +483,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
         }, { employeeId: input.employee_id, deviceId: input.device_id });
       }
       case 'status': return status(input.repair_activity === 'true');
+      case 'transport-status': return setup.readTransportStatus();
       case 'window': {
         await setup.setWindowMode('headless');
         return { mode: 'headless', windowVisible: setup.windowVisible() };

@@ -466,12 +466,14 @@ publicSubdomainManagementApp.get('/device-health', async c => {
   try {
     const origin = buildDeterministicDeviceApiOrigin(auth.deviceId, c.env);
     if (!origin) return c.json({ error: 'device_transport_unavailable' }, 503);
+    const observation: NonNullable<Parameters<typeof fetchDeviceRequest>[4]> = {};
     const response = await fetchDeviceRequest(c.env, auth.deviceId,
-      new Request(new URL('/remote-access/api/health', origin), { signal: AbortSignal.timeout(8000), redirect: 'manual' }));
+      new Request(new URL('/remote-access/api/health', origin), { signal: AbortSignal.timeout(8000), redirect: 'manual' }),
+      undefined, observation);
     if (!response.ok) { await response.body?.cancel(); return c.json({ error: 'device_transport_unavailable' }, 503); }
     const payload = await response.json() as { status?: string };
     if (payload.status !== 'ok') return c.json({ error: 'device_transport_unavailable' }, 503);
-    return c.json({ success: true }, 200, { 'Cache-Control': 'no-store' });
+    return c.json({ success: true, route: observation.route }, 200, { 'Cache-Control': 'no-store' });
   } catch { return c.json({ error: 'device_transport_unavailable' }, 503); }
 });
 

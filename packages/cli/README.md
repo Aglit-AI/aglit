@@ -183,6 +183,7 @@ values. `aglit --help` shows this guide in your terminal.
 aglit console
 aglit status
 aglit status --json
+aglit status --transport --json
 aglit uninstall
 aglit account reset
 ```
@@ -192,6 +193,11 @@ aglit account reset
   computer. When running, it reports the computer name, Desktop version,
   sign-in, provider, permissions, and Anywhere Access state. Use `--json`
   for scripts and agents.
+- `aglit status --transport` checks the enrolled computer's gateway route and
+  reports active desktop connections by their selected media path. Run it on
+  the computer or inside the VM you want to inspect. The gateway can use a
+  shared relay or a private tunnel while WebRTC uses direct ICE or TURN.
+  The command reports negotiating and unknown sessions separately.
 - `aglit uninstall` removes this installation and its local history.
 - `aglit account reset` clears a stuck sign-in on this computer without asking
   the account server: it turns off Anywhere Access, signs out locally, forgets

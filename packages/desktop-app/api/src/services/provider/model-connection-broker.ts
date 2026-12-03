@@ -53,10 +53,11 @@ export async function discoverExplicitModelRoute(storage: FileStorageManager, op
   const providers = [...new Set(eligible.flatMap(connection => connection.models
     .filter(model => model.id === options.model && (!options.provider || model.provider === options.provider))
     .map(model => model.provider)))];
-  if (providers.length !== 1) {
-    return { reason: providers.length ? 'ambiguous_provider' : 'model_unavailable', availableModels } as const;
+  const [provider] = providers;
+  if (!provider || providers.length !== 1) {
+    return { reason: providers.length > 1 ? 'ambiguous_provider' : 'model_unavailable', availableModels } as const;
   }
-  return { provider: providers[0], availableModels } as const;
+  return { provider, availableModels } as const;
 }
 
 export async function getModelProxyAvailabilityHint(
@@ -65,7 +66,7 @@ export async function getModelProxyAvailabilityHint(
   if (useModelProxy) return '';
   try {
     const route = await discoverExplicitModelRoute(storage, { model, provider, useModelProxy: true });
-    if (!('provider' in route)) return '';
+    if (!route.provider) return '';
     await resolveUserModelConnection(storage, route.provider, true, undefined, model, true);
     return ` ${model} is available through the model proxy. Enable Use model proxy and select a connection that serves it.`;
   } catch {

@@ -74,7 +74,7 @@ export function canonicalStoredEmployeeId(_profileRoot: string, storedEmployeeId
 }
 
 /** Persist only a new, device-bound assignment after its fresh profile is saved. */
-export function writeInstalledEmployeeIdentity(profileRoot: string, deviceId: string, fingerprint: string, employeeId = randomUUID()): InstalledEmployeeIdentity {
+export function writeInstalledEmployeeIdentity(profileRoot: string, deviceId: string, fingerprint: string, employeeId: string = randomUUID()): InstalledEmployeeIdentity {
   if (!uuid.test(employeeId) || !safeId.test(deviceId) || !/^[a-f0-9]{64}$/.test(fingerprint))
     throw Error('Current native device identity required');
   const value: InstalledEmployeeIdentity = {kind:'aglit-installed-employee-identity-v2',version:2,employeeId,deviceId,deviceIdentityFingerprint:fingerprint};

@@ -2708,6 +2708,10 @@ paths:
                 required: [success]
                 properties:
                   success: { type: boolean, enum: [true] }
+                  route:
+                    type: string
+                    description: The route used for this successful device API probe.
+                    enum: [shared-relay, reverse-relay, local, tailscale, direct-http, private-tunnel]
         '401':
           description: An enrolled computer signature is required.
         '503':
