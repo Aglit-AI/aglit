@@ -209,14 +209,12 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
         processedCursor
       );
 
+      const liveProcessed = liveProcessedEventBufferRef.current[targetSessionId];
       for (let index = startIndex; index < events.length; index += 1) {
         const event = events[index];
-        const signature = serializeEvent(event);
-        if (signature) {
-          const buffer = liveProcessedEventBufferRef.current[targetSessionId];
-          if (buffer && buffer.has(signature)) {
-            continue;
-          }
+        if (liveProcessed?.size) {
+          const signature = serializeEvent(event);
+          if (signature && liveProcessed.has(signature)) continue;
         }
 
         try {

@@ -52,20 +52,6 @@ const TRANSIENT_CAPACITY_TOKENS = [
   'capacity throttling',
 ];
 
-export const createChatStreamEventOwnerId = (
-  cryptoApi: Pick<Crypto, 'randomUUID'> | undefined = typeof crypto !== 'undefined'
-    ? crypto
-    : undefined,
-  now: () => number = Date.now,
-  random: () => number = Math.random
-): string => {
-  if (cryptoApi && typeof cryptoApi.randomUUID === 'function') {
-    return cryptoApi.randomUUID();
-  }
-
-  return `chat-stream-${now().toString(36)}-${random().toString(36).slice(2, 10)}`;
-};
-
 export const isTerminalCapacityMessage = (value: string): boolean => {
   const normalized = value.trim().toLowerCase();
   if (!normalized) {
