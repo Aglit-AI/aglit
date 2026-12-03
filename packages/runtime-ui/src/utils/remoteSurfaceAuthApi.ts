@@ -4,6 +4,8 @@ import { logRemoteAuthDiagnostic, remoteAuthDiagnosticReason } from '@aglit-ai/p
 
 import { getNativeRemoteBootstrapKeys, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { runtimeAPI } from '../api/runtime-api';
+import { getPublicChatAuthGeneration } from '../config/api-auth-storage';
+import { browserAccountServerOrigin } from '../config/browserAccountServer';
 import { getTeamApprovalKeys } from '../api/scoped-remote-request';
 import { fetchRemoteAuthenticatedAccountEmail } from './remoteAuthenticatedAccount';
 import {
@@ -71,7 +73,6 @@ export const REMOTE_ENROLLMENT_RETRY_MESSAGE =
 type RemoteSurfaceAuthRequestOptions = {
   deviceId?: string | null;
   timeoutMs?: number;
-  retryEstablishedSessionRead?: () => boolean;
   pairDevice?: boolean;
   resetChallenge?: boolean;
   includeRemoteSessionToken?: boolean;
@@ -81,8 +82,12 @@ type RemoteSurfaceAuthRequestOptions = {
 };
 
 const REMOTE_SURFACE_AUTH_TIMEOUT_MS = 30_000;
-const ESTABLISHED_DEVICE_AUTH_TIMEOUT_MS = 2_500;
-const ESTABLISHED_DEVICE_AUTH_RETRY_TIMEOUT_MS = 8_000;
+const ESTABLISHED_DEVICE_AUTH_TIMEOUT_MS = 8_000;
+const CONVERSATION_AUTH_HEADER = 'x-aglit-conversation-session-id';
+const pendingDeviceAuthChecks = new Map<string, {
+  sessionToken: string;
+  result: Promise<RemoteSurfaceAuthResult>;
+}>();
 
 const createRemoteSurfaceAuthSignal = (timeoutMs = REMOTE_SURFACE_AUTH_TIMEOUT_MS): {
   signal: AbortSignal | undefined;
@@ -176,8 +181,9 @@ const requestRemoteSurfaceAuthEndpoint = async (
     !options.pairDevice &&
     !options.resetChallenge &&
     Boolean(getRemoteSessionToken());
-  const authSignal = createRemoteSurfaceAuthSignal(establishedSessionRead && options.retryEstablishedSessionRead
-    ? ESTABLISHED_DEVICE_AUTH_TIMEOUT_MS : options.timeoutMs);
+  const authSignal = createRemoteSurfaceAuthSignal(
+    options.timeoutMs ?? (establishedSessionRead ? ESTABLISHED_DEVICE_AUTH_TIMEOUT_MS : undefined)
+  );
   const diagnosticEndpoint = establishedSessionRead ? 'auth/session' : 'auth';
   const diagnosticMethod = endpoint === RuntimeApiEndpoint.AUTHENTICATE ? 'POST' : 'GET';
   try {
@@ -212,12 +218,17 @@ const requestRemoteSurfaceAuthEndpoint = async (
       diagnostic: projectAuthDiagnostic(diagnosticEndpoint, 200, payload, diagnosticMethod),
     };
   } catch (error) {
-    if (establishedSessionRead && authSignal.signal?.aborted &&
-        authSignal.signal.reason?.name === 'TimeoutError' && options.retryEstablishedSessionRead?.()) {
-      // A read timed out. Retry with a new signed request and the same binding.
-      return requestRemoteSurfaceAuthEndpoint(endpoint, {
-        ...options, timeoutMs: ESTABLISHED_DEVICE_AUTH_RETRY_TIMEOUT_MS, retryEstablishedSessionRead: undefined,
-      });
+    if (establishedSessionRead && authSignal.signal?.reason?.name === 'TimeoutError') {
+      // A slow device consumes one request budget. Keep the verified credentials
+      // and let only this device back off before the next normal check.
+      noteDeviceResponse(options.deviceId, 504);
+      const payload = { authenticated: false, reason: 'tunnel_unreachable' };
+      return {
+        ok: false,
+        status: 504,
+        payload,
+        diagnostic: projectAuthDiagnostic(diagnosticEndpoint, 0, payload, diagnosticMethod),
+      };
     }
     const status =
       typeof (error as { status?: unknown })?.status === 'number'
@@ -250,8 +261,33 @@ const requestRemoteSurfaceAuthEndpoint = async (
 
 export const checkRemoteSurfaceAuth = (
   options: RemoteSurfaceAuthRequestOptions = {}
-): Promise<RemoteSurfaceAuthResult> =>
-  requestRemoteSurfaceAuthEndpoint(RuntimeApiEndpoint.CHECK_AUTH, options);
+): Promise<RemoteSurfaceAuthResult> => {
+  const request = () => requestRemoteSurfaceAuthEndpoint(RuntimeApiEndpoint.CHECK_AUTH, options);
+  const { deviceId, includeRemoteSessionToken, pairDevice, resetChallenge, headers, timeoutMs } = options;
+  if (!deviceId || includeRemoteSessionToken === false || pairDevice || resetChallenge ||
+      isNativeRemoteSessionContext() || Object.keys(headers ?? {}).some(name => name !== CONVERSATION_AUTH_HEADER)) {
+    return request();
+  }
+
+  const account = getRemoteUserEmail()?.trim().toLowerCase();
+  const clientId = getRemoteSessionClientId();
+  const sessionToken = getRemoteSessionToken();
+  if (!account || !sessionToken) return request();
+  // Concrete chat checks may return a conversation owner proof. Share only
+  // requests with the same account, device, client, credential and conversation.
+  const key = JSON.stringify([
+    browserAccountServerOrigin(), getPublicChatAuthGeneration(), account, clientId, deviceId,
+    headers?.[CONVERSATION_AUTH_HEADER] ?? null, timeoutMs ?? ESTABLISHED_DEVICE_AUTH_TIMEOUT_MS,
+  ]);
+  const pending = pendingDeviceAuthChecks.get(key);
+  if (pending?.sessionToken === sessionToken) return pending.result;
+
+  const result = request().finally(() => {
+    if (pendingDeviceAuthChecks.get(key)?.result === result) pendingDeviceAuthChecks.delete(key);
+  });
+  pendingDeviceAuthChecks.set(key, { sessionToken, result });
+  return result;
+};
 
 export const authenticateRemoteSurface = (
   options: RemoteSurfaceAuthRequestOptions = {}
