@@ -59,8 +59,9 @@ import {
   getRemoteSessionToken,
   resolveRemoteRuntimeApiBaseUrl,
   setPublicChatAuthSessionId,
+  setRemoteUserEmail,
 } from '../config/api';
-import { restoreCurrentBrowserAccountServerSession } from '../config/browserAccountServer';
+import { browserAccountServerOrigin, restoreCurrentBrowserAccountServerSession } from '../config/browserAccountServer';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import { isRemoteDevHostLocation } from '../config/remote-route-paths';
 import { applyRemoteRuntimeWindowState, getRemoteRuntime } from '../config/remote-runtime';
@@ -310,6 +311,7 @@ const isTunnelUnreachablePayload = (
 
 // How long a ready device's UI is kept through consecutive transient failures.
 const TRANSIENT_DEVICE_OUTAGE_GRACE_MS = 20_000;
+const VERIFIED_PUBLIC_ACCOUNT_REUSE_MS = 60_000;
 
 const isTransientRemoteDeviceTransportFailure = (
   status: number,
@@ -1260,8 +1262,15 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const [accountScopeEmail, setAccountScopeEmailState] = useState<string | null>(null);
   const [emptyConsoleAccount, setEmptyConsoleAccount] = useState<string | null>(null);
   const dockAccountEmailRef = useRef<string | null>(null);
+  const verifiedPublicAccountRef = useRef<{
+    email: string;
+    origin: string | null;
+    authGeneration: number;
+    verifiedAt: number;
+  } | null>(null);
   const setAccountScopeEmail = useCallback((email: string | null) => {
     email = email?.trim().toLowerCase() || null;
+    if (verifiedPublicAccountRef.current?.email !== email) verifiedPublicAccountRef.current = null;
     if (dockAccountEmailRef.current !== email) setEmptyConsoleAccount(null);
     dockAccountEmailRef.current = email;
     setAccountScopeEmailState(email);
@@ -1756,13 +1765,20 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     const verifyAccount = (): Promise<string | null> => {
       if (accountCheck) return accountCheck;
       const check = (async () => {
-        await restoreCurrentBrowserAccountServerSession();
-        if (!isCurrentAuthCheck()) return null;
-        const email = await fetchRemoteAuthenticatedAccountEmail({
-          isCurrent: isCurrentAuthCheck,
+        const startingAccount = getRemoteUserEmail();
+        const origin = browserAccountServerOrigin();
+        const restoredIdentity = await restoreCurrentBrowserAccountServerSession();
+        if (!isCurrentAuthCheck() || browserAccountServerOrigin() !== origin) return null;
+        const freshIdentity = getRemoteUserEmail() === startingAccount ? restoredIdentity : null;
+        if (freshIdentity) setRemoteUserEmail(freshIdentity);
+        const email = freshIdentity ?? await fetchRemoteAuthenticatedAccountEmail({
+          isCurrent: () => isCurrentAuthCheck() && browserAccountServerOrigin() === origin,
           onUnauthenticated: () => setAccountScopeEmail(null),
         });
-        if (email && isCurrentAuthCheck() && !accountScopeWithdrawn) {
+        if (email && isCurrentAuthCheck() && !accountScopeWithdrawn && browserAccountServerOrigin() === origin) {
+          verifiedPublicAccountRef.current = {
+            email, origin, authGeneration: getPublicChatAuthGeneration(), verifiedAt: Date.now(),
+          };
           setAccountScopeEmail(email);
           if (effectiveDeviceId && hasExplicitScopedRoute && !earlyRoster) {
             // The roster belongs to the verified public account. Let it load
@@ -2008,7 +2024,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         await verifyAccount();
         if (!isCurrentAuthCheck()) return;
       }
-      const runCheckAuthRequest = async (includeRemoteSessionToken: boolean) => {
+      const runCheckAuthRequest = async (includeRemoteSessionToken: boolean, retryEstablishedSessionRead?: () => boolean) => {
         const publicChatSessionId =
           isConcreteChatSession &&
           typeof requestedSessionId === 'string' &&
@@ -2018,6 +2034,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         const result = await checkRemoteSurfaceAuth({
           deviceId: effectiveDeviceId,
           includeRemoteSessionToken,
+          retryEstablishedSessionRead,
           ...(publicChatSessionId
             ? {
                 headers: {
@@ -2040,7 +2057,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         }, 0);
         return true;
       };
-      let { ok, status, payload } = await runCheckAuthRequest(true);
+      let { ok, status, payload } = await runCheckAuthRequest(true, () => {
+        if (!isCurrentAuthCheck() || getRemoteSessionToken() !== probedRemoteSessionToken) return false;
+        logHydrationPhase('auth-session-read-retry');
+        return true;
+      });
       logHydrationPhase('auth-response', {
         ok,
         status,
@@ -2176,8 +2197,16 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       if (ok && (payload?.authenticated === true || requiresAuthorizedKeyEnrollment)) {
         // Establish the public/native account before any account-scoped key lookup
         // or signed device bootstrap. Device metadata is not an account authority.
+        const priorAccount = verifiedPublicAccountRef.current;
+        const verifiedAccountMatches = priorAccount && probedRemoteSessionToken &&
+          payload?.sessionToken === probedRemoteSessionToken && payload.authenticated === true &&
+          readTrimmedString(payload.authenticatedEmail)?.toLowerCase() === priorAccount.email &&
+          getRemoteUserEmail()?.trim().toLowerCase() === priorAccount.email &&
+          browserAccountServerOrigin() === priorAccount.origin &&
+          getPublicChatAuthGeneration() === priorAccount.authGeneration &&
+          Date.now() - priorAccount.verifiedAt < VERIFIED_PUBLIC_ACCOUNT_REUSE_MS;
         const publicAccountEmail = (restored?.session && restored.authenticatedEmail)
-          || await verifyAccount();
+          || (verifiedAccountMatches ? priorAccount.email : await verifyAccount());
         if (!isCurrentAuthCheck()) return;
         if (publicAccountEmail) setAccountScopeEmail(publicAccountEmail);
         const authenticatedAccountEmail = publicAccountEmail ?? getRemoteUserEmail();
@@ -2212,9 +2241,16 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         // while runtime key binding and account-label hydration finish.
         const roster = rosterForAccount(authenticatedAccountEmail);
         const userDevicesStartedAt = roster?.startedAt ?? getTimingNow();
-        const userDevicesRequest = (roster?.request ?? loadRemoteUserDeviceList(publicApiClient, {
+        const deviceListRequest = roster?.request ?? loadRemoteUserDeviceList(publicApiClient, {
           deviceId: payloadDeviceId || effectiveDeviceId,
-        }))
+        });
+        if (!roster && effectiveDeviceId && hasExplicitScopedRoute) {
+          earlyRoster = {
+            account: authenticatedAccountEmail, authGeneration: getPublicChatAuthGeneration(),
+            startedAt: userDevicesStartedAt, request: deviceListRequest,
+          };
+        }
+        const userDevicesRequest = deviceListRequest
           .then(devicesResponse => {
             console.info('[RemoteSurface] user device list loaded', {
               elapsedMs: getElapsedMs(userDevicesStartedAt),
