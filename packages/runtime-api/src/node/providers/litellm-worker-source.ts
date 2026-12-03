@@ -224,9 +224,16 @@ async def single():
     await handle(envelope, single_reply)
 async def serve():
     load()
-    loop = asyncio.get_running_loop()
-    reader = asyncio.StreamReader(limit=sys.maxsize)
-    await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
+    if sys.platform == 'win32':
+        # The stdin pipe inherited from Node cannot be read by the Windows proactor.
+        # Keep the blocking read off the loop so requests and cancellations still multiplex.
+        async def read_line():
+            return await asyncio.to_thread(sys.stdin.buffer.readline)
+    else:
+        loop = asyncio.get_running_loop()
+        reader = asyncio.StreamReader(limit=sys.maxsize)
+        await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
+        read_line = reader.readline
     tasks = {}
     async def one(envelope, reply):
         try:
@@ -241,7 +248,7 @@ async def serve():
         tasks.pop(rid, None)
         reply.end(0 if not task.cancelled() and task.exception() is None else 1)
     while True:
-        line = await reader.readline()
+        line = await read_line()
         if not line: break
         message = json.loads(line)
         rid = message.get('id')
