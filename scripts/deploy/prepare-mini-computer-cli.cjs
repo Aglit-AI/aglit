@@ -286,8 +286,8 @@ function prepareHostCliBootstrap(sourceRoot, {desktop=false,packagedTree=false} 
     // Only this exact, fully qualified archive avoids a meaningless compressed
     // byte scan. All CLI source and vendor members were inspected above.
     verifiedResource:(name,bytes)=>name===contract.archiveName&&Buffer.isBuffer(bytes)&&bytes.length===prepared.descriptor.archiveBytes&&crypto.createHash('sha256').update(bytes).digest('hex')===prepared.descriptor.archiveSha256,
-    resources:[packagedTree
-      ? {from:path.join(output,'stage'),to:require('../../packages/host-setup-shared/src/contracts/desktop-mac-cli-bootstrap.cjs').desktopCliTreeName}
-      : {from:prepared.archive,to:contract.archiveName},{from:prepared.manifest,to:contract.descriptorName}]};
+    packagedTree:packagedTree?path.join(output,'stage'):undefined,
+    resources:[...(!packagedTree?[{from:prepared.archive,to:contract.archiveName}]:[]),
+      {from:prepared.manifest,to:contract.descriptorName}]};
 }
 module.exports = {prepareMiniComputerCli,prepareBootstrapArchive,prepareHostCliBootstrap,hostCliBootstrapInputFingerprint,bootstrapDependencies};
