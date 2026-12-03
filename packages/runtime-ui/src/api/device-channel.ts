@@ -20,7 +20,7 @@ const MAX_SOCKET_AGE_MS = 5 * 60_000;
 // more requests would queue behind long-lived streams. Spread concurrent requests over a pool
 // of sockets instead, and close the extra ones once they have been idle for a while.
 const MAX_REQUESTS_PER_SOCKET = 6;
-const EXTRA_SOCKET_IDLE_MS = 30_000;
+const SOCKET_IDLE_MS = 30_000;
 // A socket authenticates with the cookies of its handshake. The remote-session handshake
 // (HTTP) rotates the session cookie and its CSRF token, so each socket belongs to one CSRF
 // token, and an auth refusal retires its sockets so the next request carries fresh cookies.
@@ -50,13 +50,14 @@ type Channel = {
   ready: Promise<void>;
   pending: Map<number, Pending>;
   openedAt: number;
+  retainIdle: boolean;
   draining: boolean;
   /** Requests that picked this socket and are waiting for it to open. */
   reserved: number;
   idleTimer?: ReturnType<typeof setTimeout>;
 };
 
-/** Open sockets per origin and CSRF token; the first in each pool stays idle. */
+/** Partition browser connections by origin, account cookie and target computer. */
 const pools = new Map<string, Channel[]>();
 const load = (channel: Channel) => channel.pending.size + channel.reserved;
 let nextId = 1;
@@ -116,14 +117,16 @@ const retire = (channel: Channel) => {
   closeIfDrained(channel);
 };
 
+const retainsIdleSocket = (channel: Channel) => channel.retainIdle && pools.get(channel.key)?.[0] === channel;
+
 const closeIfDrained = (channel: Channel) => {
   if (load(channel) !== 0) return;
   if (channel.draining) { channel.socket.close(1000, 'rotated'); return; }
-  if (pools.get(channel.key)?.[0] === channel || channel.idleTimer) return;
+  if (retainsIdleSocket(channel) || channel.idleTimer) return;
   channel.idleTimer = setTimeout(() => {
     channel.idleTimer = undefined;
-    if (load(channel) === 0 && pools.get(channel.key)?.[0] !== channel) retire(channel);
-  }, EXTRA_SOCKET_IDLE_MS);
+    if (load(channel) === 0 && !retainsIdleSocket(channel)) retire(channel);
+  }, SOCKET_IDLE_MS);
 };
 
 const release = (channel: Channel) => {
@@ -139,23 +142,25 @@ subscribeMobileAppBackground(backgrounded => {
 });
 
 /** Pick a socket with room for one more request (reserving it), opening one if needed. */
-const acquireChannel = (origin: string, csrf: string): Channel => {
-  const key = origin + '\n' + csrf;
-  // Sockets for an older CSRF token finish their existing requests before closing.
+const acquireChannel = (origin: string, csrf: string, deviceId: string): Channel => {
+  const originPrefix = origin + '\n';
+  const credentialPrefix = originPrefix + csrf + '\n';
+  const key = credentialPrefix + deviceId;
+  // A real cookie rotation drains every older pool. A device refusal only drains its own pool.
   for (const [otherKey, pool] of [...pools])
-    if (otherKey.startsWith(origin + '\n') && otherKey !== key)
+    if (otherKey.startsWith(originPrefix) && !otherKey.startsWith(credentialPrefix))
       for (const other of [...pool]) retire(other);
   const now = Date.now();
   for (const existing of [...(pools.get(key) ?? [])])
     if (existing.socket.readyState > WebSocket.OPEN || now - existing.openedAt >= MAX_SOCKET_AGE_MS) retire(existing);
   let channel = (pools.get(key) ?? []).find(candidate => load(candidate) < MAX_REQUESTS_PER_SOCKET);
-  if (!channel) channel = openChannel(origin, key);
+  if (!channel) channel = openChannel(origin, key, !deviceId);
   if (channel.idleTimer) { clearTimeout(channel.idleTimer); channel.idleTimer = undefined; }
   channel.reserved += 1;
   return channel;
 };
 
-const openChannel = (origin: string, key: string): Channel => {
+const openChannel = (origin: string, key: string, retainIdle: boolean): Channel => {
   const socket = new WebSocket(origin.replace(/^https:/, 'wss:') + CHANNEL_PATH, [CHANNEL_PROTOCOL]);
   const pending = new Map<number, Pending>();
   const channel: Channel = {
@@ -163,6 +168,7 @@ const openChannel = (origin: string, key: string): Channel => {
     socket,
     pending,
     openedAt: Date.now(),
+    retainIdle,
     draining: false,
     reserved: 0,
     ready: new Promise<void>((resolve, reject) => {
@@ -180,7 +186,7 @@ const openChannel = (origin: string, key: string): Channel => {
     if (!entry) return;
     if (message.t === 'res') {
       const status = message.status as number;
-      // Retire every socket opened with these cookies on an auth refusal.
+      // A rejection by one computer does not invalidate another computer's sockets.
       if (AUTH_REFUSED_STATUSES.has(status)) {
         for (const member of [...(pools.get(key) ?? [])]) retire(member);
         retire(channel);
@@ -237,6 +243,21 @@ const openChannel = (origin: string, key: string): Channel => {
   return channel;
 };
 
+async function waitForChannel(channel: Channel, signal?: AbortSignal): Promise<void> {
+  if (!signal) return channel.ready;
+  if (signal.aborted) throw abortError(signal);
+  let abort!: () => void;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      abort = () => reject(abortError(signal));
+      signal.addEventListener('abort', abort, { once: true });
+      channel.ready.then(resolve, reject);
+    });
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+}
+
 /** Same contract as fetch() for device URLs. */
 export async function channelFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined) ?? undefined;
@@ -244,9 +265,14 @@ export async function channelFetch(input: RequestInfo | URL, init?: RequestInit)
   // Let the platform serialize every body type (JSON, FormData, Blob...) and its content type.
   const request = new Request(input instanceof Request ? input : resolveUrl(input), { ...init, signal: undefined });
   const url = new URL(request.url);
-  const channel = acquireChannel(url.origin, currentCsrfCookie());
+  // Scoped requests already bind this value before signing. The pool key only
+  // controls browser connection reuse; the Public API still authorizes the request.
+  const deviceId = url.searchParams.get('deviceId')?.trim()
+    || request.headers.get('x-aglit-device-id')?.trim()
+    || '';
+  const channel = acquireChannel(url.origin, currentCsrfCookie(), deviceId);
   try {
-    await channel.ready;
+    await waitForChannel(channel, signal);
     if (channel.socket.readyState !== WebSocket.OPEN) throw transportError();
   } catch {
     release(channel);
@@ -295,6 +321,7 @@ export async function channelFetch(input: RequestInfo | URL, init?: RequestInit)
       }));
     } catch {
       channel.pending.delete(id);
+      if (entry.onAbort) signal?.removeEventListener('abort', entry.onAbort);
       closeIfDrained(channel);
       reject(transportError());
     }
