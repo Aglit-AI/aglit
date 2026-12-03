@@ -1673,7 +1673,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     const focusRequested = parseSessionFocusFlag(focus);
     const authenticatedRemoteAuth = readAuthenticatedInitRemoteAuth(req);
     if (projectOncallId !== undefined && (userInitiated !== true || (
-      (req.headers[REMOTE_ACCESS_REQUEST_HEADER] === '1' || req.originalUrl.includes('/remote-access/')) && !authenticatedRemoteAuth?.userEmail
+      (req.headers[REMOTE_ACCESS_REQUEST_HEADER] === '1' || (req.originalUrl ?? req.url)?.includes('/remote-access/')) && !authenticatedRemoteAuth?.userEmail
     ))) {
       return res.status(403).json({ error: 'An authenticated project owner must open the Oncall chat.' });
     }
