@@ -4,7 +4,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const { cpus, homedir } = require('node:os');
 const path = require('node:path');
-const { spawn, execFile } = require('node:child_process');
+const { spawn, execFile, execFileSync } = require('node:child_process');
 const { promisify } = require('node:util');
 const { pipeline } = require('node:stream/promises');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -16,8 +16,26 @@ const ignoredDirectories = new Set(['.git', '.dev']);
 const windowsEpoch = 621355968000000000n;
 
 function identifyProject(source) {
-  if (process.platform !== 'win32' || !(/^[a-z]:\\$/i.test(source) || shareName.test(source))) return null;
-  return shareName.exec(fs.realpathSync.native(source))?.[1].toLowerCase() ?? null;
+  const drive = /^[a-z]:\\$/i.test(source);
+  if (process.platform !== 'win32' || !(drive || shareName.test(source))) return null;
+  let resolved;
+  try {
+    resolved = fs.realpathSync.native(source);
+  } catch (error) {
+    if (!drive || error.code !== 'EBADF') throw error;
+    // Windows can reject a final-path query on an active SMB drive root.
+    // Confirm the exact drive's live mapping using the SMB client itself.
+    const powershell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+    resolved = execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', [
+      "$mapping = @(Get-SmbMapping -LocalPath $env:AGLIT_DEV_PROJECT_DRIVE -ErrorAction SilentlyContinue)",
+      "if ($mapping.Count -eq 1 -and $mapping[0].Status -eq 'OK') { [Console]::WriteLine($mapping[0].RemotePath) }",
+    ].join('; ')], {
+      cwd: homedir(), env: { ...process.env, AGLIT_DEV_PROJECT_DRIVE: source.slice(0, 2) },
+      encoding: 'utf8', timeout: 15_000, windowsHide: true,
+    }).trim();
+    if (!shareName.test(resolved)) throw error;
+  }
+  return shareName.exec(resolved)?.[1].toLowerCase() ?? null;
 }
 
 function ensureLocalDirectory(directory) {
@@ -77,7 +95,13 @@ public static class RegisteredProjectInventory {
   }
 }
 '@
-[RegisteredProjectInventory]::Write($env:AGLIT_DEV_PROJECT_ENUMERATION_ROOT)
+try {
+  [RegisteredProjectInventory]::Write($env:AGLIT_DEV_PROJECT_ENUMERATION_ROOT)
+} catch {
+  $cause = $_.Exception.GetBaseException()
+  [Console]::Error.WriteLine(('Project inventory failed ({0}, 0x{1:X8}): {2}' -f $cause.GetType().Name, $cause.HResult, $cause.Message))
+  exit 1
+}
 `;
   const scan = execute('powershell.exe', [
     '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(list, 'utf16le').toString('base64'),
@@ -96,7 +120,9 @@ public static class RegisteredProjectInventory {
     }
   });
   const { stdout } = await scan.catch(error => {
-    const reason = error.killed ? 'the SMB inventory timed out' : error.stderr?.trim().split(/\r?\n/, 1)[0] || error.code;
+    const errors = error.stderr?.trim().split(/\r?\n/) ?? [];
+    const reported = errors.find(line => line.startsWith('Project inventory failed ('));
+    const reason = error.killed ? 'the SMB inventory timed out' : reported || errors[0] || error.code;
     throw Error('Could not read the registered project: ' + reason);
   });
   const files = new Map();
