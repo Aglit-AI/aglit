@@ -2066,9 +2066,36 @@ export class RemoteAccessService extends EventEmitter {
     console.info('[ComputerUseUpdate] Relay acknowledged planned restart');
   }
 
+  public async readDeviceTransportStatus() {
+    const settings = await this.resolveSystemSettingsService();
+    const { enableAnywhereAccess, remoteAccessDeviceId } = await settings?.getSettings() ?? {};
+    const origin = new URL(this.managementServiceUrl).origin;
+    if (enableAnywhereAccess !== true || !remoteAccessDeviceId) {
+      return { origin, status: enableAnywhereAccess === true ? 'unregistered' : 'disabled', route: null };
+    }
+    try {
+      const { privateKey } = readManagedDeviceIdentity(this.storageManager.userDataPath, remoteAccessDeviceId);
+      const result = await this.probeRegisteredDeviceHealth(remoteAccessDeviceId, privateKey);
+      const current = await settings?.getSettings();
+      if (origin !== new URL(this.managementServiceUrl).origin || current?.enableAnywhereAccess !== true ||
+          current.remoteAccessDeviceId !== remoteAccessDeviceId) {
+        return { origin, status: 'unavailable', route: null };
+      }
+      const routes = ['shared-relay', 'reverse-relay', 'local', 'tailscale', 'direct-http', 'private-tunnel'];
+      return { origin, status: result.success ? 'reachable' : 'unreachable',
+        route: result.success && typeof result.route === 'string' && routes.includes(result.route) ? result.route : null };
+    } catch {
+      return { origin, status: 'unavailable', route: null };
+    }
+  }
+
   private async checkRegisteredDeviceHealth(): Promise<boolean> {
     const registeredDevice = await this.getRegisteredDeviceInfo();
     const key = await this.getOrGenerateAppRSAKeypair();
+    return (await this.probeRegisteredDeviceHealth(registeredDevice.deviceId, key.privateKey)).success === true;
+  }
+
+  private async probeRegisteredDeviceHealth(deviceId: string, privateKey: string) {
     const route = GENERATED_PUBLIC_API_ROUTE_SPECS['/subdomains/device-health'].pathTemplate;
     const target = new URL(route.replace(/^\//, ''), `${this.managementServiceUrl.replace(/\/+$/, '')}/`);
     const environment = target.origin === 'https://dev.aglit.ai' ? 'Dev'
@@ -2081,15 +2108,15 @@ export class RemoteAccessService extends EventEmitter {
     try {
       const result = await signedManagedDeviceRequest({
         baseUrl: target.origin, path: target.pathname, method: 'GET',
-        deviceId: registeredDevice.deviceId, privateKey: key.privateKey,
+        deviceId, privateKey,
         fetchImpl: (await getFetch()) as typeof fetch, timeoutMs: TUNNEL_HEALTH_CHECK_TIMEOUT_MS,
-      }) as { success?: boolean };
+      }) as { success?: boolean; route?: unknown };
       record(result.success === true ? 'healthy' : 'unhealthy');
-      return result.success === true;
+      return { success: result.success === true, route: result.route };
     } catch (error) {
       const status = (error as { status?: number } | null)?.status;
       record(status ? 'http_error' : error instanceof Error && /timed out|timeout/i.test(error.message) ? 'timeout' : 'network_error', status);
-      return false;
+      return { success: false, route: null };
     }
   }
 

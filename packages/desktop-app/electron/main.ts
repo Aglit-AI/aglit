@@ -4357,6 +4357,65 @@ const buildRemoteDesktopHostUrl = (baseUrl: string): string => {
   return `${normalizedBase}/?aglitRemoteDesktopHost=1`;
 };
 
+// Report the peer's selected candidate pair, using only the product's existing
+// host telemetry. Keep addresses, credentials and session identifiers in the renderer.
+async function readRemoteDesktopMediaTransport() {
+  const unavailable = { status: 'unavailable', direct: 0, turn: 0, negotiating: 0, unknown: 0 };
+  const host = remoteDesktopHostWindow;
+  if (!host || host.isDestroyed() || host.webContents.isDestroyed()) return unavailable;
+  const contents = host.webContents, originalUrl = contents.getURL();
+  if (!URL.canParse(originalUrl) || new URL(originalUrl).searchParams.get('aglitRemoteDesktopHost') !== '1')
+    return unavailable;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const result = await Promise.race([
+      contents.executeJavaScript(`(() => {
+        const raw = document.getElementById('aglit-remote-desktop-host-debug')?.textContent;
+        const active = raw ? JSON.parse(raw).activeRequests : null;
+        if (!Array.isArray(active)) return null;
+        const counts = { direct: 0, turn: 0, negotiating: 0, unknown: 0 };
+        const now = Date.now();
+        for (const session of active) {
+          if ((session.streamType ?? 'desktop') !== 'desktop' ||
+              session.connectionState === 'closed' || session.connectionState === 'failed') continue;
+          if (session.connectionState !== 'connected') {
+            counts.negotiating++;
+            continue;
+          }
+          const { sampledAt, route } = session.selectedMediaRoute ?? {};
+          if (!Number.isFinite(sampledAt) || sampledAt > now || now - sampledAt > 15_000) {
+            counts.unknown++;
+          } else if (route === 'host-relay') {
+            counts.turn++;
+          } else if (['direct-lan', 'direct-public', 'tailnet'].includes(route)) {
+            counts.direct++;
+          } else {
+            counts.unknown++;
+          }
+        }
+        return counts;
+      })()`),
+      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 1_000); }),
+    ]);
+    if (!result || host !== remoteDesktopHostWindow || contents.isDestroyed() || contents.getURL() !== originalUrl ||
+        ![result.direct, result.turn, result.negotiating, result.unknown].every(value =>
+          Number.isSafeInteger(value) && value >= 0))
+      return unavailable;
+    return { status: 'observed', direct: result.direct, turn: result.turn,
+      negotiating: result.negotiating, unknown: result.unknown };
+  } catch {
+    return unavailable;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function readComputerUseTransportStatus() {
+  const remote = container.resolve<RemoteAccessService>('RemoteAccessService');
+  const [api, media] = await Promise.all([remote.readDeviceTransportStatus(), readRemoteDesktopMediaTransport()]);
+  return { api, media };
+}
+
 type RemoteDesktopHostRendererBootProbe = {
   pathname: string;
   hasElectronInvoke: boolean;
@@ -12043,7 +12102,7 @@ if (shouldRunRuntimeSupervisor) {
         logStartupMilestone('initializeServices_end', { durationMs: Date.now() - start });
       }
       servicesInitialized = true;
-      initializeMiniComputerCli(interruptedComputerUseChats);
+      initializeMiniComputerCli(interruptedComputerUseChats, readComputerUseTransportStatus);
       initializeRemoteSecurityWindow(container.resolve(RemoteSessionService), path.join(__dirname, 'remote-security-preload.js'), async () => {
         const settings = container.resolve(SystemSettingsService);
         const { remoteAccessDeviceId } = await settings.getSettings();
@@ -12056,6 +12115,7 @@ if (shouldRunRuntimeSupervisor) {
       });
       await initializeComputerUse({
         permissions: getComputerUsePermissionStatus,
+        readTransportStatus: readComputerUseTransportStatus,
         windowVisible: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
         setWindowMode: mode => setComputerUseWindowMode(mode, {
           getWindow: () => mainWindow,
