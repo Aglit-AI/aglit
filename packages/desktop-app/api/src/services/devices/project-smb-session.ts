@@ -89,10 +89,17 @@ export async function openProjectShare(storage: FileStorageManager, groupId: str
     port: host.port, user, password, groupId,
     close: host.close, closed: host.closed,
     async assertCurrent() {
-      const [registry, record] = await Promise.all([
-        service.account.snapshot(),
-        service.engine.registeredFolder(initial.record.employeeId, initial.record.folder.id),
-      ]);
+      const registry = await service.account.snapshot().catch((error: unknown) => {
+        const status = error instanceof Error && 'status' in error ? Number(error.status) : 0;
+        const transient = error instanceof Error && (error.name === 'TimeoutError' ||
+          (error instanceof TypeError && error.message === 'fetch failed') ||
+          [408, 429, 500, 502, 503, 504].includes(status));
+        if (!transient) throw error;
+        // A failed inventory refresh has not answered whether the device is
+        // still enrolled. Retry once and require a fresh answer before admission.
+        return service.account.snapshot(true);
+      });
+      const record = await service.engine.registeredFolder(initial.record.employeeId, initial.record.folder.id);
       const current = await admittedSource({ registry, record });
       if (current.path !== source.path || JSON.stringify(current.excludes) !== JSON.stringify(source.excludes))
         throw Error('Project source or sharing policy changed');
