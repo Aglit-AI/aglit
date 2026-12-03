@@ -1940,7 +1940,8 @@ function MarketingHomePage() {
     [closeLoginDialog, handleDemoEmailVerify]
   );
 
-  const showProductTour = window.location.hostname === 'staging.aglit.ai' ||
+  const showProductTour = window.location.hostname === 'aglit.ai' ||
+    window.location.hostname === 'staging.aglit.ai' ||
     (import.meta.env.DEV && window.location.hostname === 'dev.aglit.ai');
 
 
