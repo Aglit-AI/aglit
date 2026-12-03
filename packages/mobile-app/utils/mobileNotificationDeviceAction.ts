@@ -1,9 +1,10 @@
 import {
   createRuntimeApiClient,
   RuntimeApiEndpoint,
+  type NativeUserInputAnswers,
   type ProviderStreamPublicInput,
 } from '@aglit-ai/types';
-import type { NativeNotificationDeviceOperation } from '@aglit-ai/public-api-client/browser-native-bootstrap';
+import type { NativeNotificationChatOptions, NativeNotificationDeviceOperation } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } from './verifiedMobileDeviceRequest';
 
 const asRecord = (value: unknown): Record<string, unknown> =>
@@ -42,14 +43,70 @@ function readAttachments(value: unknown): ProviderStreamPublicInput['attachments
   });
 }
 
+function readChatOptions(input: unknown): NativeNotificationChatOptions {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw invalidAction();
+  const options = asRecord(input);
+  const { includeMessages, includeToolExecutions, messageLimit, messageOffset, messageCursor } = options;
+  if (Object.keys(options).some(key =>
+        !['includeMessages', 'includeToolExecutions', 'messageLimit', 'messageOffset', 'messageCursor'].includes(key)) ||
+      (includeMessages !== undefined && typeof includeMessages !== 'boolean') ||
+      (includeToolExecutions !== undefined && typeof includeToolExecutions !== 'boolean') ||
+      (messageLimit !== undefined && (typeof messageLimit !== 'number' ||
+        !Number.isSafeInteger(messageLimit) || messageLimit < 1 || messageLimit > 50)) ||
+      (messageOffset !== undefined && (typeof messageOffset !== 'number' ||
+        !Number.isSafeInteger(messageOffset) || messageOffset < 0)) ||
+      (messageCursor !== undefined && (typeof messageCursor !== 'string' || !messageCursor || messageCursor.length > 4096))) {
+    throw invalidAction();
+  }
+  return options as NativeNotificationChatOptions;
+}
+
+function readQuestionAnswers(input: unknown): NativeUserInputAnswers {
+  const entries = Object.entries(asRecord(input));
+  if (!entries.length || entries.length > 32) throw invalidAction();
+  let totalLength = 0;
+  return Object.fromEntries(entries.map(([id, value]) => {
+    const record = asRecord(value);
+    const answers = record.answers;
+    if (!id.trim() || id.length > 256 || Object.keys(record).length !== 1 ||
+        !Array.isArray(answers) || !answers.length || answers.length > 24 ||
+        answers.some(answer => typeof answer !== 'string')) throw invalidAction();
+    for (const answer of answers) {
+      totalLength += answer.length;
+      if (totalLength > 200_000) throw invalidAction();
+    }
+    return [id, { answers }];
+  }));
+}
+
 export function parseMobileNotificationDeviceAction(input: unknown): NotificationAction {
   const fields = asRecord(input);
-  const { type, id, operation, deviceId, scopeId, employeeId, sessionId, eventId, taskId, message, clientMessageId, attachments } = fields;
+  const { type, id, operation, deviceId, scopeId, employeeId, sessionId, eventId, taskId,
+    approvalId, action, reason, message, clientMessageId, attachments } = fields;
   if (type !== 'nativeNotificationDeviceAction' || !isId(id) || !isId(deviceId) ||
-      !isId(scopeId) || !isId(employeeId)) throw invalidAction();
-  const scope = { deviceId, scopeId, employeeId, requestId: id };
+      !isId(scopeId)) throw invalidAction();
+  const base = { deviceId, scopeId, requestId: id };
+  const baseFields = ['type', 'id', 'operation', 'deviceId', 'scopeId'];
+  const hasOnly = (...extra: string[]) => Object.keys(fields).every(key => baseFields.includes(key) || extra.includes(key));
+  if (operation === 'attentionSnapshot' && hasOnly()) return { ...base, operation };
+  if (!isId(employeeId)) throw invalidAction();
+  const scope = { ...base, employeeId };
   if (operation === 'completeTask' && isId(taskId) && sessionId === undefined) return { ...scope, operation, taskId };
   if (!isId(sessionId)) throw invalidAction();
+  if (operation === 'listApprovals' && hasOnly('employeeId', 'sessionId')) return { ...scope, operation, sessionId };
+  if (operation === 'readChat' && hasOnly('employeeId', 'sessionId', 'options')) {
+    return { ...scope, operation, sessionId, options: readChatOptions(fields.options) };
+  }
+  if (operation === 'answerQuestion' && hasOnly('employeeId', 'sessionId', 'approvalId', 'answers') &&
+      typeof approvalId === 'string' && approvalId.trim() && approvalId.length <= 512 && !/[\/\\\u0000]/.test(approvalId)) {
+    return { ...scope, operation, sessionId, approvalId, answers: readQuestionAnswers(fields.answers) };
+  }
+  if (operation === 'decideApproval' && hasOnly('employeeId', 'sessionId', 'approvalId', 'action', 'reason') &&
+      typeof approvalId === 'string' && approvalId.trim() && approvalId.length <= 512 &&
+      (action === 'approve' || action === 'reject') &&
+      (reason === undefined || (action === 'reject' && typeof reason === 'string' && reason.length <= 2000))) {
+    return { ...scope, operation, sessionId, approvalId, action, ...(typeof reason === 'string' ? { reason } : {}) };
+  }
   if (operation === 'chatMetadata') return { ...scope, operation, sessionId };
   if (operation === 'presentation' && isId(eventId) &&
       Object.keys(fields).every(key => ['type', 'id', 'operation', 'deviceId', 'scopeId', 'employeeId', 'sessionId', 'eventId'].includes(key))) {
@@ -65,9 +122,61 @@ export function parseMobileNotificationDeviceAction(input: unknown): Notificatio
 export async function executeMobileNotificationDeviceAction(
   action: NotificationAction, getContext: () => NativeDeviceAssetContext
 ): Promise<Record<string, unknown>> {
-  const { operation, deviceId, scopeId, employeeId } = action;
+  const { operation, deviceId, scopeId } = action;
   const client = createRuntimeApiClient({ baseUrl: getContext().runtimeBaseUrl, context: 'remote' });
+  if (operation === 'attentionSnapshot') {
+    let snapshot: Record<string, unknown> | undefined;
+    await performVerifiedMobileDeviceRequest(scopeId, deviceId, {
+      method: 'GET', timeoutMs: 8_000,
+      path: client.url(RuntimeApiEndpoint.ACTIVE_CHATS_STREAM, {}, { query: { deviceId, todoAttention: true } }),
+    }, getContext, undefined, value => {
+      const frame = asRecord(value);
+      if (snapshot || frame.type !== 'sessions' || !Array.isArray(frame.sessions) ||
+          JSON.stringify(frame).length > 2 * 1024 * 1024) throw invalidAction();
+      snapshot = frame;
+    });
+    if (!snapshot) throw Object.assign(new Error('Notification snapshot unavailable'), { status: 502 });
+    return snapshot;
+  }
+  const { employeeId } = action;
   const query = { deviceId, employeeId };
+  if (operation === 'listApprovals' || operation === 'decideApproval') {
+    const { sessionId } = action;
+    return operation === 'listApprovals'
+      ? performVerifiedMobileDeviceRequest(scopeId, deviceId, {
+          method: 'GET', sessionId, timeoutMs: 8_000,
+          path: client.url(RuntimeApiEndpoint.LIST_APPROVAL_OVERSIGHT, { sessionId }, { query }),
+        }, getContext)
+      : performVerifiedMobileDeviceRequest(scopeId, deviceId, {
+          method: 'POST', sessionId,
+          path: client.url(RuntimeApiEndpoint.DECIDE_APPROVAL_OVERSIGHT, { sessionId }, { query }),
+          body: { id: action.approvalId, action: action.action, ...(action.reason ? { reason: action.reason } : {}) },
+        }, getContext);
+  }
+  if (operation === 'readChat') {
+    const { sessionId, options } = action;
+    const payload = await performVerifiedMobileDeviceRequest(scopeId, deviceId, {
+      method: 'GET', sessionId, timeoutMs: 8_000,
+      path: client.url(RuntimeApiEndpoint.GET_CHAT, { sessionId }, { query: {
+        ...query, ...options, includeFullToolData: false,
+        includeToolExecutions: options.includeToolExecutions === true,
+        toolExecutionLimit: 1, messageLimit: options.messageLimit ?? 20,
+      } }),
+    }, getContext);
+    const conversation = asRecord(payload.conversation);
+    if (payload.success === false || conversation.id !== sessionId || conversation.employeeId !== employeeId ||
+        asRecord(conversation.sessionContext).deviceId !== deviceId) {
+      throw Object.assign(new Error('Notification chat unavailable'), { status: 404 });
+    }
+    return { success: true, conversation };
+  }
+  if (operation === 'answerQuestion') {
+    return performVerifiedMobileDeviceRequest(scopeId, deviceId, {
+      method: 'POST', sessionId: action.sessionId,
+      path: client.url(RuntimeApiEndpoint.APPROVE_TOOL_PUBLIC, { toolExecutionId: action.approvalId }, { query }),
+      body: { employeeId, targetSessionId: action.sessionId, userInputAnswers: action.answers },
+    }, getContext);
+  }
   if (operation === 'presentation') {
     const { sessionId, eventId } = action;
     return performVerifiedMobileDeviceRequest(scopeId, deviceId, {

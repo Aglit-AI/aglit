@@ -56,7 +56,7 @@ async function hasMatchingAnswerReceipt(
   if (values?.length !== 1 || !values[0]) return false;
   const result = await getRuntimeAPI().getChat(action.sessionId, action.employeeId, {
     includeMessages: true, includeToolExecutions: false, messageLimit: 20,
-  }, deviceId, { fresh: true, revalidateAuthorization: true, timeoutMs: 5000 });
+  }, deviceId, { fresh: true, revalidateAuthorization: true, notificationRead: true, timeoutMs: 5000 });
   const chat = (result.conversation ?? result.chat) as SessionConversation | undefined;
   return Boolean(result.success !== false && chat && chat.id === action.sessionId &&
     chat.employeeId === action.employeeId && chat.sessionContext?.deviceId === deviceId &&
