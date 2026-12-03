@@ -135,11 +135,16 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     }
   }
   const pickerFolders = (list: RuntimeApi.FolderSyncFolderView[]) => list.filter(folder => folder.account_group_id && !hiddenGroups.has(folder.account_group_id));
-  const teamProjects = pickerFolders(folders).map(folder => ({
-    id:folder.account_group_id!, name:folder.name, path:folder.local_path, enabled:folder.enabled,
-    ...(args.team_only ? { source_device_id: folder.role === 'share' ? deviceId : folder.source?.device_id } : {}),
-    ...(['darwin','win32'].includes(process.platform) && folder.role === 'follow' ? {requires_mount:true} : {}),
-  }));
+  const teamProjects = pickerFolders(folders).map(folder => {
+    const source = folder.role === 'share' ? folder.connection : folder.source;
+    const ownerSource = principal.ownerId === owner.ownerId ? source : undefined;
+    return {
+      id:folder.account_group_id!, name:folder.name, path:folder.local_path, enabled:folder.enabled,
+      ...(ownerSource ? {source_device_id:ownerSource.device_id, source_employee_id:ownerSource.employee_id}
+        : args.team_only ? {source_device_id:folder.role === 'share' ? deviceId : folder.source?.device_id} : {}),
+      ...(['darwin','win32'].includes(process.platform) && folder.role === 'follow' ? {requires_mount:true} : {}),
+    };
+  });
   if(action==='rebind_project'){
     if(principal.ownerId!==owner.ownerId)throw Error('Only the computer owner can adopt a project source');
     if(typeof args.project_id!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.project_id)||typeof args.path!=='string'||!isAbsolute(args.path)||args.path.length>4096||/[\u0000\r\n]/.test(args.path))throw Error('An exact registered project and canonical target directory are required');
