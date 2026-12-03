@@ -7,6 +7,7 @@ import ReactAppDependencyProvider
 import UIKit
 import UserNotifications
 import WebKit
+import os
 
 @UIApplicationMain
 public class AppDelegate: ExpoAppDelegate {
@@ -190,6 +191,7 @@ private func AglitAIInitialDevClientURL() -> URL? {
 // UN delegate boundary. Expo still receives delivery/response events.
 private final class AglitForegroundNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
   private let downstream: UNUserNotificationCenterDelegate
+  private let replyLogger = Logger(subsystem: "ai.aglit.mobile", category: "SuggestedNotificationReply")
 
   init(downstream: UNUserNotificationCenterDelegate) {
     self.downstream = downstream
@@ -232,13 +234,15 @@ private final class AglitForegroundNotificationDelegate: NSObject, UNUserNotific
               (!isSuggestedReply || (payload["type"] as? String == "task_clarification_required" &&
                 (payload["id"] as? String)?.isEmpty == false &&
                 (payload["nativeQuestionId"] as? String)?.isEmpty == false)) else {
-          if isSuggestedReply { NSLog("[Notifications] Suggested reply failed native verification") }
+          if isSuggestedReply { self.replyLogger.notice("Suggested reply failed native verification") }
           completionHandler()
           return
         }
         let key = request.identifier + ":" + response.actionIdentifier
-        guard AglitNotificationApprovalExecution.shared.begin(key, response: response, completion: completionHandler) else { return }
-        if isSuggestedReply { NSLog("[Notifications] Retained verified suggested reply") }
+        guard AglitNotificationApprovalExecution.shared.begin(
+          key, response: response, isForegroundReply: isSuggestedReply, completion: completionHandler
+        ) else { return }
+        if isSuggestedReply { self.replyLogger.notice("Retained verified suggested reply") }
         self.downstream.userNotificationCenter?(center, didReceive: response, withCompletionHandler: {})
       }
       return
@@ -253,8 +257,8 @@ private final class AglitForegroundNotificationDelegate: NSObject, UNUserNotific
   }
 }
 
-// Expo acknowledges when it emits the event. Keep the system response open
-// until the app's encrypted handler settles, or the background budget expires.
+// Expo acknowledges when it emits the event. Keep background responses open
+// through delivery. Foreground replies can finish after acknowledging iOS.
 final class AglitNotificationApprovalExecution {
   static let shared = AglitNotificationApprovalExecution()
   private struct Execution {
@@ -268,20 +272,28 @@ final class AglitNotificationApprovalExecution {
 
   private init() {}
 
-  func begin(_ key: String, response: UNNotificationResponse, completion: @escaping () -> Void) -> Bool {
+  func begin(
+    _ key: String, response: UNNotificationResponse, isForegroundReply: Bool, completion: @escaping () -> Void
+  ) -> Bool {
     precondition(Thread.isMainThread)
     guard active[key] == nil else {
       completion()
       return false
     }
-    let budget: TimeInterval = 20
+    let budget: TimeInterval = isForegroundReply ? 120 : 20
     let timeout = DispatchWorkItem { [weak self] in self?.finish(key) }
-    let task = UIApplication.shared.beginBackgroundTask(withName: "Aglit notification approval") { [weak self] in
-      DispatchQueue.main.async { self?.finish(key) }
+    let task: UIBackgroundTaskIdentifier
+    if isForegroundReply {
+      task = .invalid
+    } else {
+      task = UIApplication.shared.beginBackgroundTask(withName: "Aglit notification approval") { [weak self] in
+        DispatchQueue.main.async { self?.finish(key) }
+      }
     }
     active[key] = Execution(task: task, response: response, deadline: (Date().timeIntervalSince1970 + budget) * 1000,
-                            completion: completion, timeout: timeout)
+                            completion: isForegroundReply ? {} : completion, timeout: timeout)
     DispatchQueue.main.asyncAfter(deadline: .now() + budget, execute: timeout)
+    if isForegroundReply { completion() }
     return true
   }
 
