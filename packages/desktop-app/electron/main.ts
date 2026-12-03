@@ -4385,9 +4385,9 @@ async function readRemoteDesktopMediaTransport() {
           const { sampledAt, route } = session.selectedMediaRoute ?? {};
           if (!Number.isFinite(sampledAt) || sampledAt > now || now - sampledAt > 15_000) {
             counts.unknown++;
-          } else if (route === 'host-relay') {
+          } else if (route === 'turn') {
             counts.turn++;
-          } else if (['direct-lan', 'direct-public', 'tailnet'].includes(route)) {
+          } else if (route === 'direct') {
             counts.direct++;
           } else {
             counts.unknown++;
