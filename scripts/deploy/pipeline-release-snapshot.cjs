@@ -167,7 +167,12 @@ async function seal(options) {
         }
         pending.assertUnchanged();
         need(!fs.existsSync(target.directory), 'Original run already has a Desktop snapshot');
+        if (process.platform === 'win32') pending.close();
         fs.renameSync(temporary, target.directory);
+        if (process.platform === 'win32') {
+          const published = await holdSnapshot(target, pending.sha256);
+          try { published.assertUnchanged(); } finally { published.close(); }
+        }
         files.syncDirectory(options.snapshotRoot);
         return pending.sha256;
       } finally { pending.close(); }
