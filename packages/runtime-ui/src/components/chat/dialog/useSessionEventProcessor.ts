@@ -27,6 +27,8 @@ import {
   resolveExecuteToolsParentExecutionId,
 } from './chatDialogStateHelpers';
 
+const EVENT_REPLAY_BUDGET_MS = 5;
+
 type SessionContextEntry = {
   sessionId: string;
   employeeId: string;
@@ -189,71 +191,71 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
       return;
     }
 
+    type BufferedEvents = Array<{ type: string }>;
+    let replayTimer: ReturnType<typeof setTimeout> | null = null;
+    let sourceEvents: BufferedEvents | undefined;
+    let replay: { events: BufferedEvents; cursor: number; nextIndex: number } | null = null;
+
     const processPendingEvents = () => {
-      const events = sessionEventsManager.getSessionEvents(targetSessionId) as Array<{
-        type: string;
-      }>;
-      if (!events || events.length === 0) {
-        return;
+      replayTimer = null;
+      const events = sessionEventsManager.getSessionEvents(targetSessionId) as BufferedEvents;
+      if (sourceEvents && sourceEvents !== events) {
+        // A replacement subscription owns a different buffer and cursor.
+        replay = null;
+        delete processedEventCursorsRef.current[targetSessionId];
+      }
+      sourceEvents = events.length ? events : undefined;
+      if (!sourceEvents) return;
+
+      if (!replay) {
+        const cursor = sessionEventsManager.getEventCursor(targetSessionId);
+        const processedCursor = processedEventCursorsRef.current[targetSessionId] ?? 0;
+        const startIndex = getUnprocessedSessionEventStartIndex(
+          sourceEvents.length,
+          cursor,
+          processedCursor > cursor ? 0 : processedCursor
+        );
+        if (startIndex === sourceEvents.length) return;
+        // The manager mutates and trims its bounded buffer. Finish this snapshot
+        // before reading again so arriving traffic cannot displace replay entries.
+        replay = { events: sourceEvents.slice(startIndex), cursor, nextIndex: 0 };
       }
 
-      const currentCursor = sessionEventsManager.getEventCursor(targetSessionId);
-      let processedCursor = processedEventCursorsRef.current[targetSessionId] ?? 0;
-      if (processedCursor > currentCursor) {
-        processedCursor = 0;
-      }
-
-      const startIndex = getUnprocessedSessionEventStartIndex(
-        events.length,
-        currentCursor,
-        processedCursor
-      );
-
+      const deadline = performance.now() + EVENT_REPLAY_BUDGET_MS;
+      const { events: batch, cursor } = replay;
       const liveProcessed = liveProcessedEventBufferRef.current[targetSessionId];
-      for (let index = startIndex; index < events.length; index += 1) {
-        const event = events[index];
-        if (liveProcessed?.size) {
-          const signature = serializeEvent(event);
-          if (signature && liveProcessed.has(signature)) continue;
+      while (replay.nextIndex < batch.length) {
+        const event = batch[replay.nextIndex++];
+        const signature = liveProcessed?.size ? serializeEvent(event) : null;
+        if (!signature || !liveProcessed?.has(signature)) {
+          try {
+            processStreamEventRef.current(event, { sessionId: targetSessionId });
+          } catch (error) {
+            console.warn(`⚠️ [Dialog] Failed to process event:`, error);
+          }
         }
-
-        try {
-          processStreamEventRef.current(event, { sessionId: targetSessionId });
-        } catch (error) {
-          console.warn(`⚠️ [Dialog] Failed to process event:`, error);
-        }
+        if (performance.now() >= deadline) break;
       }
 
-      processedEventCursorsRef.current[targetSessionId] = currentCursor;
+      const remaining = batch.length - replay.nextIndex;
+      processedEventCursorsRef.current[targetSessionId] = cursor - remaining;
+      if (!remaining) replay = null;
+      if (remaining || sessionEventsManager.getEventCursor(targetSessionId) !== cursor) {
+        scheduleReplay(0);
+      }
     };
 
-    processPendingEvents();
-
-    let batchTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleReplay = (delayMs: number) => {
+      if (replayTimer === null) replayTimer = setTimeout(processPendingEvents, delayMs);
+    };
     const unsubscribe = sessionEventsManager.subscribe(eventSessionId => {
-      if (eventSessionId !== targetSessionId) {
-        return;
-      }
-      if (liveEventBatchMs <= 0) {
-        processPendingEvents();
-        return;
-      }
-      if (batchTimer !== null) {
-        return;
-      }
-      batchTimer = setTimeout(() => {
-        batchTimer = null;
-        processPendingEvents();
-      }, liveEventBatchMs);
+      if (eventSessionId === targetSessionId) scheduleReplay(liveEventBatchMs);
     });
+    scheduleReplay(0);
 
     return () => {
-      // Unprocessed events stay behind the stored cursor and are picked up by the
-      // initial processPendingEvents() of the next subscription.
-      if (batchTimer !== null) {
-        clearTimeout(batchTimer);
-        batchTimer = null;
-      }
+      // Resume from the last submitted event if the dialog subscribes again.
+      if (replayTimer !== null) clearTimeout(replayTimer);
       unsubscribe();
       delete liveProcessedEventBufferRef.current[targetSessionId];
       delete lastLiveEventSignatureRef.current[targetSessionId];

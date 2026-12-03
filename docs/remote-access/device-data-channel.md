@@ -4,9 +4,11 @@ Status: Phase 0 and Phase 1 implemented, November 22, 2026. Subscriptions and We
 
 ## Phase 1 as built
 
-Every Console request to a device (`/remote-access/api/*`) goes over one WebSocket per API
-origin, `/remote-access/api/channel` (subprotocol `aglit-channel-v1`). There is no HTTP
-fallback for these requests.
+Console requests to a device use the WebSocket at `/remote-access/api/channel`
+(subprotocol `aglit-channel-v1`). The browser pools these sockets by API origin,
+account cookie and target computer. Requests without an explicit computer use
+a separate pool. If a socket fails before dispatch, the browser uses the same
+authenticated HTTPS route. It never automatically resends on HTTPS after dispatch.
 
 - **The channel ends at the Public API, not the device.** The Public API checks workspace
   and team access on every HTTP request and the device relies on that, so each channel
@@ -20,8 +22,9 @@ fallback for these requests.
 - **Stays on HTTP:** the remote-session handshake (`/auth`, `/auth/*`, `/sessions`,
   `/sessions/auth`) because it sets cookies, voice and SSH sockets, and account APIs
   (`/api/*`). `Set-Cookie` never crosses the channel.
-- **Socket rotation:** the Console opens a new socket every 5 minutes so refreshed cookies
-  reach new requests; the old one closes after its last request.
+- **Socket rotation:** after five minutes, the next request uses a fresh socket.
+  A changed account cookie drains older pools for that origin. A device authorization
+  failure drains its own pool. Idle device sockets close after 30 seconds.
 - **Limits:** 64 concurrent requests per socket, 16 MB per message, 64 KB response chunks.
 - **Code:** `packages/public-api/src/worker/remote-access/device-channel.ts` (mounted first in
   `public-api-worker.ts`) and `packages/runtime-ui/src/api/device-channel.ts` (`deviceFetch`).
