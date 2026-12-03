@@ -3,9 +3,10 @@
 // Standalone browser build: never load operator .env files or hosted OAuth values.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 async function buildUi(root,out){
- const {build}=await import('vite');
+ const {build,runnerImport}=await import('vite');
  const react=(await import('@vitejs/plugin-react-swc')).default;
  const desktop=path.join(root,'packages/desktop-app'),packages=path.join(root,'packages');
+ const {module:{consoleLocales}}=await runnerImport(path.join(desktop,'vite-console-locales.ts'));
  const aliases={
   react:fs.realpathSync(path.join(root,'node_modules/react')),
   'react-dom':fs.realpathSync(path.join(root,'node_modules/react-dom')),
@@ -40,7 +41,7 @@ async function buildUi(root,out){
   'import.meta.env.VITE_APPLE_CLIENT_ID':'""',
  };
  await build({configFile:false,envDir:false,envPrefix:[],root:desktop,base:'/remote-access/',publicDir:false,logLevel:'warn',
-  plugins:[react(),{name:'server-ui-license-inputs',moduleParsed(info){inputs.add(info.id.split('?')[0]);}},{name:'server-remove-unused-firebase-default',enforce:'pre',transform(code,id){
+  plugins:[react(),consoleLocales(),{name:'server-ui-license-inputs',moduleParsed(info){inputs.add(info.id.split('?')[0]);}},{name:'server-remove-unused-firebase-default',enforce:'pre',transform(code,id){
    if(!id.replace(/\\/g,'/').includes('/@excalidraw/excalidraw/'))return null;
    return code.replace(/VITE_APP_FIREBASE_CONFIG\s*:\s*'[^']*'/g,"VITE_APP_FIREBASE_CONFIG:'{}'");
   }}],define,resolve:{dedupe:['react','react-dom'],extensions:['.mts','.ts','.tsx','.mjs','.js','.jsx','.json'],alias:aliases},
