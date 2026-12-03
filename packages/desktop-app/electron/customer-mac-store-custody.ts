@@ -73,10 +73,13 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
     if(previous==null&&!source){
       // New Store setup receives only the small native Host bootstrap capsule.
       // Existing baseline records below retain their original app/profile.
-      await this.consumer.assertLive(record);const resource=await customerCliBootstrapResource(this.admission.mode==='desktop'?this.admission:undefined);
+      await this.consumer.assertLive(record);
       const file=path.join(root,'customer-cli-bootstrap.zip');
-      try{await fs.promises.copyFile(resource.file,file,fs.constants.COPYFILE_EXCL);await fs.promises.chmod(file,0o600)}
-      catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error}
+      const resource=await customerCliBootstrapResource(this.admission.mode==='desktop'?this.admission:undefined,file);
+      if(resource.file!==file){
+        try{await fs.promises.copyFile(resource.file,file,fs.constants.COPYFILE_EXCL);await fs.promises.chmod(file,0o600)}
+        catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error}
+      }
       const artifact=Object.freeze({...resource,file});await this.assertArtifactFile(artifact);await this.consumer.assertLive(record);
       const reference={kind:'customer-mac-store-cli-artifact-v1',owner:record.owner,basename:path.basename(file),
         descriptorSha256:createHash('sha256').update(JSON.stringify(resource.cliBootstrap)).digest('hex'),cliBootstrap:resource.cliBootstrap};

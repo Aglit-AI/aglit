@@ -18,7 +18,7 @@ export const computerControlFields = {
 
 export const vmCliControlFields = {
   'vm-list': [],
-  'vm-init': ['id', 'name', 'create'],
+  'vm-init': ['id', 'name', 'create', 'disk_gb'],
   'vm-start': ['id'],
   'vm-stop': ['id'],
   'vm-view': ['id'],
@@ -92,6 +92,13 @@ export async function executeVmCliControl(input: Record<string, string>, scope: 
   if (input.create !== undefined && (input.create !== 'true' || !input.name || input.id))
     throw Error('Creating another VM requires a name.');
 
+  const diskGB = input.disk_gb === undefined ? undefined : Number(input.disk_gb);
+  if (diskGB !== undefined) {
+    if (platform !== 'darwin') throw Error('Custom VM disk sizes are currently available on macOS.');
+    if (input.id || !/^[1-9][0-9]{1,3}$/.test(input.disk_gb) || diskGB < 64 || diskGB > 1024)
+      throw Error('Choose a disk size from 64 to 1024 GB when creating a macOS VM.');
+  }
+
   const select = () => {
     const entries = list();
     const candidates = input.id ? entries.filter(entry => entry.id === input.id)
@@ -125,7 +132,7 @@ export async function executeVmCliControl(input: Record<string, string>, scope: 
       if (!initializing || input.id) throw Error('VM not found in this Desktop profile. Run aglit vm list.');
       const created = await mutateComputerCatalog({
         action: 'computers-add', kind: 'vm', employee_id: scope.employeeId,
-        name: input.name ?? 'Mini computer', resources: JSON.stringify({ cpuCount: 2, memoryMiB: 4096 }),
+        name: input.name ?? 'Mini computer', resources: JSON.stringify({ cpuCount: 2, memoryMiB: 4096, diskGB }),
       }, profile, store, scope) as { id?: string; ok?: boolean; reason?: string };
       if (!created.id) return created;
       const added = list().find(entry => entry.id === created.id);
@@ -133,6 +140,8 @@ export async function executeVmCliControl(input: Record<string, string>, scope: 
       computer = added;
     } else if (input.name && !input.create && input.name !== computer.name) {
       throw Error('The existing VM has a different name. Use its VM ID or pass --new with a name.');
+    } else if (diskGB !== undefined && diskGB !== computer.resources.diskGB) {
+      throw Error('The existing VM has a different disk size. Use its VM ID to resume setup or choose a new VM name.');
     }
 
     const { id, name } = computer;

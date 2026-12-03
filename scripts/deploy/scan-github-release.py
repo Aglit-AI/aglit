@@ -952,8 +952,12 @@ def public_name_sources(name):
     if public_name_reason(name) == 'private-resource-path':
         # A library implementation directory is not a browser cookie store.
         # Its exact official path AND every shipped file's full bytes must prove.
-        if member is None or member[0] != 'undici' or not (
-                member[1] == 'lib/web/cookies' or member[1].startswith('lib/web/cookies/')):
+        if member is None:
+            return []
+        package, relative = member
+        if package == 'npm' and relative.startswith('node_modules/undici/'):
+            package, relative = 'undici', relative.removeprefix('node_modules/undici/')
+        if package != 'undici' or not (relative == 'lib/web/cookies' or relative.startswith('lib/web/cookies/')):
             return []
     try:
         return NPM_PROVENANCE.path_sources(name)
@@ -1455,6 +1459,26 @@ def archive_kind(name, prefix, length):
         need(detected == kind, 'archive-format')
     return kind
 
+def cli_public_contact_ranges(member, body):
+    # Shared with the CLI tarball scanner. Only the public mailbox in its
+    # exact publisher check or licensing notice is excluded from byte matching.
+    if member == 'src/updates.cjs':
+        publisher = b'developers@aglit.ai'
+        plain = (b"need(value.name === name && value._npmUser?.name === 'aglit-ai-dev' && "
+                 b"value._npmUser?.email === 'developers@aglit.ai' &&")
+        minified = (b"need(value.name===name&&value._npmUser?.name==='aglit-ai-dev'&&"
+                    b"value._npmUser?.email==='developers@aglit.ai'&&")
+        need(body.count(plain) + body.count(minified) == 1 and body.count(publisher) == 1,
+             'npm-public-publisher-source')
+        start = body.index(publisher)
+        return [(start, start + len(publisher))]
+    notice = b'For licensing, contact sales@aglit.ai.'
+    if member == 'LICENSE' and body.count(notice) == 1:
+        start = body.index(notice) + len(b'For licensing, contact ')
+        return [(start, start + len(b'sales@aglit.ai'))]
+    return []
+
+
 def inspect_entry(name, stream, length, depth, asar_context=None):
     try:
         return _inspect_entry(name, stream, length, depth, asar_context)
@@ -1570,6 +1594,13 @@ def _inspect_entry(name, stream, length, depth, asar_context=None):
                 NPM_PROVENANCE is not None and public_npm.package_member(name) is not None):
             return inspect_npm_entry(name, stream, length, force_public=True)
         raise
+    bootstrap = 'Aglit AI.app/Contents/Resources/customer-cli-bootstrap/mini-computer-cli/'
+    if TARGET_PLATFORM == 'mac' and name in (bootstrap + 'LICENSE', bootstrap + 'src/updates.cjs'):
+        need(kind is None and 0 < length <= 1024**2, 'cli-bootstrap-member')
+        body = stream.read(length + 1)
+        need(len(body) == length, 'entry-size')
+        ranges = cli_public_contact_ranges(name.removeprefix(bootstrap), body)
+        return scan_stream(io.BytesIO(body), length, public_ranges=ranges)
     # Partial literal proofs do not authorize an opaque/renamed container. The
     # held prefix was replayed, so owned scanning still sees every original byte.
     owned_digest = inspect_owned_entry(name, stream, length)

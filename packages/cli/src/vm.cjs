@@ -9,7 +9,7 @@ const { control } = require('./control.cjs');
 const vmId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const options = {
   list: ['json'],
-  init: ['json', 'new', 'name'],
+  init: ['json', 'new', 'name', 'disk-gb'],
   start: ['json'],
   stop: ['json'],
   view: ['json'],
@@ -23,9 +23,12 @@ function parseVm(arguments_, values) {
   const id = initById ? first : second;
   if (!Object.hasOwn(options, action) || extra.length || (id !== undefined && !vmId.test(id)) ||
       (action === 'list' && id !== undefined) || (action === 'init' && id !== undefined && !initById) ||
-      (id && (values.new || values.name !== undefined)) || (values.new && !values.name) ||
+      (id && (values.new || values.name !== undefined || values['disk-gb'] !== undefined)) || (values.new && !values.name) ||
       Object.keys(values).some(key => key !== 'environment' && !options[action].includes(key)))
     throw Error('Use aglit vm list|init, aglit vm VM_ID init, or aglit vm start|stop|view|ssh [VM_ID]. See aglit vm --help.');
+  const diskGB = values['disk-gb'];
+  if (diskGB !== undefined && (!/^[1-9][0-9]{1,3}$/.test(diskGB) || Number(diskGB) < 64 || Number(diskGB) > 1024))
+    throw Error('Choose a VM disk size from 64 to 1024 GB.');
   if (values.command !== undefined && (!values.command.trim() || values.command.includes('\0')))
     throw Error('Provide a guest command for --command.');
   return {
@@ -34,6 +37,7 @@ function parseVm(arguments_, values) {
       ...(id ? { id } : {}),
       ...(values.name !== undefined ? { name: values.name } : {}),
       ...(values.new ? { create: 'true' } : {}),
+      ...(diskGB !== undefined ? { disk_gb: diskGB } : {}),
     },
   };
 }
