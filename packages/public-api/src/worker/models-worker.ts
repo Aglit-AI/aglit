@@ -503,7 +503,7 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
     // Catalog metadata only. It names the pool and models; it never contains a credential.
     return c.json({
       object: 'aglit.team_model_pool', name: 'Aglit Account Pool',
-      team: { id: teamPool.teamId, name: teamPool.teamName },
+      team: { id: teamPool.teamId, name: 'Managed Team' },
       pool: teamPool.poolId, daily_token_limit: teamPool.dailyTokenLimit,
       models: teamPool.models.map(id => ({ id, provider: 'codex' })),
     }, 200, { 'Cache-Control': 'no-store' });
