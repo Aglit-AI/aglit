@@ -1,0 +1,229 @@
+'use strict';
+
+const { createHash, randomUUID } = require('node:crypto');
+const fs = require('node:fs');
+const { cpus, homedir } = require('node:os');
+const path = require('node:path');
+const { spawn, execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+
+const execute = promisify(execFile);
+const shareName = /^\\\\127\.0\.0\.1\\([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\\?$/i;
+const required = ['package.json', 'pnpm-lock.yaml', 'scripts/dev/dev.js', 'packages/desktop-app/package.json'];
+const ignoredDirectories = new Set(['.git', '.dev']);
+
+function identifyProject(source) {
+  if (process.platform !== 'win32' || !(/^[a-z]:\\$/i.test(source) || shareName.test(source))) return null;
+  return shareName.exec(fs.realpathSync.native(source))?.[1].toLowerCase() ?? null;
+}
+
+function ensureLocalDirectory(directory) {
+  fs.mkdirSync(directory, { recursive: true });
+  const entry = fs.lstatSync(directory);
+  if (!entry.isDirectory() || entry.isSymbolicLink() ||
+      fs.realpathSync.native(directory).toLowerCase() !== directory.toLowerCase()) {
+    throw Error('Expected a local project build directory: ' + directory);
+  }
+}
+
+function validRelative(relative) {
+  return typeof relative === 'string' && relative.split('/').every(part =>
+    part && part !== '.' && part !== '..' && !/[\\:*?"<>|\x00-\x1f]|[. ]$/.test(part));
+}
+
+async function readProject(source, reportProgress) {
+  // Windows directory entries already carry size and modification time. Reading
+  // them together avoids issuing thousands of individual SMB metadata requests.
+  const list = String.raw`
+$ErrorActionPreference = "Stop"
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+public static class RegisteredProjectInventory {
+  public static void Write(string path) {
+    var root = new DirectoryInfo(path);
+    var prefix = root.FullName.TrimEnd('\\') + "\\";
+    var directories = new[] { root };
+    var count = 0;
+    while (directories.Length != 0) {
+      var pending = new ConcurrentBag<DirectoryInfo>();
+      Parallel.ForEach(directories, new ParallelOptions { MaxDegreeOfParallelism = 32 }, directory => {
+        foreach (var entry in directory.EnumerateFileSystemInfos()) {
+          if ((entry.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+          var child = entry as DirectoryInfo;
+          if (child != null) {
+            if (!child.Name.Equals(".git", StringComparison.OrdinalIgnoreCase) &&
+                !child.Name.Equals(".dev", StringComparison.OrdinalIgnoreCase)) pending.Add(child);
+            continue;
+          }
+          if (Interlocked.Increment(ref count) > 50000) throw new IOException("Development project exceeds its file budget");
+          var file = (FileInfo) entry;
+          var relative = file.FullName.Substring(prefix.Length).Replace('\\', '/');
+          Console.WriteLine(relative + "\t" + file.LastWriteTimeUtc.Ticks + "\t" + file.Length);
+        }
+      });
+      directories = pending.ToArray();
+    }
+  }
+}
+'@
+[RegisteredProjectInventory]::Write($env:AGLIT_DEV_PROJECT_ENUMERATION_ROOT)
+`;
+  const scan = execute('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(list, 'utf16le').toString('base64'),
+  ], {
+    env: { ...process.env, AGLIT_DEV_PROJECT_ENUMERATION_ROOT: source },
+    windowsHide: true, timeout: 600_000, maxBuffer: 16 * 1024 * 1024,
+  });
+  let entries = 0;
+  let nextReport = 2000;
+  if (reportProgress) scan.child.stdout.on('data', chunk => {
+    for (const character of chunk) if (character === '\n') entries++;
+    if (entries >= nextReport) {
+      console.info('[dev] Read ' + entries + ' project files.');
+      nextReport += 2000;
+    }
+  });
+  const { stdout } = await scan.catch(error => {
+    const reason = error.killed ? 'the SMB inventory timed out' : error.stderr?.trim().split(/\r?\n/, 1)[0] || error.code;
+    throw Error('Could not read the registered project: ' + reason);
+  });
+  const files = new Map();
+  const windowsNames = new Set();
+  for (const line of stdout.split(/\r?\n/).filter(Boolean)) {
+    const [relative, ticks, size, extra] = line.split('\t');
+    if (extra !== undefined || !validRelative(relative) || !/^\d+$/.test(ticks) || !/^\d+$/.test(size) ||
+        relative.split('/').some(part => ignoredDirectories.has(part.toLowerCase()))) {
+      throw Error('Invalid file inventory from the registered project');
+    }
+    const name = relative.toLowerCase();
+    if (windowsNames.has(name)) throw Error('The registered project contains Windows filename collisions');
+    windowsNames.add(name);
+    files.set(relative, ticks + ':' + size);
+  }
+  if (!required.every(relative => files.has(relative))) throw Error('The registered project did not expose the Dev source');
+  return files;
+}
+
+async function syncProject(source, id, destination, previous) {
+  const files = await readProject(source, !previous.size);
+  if (identifyProject(source) !== id) throw Error('The registered project mount changed');
+  const changed = [...files].filter(([relative, stamp]) =>
+    previous.get(relative) !== stamp || !fs.existsSync(path.join(destination, relative)));
+  const keptPaths = new Set([...files.keys()].map(relative => relative.toLowerCase()));
+  const removed = [...previous.keys()].filter(relative => !keptPaths.has(relative.toLowerCase()));
+  if (!changed.length && !removed.length) return files;
+  console.info('[dev] Syncing registered Windows build source (' + changed.length + ' updated, ' + removed.length + ' removed).');
+  const promises = fs.promises;
+  const localDirectories = new Set();
+  const concurrency = Math.min(16, cpus().length * 2, changed.length);
+  const copyWorkers = Array.from({ length: concurrency }, async (_, worker) => {
+    for (let index = worker; index < changed.length; index += concurrency) {
+      const [relative] = changed[index];
+      const output = path.join(destination, relative);
+      const parent = path.dirname(output);
+      if (!localDirectories.has(parent)) {
+        ensureLocalDirectory(parent);
+        localDirectories.add(parent);
+      }
+      const temporary = path.join(parent, '.sync-' + randomUUID());
+      try {
+        await promises.copyFile(path.join(source, relative), temporary, fs.constants.COPYFILE_EXCL);
+        await promises.rename(temporary, output);
+      } finally {
+        await promises.rm(temporary, { force: true });
+      }
+    }
+  });
+  const results = await Promise.allSettled(copyWorkers);
+  const failure = results.find(result => result.status === 'rejected');
+  if (failure) throw failure.reason;
+  if (identifyProject(source) !== id) throw Error('The registered project mount changed during synchronization');
+  for (const relative of removed) {
+    const output = path.join(destination, relative);
+    if (!fs.existsSync(output)) continue;
+    ensureLocalDirectory(path.dirname(output));
+    fs.rmSync(output);
+  }
+  return files;
+}
+
+async function launchProjectDevelopment(source, id, originalArguments) {
+  // Keep the private Windows dependency graph and build state local. The only
+  // source of the projection is the active, enrolled Staging project mount.
+  const home = fs.realpathSync.native(homedir());
+  const root = path.join(home, 'aglit-ai-staging', 'folder-sync', id);
+  const destination = path.join(root, 'source');
+  ensureLocalDirectory(destination);
+  const { DatabaseSync } = require('node:sqlite');
+  const owner = new DatabaseSync(path.join(root, 'development-owner.sqlite'), { timeout: 0 });
+  const receipt = path.join(root, 'development-source.json');
+  const dependencies = path.join(root, 'development-dependencies');
+  let child;
+  let timer;
+  let activeSync;
+  const stop = () => {
+    clearInterval(timer);
+    if (child?.connected) child.send({ kind: 'aglit-development-stop-v1' });
+  };
+  try {
+    try { owner.exec('BEGIN EXCLUSIVE'); }
+    catch { throw Error('This registered project already has a Windows Dev owner'); }
+    let previous = new Map();
+    if (fs.existsSync(receipt)) {
+      const rows = JSON.parse(fs.readFileSync(receipt, 'utf8'));
+      if (!Array.isArray(rows) || rows.some(row => !Array.isArray(row) || !validRelative(row[0]) || !/^\d+:\d+$/.test(row[1]))) {
+        throw Error('Invalid Windows project source receipt');
+      }
+      previous = new Map(rows);
+    }
+    const synchronize = async () => {
+      previous = await syncProject(source, id, destination, previous);
+      fs.writeFileSync(receipt + '.tmp', JSON.stringify([...previous]));
+      fs.renameSync(receipt + '.tmp', receipt);
+    };
+    console.info('[dev] Reading the registered Staging project at ' + source);
+    await synchronize();
+    const lockfileHash = () => createHash('sha256').update(fs.readFileSync(path.join(destination, 'pnpm-lock.yaml'))).digest('hex');
+    const hash = lockfileHash();
+    const localVite = path.join(destination, 'node_modules', 'vite', 'package.json');
+    if (!fs.existsSync(localVite) || !fs.existsSync(dependencies) || fs.readFileSync(dependencies, 'utf8') !== hash) {
+      console.info('[dev] Installing locked Windows dependencies in the managed project build folder.');
+      const installer = spawn('cmd.exe', ['/d', '/c', 'pnpm install --frozen-lockfile --prefer-offline'], {
+        cwd: destination, stdio: 'inherit', windowsHide: true,
+      });
+      const status = await new Promise((resolve, reject) => { installer.once('error', reject); installer.once('exit', resolve); });
+      if (status !== 0 || lockfileHash() !== hash || !fs.existsSync(localVite)) throw Error('Windows project dependency installation did not complete');
+      fs.writeFileSync(dependencies, hash);
+    }
+    const args = originalArguments.map(argument => argument === '--preset=default' ? '--preset=lean' : argument);
+    if (!args.some(argument => argument.startsWith('--preset='))) args.push('--preset=lean');
+    child = spawn(process.execPath, [path.join(destination, 'scripts/dev/dev.js'), ...args], {
+      cwd: destination, stdio: ['inherit', 'inherit', 'inherit', 'ipc'], windowsHide: true,
+    });
+    process.on('SIGINT', stop);
+    process.on('SIGTERM', stop);
+    timer = setInterval(() => {
+      if (activeSync) return;
+      activeSync = synchronize().catch(error => console.error('[dev] Project synchronization paused: ' + error.message))
+        .finally(() => { activeSync = undefined; });
+    }, 30_000);
+    return await new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', code => resolve(code ?? 1)); });
+  } finally {
+    clearInterval(timer);
+    await activeSync;
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
+    owner.close();
+  }
+}
+
+module.exports = { identifyProject, launchProjectDevelopment };
+

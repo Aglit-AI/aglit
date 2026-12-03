@@ -37,6 +37,19 @@ function selectDevCommands({ platform = process.platform, args = [], macGuest = 
 }
 
 function main() {
+  if (process.platform === 'win32' && !process.argv.includes('--print-command-selection')) {
+    const { identifyProject, launchProjectDevelopment } = require('./windows-project-development.cjs');
+    const project = identifyProject(root);
+    if (project) {
+      launchProjectDevelopment(root, project, process.argv.slice(2))
+        .then(code => { process.exitCode = code; })
+        .catch(error => {
+          console.error('[dev] ' + error.message);
+          process.exitCode = 1;
+        });
+      return;
+    }
+  }
   // Resolve the native app/profile from the same local configuration as the
   // shared stack before forwarding those selectors to its children.
   const fs = require('node:fs');
