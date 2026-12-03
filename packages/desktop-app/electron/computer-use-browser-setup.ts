@@ -180,11 +180,13 @@ export function refreshComputerUseBrowserRegistration() {
   return host.refreshExistingRegistration(PathManager.getUserDataPath(), browserHostNodeExecutable());
 }
 
-export async function setupComputerUseBrowser() {
+export async function setupComputerUseBrowser({ managedStore = false } = {}) {
   const { resources, host, prepare, scoped } = browserExtensionRuntime();
   if (!path.isAbsolute(resources) || !fs.existsSync(path.join(resources, 'manifest.json')))
     throw new Error('The bundled Aglit AI extension is unavailable.');
-  const chromeBundle = process.platform === 'darwin' ? host.resolveMacChromeBundle() : undefined;
+  if (managedStore && (scoped || process.platform !== 'darwin'))
+    throw new Error('The managed Chrome Store policy requires the matching Mac guest runtime.');
+  const chromeBundle = process.platform === 'darwin' && !managedStore ? host.resolveMacChromeBundle() : undefined;
   const userData = PathManager.getUserDataPath();
   const prepared = prepare(resources, userData, scoped);
   const node = browserHostNodeExecutable();

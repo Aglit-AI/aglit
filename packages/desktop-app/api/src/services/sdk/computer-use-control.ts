@@ -233,7 +233,8 @@ async function dispatch(request: ControlRequest, permissionSignal?: AbortSignal)
       throw Error('Invalid native mini computer request');
     const input = validateComputerUseInput(request.body);
     // A VM computer signs in, registers and joins teams from its own runtime, like this machine.
-    if (!['status','transport-status','update-status','update-prepare','update-accept',...COMPUTER_ACCOUNT_ACTIONS].includes(input.action))
+    const macBrowser = process.platform === 'darwin' && ['browser-setup','browser-status'].includes(input.action);
+    if (!macBrowser && !['status','transport-status','update-status','update-prepare','update-accept',...COMPUTER_ACCOUNT_ACTIONS].includes(input.action))
       throw Error('This command is not available on a VM computer');
     return state.miniComputerControl(input, permissionSignal);
   }

@@ -22,10 +22,11 @@ import {admittedCustomerGuestBaseline} from './customer-development-guest-baseli
 import {customerGuestArchiveIdentity} from '../controller-support/customer-guest-archive-identity';
 import {getMacDevelopmentSourceCapability} from '../controller-support/customer-mac-development-capability';
 import {installCustomerGuestLocalOwner} from '../controller-support/customer-guest-local-owner';
-import {customerMacHostTransportCommand} from '../controller-support/customer-mac-cli-bootstrap';
+import {customerMacCliBrowserSetupCommand,customerMacHostTransportCommand} from '../controller-support/customer-mac-cli-bootstrap';
 import {customerCliBootstrapResource} from './customer-cli-bootstrap';
 import {parseCustomerCliBootstrap,type CustomerCliBootstrap} from '../../host-setup-shared/src/contracts/customer-cli-bootstrap.cjs';
 import type {OriginalDesktopSourceGuest} from '../controller-support/customer-desktop-source-receiver';
+import {VmUserFacingError} from './vm-error-chain';
 const denied=()=>Error('Original sandboxed mini computer custody required');
 /** App Store custody owns an actual container VM and the original enrolled SSH
  * transport. It does not adapt Developer ID host/launchd or update capabilities. */
@@ -364,8 +365,16 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
     await bootstrapCustomerGuestNative({ enrollment, privateIp, assertLive, assertConsent: assertLive, signal });
     // The native prerequisite script may reboot the guest to settle login or audio.
     const { options, artifact, publisherTeamId } = enrollment;
-    await resumeCustomerGuestApp(options.vmId, artifact, publisherTeamId, customerGuestSshOptions(options, 'bootstrap'),
-      `${options.sshUser}@${await address()}`, assertLive, signal, options.guestApiPort);
+    const ssh = customerGuestSshOptions(options, 'bootstrap');
+    const destination = `${options.sshUser}@${await address()}`;
+    await resumeCustomerGuestApp(options.vmId, artifact, publisherTeamId, ssh, destination, assertLive, signal, options.guestApiPort);
+    try {
+      await runCustomerGuestCommand('/usr/bin/ssh', [...ssh,destination,customerMacCliBrowserSetupCommand()], assertLive, signal, 180000);
+    } catch (error) {
+      signal.throwIfAborted();
+      await assertLive();
+      throw Object.assign(new VmUserFacingError('The managed Chrome extension did not connect in this VM. Check the guest runtime and Chrome, then retry setup.'), {cause:error});
+    }
   }
 
   async options(){return(await this.activate()).options}
