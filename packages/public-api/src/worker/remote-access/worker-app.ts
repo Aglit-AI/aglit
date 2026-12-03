@@ -46,6 +46,7 @@ import { UserInformationService } from '../../core/services/user-information-ser
 import {
   AuthorizationService,
   createAuthorizationService,
+  type SessionValidationTiming,
 } from '../../services/authorization-service';
 import { infoLog, initializeInfoLogging } from '../../core/info-logging';
 import { isDeviceViewerAuthorizedByTeam, createRequestTeamAccess } from './team-device-access';
@@ -1152,17 +1153,17 @@ const respondWithError = (c: HonoRequestContext, content: ErrorPageContent, nonc
   return response;
 };
 
-const ensureRemoteAuthServices = (c: HonoRequestContext): void => {
+const ensureRemoteAuthServices = (c: HonoRequestContext, sessionTiming?: SessionValidationTiming): void => {
   const env = getRemoteEnv(c);
   if (!c.get('userService')) c.set('userService', new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID));
-  if (!c.get('authService')) c.set('authService', createAuthorizationService(env));
+  if (!c.get('authService')) c.set('authService', createAuthorizationService(env, undefined, sessionTiming));
 };
 
 // Every device-scoped request (auth, chats, tools, model sync) passed through a
 // full billing read with Durable Object writes and an expiry reschedule. A
 // confirmed entitlement now holds for 30 s, never past its own expiry; denials
 // and verification failures are never remembered.
-const sessionAuthTiming = new WeakMap<Request, { startedAt: number; accountAuthMs?: number }>();
+const sessionAuthTiming = new WeakMap<Request, SessionValidationTiming & { startedAt: number; accountAuthMs: number }>();
 const REMOTE_ENTITLEMENT_HOLD_MS = 30_000;
 const remoteEntitlements = new Map<string, number>();
 const rememberRemoteEntitlement = (userId: string, expiresAt: number | null | undefined) => {
@@ -1175,8 +1176,10 @@ const rememberRemoteEntitlement = (userId: string, expiresAt: number | null | un
 export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuthorizedRemoteMiddleware({
   authenticate: async (c, inputs) => {
     const environment = getRemoteEnv(c).ENVIRONMENT;
-    const timing = c.req.method === 'GET' && inputs.pathname === '/remote-access/api/auth/session' &&
-      (environment === 'development' || environment === 'staging') ? { startedAt: Date.now() } : undefined;
+    const timing: SessionValidationTiming | undefined = c.req.method === 'GET' &&
+      inputs.pathname === '/remote-access/api/auth/session' &&
+      (environment === 'development' || environment === 'staging') ? {} : undefined;
+    const startedAt = timing && Date.now();
     const folderExchange = await proxyAccountFolderExchange(c);
     if (folderExchange) return folderExchange;
     let decodedPath: string;
@@ -1193,12 +1196,10 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       c.header('Cache-Control', 'no-store');
       return c.json({ authenticated: false, reason: 'encrypted_bootstrap_required' }, 426);
     }
-    ensureRemoteAuthServices(c);
-    if (!timing) return authenticateRemotePrincipal(c, inputs);
+    ensureRemoteAuthServices(c, timing);
+    if (startedAt === undefined) return authenticateRemotePrincipal(c, inputs);
     const principal = await authenticateRemotePrincipal(c, inputs);
-    sessionAuthTiming.set(c.req.raw, {
-      ...timing, accountAuthMs: Date.now() - timing.startedAt,
-    });
+    sessionAuthTiming.set(c.req.raw, { ...timing, startedAt, accountAuthMs: Date.now() - startedAt });
     return principal;
   },
   authorize: async (c, inputs, principal) => {
@@ -3734,6 +3735,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           ...(sessionTiming?.accountAuthMs !== undefined ? [
             `worker_account_auth;dur=${sessionTiming.accountAuthMs}`,
           ] : []),
+          ...(sessionTiming?.authority !== undefined ? [`worker_session_authority;dur=${sessionTiming.authority}`] : []),
+          ...(sessionTiming?.revocation !== undefined ? [`worker_session_revocation;dur=${sessionTiming.revocation}`] : []),
+          ...(sessionTiming?.passkeyPolicy !== undefined ? [`worker_passkey_policy;dur=${sessionTiming.passkeyPolicy}`] : []),
           `worker_route;dur=${deviceStartedAt - admittedAt}`,
           `worker_device_headers;dur=${deviceHeadersAt - deviceStartedAt}`,
           ...(deviceTiming?.originLookupMs !== undefined ? [
