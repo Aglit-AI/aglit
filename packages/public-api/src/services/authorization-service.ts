@@ -502,16 +502,23 @@ const buildOAuth1AuthorizationHeader = ({
 const sessionActivityRecorded = new WeakMap<KVNamespace, Map<string, number>>();
 const SESSION_ACTIVITY_INTERVAL_MS = 5 * 60_000;
 
+export type SessionValidationTiming = {
+  authority?: number;
+  revocation?: number;
+  passkeyPolicy?: number;
+};
+
 export const createAuthorizationService = (env: SessionAuthorityEnv & {
   USER_SESSIONS: KVNamespace;
   PASSKEY_STATE?: PasskeyEnv['PASSKEY_STATE'];
   ENVIRONMENT?: PasskeyEnv['ENVIRONMENT'];
   SESSION_HMAC_SECRET?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
-}, sessionActivity?: SessionActivity): AuthorizationService =>
+}, sessionActivity?: SessionActivity, sessionTiming?: SessionValidationTiming): AuthorizationService =>
   new AuthorizationService(env.USER_SESSIONS, {
     passkeyEnv: env,
     sessionActivity,
+    sessionTiming,
     sessionSigningKey:
       env.SESSION_HMAC_SECRET?.trim() ||
       env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim() ||
@@ -533,10 +540,17 @@ export class AuthorizationService {
 
   private readonly passkeyEnv?: PasskeyEnv & SessionAuthorityEnv;
   private readonly sessionActivity?: SessionActivity;
+  private readonly sessionTiming?: SessionValidationTiming;
 
-  constructor(sessionsKV: KVNamespace, options: { sessionSigningKey?: string | null; passkeyEnv?: PasskeyEnv & SessionAuthorityEnv; sessionActivity?: SessionActivity } = {}) {
+  constructor(sessionsKV: KVNamespace, options: {
+    sessionSigningKey?: string | null;
+    passkeyEnv?: PasskeyEnv & SessionAuthorityEnv;
+    sessionActivity?: SessionActivity;
+    sessionTiming?: SessionValidationTiming;
+  } = {}) {
     this.passkeyEnv = options.passkeyEnv;
     this.sessionActivity = options.sessionActivity;
+    this.sessionTiming = options.sessionTiming;
     this.sessions = sessionsKV;
     this.sessionSigningKey = options.sessionSigningKey?.trim() || null;
   }
@@ -1658,6 +1672,16 @@ export class AuthorizationService {
     if (records.get(session.sessionId) === startedAt) records.delete(session.sessionId);
   }
 
+  private async timeSessionRead<T>(phase: keyof SessionValidationTiming, read: () => Promise<T>): Promise<T> {
+    if (!this.sessionTiming) return read();
+    const startedAt = performance.now();
+    try {
+      return await read();
+    } finally {
+      this.sessionTiming[phase] = Math.round(performance.now() - startedAt);
+    }
+  }
+
   /**
    * Validate a session cookie and get session info
    */
@@ -1679,19 +1703,21 @@ export class AuthorizationService {
     }
     const authority = this.passkeyEnv?.SESSION_AUTHORITY;
     if (authority) {
-      const current = await readAccountSession(authority, signedSession.sessionId);
+      const current = await this.timeSessionRead('authority', () =>
+        readAccountSession(authority, signedSession.sessionId));
       if (!current) return null;
       if (!options.allowUnverifiedPasskey && current.passkey_version &&
           current.passkey_version !== signedSession.passkeyVersion &&
           current.enrolling_session_id !== signedSession.sessionId) return null;
-      if (await this.isSessionRevoked(signedSession.sessionId, { throwOnUnavailable: true })) {
+      if (await this.timeSessionRead('revocation', () =>
+        this.isSessionRevoked(signedSession.sessionId, { throwOnUnavailable: true }))) {
         evictSessionValidation(this.sessions, signedSession.sessionId);
         return null;
       }
       if (!options.allowUnverifiedPasskey) await this.observeSession(signedSession);
       return signedSession;
     }
-    if (await this.sessionIsRevoked(signedSession.sessionId, options)) {
+    if (await this.timeSessionRead('revocation', () => this.sessionIsRevoked(signedSession.sessionId, options))) {
       evictSessionValidation(this.sessions, signedSession.sessionId);
       return null;
     }
@@ -1699,9 +1725,11 @@ export class AuthorizationService {
       const observation = !options.allowUnverifiedPasskey && this.sessionActivity ? {
         ...this.sessionActivity, createdAt: signedSession.createdAt, expiresAt: signedSession.expiresAt,
       } : undefined;
-      const policy = options.readPasskeyPolicy
-        ? await options.readPasskeyPolicy(signedSession)
-        : await accountPasskeyPolicy(this.passkeyEnv, signedSession.email, signedSession, observation);
+      const env = this.passkeyEnv;
+      const readPolicy = options.readPasskeyPolicy;
+      const policy = await this.timeSessionRead('passkeyPolicy', () => readPolicy
+        ? readPolicy(signedSession)
+        : accountPasskeyPolicy(env, signedSession.email, signedSession, observation));
       if (policy.sessionValid === false || policy.sessionAllowed === false ||
           (!options.allowUnverifiedPasskey && !policy.allowed)) return null;
     }
@@ -2219,9 +2247,10 @@ export class AuthorizationService {
   ): Promise<boolean> {
     try {
       const canonicalSessionId = this.canonicalSessionId(sessionId);
-      if (this.passkeyEnv?.ENVIRONMENT === 'development') {
-        // OpenOrange's Cache API and KV share the local engine. A cache hit can
-        // wait on actor turnover too, so read the authoritative marker directly.
+      if (this.passkeyEnv?.ENVIRONMENT === 'development' || this.passkeyEnv?.ENVIRONMENT === 'staging') {
+        // The private OpenOrange environments share one engine for the Cache API
+        // and KV. Read the authoritative marker without a separate cache actor.
+        if (isolateRevokeChecks.get(canonicalSessionId)?.revoked) return true;
         return Boolean(await this.sessions.get(SESSION_REVOKE_PREFIX + canonicalSessionId, 'text'));
       }
       const local = isolateRevokeChecks.get(canonicalSessionId);
