@@ -2,7 +2,7 @@ import { RuntimeApiEndpoint, type RuntimeApiEndpointType } from '@aglit-ai/types
 import { remoteSessionBytesToBase64 } from '@aglit-ai/crypto/remote-session-crypto';
 import { logRemoteAuthDiagnostic, remoteAuthDiagnosticReason } from '@aglit-ai/public-api-client/browser-device-identity';
 
-import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
+import { getNativeRemoteBootstrapKeys, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { runtimeAPI } from '../api/runtime-api';
 import { getTeamApprovalKeys } from '../api/scoped-remote-request';
 import { fetchRemoteAuthenticatedAccountEmail } from './remoteAuthenticatedAccount';
@@ -287,10 +287,16 @@ export async function authenticateRemoteSurfaceSession({
     clientInstanceId = keys?.clientInstanceId;
   }
 
+  const nativeKeys = registeredDeviceFingerprint && isNativeRemoteSessionContext()
+    ? await getNativeRemoteBootstrapKeys() : null;
+  if (!isCurrent()) return null;
+
   let response: RemoteSurfaceAuthResult | undefined;
   const session = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
     clientInstanceId: clientInstanceId ?? getRemoteSessionClientId(), authenticatedEmail,
     registeredDeviceFingerprint, logPrefix: '[RemoteSurface]',
+    externalSigningPublicKey: nativeKeys?.signingKeyInfo.publicKeyBase64,
+    externalSigningKeyAlgorithm: nativeKeys?.signingKeyInfo.algorithm,
     request: async (body, { requestNonce }) => {
       if (!isCurrent() || (teamApprovalOnly && (!body.enrollment ||
           getRemoteUserEmail()?.trim().toLowerCase() !== authenticatedEmail))) return null;
