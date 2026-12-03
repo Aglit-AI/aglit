@@ -19,7 +19,7 @@ function parseCommandLine() {
     employee:{type:'string',multiple:true}, any:{type:'boolean'}, 'all-employees':{type:'boolean'}, task:{type:'string'}, chat:{type:'string'}, choice:{type:'string'}, message:{type:'string'}, 'source-session':{type:'string'},
     capacity:{type:'boolean'}, search:{type:'string'}, status:{type:'string'}, limit:{type:'string'}, cursor:{type:'string'}, last:{type:'string'}, timeout:{type:'string'},
     new:{type:'boolean'}, 'disk-gb':{type:'string'}, tty:{type:'boolean'}, 'keep-team':{type:'boolean'}, repair:{type:'boolean'}, 'anywhere-access':{type:'boolean'}, server:{type:'string'}, 'auth-provider':{type:'string'},
-    'codes-file': { type: 'string' }, 'allow-ssh': { type: 'string' }, command: { type: 'string' }, 'smb-port': { type: 'string' }, 'smb-share': { type: 'string' }, 'smb-project': { type: 'string' }, 'smb-user': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
+    transport: { type: 'boolean' }, 'codes-file': { type: 'string' }, 'allow-ssh': { type: 'string' }, command: { type: 'string' }, 'smb-port': { type: 'string' }, 'smb-share': { type: 'string' }, 'smb-project': { type: 'string' }, 'smb-user': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
     harness: { type: 'boolean' }, 'accept-unsigned-windows': {type: 'boolean'}, 'migrate-existing-profile': {type:'boolean'}, application: {type: 'string'}, build: {type: 'string'},
     device: { type: 'string' }, fingerprint: { type: 'string' }, challenge: { type: 'string' }, code: { type: 'string' }, connection: { type: 'string' }, model: { type: 'string' }, name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
     website: { type: 'string' }, tab: { type: 'string' }, selector: { type: 'string' }, origin: { type: 'string' }, app: { type: 'string' }, window: { type: 'string' }, query: { type: 'string' }, prompt: { type: 'boolean' },
@@ -95,7 +95,7 @@ async function main() {
     'projects-mount': ['smb-port'], 'projects-list': ['team','json'], 'projects-register': ['team','name','json'], 'projects-rename': ['team','name','json'], 'projects-remove': ['team','json'],
     models: ['home','device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
     install: ['json', 'channel', 'accept-unsigned-windows', 'migrate-existing-profile', 'build'], init: ['repair', 'name', 'provider', 'account', 'server', 'auth-provider', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh', 'anywhere-access', 'keep-team'],
-    ssh: ['command', 'smb-port', 'smb-share', 'smb-user', 'smb-project', 'json'], ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application', 'build'], updates: ['json'], rename: ['name', 'json'], console: ['device', 'employee', 'json'], teams: ['json'], 'team-assign': ['json'], 'team-enroll': ['team','codes-file','json'], team: ['name', 'team', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team', 'json'], uninstall: [], 'account-reset': ['json'],
+    ssh: ['command', 'smb-port', 'smb-share', 'smb-user', 'smb-project', 'json'], ui: ['json', 'channel'], status: ['json', 'transport'], update: ['check', 'channel', 'json', 'application', 'build'], updates: ['json'], rename: ['name', 'json'], console: ['device', 'employee', 'json'], teams: ['json'], 'team-assign': ['json'], 'team-enroll': ['team','codes-file','json'], team: ['name', 'team', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team', 'json'], uninstall: [], 'account-reset': ['json'],
   };
   if (!Object.hasOwn(options, command) || Object.keys(values).some(key => key !== 'environment' && !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['approvals-approve','approvals-reject','pipelines-promote','pipelines-candidates','pipelines-deploy','pipelines-cancel','pipelines-retry','tasks-get','tasks-send','chats-get','chats-wait', 'invite', 'team-assign', 'team-transfer-approve', 'updates', 'browser', 'ssh', 'projects-mount', 'projects-register', 'projects-rename', 'projects-remove', 'devices-attach', 'devices-detach', 'devices-verify'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
   const management = Object.hasOwn(require('../src/management.cjs').options,command);
@@ -179,7 +179,8 @@ async function main() {
     ui.finish('Ready for setup'); return;
   }
   if (command === 'status' && !installed()) {
-    ui.result({ product: 'Aglit Computer Use', environment: installation.environment.name, installed: false, running: false, enabled: false });
+    ui.result({ product: 'Aglit Computer Use', environment: installation.environment.name, installed: false, running: false, enabled: false,
+      ...(values.transport ? { transport: { status: 'unavailable', error: 'Desktop is not installed on this computer.' } } : {}) });
     ui.finish('Run aglit to set up this computer'); return;
   }
   if (command === 'uninstall' && !installed()) {
@@ -247,7 +248,11 @@ async function main() {
   }
   let state;
   try { state = await control('status'); } catch (error) {
-    if (command === 'status') { ui.result({ product: 'Aglit Computer Use', installed: true, running: false, enabled: null, error: error.message }); ui.finish('Runtime stopped'); process.exitCode = 1; return; }
+    if (command === 'status') {
+      ui.result({ product: 'Aglit Computer Use', installed: true, running: false, enabled: null, error: error.message,
+        ...(values.transport ? { transport: { status: 'unavailable', error: 'The Desktop runtime could not be reached.' } } : {}) });
+      ui.finish('Runtime stopped'); process.exitCode = 1; return;
+    }
     if (installation.miniComputer) throw Error('Start this VM on its physical computer, then retry. For a Desktop-managed VM, use aglit vm start VM_ID.');
     state = await ui.step('Start Desktop in the background', async () => {
       // A stopped legacy runtime can make its first npm migration here without
@@ -302,7 +307,15 @@ async function main() {
     ui.finish('Model connections'); return;
   }
   if (command === 'models-accounts') { const view=await require('../src/model-connections.cjs').listModelConnections(control,true);ui.result({accounts:view.connections.filter(value=>value.kind==='local'&&!value.id.startsWith('local:team-pool:')),warnings:view.warnings||[]});ui.finish('Model accounts');return; }
-  if (command === 'status') { ui.result(state); ui.finish('Computer status'); return; }
+  if (command === 'status') {
+    const transport = values.transport
+      ? await control('transport-status').catch(() => ({
+        status: 'unavailable', error: 'The running Desktop did not provide transport diagnostics.',
+      }))
+      : undefined;
+    ui.result(transport ? { ...state, transport } : state);
+    ui.finish('Computer status'); return;
+  }
   if (command === 'access-enable') {
     const result = await require('../src/setup-readiness.cjs').completeAnywhereAccess(control, ui, state, {interactive});
     ui.result(result);

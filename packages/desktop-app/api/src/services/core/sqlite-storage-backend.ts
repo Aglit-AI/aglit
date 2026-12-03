@@ -560,7 +560,7 @@ export class SqliteStorageBackend {
             return;
           }
           const id = this.nextRequestId++;
-          const flight = this.readerOnly ? undefined : this.diagnostics.begin(operation, namespace, this.pending.size + 1, payload);
+          const flight = this.readerOnly ? null : this.diagnostics.begin(operation, namespace, this.pending.size + 1, payload);
           const message = {
             id, operation, namespace,
             legacyPath: path.join(this.userDataRoot, `${namespace}.json`),

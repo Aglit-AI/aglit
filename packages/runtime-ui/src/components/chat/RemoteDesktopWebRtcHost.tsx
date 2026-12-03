@@ -216,6 +216,7 @@ type ActiveWebRtcHostConnection = {
   pollTimer: number | null;
   perfStatsTimer: number | null;
   transportQualityTimer: number | null;
+  selectedMediaRoute: { sampledAt: number; route: 'direct' | 'turn' } | null;
   perfStatsInFlight: boolean;
   lastInputReceivedAt: number;
   lastVolatileMotionAtMs: number | null;
@@ -3244,6 +3245,7 @@ export function RemoteDesktopWebRtcHostProvider({
           pollTimer: null,
           perfStatsTimer: null,
           transportQualityTimer: null,
+          selectedMediaRoute: null,
           perfStatsInFlight: false,
           lastInputReceivedAt: Date.now(),
           lastVolatileMotionAtMs: null,
@@ -4276,11 +4278,18 @@ export function RemoteDesktopWebRtcHostProvider({
               const stats = await peer.getStats();
               if (!isCurrentHost() || peer.connectionState !== 'connected') return;
               const [pair] = getWebRtcSelectedCandidatePairs(stats);
-              if (!pair) return;
-              const route = classifyWebRtcCandidatePair(
-                stats.get(pair.localCandidateId) ?? null,
-                stats.get(pair.remoteCandidateId) ?? null
-              );
+              if (!pair) {
+                connection.selectedMediaRoute = null;
+                return;
+              }
+              const local = stats.get(pair.localCandidateId) ?? null;
+              const remote = stats.get(pair.remoteCandidateId) ?? null;
+              const route = classifyWebRtcCandidatePair(local, remote);
+              const candidateTypes = [local?.candidateType, remote?.candidateType];
+              const knownPair = candidateTypes.every(type => ['host', 'srflx', 'prflx', 'relay'].includes(type));
+              connection.selectedMediaRoute = pair.state === 'succeeded' && knownPair
+                ? { sampledAt: Date.now(), route: candidateTypes.includes('relay') ? 'turn' : 'direct' }
+                : null;
               const rtt = getFiniteNumber(pair.currentRoundTripTime);
               const rttSwing = pair.id === previousPairId && rtt !== undefined && previousRtt !== undefined
                 ? Math.abs(rtt - previousRtt)
@@ -5113,6 +5122,7 @@ export function RemoteDesktopWebRtcHostProvider({
               typeof videoTrack?.getSettings === 'function' ? videoTrack.getSettings() : null,
             senderEncodings: videoSender?.getParameters().encodings ?? null,
             lastHostQuality: connection.lastHostQualityPayload,
+            selectedMediaRoute: connection.selectedMediaRoute,
           };
         }),
         seenPendingSessionIds: Array.from(seenPendingSessionIdsRef.current),

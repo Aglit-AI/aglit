@@ -113,7 +113,7 @@ const getClientIpAddress = (req: Request): string | undefined => {
 
 interface RemoteSessionValidationResult {
   session: RemoteClientSession | null;
-  reason?: string;
+  reason?: RemoteSessionFailureReason;
   token?: string | null;
   source: 'header' | 'cookie' | 'device' | null;
 }
