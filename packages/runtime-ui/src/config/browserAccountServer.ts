@@ -54,10 +54,14 @@ async function restoreBrowserSession(origin: string): Promise<NativeAccountSessi
  return result;
 }
 
-/** Wait on the selected account's existing cookie-to-session restoration. */
-export async function restoreCurrentBrowserAccountServerSession(): Promise<void> {
- const origin=browserAccountServerOrigin();
- if(origin)await restoreBrowserSession(origin);
+/** Return the identity from a fresh cookie exchange for the selected account server. */
+export async function restoreCurrentBrowserAccountServerSession(): Promise<string | null> {
+ const origin = browserAccountServerOrigin();
+ if (!origin || session(origin)) return null;
+ const restored = await restoreBrowserSession(origin);
+ return browserAccountServerOrigin() === origin
+  ? restored?.user.email?.trim().toLowerCase() || null
+  : null;
 }
 
 export function clearBrowserAccountServerSession(){sessionStorage.removeItem(SESSION);restoreAttempt=undefined;restoreEpoch++;}

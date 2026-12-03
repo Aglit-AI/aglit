@@ -71,6 +71,7 @@ export const REMOTE_ENROLLMENT_RETRY_MESSAGE =
 type RemoteSurfaceAuthRequestOptions = {
   deviceId?: string | null;
   timeoutMs?: number;
+  retryEstablishedSessionRead?: () => boolean;
   pairDevice?: boolean;
   resetChallenge?: boolean;
   includeRemoteSessionToken?: boolean;
@@ -80,6 +81,8 @@ type RemoteSurfaceAuthRequestOptions = {
 };
 
 const REMOTE_SURFACE_AUTH_TIMEOUT_MS = 30_000;
+const ESTABLISHED_DEVICE_AUTH_TIMEOUT_MS = 2_500;
+const ESTABLISHED_DEVICE_AUTH_RETRY_TIMEOUT_MS = 8_000;
 
 const createRemoteSurfaceAuthSignal = (timeoutMs = REMOTE_SURFACE_AUTH_TIMEOUT_MS): {
   signal: AbortSignal | undefined;
@@ -173,7 +176,8 @@ const requestRemoteSurfaceAuthEndpoint = async (
     !options.pairDevice &&
     !options.resetChallenge &&
     Boolean(getRemoteSessionToken());
-  const authSignal = createRemoteSurfaceAuthSignal(options.timeoutMs);
+  const authSignal = createRemoteSurfaceAuthSignal(establishedSessionRead && options.retryEstablishedSessionRead
+    ? ESTABLISHED_DEVICE_AUTH_TIMEOUT_MS : options.timeoutMs);
   const diagnosticEndpoint = establishedSessionRead ? 'auth/session' : 'auth';
   const diagnosticMethod = endpoint === RuntimeApiEndpoint.AUTHENTICATE ? 'POST' : 'GET';
   try {
@@ -208,6 +212,13 @@ const requestRemoteSurfaceAuthEndpoint = async (
       diagnostic: projectAuthDiagnostic(diagnosticEndpoint, 200, payload, diagnosticMethod),
     };
   } catch (error) {
+    if (establishedSessionRead && authSignal.signal?.aborted &&
+        authSignal.signal.reason?.name === 'TimeoutError' && options.retryEstablishedSessionRead?.()) {
+      // A read timed out. Retry with a new signed request and the same binding.
+      return requestRemoteSurfaceAuthEndpoint(endpoint, {
+        ...options, timeoutMs: ESTABLISHED_DEVICE_AUTH_RETRY_TIMEOUT_MS, retryEstablishedSessionRead: undefined,
+      });
+    }
     const status =
       typeof (error as { status?: unknown })?.status === 'number'
         ? ((error as { status: number }).status as number)
