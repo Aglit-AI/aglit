@@ -164,18 +164,22 @@ async function fetchSelfHostedWebSocket(request: Request): Promise<Response> {
   return new Response(null, {status: 101, webSocket: client, headers: responseHeaders} as ResponseInit);
 }
 
+type DeviceRequestObservation = { originLookupMs?: number; route?: 'shared-relay' | 'reverse-relay' |
+  'local' | 'tailscale' | 'direct-http' | 'private-tunnel' };
+
 /** No public fallback or redirects: a private routing failure stays a failure. */
 export const fetchDeviceRequest = async (
   env: PrivateDeviceTransportEnv,
   deviceId: string,
   request: Request,
   options?: RequestInit,
-  timing?: { originLookupMs?: number }
+  timing?: DeviceRequestObservation
 ): Promise<Response> => {
   if (hostedRelaySelected(env, deviceId)) {
     const signal = options?.signal ? AbortSignal.any([request.signal, options.signal]) : request.signal;
     const upstream = new Request(request, { ...options, signal, redirect: 'manual' });
     if (upstream.headers.has('Upgrade')) return new Response(null, { status: 501 });
+    if (timing) timing.route = 'shared-relay';
     return fetchHostedRelay(env, deviceId, upstream);
   }
   if(env.AGLIT_DEPLOYMENT_MODE==='self-hosted'&&env.AGLIT_REVERSE_RELAY){
@@ -183,9 +187,11 @@ export const fetchDeviceRequest = async (
     const upstream=new Request(request,options);
     const url=new URL(upstream.url);url.protocol='https:';url.host='relay.internal';url.port='';
     const headers=new Headers(upstream.headers);headers.delete('host');headers.set('x-aglit-relay-device-id',deviceId);
+    if (timing) timing.route = 'reverse-relay';
     return env.AGLIT_REVERSE_RELAY.fetch(new Request(url,new Request(upstream,{headers,redirect:'manual'})));
   }
   if (isConfiguredLocalDevelopmentRequest(env, deviceId, request)) {
+    if (timing) timing.route = 'local';
     if (env.AGLIT_DEPLOYMENT_MODE === 'self-hosted' && (options?.headers ? new Headers(options.headers) : request.headers)
       .get('upgrade')?.toLowerCase() === 'websocket') return fetchSelfHostedWebSocket(new Request(request, options));
     return fetch(request, options);
@@ -194,6 +200,7 @@ export const fetchDeviceRequest = async (
   const developmentOrigin = await registeredTailscaleOrigin(env, deviceId) ?? developmentTailscaleOrigin(env, deviceId);
   if (timing) timing.originLookupMs = Date.now() - lookupStartedAt;
   if (developmentOrigin) {
+    if (timing) timing.route = 'tailscale';
     const original = new URL(request.url);
     const destination = new URL(developmentOrigin);
     destination.pathname = original.pathname;
@@ -206,7 +213,10 @@ export const fetchDeviceRequest = async (
     return fetch(proxied);
   }
   if (env.AGLIT_DEVICE_TRANSPORT_PROVIDER === 'tailscale') throw Error('Private Tailscale device transport is not registered');
-  if (!usesPrivateDeviceTransport(env)) return fetch(request, options);
+  if (!usesPrivateDeviceTransport(env)) {
+    if (timing) timing.route = 'direct-http';
+    return fetch(request, options);
+  }
   const bindingName = privateDeviceBindingName(deviceId);
   const bindings = env as PrivateDeviceTransportEnv & Record<string, unknown>;
   const binding = bindings[bindingName] as { fetch?: typeof fetch } | undefined;
@@ -221,5 +231,6 @@ export const fetchDeviceRequest = async (
   const upstream = new Request(destination, new Request(request, options));
   const headers = new Headers(upstream.headers);
   headers.delete('host');
+  if (timing) timing.route = 'private-tunnel';
   return binding!.fetch!(new Request(upstream, { headers, redirect: 'manual' }));
 };

@@ -209,6 +209,19 @@ async function createUi(interactive, prompts) {
       finally { activeSpinner = previous; }
     },
     result(value) {
+      if (value.transport) {
+        const { api, media, error } = value.transport;
+        const lines = [
+          api && ('Endpoint ' + clean(api.origin)),
+          api && ('Gateway  ' + (api.route || 'unknown') + ' (' + api.status + ')'),
+          media?.status === 'observed' && ('Desktop  ' + media.direct + ' direct, ' + media.turn + ' TURN, ' +
+            media.negotiating + ' negotiating, ' + media.unknown + ' unknown'),
+          media?.status === 'unavailable' && 'Desktop  No active host observation',
+          error && clean(error),
+        ];
+        p.note(lines.filter(Boolean).join('\n'), 'Remote transport');
+        return;
+      }
       if (value.product === 'Aglit Computer Use') {
         p.note([
           value.name && `Computer  ${clean(value.name)}`,
