@@ -1005,6 +1005,7 @@ const areRemoteHeaderDeviceListsEquivalent = (
     return (
       device.deviceId === other.deviceId &&
       device.deviceName === other.deviceName &&
+      device.owned === other.owned &&
       device.desktopLabel === other.desktopLabel &&
       device.lastDesktopFrameUrl === other.lastDesktopFrameUrl &&
       device.lastDesktopFrameUpdatedAt === other.lastDesktopFrameUpdatedAt &&

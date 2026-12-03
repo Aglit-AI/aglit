@@ -140,6 +140,10 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   const [actionStatus, setActionStatus] = useState('');
   const [removal, setRemoval] = useState<{ id: string; name: string } | null>(null);
   const [removing, setRemoving] = useState(false);
+  const cancelRemovalRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (removal) cancelRemovalRef.current?.focus();
+  }, [removal]);
   const [isOpen, setIsOpen] = useState(false);
   useEffect(() => {
     if (!isOpen && !removing) setRemoval(null);
@@ -531,7 +535,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                 <div role="group" aria-label="Confirm computer removal" className="mx-2 space-y-2 rounded-xl border border-[var(--aglit-line-soft)] p-3 text-xs">
                   <p>Remove <strong>{removal.name}</strong> from your account? Its remote access will end. Chats and files stay on that computer.</p>
                   <div className="flex gap-3">
-                    <button type="button" disabled={removing} onClick={() => setRemoval(null)}>Cancel</button>
+                    <button ref={cancelRemovalRef} type="button" disabled={removing} onClick={() => setRemoval(null)}>Cancel</button>
                     <button type="button" disabled={removing} className="font-semibold text-[var(--aglit-color-danger)]"
                       onClick={async () => {
                         setRemoving(true);
