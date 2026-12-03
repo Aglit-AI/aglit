@@ -234,19 +234,20 @@ const TodoItemCard = memo(function TodoItemCard({
   onMarkTodoDone,
 }: TodoItemProps) {
   const { t } = useTypedTranslation();
-  const [updating, setUpdating] = useState(false);
+  const [updating, setUpdating] = useState<'complete' | 'cancel' | null>(null);
   const updatePending = useRef(false);
-  const updateTodo = async (action: (id: string) => void | Promise<void>) => {
+  const updateTodo = async (kind: 'complete' | 'cancel', action: (id: string) => void | Promise<void>) => {
     if (updatePending.current) return;
     updatePending.current = true;
-    setUpdating(true);
+    setUpdating(kind);
     try {
       await action(item.id);
     } finally {
       updatePending.current = false;
-      setUpdating(false);
+      setUpdating(null);
     }
   };
+  const cancelling = updating === 'cancel' && item.status !== 'cancelled' && item.status !== 'completed';
   const hasFormattedProof = proofExecution ? hasFormattedView(proofExecution) : false;
   const proofFrameSrc = useMemo(
     () => resolveProofFrameSrc(item.proof, proofExecution, proofStream),
@@ -320,8 +321,8 @@ const TodoItemCard = memo(function TodoItemCard({
               )}
               <div className="mt-1.5 flex items-center gap-2 text-[10px]">
                 {item.status === 'completed' ? null : (
-                  <span className={statusBadgeClassName}>
-                    {getStatusLabel(item.status, t, item)}
+                  <span className={statusBadgeClassName} role="status">
+                    {cancelling ? t('chat.cancellingTodo') : getStatusLabel(item.status, t, item)}
                   </span>
                 )}
                 {item.createdAt && (
@@ -346,8 +347,8 @@ const TodoItemCard = memo(function TodoItemCard({
                 {onMarkTodoDone && (
                   <button
                     type="button"
-                    disabled={updating}
-                    onClick={() => void updateTodo(onMarkTodoDone)}
+                    disabled={updating !== null}
+                    onClick={() => void updateTodo('complete', onMarkTodoDone)}
                     className={`${glassIconButtonClassName} tool-preview-hover-border-success tool-preview-hover-bg-success tool-preview-hover-text-success`}
                     aria-label={t('chat.markTodoDone')}
                     title={t('chat.markTodoDone')}
@@ -358,13 +359,13 @@ const TodoItemCard = memo(function TodoItemCard({
                 {onCancelTodo && (
                   <button
                     type="button"
-                    disabled={updating}
-                    onClick={() => void updateTodo(onCancelTodo)}
+                    disabled={updating !== null}
+                    onClick={() => void updateTodo('cancel', onCancelTodo)}
                     className={`${glassIconButtonClassName} tool-preview-hover-border-danger tool-preview-hover-bg-danger tool-preview-hover-text-danger`}
                     aria-label={t('chat.cancelTask')}
                     title={t('chat.cancelTask')}
                   >
-                    <X size={12} />
+                    {cancelling ? <Loader2 size={12} className="motion-safe:animate-spin" /> : <X size={12} />}
                   </button>
                 )}
               </div>
