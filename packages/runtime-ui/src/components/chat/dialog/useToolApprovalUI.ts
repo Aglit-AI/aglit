@@ -15,7 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LiveStream, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import {
   createToolPresentation,
-  getToolSchema,
+  getToolDisplayMetadata,
   isNativeApprovalPausedAction,
 } from '@aglit-ai/types';
 import { resolvePendingApprovalRequest } from '../utils/toolReason';
@@ -314,7 +314,7 @@ export function useToolApprovalUI({
         : null;
     if (!pendingArguments) return null;
     const toolId = pendingTool?.presentation?.resolvedToolId ?? pendingTool?.name ?? 'pending_tool';
-    const schema = typeof toolId === 'string' ? getToolSchema(toolId) : null;
+    const schema = typeof toolId === 'string' ? getToolDisplayMetadata(toolId) : null;
     const schemaDisplayName =
       schema?.displayName && typeof schema.displayName === 'string'
         ? schema.displayName.trim()

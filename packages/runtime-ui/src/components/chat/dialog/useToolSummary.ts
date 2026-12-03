@@ -2,7 +2,7 @@ import { createToolPresentation } from '@aglit-ai/types';
 import { useMemo } from 'react';
 
 import type { ExtendedJSONSchema, ToolExecutionRecord } from '@aglit-ai/types';
-import { ALWAYS_ENABLED_TOOL_IDS, getToolSchema } from '@aglit-ai/types';
+import { ALWAYS_ENABLED_TOOL_IDS, getToolDisplayMetadata } from '@aglit-ai/types';
 
 import type { MCPTool } from '../../../types/toolTypes';
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
@@ -62,8 +62,6 @@ const buildOperationLabel = (
   const label = operationLabels[operation] || operation;
   return { operation, operationLabel: label };
 };
-
-const normalizeSchema = (schema: ExtendedJSONSchema | null | undefined) => schema ?? undefined;
 
 const extractOperationMeta = (
   schema: ExtendedJSONSchema | undefined
@@ -252,7 +250,7 @@ export function useToolSummary({
       const toolId = id.split('::')[0];
       const executionMeta = executionStats.get(id);
       const availableMeta = availableToolsById.get(toolId);
-      const schema = getToolSchema(toolId);
+      const schema = getToolDisplayMetadata(toolId);
       const schemaDisplayName = schema?.displayName;
       const displayName =
         (availableMeta?.displayName as string | undefined)?.trim() ||
@@ -278,9 +276,9 @@ export function useToolSummary({
       const isReadOnly =
         isReadOnlySetting === true ||
         (Array.isArray(isReadOnlySetting) && isReadOnlySetting.length > 0);
-      const operations = extractOperationMeta(
-        normalizeSchema(availableMeta?.inputSchema) ?? normalizeSchema(schema?.inputSchema)
-      );
+      const operations = availableMeta?.inputSchema
+        ? extractOperationMeta(availableMeta.inputSchema)
+        : schema?.operations ?? [];
       const observedOperations = executionMeta?.operations ?? new Map();
       const operationSummaries = buildOperationSummaries(
         operations.length > 0

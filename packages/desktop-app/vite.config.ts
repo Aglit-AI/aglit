@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'http';
 import { devChatDocumentRequest } from '../runtime-ui/src/utils/devChatDocumentRequest';
+import { consoleLocales } from './vite-console-locales';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import react from '@vitejs/plugin-react-swc';
@@ -485,7 +486,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     // Bundled DEV assets use the production JSX transform while the runtime
     // stays in development mode; JSX self metadata must not reference CJS exports.
     ...(command === 'build' ? { oxc: { jsx: { development: false } } } : {}),
-    plugins: [devFlipResilience(), lastGoodModules({ name: 'desktop' }), ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),
+    plugins: [consoleLocales(), devFlipResilience(), lastGoodModules({ name: 'desktop' }), ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),
       ...(obfuscate ? [firstPartyObfuscation(__dirname, [path.resolve(__dirname, 'src'), path.resolve(__dirname, '../runtime-ui/src')])] : []),
       ...(command === 'serve'
         ? [rewriteViteClientHmrForPublicHttpsOrigin(), ...(sourceHostUi || env.AGLIT_DEV_COMPUTER_USE_ROOT ? [] : [localSdkToolExecutionBridge()])]

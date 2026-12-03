@@ -1,7 +1,7 @@
 import { extractTypedOutput } from '../tools/shared';
 import {
   deriveToolIcon,
-  getToolSchema,
+  getToolDisplayMetadata,
   type LiveStream,
   type ToolAnnotation,
   type ToolExecutionRecord,
@@ -574,7 +574,7 @@ const resolveToolDefaultIcon = (normalizedToolId: string): string | null => {
     return null;
   }
 
-  const schema = getToolSchema(trimmed) as Record<string, unknown> | undefined;
+  const schema = getToolDisplayMetadata(trimmed);
   const schemaIcon = schema?.appIcon;
   if (typeof schemaIcon === 'string' && schemaIcon.trim().length > 0) {
     return schemaIcon.trim();
