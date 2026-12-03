@@ -1160,7 +1160,12 @@ function createDevicePipelineService(options = {}) {
     // Capture the controller owner before dispatch, including remote steps.
     // Notification availability never gates an admitted build.
     if(options.agentAdapter?.notifyStepCompleted && options.agentAdapter.getStepNotificationScope) {
-      try { attempt.notificationScope=await options.agentAdapter.getStepNotificationScope({repositoryUrl:repo(run.repositoryId).repositoryUrl}); }
+      try {
+        const repositoryUrl=repo(run.repositoryId).repositoryUrl;
+        const scope=await options.agentAdapter.getStepNotificationScope({repositoryUrl});
+        const emailOnFailure=run.packagePath==='packages/mobile-app'&&node.key.startsWith('android/')&&repositoryIdentity(repositoryUrl)==='github.com/aglit-ai/monorepo';
+        attempt.notificationScope=emailOnFailure?{...scope,emailOnFailure:true}:scope;
+      }
       catch { /* No audience is safer than sending to a later signed-in account. */ }
     }
     // Recheck after awaited preparation/notification work, before recording admission.

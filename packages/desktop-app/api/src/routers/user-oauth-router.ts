@@ -3378,7 +3378,8 @@ export class UserOAuthRouter {
 
   static async getGoogleAccessTokensForScopes(
     storageManager: FileStorageManager,
-    requiredScopes: string[]
+    requiredScopes: string[],
+    onlyEmail?: string
   ): Promise<
     | {
         ok: true;
@@ -3413,8 +3414,12 @@ export class UserOAuthRouter {
         };
       }
 
+      const normalizedEmail = normalizeGoogleSessionEmail(onlyEmail);
       const candidates = Object.values(unifiedStorage.userSessions)
         .filter(session => normalizePublicApiRefreshProvider(session.user.provider) === 'google')
+        .filter(session => onlyEmail === undefined ||
+          Boolean(normalizedEmail) && normalizeGoogleSessionEmail(session.user.email) === normalizedEmail &&
+          hasAllScopes(session.tokens.scopes, normalizedRequiredScopes))
         .filter(session => {
           if (session.session.isActive) {
             return true;
