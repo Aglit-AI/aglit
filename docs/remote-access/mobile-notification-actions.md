@@ -1,7 +1,10 @@
 # Mobile notification navigation and actions
 
 Speech notifications use `<Agent> says (<TASK-ID>)` when a public ticket exists;
-reply notifications use `<Agent> replied`. Resolve the sender name from the
+reply notifications use `<Agent> replied`. Messages between agents use
+`<Sender> messaged <Recipient> (<TASK-ID>)`, with the ticket omitted when absent.
+Private task follow-ups verify the sender against the sending computer’s employee
+roster and use `A teammate` when a name is unavailable. Resolve other sender names from the
 code-owned agent in the event's workspace, including employees who are not the
 workspace's primary assistant. A progress emitter may omit its display-name hint;
 that must not replace an available scoped employee name with application branding.
