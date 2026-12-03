@@ -2,10 +2,9 @@
  * i18n configuration for the desktop app
  * Uses centralized translations from @aglit-ai/types
  */
-import i18n from 'i18next';
+import i18n, { type BackendModule } from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import {
-  translations,
   DEFAULT_LANGUAGE,
   PRIMARY_LANGUAGE_CODES,
   normalizeLanguageCode,
@@ -18,7 +17,9 @@ import {
 } from '@aglit-ai/types';
 import { privateNativeRuntimeBridge } from '../api/private-native-runtime';
 import { isElectronDesktopContext } from '../config/electron-desktop-context';
-import { webTranslations } from './web-translations';
+import { webModelLabels } from './web-model-labels';
+import english from 'virtual:aglit-console-locale/en';
+import localeLoaders from 'virtual:aglit-console-locale/loaders';
 
 const isDevelopmentEnvironment = (): boolean => {
   const nodeEnv = (
@@ -101,14 +102,37 @@ export function getSystemLanguage(): PrimaryLanguageCode {
   return detectSystemLanguage();
 }
 
-// Initialize i18next with react-i18next
+function consoleTranslation(language: PrimaryLanguageCode, resource: Record<string, unknown>) {
+  if (typeof window === 'undefined' || isElectronDesktopContext() || privateNativeRuntimeBridge()) {
+    return resource;
+  }
+  return { ...resource, settings: { ...(resource.settings as Record<string, unknown>), ...webModelLabels[language] } };
+}
+
+const consoleLocaleBackend: BackendModule = {
+  type: 'backend',
+  init() {},
+  read(language, _namespace, callback) {
+    const primary = normalizeLanguageCode(language);
+    const load = localeLoaders[primary];
+    if (!load) {
+      callback(null, consoleTranslation(DEFAULT_LANGUAGE, english));
+      return;
+    }
+    void load().then(
+      module => callback(null, consoleTranslation(primary, module.default)),
+      error => callback(error, false)
+    );
+  },
+};
+
+// English covers fallback labels while i18next loads only the active locale.
 i18n
   .use(initReactI18next)
+  .use(consoleLocaleBackend)
   .init({
-    // Load all translations from the centralized types package
-    resources: typeof window === 'undefined' || isElectronDesktopContext() || privateNativeRuntimeBridge()
-      ? translations
-      : webTranslations,
+    resources: { [DEFAULT_LANGUAGE]: { translation: consoleTranslation(DEFAULT_LANGUAGE, english) } },
+    partialBundledLanguages: true,
 
     // Initial language (checks preference, falls back to system)
     lng: getInitialLanguage(),

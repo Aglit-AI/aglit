@@ -329,7 +329,7 @@ function applyManualAdditions<T extends { translation: Record<string, unknown> }
  * All translations organized by language code
  * Ready for use with i18next resources configuration
  */
-const englishTranslations = applyManualAdditions('en', en);
+const englishTranslations = /* @__PURE__ */ applyManualAdditions('en', en);
 
 function withEnglishFallback<T extends { translation: Record<string, unknown> }>(resource: T): T {
   return {
@@ -338,7 +338,7 @@ function withEnglishFallback<T extends { translation: Record<string, unknown> }>
   };
 }
 
-export const translations = {
+export const translations = /* @__PURE__ */ (() => ({
   en: englishTranslations,
   'en-us': applyManualAdditions('en-us', withEnglishFallback(enUS)),
   'en-gb': applyManualAdditions('en-gb', withEnglishFallback(enGB)),
@@ -355,7 +355,7 @@ export const translations = {
   pl: applyManualAdditions('pl', withEnglishFallback(pl)),
   nl: applyManualAdditions('nl', withEnglishFallback(nl)),
   yue: applyManualAdditions('yue', withEnglishFallback(yue)),
-} as const;
+} as const))();
 
 // Re-export individual translations for direct imports
 export { en } from './en';
