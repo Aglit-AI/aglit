@@ -15,7 +15,7 @@ type Options = {
   sessions: NativeSessionStore; persistence: NativeTaskPersistence; uuid(): string;
   reserveTicket?(taskId:string):Promise<string|null>; agentName?():string;
   beforeMutation?(): Promise<void>; now?(): number; canStart(): boolean; notify(notice: NativeTaskNotice): Promise<void>;
-  reschedule(tasks: NativeTask[]): Promise<void>; report?(message: string): void;
+  reschedule(tasks: NativeTask[]): Promise<void>; report?(message: string): void; onUnavailableSavedTasks?(): void;
 };
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 function workDay(value: unknown): string | null {
@@ -46,6 +46,8 @@ export function nativeTaskActionSchema(action: string) {
 /** One account/computer-owned native store. IDs select existing records, never authority. */
 export class NativeTaskStore {
   private snapshot: NativeTaskSnapshot = { version: 1, counter: 0, tasks: [], runs: [] };
+  private readonly unavailableTasks: NativeTask[] = [];
+  private readonly unavailableRuns: NativeTaskRun[] = [];
   private writes: Promise<unknown> = Promise.resolve();
   private requests: Promise<unknown> = Promise.resolve();
   private listeners = new Set<() => void>();
@@ -64,24 +66,54 @@ export class NativeTaskStore {
     if (saved !== null && saved !== undefined) {
       const value = saved as NativeTaskSnapshot, original = JSON.stringify(value);
       if (value.version !== 1 || !Number.isSafeInteger(value.counter) || value.counter < 0 || !Array.isArray(value.tasks) || value.tasks.length > 200 || !Array.isArray(value.runs) || value.runs.length > 500 || original.length > 4_000_000) throw new Error('Saved local tasks are invalid');
+      const employeeId = options.sessions.employeeId;
       const ids = new Set<string>();
+      const tasks = new Map<string, NativeTask>();
       for (const task of value.tasks) {
-        if (!task.id || ids.has(task.id) || !task.ticketId || !task.name || !['draft', 'active', 'paused', 'ready_for_review', 'completed'].includes(task.status)) throw new Error('Saved task identity is invalid');
-        ids.add(task.id); validateNativeTaskTriggers(task.trigger);
-        if (task.sequence.tool.config.employeeId !== options.sessions.employeeId) throw new Error('Saved task belongs to another agent');
+        if (!task.id || ids.has(task.id)) throw new Error('Saved task identity is invalid');
+        ids.add(task.id);
+        if (task.sequence?.tool?.config?.employeeId !== employeeId) {
+          store.unavailableTasks.push(task);
+          continue;
+        }
+        if (!task.ticketId || !task.name || !['draft', 'active', 'paused', 'ready_for_review', 'completed'].includes(task.status)) throw new Error('Saved task identity is invalid');
+        validateNativeTaskTriggers(task.trigger);
+        tasks.set(task.id, task);
       }
-      const runs = new Set<string>();
+      const runIds = new Set<string>();
+      const runs: NativeTaskRun[] = [];
       for (const run of value.runs) {
-        if (!run.id || runs.has(run.id) || !ids.has(run.taskId) || run.employeeId !== options.sessions.employeeId || !['pending', 'running', 'succeeded', 'failed', 'cancelled'].includes(run.status)) throw new Error('Saved task run identity is invalid');
-        runs.add(run.id); options.sessions.conversation(run.sessionId);
-        bindRunChat(run, value.tasks.find(task => task.id === run.taskId)!);
-        // A process restart cannot prove that an old provider completed.
-        if (run.status === 'running') { run.status = 'failed'; run.finishedAt = new Date(store.now()).toISOString(); run.summary = 'Interrupted when the mobile runtime stopped. Run the task again to continue.'; const task = value.tasks.find(task => task.id === run.taskId)!; if (task.latestRunId === run.id) { task.latestRunStatus = run.status; task.latestRunSummary = run.summary; task.latestRunFinishedAt = run.finishedAt; } }
+        if (!run.id || runIds.has(run.id) || !ids.has(run.taskId)) throw new Error('Saved task run identity is invalid');
+        runIds.add(run.id);
+        const task = tasks.get(run.taskId);
+        if (!task || run.employeeId !== employeeId) {
+          store.unavailableRuns.push(run);
+          continue;
+        }
+        if (!['pending', 'running', 'succeeded', 'failed', 'cancelled'].includes(run.status)) throw new Error('Saved task run identity is invalid');
+        options.sessions.conversation(run.sessionId);
+        runs.push(run);
       }
-      store.snapshot = copy(value);
-      // Commit only an actual repair (interrupted runs, rebound run chats);
-      // rewriting an unchanged snapshot only delays every employee open.
-      if (JSON.stringify(store.snapshot) !== original) await options.persistence.save(store.snapshot);
+      const owned = { ...value, tasks: [...tasks.values()], runs };
+      const beforeRepair = JSON.stringify(owned);
+      for (const run of runs) {
+        const task = tasks.get(run.taskId)!;
+        bindRunChat(run, task);
+        // A process restart cannot prove that an old provider completed.
+        if (run.status === 'running') {
+          run.status = 'failed';
+          run.finishedAt = new Date(store.now()).toISOString();
+          run.summary = 'Interrupted when the mobile runtime stopped. Run the task again to continue.';
+          if (task.latestRunId === run.id) {
+            task.latestRunStatus = run.status;
+            task.latestRunSummary = run.summary;
+            task.latestRunFinishedAt = run.finishedAt;
+          }
+        }
+      }
+      store.snapshot = copy(owned);
+      if (JSON.stringify(owned) !== beforeRepair) await store.persist();
+      if (store.unavailableTasks.length || store.unavailableRuns.length) options.onUnavailableSavedTasks?.();
     }
     store.releaseSessions = options.sessions.subscribe(event => { if (event.type === 'active_chats_changed') { store.changed(); store.wake(); } });
     store.wake();
@@ -143,13 +175,23 @@ export class NativeTaskStore {
       void this.reconcileTodoReview(sessionId, addedTodo).catch(error => this.options.report?.(String(error)));
     }
   }
+  private async persist() {
+    // Keep records for other owners in storage without exposing them to task
+    // lookups, chat bindings, or the scheduler for the current employee.
+    const saved = {
+      ...this.snapshot,
+      tasks: [...this.snapshot.tasks, ...this.unavailableTasks],
+      runs: [...this.snapshot.runs, ...this.unavailableRuns],
+    };
+    if (saved.tasks.length > 200 || saved.runs.length > 500 || JSON.stringify(saved).length > 4_000_000) throw new Error('Local task storage is full');
+    await this.options.persistence.save(copy(saved));
+  }
   private async mutate<T>(change: () => T) {
     const pending = this.writes.then(async () => {
       this.assertOpen(); const previous = copy(this.snapshot);
       try {
         const result = change();
-        if (JSON.stringify(this.snapshot).length > 4_000_000) throw new Error('Local task storage is full');
-        await this.options.persistence.save(copy(this.snapshot)); this.changed(); return result;
+        await this.persist(); this.changed(); return result;
       } catch (error) { this.snapshot = previous; throw error; }
     });
     this.writes = pending.catch(() => {}); return pending;

@@ -34,6 +34,8 @@ import { snapshotMobileDesktopView } from './mobileCapture';
 export type WindowSurface = { app: 'browser' | 'terminal' | 'files'; tag: number; width: number; height: number };
 export type DesktopSurface = { tag: number; width: number; height: number; input(input: MobileStreamInput, signal: AbortSignal): Promise<boolean> };
 
+type StorageNoticeKind = MissingSnapshotKind | 'task-owner';
+
 const { hostRevokers, retiredComputers, computers, taskStores, employeeTools,
   taskTools, sessionStores, missingSnapshots } = retainMobileRuntimeState('local-host:v1', () => ({
   hostRevokers: new Map<string, () => void>(),
@@ -43,9 +45,9 @@ const { hostRevokers, retiredComputers, computers, taskStores, employeeTools,
   employeeTools: new Map<string, import('./employeeTool').MobileEmployeeTool>(),
   taskTools: new Map<string, import('./provider').MobileCodexSession['taskTool']>(),
   sessionStores: new Map<string, Promise<NativeSessionStore>>(),
-  missingSnapshots: new Map<string, Set<MissingSnapshotKind>>(),
+  missingSnapshots: new Map<string, Set<StorageNoticeKind>>(),
 }));
-function rememberMissingSnapshot(key: string, kind: MissingSnapshotKind) {
+function rememberMissingSnapshot(key: string, kind: StorageNoticeKind) {
   const kinds = missingSnapshots.get(key) ?? new Set<MissingSnapshotKind>();
   kinds.add(kind); missingSnapshots.set(key, kinds);
 }
@@ -168,6 +170,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     return NativeTaskStore.open({ sessions: store, agentName:()=>runtime.state().assistant_name, reserveTicket:taskId=>employeeTools.get(key)?.reserveTicket?.(taskId) ?? Promise.resolve(null), persistence: await openNativeTaskPersistence(computerRef, kind => rememberMissingSnapshot(key, kind)), uuid: Crypto.randomUUID,
     canStart: () => AppState.currentState === 'active' && runtime.state().configured && runtime.state().provider_connected,
     beforeMutation: async () => { await requestNativeTaskNotificationPermission(); },
+    onUnavailableSavedTasks: () => rememberMissingSnapshot(key, 'task-owner'),
     ...notices, report: error => report?.({ operationId: 'nativeTasks', status: 503, error }),
   });
   })();
@@ -669,8 +672,12 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     dismissLocalToolApproval() { if (localApproval) store.decideToolApproval(localApproval.sessionId, localApproval.id, false); },
     releaseViewers: () => streams.releaseViewers(),
     get storageRecoveryNotice() {
-      const labels = [...(missingSnapshots.get(key) ?? [])].map(kind => ({ workspace: 'files', sessions: 'chats', tasks: 'tasks' })[kind]);
-      return labels.length ? `Saved ${labels.join(', ')} weren’t found on this device. Your settings have been kept.` : '';
+      const kinds = missingSnapshots.get(key);
+      const labels = [...(kinds ?? [])].filter(kind => kind !== 'task-owner')
+        .map(kind => ({ workspace: 'files', sessions: 'chats', tasks: 'tasks' })[kind]);
+      const missing = labels.length ? `Saved ${labels.join(', ')} weren’t found on this device. Your settings have been kept.` : '';
+      const unavailable = kinds?.has('task-owner') ? 'Some saved tasks are unavailable to this agent. The original records are still on this device.' : '';
+      return [missing, unavailable].filter(Boolean).join(' ');
     },
     dismissStorageRecoveryNotice() { missingSnapshots.delete(key); },
     setWindowSurface(value: WindowSurface | null) {
