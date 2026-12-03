@@ -2828,10 +2828,13 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       const inFlightKey = responseKey ?? response.notification.request.identifier;
       if (notificationResponsesInFlightRef.current.has(inFlightKey)) return;
       notificationResponsesInFlightRef.current.add(inFlightKey);
+      const isSuggestedReply = category === 'session_clarification' &&
+        /^reply_suggestion_[0-3]$/.test(response.actionIdentifier);
       const isNativeBackgroundAction = Platform.OS === 'ios' && responseKey &&
         (response.actionIdentifier === 'approve' || response.actionIdentifier === 'reject' ||
           (response.actionIdentifier === 'reply' && SharedKeychainModule?.pendingNotificationActions &&
-            !['local_chat_reply', 'tool_approval', 'tool_approval_resource'].includes(category))) &&
+            !['local_chat_reply', 'tool_approval', 'tool_approval_resource'].includes(category)) ||
+          (isSuggestedReply && SharedKeychainModule?.pendingNotificationActions)) &&
         SharedKeychainModule?.notificationApprovalDeadline && SharedKeychainModule.finishNotificationApproval;
       let waitingForScope = false;
       try {
