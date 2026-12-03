@@ -6,6 +6,7 @@ import { container } from 'tsyringe';
 import type { CreateTaskRequest, Task } from '@aglit-ai/types';
 import { importCodexHistory, type CodexHistorySnapshot } from '@aglit-ai/runtime-api/provider/codex-history-transfer';
 import { withColdCodexHistoryHome } from '@aglit-ai/runtime-api/provider/codex-history-custody';
+import { normalizeNativeRolloutPath } from '@aglit-ai/runtime-api/node/conversations/native-session-history';
 import { createNativeImportReader } from '@aglit-ai/runtime-api/provider/history-import';
 import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { writeSessionConfigFile, patchSessionConfigFile, getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
@@ -15,6 +16,7 @@ import { EmployeeManagementService } from '../agent/employee-management-service'
 import { TaskService } from '../task/task-service';
 import { TaskExecutionService } from '../task/task-execution-service';
 import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
+import { hasProviderInvocationOwnerForSession } from '../chat/chat-orchestrator-service';
 import { admitNativeSessionHistory, nativeHistoryExecutable, persistNativeSessionHistory, withNativeSessionHistory } from '../provider/codex-session-history';
 import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
 import { parseTaskReassignmentHistory, readReassignmentModel, SINGLE_STAGE_BYTES, STAGE_PART_BYTES,
@@ -116,7 +118,17 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
       // The source never committed, so this staged copy never owned the task.
       // Uploaded parts exist before anything is staged; drop them too.
       if (!saved) { removeParts(); return reply('missing'); }
-      if (saved.status === 'activating' || saved.status === 'activated') throw fail('The destination already owns this task');
+      if (saved.status === 'activated') throw fail('The destination already owns this task');
+      if (saved.status === 'activating') {
+        // A crash after the activation intent can precede actual run admission.
+        // Keep a possibly executing run on this device, and only return an
+        // activation that never acquired an execution record or a provider.
+        const runtime = container.resolve(DurableTaskRuntimeStore);
+        const runs = await tasks.listTaskRuns(body.task_id);
+        if (saved.activationRunId !== body.request_id || await runtime.get(body.request_id) ||
+            runs.some(run => run.id === body.request_id) || hasProviderInvocationOwnerForSession(body.request_id))
+          throw fail('The destination already owns this task');
+      }
       if (saved.status !== 'abandoned') {
         const staged = await tasks.getTaskForLifecycle(body.task_id);
         if (staged && (getTaskDefinitionEmployeeId(staged) !== employee.id || staged.chatSessionId !== body.request_id))
@@ -245,9 +257,12 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
             await scope.assertCurrent();
             // A native resume indexes the copied events without submitting a model turn.
             const result = await reader.request('thread/resume', {
-              threadId: fork.threadId, cwd: workingDirectory ?? scope.employeeRoot, excludeTurns: true,
+              threadId: fork.threadId, path: fork.rolloutPath,
+              cwd: workingDirectory ?? scope.employeeRoot, excludeTurns: true,
             });
-            if (result?.thread?.id !== fork.threadId || result.thread.path !== fork.rolloutPath)
+            const resumed = result?.thread;
+            if (resumed?.id !== fork.threadId || typeof resumed.path !== 'string' ||
+                normalizeNativeRolloutPath(resumed.path) !== fork.rolloutPath)
               throw fail('Destination native fork verification failed');
             await scope.assertCurrent();
           } finally {

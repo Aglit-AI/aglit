@@ -63,18 +63,18 @@ export interface NativeHistoryRuntimeBindings {
   acquireLiveHistoryLease(options: { sessionId: string; authorize(): Promise<Pick<CodexHistoryOwner, 'originalDeviceId' | 'employeeId' | 'agentName' | 'accountNamespace' | 'originalCodexHome'>> }): Promise<CodexHistoryOwner>;
 }
 
+// Codex on Windows may report the same absolute DOS path with its native prefix.
+// Keep all other spellings (including traversal and other namespaces) unchanged.
+export const normalizeNativeRolloutPath = (value: string): string =>
+  process.platform === 'win32' && value.startsWith('\\\\?\\') && /^[A-Za-z]:\\/.test(value.slice(4)) &&
+  !value.slice(4).split(/[\\/]/).some(part => part === '.' || part === '..')
+    ? value.slice(4) : value;
+
 /** Shared original-thread history coordinator; host capabilities admit ownership and native transport. */
 export function createNativeSessionHistoryRuntime(bindings: NativeHistoryRuntimeBindings) {
 const safeId = (id: string) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(id);
 const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 const scopeDenied = (message: string) => new NativeHistoryAccessError(message);
-// Codex on Windows may report the same absolute DOS path with its native prefix.
-// Keep all other spellings (including traversal and other namespaces) unchanged.
-const normalizeNativeRolloutPath = (value: string): string =>
-  process.platform === 'win32' && value.startsWith('\\\\?\\') && /^[A-Za-z]:\\/.test(value.slice(4)) &&
-  !value.slice(4).split(/[\\/]/).some(part => part === '.' || part === '..')
-    ? value.slice(4) : value;
-
 const readConfigValue = (text: string): Record<string, any> => {
   const value = JSON.parse(text);
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid native history metadata');

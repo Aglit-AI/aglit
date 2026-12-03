@@ -1713,6 +1713,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     let queuedMessageFinalized = false;
     let durableTaskProviderFailureFinalized = false;
     let terminalProviderFailureObserved = false;
+    let handoffBlockedReply: string | null = null;
     // Why the turn failed before a provider ran (model or account selection, setup).
     let handlerFailureDetail: string | null = null;
     let accountResolutionFailureProvider: Provider | undefined;
@@ -3199,7 +3200,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             buildProviderFallbackMessage(failureProvider, providerErrorDetailHint);
           const detail = failureAccountLabel && (terminalPolicyFailure || lastProviderErrorMessage)
             ? `${failureReason}\n\n${failureAccountLabel}` : failureReason;
-          const content = `${detail}\n\nNothing was changed. Send your message again to retry.`;
+          const content = handoffBlockedReply ?? `${detail}\n\nNothing was changed. Send your message again to retry.`;
           try {
             const previousFailure = internalDispatch && modelAccountUnavailable
               ? readRecentSessionTimelineEntries(sessionPath, { roles: ['user', 'assistant'], limit: 1 })[0]
@@ -3232,6 +3233,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           status === 'failed' &&
           terminalProviderFailureObserved &&
           !durableTaskProviderFailureFinalized &&
+          !handoffBlockedReply &&
           sessionConfigTaskId &&
           sessionConfigTaskRunId &&
           sessionConfigTaskRunOwnerId &&
@@ -5572,15 +5574,27 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             })
             .catch(err => {
               if (err?.code === 'task_reassigned') {
-                // The handoff owns the source run's transition. A fenced launch
-                // leaves undelivered input pending without recording a model failure.
-                safeWrite({
-                  type: 'session_stop',
-                  status: 'stopped',
-                  reason: 'task_reassigned',
-                  sessionId: actualSessionId,
-                  employeeId,
-                });
+                // The handoff owns the source run's transition. Explicit human
+                // input needs a visible outcome even if no provider could run.
+                if (isExplicitUserFollowUp && !internalDispatch) {
+                  handoffBlockedReply = sanitizeProviderErrorDetail(err.message) ??
+                    'The task handoff prevented this message from reaching the assistant.';
+                  terminalProviderFailureObserved = true;
+                  safeWrite({
+                    type: 'provider_error',
+                    message: handoffBlockedReply,
+                    sessionId: actualSessionId,
+                    employeeId,
+                  });
+                } else {
+                  safeWrite({
+                    type: 'session_stop',
+                    status: 'stopped',
+                    reason: 'task_reassigned',
+                    sessionId: actualSessionId,
+                    employeeId,
+                  });
+                }
                 void finalizeQueuedMessage('failed').finally(() => {
                   unregisterProviderInvocation(registryStreamId, { persist: false });
                   if (!res.writableEnded) res.end();
