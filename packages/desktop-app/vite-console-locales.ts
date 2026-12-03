@@ -1,10 +1,11 @@
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { build } from 'esbuild';
 import type { Plugin } from 'vite';
 
 const prefix = 'virtual:aglit-console-locale/';
-const sourceDirectory = path.resolve(__dirname, '../types/src/i18n');
+const sourceDirectory = fileURLToPath(new URL('../types/src/i18n', import.meta.url));
 const sourceEntry = path.join(sourceDirectory, 'translations/index.ts');
 
 type Translation = Record<string, unknown>;

@@ -56,5 +56,6 @@ export const fetchDeviceScopedMedia = async (
   // navigation owns any new device pairing.
   return requestScopedRemoteRaw({ deviceId }, path, {
     headers, signal, enrollmentOnly: deviceId !== selectedDeviceId,
+    cachedDevicePreview: isDeviceLatestFrameRequest(path) && target.searchParams.get('captureMode') === 'cached',
   });
 };
