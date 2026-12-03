@@ -6018,6 +6018,7 @@ type SharedDeviceList = {
   expiresAt: number;
   catalog: Promise<{ value: AccountDeviceCatalog; elapsedMs: number }>;
   roster?: ReturnType<typeof listAccountDevices>;
+  enrollment?: ReturnType<typeof listAccountDevices>;
   full?: ReturnType<typeof listAccountDevices>;
 };
 const sharedDeviceLists = new Map<string, SharedDeviceList>();
@@ -6349,7 +6350,7 @@ const listAccountDevices = async (
   c: WorkerContext,
   subject: AuthenticatedContextUser,
   entry: SharedDeviceList,
-  rosterOnly: boolean,
+  view: 'roster' | 'enrollment' | 'full',
 ) => {
   const catalogCached = Number.isFinite(entry.expiresAt);
   const { value: { devices: registrations, teams }, elapsedMs } = await entry.catalog;
@@ -6394,12 +6395,27 @@ const listAccountDevices = async (
     };
   };
 
-  if (rosterOnly) {
+  if (view === 'roster') {
     // Route an explicit employee link with the authorized registration.
     // The normal inventory will fill presence and trusted enrollment metadata.
     return {
       body: { success: true, devices: registrations.map(projectEmployee), totalDevices: registrations.length },
       timing: `employee_catalog;dur=${catalogMs}`,
+    };
+  }
+
+  const deviceIds = registrations.map(({ deviceId }) => deviceId);
+  const loadIdentities = () => Promise.all(deviceIds.map(deviceId => enrolledComputerIdentity(c.env, deviceId, { requireEnabled: true })));
+  const enrollmentFields = (identity: Awaited<ReturnType<typeof enrolledComputerIdentity>>) => ({
+    ...(identity ? { publicKey: identity.publicKey, publicKeyFingerprint: identity.publicKeyFingerprint } : {}),
+    owned: identity?.ownerUserId === subject.id,
+  });
+  if (view === 'enrollment') {
+    const identities = await loadIdentities();
+    const devices = registrations.map((device, index) => ({ ...projectEmployee(device), ...enrollmentFields(identities[index]) }));
+    return {
+      body: { success: true, devices, totalDevices: devices.length },
+      timing: `employee_catalog;dur=${catalogMs}, employee_enrollment;dur=${Math.round(performance.now() - detailsStartedAt)}`,
     };
   }
 
@@ -6421,13 +6437,12 @@ const listAccountDevices = async (
   };
 
   // These reads share the authorized catalog and do not depend on one another.
-  const deviceIds = registrations.map(({ deviceId }) => deviceId);
   const [telemetry, identities, ownerEmails] = await Promise.all([
     loadCurrentDeviceTelemetries(c.env, deviceIds).catch(error => {
       console.warn('[UserManagement] Device telemetry unavailable', { error: error instanceof Error ? error.message : String(error) });
       return new Map();
     }),
-    Promise.all(deviceIds.map(deviceId => enrolledComputerIdentity(c.env, deviceId, { requireEnabled: true }))),
+    loadIdentities(),
     readOwnerEmails(),
   ]);
   const now = Date.now();
@@ -6442,9 +6457,7 @@ const listAccountDevices = async (
     return {
       ...employee,
       employeeTeam: { ...employee.employeeTeam, ...(ownerEmail ? { ownerEmail } : {}) },
-      ...(identity ? { publicKey: identity.publicKey, publicKeyFingerprint: identity.publicKeyFingerprint } : {}),
-      // Enrolled by this account's own identity; another member's computer is never owned.
-      owned: identity?.ownerUserId === subject.id,
+      ...enrollmentFields(identity),
       agentEmailBoxes: device.agentEmailBoxes,
       ...(device.attachedDevices !== undefined ? { attachedDevices: device.attachedDevices } : {}),
       specs: device.specs,
@@ -6494,7 +6507,8 @@ app.get('/me/devices', requireAuth, async c => {
     }
 
     const subject = resolveCurrentDeviceSubject(c, authenticatedUser);
-    const rosterOnly = c.req.query('view') === 'roster';
+    const requestedView = c.req.query('view');
+    const view = requestedView === 'roster' || requestedView === 'enrollment' ? requestedView : 'full';
     const shareKey = JSON.stringify([authenticatedUser.id, subject.id, subject.email ?? null]);
     const now = Date.now();
     let shared = sharedDeviceLists.get(shareKey);
@@ -6516,10 +6530,9 @@ app.get('/me/devices', requireAuth, async c => {
       entry.catalog.then(() => { entry.expiresAt = Date.now() + DEVICE_LIST_SHARE_MS; },
         () => { if (sharedDeviceLists.get(shareKey) === entry) sharedDeviceLists.delete(shareKey); });
     }
-    const view = rosterOnly ? 'roster' : 'full';
     const entry = shared;
     if (!entry[view]) {
-      const projection = listAccountDevices(c, subject, entry, rosterOnly);
+      const projection = listAccountDevices(c, subject, entry, view);
       entry[view] = projection;
       void projection.catch(() => { if (entry[view] === projection) delete entry[view]; });
     }
