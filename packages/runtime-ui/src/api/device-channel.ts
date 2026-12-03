@@ -319,14 +319,22 @@ export async function deviceFetch(input: RequestInfo | URL, init?: RequestInit, 
   if (knownUpdate && knownUpdate.retryAt > Date.now()) {
     return desktopUpdateResponse(knownUpdate.retryAt - Date.now(), method);
   }
-  const measureRelay = (overChannel || DESKTOP_SIGNALING_PATH.test(path)) &&
+  const desktopSignaling = DESKTOP_SIGNALING_PATH.test(path);
+  const deviceAuth = method === 'GET' && /^\/remote-access\/api\/auth\/session\/?$/.test(path);
+  const startupRoute = deviceAuth ? 'device_auth'
+    : desktopSignaling && method === 'POST' && /\/(?:connect|sessions)\/?$/.test(path) ? 'stream_connect'
+    : desktopSignaling && method === 'POST' && /\/offer\/?$/.test(path) ? 'stream_offer'
+    : undefined;
+  const relayFamily = operationFamily ?? startupRoute;
+  const measureRelay = (overChannel || desktopSignaling || deviceAuth) &&
     (Boolean(operationFamily) || !/\/tools(?:\/|$)/.test(path));
   const start = performance.now();
   try {
     const response = overChannel ? await channelFetch(input, init) : await fetch(input, init);
     // Tool calls include the OpEx reporter itself. Keeping them out here avoids telemetry feedback.
     if (measureRelay) {
-      recordRelayTiming(path, performance.now() - start, response, operationFamily);
+      recordRelayTiming({ path, elapsedMs: performance.now() - start, result: response,
+        operationFamily: relayFamily, targetDeviceId: deviceId });
     }
     const retryDelay = deviceId ? readRelayDesktopUpdateDelay(response) : null;
     if (!deviceId || retryDelay === null) return response;
@@ -335,10 +343,11 @@ export async function deviceFetch(input: RequestInfo | URL, init?: RequestInit, 
     noteDesktopUpdate(deviceId, retryDelay, authGeneration);
     return desktopUpdateResponse(retryDelay, method);
   } catch (error) {
-    const timedOut = (operationFamily === 'tasks' || DESKTOP_SIGNALING_PATH.test(path)) &&
+    const timedOut = (operationFamily === 'tasks' || desktopSignaling || deviceAuth) &&
       signal?.aborted && signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError';
     if (measureRelay && (!signal?.aborted || timedOut)) {
-      recordRelayTiming(path, performance.now() - start, undefined, operationFamily, timedOut ? 'timeout' : undefined);
+      recordRelayTiming({ path, elapsedMs: performance.now() - start, operationFamily: relayFamily,
+        targetDeviceId: deviceId, failure: timedOut ? 'timeout' : undefined });
     }
     throw error;
   }

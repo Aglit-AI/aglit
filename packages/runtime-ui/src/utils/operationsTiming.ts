@@ -15,7 +15,10 @@ const queue: Array<{ deviceId: string; epoch: number; completed: number; event: 
 let flushTimer: ReturnType<typeof setTimeout> | undefined;
 let sending = false;
 let retryDelayMs = 8000;
-let relayErrorScope: { deviceId: string; epoch: number } | undefined;
+let relayCapabilities: { deviceId: string; epoch: number; errors: boolean; routes: boolean } | undefined;
+const legacyRelayVariants: Partial<Record<NonNullable<OperationsFeatureEvent['variant']>, OperationsFeatureEvent['variant']>> = {
+  device_auth: 'device', stream_connect: 'stream', stream_offer: 'stream',
+};
 
 function scheduleFlush() {
   if (sending || flushTimer || !queue.length) return;
@@ -24,18 +27,26 @@ function scheduleFlush() {
     sending = true;
     const { deviceId, cacheEpoch } = useRemoteScopeStore.getState();
     const now = performance.now();
-    const batch = queue.splice(0, 32).filter(item =>
+    const scopedEvents = queue.splice(0, 32).filter(item =>
       item.deviceId === deviceId && item.epoch === cacheEpoch && now - item.completed <= maxAgeMs);
-    const includeRelayErrors = relayErrorScope?.deviceId === deviceId && relayErrorScope?.epoch === cacheEpoch;
+    const capabilities = relayCapabilities?.deviceId === deviceId && relayCapabilities?.epoch === cacheEpoch
+      ? relayCapabilities : undefined;
+    // Use a legacy-safe batch to learn the host's schema. Keep cold-start
+    // route samples queued while the acknowledgement is in flight.
+    const legacyBatch = capabilities ? scopedEvents : scopedEvents.filter(({ event }) =>
+      !event.variant || !legacyRelayVariants[event.variant]);
+    const batch = legacyBatch.length ? legacyBatch : scopedEvents.slice(-1);
+    const deferred = scopedEvents.filter(item => !batch.includes(item));
     try {
       if (!deviceId || !batch.length) return;
       const { executeTool } = await import('../hooks/useToolsAPI');
       const reply = await executeTool({
         toolName: 'p1_employee',
         deviceId,
-        args: { action: 'record_operations', events: batch.map(({ event: { status, ...event }, completed }) => ({
-          ...event, ...(includeRelayErrors && status != null ? { status } : {}),
-          outcome: !includeRelayErrors && event.outcome === 'network_error' ? 'unhealthy' : event.outcome,
+        args: { action: 'record_operations', events: batch.map(({ event: { status, variant, ...event }, completed }) => ({
+          ...event, ...(capabilities?.errors && status != null ? { status } : {}),
+          variant: variant && !capabilities?.routes ? legacyRelayVariants[variant] ?? variant : variant,
+          outcome: !capabilities?.errors && event.outcome === 'network_error' ? 'unhealthy' : event.outcome,
           age_ms: Math.floor(now - completed),
         })) },
         persistExecution: false,
@@ -44,15 +55,20 @@ function scheduleFlush() {
       });
       if (!reply.success) throw new Error('System reporting unavailable');
       // Acknowledge support before sending fields older device runtimes reject.
-      relayErrorScope = reply.data?.supports_relay_errors ? { deviceId, epoch: cacheEpoch } : undefined;
+      relayCapabilities = {
+        deviceId, epoch: cacheEpoch,
+        errors: reply.data?.supports_relay_errors === true,
+        routes: reply.data?.supports_relay_routes === true,
+      };
+      queue.unshift(...deferred);
       retryDelayMs = 8000;
     } catch {
-      relayErrorScope = undefined;
+      relayCapabilities = undefined;
       // Recover observations captured during an outage. The batch IDs make a retry idempotent.
-      queue.unshift(...batch);
-      if (queue.length > 128) queue.splice(128);
+      queue.unshift(...scopedEvents);
       retryDelayMs = Math.min(retryDelayMs * 2, 60_000);
     } finally {
+      if (queue.length > 128) queue.splice(128);
       sending = false;
       scheduleFlush();
     }
@@ -60,12 +76,21 @@ function scheduleFlush() {
 }
 
 const relaySampleTime = new Map<string, number>();
-export function recordRelayTiming(
-  path: string, elapsedMs: number, result?: Response, operationFamily?: 'tasks', failure?: 'timeout',
-) {
+let relaySampleScope: string | undefined;
+export function recordRelayTiming({
+  path, elapsedMs, result, operationFamily, failure, targetDeviceId,
+}: {
+  path: string;
+  elapsedMs: number;
+  result?: Response;
+  operationFamily?: 'tasks' | 'device_auth' | 'stream_connect' | 'stream_offer';
+  failure?: 'timeout';
+  targetDeviceId?: string;
+}) {
   if (!active()) return;
   const { deviceId, cacheEpoch } = useRemoteScopeStore.getState();
-  if (!deviceId || queue.length >= 125 || document.visibilityState !== 'visible') return;
+  if (!deviceId || (targetDeviceId && targetDeviceId !== deviceId) ||
+      queue.length >= 125 || document.visibilityState !== 'visible') return;
   const family = operationFamily ?? (path.includes('/remote-desktop/') ? 'stream'
     : /\/(?:active-sessions|approval-oversight)/.test(path) ? 'notifications'
     : path.includes('/chats') ? 'chat'
@@ -74,6 +99,11 @@ export function recordRelayTiming(
   const outcome = failure ?? (ok ? 'healthy' : !result || result.status === 0 ? 'network_error' :
     result.status === 504 || result.status === 524 ? 'timeout' : 'unhealthy');
   // Bound background polling traffic while retaining terminal errors.
+  const scope = JSON.stringify([deviceId, cacheEpoch]);
+  if (relaySampleScope !== scope) {
+    relaySampleScope = scope;
+    relaySampleTime.clear();
+  }
   if (ok && now - (relaySampleTime.get(family) ?? -Infinity) < 5000) return;
   if (ok) relaySampleTime.set(family, now);
   const add = (operation: Operation, ms: number, status?: number) => {

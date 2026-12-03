@@ -138,7 +138,7 @@ $defs:
       outcome: {type: string, enum: [healthy, unhealthy, network_error, timeout]}
       age_ms: {type: integer, minimum: 0, maximum: 600000}
       status: {type: integer, minimum: 400, maximum: 599, description: HTTP status for a failed browser relay response.}
-      variant: {type: string, enum: [cached, fresh, chat, stream, tasks, notifications, tools, device]}
+      variant: {type: string, enum: [cached, fresh, chat, stream, tasks, notifications, tools, device, device_auth, stream_connect, stream_offer]}
   RecordOperationsOutput:
     type: object
     additionalProperties: false
@@ -147,6 +147,7 @@ $defs:
       success: {type: boolean, const: true}
       action: {type: string, const: record_operations}
       supports_relay_errors: {type: boolean, const: true}
+      supports_relay_routes: {type: boolean, const: true}
   FleetHealthDevice:
     type: object
     additionalProperties: false
