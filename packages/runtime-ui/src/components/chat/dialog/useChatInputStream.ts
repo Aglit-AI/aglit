@@ -76,7 +76,6 @@ export const useChatInputStream = (
     effectiveModel,
     resolvedApiAgent,
     markSessionActive,
-    endedSessionsMap,
     updateAwaitingUserMessageState,
     providerQuotaDialog,
     providerQuotaDialogOpen,
@@ -198,7 +197,9 @@ export const useChatInputStream = (
         reportDeliveryFailure({ reason: 'The computer for this chat could not be resolved.' });
         return;
       }
-      const isKnownEndedSession = Boolean(activeSessionId && endedSessionsMap[activeSessionId]);
+      const isKnownEndedSession = Boolean(
+        activeSessionId && useSessionStreamingStore.getState().endedSessions[activeSessionId]
+      );
       const isKnownStoppedSession = Boolean(
         activeSessionId && storeActiveSession?.status === 'stopped'
       );
@@ -378,7 +379,7 @@ export const useChatInputStream = (
         normalizeSessionId(initialSession?.id) ??
         null;
 
-      if (existingSessionId && endedSessionsMap[existingSessionId]) {
+      if (existingSessionId && useSessionStreamingStore.getState().endedSessions[existingSessionId]) {
         const existingConversation = useSessionConversationStore
           .getState()
           .getConversation(existingSessionId, conversationScope);
@@ -1141,7 +1142,6 @@ export const useChatInputStream = (
       effectiveModel,
       resolvedApiAgent,
       markSessionActive,
-      endedSessionsMap,
       updateAwaitingUserMessageState,
       providerQuotaDialog,
       providerQuotaDialogOpen,
