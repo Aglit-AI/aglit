@@ -590,10 +590,15 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
             if (!events.length) {
               try { error = JSON.parse(output)?.error; format = 'json'; } catch { /* Body is opaque. */ }
             }
-            const kind = error?.response?.error?.type ?? error?.error?.type ?? error?.type;
+            const detail = error?.response?.error ?? error?.error ?? error;
             const known = ['UnsupportedParamsError', 'BadRequestError', 'AuthenticationError', 'PermissionDeniedError',
-              'NotFoundError', 'RateLimitError', 'APIConnectionError', 'Timeout', 'InternalServerError'];
-            throw Error(`Model test failed (HTTP ${result.response.status}, format=${format}, completed=${completed}, replyLength=${reply.length}, error=${known.includes(kind) ? kind : 'unclassified'})`);
+              'NotFoundError', 'RateLimitError', 'APIConnectionError', 'Timeout', 'InternalServerError',
+              'team_quota_exhausted', 'team_user_quota_exhausted', 'team_pool_unavailable', 'team_pool_device_unreachable',
+              'team_pool_catalog_unavailable', 'team_pool_not_hosted', 'team_device_unavailable'];
+            const kind = [detail?.code, detail?.type].find(value => known.includes(value)) ?? 'unclassified';
+            const retryAfter = result.response.headers.get('retry-after');
+            const retry = retryAfter && /^\d{1,6}$/.test(retryAfter) ? ', retryAfterSeconds=' + retryAfter : '';
+            throw Error(`Model test failed (HTTP ${result.response.status}, format=${format}, completed=${completed}, replyLength=${reply.length}, error=${kind}${retry})`);
           }
           return { model: input.model_id, connection_id: input.connection_id || null, provider_status: result.response.status, reply_verified: true, completed };
         } finally { await result.release(); }
