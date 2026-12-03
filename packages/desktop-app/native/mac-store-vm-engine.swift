@@ -434,7 +434,23 @@ func recoverFailedImport(_ request: [String:String]) throws {
     emit("image-recovered")
 }
 
-func importVendorImage(_ request: [String:String]) throws {
+// Read one immutable OCI layer from the original parent. The exact size and
+// both hashes still come from the separately admitted manifest.
+func readStreamedImageLayer(_ count: Int) throws -> Data {
+    var data = Data(count:count)
+    try data.withUnsafeMutableBytes { (buffer:UnsafeMutableRawBufferPointer) in
+        var offset = 0
+        while offset < count {
+            let received = Darwin.read(STDIN_FILENO,buffer.baseAddress!.advanced(by:offset),count - offset)
+            if received < 0 && errno == EINTR { continue }
+            try require(received > 0,.input)
+            offset += received
+        }
+    }
+    return data
+}
+
+func importVendorImage(_ request: [String:String], streamed: Bool) throws {
     try parentContext(); let image = try vendorImage(request["imageDigest"])
     guard let vmId = request["vmId"], let directory = request["vmDirectory"] else { throw EngineFailure.input }
     let root = try customerVmRoot()
@@ -453,7 +469,7 @@ func importVendorImage(_ request: [String:String]) throws {
     let originalParent = getppid()
     func live() throws {
         try require(getppid() == originalParent,.context)
-        var current = stat(), control = pollfd(fd:STDIN_FILENO,events:Int16(POLLIN | POLLHUP),revents:0)
+        var current = stat(), control = pollfd(fd:STDIN_FILENO,events:streamed ? 0 : Int16(POLLIN),revents:0)
         try require(lstat(directory,&current) == 0 && current.st_dev == info.st_dev && current.st_ino == info.st_ino && current.st_uid == getuid() && current.st_mode & 0o077 == 0,.custody)
         try require(poll(&control,1,0) >= 0 && control.revents == 0,.input)
     }
@@ -484,9 +500,9 @@ func importVendorImage(_ request: [String:String]) throws {
         try autoreleasepool {
             try live()
             guard let expected = layer["digest"] as? String, matches(expected,"^sha256:[a-f0-9]{64}$"), let count = layer["size"] as? NSNumber, CFGetTypeID(count) != CFBooleanGetTypeID(), count.int64Value > 0, count.int64Value <= 536_870_912, let type = layer["mediaType"] as? String else { throw EngineFailure.configuration }
-            let blob = try Held(source + "/" + String(expected.dropFirst(7)) + ".blob",maximum:count.int64Value)
-            defer { close(blob.fd) }
-            let compressed = try blob.bytes(maximum:Int(count.int64Value))
+            let blob = streamed ? nil : try Held(source + "/" + String(expected.dropFirst(7)) + ".blob",maximum:count.int64Value)
+            defer { if let blob { close(blob.fd) } }
+            let compressed = try blob?.bytes(maximum:count.intValue) ?? readStreamedImageLayer(count.intValue)
             try require(compressed.count == count.intValue && digest(compressed) == String(expected.dropFirst(7)),.custody); totalCompressed += count.int64Value
             if index == 0 {
                 try require(type == "application/vnd.cirruslabs.tart.config.v1" && compressed.count == image.configLayerBytes,.configuration)
@@ -504,9 +520,11 @@ func importVendorImage(_ request: [String:String]) throws {
                     while at < raw.count { let count = pwrite(disk,raw.baseAddress!.advanced(by:at),raw.count-at,off_t(offset + Int64(at))); if count < 0 && errno == EINTR { continue }; try require(count > 0,.custody); at += count }
                 }; offset += Int64(size)
             }
-            try blob.unchanged(); try manifest.unchanged(); try live()
+            try blob?.unchanged(); try manifest.unchanged(); try live()
         }
     }
+    if streamed { try require(try readStreamedImageLayer(1) == Data([10]),.input) }
+    try live()
     try require(offset == image.diskFileBytes && totalCompressed == image.compressedBytes && fsync(disk) == 0,.configuration)
     guard let hardware else { throw EngineFailure.configuration }
     var random = [UInt8](repeating:0,count:5); try require(SecRandomCopyBytes(kSecRandomDefault,random.count,&random) == errSecSuccess,.configuration)
@@ -798,14 +816,17 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
                 try require(request["kind"] == "aglit-mac-store-image-recovery-v1")
                 try recoverFailedImport(request); return
             }
-            if CommandLine.arguments[1] == "--import-image" {
+            let streamed = CommandLine.arguments[1] == "--import-streamed-image"
+            if CommandLine.arguments[1] == "--import-image" || streamed {
                 var keys: Set<String> = ["kind","vmId","vmDirectory","imageDigest","bootstrapArchiveSha256"]
 #if AGLIT_DIRECT_DESKTOP_VM
                 keys.formUnion(["cpuCount","memoryBytes"])
+#else
+                try require(!streamed)
 #endif
                 let request = try frame(input(),keys:keys)
                 try require(request["kind"] == "aglit-mac-store-image-import-v1" && matches(request["bootstrapArchiveSha256"]!,"^[a-f0-9]{64}$"))
-                try importVendorImage(request); return
+                try importVendorImage(request,streamed:streamed); return
             }
 #if AGLIT_DIRECT_DESKTOP_VM
             if CommandLine.arguments[1] == "--inspect" {

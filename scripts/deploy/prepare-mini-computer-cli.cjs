@@ -194,7 +194,10 @@ function prepareBootstrapArchive(output, options = {}) {
   const contract = require('../../packages/host-setup-shared/src/contracts/customer-cli-bootstrap.cjs');
   const archive = path.join(output,contract.archiveName);
   const python = options.python ?? process.env.PYTHON ?? 'python3';
-  execFileSync(python,['-I','-c',String.raw`import os,sys,zipfile,stat,re
+  if(options.packagedTree){
+    const {archive:bytes}=require('../../packages/host-setup-shared/src/contracts/desktop-mac-cli-bootstrap.cjs').createDesktopMacCliBootstrap(stage);
+    fs.writeFileSync(archive,bytes,{flag:'wx',mode:0o600});
+  }else execFileSync(python,['-I','-c',String.raw`import os,sys,zipfile,stat,re
 root,out=sys.argv[1:];files=[]
 if os.name=='nt':
  assert all(re.match(r'^[A-Za-z]:\\',p) and os.path.realpath(p)==p for p in (root,out))
@@ -216,7 +219,7 @@ with zipfile.ZipFile(out,'x',compression=zipfile.ZIP_DEFLATED,compresslevel=6) a
   const manifest = path.join(output,contract.descriptorName);fs.writeFileSync(manifest,JSON.stringify(descriptor)+'\n',{flag:'wx',mode:0o600});
   return {archive,manifest,descriptor};
 }
-function hostCliBootstrapInputFingerprint(sourceRoot, desktop = false) {
+function hostCliBootstrapInputFingerprint(sourceRoot, desktop = false, packagedTree = false) {
   const root=fs.realpathSync(sourceRoot), fingerprint=crypto.createHash('sha256');
   const producer=desktop?'packages/desktop-app/package.json':toolchainPath()+'/package.json';
   const paths=['packages/cli/bin','packages/cli/src','packages/cli/package.json','packages/cli/README.md',producer,'packages/host-setup-shared/package.json','package.json','pnpm-lock.yaml',
@@ -229,18 +232,19 @@ function hostCliBootstrapInputFingerprint(sourceRoot, desktop = false) {
     if(stat.isDirectory())for(const name of fs.readdirSync(file).sort())capture(relative+'/'+name);
     else {if(!stat.isFile()||stat.size>8*1024**2)throw Error('Bounded CLI source required');fingerprint.update(relative+'\0');fingerprint.update(fs.readFileSync(file));}
   }
+  if(packagedTree) paths.push('packages/host-setup-shared/src/contracts/desktop-mac-cli-bootstrap.cjs');
   for(const relative of paths)capture(relative);
   return fingerprint.digest('hex');
 }
-function prepareHostCliBootstrap(sourceRoot, {desktop=false} = {}) {
+function prepareHostCliBootstrap(sourceRoot, {desktop=false,packagedTree=false} = {}) {
   const root=fs.realpathSync(sourceRoot);
   if(root!==fs.realpathSync(path.resolve(__dirname,'../..')))throw Error('Original Host bootstrap source required');
-  const archiveOptions=desktop?{dependencies:path.join(root,'packages/cli'),dependencyRoot:root}:{};
+  const archiveOptions=desktop?{dependencies:path.join(root,'packages/cli'),dependencyRoot:root,packagedTree}:{};
   const packageRoot=require('./pipeline-package-root.cjs').pipelinePackageRoot(root);
   // Node's Windows package-import resolver cannot load npm/chalk under the long
   // source projection path. Keep the full fingerprint in a fixed native cache.
   const cache=process.platform==='win32'?path.join(require('node:os').homedir(),'.aglit-ai','pipelines','host-cli-bootstrap'):path.join(packageRoot,'artifacts','host-cli-bootstrap');
-  const output=path.join(cache,hostCliBootstrapInputFingerprint(root,desktop));
+  const output=path.join(cache,hostCliBootstrapInputFingerprint(root,desktop,packagedTree));
   const contract=require('../../packages/host-setup-shared/src/contracts/customer-cli-bootstrap.cjs');
   let prepared;
   if(fs.existsSync(output)) {
@@ -258,7 +262,8 @@ function prepareHostCliBootstrap(sourceRoot, {desktop=false} = {}) {
     const qualification=path.join(path.dirname(output),'q-'+crypto.randomUUID());
     const qualified=prepareBootstrapArchive(qualification,archiveOptions);
     try {
-      if(!fs.readFileSync(qualified.archive).equals(bytes)||JSON.stringify(qualified.descriptor)!==JSON.stringify(descriptor))
+      if(!fs.readFileSync(qualified.archive).equals(bytes)||JSON.stringify(qualified.descriptor)!==JSON.stringify(descriptor)||
+      packagedTree&&!require('../../packages/host-setup-shared/src/contracts/desktop-mac-cli-bootstrap.cjs').createDesktopMacCliBootstrap(path.join(output,'stage')).archive.equals(bytes))
         throw Error('Cached CLI bootstrap differs from qualified public inputs; preserved');
     } finally {
       // Preparation returned only after its finite native readers joined.
@@ -281,6 +286,8 @@ function prepareHostCliBootstrap(sourceRoot, {desktop=false} = {}) {
     // Only this exact, fully qualified archive avoids a meaningless compressed
     // byte scan. All CLI source and vendor members were inspected above.
     verifiedResource:(name,bytes)=>name===contract.archiveName&&Buffer.isBuffer(bytes)&&bytes.length===prepared.descriptor.archiveBytes&&crypto.createHash('sha256').update(bytes).digest('hex')===prepared.descriptor.archiveSha256,
-    resources:[{from:prepared.archive,to:contract.archiveName},{from:prepared.manifest,to:contract.descriptorName}]};
+    resources:[packagedTree
+      ? {from:path.join(output,'stage'),to:require('../../packages/host-setup-shared/src/contracts/desktop-mac-cli-bootstrap.cjs').desktopCliTreeName}
+      : {from:prepared.archive,to:contract.archiveName},{from:prepared.manifest,to:contract.descriptorName}]};
 }
 module.exports = {prepareMiniComputerCli,prepareBootstrapArchive,prepareHostCliBootstrap,hostCliBootstrapInputFingerprint,bootstrapDependencies};

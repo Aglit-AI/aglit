@@ -43,6 +43,12 @@ def package_member(name):
     for prefix in ('Contents/Resources/open-computer-use/', 'resources/open-computer-use/'):
         if logical.startswith(prefix):
             return 'open-computer-use', logical[len(prefix):]
+    # npm ships its bundled node_modules inside the registry tarball. This
+    # exact packaging role proves those bytes against npm's archive, including
+    # when a bundled dependency is absent from the top-level lockfile.
+    bootstrap = 'Contents/Resources/customer-cli-bootstrap/node_modules/npm/'
+    if logical.startswith(bootstrap):
+        return 'npm', logical[len(bootstrap):]
     positions = [at for at, part in enumerate(parts) if part == 'node_modules']
     if not positions:
         return None

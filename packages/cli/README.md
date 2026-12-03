@@ -301,6 +301,7 @@ approve automatic sign-in in the VM, or select the verified Windows ISO.
 aglit vm list
 aglit vm init
 aglit vm init --new --name "Design"
+aglit vm init --new --name "Design" --disk-gb 64
 aglit vm VM_ID init
 aglit vm start VM_ID
 aglit vm view VM_ID
@@ -313,6 +314,12 @@ aglit vm stop VM_ID
   reuses the VM when the profile contains exactly one. Use `--name` to name the
   first VM or `--new --name NAME` to add another. Repeating the same new name
   resumes that VM. With several VMs, use `aglit vm VM_ID init`.
+- On macOS, pass `--disk-gb 64` when creating a VM to use a 64 GB virtual
+  disk. The default is 100 GB. Choose a whole number from 64 to 1024. Use
+  the same size when retrying a named creation. Desktop streams a fresh macOS
+  image into the VM disk, so it does not need room for a second copy of the
+  download. Provisioning still checks free space before importing and growing
+  the disk.
 - `aglit vm VM_ID init` starts the specified VM if necessary and runs its
   guest setup. It uses the existing guest installation, enrollment and
   supported permissions. If setup needs attention, open the VM console and
