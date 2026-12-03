@@ -15,6 +15,7 @@ import { REQUIRED_SYNCED_PROJECT_ARGUMENT } from './employee-task-project-bindin
 import { readTaskReassignment } from './task-reassignment-state';
 import { reassignedTaskCancelId } from '../agent/delegated-task-cancel';
 import { PRIVATE_EMPLOYEE_TASK_APPROVAL_META, TEAMMATE_APPROVAL_ACTIONS } from '../task/teammate-approval-authority';
+import { PRIVATE_TASK_CONTINUATION_EMPLOYEE_META } from '../chat/task-continuation-author';
 
 export type PrivateEmployee = {
   employeeId: string; name: string; deviceId: string; fingerprint?: string; local: boolean;
@@ -183,6 +184,9 @@ export async function executePrivateEmployeeTool(storage: FileStorageManager, em
     context.employeeId && context.sessionId
     ? { [PRIVATE_EMPLOYEE_TASK_APPROVAL_META]: { employeeId: context.employeeId, sessionId: context.sessionId } }
     : undefined;
+  const continuationAuthor = name === 'p1_task' && args.action === 'continue' && context.employeeId
+    ? { [PRIVATE_TASK_CONTINUATION_EMPLOYEE_META]: context.employeeId }
+    : undefined;
   // Older receivers reject the unknown argument rather than silently ignore
   // the required project in the signed metadata and launch from a fallback.
   if (scopedProject) forwarded[REQUIRED_SYNCED_PROJECT_ARGUMENT] = true;
@@ -195,6 +199,7 @@ export async function executePrivateEmployeeTool(storage: FileStorageManager, em
         ...(scopedProject ? { privateEmployeeTaskProject: scopedProject } : {}),
       } } : delegatedCancel ? { _meta: delegatedCancel } : {}),
       ...(delegatedApproval ? { _meta: delegatedApproval } : {}),
+      ...(continuationAuthor ? { _meta: continuationAuthor } : {}),
       params: { name, arguments: forwarded },
     }, context.abortSignal, team, employee.name);
   if (reply.error) throw Error(typeof reply.error.message === 'string' ? reply.error.message : 'Private employee tool failed');

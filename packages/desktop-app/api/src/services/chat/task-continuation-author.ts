@@ -1,5 +1,7 @@
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 
+export const PRIVATE_TASK_CONTINUATION_EMPLOYEE_META = 'privateTaskContinuationEmployeeId';
+
 export type TaskContinuationAuthor = {
   kind: 'agent';
   id: string;
