@@ -50,7 +50,8 @@
     }
   },
   "include": [
-    "src"
+    "src",
+    "../runtime-ui/src/i18n/console-locales.d.ts"
   ],
   "exclude": [
     "../shared-ui",

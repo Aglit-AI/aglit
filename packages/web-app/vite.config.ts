@@ -1,5 +1,6 @@
 import { buildHomeStructuredData, homeMarketing, webMarketingHeadline } from './src/content/marketingSeo.ts';
 import react from '@vitejs/plugin-react-swc';
+import { consoleLocales } from '../desktop-app/vite-console-locales';
 import { publicWebEnvironmentPlugin } from './scripts/public-web-environment-plugin';
 import { buildProvenancePlugin } from './scripts/build-provenance-plugin';
 import { outputDirectory, viteCacheDirectory } from './scripts/web-output-paths.cjs';
@@ -88,7 +89,7 @@ export default defineConfig(({ mode, command }) => {
   ...worktreeViteConfig,
   cacheDir: viteCacheDirectory('website'),
   logLevel: 'warn', // Only show warnings and errors, hide transformation logs
-  plugins: [devFlipResilience(), lastGoodModules({ name: 'website' }), {
+  plugins: [consoleLocales(), devFlipResilience(), lastGoodModules({ name: 'website' }), {
     name: 'home-marketing-metadata',
     transformIndexHtml: {
       order: 'pre',
