@@ -4,7 +4,8 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {spawnSync,execFileSync}=require('node:child_process');
 const {privateJson,stagingServerRuntime,requireOpenOrangeNode,ORIGIN}=require('./runtime.cjs');
 const {readSharedEngine,probeSharedEngine}=require('./open-orange.cjs');
-const STAGING_ARTIFACT_UPLOAD_TIMEOUT_MS=10*60*1000;
+// A relayed Staging upload can outlast ten minutes while still making progress.
+const STAGING_ARTIFACT_UPLOAD_TIMEOUT_MS=20*60*1000;
 const quote=value=>"'"+value.replaceAll("'","'\\''")+"'";
 function validateTarget(value){
  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Explicit staging target required');
