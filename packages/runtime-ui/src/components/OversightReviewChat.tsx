@@ -48,7 +48,7 @@ async function readReviewTimeline({ deviceId, employeeId, sessionId }: ReviewCha
   for (;;) {
     const { success, conversation } = await runtimeAPI.instance.getChat(sessionId, employeeId, {
       includeMessages: true, includeToolExecutions: false, messageLimit: 50, messageOffset, messageCursor,
-    }, deviceId, { signal, revalidateAuthorization: true, timeoutMs: 10_000 });
+    }, deviceId, { signal, revalidateAuthorization: true, notificationRead: true, timeoutMs: 10_000 });
     if (success === false || !conversation || conversation.id !== sessionId ||
         conversation.employeeId !== employeeId || conversation.sessionContext?.deviceId !== deviceId) {
       throw new Error('The original chat could not be verified.');

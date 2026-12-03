@@ -98,7 +98,7 @@ function useNotificationChatScreen(scope: ChatScope, enabled: boolean) {
 export async function readChatActivity(scope: ChatScope, signal?: AbortSignal): Promise<string> {
   const response = await runtimeAPI.instance.getChat(scope.sessionId, scope.employeeId,
     { includeMessages: false, includeToolExecutions: false }, scope.deviceId,
-    { signal, timeoutMs: 8_000, revalidateAuthorization: true });
+    { signal, timeoutMs: 8_000, revalidateAuthorization: true, notificationRead: true });
   const chat = response.conversation;
   if (response.success === false || !chat || chat.id !== scope.sessionId) throw new Error('The chat could not be checked.');
   const value = chat.lastActivity;

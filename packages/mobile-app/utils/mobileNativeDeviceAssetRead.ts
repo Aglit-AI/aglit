@@ -1,6 +1,6 @@
 import schema from '@aglit-ai/types/schema/mobile-native-device-asset-read.schema.json';
 import recentSchema from '@aglit-ai/types/schema/mobile-native-device-recent-chats.schema.json';
-import { privateAssetRequest, createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
+import { parseSessionAssetReference, privateAssetRequest, createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
 import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } from './verifiedMobileDeviceRequest';
 export type { NativeDeviceAssetContext } from './verifiedMobileDeviceRequest';
 const denied = (message: string, status = 403) => Object.assign(new Error(message), { status });
@@ -138,14 +138,20 @@ export async function readMobileNativeDeviceRequest(
   } else {
     const path = value.path as string;
     const url = new URL(path, context.runtimeBaseUrl);
-    const keys = [...url.searchParams.keys()];
+    const keys: string[] = [];
+    url.searchParams.forEach((_value, name) => keys.push(name));
+    const employeeId = url.searchParams.get('employeeId');
+    const reference = parseSessionAssetReference(path.slice('/remote-access/api'.length));
+    const desktopPreview = reference.sessionId === 'device-latest-frame';
     if (url.origin !== new URL(context.runtimeBaseUrl).origin || url.hash ||
         url.searchParams.get('deviceId') !== deviceId ||
         new Set(keys).size !== keys.length ||
-        (url.searchParams.has('employeeId') && url.searchParams.get('employeeId') !== 'root-agent') ||
+        (employeeId !== null && (!identifier(employeeId) || employeeId !== reference.employeeId)) ||
         keys.some(key =>
           !['deviceId', 'employeeId', 'workspaceId', 'devicePreviewVersion', 't', 'captureMode'].includes(key)) ||
-        (url.searchParams.has('captureMode') && url.searchParams.get('captureMode') !== 'cached')) throw denied('invalid_asset_request', 400);
+        (url.searchParams.has('captureMode') && url.searchParams.get('captureMode') !== 'cached') ||
+        (desktopPreview && (reference.assetPath.join('/') !== 'desktop/latest.png' ||
+          (reference.employeeId && reference.employeeId !== 'root-agent')))) throw denied('invalid_asset_request', 400);
     const assetRequest = privateAssetRequest('GET', path);
     if (assetRequest.method !== 'POST' || !assetRequest.path.startsWith('/remote-access/api/assets/read?') ||
         !/\.(?:png|jpe?g|webp|gif)$/i.test(url.pathname)) throw denied('invalid_asset_request', 400);

@@ -73,7 +73,7 @@ function readPendingRequest(row: OversightItem, fresh = false): Promise<PendingR
   const scope = { deviceId, employeeId, sessionId };
   const promise = runtimeAPI.instance.getChat(sessionId, employeeId,
     { includeMessages: false, includeToolExecutions: true, toolExecutionLimit: 1 }, deviceId,
-    { revalidateAuthorization: true, timeoutMs: 10_000 })
+    { revalidateAuthorization: true, notificationRead: true, timeoutMs: 10_000 })
     .then(response => {
       const chat = response.conversation;
       if (response.success === false || !chat) throw new Error('The original chat could not be verified.');

@@ -2,6 +2,7 @@ import {
   createRemoteFrameDecoder, decryptPayload, deriveAESKey, generateNonce, isEncryptedEnvelope,
   prepareEncryptedRemoteSessionRequest, prepareSignedRemoteSessionRequest, signRaw,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
+import { buildRuntimeApiPath, RuntimeApiEndpoint } from '@aglit-ai/types';
 import * as ExpoCrypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { mobileDeviceIdentityStorageKey } from './mobileDeviceIdentity';
@@ -147,7 +148,8 @@ export async function performVerifiedMobileDeviceRequest(
   assertCurrent();
   const url = new URL(request.path, context.runtimeBaseUrl);
   if (url.origin !== new URL(context.runtimeBaseUrl).origin || url.hash || url.searchParams.get('deviceId') !== deviceId) throw denied('invalid_device_request', 400);
-  if (!session?.sessionToken || !session.serverPublicKey) throw denied('verified_device_session_required', 401);
+  const serverPublicKey = session?.serverPublicKey;
+  if (!session?.sessionToken || !serverPublicKey) throw denied('verified_device_session_required', 401);
   if (session.verifiedAccountId !== context.accountId ||
       !/^[0-9a-f]{64}$/.test(session.verifiedIdentityFingerprint ?? '')) throw denied('verified_device_session_required');
   // Identity fingerprints are public, non-authenticated pins. Read physically through
@@ -157,7 +159,12 @@ export async function performVerifiedMobileDeviceRequest(
     assertCurrent();if(value!==session.verifiedIdentityFingerprint)throw denied('verified_device_session_required');return value;
   });
   const transportUrl = new URL(request.path, context.runtimeBaseUrl).toString();
-  if (receive && (request.method !== 'POST' || !url.pathname.endsWith('/models/responses')))
+  let queryCount = 0;
+  url.searchParams.forEach(() => { queryCount++; });
+  const notificationSnapshot = request.method === 'GET' &&
+    url.pathname === buildRuntimeApiPath(RuntimeApiEndpoint.ACTIVE_CHATS_STREAM, {}, 'remote') &&
+    queryCount === 2 && url.searchParams.get('todoAttention') === 'true';
+  if (receive && !notificationSnapshot && (request.method !== 'POST' || !url.pathname.endsWith('/models/responses')))
     throw denied('invalid_device_stream_request', 400);
   const prepare = request.method === 'GET' ? prepareSignedRemoteSessionRequest : prepareEncryptedRemoteSessionRequest;
   const preparationStarted=Date.now();
@@ -169,7 +176,7 @@ export async function performVerifiedMobileDeviceRequest(
   const prepared = (()=>{try{const result=prepare(request.body ?? {}, {
     requestContext: { method: request.method, path: transportUrl },
     signing: context.signing,
-    encryption: { ...context.encryption, serverPublicKeyBase64: session.serverPublicKey },
+    encryption: { ...context.encryption, serverPublicKeyBase64: serverPublicKey },
     remoteSessionToken: session.sessionToken,
     headers: request.sessionId
       ? { ...context.headers, 'x-aglit-runtime-session-id': request.sessionId }
@@ -217,10 +224,11 @@ export async function performVerifiedMobileDeviceRequest(
     }
     if (receive) {
       const privateKey = context.encryption.privateKeyBase64;
-      if (!privateKey || !response.headers.get('content-type')?.includes('text/event-stream'))
+      const nonce = prepared.headers['x-aglit-request-nonce'];
+      if (!privateKey || !nonce || !response.headers.get('content-type')?.includes('text/event-stream'))
         throw denied('authenticated_device_stream_required');
-      const key = deriveAESKey(privateKey, session.serverPublicKey);
-      await consumeVerifiedDeviceStream(response, prepared.headers['x-aglit-request-nonce'], key, () => {
+      const key = deriveAESKey(privateKey, serverPublicKey);
+      await consumeVerifiedDeviceStream(response, nonce, key, () => {
         assertCurrent();
         if (controller.signal.aborted || SecureStore.getItem(mobileDeviceIdentityStorageKey(context.accountId!, deviceId)) !== pin)
           throw denied('native_asset_scope_changed');

@@ -1,3 +1,5 @@
+import type { NativeUserInputAnswers } from '@aglit-ai/types';
+
 /** Native WebViews keep private keys in the native process. Missing bridges never enable browser fallback. */
 export function isNativeRemoteSessionContext(): boolean {
   if (typeof window === 'undefined') return false;
@@ -21,12 +23,31 @@ type NativeDeviceReadInput = {
   signal?: AbortSignal;
 };
 type NativeDeviceAssetInput = NativeDeviceReadInput & { path: string };
-export type NativeNotificationDeviceOperation = { employeeId: string } & (
+export type NativeNotificationChatOptions = {
+  includeMessages?: boolean;
+  includeToolExecutions?: boolean;
+  messageLimit?: number;
+  messageOffset?: number;
+  messageCursor?: string;
+};
+
+type NativeNotificationEmployeeOperation =
+  | { operation: 'listApprovals'; sessionId: string }
+  | { operation: 'readChat'; sessionId: string; options: NativeNotificationChatOptions }
+  | { operation: 'answerQuestion'; sessionId: string; approvalId: string; answers: NativeUserInputAnswers }
+  | { operation: 'decideApproval'; sessionId: string; approvalId: string; action: 'approve' | 'reject'; reason?: string }
   | { operation: 'chatMetadata'; sessionId: string }
   | { operation: 'presentation'; sessionId: string; eventId: string }
   | { operation: 'sendMessage'; sessionId: string; message: string; clientMessageId: string; attachments?: unknown[] }
-  | { operation: 'completeTask'; taskId: string }
-);
+  | { operation: 'completeTask'; taskId: string };
+
+export type NativeNotificationDeviceOperation =
+  | { operation: 'attentionSnapshot' }
+  | (NativeNotificationEmployeeOperation & { employeeId: string });
+
+export function hasNativeNotificationAttention(): boolean {
+  return typeof window !== 'undefined' && (window as any).__AGLIT_NATIVE_NOTIFICATION_ATTENTION_VERSION__ === 1;
+}
 
 export function hasNativeNotificationDeviceActions(): boolean {
   return typeof window !== 'undefined' && (window as any).__AGLIT_NATIVE_NOTIFICATION_ACTIONS_VERSION__ === 1;
@@ -35,8 +56,11 @@ export function hasNativeNotificationDeviceActions(): boolean {
 export async function requestNativeNotificationDeviceAction<T>(
   input: NativeDeviceReadInput, operation: NativeNotificationDeviceOperation
 ): Promise<T> {
-  if (!hasNativeNotificationDeviceActions()) {
-    throw new Error('Open the linked chat to take this action on its computer.');
+  const attention = operation.operation === 'attentionSnapshot' ||
+    operation.operation === 'listApprovals' || operation.operation === 'decideApproval' ||
+    operation.operation === 'readChat' || operation.operation === 'answerQuestion';
+  if (attention ? !hasNativeNotificationAttention() : !hasNativeNotificationDeviceActions()) {
+    throw Object.assign(new Error('Update Aglit to use notifications from other devices.'), { status: 426 });
   }
   try {
     return await requestNativeDeviceRead(input, { type: 'nativeNotificationDeviceAction', ...operation }) as T;
@@ -44,8 +68,8 @@ export async function requestNativeNotificationDeviceAction<T>(
     if (input.signal?.aborted) throw error;
     const status = (error as { status?: number })?.status;
     let message = 'The computer did not confirm the request. Check the linked chat before retrying.';
-    if (status === 401 || status === 403 || status === 428) message = 'Open the linked chat to connect to its computer.';
-    if (status === 502 || status === 503 || status === 504) message = 'The task’s computer is unreachable. Check its connection and try again.';
+    if (status === 401 || status === 403 || status === 428) message = 'Check this computer’s verification and your access, then try again.';
+    if (status === 408 || status === 502 || status === 503 || status === 504) message = 'The notification’s computer is unreachable. Check its connection and try again.';
     throw Object.assign(new Error(message), { status });
   }
 }
@@ -84,7 +108,8 @@ async function requestNativeDeviceRead(
   if (target.__AGLIT_NATIVE_DEVICE_READ_VERSION__ !== 1) {
     throw Object.assign(new Error('Update Aglit to load other employees on this phone'), { status: 403 });
   }
-  const assertCurrent = captureNativeScope(!action);
+  const scopedAsset = fields.type === 'nativeDeviceAssetRead' && hasNativeNotificationAttention();
+  const assertCurrent = captureNativeScope(!action && !scopedAsset);
   const scopeId = target.__AGLIT_NATIVE_SESSION_SCOPE__;
   const deadline = Date.now() + 20000;
   if (nativeDeviceReadQueue.length >= 64) throw Object.assign(new Error('Native device reads busy'), { status: 429 });

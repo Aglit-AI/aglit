@@ -15,7 +15,7 @@ type Reply = Extract<OversightItem, { kind: 'reply' }>;
 async function readWaitingChat(row: Pick<Reply, 'deviceId' | 'employeeId' | 'sessionId'>, signal: AbortSignal) {
   const response = await runtimeAPI.instance.getChat(row.sessionId, row.employeeId,
     { includeToolExecutions: false, messageLimit: 4 }, row.deviceId,
-    { revalidateAuthorization: true, timeoutMs: 10_000, signal });
+    { revalidateAuthorization: true, notificationRead: true, timeoutMs: 10_000, signal });
   const chat = response.conversation;
   if (response.success === false || !chat || chat.id !== row.sessionId ||
       chat.employeeId !== row.employeeId || chat.sessionContext?.deviceId !== row.deviceId) {
