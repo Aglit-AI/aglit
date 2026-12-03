@@ -112,7 +112,7 @@ public static class RegisteredProjectInventory {
   return files;
 }
 
-async function syncProject(source, id, destination, previous) {
+async function syncProject(source, id, destination, previous, save) {
   const files = await readProject(source, !previous.size);
   if (identifyProject(source) !== id) throw Error('The registered project mount changed');
   const changed = [...files].filter(([relative, stamp]) =>
@@ -124,19 +124,30 @@ async function syncProject(source, id, destination, previous) {
   const promises = fs.promises;
   const localDirectories = new Set();
   const concurrency = Math.min(16, cpus().length * 2, changed.length);
+  let completed = 0;
+  let failed = false;
   const copyWorkers = Array.from({ length: concurrency }, async (_, worker) => {
-    for (let index = worker; index < changed.length; index += concurrency) {
-      const [relative] = changed[index];
+    for (let index = worker; index < changed.length && !failed; index += concurrency) {
+      const [relative, stamp] = changed[index];
       const output = path.join(destination, relative);
       const parent = path.dirname(output);
       if (!localDirectories.has(parent)) {
         ensureLocalDirectory(parent);
         localDirectories.add(parent);
       }
-      const temporary = path.join(parent, '.sync-' + randomUUID());
+      // Keep incomplete writes outside the tree watched by the Dev compilers.
+      const temporary = path.join(path.dirname(destination), '.sync-' + randomUUID());
       try {
         await promises.copyFile(path.join(source, relative), temporary, fs.constants.COPYFILE_EXCL);
         await promises.rename(temporary, output);
+        previous.set(relative, stamp);
+        if (++completed % 500 === 0) {
+          save(previous);
+          console.info('[dev] Prepared ' + completed + ' of ' + changed.length + ' updated files.');
+        }
+      } catch (error) {
+        failed = true;
+        throw error;
       } finally {
         await promises.rm(temporary, { force: true });
       }
@@ -144,7 +155,10 @@ async function syncProject(source, id, destination, previous) {
   });
   const results = await Promise.allSettled(copyWorkers);
   const failure = results.find(result => result.status === 'rejected');
-  if (failure) throw failure.reason;
+  if (failure) {
+    save(previous);
+    throw failure.reason;
+  }
   if (identifyProject(source) !== id) throw Error('The registered project mount changed during synchronization');
   for (const relative of removed) {
     const output = path.join(destination, relative);
@@ -184,10 +198,13 @@ async function launchProjectDevelopment(source, id, originalArguments) {
       }
       previous = new Map(rows);
     }
-    const synchronize = async () => {
-      previous = await syncProject(source, id, destination, previous);
-      fs.writeFileSync(receipt + '.tmp', JSON.stringify([...previous]));
+    const save = files => {
+      fs.writeFileSync(receipt + '.tmp', JSON.stringify([...files]));
       fs.renameSync(receipt + '.tmp', receipt);
+    };
+    const synchronize = async () => {
+      previous = await syncProject(source, id, destination, previous, save);
+      save(previous);
     };
     console.info('[dev] Reading the registered Staging project at ' + source);
     await synchronize();
