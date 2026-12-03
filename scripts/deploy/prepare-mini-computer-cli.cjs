@@ -163,9 +163,15 @@ function prepareMiniComputerCliWithReader(runtimeDirectory, options, selected, u
     if (value.name !== name) throw Error('Bootstrap dependency identity differs');
     const pin=pins.packages[name];
     if(!pin||pin.version!==value.version)throw Error('Reviewed bootstrap vendor version required');
-    execFileSync(options.python??process.env.PYTHON??'python3',['-I',path.join(__dirname,'verify-cli-bootstrap-vendor.py')],{
-      input:JSON.stringify({name,directory,...pin}),encoding:'utf8',windowsHide:true,timeout:60000,stdio:['pipe','pipe','pipe'],
-    });
+    try {
+      execFileSync(options.python??process.env.PYTHON??'python3',['-I',path.join(__dirname,'verify-cli-bootstrap-vendor.py')],{
+        input:JSON.stringify({name,directory,...pin}),encoding:'utf8',windowsHide:true,
+        timeout:process.platform==='win32'?180000:60000,stdio:['pipe','pipe','pipe'],
+      });
+    } catch (error) {
+      if (error.code!=='ETIMEDOUT') throw error;
+      throw Error('Timed out verifying the pinned CLI dependency '+name+'@'+value.version,{cause:error});
+    }
     // npm's official package includes its own complete dependency tree.
     if (name === 'npm') { copy(directory,to); return; }
     fs.mkdirSync(to,{recursive:true,mode:0o755});
