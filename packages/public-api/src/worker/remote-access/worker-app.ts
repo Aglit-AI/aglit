@@ -1162,7 +1162,7 @@ const ensureRemoteAuthServices = (c: HonoRequestContext): void => {
 // full billing read with Durable Object writes and an expiry reschedule. A
 // confirmed entitlement now holds for 30 s, never past its own expiry; denials
 // and verification failures are never remembered.
-const devSessionAuthTiming = new WeakMap<Request, { startedAt: number; accountAuthMs?: number }>();
+const sessionAuthTiming = new WeakMap<Request, { startedAt: number; accountAuthMs?: number }>();
 const REMOTE_ENTITLEMENT_HOLD_MS = 30_000;
 const remoteEntitlements = new Map<string, number>();
 const rememberRemoteEntitlement = (userId: string, expiresAt: number | null | undefined) => {
@@ -1174,8 +1174,9 @@ const rememberRemoteEntitlement = (userId: string, expiresAt: number | null | un
 /** The only remote identity/target boundary. Every consumer receives approved records. */
 export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuthorizedRemoteMiddleware({
   authenticate: async (c, inputs) => {
+    const environment = getRemoteEnv(c).ENVIRONMENT;
     const timing = c.req.method === 'GET' && inputs.pathname === '/remote-access/api/auth/session' &&
-      getRemoteEnv(c).ENVIRONMENT === 'development' ? { startedAt: Date.now() } : undefined;
+      (environment === 'development' || environment === 'staging') ? { startedAt: Date.now() } : undefined;
     const folderExchange = await proxyAccountFolderExchange(c);
     if (folderExchange) return folderExchange;
     let decodedPath: string;
@@ -1195,7 +1196,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
     ensureRemoteAuthServices(c);
     if (!timing) return authenticateRemotePrincipal(c, inputs);
     const principal = await authenticateRemotePrincipal(c, inputs);
-    devSessionAuthTiming.set(c.req.raw, {
+    sessionAuthTiming.set(c.req.raw, {
       ...timing, accountAuthMs: Date.now() - timing.startedAt,
     });
     return principal;
@@ -2569,7 +2570,7 @@ const compactChatTimingStart = new WeakMap<Request, number>();
 // Admission timing starts before the remote scope check and is reported only after device dispatch.
 
 const handleChatRequest = async (c: HonoRequestContext) => {
-  const sessionTiming = devSessionAuthTiming.get(c.req.raw);
+  const sessionTiming = sessionAuthTiming.get(c.req.raw);
   const deviceTiming: { originLookupMs?: number } | undefined = sessionTiming ? {} : undefined;
   const admissionStartedAt = sessionTiming?.startedAt ?? compactChatTimingStart.get(c.req.raw);
   const admittedAt = admissionStartedAt === undefined ? undefined : Date.now();
@@ -2618,6 +2619,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const url = new URL(context.inputs.canonicalUrl);
   const env = getRemoteEnv(c);
   const earlyNormalizedPathname = context.inputs.pathname;
+  const establishedSessionProbe = c.req.method === 'GET' && earlyNormalizedPathname === `${REMOTE_API_PREFIX}/auth/session`;
+  const probeCallerSignal = establishedSessionProbe ? c.req.raw.signal : undefined;
   const earlyAllowViteDev =
     url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '::1';
   const respondWithMissingRemoteAsset = (): Response => {
@@ -3332,6 +3335,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       // the caller's wait and the load on the computer that is already behind.
       let upstreamDeadlineExceeded = false;
       const executeFetch = async (overrideTargetUrl?: string): Promise<Response> => {
+        probeCallerSignal?.throwIfAborted();
         const requestBuildStartedAt = Date.now();
         const request =
           overrideTargetUrl && overrideTargetUrl !== targetUrl
@@ -3366,18 +3370,17 @@ const handleChatRequest = async (c: HonoRequestContext) => {
               : hasScopedAccessContext
                 ? 15_000
                 : 30_000);
+        probeCallerSignal?.throwIfAborted();
         const abortController = new AbortController();
         const timeoutId = setTimeout(() => abortController.abort(), upstreamTimeoutMs);
+        // The WebView can retry an established-session read with a fresh
+        // signature. Stop the previous upstream read when its caller leaves.
+        const signal = probeCallerSignal
+          ? AbortSignal.any([probeCallerSignal, abortController.signal])
+          : abortController.signal;
         const fetchOptions = isEventStream
-          ? {
-              cf: {
-                cacheEverything: false,
-              },
-              signal: abortController.signal,
-            }
-          : {
-              signal: abortController.signal,
-            };
+          ? { cf: { cacheEverything: false }, signal }
+          : { signal };
         const fetchStartedAt = Date.now();
         if (admittedAt !== undefined) deviceStartedAt = fetchStartedAt;
         try {
@@ -3398,6 +3401,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             });
           return response;
         } catch (error) {
+          if (probeCallerSignal?.aborted) throw error;
           if (abortController.signal.aborted) upstreamDeadlineExceeded = true;
           if (localDevRemoteProxyBaseUrl) {
             const code = (error as { cause?: { code?: unknown }; code?: unknown } | null)?.cause?.code ?? (error as { code?: unknown } | null)?.code;
@@ -3744,6 +3748,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         headers: mutableHeaders,
       });
     } catch (error) {
+      if (probeCallerSignal?.aborted) return new Response(null, { status: 499 });
       if (isFetchNetworkError(error) || isRetryableRemoteProxyFetchError(error) || error instanceof TunnelRefreshRequiredError) {
         const updating = await announcedDesktopUpdateAfterFailure();
         if (updating) return updating;
