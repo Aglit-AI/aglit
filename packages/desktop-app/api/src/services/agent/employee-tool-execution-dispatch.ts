@@ -3,7 +3,12 @@ import { manualTodoActor } from '../chat/todo-manual-completion';
 import { explicitTaskCancel } from '../tool/first-party-providers/system/tools/task-action-authorization';
 import { readTodoEditFollowUp } from '../chat/todo-edit-follow-up';
 import { resolveAuthenticatedMessageAuthor } from '../chat/authenticated-message-author';
-import { withTaskContinuationAuthor } from '../chat/task-continuation-author';
+import { isEmployeeDelegationId } from '@aglit-ai/types/employee-task-delegation';
+import {
+  PRIVATE_TASK_CONTINUATION_EMPLOYEE_META,
+  withTaskContinuationAuthor,
+  type TaskContinuationAuthor,
+} from '../chat/task-continuation-author';
 import { customerGuestConsoleReceipt } from '../sdk/customer-guest-console-principal';
 import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
 import { getAuthenticatedRemoteChannel } from '../../middleware/remote-channel-principal';
@@ -541,18 +546,38 @@ export async function dispatchEmployeeTool(
     delete cleanedArgs.__customToolInvokeReadOnly;
     delete cleanedArgs.x_aglit_ai_set_chat_title;
     delete cleanedArgs.x_aglit_ai_tool_approval_image;
-    const continuationSourceDevice = toolName === 'p1_task' && args.action === 'continue' && !requestSessionId
-      ? await enrolledEmployeeTaskSourceDeviceId(req as RemoteAccessRequest, this.ports.storageManager).catch(() => null)
-      : null;
+    let continuationAuthor: TaskContinuationAuthor | undefined;
+    if (toolName === 'p1_task' && args.action === 'continue' && !requestSessionId) {
+      const storage = this.ports.storageManager;
+      const sourceDeviceId = await enrolledEmployeeTaskSourceDeviceId(req as RemoteAccessRequest, storage)
+        .catch(() => null);
+      if (sourceDeviceId) {
+        const sourceEmployeeId = _meta[PRIVATE_TASK_CONTINUATION_EMPLOYEE_META];
+        let sourceName: string | undefined;
+        if (isEmployeeDelegationId(sourceEmployeeId) && args.send_follow_up !== false) {
+          const deadline = AbortSignal.timeout(2_500);
+          const signal = abortSignal ? AbortSignal.any([abortSignal, deadline]) : deadline;
+          const { privateEmployeeRoster } = await import('../devices/private-employee-tools');
+          const roster = await privateEmployeeRoster(
+            storage, { ...executionContext, abortSignal: signal }, undefined, sourceDeviceId,
+          ).catch(() => undefined);
+          const matches = roster?.employees.filter(employee =>
+            employee.deviceId === sourceDeviceId && employee.employeeId === sourceEmployeeId
+          );
+          if (matches?.length === 1) sourceName = matches[0].name.trim() || undefined;
+        }
+        continuationAuthor = {
+          kind: 'agent',
+          id: sourceName && typeof sourceEmployeeId === 'string' ? sourceEmployeeId : `device:${sourceDeviceId}`,
+          displayName: sourceName ?? 'A teammate',
+        };
+      }
+    }
     if (abortSignal?.aborted) throw abortSignal.reason ?? new ToolExecutionCancelledError('Tool execution cancelled');
     const executionPromise = toolsProviderService.executeTool(
       toolName, // Use toolName which is the full tool ID
       cleanedArgs,
-      withTaskContinuationAuthor(executionContext, continuationSourceDevice ? {
-        kind: 'agent',
-        id: `device:${continuationSourceDevice}`,
-        displayName: `Teammate on device ${continuationSourceDevice}`,
-      } : undefined)
+      withTaskContinuationAuthor(executionContext, continuationAuthor)
     );
     const executionResult = await executionPromise;
     const execMs = Date.now() - state.toolStartTimeMs;

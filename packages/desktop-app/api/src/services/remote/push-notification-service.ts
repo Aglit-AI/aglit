@@ -2073,7 +2073,7 @@ export class PushNotificationService {
   ): Promise<PushNotificationDeliveryResult[]> {
     const senderName = notificationFallbackBody(options.senderName, 'Agent');
     const recipientName = notificationFallbackBody(options.recipientName, 'Agent');
-    const title = `${senderName} says to ${recipientName}${options.ticketId ? ` (${options.ticketId})` : ''}`;
+    const title = `${senderName} messaged ${recipientName}${options.ticketId ? ` (${options.ticketId})` : ''}`;
     const body = notificationFallbackBody(options.message, 'Open the chat to read the message');
     const deviceId = resolveNotificationRemoteDeviceId(options.deviceId);
     const deepLink = buildSessionNotificationDeepLink(employeeId, sessionId, {
