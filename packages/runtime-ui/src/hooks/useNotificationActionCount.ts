@@ -258,8 +258,9 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   const queries = useQueries({
     queries: deviceScopes.map(({ deviceId, employeeId }) => ({
       queryKey: ['notification-action-count', account, deviceId, employeeId],
-      // Discover requests even when the local stream missed the first pending flag.
-      enabled,
+      // A live feed supplies the first count and inventory. Use a snapshot when
+      // it reports pending cards, fails to start, or the device lacks this feed.
+      enabled: enabled && !live,
       retry: false,
       // A second request in a pending session changes its pausedAction id, which is
       // part of targetsKey, so the stream drives that reconciliation too.
@@ -390,6 +391,11 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     const { signal } = controller;
     // Only old peers without the projection need periodic inventory reconciliation.
     const legacyDevices = new Set<string>();
+    const awaitingFirstFrame = new Set(deviceIds);
+    const fallback = setTimeout(() => {
+      for (const deviceId of awaitingFirstFrame) scheduleRefresh(deviceId, 0);
+      awaitingFirstFrame.clear();
+    }, SNAPSHOT_WAIT_MS);
     const reconcile = setInterval(() => {
       for (const deviceId of legacyDevices) scheduleRefresh(deviceId, 0);
     }, LEGACY_ATTENTION_RECONCILE_MS);
@@ -410,10 +416,13 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
             method: 'GET', signal, headers: { Accept: 'text/event-stream' },
           });
           await followActiveSessions(response, signal, (sessions, frame) => {
+            if (signal.aborted) return;
+            awaitingFirstFrame.delete(deviceId);
             failures = 0;
             if (follows && !sawFrame && frame.follow !== true) {
               follows = false;
               legacyDevices.add(deviceId);
+              scheduleRefresh(deviceId, 0);
             }
             sawFrame = true;
             if (follows) {
@@ -449,6 +458,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
             lastPending = pendingKey;
           }, count => {
             if (signal.aborted) return;
+            awaitingFirstFrame.delete(deviceId);
             setEarlyCounts(previous => ({ scope, devices: {
               ...(previous?.scope === scope ? previous.devices : {}), [deviceId]: { employeeId, count },
             } }));
@@ -457,6 +467,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
           failures++;
         }
         if (signal.aborted) return;
+        if (awaitingFirstFrame.delete(deviceId)) scheduleRefresh(deviceId, 0);
         // Reconnect promptly after a normal close; back off while a computer is unreachable.
         const delayMs = failures ? Math.min(30_000, 1_000 * 2 ** Math.min(failures, 5)) : 1_000;
         await new Promise<void>(resolve => {
@@ -472,6 +483,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     })();
     return () => {
       controller.abort();
+      clearTimeout(fallback);
       clearInterval(reconcile);
     };
   }, [live, enabled, inventoryScope, scope, scheduleRefresh]);
@@ -514,18 +526,20 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
       return total + (loadedDevices.has(deviceId) ? 0 : entry.count.requests) +
         (rowsLoaded ? 0 : entry.count.todos + entry.count.reviews);
     }, 0) : 0;
+  const hasCount = ({ deviceId, employeeId }: typeof deviceScopes[number]) =>
+    loadedDevices.has(deviceId) || pushedByDevice.has(deviceId) ||
+    (live && earlyCounts?.scope === scope && earlyCounts.devices[deviceId]?.employeeId === employeeId);
   return {
     items,
     reviewChats,
     waitingChats,
     todoChats,
     pendingCount,
-    hasConfirmedCount: deviceScopes.length > 0 && deviceScopes.every(({ deviceId, employeeId }) =>
-      loadedDevices.has(deviceId) || pushedByDevice.has(deviceId) ||
-      (live && earlyCounts?.scope === scope && earlyCounts.devices[deviceId]?.employeeId === employeeId)),
+    hasConfirmedCount: deviceScopes.length > 0 && deviceScopes.every(hasCount),
     incomplete: failedChecks.length > 0,
     failedChecks,
-    loading: queries.some(result => result.isFetching),
+    loading: queries.some((query, index) => query.isFetching ||
+      (live && enabled && query.isPending && !hasCount(deviceScopes[index]!))),
     hasDevices: deviceIds.length > 0,
     refresh,
     scope,

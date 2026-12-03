@@ -21,7 +21,6 @@ import { ChatSearchInput } from '../chat/search/ChatSearchInput';
 import { AnchoredMenu } from '../AnchoredMenu';
 import { ApprovalOversightLauncher } from '../ApprovalOversightLauncher';
 import { ResponsiveOverlayMenuItem } from '../ResponsiveOverlay';
-import { EmployeeDesktopPreviewPrefetch } from './EmployeeStreamThumbnail';
 import { UpgradeToProButton } from './UpgradeToProButton';
 import aglitWordmark from './aglit-wordmark.svg?inline';
 
@@ -327,9 +326,6 @@ export function EmployeePageHeader({
 
   return (
     <>
-      {showChatToggle && account ? (
-        <EmployeeDesktopPreviewPrefetch devices={previewDevices} />
-      ) : null}
       <header
         className={'aglit-remote-workspace-header flex h-auto min-h-14 shrink-0 flex-wrap items-center'
           + (compactHeader ? ' gap-2' : ' gap-4')
