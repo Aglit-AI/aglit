@@ -727,7 +727,7 @@ function shouldUseCollapsedWebRtcPreview(
   // Only the selected desktop card should own a preview peer, and only before an audit frame
   // arrives. Browser cards always use the saved frame or a loading state.
   if (entry.appId === WELL_KNOWN_APP_IDS.DESKTOP) {
-    return selected && getRenderableVisualFrames(entry).length === 0;
+    return selected && !getLatestRenderableVisualFrame(entry);
   }
   return false;
 }
@@ -1030,7 +1030,7 @@ function resolveCollapsedPreviewEntry(
     return exactEntry;
   }
 
-  if (getRenderableVisualFrames(exactEntry).length > 0) {
+  if (getLatestRenderableVisualFrame(exactEntry)) {
     return exactEntry;
   }
 
@@ -1049,7 +1049,7 @@ function resolveCollapsedPreviewEntry(
       if (!candidate || candidate.streamId === exactEntry.streamId) {
         return false;
       }
-      return getRenderableVisualFrames(candidate).length > 0;
+      return getLatestRenderableVisualFrame(candidate) !== null;
     });
     const tupleMatch = visualCandidates.find(candidate =>
       streamMatchesTargetTuple(candidate, hints)
@@ -1062,24 +1062,31 @@ function resolveCollapsedPreviewEntry(
   return exactEntry;
 }
 
-function getRenderableVisualFrames(entry: NonNullable<SessionStreamMap[string]>) {
-  return getVisualFrames(entry).filter(frame => getRenderableVisualFrameAssetPath(frame) !== null);
-}
-
 function getRenderableVisualFrameAssetPath(frame: VisualFrame): string | null {
   const candidate = getVisualFrameAssetPath(frame);
   return candidate && isRenderableVisualFrameSrc(candidate) ? candidate.trim() : null;
 }
 
-function getLatestRenderableVisualFrame(
-  entry: NonNullable<SessionStreamMap[string]>
-): VisualFrame | null {
-  return getRenderableVisualFrames(entry).reduce<VisualFrame | null>((latest, frame) => {
-    if (!latest || frame.timestamp > latest.timestamp) {
-      return frame;
+// The stream store replaces the frame array when its history changes.
+const latestVisualFrameByHistory = new WeakMap<
+  NonNullable<SessionStreamMap[string]['frames']>,
+  VisualFrame | null
+>();
+
+function getLatestRenderableVisualFrame(entry: SessionStreamMap[string]): VisualFrame | null {
+  const { frames } = entry;
+  if (!frames?.length) return null;
+  const cached = latestVisualFrameByHistory.get(frames);
+  if (cached !== undefined) return cached;
+
+  let latest: VisualFrame | null = null;
+  for (const frame of getVisualFrames(entry)) {
+    if ((!latest || frame.timestamp > latest.timestamp) && getRenderableVisualFrameAssetPath(frame)) {
+      latest = frame;
     }
-    return latest;
-  }, null);
+  }
+  latestVisualFrameByHistory.set(frames, latest);
+  return latest;
 }
 
 function getLatestRenderableTerminalFrame(
