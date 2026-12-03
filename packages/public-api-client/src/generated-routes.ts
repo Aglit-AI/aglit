@@ -616,7 +616,9 @@ export interface GeneratedPublicApiRoutes {
     output: components['schemas']['GenericObject'];
   };
   '/users/me/devices': {
-    input: {} | components['schemas']['PublicApiComputerRegistrationRequest'];
+    input: {
+  "view"?: "roster";
+} | components['schemas']['PublicApiComputerRegistrationRequest'];
     output: components['schemas']['PublicApiRemoteDesktopDeviceListResponse'] | components['schemas']['GenericObject'];
   };
   '/users/me/devices/:deviceId': {

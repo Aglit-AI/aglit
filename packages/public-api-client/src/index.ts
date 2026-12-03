@@ -643,6 +643,7 @@ const routeSpecOverrides: RouteSpecOverrides = {
     buildJsonBody: input => input as PublicApiDeleteAccountInput,
   },
   '/users/me/devices': {
+    buildQuery: input => 'view' in input && input.view === 'roster' ? { view: input.view } : undefined,
     buildJsonBody: input => {
       const typedInput = input as PublicApiRemoteDeviceRegistrationInput;
       return 'deviceId' in typedInput
@@ -857,6 +858,7 @@ const resolveRequestMethod = <Path extends PublicApiRoutePath>(
   input: NoInfer<PublicApiRouteInput<Path>>
 ): HttpMethod => {
   const generated = GENERATED_PUBLIC_API_ROUTE_SPECS[path];
+  if (path === '/users/me/devices') return 'deviceId' in input ? 'POST' : 'GET';
   if (path === '/team/account-pool') return 'expectedRevision' in input ? 'POST' : 'GET';
   const pathKeys = new Set(
     [...generated.pathTemplate.matchAll(/:([^/]+)/g)].map(match => match[1])
@@ -869,12 +871,6 @@ const resolveRequestMethod = <Path extends PublicApiRoutePath>(
     if (generatedMutationMethod) {
       return generatedMutationMethod;
     }
-  }
-  if (
-    path === '/users/me/devices' &&
-    'deviceId' in (input as PublicApiRemoteDeviceRegistrationInput)
-  ) {
-    return 'POST';
   }
   if (
     (path === '/users/me/push/devices' || path === '/me/push/devices') &&

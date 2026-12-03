@@ -6013,7 +6013,14 @@ async function publishDevicesChanged(env: WorkerContext['env'], userId: string):
 // isolate clear shared results before and after they run; failures are never shared.
 const DEVICE_LIST_SHARE_MS = 30_000;
 const DEVICE_LIST_SHARE_LIMIT = 500;
-const sharedDeviceLists = new Map<string, { expiresAt: number; body: Promise<unknown> }>();
+type AccountDeviceCatalog = Awaited<ReturnType<typeof getAccountTeamDeviceCatalog>>;
+type SharedDeviceList = {
+  expiresAt: number;
+  catalog: Promise<{ value: AccountDeviceCatalog; elapsedMs: number }>;
+  roster?: ReturnType<typeof listAccountDevices>;
+  full?: ReturnType<typeof listAccountDevices>;
+};
+const sharedDeviceLists = new Map<string, SharedDeviceList>();
 const clearSharedDeviceLists: MiddlewareHandler = async (_c, next) => {
   sharedDeviceLists.clear();
   try { await next(); } finally { sharedDeviceLists.clear(); }
@@ -6338,91 +6345,121 @@ app.delete('/me/devices/:deviceId', requireAuth, clearSharedDeviceLists, async c
   }
 });
 
-const listAccountDevices = async (c: WorkerContext, subject: AuthenticatedContextUser) => {
-  const { devices: registrations, teams } = await getAccountTeamDeviceCatalog(c.env, subject);
-  const telemetry = await loadCurrentDeviceTelemetries(c.env, registrations.map(device => device.deviceId)).catch(error => {
-    console.warn('[UserManagement] Device telemetry unavailable', { error: error instanceof Error ? error.message : String(error) });
-    return new Map();
-  });
-  const now = Date.now();
-  const visibleDevices = new Map(registrations.map(registration => {
-    const device = mergeDeviceTelemetry(registration, [telemetry.get(registration.deviceId)]);
-    const associated = teams.filter(team => team.deviceIds.includes(device.deviceId));
-    if (associated.length !== 1) throw Error('Computer must have exactly one team');
-    const team = associated[0];
-    const personal = team.kind === 'personal' && team.ownerUserId === subject.id;
-    return [device.deviceId, {
-      ...device, enabled: device.enabled !== false, shared: !personal,
-      registrationType: personal ? 'personal' as const : 'shared' as const,
-      tags: [personal ? 'device:personal' : 'device:shared'],
-      lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId),
-      lastDesktopFrameUpdatedAt: device.lastSeen ?? device.lastUpdated,
-      isHealthy: isRemoteDeviceHealthy(device, now),
-    }] as const;
-  }));
-  const devices = Array.from(visibleDevices.values())
-    .sort((left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left));
+const listAccountDevices = async (
+  c: WorkerContext,
+  subject: AuthenticatedContextUser,
+  entry: SharedDeviceList,
+  rosterOnly: boolean,
+) => {
+  const catalogCached = Number.isFinite(entry.expiresAt);
+  const { value: { devices: registrations, teams }, elapsedMs } = await entry.catalog;
+  const catalogMs = catalogCached ? 0 : elapsedMs;
+  const detailsStartedAt = performance.now();
 
-  const teamNames = new Map<string, Set<string>>();
+  const teamByDevice = new Map<string, TeamDefinition | null>();
+  const teamNameCounts = new Map<string, number>();
+  const managerEmployeeByDevice = new Map<string, string | undefined>();
   for (const team of teams) {
-    if (!team.teamId?.trim()) throw new Error('Team ID is required');
-    const name = team.teamName?.trim();
+    if (!team.teamId?.trim()) throw Error('Team ID is required');
+    const name = team.teamName?.trim().toLowerCase();
     if (!name) throw Error('Persisted team name is required');
-    const ids = teamNames.get(name.toLowerCase()) ?? new Set<string>();
-    ids.add(team.teamId); teamNames.set(name.toLowerCase(), ids);
+    teamNameCounts.set(name, (teamNameCounts.get(name) ?? 0) + 1);
+    for (const deviceId of team.deviceIds) {
+      const previous = teamByDevice.get(deviceId);
+      // Remaining duplicates within the same definition count as one team.
+      teamByDevice.set(deviceId, previous === undefined || previous === team ? team : null);
+    }
+    if (team.managerDeviceId && !managerEmployeeByDevice.has(team.managerDeviceId)) {
+      managerEmployeeByDevice.set(team.managerDeviceId, team.managerEmployeeId);
+    }
   }
-  const duplicateTeams = teams.filter(team =>
-    (teamNames.get(team.teamName.trim().toLowerCase())?.size ?? 0) > 1);
-  const ownerEmails = new Map<string, string>();
-  const users = c.get('userService') as UserInformationService;
-  for (let offset = 0; offset < duplicateTeams.length; offset += 8) {
-    await Promise.all(duplicateTeams.slice(offset, offset + 8).map(async team => {
-      if (!team.ownerUserId) throw new Error('Team owner is required');
-      const { user: owner } = await users.getUser(team.ownerUserId);
-      if (!owner?.email) throw new Error('Team owner email unavailable');
-      ownerEmails.set(team.teamId, owner.email);
-    }));
-  }
-  const teamFor = (deviceId: string) => {
-    const matches = teams.filter(team => team.deviceIds.includes(deviceId));
-    if (matches.length !== 1) throw Error('Computer must have exactly one team');
-    const team = matches[0];
-    return { id: team.teamId, name: team.teamName, kind: team.kind ?? 'managed',
-      ...(ownerEmails.has(team.teamId) ? { ownerEmail: ownerEmails.get(team.teamId)! } : {}),
-      role: team.managerDeviceId === deviceId ? 'Manager' as const : 'IC' as const };
+  const projectEmployee = (device: ScopedRemoteDeviceListRow) => {
+    const team = teamByDevice.get(device.deviceId);
+    if (!team) throw Error('Computer must have exactly one team');
+    const personal = team.kind === 'personal' && team.ownerUserId === subject.id;
+    return {
+      deviceId: device.deviceId,
+      employeeTeam: {
+        id: team.teamId, name: team.teamName, kind: team.kind ?? 'managed',
+        role: team.managerDeviceId === device.deviceId ? 'Manager' as const : 'IC' as const,
+      },
+      employeeId: team.deviceEmployeeIds?.[device.deviceId] ??
+        managerEmployeeByDevice.get(device.deviceId) ?? device.employeeId,
+      deviceName: device.deviceName,
+      desktopLabel: getEmployeeDesktopLabel(device.deviceName, device.platform),
+      platform: device.platform,
+      enabled: device.enabled !== false,
+      shared: !personal,
+      registrationType: personal ? 'personal' as const : 'shared' as const,
+    };
   };
-  return {
-    success: true,
-    devices: await Promise.all(devices.map(async d => {
-      const identity = await enrolledComputerIdentity(c.env, d.deviceId, { requireEnabled: true });
-      return {
-      deviceId: d.deviceId,
+
+  if (rosterOnly) {
+    // Route an explicit employee link with the authorized registration.
+    // The normal inventory will fill presence and trusted enrollment metadata.
+    return {
+      body: { success: true, devices: registrations.map(projectEmployee), totalDevices: registrations.length },
+      timing: `employee_catalog;dur=${catalogMs}`,
+    };
+  }
+
+  const duplicateOwnerIds = [...new Set(teams
+    .filter(team => (teamNameCounts.get(team.teamName.trim().toLowerCase()) ?? 0) > 1)
+    .map(team => team.ownerUserId))];
+  const users = c.get('userService') as UserInformationService;
+  const readOwnerEmails = async () => {
+    const emails = new Map<string, string>();
+    for (let offset = 0; offset < duplicateOwnerIds.length; offset += 8) {
+      await Promise.all(duplicateOwnerIds.slice(offset, offset + 8).map(async ownerId => {
+        if (!ownerId) throw new Error('Team owner is required');
+        const { user: owner } = await users.getUser(ownerId);
+        if (!owner?.email) throw new Error('Team owner email unavailable');
+        emails.set(ownerId, owner.email);
+      }));
+    }
+    return emails;
+  };
+
+  // These reads share the authorized catalog and do not depend on one another.
+  const deviceIds = registrations.map(({ deviceId }) => deviceId);
+  const [telemetry, identities, ownerEmails] = await Promise.all([
+    loadCurrentDeviceTelemetries(c.env, deviceIds).catch(error => {
+      console.warn('[UserManagement] Device telemetry unavailable', { error: error instanceof Error ? error.message : String(error) });
+      return new Map();
+    }),
+    Promise.all(deviceIds.map(deviceId => enrolledComputerIdentity(c.env, deviceId, { requireEnabled: true }))),
+    readOwnerEmails(),
+  ]);
+  const now = Date.now();
+  const devices = registrations.map((registration, index) => {
+    const device = mergeDeviceTelemetry(registration, [telemetry.get(registration.deviceId)]);
+    const employee = projectEmployee(device);
+    const team = teamByDevice.get(device.deviceId)!;
+    const identity = identities[index];
+    const ownerId = team.ownerUserId;
+    const ownerEmail = ownerId && (teamNameCounts.get(team.teamName.trim().toLowerCase()) ?? 0) > 1
+      ? ownerEmails.get(ownerId) : undefined;
+    return {
+      ...employee,
+      employeeTeam: { ...employee.employeeTeam, ...(ownerEmail ? { ownerEmail } : {}) },
       ...(identity ? { publicKey: identity.publicKey, publicKeyFingerprint: identity.publicKeyFingerprint } : {}),
       // Enrolled by this account's own identity; another member's computer is never owned.
       owned: identity?.ownerUserId === subject.id,
-      employeeTeam: teamFor(d.deviceId),
-      employeeId: teams.find(team => team.deviceIds.includes(d.deviceId))?.deviceEmployeeIds?.[d.deviceId] ??
-        teams.find(team => team.managerDeviceId === d.deviceId)?.managerEmployeeId ?? d.employeeId,
-      deviceName: d.deviceName,
-      desktopLabel: teamFor(d.deviceId)
-        ? getEmployeeDesktopLabel(d.deviceName, d.platform)
-        : d.deviceName,
-      agentEmailBoxes: d.agentEmailBoxes,
-      ...(d.attachedDevices !== undefined ? {attachedDevices:d.attachedDevices} : {}),
-      platform: d.platform,
-      specs: d.specs,
-      enabled: d.enabled,
-      shared: d.shared,
-      registrationType: d.registrationType,
-      tags: d.tags,
-      registeredAt: d.registeredAt,
-      lastUpdated: d.lastUpdated,
-      lastSeen: d.lastSeen,
-      lastDesktopFrameUrl: d.lastDesktopFrameUrl ?? buildLatestDesktopFrameUrl(d.deviceId),
-      lastDesktopFrameUpdatedAt: d.lastDesktopFrameUpdatedAt ?? d.lastSeen ?? d.lastUpdated,
-      isHealthy: d.isHealthy,
-    }; })),
-    totalDevices: devices.length,
+      agentEmailBoxes: device.agentEmailBoxes,
+      ...(device.attachedDevices !== undefined ? { attachedDevices: device.attachedDevices } : {}),
+      specs: device.specs,
+      tags: [employee.shared ? 'device:shared' : 'device:personal'],
+      registeredAt: device.registeredAt,
+      lastUpdated: device.lastUpdated,
+      lastSeen: device.lastSeen,
+      lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId),
+      lastDesktopFrameUpdatedAt: device.lastSeen ?? device.lastUpdated,
+      isHealthy: isRemoteDeviceHealthy(device, now),
+    };
+  }).sort((left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left));
+  return {
+    body: { success: true, devices, totalDevices: devices.length },
+    timing: `employee_catalog;dur=${catalogMs}, employee_details;dur=${Math.round(performance.now() - detailsStartedAt)}`,
   };
 };
 
@@ -6457,6 +6494,7 @@ app.get('/me/devices', requireAuth, async c => {
     }
 
     const subject = resolveCurrentDeviceSubject(c, authenticatedUser);
+    const rosterOnly = c.req.query('view') === 'roster';
     const shareKey = JSON.stringify([authenticatedUser.id, subject.id, subject.email ?? null]);
     const now = Date.now();
     let shared = sharedDeviceLists.get(shareKey);
@@ -6465,14 +6503,30 @@ app.get('/me/devices', requireAuth, async c => {
         for (const [key, entry] of sharedDeviceLists) if (entry.expiresAt <= now) sharedDeviceLists.delete(key);
         if (sharedDeviceLists.size >= DEVICE_LIST_SHARE_LIMIT) sharedDeviceLists.clear();
       }
-      const entry = { expiresAt: Number.POSITIVE_INFINITY, body: listAccountDevices(c, subject) };
+      const catalogStartedAt = performance.now();
+      const entry: SharedDeviceList = {
+        expiresAt: Number.POSITIVE_INFINITY,
+        catalog: getAccountTeamDeviceCatalog(c.env, subject).then(value => ({
+          value, elapsedMs: Math.round(performance.now() - catalogStartedAt),
+        })),
+      };
       shared = entry;
       sharedDeviceLists.set(shareKey, entry);
-      // The window starts when the read completes; failures leave at once.
-      entry.body.then(() => { entry.expiresAt = Date.now() + DEVICE_LIST_SHARE_MS; },
+      // Both presentations share the original authorization window.
+      entry.catalog.then(() => { entry.expiresAt = Date.now() + DEVICE_LIST_SHARE_MS; },
         () => { if (sharedDeviceLists.get(shareKey) === entry) sharedDeviceLists.delete(shareKey); });
     }
-    return c.json(await shared.body as Record<string, unknown>);
+    const view = rosterOnly ? 'roster' : 'full';
+    const entry = shared;
+    if (!entry[view]) {
+      const projection = listAccountDevices(c, subject, entry, rosterOnly);
+      entry[view] = projection;
+      void projection.catch(() => { if (entry[view] === projection) delete entry[view]; });
+    }
+    const waitStartedAt = performance.now();
+    const { body, timing } = await entry[view];
+    c.header('Server-Timing', `${timing}, employee_wait;dur=${Math.round(performance.now() - waitStartedAt)}`);
+    return c.json(body);
   } catch (error) {
     console.error('List devices error:', error);
     return c.json(
