@@ -48,10 +48,12 @@ const browserRemoteSessionScope = (): string | null => {
   return account && deviceId
     ? JSON.stringify([account, deviceId, getRemoteSessionClientId()]) : null;
 };
+const browserRemoteSessionStorageKey = (name: string, scope: string) =>
+  `${name}.scope.v2.${encodeURIComponent(scope)}`;
 const remoteSessionStorageKey = (name: string): string | null => {
   if (isNativeRemoteSessionContext()) return name;
   const scope = browserRemoteSessionScope();
-  return scope ? `${name}.scope.v2.${encodeURIComponent(scope)}` : null;
+  return scope ? browserRemoteSessionStorageKey(name, scope) : null;
 };
 const readBrowserSessionCredential = (name: string, field: string): string | null => {
   const scope = browserRemoteSessionScope();
@@ -60,7 +62,7 @@ const readBrowserSessionCredential = (name: string, field: string): string | nul
   const hasCachedScope = target[field + '_STORAGE_SCOPE'] === scope;
   let cached = hasCachedScope ? sanitizeToken(target[field]) : null;
   try {
-    const raw = window.localStorage.getItem(`${name}.scope.v2.${encodeURIComponent(scope)}`);
+    const raw = window.localStorage.getItem(browserRemoteSessionStorageKey(name, scope));
     if (raw !== null) {
       const stored = sanitizeToken(raw);
       target[field] = stored;
@@ -85,7 +87,7 @@ const writeBrowserSessionCredential = (name: string, field: string, value: strin
   target[field] = value;
   target[field + '_STORAGE_SCOPE'] = scope;
   try {
-    const key = `${name}.scope.v2.${encodeURIComponent(scope)}`;
+    const key = browserRemoteSessionStorageKey(name, scope);
     if (value) window.localStorage.setItem(key, value);
     else window.localStorage.setItem(key, '');
   } catch { /* Storage denial does not move credentials to another scope. */ }
@@ -180,6 +182,48 @@ export const setRemoteSessionBinding = (binding: RemoteSessionBinding | null): v
     console.warn('⚠️ Failed to persist remote session binding:', error);
   }
 };
+
+/** Carry a verified rotation from a background connection to the same saved browser session.
+ * Capture before sending its bootstrap so a concurrent replacement or sign-out wins.
+ */
+export function prepareSavedBrowserSessionRotation(
+  account: string,
+  deviceId: string,
+  clientInstanceId: string
+): ((sessionId: string, token: string) => void) | undefined {
+  if (typeof window === 'undefined' || isNativeRemoteSessionContext() ||
+      getRemoteUserEmail()?.trim().toLowerCase() !== account) return;
+  const scope = JSON.stringify([account, deviceId, clientInstanceId]);
+  const authOrigin = browserAccountServerOrigin();
+  const authGeneration = getPublicChatAuthGeneration();
+  const bindingKey = browserRemoteSessionStorageKey(REMOTE_SESSION_BINDING_STORAGE_KEY, scope);
+  const tokenKey = browserRemoteSessionStorageKey(REMOTE_SESSION_TOKEN_STORAGE_KEY, scope);
+  const idKey = browserRemoteSessionStorageKey(REMOTE_SESSION_ID_STORAGE_KEY, scope);
+  try {
+    const storage = window.localStorage;
+    const raw = storage.getItem(bindingKey);
+    if (!raw) return;
+    const saved = JSON.parse(raw) as Partial<RemoteSessionBinding>;
+    if (saved.version !== 1 || saved.deviceId !== deviceId || saved.clientInstanceId !== clientInstanceId ||
+        !saved.sessionId || !saved.sessionToken || storage.getItem(idKey) !== saved.sessionId ||
+        storage.getItem(tokenKey) !== saved.sessionToken) return;
+    return (sessionId, token) => {
+      if (sessionId !== saved.sessionId || !token || token === saved.sessionToken ||
+          authOrigin !== browserAccountServerOrigin() || authGeneration !== getPublicChatAuthGeneration() ||
+          getRemoteUserEmail()?.trim().toLowerCase() !== account) return;
+      try {
+        if (storage.getItem(bindingKey) !== raw || storage.getItem(idKey) !== sessionId ||
+            storage.getItem(tokenKey) !== saved.sessionToken) return;
+        storage.setItem(tokenKey, token);
+        storage.setItem(bindingKey, JSON.stringify({ ...saved, sessionToken: token }));
+      } catch {
+        // The scoped caller still owns the verified channel if browser storage is unavailable.
+      }
+    };
+  } catch {
+    return undefined;
+  }
+}
 
 const notifyRemoteSessionCredentialsChanged = (key: string): void => {
   if (typeof window === 'undefined') {

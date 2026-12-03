@@ -234,7 +234,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   const lifecycleKey = useSessionStreamingStore(state => JSON.stringify(
     Object.entries(state.activeSessions)
       .filter(([, row]) => row.deviceId ? deviceIds.includes(row.deviceId) : deviceIds.length === 1)
-      .map(([sessionId, row]) => [sessionId, row.deviceId, row.status, row.executionStatus])
+      .map(([sessionId, row]) => [sessionId, row.deviceId || deviceIds[0], row.status, row.executionStatus])
       .sort(([left], [right]) => (left ?? '').localeCompare(right ?? ''))
   ));
   const targetsKey = useSessionStreamingStore(state => JSON.stringify(
@@ -269,8 +269,10 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
           queryClient.getQueryData<DeviceInventory>(queryKey), row => settledRef.current(row)),
     })),
   });
-  const queriesRef = useRef(queries);
-  queriesRef.current = queries;
+  const currentQueries = new Map(deviceScopes.map(({ deviceId, employeeId }, index) =>
+    [deviceId, { employeeId, query: queries[index] }] as const));
+  const queriesRef = useRef({ scope, devices: currentQueries });
+  queriesRef.current = { scope, devices: currentQueries };
   const loaded = queries.flatMap(result => result.data ? [result.data] : []);
   const data = loaded.length ? {
     items: loaded.flatMap(rows => rows.items),
@@ -280,38 +282,65 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   } : undefined;
   const dataUpdatedKey = JSON.stringify(queries.map((result, index) => [deviceScopes[index]?.deviceId, result.dataUpdatedAt]));
   const refresh = useCallback(async (options?: { cancelRefetch?: boolean }) => {
-    await Promise.all(queriesRef.current.map(result => result.refetch(options)));
+    await Promise.all([...queriesRef.current.devices.values()].map(({ query }) => query.refetch(options)));
   }, []);
-  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const refreshDue = useRef(0);
-  const scheduleRefresh = useCallback((delayMs: number, restart = false) => {
+  const refreshTimers = useRef(new Map<string, {
+    due: number;
+    timer: ReturnType<typeof setTimeout>;
+    restart: boolean;
+  }>());
+  const scheduleRefresh = useCallback((deviceId: string, delayMs: number, restart = false) => {
+    const { scope: scheduledScope, devices } = queriesRef.current;
+    const target = devices.get(deviceId);
+    if (!target) return;
+    const scheduledEmployeeId = target.employeeId;
     const due = Date.now() + delayMs;
-    if (refreshTimer.current !== null) {
-      if (refreshDue.current <= due) return;
-      clearTimeout(refreshTimer.current);
+    const existing = refreshTimers.current.get(deviceId);
+    // A live change can supersede an in-flight snapshot. Keep that intent when
+    // a lifecycle event has already scheduled an earlier read of this device.
+    if (existing && existing.due <= due) {
+      existing.restart ||= restart;
+      return;
     }
-    refreshDue.current = due;
-    refreshTimer.current = setTimeout(() => {
-      refreshTimer.current = null;
-      // A live change restarts an older read, which may predate it. Lifecycle
-      // reconciliation joins one, so a busy computer cannot starve its scan.
-      void refresh({ cancelRefetch: restart });
+    if (existing) clearTimeout(existing.timer);
+    const timer = setTimeout(() => {
+      const scheduled = refreshTimers.current.get(deviceId);
+      refreshTimers.current.delete(deviceId);
+      const current = queriesRef.current;
+      const device = current.devices.get(deviceId);
+      if (scheduled && current.scope === scheduledScope && device && device.employeeId === scheduledEmployeeId) {
+        void device.query.refetch({ cancelRefetch: scheduled.restart });
+      }
     }, delayMs);
-  }, [refresh]);
-  const lastTargetsKey = useRef(targetsKey);
+    refreshTimers.current.set(deviceId, { due, timer, restart: restart || existing?.restart === true });
+  }, []);
+  const previousChanges = useRef({ scope, targetsKey, lifecycleKey });
   useEffect(() => {
-    if (!enabled) return;
-    // Coalesce bursts of pending-state changes into one reconciliation.
-    const pendingChanged = lastTargetsKey.current !== targetsKey;
-    lastTargetsKey.current = targetsKey;
-    // While live, computers push lifecycle changes themselves.
-    if (live && !pendingChanged) return;
-    scheduleRefresh(pendingChanged ? PENDING_REFRESH_MS : LIFECYCLE_REFRESH_MS);
-  }, [enabled, live, inventoryScope, targetsKey, lifecycleKey, scheduleRefresh]);
-  useEffect(() => () => {
-    if (refreshTimer.current !== null) clearTimeout(refreshTimer.current);
-    refreshTimer.current = null;
-  }, [scope]);
+    const previous = previousChanges.current;
+    previousChanges.current = { scope, targetsKey, lifecycleKey };
+    if (!enabled || previous.scope !== scope) return;
+    const oldTargets = JSON.parse(previous.targetsKey) as typeof targets;
+    const newTargets = JSON.parse(targetsKey) as typeof targets;
+    type LifecycleRow = [sessionId: string, deviceId: string, status: unknown, executionStatus: unknown];
+    const oldLifecycle = JSON.parse(previous.lifecycleKey) as LifecycleRow[];
+    const newLifecycle = JSON.parse(lifecycleKey) as LifecycleRow[];
+    for (const deviceId of queriesRef.current.devices.keys()) {
+      const pendingChanged = JSON.stringify(oldTargets.filter(target => target.deviceId === deviceId)) !==
+        JSON.stringify(newTargets.filter(target => target.deviceId === deviceId));
+      if (pendingChanged) scheduleRefresh(deviceId, PENDING_REFRESH_MS);
+      else if (!live && JSON.stringify(oldLifecycle.filter(row => row[1] === deviceId)) !==
+          JSON.stringify(newLifecycle.filter(row => row[1] === deviceId))) {
+        scheduleRefresh(deviceId, LIFECYCLE_REFRESH_MS);
+      }
+    }
+  }, [enabled, live, inventoryScope, targetsKey, lifecycleKey, scheduleRefresh, scope]);
+  useEffect(() => {
+    const timers = refreshTimers.current;
+    return () => {
+      for (const { timer } of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, [inventoryScope]);
 
   // Rows a live frame shows are no longer pending. A newer inventory replaces them.
   const [cleared, setCleared] = useState<ReadonlySet<string>>(() => new Set());
@@ -362,7 +391,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     // Only old peers without the projection need periodic inventory reconciliation.
     const legacyDevices = new Set<string>();
     const reconcile = setInterval(() => {
-      if (legacyDevices.size) scheduleRefresh(0);
+      for (const deviceId of legacyDevices) scheduleRefresh(deviceId, 0);
     }, LEGACY_ATTENTION_RECONCILE_MS);
     for (const { deviceId, employeeId } of deviceScopes) void (async () => {
       // A computer without the follow stream answers once and closes; use its plain
@@ -416,7 +445,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
               .map(row => row.sessionId))].sort());
             const pendingNow = JSON.stringify([...pending].sort());
             if (lastPending === undefined ? held !== pendingNow : pendingKey !== lastPending)
-              scheduleRefresh(PENDING_REFRESH_MS, true);
+              scheduleRefresh(deviceId, PENDING_REFRESH_MS, true);
             lastPending = pendingKey;
           }, count => {
             if (signal.aborted) return;
@@ -430,9 +459,14 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
         if (signal.aborted) return;
         // Reconnect promptly after a normal close; back off while a computer is unreachable.
         const delayMs = failures ? Math.min(30_000, 1_000 * 2 ** Math.min(failures, 5)) : 1_000;
-        await new Promise(resolve => {
-          const timer = setTimeout(resolve, delayMs);
-          signal.addEventListener('abort', () => { clearTimeout(timer); resolve(undefined); }, { once: true });
+        await new Promise<void>(resolve => {
+          const finish = () => {
+            clearTimeout(timer);
+            signal.removeEventListener('abort', finish);
+            resolve();
+          };
+          const timer = setTimeout(finish, delayMs);
+          signal.addEventListener('abort', finish, { once: true });
         });
       }
     })();

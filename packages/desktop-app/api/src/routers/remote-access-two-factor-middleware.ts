@@ -171,6 +171,19 @@ const resolveTwoFactorRequirement = async (): Promise<boolean> => {
   return systemSettingsService.isAnywhereAccessTwoFactorRequired();
 };
 
+const sessionRejectLogAt = new Map<RemoteSessionFailureReason | 'signing_key_missing', number>();
+const logEstablishedSessionRejection = (
+  req: Request,
+  reason: RemoteSessionFailureReason | 'signing_key_missing'
+): void => {
+  if (req.method !== 'GET' || !/^\/remote-access\/api\/auth\/session\/?(?:\?|$)/.test(req.originalUrl)) return;
+  const now = Date.now();
+  if (now - (sessionRejectLogAt.get(reason) ?? 0) < 30_000) return;
+  sessionRejectLogAt.set(reason, now);
+  // This stays on the desktop. The public API still hides unsigned rejection reasons.
+  console.error('[RemoteAccessAuth] established_session_denied', { status: 401, reason });
+};
+
 export const requireTwoFactorSession: RequestHandler = async (req, res, next) => {
   const chatReadStartedAt = process.env.AGLIT_DEV_USER_DATA_PATH &&
     req.method === 'GET' && req.query.compactHistory === 'true' && req.query.includeMessages !== 'false' &&
@@ -180,6 +193,7 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
   const remoteReq = req as RemoteAccessRequest;
   try {
     if (!remoteReq.remoteUser?.email) {
+      logEstablishedSessionRejection(req, 'missing_session');
       res.status(401).json({ authenticated: false, reason: 'missing_session' });
       return;
     }
@@ -196,15 +210,18 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
     const service = container.resolve(RemoteSessionService);
     const { session, reason, token, source } = await validateSessionForRequest(remoteReq, service);
     if (!session || !token) {
+      logEstablishedSessionRejection(req, reason ?? 'missing_session');
       res.status(401).json({ authenticated: false, requiresTwoFactor: twoFactorRequired, reason: reason ?? 'missing_session' });
       return;
     }
     if (!(await service.sessionHasSigningKey(session.sessionId))) {
+      logEstablishedSessionRejection(req, 'signing_key_missing');
       res.status(401).json({ authenticated: false, reason: 'signing_key_missing' });
       return;
     }
     const proof = getSignatureInfo(remoteReq);
     if (!proof.nonce || !proof.signature || !proof.source) {
+      logEstablishedSessionRejection(req, 'signature_required');
       res.status(401).json({ authenticated: false, reason: 'signature_required' });
       return;
     }
@@ -219,6 +236,7 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
       ? await service.verifyRequestSignature(session.sessionId, req.body ?? {}, proof.nonce, proof.signature, context)
       : await service.verifyUrlSignature(session.sessionId, context.path, proof.nonce, proof.timestamp!, proof.signature, context);
     if (!verification.valid) {
+      logEstablishedSessionRejection(req, verification.reason ?? 'invalid_signature');
       res.status(401).json({ authenticated: false, reason: verification.reason ?? 'invalid_signature' });
       return;
     }

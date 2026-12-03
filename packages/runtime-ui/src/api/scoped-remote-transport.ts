@@ -3,7 +3,7 @@ import { desktopUpdateDelay, desktopUpdateError } from '../utils/desktopUpdate';
 import { browserAccountServerRequestCredentials } from '../config/browserAccountServer';
 import { getApiUrl } from '../config/api';
 import type { SessionConversation } from '@aglit-ai/types';
-import { getRemoteSessionClientId } from '../config/api-auth-storage';
+import { getRemoteSessionClientId, prepareSavedBrowserSessionRotation } from '../config/api-auth-storage';
 import { canRepairRemoteChannelRead } from '../utils/remoteChannelReadRecovery';
 import { remoteSignInDeviceLabelHeaders } from '../utils/remoteSignInDeviceLabel';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
@@ -253,6 +253,9 @@ async function authenticate(
     throw Object.assign(new Error('Pair this computer before loading its preview.'), { status: 401 });
   }
   const initialAuthBody = enrollment ? { ...authBody, enrollment } : authBody;
+  const updateSavedSession = enrollment && !runtimeSessionId
+    ? prepareSavedBrowserSessionRotation(account, scope.deviceId, clientInstanceId)
+    : undefined;
   let bootstrapNonce: string | null = null;
   let bootstrapStatus: number | null = null;
   const request = async (body?: Record<string, unknown>, pairingChallenge = false) => {
@@ -343,9 +346,10 @@ async function authenticate(
       status: 401,
     });
   }
+  const sessionId = payload.remoteSessionId || payload.sessionId;
   const identity = await verifyRemoteBootstrapIdentity(payload, {
     identityScope: JSON.stringify([account, scope.deviceId]),
-    deviceId: scope.deviceId, authenticatedEmail: account, sessionId: payload.remoteSessionId || payload.sessionId,
+    deviceId: scope.deviceId, authenticatedEmail: account, sessionId,
     sessionToken: payload.sessionToken, clientEncryptionPublicKey: encryption.publicKeyBase64,
     clientSigningPublicKey: signing.publicKeyBase64,
     serverEncryptionPublicKey: payload.serverEncryptionPublicKey,
@@ -356,6 +360,7 @@ async function authenticate(
     payload.serverEncryptionPublicKey
   );
   assertAccount();
+  if (typeof sessionId === 'string') updateSavedSession?.(sessionId, payload.sessionToken);
   return {
     identityScope: JSON.stringify([account, scope.deviceId]),
     token: payload.sessionToken,

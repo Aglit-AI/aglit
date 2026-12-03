@@ -10,6 +10,7 @@ import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { desktopOAuthCallbackTarget } from '@aglit-ai/host-setup-shared/desktop-oauth-callback';
 import { isRemoteClientUpdateRequired, REMOTE_CLIENT_UPDATE_REQUIRED } from '../utils/remoteClientCompatibility';
+import { deviceCooldownRemaining } from '../utils/deviceReachability';
 /* eslint-disable max-lines */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { DESKTOP_UPDATING, finishDesktopUpdate, readDesktopUpdate, subscribeDesktopUpdates } from '../utils/desktopUpdate';
@@ -2032,7 +2033,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         await verifyAccount();
         if (!isCurrentAuthCheck()) return;
       }
-      const runCheckAuthRequest = async (includeRemoteSessionToken: boolean, retryEstablishedSessionRead?: () => boolean) => {
+      const runCheckAuthRequest = async (includeRemoteSessionToken: boolean) => {
         const publicChatSessionId =
           isConcreteChatSession &&
           typeof requestedSessionId === 'string' &&
@@ -2042,7 +2043,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         const result = await checkRemoteSurfaceAuth({
           deviceId: effectiveDeviceId,
           includeRemoteSessionToken,
-          retryEstablishedSessionRead,
           ...(publicChatSessionId
             ? {
                 headers: {
@@ -2065,11 +2065,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         }, 0);
         return true;
       };
-      let { ok, status, payload } = await runCheckAuthRequest(true, () => {
-        if (!isCurrentAuthCheck() || getRemoteSessionToken() !== probedRemoteSessionToken) return false;
-        logHydrationPhase('auth-session-read-retry');
-        return true;
-      });
+      let { ok, status, payload } = await runCheckAuthRequest(true);
       logHydrationPhase('auth-response', {
         ok,
         status,
@@ -2081,36 +2077,20 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           typeof payload?.selectedDeviceId === 'string' ? payload.selectedDeviceId.trim() : null,
       });
       if (!isCurrentAuthCheck()) return;
-      if (probedRemoteSessionToken && !ok && shouldRetryRemoteAuthCheckWithoutSession(payload)) {
-        if (recheckIfBindingWasReplaced()) return;
-        ({ ok, status, payload } = await runCheckAuthRequest(false));
-        logHydrationPhase('auth-response-retry', {
-          ok,
-          status,
-          reason: readTrimmedString(payload?.reason),
-          authenticated: payload?.authenticated === true,
-        });
-      }
-      // A stale native-session retry can still precede public account restoration.
-      // Confirm the account once before treating its bare 401 as a device denial.
-      if (
-        !ok &&
-        status === 401 &&
-        effectiveDeviceId &&
-        !readTrimmedString(payload?.reason) &&
-        payload?.requiresTwoFactor !== true &&
-        payload?.requiresEmail !== true
-      ) {
-        // A fresh Console tab can probe the selected device before its public
-        // account is restored. Confirm the account, then make one fresh device
-        // check. Only the device response can authorize access or require 2FA.
+      if (!ok && status === 401 && effectiveDeviceId &&
+          (shouldRetryRemoteAuthCheckWithoutSession(payload) ||
+            (!readTrimmedString(payload?.reason) && payload?.requiresTwoFactor !== true &&
+              payload?.requiresEmail !== true))) {
+        // Recover the account and device in one path. A verified replacement
+        // that another caller installed can be checked without a second repair.
         const accountEmail = await verifyAccount();
-        if (!isCurrentAuthCheck() || recheckIfBindingWasReplaced()) return;
+        if (!isCurrentAuthCheck()) return;
         if (accountEmail) {
-          ({ ok, status, payload } = await runCheckAuthRequest(false));
-          logHydrationPhase('auth-response-after-account-restore', {
-            ok,
-            status,
+          const liveToken = getRemoteSessionToken();
+          const bindingReplaced = Boolean(liveToken && liveToken !== probedRemoteSessionToken);
+          ({ ok, status, payload } = await runCheckAuthRequest(bindingReplaced));
+          logHydrationPhase('auth-response-after-rejection', {
+            ok, status, bindingReplaced,
             reason: readTrimmedString(payload?.reason),
             authenticated: payload?.authenticated === true,
           });
@@ -2920,10 +2900,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       !desktopUpdate &&
       (!isAuthenticated || !remoteRuntimeAuthReady || isRemoteScopeSwitching),
     () => {
-      // Supersede the suspended read without allowing its late result/finally
-      // to commit state or clear the new attempt's in-flight ownership.
-      latestAuthCheckIdRef.current += 1;
-      authCheckInFlightScopeRef.current = null;
+      // The current check has its own deadline. Returning to the tab can join
+      // that check instead of discarding it and starting another request.
       if (isMobileEmbed && !mobileBridgeReady) return;
       void runAuthCheckRef.current();
     }
@@ -2958,7 +2936,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       setIsInitializing(true);
       setIsRemoteScopeSwitching(false);
       void runAuthCheckRef.current();
-    }, retryDelayMs);
+    }, Math.max(retryDelayMs, deviceCooldownRemaining(getCurrentRouteDeviceId())));
 
     return () => window.clearTimeout(timer);
   }, [
