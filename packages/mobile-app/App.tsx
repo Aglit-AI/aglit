@@ -3319,7 +3319,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       if (stored?.sessionToken && stored.serverPublicKey && stored.verifiedAccountId === original.accountId) {
         try { return await execute(); }
         catch (error) {
-          const readOnly = action.operation === 'chatMetadata' || action.operation === 'presentation';
+          const readOnly = action.operation === 'chatMetadata' || action.operation === 'presentation' ||
+            action.operation === 'attentionSnapshot' || action.operation === 'listApprovals' || action.operation === 'readChat';
           if (!readOnly || (error as { status?: unknown })?.status !== 401) throw error;
           refreshSession = true;
         }

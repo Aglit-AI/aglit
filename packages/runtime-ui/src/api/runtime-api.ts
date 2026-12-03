@@ -9,7 +9,7 @@ import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { rememberNativeWarmChatRead, nativeChatReadScope, rememberWarmChatRead, revokeWarmChatRead, warmChatReadInvalidation } from '../utils/warmChatRead';
 import {isCustomerHostGuestView,customerHostResponse,customerHostChatReceipt} from './customer-host-transport';
 import { mobileNativeRuntimeBridge, isPrivateNativeRuntimeView, privateNativeRuntimeResponse } from './private-native-runtime';
-import { localDeviceRequestTarget, localDeviceResponse } from './local-device-transport';
+import { localDeviceId, localDeviceRequestTarget, localDeviceResponse } from './local-device-transport';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { canRepairRemoteChannelRead } from '../utils/remoteChannelReadRecovery';
 import { verifyRemoteBootstrapIdentity, readVerifiedDeviceFingerprint } from './verified-device-identity';
@@ -21,7 +21,10 @@ import {
   rememberChatRead,
 } from './chatReadCache';
 import { extractRemoteDeviceRouteParams, isLocalDesktopRoute } from '../config/remote-route-paths';
-import { commitNativeRemoteBootstrap, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
+import {
+  commitNativeRemoteBootstrap, hasNativeNotificationAttention, isNativeRemoteSessionContext,
+  requestNativeNotificationDeviceAction,
+} from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { decodeVerifiedEstablishedBootstrapResponse } from '@aglit-ai/public-api-client/browser-remote-session-manager';
 import type { RemoteRequestProofContext } from '@aglit-ai/crypto/request-signing';
 /* eslint-disable max-lines */
@@ -3706,6 +3709,7 @@ export class RuntimeAPI {
       silentReconnect?: boolean;
       timeoutMs?: number;
       signal?: AbortSignal;
+      notificationRead?: boolean;
       /** Skip the short-lived read cache, e.g. to confirm a just-sent message. */
       fresh?: boolean;
     }
@@ -3763,6 +3767,17 @@ export class RuntimeAPI {
         employeeId: normalizedEmployeeId,
         deviceId: deviceId ?? null,
         path: scopedPath,
+      });
+    }
+
+    if (readPolicy?.notificationRead && hasNativeNotificationAttention() && normalizedEmployeeId &&
+        deviceId && deviceId !== localDeviceId()) {
+      const timeout = AbortSignal.timeout(readPolicy.timeoutMs ?? 10_000);
+      const signal = readPolicy.signal ? AbortSignal.any([readPolicy.signal, timeout]) : timeout;
+      return requestNativeNotificationDeviceAction({ deviceId, signal }, {
+        operation: 'readChat', employeeId: normalizedEmployeeId, sessionId: targetSessionId,
+        options: { includeMessages: options?.includeMessages, includeToolExecutions: options?.includeToolExecutions,
+          messageLimit: options?.messageLimit, messageOffset: options?.messageOffset, messageCursor: options?.messageCursor },
       });
     }
 
@@ -4915,6 +4930,9 @@ export class RuntimeAPI {
     employeeId: string,
     scope: { deviceId: string; signal?: AbortSignal }
   ): Promise<RuntimeApi.ListApprovalOversightOutput> {
+    if (hasNativeNotificationAttention() && scope.deviceId !== localDeviceId()) {
+      return requestNativeNotificationDeviceAction(scope, { operation: 'listApprovals', employeeId, sessionId });
+    }
     const path = this.getRoutePath(RuntimeApiEndpoint.LIST_APPROVAL_OVERSIGHT, { sessionId });
     const url = new URL(path, 'https://aglit.invalid');
     url.searchParams.set('employeeId', employeeId);
@@ -4933,6 +4951,12 @@ export class RuntimeAPI {
         status: 'denied',
         message: 'Reopen the original chat on its owning device.',
       };
+    }
+    if (hasNativeNotificationAttention() && row.deviceId !== localDeviceId()) {
+      return requestNativeNotificationDeviceAction({ deviceId: row.deviceId }, {
+        operation: 'decideApproval', employeeId: row.employeeId, sessionId: row.sessionId,
+        approvalId: row.id, action, ...(action === 'reject' && reason ? { reason } : {}),
+      });
     }
     const path = this.getRoutePath(RuntimeApiEndpoint.DECIDE_APPROVAL_OVERSIGHT, {
       sessionId: row.sessionId,
@@ -4971,6 +4995,15 @@ export class RuntimeAPI {
     );
     if (this.context === 'remote' && !targetEmployeeId) {
       throw new Error('Agent ID is required to approve a remote tool');
+    }
+
+    const deviceId = options?.ownerScope?.deviceId;
+    if (hasNativeNotificationAttention() && deviceId && deviceId !== localDeviceId() &&
+        options?.userInputAnswers && options.sessionId && targetEmployeeId) {
+      return requestNativeNotificationDeviceAction({ deviceId }, {
+        operation: 'answerQuestion', approvalId: normalizedToolExecutionId, employeeId: targetEmployeeId,
+        sessionId: options.sessionId, answers: options.userInputAnswers,
+      });
     }
 
     const path = this.withRemoteApprovalScope(

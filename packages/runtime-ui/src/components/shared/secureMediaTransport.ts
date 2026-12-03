@@ -2,6 +2,7 @@ import { isCustomerHostGuestView } from '../../api/customer-host-transport';
 import { isMobileNativeRuntimeView, mobileNativeRuntimeDeviceId, privateNativeRuntimeResponse } from '../../api/private-native-runtime';
 import {
   getNativeRemoteDeviceId,
+  hasNativeNotificationAttention,
   isNativeRemoteSessionContext,
   requestNativeDeviceAssetRead,
 } from '@aglit-ai/public-api-client/browser-native-bootstrap';
@@ -27,32 +28,26 @@ export const fetchDeviceScopedMedia = async (
   const target = new URL(path, window.location.origin);
   const deviceId = target.searchParams.get('deviceId');
   if (isCustomerHostGuestView()) return null;
-  if (isMobileNativeRuntimeView()) {
-    if (deviceId && deviceId !== mobileNativeRuntimeDeviceId() && target.origin === window.location.origin && isDeviceLatestFrameRequest(path)) {
+  if (deviceId && isNativeRemoteSessionContext() && target.origin === window.location.origin &&
+      target.pathname.includes('/session-assets/')) {
+    const nativeDeviceId = getNativeRemoteDeviceId();
+    const localDeviceId = mobileNativeRuntimeDeviceId();
+    if (deviceId === nativeDeviceId || deviceId === localDeviceId) return null;
+    if (hasNativeNotificationAttention()) {
+      return imageResponse(await requestNativeDeviceAssetRead({ deviceId, path: desktopPreviewPath(target), signal }));
+    }
+    if (!isDeviceLatestFrameRequest(path)) {
+      throw Object.assign(new Error('Update Aglit to load proof from other verified computers.'), { status: 426 });
+    }
+    if (isMobileNativeRuntimeView()) {
       return privateNativeRuntimeResponse('GET', desktopPreviewPath(target), undefined, { signal });
     }
-    return null;
-  }
-  if (deviceId && isNativeRemoteSessionContext() && target.pathname.includes('/session-assets/')) {
-    const nativeDeviceId = getNativeRemoteDeviceId();
     if (!nativeDeviceId || selectedDeviceId !== nativeDeviceId) {
       throw new Error('Native media device scope is unavailable.');
     }
-    if (deviceId !== nativeDeviceId) {
-      if (!isDeviceLatestFrameRequest(path)) {
-        throw new Error('Switch to this verified device in the native app before loading its media.');
-      }
-      const image = await requestNativeDeviceAssetRead({
-        deviceId,
-        path: desktopPreviewPath(target),
-        signal,
-      });
-      return imageResponse(image);
-    }
-    // Use the already selected native channel; scoped browser connections cannot access its vault.
-    // The caller's runtime request still verifies the account, channel scope and asset authorization.
-    return null;
+    return imageResponse(await requestNativeDeviceAssetRead({ deviceId, path: desktopPreviewPath(target), signal }));
   }
+  if (isMobileNativeRuntimeView()) return null;
   if (!deviceId || (!target.pathname.includes('/session-assets/') && deviceId === selectedDeviceId)) {
     return null;
   }
