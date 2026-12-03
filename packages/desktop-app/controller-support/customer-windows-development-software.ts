@@ -23,7 +23,8 @@ if((@($v.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'guestSid,installa
 export const customerWindowsDevelopmentSoftwareRefresh=customerWindowsPrivateFilePrelude+customerWindowsDevelopmentGuestOwner+String.raw`
 if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'next,owner,previous' -or (@($r.next.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'sourceCommit,version' -or $r.next.sourceCommit -cnotmatch '^[a-f0-9]{40}$' -or $r.next.version -cnotmatch '^\d+\.\d+\.\d+$'){throw 'Closed development software refresh required'}
 $p=$r.previous
-if((@($p.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'files,kind,manifestSha256,sourceCommit,version' -or $p.kind -cne 'aglit-development-windows-guest-v1' -or $p.sourceCommit -cnotmatch '^[a-f0-9]{40}$' -or $p.sourceCommit -ceq $r.next.sourceCommit -or $p.manifestSha256 -cnotmatch '^[a-f0-9]{64}$' -or $p.version -cnotmatch '^\d+\.\d+\.\d+$' -or @($p.files).Count -lt 13 -or @($p.files).Count -gt 20000){throw 'Pinned previous development software required'}
+$emptyReservation=$null -eq $p.files
+if((@($p.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'files,kind,manifestSha256,sourceCommit,version' -or $p.kind -cne 'aglit-development-windows-guest-v1' -or $p.sourceCommit -cnotmatch '^[a-f0-9]{40}$' -or $p.sourceCommit -ceq $r.next.sourceCommit -or $p.manifestSha256 -cnotmatch '^[a-f0-9]{64}$' -or $p.version -cnotmatch '^\d+\.\d+\.\d+$' -or (!$emptyReservation -and (@($p.files).Count -lt 13 -or @($p.files).Count -gt 20000))){throw 'Pinned previous development software required'}
 
 $application=Join-Path $parent 'application';$preserved=Join-Path $parent ('application-preserved-'+$p.sourceCommit+'-'+$r.next.sourceCommit)
 $record=Join-Path $profile 'application-copy.json';$oldRecord=Join-Path $profile ('application-copy-preserved-'+$p.sourceCommit+'-'+$r.next.sourceCommit+'.json')
@@ -34,6 +35,10 @@ function VerifyRecord($file){[AglitPrivateGuestFile]::Verify($file,$sid.Value,$f
 function VerifySoftware($root){
  $st=Get-Item -LiteralPath $root -Force;$acl=Get-Acl -LiteralPath $root;if(!$st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid.Value){throw 'Original development application required'}
  foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Private development application required'}}
+ if($emptyReservation){
+  if(@(Get-ChildItem -LiteralPath $root -Force|Select-Object -First 1).Count){throw 'Retained previous development build required for existing application files'}
+  return
+ }
  $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase);$total=0L
  foreach($row in @($p.files)){
   if((@($row.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'bytes,path,sha256' -or $row.path -isnot [string] -or $row.path -match '[\\:\x00-\x1f\x7f<>"|?*]' -or !$seen.Add($row.path) -or $row.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $row.bytes -lt 0 -or $row.bytes -gt 8GB){throw 'Pinned development file required'}
@@ -46,6 +51,7 @@ if(!(Test-Path -LiteralPath $preserved)){
  VerifySoftware $application
 
  $prefix=$application+'\';$processes=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)})
+ if($emptyReservation -and $processes.Count){throw 'Retained previous development build required for running application'}
  foreach($process in $processes){$owned=Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid;if($owned.ReturnValue -ne 0 -or $owned.Sid -cne $sid.Value){throw 'Foreign application process preserved'}}
  foreach($process in $processes){
   $handle=$null
@@ -64,6 +70,7 @@ if(!(Test-Path -LiteralPath $preserved)){
  $deadline=[DateTime]::UtcNow.AddSeconds(10)
  while(@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)}).Count){if([DateTime]::UtcNow -ge $deadline){throw 'Development application shutdown remains unconfirmed'};Start-Sleep -Milliseconds 200}
 
+ if($emptyReservation){VerifySoftware $application}
  [IO.Directory]::Move($application,$preserved)
 }else{VerifySoftware $preserved}
 if(!(Test-Path -LiteralPath $application)){
