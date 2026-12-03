@@ -3469,9 +3469,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       if (typeof syncedBinding?.groupId === 'string') {
         const groupId = syncedBinding.groupId;
         const directory = sessionConfigWorkingDirectory;
-        // Windows assigns the registered SMB share an entire drive. Verify its
-        // exact project name before treating a filesystem root as usable.
-        const missingProjectDirectory = !directory || (directory === path.parse(directory).root &&
+        // The active Windows mount already owns this project and drive. A
+        // disconnected drive failed the working-directory check above.
+        const currentWindowsDrive = directory && process.platform === 'win32' && directory === path.parse(directory).root &&
+          (await import('../devices/folder-sync-service')).hasCurrentWindowsProjectDrive(storageManager, employeeId, groupId,
+            typeof syncedBinding.teamId === 'string' ? syncedBinding.teamId : undefined, directory);
+        const missingProjectDirectory = !directory || (!currentWindowsDrive && directory === path.parse(directory).root &&
           !(process.platform === 'win32' && await fs.promises.realpath(directory).then(
             canonical => canonical.replace(/\\$/, '').toLowerCase() ===
               '\\\\127.0.0.1\\' + groupId.toLowerCase(),
