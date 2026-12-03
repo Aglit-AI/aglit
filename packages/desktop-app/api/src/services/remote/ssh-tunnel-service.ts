@@ -219,9 +219,13 @@ export class SshTunnelService {
       const {stream,socket} = await openPrivateSshWebSocket(deps,tunnel_id);
       let checking = false;
       const heartbeat = setInterval(() => {
+        // The source checks authorization independently. A slow inventory
+        // refresh here must not make a live transport look idle.
+        if (socket.readyState !== socket.OPEN) return;
+        socket.ping();
         if (checking) return;
         checking = true;
-        void identity().then(() => socket.ping()).catch(() => socket.terminate()).finally(() => { checking=false; });
+        void identity().catch(() => socket.terminate()).finally(() => { checking=false; });
       },5000);
       this.projectSockets.add(socket);
       socket.once('close', () => { this.projectSockets.delete(socket); clearInterval(heartbeat); void close(); });
