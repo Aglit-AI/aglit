@@ -12,7 +12,7 @@ import type { NotificationResponse } from 'expo-notifications';
 import { resolveNativeTaskNotification, selectNativeTaskNotificationTarget, setNativeTaskNotificationAccount, suspendNativeTaskNotifications } from './taskNotifications';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { parseMobileComputerPageInput, parseMobileComputerSelection } from '../../host-setup-shared/src/contracts/mobile-computers';
-import { DEVICE_LOCAL_COMPUTER_SCOPE, computerStorageBinding, openLocalComputerRegistry, type LocalComputerRef, type LocalComputerRegistry } from './computerRegistry';
+import { DEVICE_LOCAL_COMPUTER_SCOPE, computerStorageBinding, openLocalComputerRegistry, SharedDeviceLocalProviderHome, type LocalComputerRef, type LocalComputerRegistry } from './computerRegistry';
 import { bindNativeCodexAccount, invalidateNativeCodexAccount } from './provider';
 import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
 import type { NativeMobileComputersBridge } from './computerDocumentBridge';
@@ -82,7 +82,17 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
     const current = () => { if (scope.current !== accountScope || activeComputer.current !== original) throw new Error('Original phone employee changed'); };
     const configured = await registry.isConfigured(original);
     current();
-    if (configured) await registry.prepareDeviceLocalAdmission(original, nativeComputerIssuer(), current);
+    if (!configured) return;
+    try {
+      await registry.prepareDeviceLocalAdmission(original, nativeComputerIssuer(), current);
+    } catch (error) {
+      if (!(error instanceof SharedDeviceLocalProviderHome)) throw error;
+      // Account sign-in may proceed without transferring either employee's provider home.
+      // Preserve any earlier admission journal for its original continuation.
+      const pending = await readGuestAdmissionIntent();
+      current();
+      if (pending) throw error;
+    }
   }, [registry, accountId, accountScope]);
   const automaticAccount = useRef<string | null>(null);
   const explicitSelection = useRef<object | null>(null);
