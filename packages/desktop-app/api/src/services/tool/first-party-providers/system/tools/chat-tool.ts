@@ -787,7 +787,8 @@ export class ChatTool extends ChatInvocationTool {
       );
     }
     const employeeId = requestedEmployeeId;
-    const passiveCoordination = this.isPassiveCoordinationMessage(
+    const projectSyncNotice = message.startsWith('Project synchronization notice:');
+    const passiveCoordination = projectSyncNotice || this.isPassiveCoordinationMessage(
       employeeId ?? '',
       sessionId,
       context
@@ -853,7 +854,7 @@ export class ChatTool extends ChatInvocationTool {
       const canReleaseNativeQuestion = executionMetadata?.explicitTaskContinuation === true &&
         Boolean(continuationAuthor && continuationAuthor.id !== 'task-runtime');
       const shouldWake =
-        ((explicitInactiveResume ?? true) ||
+        !projectSyncNotice && ((explicitInactiveResume ?? true) ||
           (canReleaseNativeQuestion && executionMetadata?.livePausedTaskContinuation === true)) &&
         (!isEmployeeReportContext(context) || shouldWakeForEmployeeReport(context)) &&
         (context?.metadata?.completionProofFollowUp !== true || explicitInactiveResume === true) &&
@@ -861,7 +862,7 @@ export class ChatTool extends ChatInvocationTool {
         (explicitInactiveResume === true || this.sessionExists(sessionPath));
       if (!passiveCoordination) await this.persistTaskRuntimeIdentity(sessionPath, context);
       if (
-        shouldReleaseManualStopForFollowUp({
+        !projectSyncNotice && shouldReleaseManualStopForFollowUp({
           manuallyStopped:
             wasSessionUserCancelled(sessionId) ||
             ['stopped', 'cancelled'].includes(readSessionConfig(sessionPath)?.terminalReason ?? ''),
@@ -883,6 +884,22 @@ export class ChatTool extends ChatInvocationTool {
             userInitiated,
           })
         : null;
+      if (projectSyncNotice) {
+        if (explicitInactiveResume !== false || !context?.employeeId || !context.sessionId) {
+          return this.createErrorResult('Project synchronization notices require a project chat and non-waking delivery.');
+        }
+        const [{ readReassignmentProject }, { isProjectFreezeRecipient }] = await Promise.all([
+          import('../../../../devices/task-reassignment-project'),
+          import('../../../../chat/project-chat-index'),
+        ]);
+        const storage = container.resolve(FileStorageManager);
+        const source = this.resolveExistingSession(context.employeeId, context.sessionId);
+        const project = source && await readReassignmentProject(storage, context.employeeId, source.sessionPath);
+        if (!project || !await isProjectFreezeRecipient(storage, project.groupId, { employeeId, sessionId, sessionPath }, context.sessionId) ||
+            wasSessionUserCancelled(sessionId)) {
+          return this.createErrorResult('This project task is no longer eligible for a synchronization notice. No message was queued.');
+        }
+      }
       pendingMessageService.queue(sessionId, deliveryMessage, {
         displayMessage: message,
         source: queuedMessageSource,

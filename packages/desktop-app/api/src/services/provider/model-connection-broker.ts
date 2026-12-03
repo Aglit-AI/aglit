@@ -252,7 +252,10 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
         if (accountBusy) headers['retry-after'] = '1';
         const poolFailure = scopedPoolId && (message === 'preferred-unavailable' || message === 'Selected model connection unavailable')
           ? poolRouteUnavailable(scopedPoolId) : undefined;
-        res.writeHead(signInRequired ? 401 : 503, headers);
+        // A scoped pool with no eligible route has already exhausted pool resolution.
+        // End this turn so the client does not retry the same selection as a transient outage.
+        const status = signInRequired ? 401 : poolFailure ? 422 : 503;
+        res.writeHead(status, headers);
         res.end(JSON.stringify({
           error: signInRequired ? 'Aglit account session expired. Sign in again to use your model accounts.'
             : accountBusy ? 'The Codex account is busy. Please retry.'

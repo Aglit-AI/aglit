@@ -133,6 +133,26 @@ print(started)
     '"$HOME/Library/Application Support/Aglit Customer Guest/host-transport-v1/node" -e '+shellQuote(readiness)+' "$started"';
 }
 
+export function customerMacCliBrowserSetupCommand():string {
+  const program=`const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const profile=path.join(process.env.HOME,'Library/Application Support/Aglit Customer Guest/profile');
+const owner=crypto.createHash('sha256').update(fs.readFileSync(path.join(profile,'native-local-owner.json'))).digest('hex');
+const request=(action)=>(${control.toString()})(path.join(profile,'ipc/sdk-ipc.json'),action);
+(async()=>{
+ const status=await request('status');
+ if(status.running!==true||status.miniComputerOwnerSha256!==owner||status.bootstrapVersion!==1)throw Error('Original CLI Desktop required');
+ await request('browser-setup');
+ const deadline=Date.now()+90000;
+ do {
+  const browser=await request('browser-status');
+  if(browser.connected===true&&browser.extensionId==='bbobmchijgohbkajmidhccpdgmdfinno')return;
+  await new Promise(resolve=>setTimeout(resolve,2000));
+ } while(Date.now()<deadline);
+ throw Error('Managed Chrome extension did not connect to its native host');
+})().catch(error=>{process.stderr.write(error.message);process.exitCode=1});`;
+  return 'set -eu; "$HOME/Library/Application Support/Aglit Customer Guest/host-transport-v1/node" -e '+shellQuote(program);
+}
+
 /** Retire only this normal-user CLI keeper; the native Host still owns VM stop. */
 export function customerMacCliStopCommand(vmId:string):string {
   if(!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(vmId))throw Error('Original mini computer required');

@@ -37,6 +37,23 @@ function selectDevCommands({ platform = process.platform, args = [], macGuest = 
 }
 
 function main() {
+  if (process.platform === 'win32' && !process.argv.includes('--print-command-selection')) {
+    const { identifyProject, launchProjectDevelopment } = require('./windows-project-development.cjs');
+    const project = identifyProject(root);
+    if (project) {
+      launchProjectDevelopment(root, project, process.argv.slice(2))
+        .then(code => { process.exitCode = code; })
+        .catch(error => {
+          console.error('[dev] ' + error.message);
+          process.exitCode = 1;
+        });
+      return;
+    }
+  }
+  if (process.argv.includes('--sync-only')) {
+    throw new Error('--sync-only requires a registered Windows project mount');
+  }
+
   // Resolve the native app/profile from the same local configuration as the
   // shared stack before forwarding those selectors to its children.
   const fs = require('node:fs');
@@ -124,7 +141,7 @@ function main() {
   if (!computerUse && process.env.AGLIT_DEV_WITH_ELECTRON === '1') require('./source-preparation.cjs').prepareDevelopmentSourceFiles();
 
   if (!computerUse && (process.env.AGLIT_DEV_WITH_PUBLIC_API === '1' || process.env.AGLIT_DEV_WITH_WEB === '1' ||
-      macGuest && process.env.AGLIT_DEV_WITH_ELECTRON === '1')) {
+      (macGuest || process.platform === 'win32') && process.env.AGLIT_DEV_WITH_ELECTRON === '1')) {
     require('./shared-stack-prerequisites.cjs').prepareSharedStack({
       publicApi: process.env.AGLIT_DEV_WITH_PUBLIC_API === '1', web: process.env.AGLIT_DEV_WITH_WEB === '1',
     });

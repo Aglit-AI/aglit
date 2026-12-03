@@ -620,7 +620,7 @@ export interface GeneratedPublicApiRoutes {
   };
   '/users/me/devices': {
     input: {
-  "view"?: "roster";
+  "view"?: "roster" | "enrollment";
 } | components['schemas']['PublicApiComputerRegistrationRequest'];
     output: components['schemas']['PublicApiRemoteDesktopDeviceListResponse'] | components['schemas']['GenericObject'];
   };

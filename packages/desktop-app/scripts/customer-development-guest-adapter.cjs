@@ -57,6 +57,9 @@ async function captureGeneration(directoryPath,sourceManifest){
  async function walk(d){directory(d,false);directories.push(d);for(const name of fs.readdirSync(d).sort()){const file=path.join(d,name),relative=path.relative(directoryPath,file).split(path.sep).join('/'),s=fs.lstatSync(file);
   if(s.isSymbolicLink())throw Error('Compiled source aliases are unavailable');
   if(relative==='runtime'||relative==='desktop-app/bin'||relative.split('/').includes('node_modules')||/\.(?:node|dylib|so|dll|exe|map)$/.test(name))continue;
+  // The Windows source shell loads emitted runtime files. Compiler declarations
+  // beside those files are not part of the native guest's source closure.
+  if(windows&&/\.d\.(?:cts|mts|ts)$/.test(name))continue;
   if(s.isDirectory())await walk(file);else if(s.isFile()&&(relative.startsWith('desktop-app/')||relative.startsWith('types/schema/'))){const b=await readBytes(file),compressed=zlib.deflateRawSync(b,{level:1});files.push({path:relative,bytes:b.length,sha256:sha(b),compressedBytes:compressed.length,compressedSha256:sha(compressed),base64:compressed.toString('base64')});}
  }}await walk(directoryPath);if(windows)for(let i=0;i<directories.length;i+=256)windowsCustody.admitWindowsDirectoryBatch(directories.slice(i,i+256),false);files.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
  const workerFile=files.find(f=>f.path==='desktop-app/customer-development-worker.json');if(!workerFile)throw Error('Actual Desktop worker receipt required');

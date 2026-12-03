@@ -24,21 +24,23 @@ type PendingRoster = { scope: string; devices: Promise<EnrolledAccountDevice[]>;
 // invalidateAccountDeviceRoster always force a new read, and failures are
 // never reused.
 const ROSTER_REUSE_MS = 5_000;
-let pendingRoster: PendingRoster | undefined;
-const rosterUrl = () => createDesktopPublicApiClient().resolveUrl('/users/me/devices', {});
+type DeviceRosterView = 'full' | 'enrollment';
+const pendingRosters = new Map<DeviceRosterView, PendingRoster>();
+const rosterUrl = (view: DeviceRosterView) =>
+  createDesktopPublicApiClient().resolveUrl('/users/me/devices', view === 'full' ? {} : { view });
 const rosterScope = (storage: FileStorageManager, owner: RosterOwner, url: string) =>
   JSON.stringify([storage.userDataPath, url, owner.ownerId, owner.sessionId]);
 
-async function assertRosterScope(storage: FileStorageManager, scope: string): Promise<void> {
+async function assertRosterScope(storage: FileStorageManager, scope: string, view: DeviceRosterView): Promise<void> {
   const current = await currentModelOwner(storage);
-  if (rosterScope(storage, current, rosterUrl()) !== scope)
+  if (rosterScope(storage, current, rosterUrl(view)) !== scope)
     throw Error('Private device account or API origin changed');
 }
 
 async function fetchEnrolledAccountDevices(
-  storage: FileStorageManager, owner: RosterOwner, url: string, scope: string
+  storage: FileStorageManager, owner: RosterOwner, url: string, scope: string, view: DeviceRosterView
 ): Promise<EnrolledAccountDevice[]> {
-  await assertRosterScope(storage, scope);
+  await assertRosterScope(storage, scope, view);
   const response = await fetch(url, {
     headers: createBearerAuthHeaders(owner.token), redirect: 'error', cache: 'no-store',
     signal: AbortSignal.timeout(10000),
@@ -50,14 +52,14 @@ async function fetchEnrolledAccountDevices(
   if (Number(response.headers.get('content-length') ?? 0) > 1024 * 1024) throw Error('Private device inventory is too large');
   const data = await response.json() as { devices?: unknown };
   if (!Array.isArray(data.devices) || data.devices.length > 256) throw Error('Invalid private device inventory');
-  await assertRosterScope(storage, scope);
+  await assertRosterScope(storage, scope, view);
   return data.devices.filter((device: any) => device && typeof device.deviceId === 'string' &&
     device.enabled !== false && !device.localOnly);
 }
 
 /** Drop the shared roster so the next caller reads the server again. */
 export function invalidateAccountDeviceRoster(): void {
-  pendingRoster = undefined;
+  pendingRosters.clear();
 }
 
 function abortable<T>(value: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -71,23 +73,25 @@ function abortable<T>(value: Promise<T>, signal?: AbortSignal): Promise<T> {
 }
 
 export async function readEnrolledAccountDevices(storage: FileStorageManager, signal?: AbortSignal,
-  options: { refreshOnce?: boolean } = {}): Promise<EnrolledAccountDevice[]> {
+  options: { refreshOnce?: boolean; view?: DeviceRosterView } = {}): Promise<EnrolledAccountDevice[]> {
   const owner = await currentModelOwner(storage);
-  const url = rosterUrl(), scope = rosterScope(storage, owner, url);
+  const view = options.view ?? 'full';
+  const url = rosterUrl(view), scope = rosterScope(storage, owner, url);
+  const pendingRoster = pendingRosters.get(view);
   let entry = pendingRoster?.scope === scope && pendingRoster.expiresAt > Date.now() &&
     !(options.refreshOnce && pendingRoster.expiresAt !== Number.POSITIVE_INFINITY) ? pendingRoster : undefined;
   if (!entry) {
-    const devices = fetchEnrolledAccountDevices(storage, owner, url, scope);
+    const devices = fetchEnrolledAccountDevices(storage, owner, url, scope, view);
     entry = { scope, devices, expiresAt: Number.POSITIVE_INFINITY };
-    pendingRoster = entry;
+    pendingRosters.set(view, entry);
     const admitted = entry;
     // Reuse starts when the read completes; a failed read leaves at once.
     void devices.then(() => { admitted.expiresAt = Date.now() + ROSTER_REUSE_MS; },
-      () => { if (pendingRoster === admitted) pendingRoster = undefined; });
+      () => { if (pendingRosters.get(view) === admitted) pendingRosters.delete(view); });
   }
   const devices = await abortable(entry.devices, signal);
   signal?.throwIfAborted();
-  await assertRosterScope(storage, scope);
+  await assertRosterScope(storage, scope, view);
   signal?.throwIfAborted();
   return devices;
 }

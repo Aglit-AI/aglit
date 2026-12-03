@@ -149,10 +149,10 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
       try {
         const context = await open(computer);
         if (!context || await context.custody.inspectDesktop() !== 'running') throw Error('Start the original VM first.');
-        const vmId = `aglit-${computer.id}`;
-        if (await context.storage.get(namespace, permissionsKey) !== vmId) {
+        const controlsCheckpoint = `aglit-${computer.id}:browser-and-desktop-v1`;
+        if (await context.storage.get(namespace, permissionsKey) !== controlsCheckpoint) {
           await context.custody.initializeDesktopGuest();
-          await context.storage.put(namespace, permissionsKey, vmId);
+          await context.storage.put(namespace, permissionsKey, controlsCheckpoint);
         }
         return success(undefined);
       } catch (error) {

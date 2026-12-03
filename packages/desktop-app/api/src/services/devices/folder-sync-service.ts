@@ -103,6 +103,11 @@ export function folderSync(storage: FileStorageManager): FolderSyncService {
   return service;
 }
 
+export function hasCurrentWindowsProjectDrive(storage: FileStorageManager, employeeId: string, groupId: string,
+  teamId: string | undefined, directory: string): boolean {
+  return registry[registryKey]?.get(storage.userDataPath)?.mounts.hasWindowsDrive?.(employeeId, groupId, teamId, directory) ?? false;
+}
+
 /** Native source replacement must not interrupt the engine carrying its update. */
 /** Native owner update admission pauses new transfers while existing frames drain. */
 export function pauseFolderSyncForUpdate(profile: string): void {

@@ -88,7 +88,7 @@ export class SshTunnelService {
       // limit timed out twice and tore down working project mounts (Mike, 2026-11-24).
       const signal = AbortSignal.timeout(15000);
       try {
-        const response = await fetch(client.resolveUrl('/users/me/devices', {}), {
+        const response = await fetch(client.resolveUrl('/users/me/devices', { view: 'roster' }), {
           headers: createBearerAuthHeaders(token), redirect: 'error', cache: 'no-store', signal,
         });
         if (!response.ok) {

@@ -5,7 +5,7 @@ import { PathManager } from '../../utils/path-manager';
 import type { FolderSyncRecord } from './project-share-registry.cjs';
 
 type Authentication = { challenge_id: string; code: string };
-type Mount = { ready: Promise<string>; directory?: string; volume?: number };
+type Mount = { ready: Promise<string>; directory?: string; volume?: number; record: FolderSyncRecord };
 type Challenge = { message: string; challengeId?: string; consoleUrl?: string; until: number };
 
 export class ProjectSmbMounts {
@@ -24,6 +24,16 @@ export class ProjectSmbMounts {
     const key = this.key(record);
     const failure = this.failures.get(key);
     return { directory: this.mounts.get(key)?.directory, failure: failure && failure.until > Date.now() ? failure : undefined };
+  }
+  hasWindowsDrive(employeeId: string, groupId: string, teamId: string | undefined, directory: string): boolean {
+    if (process.platform !== 'win32' || !/^[D-Z]:\\$/i.test(directory)) return false;
+    const drive = directory.toLowerCase();
+    for (const mount of this.mounts.values()) {
+      if (mount.volume !== undefined && mount.directory?.toLowerCase() === drive &&
+          mount.record.scope.employeeId === employeeId && mount.record.folder.account_group_id === groupId &&
+          mount.record.folder.team_id === teamId) return true;
+    }
+    return false;
   }
   async open(record: FolderSyncRecord, authentication?: Authentication): Promise<string> {
     if (!this.supports(record) || !record.folder.enabled) throw Error('Enabled SMB project required');
@@ -59,7 +69,7 @@ export class ProjectSmbMounts {
         catch (error) { volume.close(); throw error; }
         return volume.directory;
       });
-      const mount: Mount = {ready};
+      const mount: Mount = {ready,record};
       this.mounts.set(key,mount);
       try { return await ready; }
       catch (error) {
@@ -108,7 +118,7 @@ export class ProjectSmbMounts {
         } catch (error) { child.kill(); reject(error); }
       });
     });
-    const mount: Mount = { ready };
+    const mount: Mount = { ready, record };
     // Later directory messages are reconnects of the same folder on a new SMB volume.
     child.on('message', message => {
       const directory = (message as { directory?: unknown } | null)?.directory;

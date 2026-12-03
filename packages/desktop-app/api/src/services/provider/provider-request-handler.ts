@@ -3465,12 +3465,23 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const syncedBinding = syncedProjectBinding as { groupId?: unknown; teamId?: unknown; directory?: unknown } | undefined;
       const savedDirectory = sessionConfigWorkingDirectory ?? sessionConfiguredWorkingDirectory;
       const mountRoot = process.platform === 'darwin' ? savedDirectory?.match(/^.*?\/aglit-smb-[^/]+/)?.[0] : undefined;
-      const missingProjectDirectory = !sessionConfigWorkingDirectory ||
-        sessionConfigWorkingDirectory === path.parse(sessionConfigWorkingDirectory).root;
       // The agent's history still names the old mount, and it reuses those paths after a
       // remount (EFTO-503 on Mike: `cd .../aglit-smb-x1RbS6` failed while -16vVgb was live).
       let syncedProjectRemountNotice: string | null = null;
       if (typeof syncedBinding?.groupId === 'string') {
+        const groupId = syncedBinding.groupId;
+        const directory = sessionConfigWorkingDirectory;
+        // The active Windows mount already owns this project and drive. A
+        // disconnected drive failed the working-directory check above.
+        const currentWindowsDrive = directory && process.platform === 'win32' && directory === path.parse(directory).root &&
+          (await import('../devices/folder-sync-service')).hasCurrentWindowsProjectDrive(storageManager, employeeId, groupId,
+            typeof syncedBinding.teamId === 'string' ? syncedBinding.teamId : undefined, directory);
+        const missingProjectDirectory = !directory || (!currentWindowsDrive && directory === path.parse(directory).root &&
+          !(process.platform === 'win32' && await fs.promises.realpath(directory).then(
+            canonical => canonical.replace(/\\$/, '').toLowerCase() ===
+              '\\\\127.0.0.1\\' + groupId.toLowerCase(),
+            () => false,
+          )));
         const needsReopen = missingProjectDirectory || (mountRoot !== undefined &&
           !await Promise.all([fs.promises.stat(mountRoot), fs.promises.stat(path.dirname(mountRoot))])
             .then(([mount, parent]) => mount.dev !== parent.dev, () => false));
@@ -3479,7 +3490,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           try {
             const { resolveReassignmentProject } = await import('../devices/task-reassignment-project');
             const reopened = await resolveReassignmentProject(storageManager, employeeId, {
-              groupId: syncedBinding.groupId,
+              groupId,
               ...(typeof syncedBinding.teamId === 'string' ? { teamId: syncedBinding.teamId } : {}),
               directory: typeof syncedBinding.directory === 'string' ? syncedBinding.directory : '',
             });

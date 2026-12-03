@@ -15,6 +15,7 @@ import {SystemSettingsService} from '../api/src/services/system-settings-service
 import {RemoteAccessService} from '../api/src/services/remote/remote-access-service';
 import {getDesktopBuildInfo} from '../api/src/build-info';
 import {getLocalSdkAuthorizationHeaders} from '../api/src/services/sdk/local-sdk-authorization';
+import {getComputerUseBrowserStatus,setupComputerUseBrowser} from './computer-use-browser-setup';
 
 // A supervised mini computer runs two roots from the installed executable: this
 // generation and the supervisor that would start it again. Tell the supervisor
@@ -95,6 +96,9 @@ export function initializeMiniComputerCli(
   registerMiniComputerNativeControl(async (input, approvalSignal) => {
     if (input.action === 'status') return status();
     if (input.action === 'transport-status') return readTransportStatus();
+    if (process.platform === 'darwin' && input.action === 'browser-setup')
+      return setupComputerUseBrowser({managedStore:true});
+    if (process.platform === 'darwin' && input.action === 'browser-status') return getComputerUseBrowserStatus();
     if (COMPUTER_ACCOUNT_ACTIONS.includes(input.action)) return account.run(input, approvalSignal);
     return update(input.action);
   });

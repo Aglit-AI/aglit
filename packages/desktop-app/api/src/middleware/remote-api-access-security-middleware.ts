@@ -88,12 +88,13 @@ export interface RemoteAccessRequest extends SubdomainRequest {
   }>;
   /** Minted only after human authentication, canonical session and registered-device admission. */
   authorizedPipelineScope?: Readonly<{ deviceId: string; actorEmail: string; canManage: boolean }>;
-  authorizedApprovalOversight?: {
+  authorizedApprovalOversight?: Readonly<{
     deviceId: string;
     employeeId: string;
     sessionId: string;
     actorEmail: string;
-  };
+    canAccessSession(): boolean;
+  }>;
   /** Set only after authentication, encrypted request validation and session authorization. */
   authorizedAssetRead?: ParsedSessionAssetReference;
   /** Minted only by this consolidated middleware for participant receipt routes. */
@@ -1654,9 +1655,11 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             }
           }
           if (oversightMatch) {
-            if (mode !== 'remote' || !req.remoteUser?.email ||
-                req.remoteUser.email === WORKER_API_KEY_IDENTITY_EMAIL || !requestedDeviceId ||
-                !employeeId || !req.authorizedSessionEventScope) {
+            const canAccessAttention = req.authorizedSessionEventScope?.canAccessAttention;
+            const actorEmail = req.remoteUser?.email?.trim().toLowerCase();
+            if (mode !== 'remote' || !actorEmail ||
+                actorEmail === WORKER_API_KEY_IDENTITY_EMAIL || !requestedDeviceId ||
+                requestedDeviceId !== getLocalSessionDeviceId() || !employeeId || !canAccessAttention) {
               res.status(403).json({ error: 'Authenticated approval scope required' });
               return;
             }
@@ -1669,7 +1672,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
                 authorizedEmployeeId: employeeId,
                 requirePersistedScope: true,
               });
-              if (!req.authorizedSessionEventScope.canAccessAttention?.({
+              if (!canAccessAttention({
                 employeeId, sessionId, recipientEmails: [],
               })) throw new Error('Denied');
             } catch {
@@ -1677,8 +1680,10 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               return;
             }
             req.authorizedApprovalOversight = Object.freeze({
-              deviceId: requestedDeviceId,
-              employeeId, sessionId, actorEmail: req.remoteUser.email.toLowerCase(),
+              deviceId: requestedDeviceId, employeeId, sessionId, actorEmail,
+              canAccessSession: () => requestedDeviceId === getLocalSessionDeviceId() &&
+                req.remoteUser?.email?.trim().toLowerCase() === actorEmail &&
+                canAccessAttention({ employeeId, sessionId, recipientEmails: [] }),
             });
           }
           const terminalOperation = getTerminalOperation(req.method, normalizedSecurityPath);

@@ -1657,6 +1657,7 @@ const TASK_LAUNCH_ERROR_BACKOFF_MAX_MS = 5 * 60_000;
 export class TaskExecutionService {
   private readonly intervalMs: number;
   private readonly scheduler: TaskSchedulerService;
+  private releaseImmediateTaskListener?: () => void;
   private readonly startupAtMs = Date.now();
   private readonly leaseKey = 'worker:scheduler';
   private readonly leaseOwnerId = `${process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || 'local'}:${process.pid}`;
@@ -1690,6 +1691,8 @@ export class TaskExecutionService {
   private liveTaskProcessScanInFlight: Promise<void> | null = null;
   private scheduledTaskSnapshot: Task[] = [];
   private scheduledTaskSnapshotAt = 0;
+  private immediateTaskRevision = 0;
+  private scheduledTaskSnapshotRevision = 0;
   private pausedWaitSnapshot: DurableTaskRun[] | null = null;
   private readonly userReplyWatches = new DurableUserReplyWatches(() => this.scheduler.requestPass());
   private pausedWaitRevision = 0;
@@ -1758,6 +1761,10 @@ export class TaskExecutionService {
       disabledEnv: process.env.AGLIT_DISABLE_TASK_SCHEDULER ?? null,
       supervisedGeneration: process.env.AGLIT_SUPERVISED_GENERATION ?? null,
       leaseKey: this.leaseKey,
+    });
+    this.releaseImmediateTaskListener = this.taskService.onImmediateTaskCreated(() => {
+      this.immediateTaskRevision += 1;
+      this.scheduler.requestPass();
     });
     this.scheduler.start();
     this.runTaskProgressCadenceIfIdle('Initial');
@@ -3463,6 +3470,8 @@ export class TaskExecutionService {
       taskTruthMaintenanceInFlight: Boolean(this.taskTruthMaintenanceInFlight),
     });
     this.disposed = true;
+    this.releaseImmediateTaskListener?.();
+    this.releaseImmediateTaskListener = undefined;
     this.scheduler.stop();
     this.unsubscribePausedWaitChanges?.();
     this.unsubscribePausedWaitChanges = null;
@@ -6021,7 +6030,9 @@ export class TaskExecutionService {
   private async scanDueTasks(): Promise<void> {
     let tasks = this.scheduledTaskSnapshot;
     const snapshotAgeMs = Date.now() - this.scheduledTaskSnapshotAt;
-    if (tasks.length === 0 || snapshotAgeMs >= 60_000) {
+    const immediateTaskRevision = this.immediateTaskRevision;
+    if (tasks.length === 0 || snapshotAgeMs >= 60_000 ||
+        this.scheduledTaskSnapshotRevision !== immediateTaskRevision) {
       try {
         appendTaskSchedulerDebugLog('tick.list_tasks.start', {
           cachedTaskCount: tasks.length,
@@ -6035,6 +6046,7 @@ export class TaskExecutionService {
         tasks = refreshedTasks;
         this.scheduledTaskSnapshot = refreshedTasks;
         this.scheduledTaskSnapshotAt = Date.now();
+        this.scheduledTaskSnapshotRevision = immediateTaskRevision;
         appendTaskSchedulerDebugLog('tick.list_tasks.end', { taskCount: tasks.length });
       } catch (error) {
         appendTaskSchedulerDebugLog('tick.list_tasks.error', {

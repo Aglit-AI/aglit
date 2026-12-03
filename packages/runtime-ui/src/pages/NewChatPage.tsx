@@ -2218,9 +2218,10 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const projectDeviceId = isProjectsSurface ? effectiveRemoteDeviceId : selectedLiveStreamDeviceId;
   const newChatProjectScope = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', projectEmployeeId, isProjectsSurface ? projectEmployeeId : selectedEmployee.id]);
   const projectScopeKey = isProjectsSurface ? `code:${newChatProjectScope}` : newChatProjectScope;
-  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, clearDraftProject, registeredProjectId] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: projectDeviceId, teamId: selectedEmployee.teamId || undefined, reviewOnly: isProjectsSurface});
+  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, clearDraftProject, registeredProjectId, registeredProjectSource] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: projectDeviceId, teamId: selectedEmployee.teamId || undefined, reviewOnly: isProjectsSurface});
   const projectOncallKey = `aglit.project-oncall.v2:${JSON.stringify([submissionAccount ?? getRemoteUserEmail(), registeredProjectId ?? selectedProjectDirectory])}`;
-  const projectTargetKey = JSON.stringify([projectOncallKey, projectEmployeeId, projectDeviceId, selectedEmployee.teamId, selectedProjectDirectory]);
+  const projectTargetKey = JSON.stringify([projectOncallKey, projectEmployeeId, projectDeviceId, selectedEmployee.teamId, selectedProjectDirectory,
+    registeredProjectSource?.device_id, registeredProjectSource?.employee_id]);
   const projectTargetKeyRef = React.useRef(projectTargetKey);
   projectTargetKeyRef.current = projectTargetKey;
   const [projectPickerOpen, setProjectPickerOpen] = React.useState(false);
@@ -4261,10 +4262,14 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
         throw new Error('The chat target changed. No request was sent.');
       }
     };
-    const catalog = await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.GET_ACCOUNT_FOLDER_CATALOG, {
-      input: {}, cache: 'no-store', signal: AbortSignal.timeout(15000),
-    });
-    const source = (catalog as RuntimeApi.AccountFolderCatalog).groups.find(group => group.id === registeredProjectId && group.enabled && !group.deleted)?.source;
+    let source = registeredProjectSource;
+    if (!source) {
+      // Older enrolled devices omit the original project target from the picker.
+      const catalog = await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.GET_ACCOUNT_FOLDER_CATALOG, {
+        input: {}, cache: 'no-store', signal: AbortSignal.timeout(15000),
+      });
+      source = (catalog as RuntimeApi.AccountFolderCatalog).groups.find(group => group.id === registeredProjectId && group.enabled && !group.deleted)?.source;
+    }
     if (!source) throw new Error('The original project folder is unavailable. No request was sent.');
     const employeeId = source.employee_id;
     const deviceId = source.device_id;

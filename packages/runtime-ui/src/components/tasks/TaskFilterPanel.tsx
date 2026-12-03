@@ -1,3 +1,5 @@
+import { useRef } from 'react';
+import { HorizontalScrollbar } from '../shared/HorizontalScrollbar';
 import type { TaskStatusBucket } from './taskStatus';
 import { DEFAULT_TASK_RANGE_DAYS } from '../../stores/taskFilterPreference';
 
@@ -32,6 +34,7 @@ const selectClass = 'h-9 w-full min-w-0 rounded-lg border border-neutral-200 bg-
 const dateClass = 'h-9 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900';
 
 export function TaskFilterPanel(props: Props) {
+  const columnsViewport = useRef<HTMLDivElement>(null);
   const selected = new Set(props.columns);
   const toggle = (id: TaskStatusBucket) => {
     const next = props.columnOptions.map(option => option.id)
@@ -50,16 +53,21 @@ export function TaskFilterPanel(props: Props) {
       <fieldset className="grid min-w-0 grid-cols-[6rem_minmax(0,1fr)] items-start gap-2">
         <legend className="sr-only">Columns to show</legend>
         <span aria-hidden="true" className="pt-1.5 text-sm font-medium text-neutral-700">Columns</span>
-        <div className="flex min-w-0 flex-wrap gap-1.5">
-          {props.columnOptions.map(option => (
-            <button key={option.id} type="button" role="checkbox" aria-checked={selected.has(option.id)}
-              onClick={() => toggle(option.id)}
-              className={`min-h-9 rounded-full border px-3 text-sm ${selected.has(option.id)
-                ? 'border-neutral-950 bg-neutral-950 text-white'
-                : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'}`}>
-              {option.label}
-            </button>
-          ))}
+        <div className="min-w-0 [&>.aglit-horizontal-scrollbar:disabled]:hidden [&:is(:hover,:focus-within)>.aglit-horizontal-scrollbar:not(:disabled)]:opacity-100">
+          <div ref={columnsViewport} className="overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="flex w-max items-center gap-1.5 p-0.5">
+              {props.columnOptions.map(option => (
+                <button key={option.id} type="button" role="checkbox" aria-checked={selected.has(option.id)}
+                  onClick={() => toggle(option.id)}
+                  className={`min-h-9 shrink-0 whitespace-nowrap rounded-full border px-3 text-sm ${selected.has(option.id)
+                    ? 'border-neutral-950 bg-neutral-950 text-white'
+                    : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'}`}>
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <HorizontalScrollbar target={columnsViewport} label="Scroll column toggles" />
         </div>
       </fieldset>
       <fieldset className="grid min-w-0 grid-cols-[6rem_minmax(0,1fr)] items-start gap-2">
