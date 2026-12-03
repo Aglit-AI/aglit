@@ -3809,7 +3809,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         selectedProviderForSession = selectedAccountProvider;
         selectedModelForSession = catalogSelection.model;
         selectedProviderTransport = 'local';
-        const connection = localCodexSelection ? selectedConnection
+        // The selected view already verified this exact route. A grouped view can
+        // combine models from several computers, so only that case needs a route lookup.
+        const selectedExactRoute = selectedAccountProvider === 'codex' && selectedConnection?.id === directCodexConnectionId;
+        const connection = localCodexSelection || selectedExactRoute ? selectedConnection
           : directCodexConnectionId && selectedAccountProvider === 'codex'
             ? (await (await userModelConnections(storageManager)).snapshot(catalogSelection.model,
                 { connectionId: directCodexConnectionId, provider: 'codex' })).connections
