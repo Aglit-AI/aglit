@@ -11,6 +11,24 @@ const ajv = new Ajv({ strict: false });
 const operations = { open: 'openSshTunnel', close: 'closeSshTunnel' } as const;
 const validators = Object.fromEntries(Object.entries(operations).map(([name, operation]) => [name,
   ajv.compile({ ...RUNTIME_API_ROUTE_DEFS[operation].requestBodySchema, components: { schemas: RUNTIME_API_COMPONENT_SCHEMAS } })]));
+const projectOpenFailures = new Map([
+  ['SSH owner access denied', 'owner-access'],
+  ['SSH viewer session revoked', 'viewer-session'],
+  ['SSH personal device registration revoked', 'device-registration'],
+  ['SSH owner registration timed out', 'registration-timeout'],
+  ['Authenticated project viewer required', 'viewer-proof'],
+  ['Authenticated project stream required', 'viewer-proof'],
+  ['Original enrolled account computer required', 'source-enrollment'],
+  ['Project is not shared with this computer', 'project-registration'],
+  ['Project is unavailable from its registered source', 'project-registration'],
+  ['Computer is not enrolled in the project team', 'source-team'],
+  ['Project source or requesting device is not enrolled', 'project-membership'],
+  ['Original project directory required', 'source-directory'],
+  ['Project share exited before listening', 'share-startup'],
+  ['Project share closed before listening', 'share-startup'],
+  ['Project share capacity reached', 'capacity'],
+  ['SSH tunnel capacity reached', 'capacity'],
+]);
 export function createSshTunnelRouter() {
   const router = Router({ caseSensitive: true, strict: true });
   router.get('/access', (req, res) => {
@@ -31,10 +49,19 @@ export function createSshTunnelRouter() {
       const token = req.get('x-aglit-remote-session');
       if (getAuthenticatedRemoteChannel(req)?.kind !== 'viewer' || !remote.encryptionKey || !remote.remoteSession || !remote.remoteUser?.email || !token)
         return res.status(403).json({ error: 'Encrypted owner viewer channel required' });
-      if (Object.keys(req.query).some(key => key !== 'deviceId') || !validators[action](remote.decryptedBody ?? req.body))
+      const input = remote.decryptedBody ?? req.body;
+      if (Object.keys(req.query).some(key => key !== 'deviceId') || !validators[action](input))
         return res.status(400).json({ error: 'Invalid or unknown SSH inputs' });
       const service = sshTunnels(container.resolve(FileStorageManager));
-      const result = await service.remote(action, remote.remoteUser.email, token, remote.decryptedBody ?? req.body, remote.remoteSession.signingPublicKey);
+      const result = await service.remote(action, remote.remoteUser.email, token, input, remote.remoteSession.signingPublicKey).catch((error: unknown) => {
+        if (action === 'open' && typeof (input as { project_id?: unknown } | undefined)?.project_id === 'string') {
+          const reason = error instanceof Error
+            ? projectOpenFailures.get(error.message) ?? (error.name === 'TimeoutError' ? 'timeout' : 'unexpected')
+            : 'unexpected';
+          console.warn('[SshTunnel] project open failed', { reason });
+        }
+        throw error;
+      });
       res.setHeader('Cache-Control', 'no-store'); return res.json(result);
     })().catch(() => { if (res.headersSent) res.destroy(); else res.status(403).json({ error: 'SSH access denied or tunnel closed' }); });
   });

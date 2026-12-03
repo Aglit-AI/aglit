@@ -48,17 +48,18 @@ export async function handlePrivateSshUpgrade(request: IncomingMessage, socket: 
       server.handleUpgrade(request, socket, head, ws => {
         upgraded = true;
         let stopped = false;
-        const stop = () => {
+        const stop = (cause: NonNullable<Parameters<typeof owned.close>[0]>) => {
           if (stopped) return; stopped = true;
           ws.terminate(); owned.socket.destroy();
-          void owned.close().catch(() => console.error('[SshTunnel] native cleanup failed'));
+          void owned.close(cause).catch(() => console.error('[SshTunnel] native cleanup failed'));
           server.close();
         };
-        ws.on('error', stop); ws.on('close', stop); ws.on('ping', owned.touch);
-        ws.on('message', (_data, binary) => { if (!binary) stop(); else owned.touch(); });
+        ws.on('error', () => stop('relay-error')); ws.on('close', () => stop('relay-close')); ws.on('ping', owned.touch);
+        ws.on('message', (_data, binary) => { if (!binary) stop('invalid-frame'); else owned.touch(); });
         const stream = createWebSocketStream(ws, { highWaterMark: 16384 });
-        stream.on('error', stop); stream.on('close', stop);
-        owned.socket.on('error', stop); owned.socket.on('close', stop); owned.socket.on('data', owned.touch);
+        stream.on('error', () => stop('stream-error')); stream.on('close', () => stop('stream-close'));
+        owned.socket.on('error', () => stop('source-socket-error')); owned.socket.on('close', () => stop('source-socket-close'));
+        owned.socket.on('data', owned.touch);
         const frames = privateStreamFrames();
         frames.pipe(stream);
         if (owned.initialData.length) frames.write(owned.initialData);
