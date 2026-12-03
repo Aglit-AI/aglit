@@ -226,6 +226,48 @@ async function syncProject(source, id, destination, previous, save) {
   return files;
 }
 
+function repairWorkspaceLinks(destination) {
+  const packages = path.join(destination, 'packages');
+  const workspaces = fs.readdirSync(packages, { withFileTypes: true })
+    .filter(entry => entry.isDirectory())
+    .map(entry => path.join(packages, entry.name));
+  let repaired = 0;
+  for (const workspace of [destination, ...workspaces]) {
+    const scope = path.join(workspace, 'node_modules', '@aglit-ai');
+    if (!fs.existsSync(scope)) continue;
+    for (const entry of fs.readdirSync(scope, { withFileTypes: true })) {
+      if (!entry.isSymbolicLink()) continue;
+      const link = path.join(scope, entry.name);
+      try {
+        fs.realpathSync.native(link);
+        continue;
+      } catch (error) {
+        if (!['UNKNOWN', 'ENOENT'].includes(error.code)) throw error;
+      }
+      const target = path.resolve(scope, fs.readlinkSync(link));
+      if (!workspaces.includes(target) || fs.realpathSync.native(target).toLowerCase() !== target.toLowerCase()) continue;
+      const manifest = JSON.parse(fs.readFileSync(path.join(target, 'package.json'), 'utf8'));
+      if (manifest.name !== '@aglit-ai/' + entry.name) continue;
+
+      // pnpm can leave a readable relative reparse point that Windows cannot
+      // follow. Reuse its intended workspace target via a local NTFS junction.
+      const backup = link + '.pnpm-link-' + randomUUID();
+      const staged = link + '.junction-' + randomUUID();
+      fs.symlinkSync(target, staged, 'junction');
+      try {
+        fs.renameSync(link, backup);
+        try { fs.renameSync(staged, link); }
+        catch (error) { fs.renameSync(backup, link); throw error; }
+        fs.unlinkSync(backup);
+        repaired++;
+      } finally {
+        if (fs.lstatSync(staged, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(staged);
+      }
+    }
+  }
+  if (repaired) console.info('[dev] Repaired ' + repaired + ' Windows workspace links.');
+}
+
 async function launchProjectDevelopment(source, id, originalArguments) {
   // Keep the private Windows dependency graph and build state local. The only
   // source of the projection is the active, enrolled Staging project mount.
@@ -279,6 +321,7 @@ async function launchProjectDevelopment(source, id, originalArguments) {
       if (status !== 0 || lockfileHash() !== hash || !fs.existsSync(localVite)) throw Error('Windows project dependency installation did not complete');
       fs.writeFileSync(dependencies, hash);
     }
+    repairWorkspaceLinks(destination);
     const args = originalArguments.map(argument => argument === '--preset=default' ? '--preset=lean' : argument);
     if (!args.some(argument => argument.startsWith('--preset='))) args.push('--preset=lean');
     child = spawn(process.execPath, [path.join(destination, 'scripts/dev/dev.js'), ...args], {
