@@ -3982,6 +3982,7 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
 }
 
 .aglit-web-mini-chat.aglit-remote-chat-light-theme {
+  border: 1px solid var(--aglit-line);
   border-radius: 20px !important;
 }
 
@@ -4081,6 +4082,7 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
   html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface .aglit-new-chat-composer {
     min-height: 52px;
     padding-block: 6px;
+    background: transparent !important;
   }
 
   html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface .aglit-new-chat-composer-actions {
