@@ -26,6 +26,7 @@ export interface RemoteHeaderDeviceOption {
   enabled?: boolean;
   registrationType?: 'personal' | 'shared' | 'managed';
   shared?: boolean;
+  owned?: boolean;
   scopeType?: 'company' | 'organization' | 'team';
   scopeId?: string;
   companyId?: string;

@@ -743,6 +743,7 @@ const normalizeRemoteHeaderDevices = (
         ...(lastDesktopFrameUrl ? { lastDesktopFrameUrl } : {}),
         ...(lastDesktopFrameUpdatedAt ? { lastDesktopFrameUpdatedAt } : {}),
         ...((entry as { shared?: unknown }).shared === true ? { shared: true } : {}),
+        ...((entry as { owned?: unknown }).owned === true ? { owned: true } : {}),
         ...(registrationType ? { registrationType } : {}),
         ...(scopeType ? { scopeType } : {}),
         ...(typeof (entry as { scopeId?: unknown }).scopeId === 'string'
@@ -829,6 +830,7 @@ const normalizeRemoteHeaderDevicesFromUserDeviceList = (
           ...(device.vmRecovery ? { vmRecovery: device.vmRecovery } : {}),
           ...(device.attachedDevices ? { attachedDevices: device.attachedDevices } : {}),
           ...(device.shared === true ? { shared: true } : {}),
+          ...(device.owned === true ? { owned: true } : {}),
           ...(Array.isArray(extendedDevice.agentEmailBoxes) &&
           extendedDevice.agentEmailBoxes.length > 0
             ? { agentEmailBoxes: extendedDevice.agentEmailBoxes }
@@ -1003,6 +1005,7 @@ const areRemoteHeaderDeviceListsEquivalent = (
     return (
       device.deviceId === other.deviceId &&
       device.deviceName === other.deviceName &&
+      device.owned === other.owned &&
       device.desktopLabel === other.desktopLabel &&
       device.lastDesktopFrameUrl === other.lastDesktopFrameUrl &&
       device.lastDesktopFrameUpdatedAt === other.lastDesktopFrameUpdatedAt &&
@@ -3237,18 +3240,25 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       }
       const target = remoteHeaderDevices.find(device => device.deviceId === normalized);
       if (!target) throw Error('Selected employee is no longer listed');
-      // Registration removal belongs to the signed-in account directory. Its
-      // original online employee executes the tool even if the target is offline.
-      const actorDeviceId = remoteHeaderSelectedDeviceId?.trim();
-      if (!actorDeviceId) throw Error('Select an available employee to remove this registration');
-      const { employeeId } = await resolveEmployeeSettingsTarget(actorDeviceId);
-      const removal = await executeTool({toolName:'p1_employee',employeeId,deviceId:actorDeviceId,
-        args:{action:'remove_registration',employee_id:employeeId,device_id:normalized,confirm:true},
-        x_aglit_ai_tool_reason:'Remove selected employee registration'});
-      const receipt = removal.data as {device_id?:string;employee_id?:string;removed?:boolean;data_deleted?:boolean}|undefined;
-      if (!removal.success || removal.isError || receipt?.device_id !== normalized || receipt.employee_id !== employeeId ||
-          receipt.removed !== true || receipt.data_deleted !== false)
-        throw Error(removal.error || 'Selected employee removal could not be verified');
+      if (target.owned === true) {
+        // This user-global route verifies ownership on the server. An offline
+        // computer and its employee are not needed to revoke its registration.
+        const receipt = await publicApiClient.invoke('/users/me/devices/:deviceId', { deviceId: normalized });
+        if (!receipt.success) throw Error('Selected computer removal could not be verified');
+      } else {
+        // Registration removal belongs to the signed-in account directory. Its
+        // original online employee executes the tool even if the target is offline.
+        const actorDeviceId = remoteHeaderSelectedDeviceId?.trim();
+        if (!actorDeviceId) throw Error('Select an available employee to remove this registration');
+        const { employeeId } = await resolveEmployeeSettingsTarget(actorDeviceId);
+        const removal = await executeTool({toolName:'p1_employee',employeeId,deviceId:actorDeviceId,
+          args:{action:'remove_registration',employee_id:employeeId,device_id:normalized,confirm:true},
+          x_aglit_ai_tool_reason:'Remove selected employee registration'});
+        const receipt = removal.data as {device_id?:string;employee_id?:string;removed?:boolean;data_deleted?:boolean}|undefined;
+        if (!removal.success || removal.isError || receipt?.device_id !== normalized || receipt.employee_id !== employeeId ||
+            receipt.removed !== true || receipt.data_deleted !== false)
+          throw Error(removal.error || 'Selected employee removal could not be verified');
+      }
       invalidateRemoteUserDeviceListCache();
       const nextDevices = remoteHeaderDevices.filter(device => device.deviceId !== normalized);
       setRemoteHeaderDevices(nextDevices);

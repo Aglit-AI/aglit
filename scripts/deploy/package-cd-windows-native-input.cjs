@@ -76,7 +76,7 @@ async function admit({sourceRoot,source,packageName,toolPackage=packageName,sele
  // Only the runner's native input selects Artifact Signing; its secret is read at signing time.
  if(value.artifactSigning)for(const [key,name] of Object.entries(artifactSigningNames))if(value.artifactSigning[key]!==undefined)env[name]=value.artifactSigning[key];
  if(value.publisher)Object.assign(env,{WIN_CERT_SHA1:value.publisher.certificateThumbprint,AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT:value.publisher.subject,AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT:value.publisher.certificateThumbprint});
- return {identity:original.sha256,policy:value.windowsSigningPolicy,environment:env,async verify(){sourceUnchanged?.();const current=await admit({sourceRoot,source,packageName,selector});if(current.identity!==original.sha256)fail();sourceUnchanged?.();}};
+ return {identity:original.sha256,policy:value.windowsSigningPolicy,environment:env,async verify(){sourceUnchanged?.();const current=await admit({sourceRoot,source,packageName,toolPackage,selector});if(current.identity!==original.sha256)fail();sourceUnchanged?.();}};
 }
 function binding({sourceRoot,source,packageName,buildReceiptPath,identity}){
  if(path.dirname(buildReceiptPath)!==path.join(sourceRoot,'.deploy-state')||![undefined,...(packageName==='desktop-app'?['dev','staging'].map(name=>require('../../packages/desktop-app/shared/desktop-environment.cjs').descriptor(name)):[])].some(environment=>require('./package-build-receipt.cjs').isStateFile(buildReceiptPath,sourceRoot,packageName,source,environment))||!/^[a-f0-9]{64}$/.test(identity))fail();

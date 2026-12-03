@@ -6,6 +6,12 @@ import { useNativeWorkspaceStore } from '../../../stores/nativeWorkspaceStore';
 type SignalEvent = { type: string; timestamp: number; payload?: unknown };
 type SignalingBatch = { events: SignalEvent[] };
 
+async function requireSignalingResponse(response: Response): Promise<void> {
+  if (response.ok) return;
+  await response.body?.cancel().catch(() => {});
+  throw Object.assign(new Error('WebRTC signaling stream unavailable'), { status: response.status });
+}
+
 export async function* subscribeWebRtcSignaling({
   sessionId, webRtcSessionId, employeeId, deviceId, role, since, signal,
 }: {
@@ -32,29 +38,40 @@ export async function* subscribeWebRtcSignaling({
     !isCustomerHostGuestView() && !useNativeWorkspaceStore.getState().selected &&
     (window.electronAPI as { runtimeStreams?: { webRtcViewerEvents?: boolean } } | undefined)
       ?.runtimeStreams?.webRtcViewerEvents === true;
+  const fetchSignaling = (accept: string) => api.fetchRaw('GET', `${pathname}?${query}`, undefined, {
+    sessionId,
+    headers: { Accept: accept },
+    cache: 'no-store',
+    signal,
+  });
   const response = localNativeViewer
     ? await fetchNativeRuntimeStream({
         routeKind: 'webrtc_viewer_events', sessionId, webrtcSessionId: webRtcSessionId, employeeId, since,
       }, signal)
-    : await api.fetchRaw('GET', `${pathname}?${query}`, undefined, {
-        sessionId,
-        headers: { Accept: 'text/event-stream' },
-        cache: 'no-store',
-        signal,
-      });
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
-    throw Object.assign(new Error('WebRTC signaling stream unavailable'), { status: response.status });
-  }
+    : await fetchSignaling('text/event-stream');
+  await requireSignalingResponse(response);
   const contentType = response.headers.get('content-type');
   if (remoteViewer && contentType?.includes('application/json')) {
-    // Older published guests return one long-poll batch. The remote fetch has
-    // already verified and decrypted it against this request and device scope.
-    const batch: (SignalingBatch & { success: boolean; sessionId: string }) | null = await response.json();
-    if (batch?.success === true && batch.sessionId === webRtcSessionId && Array.isArray(batch.events)) {
+    // Older published guests use authenticated long polls. Keep their batches
+    // on this subscription so a completed HTTP request never restarts the peer.
+    let poll = response;
+    let cursor = since;
+    while (!signal.aborted) {
+      const batch: (SignalingBatch & { success: boolean; sessionId: string }) | null = await poll.json();
+      if (batch?.success !== true || batch.sessionId !== webRtcSessionId || !Array.isArray(batch.events)) {
+        throw new Error('Invalid WebRTC signaling event batch');
+      }
+      for (const event of batch.events) {
+        if (Number.isFinite(event?.timestamp)) cursor = Math.max(cursor, event.timestamp);
+      }
       yield { events: batch.events };
-      return;
+      if (!batch.events.length) await new Promise<void>(resolve => setTimeout(resolve, 500));
+      if (signal.aborted) return;
+      query.set('since', String(cursor));
+      poll = await fetchSignaling('application/json');
+      await requireSignalingResponse(poll);
     }
+    return;
   }
   if (!response.body || !contentType?.includes('text/event-stream')) {
     await response.body?.cancel().catch(() => {});

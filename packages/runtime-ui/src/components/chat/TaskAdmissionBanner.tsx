@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUp, Clock3, Loader2, Play, X } from 'lucide-react';
+import { ArrowRightLeft, ArrowUp, Clock3, Loader2, Play, X } from 'lucide-react';
 
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useChatCardOnScreen } from '../../hooks/useChatCardOnScreen';
@@ -12,6 +12,7 @@ import { useLiveTaskChanges } from '../../hooks/internal/useLiveTaskChanges';
 import { followOpenTaskReassignment } from '../../utils/taskReassignmentNavigation';
 import { getActiveTaskTriggers } from '../tasks/taskTriggerActivity';
 import { UserActionChatDialogCard } from './UserActionChatDialogCard';
+import { TaskActivityCard } from './shared/TaskActivityCard';
 import {
   isTerminalTaskAdmissionStatus,
   resolveTaskAdmissionBannerState,
@@ -44,6 +45,9 @@ type DelegatedExecution = {
 };
 const record = (value: unknown): Record<string, any> =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, any>) : {};
+const isHandoffPending = (status: unknown) =>
+  status === 'pending' || status === 'staged' || status === 'committed';
+
 const taskAdmissionKey = (
   taskId: string,
   deviceId?: string | null,
@@ -83,9 +87,7 @@ export function TaskAdmissionBanner({
     ? taskAdmissionKey(taskId, deviceId, sessionId, identity.key, employeeId)
     : ['task-admission', 'disabled'];
   // Rendered from the same cached query below, so this follows every read.
-  const reassigning = ['pending', 'staged'].includes(
-    record(record(queryClient.getQueryData(queryKey)).task?.reassignment).status
-  );
+  const reassigning = isHandoffPending(record(record(queryClient.getQueryData(queryKey)).task?.reassignment).status);
   // Three or four p1_task reads per refresh in every dock card. With about twenty
   // restored cards and a busy task stream, a 10s floor measured about 2,000 p1_task
   // reads every ten minutes on Agle, most taking over 2s, and approvals queued behind
@@ -112,8 +114,9 @@ export function TaskAdmissionBanner({
       });
       if (!taskResult.success) throw new Error(taskResult.error || 'Unable to read task admission');
       const task = record(record(taskResult.data).task);
-      const moved = ['committed', 'completed'].includes(record(task.reassignment).status);
-      const runsResult = moved || isTerminalTaskAdmissionStatus(task.status)
+      const handoffStatus = record(task.reassignment).status;
+      const transferring = isHandoffPending(handoffStatus) || handoffStatus === 'completed';
+      const runsResult = transferring || isTerminalTaskAdmissionStatus(task.status)
         ? null
         : await executeTool({
           toolName: 'p1_task',
@@ -134,7 +137,7 @@ export function TaskAdmissionBanner({
         sortedRuns[0];
       let durableState: Record<string, any> = {};
       let activity: Record<string, unknown> = {};
-      if (!moved && latestRun?.id) {
+      if (!transferring && latestRun?.id) {
         const detail = await executeTool({
           toolName: 'p1_task',
           args: { action: 'get_run', taskId, runId: String(latestRun.id) },
@@ -167,7 +170,7 @@ export function TaskAdmissionBanner({
   const now = useTaskScheduleClock(nextRunAt);
   const reassignment = record(task.reassignment);
   const { status: reassignmentStatus } = reassignment;
-  const reassignedAway = reassignmentStatus === 'committed' || reassignmentStatus === 'completed';
+  const reassignedAway = reassignmentStatus === 'completed';
   const {
     deviceId: destinationDeviceId,
     employeeId: destinationEmployeeId,
@@ -335,6 +338,9 @@ export function TaskAdmissionBanner({
     nextRunAt,
     now
   ).some(trigger => trigger.type === 'time');
+  if (isHandoffPending(reassignmentStatus)) {
+    return <TaskActivityCard icon={ArrowRightLeft} navigation={null}>Handing off this task</TaskActivityCard>;
+  }
   if (
     reassignedAway ||
     !bannerState.visible ||

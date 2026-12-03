@@ -330,6 +330,9 @@ export interface GeneratedPublicApiRoutes {
 };
     output: {
   "success": true;
+  "route"?: "shared-relay" | "reverse-relay" | "local" | "tailscale" | "direct-http" | "private-tunnel";
+} | {
+  "success": true;
 };
   };
   '/subdomains/register-device': {

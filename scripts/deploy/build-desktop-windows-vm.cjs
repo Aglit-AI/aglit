@@ -10,6 +10,7 @@ const transport = require('../../packages/host-setup-shared/src/contracts/custom
 const repo = path.resolve(__dirname, '../..');
 const manifestName = 'desktop-openvmm-manifest.json';
 const max = 128 * 1024 ** 2;
+const signatureAllowance = 1024 * 1024;
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const git = args => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, timeout: 15000 }).trim();
 function frozen(source) {
@@ -25,7 +26,7 @@ function pin(file, bytes) {
 function verify(pin, bytes, signed) {
   if (pin.authenticode === true) {
     if (pe.unsignedImageSha256(bytes) !== pin.sha256 ||
-        (signed ? (bytes.length < pin.bytes || bytes.length > pin.bytes + 1024 * 1024 || !pe.signatureSize(bytes))
+        (signed ? (bytes.length < pin.bytes || bytes.length > pin.bytes + signatureAllowance || !pe.signatureSize(bytes))
           : (bytes.length !== pin.bytes || pe.signatureSize(bytes) !== 0)))
       throw Error('Original Windows VM PE resource required');
   } else if (bytes.length !== pin.bytes || hash(bytes) !== pin.sha256) throw Error('Original Windows VM resource required');
@@ -119,7 +120,13 @@ function admit(directory, source) {
       value.files['windows-host-transport/node.exe'].sha256 !== transport.sha256)
     throw Error('Pinned Windows guest transport required');
   const verifyResources = (root, signed) => {
-    for (const name of names) verify(value.files[name], custody.heldBytes(path.join(root, name), max + 1024 * 1024), signed);
+    for (const name of names) {
+      const pin = value.files[name];
+      // The native custody reader admits at most 128 MiB. Allow signature
+      // growth only for a resource the Desktop packager signs.
+      const maximum = signed && pin.authenticode ? Math.min(max, pin.bytes + signatureAllowance) : pin.bytes;
+      verify(pin, custody.heldBytes(path.join(root, name), maximum), signed);
+    }
   };
   const verifyInputs = () => {
     frozen(source);

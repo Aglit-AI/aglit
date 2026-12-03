@@ -5,8 +5,7 @@ import {
   type ToolExecutionRecord,
   type ToolPresentation,
   createToolPresentation,
-  getToolActionInputSchema,
-  getToolActionDisplayName,
+  getToolActionDisplayMetadata,
 } from '@aglit-ai/types';
 import { create } from 'zustand';
 
@@ -58,10 +57,8 @@ const resolveCanonicalSchemaActionLabel = (toolName: string, args: unknown): str
   const nativeAction = normalizeOptionalString(input.native_tool);
   const action = nativeAction ?? normalizeOptionalString(input.action);
   if (!action) return null;
-  const catalogName = getToolActionDisplayName(toolName, action);
-  if (catalogName) return catalogName;
-  const schema = getToolActionInputSchema(toolName, action) as Record<string, any> | undefined;
-  const named = schema?.properties?.action?.x_aglit_ai_action_presentation?.[action];
+  const named = getToolActionDisplayMetadata(toolName, action);
+  if (named?.catalogName) return named.catalogName;
   return createToolPresentation({ toolName: action,
     displayName: named?.actionLabel ?? named?.displayName }).displayName;
 };

@@ -172,6 +172,7 @@ export * as RuntimeApi from './generated/runtime-api-types';
 export * from './generated/tool-builder-input';
 export * from './generated/tool-ids';
 export * from './generated/tool-schemas';
+export { getToolDisplayMetadata, getToolActionDisplayMetadata } from './generated/tool-display-metadata';
 export * from './generated/docs-examples';
 export * from './docs/docs-examples';
 

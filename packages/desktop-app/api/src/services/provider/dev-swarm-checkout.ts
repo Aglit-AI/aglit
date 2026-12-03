@@ -223,7 +223,7 @@ export async function syncDevSwarmCheckout(projectPath: string, expectedBaseTip?
     const result = await runCheckout<CheckoutAdvance>({ kind: 'advance', root: projectPath, ref });
     autoResolved.push(...result.autoResolved);
     if (result.conflicts.length) {
-      return { synced: false, pushed: false, head: await tip(projectPath, 'HEAD') ?? undefined, conflicts: conflictsOf(result), auto_resolved: autoResolved, merging: ref };
+      return { synced: false, pushed: false, head: await tip(projectPath, 'HEAD') ?? undefined, conflicts: result.conflicts, auto_resolved: autoResolved, merging: ref };
     }
   }
   const head = await tip(projectPath, 'HEAD');

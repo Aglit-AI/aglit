@@ -1,7 +1,5 @@
-import { createToolPresentation } from '@aglit-ai/types';
+import { createToolPresentation, getToolActionDisplayMetadata, type LiveStream, type VisualFrame } from '@aglit-ai/types';
 import { memo, type ReactNode } from 'react';
-
-import { getToolActionInputSchema, getToolSchema, type LiveStream, type VisualFrame } from '@aglit-ai/types';
 
 import { type ClickOverlay, ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
 import { ExpandableSecureImage } from '../../shared/ExpandableSecureMedia';
@@ -39,23 +37,14 @@ const resolveVisualAction = (
   presentation?: Record<string, unknown>
 ): VisualActionDefinition | undefined => {
   if (typeof action !== 'string' || !action) return undefined;
-  // The generated backend schema also supplies the body before a response exists.
-  // This generic contract lets any tool select a live preview without UI tool-id branches.
-  const indexedSchema = getToolActionInputSchema(toolId, action);
-  const branches = getToolSchema(toolId)?.inputSchema?.oneOf;
-  const schema = (indexedSchema ?? (Array.isArray(branches) ? branches.find(branch => {
-    const selector = branch?.properties?.action;
-    return selector?.const === action ||
-      (Array.isArray(selector?.enum) && selector.enum.includes(action));
-  }) : undefined)) as Record<string, any> | undefined;
-  const actionPresentation = schema?.properties?.action?.x_aglit_ai_action_presentation?.[action];
+  const actionPresentation = getToolActionDisplayMetadata(toolId, action);
   if (
     presentation?.previewKind === 'live_stream' ||
     actionPresentation?.previewKind === 'live_stream'
   ) {
     return {
       kind: 'frame',
-      fallbackTitle: actionPresentation?.displayName ?? 'Tool activity',
+      fallbackTitle: actionPresentation?.previewTitle ?? 'Tool activity',
     };
   }
   return VISUAL_ACTIONS[toolId]?.[action];

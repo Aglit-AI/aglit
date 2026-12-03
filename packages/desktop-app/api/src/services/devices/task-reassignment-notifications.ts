@@ -5,7 +5,7 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { currentModelOwner } from '../provider/user-model-connections';
 import type { TaskReassignment } from './task-reassignment-state';
 
-type HandoffEvent = 'requested' | 'refused' | 'overdue' | 'transferred' | 'settled';
+type HandoffEvent = 'requested' | 'refused' | 'overdue' | 'transferred' | 'settled' | 'returned';
 const pending = new Map<string, Promise<void>>();
 
 /** Preserve a single lifecycle event per transfer. The scheduler retries delivery
@@ -26,9 +26,10 @@ export async function notifyTaskHandoff(storage: FileStorageManager, value: Task
     await storage.put('task-reassignment-notices', id, { retryAt: Date.now() + 5 * 60_000 });
     const from = value.sourceName || value.sourceEmployeeId;
     const to = value.destinationName || value.destination.employeeId;
-    const failure = event === 'refused' || event === 'overdue';
+    const failure = event === 'refused' || event === 'overdue' || event === 'returned';
     const title = event === 'requested' ? 'Task hand-off started' : event === 'refused' ? 'Task hand-off refused'
       : event === 'overdue' ? 'Task hand-off is still pending'
+      : event === 'returned' ? `${value.ticketId || value.taskId} returned to ${from}`
       : event === 'transferred' ? `${from} handed off ${value.ticketId || value.taskId} to ${to}`
       // Name who moved which task to whom; "Reassigned task settled" told the reader nothing.
       : `${from} reassigned ${value.ticketId || value.taskId} to ${to}`;
@@ -37,7 +38,8 @@ export async function notifyTaskHandoff(storage: FileStorageManager, value: Task
     const body = (`Task hand-off from ${from} to ${to}. Reason: ${value.reason}. ` +
       (event === 'refused' ? `${value.error || 'The receiver did not accept the task'}. The original task was preserved. Open the task to retry or choose another employee.`
       : event === 'overdue' ? `${value.error || 'The receiver has not confirmed after three minutes'}. The original computer will retry automatically. Open the task to inspect the transfer.`
-      : event === 'requested' ? 'The original computer is transferring its history and will retry automatically if interrupted.'
+      : event === 'returned' ? `${value.error || 'The receiver did not accept the task'}. The original computer kept the task and its chat.`
+      : event === 'requested' ? 'The original computer is transferring the task and its chat.'
       : event === 'transferred' ? 'The receiver confirmed ownership of the task and its history.'
       : 'The receiver finished or cancelled the task, and the original record is settled.')).slice(0, 1900);
     const target = { employeeId: value.sourceEmployeeId, sessionId: value.sourceSessionId, deviceId: value.sourceDeviceId };
