@@ -7,6 +7,7 @@ const path = require('node:path');
 const { spawn, execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { pipeline } = require('node:stream/promises');
+const { setTimeout: delay } = require('node:timers/promises');
 
 const execute = promisify(execFile);
 const shareName = /^\\\\127\.0\.0\.1\\([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\\?$/i;
@@ -114,6 +115,38 @@ public static class RegisteredProjectInventory {
   return files;
 }
 
+async function transferProjectFile(input, temporary, size) {
+  const large = size >= 8 * 1024 ** 2;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      if (large) {
+        // Resume the same source stamp after a tunnel timeout. Individual
+        // reads have their own SMB deadlines and preserve completed chunks.
+        const partial = fs.lstatSync(temporary, { throwIfNoEntry: false });
+        if (partial && (!partial.isFile() || partial.size > size)) throw Error('Invalid project transfer checkpoint');
+        const start = partial?.size ?? 0;
+        if (start < size) {
+          await pipeline(
+            fs.createReadStream(input, { highWaterMark: 1024 ** 2, start }),
+            fs.createWriteStream(temporary, { flags: partial ? 'a' : 'wx' }),
+          );
+        }
+      } else {
+        const contents = await fs.promises.readFile(input);
+        await fs.promises.writeFile(temporary, contents, { flag: 'wx' });
+      }
+      if ((await fs.promises.stat(temporary)).size !== size) throw Error('Project file changed during transfer');
+      return;
+    } catch (error) {
+      if (!large) await fs.promises.rm(temporary, { force: true });
+      if (attempt >= 2 || !['UNKNOWN', 'EIO', 'ETIMEDOUT', 'EBUSY', 'ENETRESET'].includes(error.code)) {
+        throw Error('Could not transfer ' + input + ': ' + error.message);
+      }
+      await delay(500 * 4 ** attempt);
+    }
+  }
+}
+
 async function syncProject(source, id, destination, previous, save) {
   const files = await readProject(source, !previous.size);
   if (identifyProject(source) !== id) throw Error('The registered project mount changed');
@@ -139,11 +172,13 @@ async function syncProject(source, id, destination, previous, save) {
   console.info('[dev] Syncing registered Windows build source (' + changed.length + ' updated, ' + removed.length + ' removed).');
   const promises = fs.promises;
   const localDirectories = new Set();
+  const transfers = path.join(path.dirname(destination), 'transfers');
+  ensureLocalDirectory(transfers);
   const concurrency = Math.min(24, cpus().length * 2, changed.length);
   let completed = 0;
-  let failed = false;
+  const failures = [];
   const copyWorkers = Array.from({ length: concurrency }, async (_, worker) => {
-    for (let index = worker; index < changed.length && !failed; index += concurrency) {
+    for (let index = worker; index < changed.length && failures.length < concurrency; index += concurrency) {
       const [relative, stamp] = changed[index];
       const output = path.join(destination, relative);
       const parent = path.dirname(output);
@@ -152,20 +187,12 @@ async function syncProject(source, id, destination, previous, save) {
         localDirectories.add(parent);
       }
       // Keep incomplete writes outside the tree watched by the Dev compilers.
-      const temporary = path.join(path.dirname(destination), '.sync-' + randomUUID());
+      const size = Number(stamp.split(':')[1]);
+      const large = size >= 8 * 1024 ** 2;
+      const name = large ? createHash('sha256').update(relative + '\n' + stamp).digest('hex') : randomUUID();
+      const temporary = path.join(transfers, name);
       try {
-        const input = path.join(source, relative);
-        const size = Number(stamp.split(':')[1]);
-        if (size >= 8 * 1024 ** 2) {
-          // A long CopyFile operation over SMB can expire despite making progress.
-          await pipeline(
-            fs.createReadStream(input, { highWaterMark: 1024 ** 2 }),
-            fs.createWriteStream(temporary, { flags: 'wx' }),
-          );
-        } else {
-          await promises.copyFile(input, temporary, fs.constants.COPYFILE_EXCL);
-        }
-        if ((await promises.stat(temporary)).size !== size) throw Error('Project file changed during transfer: ' + relative);
+        await transferProjectFile(path.join(source, relative), temporary, size);
         await promises.rename(temporary, output);
         previous.set(relative, stamp);
         if (++completed % 500 === 0) {
@@ -173,20 +200,22 @@ async function syncProject(source, id, destination, previous, save) {
           console.info('[dev] Prepared ' + completed + ' of ' + changed.length + ' updated files.');
         }
       } catch (error) {
-        failed = true;
-        throw error;
+        failures.push(error);
       } finally {
-        await promises.rm(temporary, { force: true });
+        if (!large) await promises.rm(temporary, { force: true });
       }
     }
   });
   const results = await Promise.allSettled(copyWorkers);
-  const failure = results.find(result => result.status === 'rejected');
-  if (failure) {
+  const workerFailure = results.find(result => result.status === 'rejected');
+  if (workerFailure || failures.length) {
     save(previous);
-    throw failure.reason;
+    throw workerFailure?.reason ?? failures[0];
   }
   if (identifyProject(source) !== id) throw Error('The registered project mount changed during synchronization');
+  for (const name of fs.readdirSync(transfers)) {
+    if (/^[a-f0-9]{64}$/.test(name)) fs.rmSync(path.join(transfers, name), { force: true });
+  }
   for (const relative of removed) {
     const output = path.join(destination, relative);
     if (!fs.existsSync(output)) continue;
