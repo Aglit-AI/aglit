@@ -82,6 +82,7 @@ public static class RegisteredProjectInventory {
   const scan = execute('powershell.exe', [
     '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(list, 'utf16le').toString('base64'),
   ], {
+    cwd: homedir(),
     env: { ...process.env, AGLIT_DEV_PROJECT_ENUMERATION_ROOT: source },
     windowsHide: true, timeout: 600_000, maxBuffer: 16 * 1024 * 1024,
   });
@@ -229,6 +230,8 @@ async function launchProjectDevelopment(source, id, originalArguments) {
   // Keep the private Windows dependency graph and build state local. The only
   // source of the projection is the active, enrolled Staging project mount.
   const home = fs.realpathSync.native(homedir());
+  // Windows keeps a drive mapping in use while it is a process's working directory.
+  process.chdir(home);
   const root = path.join(home, 'aglit-ai-staging', 'folder-sync', id);
   const destination = path.join(root, 'source');
   ensureLocalDirectory(destination);
