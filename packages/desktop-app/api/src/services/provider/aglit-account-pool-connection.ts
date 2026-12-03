@@ -90,7 +90,7 @@ export async function aglitAccountPoolConnections(deps: {
   const models = pool.models.map(model => model.id);
   return [{
     id: AGLIT_ACCOUNT_POOL_CONNECTION_ID,
-    name: `Aglit Account Pool (${pool.team.name})`,
+    name: 'Aglit Account Pool',
     kind: 'local',
     native_voice: false,
     available: true,
