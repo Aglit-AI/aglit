@@ -25,7 +25,7 @@ export function FullscreenDeviceSelector({ deviceId, employeeId, devices, select
   const [open, setOpen] = useState(false);
   const inventory = useEmployeeDeviceInventory(open, deviceId);
   const computers = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
-  const result = inventory.value as { success?: boolean; action?: string; employees?: EmployeeInventory[]; partial?: boolean } | undefined;
+  const result = inventory.value as { success?: boolean; action?: string; employees?: EmployeeInventory[] } | undefined;
   const employees = result?.success === true && result.action === 'list_devices' && Array.isArray(result.employees)
     ? result.employees : [];
   const groups = employees.filter(employee => employee.employee_id && employee.device_id && Array.isArray(employee.devices));
@@ -48,7 +48,7 @@ export function FullscreenDeviceSelector({ deviceId, employeeId, devices, select
   const selected = options.find(device => device.deviceId === selectedId) ?? devices.find(device => device.deviceId === selectedId);
   return <AssignedDevicePicker devices={options} selectedId={selectedId} groupHeaders={headers}
     onOpenChange={setOpen}
-    notice={inventory.error ?? (result?.partial ? 'Some employees’ devices are unavailable.' : open && !result ? 'Loading devices…' : undefined)}
+    notice={open && !inventory.settled ? 'Loading devices…' : undefined}
     onSelect={nextId => {
       const owner = owners.get(nextId);
       if (!owner || owner.employee_id === employeeId) { onSelect(nextId); return; }

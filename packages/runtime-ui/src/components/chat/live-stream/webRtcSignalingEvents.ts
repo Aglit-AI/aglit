@@ -24,6 +24,8 @@ export async function* subscribeWebRtcSignaling({
   }, api.getContext() === 'remote' ? 'remote' : undefined);
   const query = new URLSearchParams({ employeeId, role, since: String(since) });
   if (deviceId) query.set('deviceId', deviceId);
+  const remoteViewer = role === 'viewer' && api.getContext() === 'remote';
+  if (remoteViewer) query.set('waitMs', '25000');
   // Local playback needs the same native authorization as session creation.
   // Peers and remote browsers keep their existing authenticated transport.
   const localNativeViewer = role === 'viewer' && api.getContext() === 'desktop' &&
@@ -44,7 +46,17 @@ export async function* subscribeWebRtcSignaling({
     await response.body?.cancel().catch(() => {});
     throw Object.assign(new Error('WebRTC signaling stream unavailable'), { status: response.status });
   }
-  if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) {
+  const contentType = response.headers.get('content-type');
+  if (remoteViewer && contentType?.includes('application/json')) {
+    // Older published guests return one long-poll batch. The remote fetch has
+    // already verified and decrypted it against this request and device scope.
+    const batch: (SignalingBatch & { success: boolean; sessionId: string }) | null = await response.json();
+    if (batch?.success === true && batch.sessionId === webRtcSessionId && Array.isArray(batch.events)) {
+      yield { events: batch.events };
+      return;
+    }
+  }
+  if (!response.body || !contentType?.includes('text/event-stream')) {
     await response.body?.cancel().catch(() => {});
     throw Object.assign(new Error('Update the selected computer to start its live desktop.'), { status: 426 });
   }

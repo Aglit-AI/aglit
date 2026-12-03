@@ -18,7 +18,14 @@ import { buildRemoteWorkspaceHomepageLoginUrl } from './remoteWorkspaceAuthRedir
 import { detectMobileEmbed } from './mobileEmbed';
 
 export type DeviceApprovalChallenge = { deviceId: string; challengeId: string; clientInstanceId: string; expiresAt?: number; teamLabel?: string };
-export type AccountApprovalTeam = { id: string; label: string; deviceIds: string[]; teamId?: string; verified: boolean };
+export type AccountApprovalTeam = {
+  id: string;
+  label: string;
+  deviceIds: string[];
+  teamId?: string;
+  ownerEmail?: string;
+  verified: boolean;
+};
 export type AcceptedDeviceApproval = {
   account: string; deviceId: string; challengeId: string; clientInstanceId: string;
   signingPublicKey: string; encryptionPublicKey: string;
@@ -239,15 +246,16 @@ export async function listAccountApprovalTeams(account: string, destination: str
   requireDestination = true): Promise<AccountApprovalTeam[]> {
   const inventory = await loadApprovalInventory(true);
   if (!current()) return [];
-  const teams = new Map<string, AccountApprovalTeam & { ownerEmail?: string }>();
+  const teams = new Map<string, AccountApprovalTeam>();
   for (const device of inventory?.devices ?? []) {
     if (device.enabled === false || device.localOnly ||
         (device.isHealthy === false && device.deviceId !== destination)) continue;
     const team = device.employeeTeam;
     const teamId = typeof team?.id === 'string' && team.id && typeof team.name === 'string' ? team.id : undefined;
     const id = teamId ?? device.deviceId;
-    const row = teams.get(id) ?? { id, teamId, label: teamId && team ? team.name.trim() : device.deviceName,
-      ownerEmail: team?.ownerEmail, deviceIds: [], verified: false };
+    const row: AccountApprovalTeam = teams.get(id) ?? { id, teamId, label: teamId && team ? team.name.trim() : device.deviceName,
+      deviceIds: [], verified: false };
+    if (teamId && !row.ownerEmail) row.ownerEmail = team?.ownerEmail?.trim() || undefined;
     if (!row.deviceIds.includes(device.deviceId)) row.deviceIds.push(device.deviceId);
     teams.set(id, row);
   }
@@ -256,15 +264,6 @@ export async function listAccountApprovalTeams(account: string, destination: str
   if (!teams.size && !inventory) throw Error('Could not load your Aglit devices. Try again.');
   const identity = await approvalIdentity(account);
   const rows = [...teams.values()];
-  const labelCounts = new Map<string, number>();
-  for (const row of rows) {
-    const label = row.label.normalize('NFKC').toLowerCase();
-    labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
-  }
-  for (const row of rows) {
-    if ((labelCounts.get(row.label.normalize('NFKC').toLowerCase()) ?? 0) > 1)
-      row.label = formatTeamDisplayName(row.label, row.ownerEmail);
-  }
   await eachBounded(rows, async row => {
     if (row.teamId && (!requireDestination || !destination || !row.deviceIds.includes(destination))) {
       row.verified = await hasVerifiedTeamEnrollment(account, row.teamId, row.deviceIds, identity);
