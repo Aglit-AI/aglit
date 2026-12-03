@@ -408,7 +408,10 @@ function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFa
       <TwoFactorHeader title="Verify this device"
         description="Approve sign-in on a computer from this team, then enter its security code." />
       {stage !== 'opening' && stage !== 'cancelled' && !verifying && <MobilePairingComputerSelector />}
-      {prompt && <p className="break-words text-sm text-[var(--aglit-color-secondary)]">Team: <strong className="font-medium text-[var(--aglit-color-text)]">{prompt.team.label}</strong></p>}
+      {prompt && <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1 break-words text-sm text-[var(--aglit-color-secondary)]">
+        <span className="min-w-0">Team: <strong className="font-medium text-[var(--aglit-color-text)]">{prompt.team.label}</strong></span>
+        {prompt.team.ownerEmail && <span className="min-w-0">Admin: <strong className="font-medium text-[var(--aglit-color-text)]">{prompt.team.ownerEmail}</strong></span>}
+      </p>}
       {stage === 'entry' && prompt && <OneTimeCodeField inputId="team-approval-code" label="Security code" value={code}
         onChange={value => {
           const nextCode = value.replace(/\D/g, '').slice(0, 6);

@@ -4,7 +4,7 @@ import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 import { resolveEmployeeSettingsTarget } from './employee-settings-target';
 import { selectEmployeeDeviceInventory } from './employee-device-menu.model';
 
-export type EmployeeDeviceInventoryState = { value?: unknown; error?: string };
+export type EmployeeDeviceInventoryState = { value?: unknown; settled?: true };
 
 /** Read once per open menu through its already authenticated employee; never re-read on a timer.
  * The runtime owns peer routing, admission and saved assignments.
@@ -15,7 +15,7 @@ export function useEmployeeDeviceInventory(enabled: boolean, deviceId?: string |
   const ownerId = useRemoteScopeStore(state => deviceId && state.activeContext?.deviceId === deviceId
     ? state.activeContext?.resolvedEmployeeId : undefined);
   const key = JSON.stringify([deviceId,ownerId,epoch]);
-  const [snapshot,setSnapshot] = useState<{key:string;value?:unknown;error?:string}>();
+  const [snapshot,setSnapshot] = useState<EmployeeDeviceInventoryState & { key: string }>();
   useEffect(() => {
     if (!enabled || !deviceId || !authReady) return;
     let active = true;
@@ -30,16 +30,17 @@ export function useEmployeeDeviceInventory(enabled: boolean, deviceId?: string |
         if(!own.success || own.isError) throw Error('Device inventory unavailable');
         selectEmployeeDeviceInventory(own.data,scope);
         if(!active) return;
-        setSnapshot({key,value:own.data});
+        setSnapshot({key,value:own.data,settled:true});
         const result=await p1_employeeTools.employee({action:'list_devices'},
           'Read other employees saved devices through the existing private channel',options);
         if(!result.success || result.isError) throw Error('Device inventory unavailable');
         selectEmployeeDeviceInventory(result.data,scope);
-        if(active) setSnapshot({key,value:result.data});
+        if(active) setSnapshot({key,value:result.data,settled:true});
       } catch {
-        if (active) setSnapshot(previous => ({key,
+        // Keep the last successful inventory for this scope. Device details are optional.
+        if (active) setSnapshot(previous => ({key, settled:true,
           ...(previous?.key === key ? {value:previous.value} : {}),
-          error:'Devices unavailable'}));
+        }));
       }
     };
     void refresh();
