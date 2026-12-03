@@ -3,6 +3,7 @@
 // grant no native/source admission and never replace the serving guest runtime.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),cp=require('node:child_process');
 const root=path.resolve(__dirname,'../..');
+const {canonicalSourceRoot}=require('./source-preparation.cjs');
 const profile=require('./task-worktree-profile.json').sourceProfiles['shared-native-development'];
 const hash=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const generatedTypes=['desktop-api-types.ts','device-adapter-api.ts','docs-examples.ts','public-api-types.ts','host-ios-bridge-client.ts','invitation-runtime-api.ts','deployment-control-api.ts','runtime-api-types.ts','tool-builder-input.ts','tool-schemas.ts','tool-ids.ts'].map(name=>'packages/types/src/generated/'+name);
@@ -10,12 +11,12 @@ const generatedOutputs=new Set([...generatedTypes,'packages/public-api-client/sr
 if(fs.existsSync(path.join(root,'packages/types/schema/api/base.yaml')))generatedOutputs.add('packages/types/schema/api.openapi.yaml');
 const excluded=new Set(['node_modules','dist','.dev','.cache','.git','.build']);
 function sourceStamp(inputs,{authored=false}={}){
- const rows=[];let visited=0;
+ const rows=[],canonicalRoot=canonicalSourceRoot();let visited=0;
  function read(relative){
   if(++visited>20000)throw Error('Shared package input budget exceeded');
   if(authored&&generatedOutputs.has(relative))return;
   const file=path.join(root,relative),s=fs.lstatSync(file);
-  if(s.isSymbolicLink()||fs.realpathSync.native(file).toLowerCase()!==file.toLowerCase())throw Error('Canonical shared package source required: '+relative);
+  if(s.isSymbolicLink()||fs.realpathSync.native(file).toLowerCase()!==path.join(canonicalRoot,relative).toLowerCase())throw Error('Canonical shared package source required: '+relative);
   if(s.isDirectory()){for(const name of fs.readdirSync(file).sort())if(!excluded.has(name)&&!name.startsWith('dist-')&&!name.startsWith('.env'))read(relative+'/'+name)}
   else if(s.isFile()){
    if(generatedOutputs.has(relative)){
@@ -98,7 +99,7 @@ function prepareSharedStack({publicApi=true,web=false}={}){
   if(rules()!==ruleStamp||sourceStamp(target.inputs,{authored:true})!==authoredBefore||inputFor(target)!==compileInput)throw Error('Shared package inputs changed during compilation: '+target.id);
   if(!outputsExist(target.outputs))throw Error('Shared package build did not produce required outputs: '+target.id);
   const output=sourceStamp(target.outputs),parent=path.dirname(receipt);
-  if(fs.realpathSync.native(parent).toLowerCase()!==parent.toLowerCase())throw Error('Canonical shared output directory required');
+  if(fs.realpathSync.native(parent).toLowerCase()!==path.join(canonicalSourceRoot(),path.relative(root,parent)).toLowerCase())throw Error('Canonical shared output directory required');
   const temporary=receipt+'.'+crypto.randomUUID();
   fs.writeFileSync(temporary,JSON.stringify({version:2,input:compileInput,outputs:output})+'\n',{flag:'wx',mode:0o600});
   fs.renameSync(temporary,receipt);proofs.set(target.id,{target,input:compileInput,output});

@@ -12,6 +12,15 @@ function directory(file){
  const s=fs.lstatSync(file);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||(s.mode&0o077)||fs.realpathSync(file)!==file)throw Error('Private source preparation directory required');
 }
 let localOwner;
+
+function canonicalSourceRoot() {
+ if(!windows)return root;
+ const canonical = fs.realpathSync.native(root);
+ // Aglit mounts private project shares on a drive letter. Windows resolves
+ // that letter to the UNC share even when no path component is a link.
+ const projectShare = /^\\\\127\.0\.0\.1\\[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\\?$/i;
+ return projectShare.test(canonical) ? canonical : root;
+}
 function acquireSourcePreparationLease(preparing=false){
  if(localOwner){if(preparing)throw Error('Source consumers already own this checkout');localOwner.references++;return localOwner.handle()}
  directory(base);directory(lock);
@@ -77,9 +86,10 @@ function detachPosix(file){
 }
 function prepareDevelopmentSourceFiles(){
  const selected=require('../../packages/desktop-app/scripts/customer-development-source-files.cjs').selectedDevelopmentSourceFiles();let total=0,linked=false;
+ const canonicalRoot=canonicalSourceRoot();
  // Read only the declared closure; a warm single-link checkout joins a reader
  // lease without displacing an existing watcher or taking an exclusive lock.
- for(const relative of selected){const file=path.join(root,relative),s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.size>128*1024**2||(total+=s.size)>512*1024**2||fs.realpathSync.native(file).toLowerCase()!==file.toLowerCase())throw Error('Bounded canonical development source required');if(s.nlink>1)linked=true}
+ for(const relative of selected){const file=path.join(root,relative),s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.size>128*1024**2||(total+=s.size)>512*1024**2||fs.realpathSync.native(file).toLowerCase()!==path.join(canonicalRoot,relative).toLowerCase())throw Error('Bounded canonical development source required');if(s.nlink>1)linked=true}
  const lease=acquireSourcePreparationLease(linked);
  try{
   const linkedFiles=[];
@@ -90,4 +100,4 @@ function prepareDevelopmentSourceFiles(){
   lease.publish();console.info('[dev] Prepared declared source custody ('+detached+' linked files privatized).');return lease;
  }catch(error){lease.close();throw error}
 }
-module.exports={acquireSourcePreparationLease,prepareDevelopmentSourceFiles};
+module.exports={acquireSourcePreparationLease,canonicalSourceRoot,prepareDevelopmentSourceFiles};
