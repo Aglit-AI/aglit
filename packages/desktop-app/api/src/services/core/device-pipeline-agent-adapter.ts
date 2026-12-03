@@ -21,6 +21,7 @@ import { verifyPipelineQaEvidence } from './device-pipeline-qa-evidence';
 import { currentModelOwner } from '../provider/user-model-connections';
 import type { TaskSessionLifecycle } from '../task/task-session-lifecycle';
 import type { PipelineStepCompletion } from '@aglit-ai/pipeline-app/device-service';
+import { sendAndroidPipelineFailureEmail } from './android-pipeline-failure-email';
 
 type PipelineAgentTask = { taskId: string; runId: string; sessionId?: string; status?: string; nativeStatus?: string; employeeId?: string; deviceId?: string; ownerEmail?: string };
 type PipelineAgentAdmission = {
@@ -376,9 +377,15 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         settings: 'pipelines', deviceId: owner.deviceId, employeeId: owner.employeeId,
         pipelineId: input.pipelineId, pipelineRunId: input.runId, pipelineAttemptId: input.attemptId,
       });
-      return dependencies.resolve(PushNotificationService).sendPipelineStepCompletedNotification({
+      const push = dependencies.resolve(PushNotificationService).sendPipelineStepCompletedNotification({
         ...input, deepLink: `${APP_SCHEME}://dashboard?${query}`,
       });
+      if (input.status !== 'failed' || !input.scope.emailOnFailure) return push;
+      const email = sendAndroidPipelineFailureEmail(storage, input, query).catch(() => {
+        console.warn('[Pipelines] Android failure email could not be delivered. Inspect its original device receipt.');
+      });
+      const [result] = await Promise.all([push, email]);
+      return result;
     },
     async notifyRepair(input: {task?: PipelineAgentTask;event: string;pipelineId: string;runId: string;commandId: string;attemptId?: string;summary?: string}) {
       const owner=await localOwner(),reference=input.task;
