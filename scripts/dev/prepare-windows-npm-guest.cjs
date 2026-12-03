@@ -154,7 +154,6 @@ function hashEntry(fd, entry) {
   fs.writeFileSync(path.join(build, 'baseline.json'), JSON.stringify(baseline), {mode: 0o600});
   const archive = path.join(build, 'application.zip');
   if (path.resolve(zip) !== path.resolve(archive)) { fs.rmSync(archive, {force: true}); fs.renameSync(zip, archive); }
-  fs.writeFileSync(path.join(store, 'current.json'), JSON.stringify({kind: 'aglit-local-development-build-v1', sourceCommit: buildInfo.gitCommit}), {mode: 0o600});
   fs.rmSync(staging, {recursive: true, force: true});
   if (process.platform === 'win32') {
     // Owner-only ACL, as Desktop Dev requires for private development software.
@@ -170,5 +169,9 @@ function hashEntry(fd, entry) {
     execFileSync('icacls', [build, '/inheritance:r', '/grant:r', user + ':(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', '/C', '/Q'], {stdio: 'inherit'});
     execFileSync('icacls', [store, '/setowner', user, '/T', '/C', '/Q'], {stdio: 'inherit'});
   }
+  const selection = path.join(store, 'current.json');
+  const pendingSelection = selection + '-' + crypto.randomUUID();
+  fs.writeFileSync(pendingSelection, JSON.stringify({kind: 'aglit-local-development-build-v1', sourceCommit: buildInfo.gitCommit}), {flag: 'wx', mode: 0o600});
+  fs.renameSync(pendingSelection, selection);
   console.log(JSON.stringify({store, sourceCommit: buildInfo.gitCommit, version, files: files.length, bytes: size, sha256: archiveSha}));
 })().catch(error => { console.error(error.message); process.exit(1); });
