@@ -166,7 +166,8 @@ async function transferProjectFile(input, temporary, size) {
       return;
     } catch (error) {
       if (!large) await fs.promises.rm(temporary, { force: true });
-      if (attempt >= 2 || !['UNKNOWN', 'EIO', 'ETIMEDOUT', 'EBUSY', 'ENETRESET'].includes(error.code)) {
+      // The Windows SMB client can invalidate a handle during a transfer.
+      if (attempt >= 2 || !['UNKNOWN', 'EIO', 'ETIMEDOUT', 'EBUSY', 'ENETRESET', 'EBADF'].includes(error.code)) {
         throw Error('Could not transfer ' + input + ': ' + error.message);
       }
       await delay(500 * 4 ** attempt);
