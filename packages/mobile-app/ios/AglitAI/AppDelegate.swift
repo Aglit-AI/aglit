@@ -220,18 +220,25 @@ private final class AglitForegroundNotificationDelegate: NSObject, UNUserNotific
     let isReply = ["session_reply", "session_clarification", "task_actions", "todo_actions"].contains(request.content.categoryIdentifier) &&
       response.actionIdentifier == "reply" &&
       (response as? UNTextInputNotificationResponse)?.userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-    if isApproval || isReply {
+    let isSuggestedReply = request.content.categoryIdentifier == "session_clarification" &&
+      ["reply_suggestion_0", "reply_suggestion_1", "reply_suggestion_2", "reply_suggestion_3"].contains(response.actionIdentifier)
+    if isApproval || isReply || isSuggestedReply {
       DispatchQueue.main.async {
         guard request.trigger is UNPushNotificationTrigger,
               let payload = SharedKeychainModule.verifiedNotificationPayload(request.content.userInfo),
               (!isApproval || payload["type"] as? String == "tool_approval_required"),
-              (!isReply || (payload["sessionId"] as? String)?.isEmpty == false &&
-                (payload["employeeId"] as? String)?.isEmpty == false) else {
+              (!(isReply || isSuggestedReply) || (payload["sessionId"] as? String)?.isEmpty == false &&
+                (payload["employeeId"] as? String)?.isEmpty == false),
+              (!isSuggestedReply || (payload["type"] as? String == "task_clarification_required" &&
+                (payload["id"] as? String)?.isEmpty == false &&
+                (payload["nativeQuestionId"] as? String)?.isEmpty == false)) else {
+          if isSuggestedReply { NSLog("[Notifications] Suggested reply failed native verification") }
           completionHandler()
           return
         }
         let key = request.identifier + ":" + response.actionIdentifier
         guard AglitNotificationApprovalExecution.shared.begin(key, response: response, completion: completionHandler) else { return }
+        if isSuggestedReply { NSLog("[Notifications] Retained verified suggested reply") }
         self.downstream.userNotificationCenter?(center, didReceive: response, withCompletionHandler: {})
       }
       return
