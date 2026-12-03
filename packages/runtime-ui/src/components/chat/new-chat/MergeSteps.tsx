@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import type { SessionConversation, SessionPausedAction } from '@aglit-ai/types';
-import { Check, GitMerge, Play } from 'lucide-react';
+import { Check, GitMerge, RefreshCw } from 'lucide-react';
+import { Dialog } from '../../Dialog';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { NativeUserInputCard } from '../NativeUserInputCard';
 import { getPendingNativeInput, submitNativeInputAnswer } from '../nativeUserInputReply';
@@ -23,26 +24,26 @@ function freezeMessage(path: string, auditId: string) {
   return [
     `Start a code freeze for the project checkout at ${path} so its features can be merged. Nothing is locked: the project's chats cooperate when you ask them.`,
     NOT_A_TASK,
-    '1. Find every chat that worked in this project in the last 24 hours (p1_system list_project_chats with this path if it is available, otherwise p1_chat list and keep the chats whose working directory is this project). Skip this chat.',
-    '2. Ask each one, with p1_chat queue_message for a running chat or send_message with completion_mode=queued for an idle one (never wait for a chat to finish inside the send; with many chats that fails): "Code freeze: get your work for this project into a mergeable state now. Commit and push only your own paths to the integration branch with node scripts/dev/commit-owned-paths.cjs --branch <integration-branch>. Include a Guide block so Review can show the feature: start with Guide: <slug> | <title>, give a short overview, and add a * <path> entry describing what changed for each file. In your final freeze reply include the steps to see the feature working and a screenshot or recording showing the actual result; if proof is unavailable, say what you could not verify. Close only resources you opened for this project and no longer need: browser tabs, terminals, live streams, background processes and temporary files. Preserve anything other work uses, unsaved work and anything you cannot attribute. Then reply READY with your commit SHAs, or BLOCKED with the reason, and include what you kept and why. Make no further edits in this project until you are told to continue."',
-    '3. Keep a recipient list for this freeze, keyed by employee_id and session_id. Record a recipient only after its queue accepts the notice or its history confirms delivery. Ask each recipient to include any unfinished work in its reply, or explicitly say it has none. Collect replies for up to 30 minutes by reading the chats (p1_chat get), a few minutes apart. A send that returned an error may still have been delivered: check that chat\u2019s history before sending again. Each time you check, list the project chats again and send the same request to any chat that started after your first list. Then report READY, BLOCKED and unresponsive chats and any leftover local changes. The next step is the Review tab of the Projects page.',
-    '4. Before handing off to Review, handle the sync yourself. Once the freeze is ready, inspect this path with p1_system inspect_dev_swarm_checkout. Bring the configured base branch into the integration checkout using sync_dev_swarm_checkout with the inspected base tip as commit_sha. If already current, do not change anything. Check for refused syncs or pushes, inspect the resulting checkout, and report the branches, revisions and outcome. Preserve uncommitted and unpublished work; never force-push or rewrite history. If you cannot safely sync, report the specific blocker instead of declaring the checkout ready.',
-    `5. Associate the confirmed recipient list with freeze ${auditId}. When I ask you to merge, follow the merge steps I send. If I ask you to resume without merging, resume only confirmed recipients of this freeze who still have unfinished project work, in batches of at most five.`,
+    '1. Use p1_system list_project_chats for the exact project. Only entries explicitly marked freeze_eligible may receive a notice: canonical Active task, no Needs Attention, and a verified executing turn. Skip yourself. Recheck immediately before each dispatch and for newly discovered chats. Never fall back to a recent-activity roster.',
+    '2. Use p1_chat queue_message only with exact employee_id and session_id and resume_inactive_session=false. Ask only: “At a safe point stop edits to this project and report work ownership, exact paths or hunks, commits or existing evidence, what is unfinished and any blockers. Do not commit or collect new proof.” Record only confirmed recipients; read existing history to resolve ambiguous delivery without waking or blindly retrying a chat. Report blockers or nonresponses.',
+    '3. You own preparation. Verify ownership and exact paths or hunks before staging. Reuse attributable commits and genuine revision-linked proof where possible; otherwise use the repository’s scoped commit helper to prepare complete attributable features on the configured integration branch with Guide blocks, and capture genuine proof of the exact revision yourself. Preserve ambiguous, sensitive, incomplete or concurrently edited work. Report unresolved work and missing proof. Do not contact recipients for commits or proof.',
+    '4. Inspect the configured branches with p1_system inspect_dev_swarm_checkout. When safe, use sync_dev_swarm_checkout with the inspected base tip as commit_sha and inspect the result. Do not rewrite history. Report conflicts, local changes and unpublished commits with branches and revisions.',
+    `5. Associate confirmed recipients with freeze ${auditId}. Release only confirmed recipients with authorized unfinished work that are still explicitly freeze_eligible on immediate recheck. Use queue_message with resume_inactive_session=false. Never wake a chat. Report readiness, blocked, unpublished and unresponsive work in one line prefixed exactly with "Synchronization status ${auditId}: ".`,
     `Before the freeze summary, audit open browser tabs, terminals, live streams and long-running background processes on this project's computer using the supported inventory and control tools. Use creation or ownership records, not titles, URLs, paths or process names alone. Close only unused resources positively attributed to a finished or stopped project chat after rechecking its current state, exact resource identity and that no running, queued or waiting chat uses it. Preserve shared resources, unsaved work or pending input, and anything whose ownership, usage or state you cannot verify. If the tools cannot prove ownership or safely close a resource, leave it alone. Report the before → after counts by resource type, what was preserved and the measured memory reclaimed (or explicitly say unavailable; do not infer it from unrelated host activity). Put this in one plain-text line in your final reply starting exactly with "Freeze resource audit ${auditId}: ", with no Markdown around the prefix.`,
-    'Do not merge or push to the base branch until I ask. Do not deploy or change pipelines. Do not stop, pause or delete other chats.',
+    'Start each freeze or release notice with the exact prefix “Project synchronization notice:”. If the queue rejects it, do not attempt another delivery route. Do not merge or push to the base branch as part of synchronization. Do not deploy or change pipelines. Do not stop, pause or delete other chats.',
   ].join('\n\n');
 }
 
 function mergeMessage(path: string, auditId?: string) {
   return [
-    `Looks good to merge. The features in the project checkout at ${path} are reviewed and verified. Merge them, then let the project's other chats resume.`,
+    `The user requested Merge All for the project checkout at ${JSON.stringify(path)}. This does not mean each feature was reviewed or verified; follow every existing merge and approval gate.`,
     NOT_A_TASK,
-    '1. Check first (p1_system inspect_dev_swarm_checkout with this path if it is available, otherwise git status and git log against the base branch). If uncommitted changes or unpublished commits remain, list them with the chats they likely belong to and ask me before going on. Never commit another chat\u2019s files.',
-    '2. Merge the reviewed integration branch into the base branch: p1_system check_dev_swarm_range then merge_dev_swarm_range with this path if they are available, otherwise this project\u2019s own documented merge procedure. If either tool returns range_merge.reason=nothing_to_merge, nothing was pushed and there is no failure: go straight to the resume step. Never force-push, rebase or rewrite published history. If the merge or its checks fail, stop and report what failed.',
+    '1. Inspect the checkout with p1_system inspect_dev_swarm_checkout. If inspection is unavailable, stop. If uncommitted changes or unpublished commits remain, list them and ask before proceeding. Never commit another chat’s files during Merge All.',
+    '2. Use p1_system check_dev_swarm_range for this path with the inspected integration_tip as commit_sha. Only after it passes, call merge_dev_swarm_range with the same pinned commit_sha and preserve all native approvals and merge gates. Never use a fallback when a gate or tool is unavailable. If either tool reports nothing_to_merge, no push is necessary; proceed to release. Stop on any other failure. Never force-push, rebase or rewrite published history.',
     auditId
-      ? `3. Start only from the confirmed recipient list for freeze ${auditId} on this checkout. If it is unavailable, do not resume any chat. Resume only confirmed recipients with affirmative evidence of remaining project work, such as an open project task, pending project todos or a specific unfinished step in their reply. The fact that a chat answered the freeze or recently ran is not evidence of unfinished work. If unsure, omit it. Send in batches of at most five, confirming the queue accepted one batch before starting the next. Use p1_chat queue_message for running chats or send_message with completion_mode=queued for idle ones. Say whether the merge succeeded at <commit> or there was nothing to merge, and ask the chat to sync from the base branch and continue its unfinished work.`
+      ? `3. Consider only confirmed recipients for freeze ${auditId} on this checkout with affirmative evidence of authorized unfinished work. Recheck the exact project roster immediately before each dispatch; only entries still marked freeze_eligible qualify. Use p1_chat queue_message with resume_inactive_session=false. Never wake or reopen a chat. Send nothing if the recipient list is unavailable or no recipient qualifies.`
       : '3. No freeze was selected for this checkout. Do not resume chats based on previous freezes in this conversation.',
-    '4. Report the merge outcome and which chats you resumed. Include the commit only if there was a merge. Do not deploy or change pipelines.',
+    '4. Start any release notice with the exact prefix “Project synchronization notice:”. Do not bypass a queue refusal. Report the merge outcome and any recipients you released. Include the commit only if there was a merge. Do not deploy or change pipelines.',
   ].join('\n\n');
 }
 
@@ -58,6 +59,7 @@ export function demoMessage(path: string, feature: ReviewFeature) {
 
 export function MergeSteps({ path, reviewActionScope, review, active, onStartProjectChat }: Props) {
   const [busy, setBusy] = useState('');
+  const [confirmMerge, setConfirmMerge] = useState(false);
   const [started, setStarted] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState('');
   const run = async (key: string, task: () => Promise<unknown>) => {
@@ -76,6 +78,7 @@ export function MergeSteps({ path, reviewActionScope, review, active, onStartPro
   const [pendingInput, setPendingInput] = useState<SessionPausedAction>();
   const [answeredInput, setAnsweredInput] = useState<string>();
   const [auditSummary, setAuditSummary] = useState<{ auditId: string; text: string }>();
+  const [syncSummary, setSyncSummary] = useState<{ auditId: string; text: string }>();
   useEffect(() => {
     if (!active || !coordinator) return;
     const { sessionId, employeeId, deviceId, requestId } = coordinator;
@@ -103,6 +106,11 @@ export function MergeSteps({ path, reviewActionScope, review, active, onStartPro
             .flatMap(message => message.content?.split('\n') ?? [])
             .filter(line => line.startsWith(prefix)).at(-1)?.slice(prefix.length).trim();
           if (report) setAuditSummary({ auditId, text: report });
+          const statusPrefix = `Synchronization status ${auditId}: `;
+          const status = scopedChat.messages?.filter(message => message.role === 'assistant')
+            .flatMap(message => message.content?.split('\n') ?? [])
+            .filter(line => line.startsWith(statusPrefix)).at(-1)?.slice(statusPrefix.length).trim();
+          if (status) setSyncSummary({ auditId, text: status });
         } else {
           setAuditSummary(undefined);
         }
@@ -137,36 +145,40 @@ export function MergeSteps({ path, reviewActionScope, review, active, onStartPro
     </div>;
   };
   const label = (key: string, idle: string) => busy === key ? 'Starting…' : started.has(key) ? 'Started' : idle;
-  const icon = (key: string, Idle: typeof Play) => started.has(key) && busy !== key ? <Check size={14} aria-hidden="true" /> : <Idle size={14} aria-hidden="true" />;
-  const step = (number: number, title: string, text: string) => <div className="flex min-w-0 flex-1 basis-60 gap-3">
-    <span aria-hidden="true" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--aglit-color-raised)] text-xs font-semibold">{number}</span>
-    <div className="min-w-0"><h3 className="text-sm font-semibold">{title}</h3><p className="text-xs text-[var(--aglit-color-secondary)]">{text}</p></div>
-  </div>;
-  return <section aria-label="Merge features" className="space-y-3 rounded-2xl border border-[var(--aglit-color-border)] p-4">
-    <h2 className="flex items-center gap-2 text-sm font-semibold"><GitMerge size={15} aria-hidden="true" />Merge features</h2>
-    <ol className="space-y-4">
-      <li className="flex flex-wrap items-center gap-3">
-        {step(1, 'Freeze code & sync from base branch', 'Oncall asks project chats to commit, push and wait, then syncs the integration branch from the base branch and reports whether it’s ready for review.')}
-        <button type="button" className={action} disabled={Boolean(busy)} onClick={() => void freeze()}>{icon('freeze', Play)}{label('freeze', 'Start code freeze')}</button>
+  const icon = (key: string, Idle: typeof RefreshCw) => started.has(key) && busy !== key ? <Check size={14} aria-hidden="true" /> : <Idle size={14} aria-hidden="true" />;
+  return <>
+    <section aria-label="Synchronize" className="space-y-3 rounded-2xl border border-[var(--aglit-color-border)] p-4">
+      <h2 className="text-sm font-semibold">Synchronize</h2>
+      <p className="text-sm text-[var(--aglit-color-secondary)]">Bring your configured base branch into the integration branch SI employees work on. This asks actively working project tasks to temporarily stop edits so Oncall can prepare feature commits and evidence for you to review below.</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className={action} disabled={Boolean(busy) || !onStartProjectChat} onClick={() => void freeze()}>{icon('freeze', RefreshCw)}{label('freeze', 'Synchronize')}</button>
+        <button type="button" className={action} disabled={Boolean(busy) || !onStartProjectChat} onClick={() => setConfirmMerge(true)}><GitMerge size={14} aria-hidden="true" />Merge All</button>
+      </div>
+      {coordinator?.auditId && coordinator.step === 'freeze' && <p role="status" className="break-words text-sm text-[var(--aglit-color-secondary)]">
+        {syncSummary?.auditId === coordinator.auditId ? syncSummary.text : 'Synchronization requested. Follow Oncall for freeze and sync progress.'}
+      </p>}
         {question('freeze')}
         {auditSummary && auditSummary.auditId === coordinator?.auditId && <div className="w-full min-w-0 text-xs sm:pl-9">
           <h4 className="font-semibold">Resource cleanup</h4>
           <p className="break-words text-[var(--aglit-color-secondary)]">{auditSummary.text}</p>
         </div>}
-      </li>
-      <li className="space-y-3">
-        {step(2, 'Review and verify', 'Read each feature here and leave feedback on any line. Use Demonstrate to ask Oncall to show it working.')}
-        {active && review && <div className="min-w-0">{review}</div>}
-      </li>
-      <li className="flex flex-wrap items-center gap-3">
-        {step(3, 'Merge and resume', 'When the review looks right, this tells the same Oncall chat to merge and to let the other chats continue.')}
-        <button type="button" className={action} disabled={Boolean(busy)} onClick={() => void run('merge', () => {
-          const auditId = coordinator?.auditId;
-          return mergeChat(mergeMessage(path, auditId), 'merge', auditId);
-        })}>{icon('merge', GitMerge)}{label('merge', 'Looks good to merge')}</button>
         {question('merge')}
-      </li>
-    </ol>
-    {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
-  </section>;
+      {busy === 'merge' && <p role="status" className="text-sm">Starting merge review…</p>}
+      {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
+    </section>
+    {active && review && <div className="min-w-0">{review}</div>}
+    {active && confirmMerge && <Dialog isOpen onClose={() => setConfirmMerge(false)} title="Merge All?" maxWidth="sm"
+      description="We recommend you review each feature below and merge individual features. This could cause in-progress work to be merged that isn’t completed yet.">
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" className={action} onClick={() => setConfirmMerge(false)}>Cancel</button>
+        <button type="button" className={action} disabled={Boolean(busy)} onClick={() => {
+          setConfirmMerge(false);
+          void run('merge', () => {
+            const auditId = coordinator?.auditId;
+            return mergeChat(mergeMessage(path, auditId), 'merge', auditId);
+          });
+        }}>Merge All</button>
+      </div>
+    </Dialog>}
+  </>;
 }

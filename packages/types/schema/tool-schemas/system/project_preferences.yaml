@@ -111,7 +111,7 @@ $defs:
           session_id: {type: string}
       project_chats:
         type: object
-        description: 'Chats on this computer working in the project, waiting for input first, then running, then recently finished (they may hold unmerged work). Use p1_chat queue_message or send_message with a chat''s session_id and employee_id to coordinate it.'
+        description: 'Project chat activity on this computer. Only freeze_eligible entries may receive a non-waking project synchronization notice.'
         required: [project_id, since_hours, chats]
         properties:
           project_id: {type: string}
@@ -130,6 +130,7 @@ $defs:
                 started_at: {type: string}
                 updated_at: {type: string}
                 is_current: {type: boolean, description: 'The chat that made this call.'}
+                freeze_eligible: {type: boolean, description: 'A verified executing turn for an Active project task without Needs Attention. Recheck before dispatch.'}
       checkout_status:
         type: object
         description: Project checkout sync state for the project page.
