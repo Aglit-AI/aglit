@@ -5,6 +5,7 @@ import {app} from 'electron';
 import {getMacDevelopmentSourceCapability} from '../controller-support/customer-mac-development-capability';
 import {getWindowsDevelopmentSourceCapability} from '../controller-support/customer-windows-development-capability';
 import {archiveName,descriptorName,parseCustomerCliBootstrap,type CustomerCliBootstrap} from '../../host-setup-shared/src/contracts/customer-cli-bootstrap.cjs';
+import {createDesktopMacCliBootstrap,desktopCliTreeName} from '../../host-setup-shared/src/contracts/desktop-mac-cli-bootstrap.cjs';
 import {isCustomerHostRuntime} from '../controller-support/customer-host-runtime';
 import {isAdmittedMacVmRuntime,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
 
@@ -13,14 +14,15 @@ import {isAdmittedDesktopWindowsVm,type AdmittedDesktopWindowsVm} from './deskto
 export type CustomerCliBootstrapArtifact = Readonly<{file:string;sha256:string;cliBootstrap:CustomerCliBootstrap}>;
 const stamp=(s:fs.Stats)=>[s.dev,s.ino,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
 /** Only resources of the original admitted Host, never renderer-selected paths. */
-export async function customerCliBootstrapResource(desktopVm?:Readonly<AdmittedMacStoreRuntime>|AdmittedDesktopWindowsVm):Promise<CustomerCliBootstrapArtifact> {
+export async function customerCliBootstrapResource(desktopVm?:Readonly<AdmittedMacStoreRuntime>|AdmittedDesktopWindowsVm, destination?:string):Promise<CustomerCliBootstrapArtifact> {
   const capability=process.platform==='darwin'?getMacDevelopmentSourceCapability():getWindowsDevelopmentSourceCapability();
   if(capability)return sourceCliBootstrap(capability);
   const windowsDesktop = isAdmittedDesktopWindowsVm(desktopVm) ? desktopVm : undefined;
   if (!windowsDesktop && !isCustomerHostRuntime() && !(isAdmittedMacVmRuntime(desktopVm) && desktopVm.mode==='desktop')) throw Error('Original native VM package required');
   const resources = app.isPackaged===false&&process.env.AGLIT_LOCAL_DESKTOP_VM==='1'&&isAdmittedMacVmRuntime(desktopVm)&&desktopVm.mode==='desktop'
-    ? path.dirname(desktopVm.bootstrapArchive) : process.resourcesPath;
-  const manifest = path.join(resources,descriptorName), file = path.join(resources,archiveName);
+    ? desktopVm.bootstrapResources : process.resourcesPath;
+  const manifest = path.join(resources,descriptorName);
+  let file = path.join(resources,archiveName);
   const metadata = fs.lstatSync(manifest);
   if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.nlink !== 1 || metadata.size < 1 || metadata.size > 4096)
     throw Error('Packaged CLI bootstrap descriptor required');
@@ -28,6 +30,18 @@ export async function customerCliBootstrapResource(desktopVm?:Readonly<AdmittedM
   windowsDesktop?.assertFile(descriptorName,manifestBytes);
   const descriptor = parseCustomerCliBootstrap(JSON.parse(manifestBytes.toString('utf8')));
   if (stamp(fs.lstatSync(manifest)) !== before) throw Error('CLI bootstrap descriptor changed');
+  const tree = path.join(resources, desktopCliTreeName);
+  if (destination && isAdmittedMacVmRuntime(desktopVm) && desktopVm.mode==='desktop' && fs.existsSync(tree)) {
+    const created = createDesktopMacCliBootstrap(tree);
+    for (const key of ['archiveBytes','archiveSha256','treeSha256','expandedBytes','fileCount'] as const)
+      if (created.descriptor[key] !== descriptor[key]) throw Error('Packaged Desktop CLI bootstrap tree changed');
+    const temporary = destination+'.'+randomUUID()+'.partial';
+    await fs.promises.writeFile(temporary,created.archive,{flag:'wx',mode:0o600});
+    try{await fs.promises.link(temporary,destination)}
+    catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error}
+    finally{await fs.promises.unlink(temporary)}
+    file = destination;
+  }
   const stat = fs.lstatSync(file), original = stamp(stat);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size !== descriptor.archiveBytes)
     throw Error('Packaged CLI bootstrap archive required');

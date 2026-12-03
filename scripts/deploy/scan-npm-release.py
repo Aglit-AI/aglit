@@ -53,16 +53,6 @@ MEMBER_COHORTS += tuple(members | _INSTALLERS for members in MEMBER_COHORTS)
 MEMBER_COHORTS += tuple(members | {'package/LICENSE'} for members in MEMBER_COHORTS)
 
 
-# Permit only the public company email inside its exact publisher check.
-# Whole-file hashes make unrelated updater edits fail packaging indefinitely.
-PUBLIC_PUBLISHER_CHECK = (b"need(value.name === name && value._npmUser?.name === 'aglit-ai-dev' && "
-                          b"value._npmUser?.email === 'developers@aglit.ai' &&")
-MINIFIED_PUBLISHER_CHECK = (b"need(value.name===name&&value._npmUser?.name==='aglit-ai-dev'&&"
-                            b"value._npmUser?.email==='developers@aglit.ai'&&")
-PUBLIC_LICENSE_CONTACT = b'For licensing, contact sales@aglit.ai.'
-
-
-
 def identity(value):
     return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns,
             value.st_ctime_ns, value.st_mode, value.st_nlink, value.st_uid, value.st_gid)
@@ -135,17 +125,9 @@ def main():
                          'npm-member-metadata')
             scanner.public_path(member.name)
             content = archive.extractfile(member).read()
-            if member.name == 'package/src/updates.cjs':
-                publisher = b'developers@aglit.ai'
-                scanner.need(content.count(PUBLIC_PUBLISHER_CHECK) + content.count(MINIFIED_PUBLISHER_CHECK) == 1
-                             and content.count(publisher) == 1,
-                             'npm-public-publisher-source')
-                at = member.offset_data + content.index(publisher)
-                public_ranges.append((at, at + len(publisher)))
-            if member.name == 'package/LICENSE' and content.count(PUBLIC_LICENSE_CONTACT) == 1:
-                # Exempt only the public licensing mailbox in its exact notice.
-                at = member.offset_data + content.index(PUBLIC_LICENSE_CONTACT) + len(b'For licensing, contact ')
-                public_ranges.append((at, at + len(b'sales@aglit.ai')))
+            public_ranges.extend((member.offset_data + start, member.offset_data + stop)
+                                 for start, stop in scanner.cli_public_contact_ranges(
+                                     member.name.removeprefix('package/'), content))
             text = content.decode('utf8', 'strict')
             scanner.need(not any(ord(c) < 32 and c not in '\n\r\t' for c in text),
                          'npm-text-member-required')

@@ -1,7 +1,7 @@
 'use strict';
 // Kept self-contained so the original verified Host transport can run the same
 // inventory in either guest before executing any downloaded/bootstrap script.
-function inspectCustomerCliBootstrapTree(root) {
+function inspectCustomerCliBootstrapTree(root, onFile) {
   const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
   const records=[];let total=0;
   function walk(directory,relative) {
@@ -15,6 +15,7 @@ function inspectCustomerCliBootstrapTree(root) {
         const bytes=fs.readFileSync(file),after=fs.lstatSync(file);
         if(bytes.length!==stat.size||['dev','ino','size','mtimeMs','ctimeMs'].some(key=>stat[key]!==after[key]))throw Error('Bootstrap file changed');
         records.push({path:entry,bytes:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex')});
+        onFile?.(entry, bytes);
       }
     }
   }

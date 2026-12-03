@@ -632,15 +632,19 @@ if (process.env.AGLIT_DESKTOP_MAC_VM_RUNTIME_BUILD) {
   }
   process.once('exit', runtime.close);
   if (runtime.manifest.version !== process.env.AGLIT_PACKAGE_RELEASE_VERSION) throw Error('Original Desktop package version required');
-  const cli = require('../../scripts/deploy/prepare-mini-computer-cli.cjs').prepareHostCliBootstrap(path.resolve(__dirname, '../..'),{desktop:true});
+  const cli = require('../../scripts/deploy/prepare-mini-computer-cli.cjs').prepareHostCliBootstrap(path.resolve(__dirname, '../..'),{desktop:true,packagedTree:true});
+  const {createDesktopMacCliBootstrap,desktopCliTreeName}=require('../host-setup-shared/src/contracts/desktop-mac-cli-bootstrap.cjs');
   const fs = require('node:fs');
   const cliDescriptor = fs.readFileSync(cli.manifest);
   const verifyCli = directory => {
-    if (!cli.verifiedResource(path.basename(cli.archive), fs.readFileSync(path.join(directory, path.basename(cli.archive)))) ||
+    if (!cli.verifiedResource(path.basename(cli.archive), createDesktopMacCliBootstrap(path.join(directory, desktopCliTreeName)).archive) ||
         !fs.readFileSync(path.join(directory, path.basename(cli.manifest))).equals(cliDescriptor))
       throw Error('Original Desktop VM CLI bootstrap required');
   };
   config.mac.extraResources.push(...runtime.resources, ...cli.resources);
+  const previousIgnore = config.mac.signIgnore;
+  config.mac.signIgnore = [...(previousIgnore == null ? [] : [].concat(previousIgnore)),
+    '/Contents/Resources/customer-vendor-bootstrap$'];
   const hook = value => {
     const loaded = typeof value === 'function' ? value : require(path.resolve(__dirname, value));
     const callable = typeof loaded === 'function' ? loaded : loaded?.default;

@@ -282,9 +282,12 @@ export async function retireCustomerMacStoreImageSource(options:Readonly<{
  * this sandbox acquisition path. The token exists only for anonymous public pull. */
 export async function acquireCustomerMacStoreImage(options:Readonly<{
   directory:string;imageDigest:string;verification:Readonly<CustomerMacStoreImageVerification>;signal:AbortSignal;assertLive:()=>Promise<void>;
-  progress:(downloadedBytes:number,phase:'download'|'verify')=>void;importImage:()=>Promise<void>;
+  progress:(downloadedBytes:number,phase:'download'|'verify')=>void;
+  importImage:(stream?: (output:NodeJS.WritableStream,signal:AbortSignal)=>Promise<void>)=>Promise<void>;
+  stream:boolean;
 }>,admission?:Readonly<AdmittedMacStoreRuntime>):Promise<void> {
-  if(!options||Object.keys(options).sort().join(',')!=='assertLive,directory,imageDigest,importImage,progress,signal,verification')throw refused();
+  if(!options||Object.keys(options).sort().join(',')!=='assertLive,directory,imageDigest,importImage,progress,signal,stream,verification')throw refused();
+  if(options.stream&&(!isAdmittedMacVmRuntime(admission)||admission.mode!=='desktop'||options.verification.bytes!==0))throw refused();
   const image=customerMacVendorImageForDigest(options.imageDigest),repository=image.repository.slice('ghcr.io/'.length);
   const vmId=path.basename(options.directory),root=imageRoot(admission);
   if(!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(vmId)||options.directory!==path.join(root,vmId))throw refused();
@@ -307,12 +310,12 @@ export async function acquireCustomerMacStoreImage(options:Readonly<{
     const authBytes=await bytes(auth,32768);
     let token:string;
     try{const value=parseFactoryJson(authBytes.toString('utf8')) as Record<string,unknown>;if(!value||Object.keys(value).some(k=>!['token','expires_in','issued_at'].includes(k))||typeof value.token!=='string'||!/^[-A-Za-z0-9._~+/=]{1,16384}$/.test(value.token))throw refused();token=value.token}finally{authBytes.fill(0)}
-    const get=async(relative:string):Promise<Response>=>{
+    const get=async(relative:string,signal=options.signal):Promise<Response>=>{
       let url=new URL(`${registry}/v2/${repository}/${relative}`);
       for(let redirects=0;redirects<=4;redirects++){
         await options.assertLive();
         if(url.protocol!=='https:'||url.username||url.password||url.hash||url.href.length>16384||!['ghcr.io','pkg-containers.githubusercontent.com'].includes(url.hostname))throw refused();
-        const response=await fetchWithRetry(url,{redirect:'manual',credentials:'omit',signal:options.signal,headers:{'Accept-Encoding':'identity',...(url.hostname==='ghcr.io'?{Authorization:`Bearer ${token}`,Accept:'application/vnd.oci.image.manifest.v1+json'}:{})}});
+        const response=await fetchWithRetry(url,{redirect:'manual',credentials:'omit',signal,headers:{'Accept-Encoding':'identity',...(url.hostname==='ghcr.io'?{Authorization:`Bearer ${token}`,Accept:'application/vnd.oci.image.manifest.v1+json'}:{})}});
         if([301,302,303,307,308].includes(response.status)){
           const location=response.headers.get('location');await response.body?.cancel();if(!location||redirects===4)throw refused();url=new URL(location,url);continue;
         }
@@ -327,6 +330,30 @@ export async function acquireCustomerMacStoreImage(options:Readonly<{
       const manifestPath=path.join(source,'manifest.json');
       try{await fs.promises.writeFile(manifestPath,manifest,{flag:'wx',mode:0o600})}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;await verifiedFile(manifestPath,manifest.length,image.digest)}
       let total=0;
+      if(options.stream){
+        await options.importImage(async(output,signal)=>{
+          for(const layer of layers){
+            signal.throwIfAborted();
+            const response=await get(`blobs/${layer.digest}`,signal);
+            const length=response.headers.get('content-length');
+            if(length!==null&&length!==String(layer.size)){
+              await response.body?.cancel();
+              throw refused();
+            }
+            let received=0;
+            for await(const chunk of Readable.fromWeb(response.body as never, {signal})){
+              received+=chunk.length;
+              if(received>layer.size)throw refused();
+              await new Promise<void>((resolve,reject)=>output.write(chunk,error=>error?reject(error):resolve()));
+              options.progress(total+received,'download');
+            }
+            if(received!==layer.size)throw refused();
+            total+=received;
+          }
+          if(total!==image.compressedBytes)throw refused();
+        });
+        return;
+      }
       for(const layer of layers){
         await directory(source);await options.assertLive();const digest=layer.digest.slice(7),file=path.join(source,digest+'.blob');
         try{
