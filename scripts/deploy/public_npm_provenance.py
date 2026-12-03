@@ -713,6 +713,7 @@ class Provenance:
         if member is None:
             return []
         package, relative = member
+        directory_relative = relative.removesuffix('/') if package == 'npm' else relative
         result = []
         for key in sorted(self.sources):
             if key[0] != package:
@@ -724,6 +725,6 @@ class Provenance:
             if relative in source['files']:
                 size, digest = source['files'][relative]
                 result.append({'kind': 'file', 'bytes': size, 'sha256': digest})
-            elif relative in source['directories']:
+            elif directory_relative in source['directories']:
                 result.append({'kind': 'directory'})
         return result
