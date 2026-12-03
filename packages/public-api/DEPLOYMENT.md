@@ -117,6 +117,15 @@ the existing machine deployment credential resolver; deployment never falls back
 to a personal interactive account. Configured APNs and notification identity
 secrets retain their existing upload behavior.
 
+## Verify hosted Console desktop changes
+
+For changes to remote desktop signaling in the Console, verify the published
+renderer with a team member account and an enrolled guest. Open Live Desktop
+and confirm that the video track decodes a full-size frame and keeps advancing.
+When changing compatibility with guests that send JSON event batches, check that
+the browser continues receiving events and that the desktop stays connected
+between batches.
+
 ## Deployment Strategy
 
 ### Wrangler Deployment (Default)
