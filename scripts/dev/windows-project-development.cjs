@@ -322,6 +322,20 @@ async function launchProjectDevelopment(source, id, originalArguments) {
       fs.writeFileSync(dependencies, hash);
     }
     repairWorkspaceLinks(destination);
+    const guestApplication = path.join(destination, 'packages/host-app/.dev/profiles-current/development-application-v1');
+    const guestApplicationPrepared = () => ['current.json', 'baseline.json']
+      .some(file => fs.existsSync(path.join(guestApplication, file)));
+    if (!guestApplicationPrepared()) {
+      console.info('[dev] Preparing the published Windows guest application for the registered project.');
+      const preparation = spawn(process.execPath, [
+        path.join(destination, 'scripts/dev/prepare-windows-npm-guest.cjs'), '--store', guestApplication,
+      ], { cwd: destination, stdio: 'inherit', windowsHide: true });
+      const status = await new Promise((resolve, reject) => {
+        preparation.once('error', reject);
+        preparation.once('exit', resolve);
+      });
+      if (status !== 0 || !guestApplicationPrepared()) throw Error('Windows development guest application preparation did not complete');
+    }
     const args = originalArguments.map(argument => argument === '--preset=default' ? '--preset=lean' : argument);
     if (!args.some(argument => argument.startsWith('--preset='))) args.push('--preset=lean');
     child = spawn(process.execPath, [path.join(destination, 'scripts/dev/dev.js'), ...args], {
