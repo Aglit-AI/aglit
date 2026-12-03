@@ -63,10 +63,18 @@ async function readUsage(userDataPath: string): Promise<Record<string, UsageEntr
     return {};
   }
 }
-/** Tokens used in the window by the team, or by one attributed user of the team. */
-const usedTokens = (usage: Record<string, UsageEntry[]>, teamId: string, email?: string, now = Date.now()) =>
-  (usage[teamId] ?? []).filter(entry => entry[0] > now - WINDOW_MS && (email === undefined || entry[2] === email))
-    .reduce((total, entry) => total + entry[1], 0);
+/** Return when enough recorded usage will expire for this quota to admit work again. */
+function quotaRetryAt(entries: UsageEntry[], limit: number, now: number, email?: string): number | null {
+  const active = entries.filter(entry => entry[0] > now - WINDOW_MS && (email === undefined || entry[2] === email));
+  let total = active.reduce((sum, entry) => sum + entry[1], 0);
+  if (total < limit) return null;
+  active.sort(([left], [right]) => left - right);
+  for (const [at, tokens] of active) {
+    total -= tokens;
+    if (total < limit) return at + WINDOW_MS;
+  }
+  return null;
+}
 let usageWrite: Promise<void> = Promise.resolve();
 const recordUsage = (userDataPath: string, teamId: string, tokens: number, email?: string) => {
   if (!Number.isFinite(tokens) || tokens <= 0) return usageWrite;
@@ -234,14 +242,19 @@ export async function serveTeamModelPoolDispatch(req: Request, res: Response): P
     return true;
   }
 
-  const currentUsage = await readUsage(storage.userDataPath);
-  if (usedTokens(currentUsage, teamId) >= dailyTokenLimit) {
-    res.setHeader('Retry-After', '3600');
-    return deny(res, 429, 'team_quota_exhausted', 'This team has used its daily Aglit Account Pool allowance.');
-  }
-  if (userEmail && userDailyTokenLimit !== null && usedTokens(currentUsage, teamId, userEmail) >= userDailyTokenLimit) {
-    res.setHeader('Retry-After', '3600');
-    return deny(res, 429, 'team_user_quota_exhausted', 'You have used your daily Aglit Account Pool allowance.');
+  const currentUsage = (await readUsage(storage.userDataPath))[teamId] ?? [];
+  const now = Date.now();
+  const teamRetryAt = quotaRetryAt(currentUsage, dailyTokenLimit, now);
+  const userRetryAt = userEmail && userDailyTokenLimit !== null
+    ? quotaRetryAt(currentUsage, userDailyTokenLimit, now, userEmail) : null;
+  if (teamRetryAt !== null || userRetryAt !== null) {
+    const retryAt = Math.max(teamRetryAt ?? now, userRetryAt ?? now);
+    res.setHeader('Retry-After', String(Math.ceil((retryAt - now) / 1000)));
+    const reset = new Date(retryAt).toISOString();
+    if (teamRetryAt !== null && teamRetryAt === retryAt) {
+      return deny(res, 429, 'team_quota_exhausted', 'This team has used its daily Aglit Account Pool allowance. Retry after ' + reset + '.');
+    }
+    return deny(res, 429, 'team_user_quota_exhausted', 'You have used your daily Aglit Account Pool allowance. Retry after ' + reset + '.');
   }
 
   let body: Record<string, unknown>;
