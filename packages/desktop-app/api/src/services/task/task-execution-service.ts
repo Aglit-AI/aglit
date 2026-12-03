@@ -1691,6 +1691,8 @@ export class TaskExecutionService {
   private liveTaskProcessScanInFlight: Promise<void> | null = null;
   private scheduledTaskSnapshot: Task[] = [];
   private scheduledTaskSnapshotAt = 0;
+  private immediateTaskRevision = 0;
+  private scheduledTaskSnapshotRevision = 0;
   private pausedWaitSnapshot: DurableTaskRun[] | null = null;
   private readonly userReplyWatches = new DurableUserReplyWatches(() => this.scheduler.requestPass());
   private pausedWaitRevision = 0;
@@ -1760,7 +1762,10 @@ export class TaskExecutionService {
       supervisedGeneration: process.env.AGLIT_SUPERVISED_GENERATION ?? null,
       leaseKey: this.leaseKey,
     });
-    this.releaseImmediateTaskListener = this.taskService.onImmediateTaskCreated(() => this.scheduler.requestPass());
+    this.releaseImmediateTaskListener = this.taskService.onImmediateTaskCreated(() => {
+      this.immediateTaskRevision += 1;
+      this.scheduler.requestPass();
+    });
     this.scheduler.start();
     this.runTaskProgressCadenceIfIdle('Initial');
     const taskProgressScanIntervalMs = Math.min(
@@ -6025,7 +6030,9 @@ export class TaskExecutionService {
   private async scanDueTasks(): Promise<void> {
     let tasks = this.scheduledTaskSnapshot;
     const snapshotAgeMs = Date.now() - this.scheduledTaskSnapshotAt;
-    if (tasks.length === 0 || snapshotAgeMs >= 60_000) {
+    const immediateTaskRevision = this.immediateTaskRevision;
+    if (tasks.length === 0 || snapshotAgeMs >= 60_000 ||
+        this.scheduledTaskSnapshotRevision !== immediateTaskRevision) {
       try {
         appendTaskSchedulerDebugLog('tick.list_tasks.start', {
           cachedTaskCount: tasks.length,
@@ -6039,6 +6046,7 @@ export class TaskExecutionService {
         tasks = refreshedTasks;
         this.scheduledTaskSnapshot = refreshedTasks;
         this.scheduledTaskSnapshotAt = Date.now();
+        this.scheduledTaskSnapshotRevision = immediateTaskRevision;
         appendTaskSchedulerDebugLog('tick.list_tasks.end', { taskCount: tasks.length });
       } catch (error) {
         appendTaskSchedulerDebugLog('tick.list_tasks.error', {
