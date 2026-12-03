@@ -8,7 +8,7 @@ import { DialogTabs } from './DialogTabs';
 import type { useTeamInvitations } from '../hooks/useTeamInvitations';
 
 import { runtimeAPI } from '../api/runtime-api';
-import { NotificationChatLink } from './NotificationChatLink';
+import { NotificationChatLink, NotificationChatTitleLink } from './NotificationChatLink';
 import { useNotificationAttention, type AttentionEntry } from './useNotificationAttention';
 import { pendingApprovalItems } from '../utils/pendingApprovalGroups';
 import { CountBadge } from './CountBadge';
@@ -171,7 +171,7 @@ function usePagedSelection<T extends { key: string }>(entries: readonly T[]) {
 }
 
 
-function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, onResolved, onSend }: {
+function OversightRequest({ row, busy, chrome, onClose, onDecision, onReplyBusyChange, onResolved, onSend }: {
   row: OversightItem;
   onSend: SendNotificationAction;
   busy: 'approve' | 'reject' | null;
@@ -184,6 +184,9 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
   const { id, deviceId, employeeId, sessionId, kind } = row;
   const scope = { deviceId, employeeId, sessionId };
   const more = useTaskMoreActions({ row, disabled: Boolean(busy), onResolved, onSend });
+  const originalChat = row.kind === 'approval' && !row.canApprove
+    ? <NotificationChatTitleLink href={row.chatPath} label="Open original chat" onOpen={onClose} />
+    : null;
   const [read, setRead] = useState<PendingRead>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -219,7 +222,7 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
   if (!read) return stage(<>{chrome.header}<p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Loading request…</p>
     <NotificationActions><div aria-busy="true" className="flex flex-wrap items-center justify-end gap-2">
       <Loader2 size={16} className="mr-auto animate-spin" aria-label="Loading actions" />
-      {(row.kind === 'approval' ? ['Reject', 'Approve'] : ['Answer']).map(label =>
+      {originalChat ?? (row.kind === 'approval' ? ['Reject', 'Approve'] : ['Answer']).map(label =>
         <button key={label} type="button" disabled className={button}>{label}</button>)}
     </div></NotificationActions></>);
   const pending = read.approval;
@@ -232,9 +235,9 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
   const preview = resolveApprovalPreview(pending, { sessionIdForStreams: sessionId, liveStreams: read.streams, resolveFrame: scopeAsset });
   return <>
     <ApprovalCard approval={pending} question={question} preview={preview} header={chrome.header}
-      canDecide busy={busy}
+      canDecide={row.canApprove} busy={busy} denialReason={row.denialReason}
       onApprove={() => void onDecision(row, 'approve')} onReject={reason => void onDecision(row, 'reject', reason)}
-      moreActions={more.trigger} belowActions={more.panel}
+      moreActions={originalChat ? <>{more.trigger}{originalChat}</> : more.trigger} belowActions={more.panel}
       frame={stage} />
   </>;
 }
@@ -345,12 +348,13 @@ export function NotificationAttentionDialog({
   };
 
   const decide = async (row: OversightApproval, action: 'approve' | 'reject', reason?: string) => {
-    if (inFlight.current || oversightKey(row) !== currentKey) return;
+    if (!row.canApprove || inFlight.current || oversightKey(row) !== currentKey) return;
     playHaptic(action === 'approve' ? 'success' : 'warning');
     sendInBackground({ kind: 'request', key: currentKey, row }, async () => {
       const outcome = await onDecision(row, action, reason);
       if (outcome.id !== row.id) throw new Error('The approval response did not match this request.');
       if (outcome.status === 'already_resolved' || outcome.status === 'approved' || outcome.status === 'rejected') return;
+      if (outcome.status === 'denied') onResolved(row);
       throw new Error(outcome.message || 'The request could not be resolved.');
     });
   };
@@ -439,7 +443,7 @@ export function NotificationAttentionDialog({
               onResolved={() => finish(selected)} />;
           }
           return <OversightRequest key={currentKey} row={selected.row} onClose={close} busy={busy}
-            chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={selected.row} error={error} at={selected.row.requestedAt} scope={selected.row} status={selected.row.kind === 'approval' ? selected.row.canApprove ? 'Needs approval' : 'Needs another person’s approval' : selected.row.kind === 'clarification' ? 'Needs input' : 'Needs a reply'} /> }}
+            chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={selected.row} error={error} at={selected.row.requestedAt} scope={selected.row} status={selected.row.kind === 'approval' ? selected.row.canApprove ? 'Needs approval' : 'Review in original chat' : selected.row.kind === 'clarification' ? 'Needs input' : 'Needs a reply'} /> }}
             onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected)}
             onSend={onSend} />;
         })() : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && (
