@@ -785,7 +785,10 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   const target=await this.run(prepare,v.enrollment,signal);
   if(!path.win32.isAbsolute(target)||!target.endsWith('\\Aglit Customer Guest\\application'))throw new Error('Private guest application path unavailable');
   const sourceCommit=baseline.sourceCommit,version=baseline.version;
-  const plan=JSON.parse(await this.run(customerWindowsApplicationCopyPlan,{owner:v.enrollment,sourceCommit,version,files,archiveSha256:baseline.sha256,archiveBytes:baseline.bytes,manifestSha256:createHash('sha256').update(JSON.stringify(files)).digest('hex')},signal,120000));
+  // On Windows Dev, the previously installed baseline can contain thousands
+  // of files. Keep checking every file when a cold disk takes longer.
+  const copyPlanTimeout=baseline.kind==='aglit-development-windows-guest-v1'?5*60_000:120_000;
+  const plan=JSON.parse(await this.run(customerWindowsApplicationCopyPlan,{owner:v.enrollment,sourceCommit,version,files,archiveSha256:baseline.sha256,archiveBytes:baseline.bytes,manifestSha256:createHash('sha256').update(JSON.stringify(files)).digest('hex')},signal,copyPlanTimeout));
   if(!plan||Object.keys(plan).sort().join(',')!=='fresh,missing'||typeof plan.fresh!=='boolean'||!Array.isArray(plan.missing)||plan.missing.length>files.length||plan.missing.some((name:unknown)=>typeof name!=='string'||!files.some(item=>item.name===name)))throw new Error('Exact native baseline resume proof unavailable');
   // A private qualification/customer build may carry the immutable guest archive.
   // No repository token or host account material is required inside the guest.
