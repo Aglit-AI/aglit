@@ -1158,6 +1158,7 @@ export class TaskService {
   private providerQuotaRefreshPromise: Promise<void> | null = null;
   private providerQuotaRefreshStartedAtMs = 0;
   private readonly storageSubscriptionReleases: Array<() => void> = [];
+  private readonly immediateTaskListeners = new Set<() => void>();
   private disposed = false;
 
   constructor(
@@ -1181,6 +1182,12 @@ export class TaskService {
   dispose(): void {
     this.disposed = true;
     this.storageSubscriptionReleases.splice(0).forEach(release => release());
+    this.immediateTaskListeners.clear();
+  }
+
+  onImmediateTaskCreated(listener: () => void): () => void {
+    this.immediateTaskListeners.add(listener);
+    return () => { this.immediateTaskListeners.delete(listener); };
   }
 
   private buildListTasksCacheKey(options?: ListTasksOptions): string {
@@ -3202,6 +3209,11 @@ export class TaskService {
     }
     this.clearTaskListCache();
     await this.recordTaskLifecycle(provisionedTask);
+    if (provisionedTask.status === 'active' && provisionedTask.trigger?.some(trigger =>
+      trigger.type === 'time' && trigger.frequency === 'once' && trigger.runOnNextAvailability === true
+    )) {
+      for (const listener of this.immediateTaskListeners) listener();
+    }
     return provisionedTask;
   }
 
