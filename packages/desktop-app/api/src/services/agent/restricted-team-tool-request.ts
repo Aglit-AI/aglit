@@ -1,3 +1,6 @@
+import type { Request, Response } from 'express';
+import { getRestrictedTeamRole } from '../../routers/remote-worker-api-gate';
+
 const READ_ACTIONS: Readonly<Record<string, readonly string[]>> = {
   p1_chat: ['get', 'list', 'search', 'list_pending_requests'],
   p1_task: ['get', 'list', 'get_active_count', 'list_runs', 'get_run'],
@@ -5,7 +8,7 @@ const READ_ACTIONS: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** Keep the restricted user's tool inputs and execution context separate. */
-export function restrictedTeamReadToolRequest(body: { id?: unknown; params?: { name?: unknown; arguments?: unknown } }) {
+function restrictedTeamReadToolRequest(body: { id?: unknown; params?: { name?: unknown; arguments?: unknown } }) {
   const name = body.params?.name;
   const input = body.params?.arguments;
   if (typeof name !== 'string' || !input || typeof input !== 'object' || Array.isArray(input)) return;
@@ -27,4 +30,15 @@ export function restrictedTeamReadToolRequest(body: { id?: unknown; params?: { n
     params: { name, arguments: readArgs },
     _meta: { persistExecution: false },
   };
+}
+
+export function admitRestrictedTeamReadToolRequest(req: Request, res: Response): boolean {
+  if (!getRestrictedTeamRole(req)) return true;
+  const admitted = req.body && restrictedTeamReadToolRequest(req.body);
+  if (!admitted) {
+    res.status(403).json({ error: 'team_role_forbidden' });
+    return false;
+  }
+  req.body = admitted;
+  return true;
 }
