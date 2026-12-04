@@ -14,6 +14,7 @@ import { accountLoginAllowed } from './account-login-access';
 import { createPublicKey, createHash } from 'node:crypto';
 import { accountTeamDirectory, accountTeams, computerTransferDirectory, type TeamDefinition } from './team-access-catalog';
 import { updateHostedRelayEnrollment, type HostedRelayBindings } from './remote-access/hosted-relay-routing';
+import { registeredTailscaleOrigin, type PrivateDeviceTransportEnv } from './remote-access/private-device-transport';
 import { extractBearerCredential } from './bearer-credential';
 /**
  * Public API - Cloudflare Worker for User Management Service
@@ -148,7 +149,8 @@ type Variables = {
   verifiedSessionCookieValue?: string | null;
 };
 
-interface Env extends DatadogMetricsEnv, DatadogLogsEnv, DeploymentEnv, HostedRelayBindings {
+interface Env extends DatadogMetricsEnv, DatadogLogsEnv, DeploymentEnv, HostedRelayBindings,
+  Pick<PrivateDeviceTransportEnv, 'AGLIT_DEVICE_TRANSPORT_PROVIDER' | 'AGLIT_TAILSCALE_DOMAIN'> {
   /** Server-owned unlicensed login ledger; absent for hosted or licensed runtimes. */
   __aglitReportLogin?: (email: string) => Promise<void>;
   PASSKEY_STATE?: DurableObjectNamespace;
@@ -6351,6 +6353,7 @@ const listAccountDevices = async (
   subject: AuthenticatedContextUser,
   entry: SharedDeviceList,
   view: 'roster' | 'enrollment' | 'full',
+  includePeerRoutes: boolean,
 ) => {
   const catalogCached = Number.isFinite(entry.expiresAt);
   const { value: { devices: registrations, teams }, elapsedMs } = await entry.catalog;
@@ -6412,9 +6415,29 @@ const listAccountDevices = async (
   });
   if (view === 'enrollment') {
     const identities = await loadIdentities();
-    const devices = registrations.map((device, index) => ({ ...projectEmployee(device), ...enrollmentFields(identities[index]) }));
+    const peerOrigins = new Map<string, string>();
+    if (includePeerRoutes) {
+      for (let offset = 0; offset < identities.length; offset += 20) {
+        await Promise.all(identities.slice(offset, offset + 20).map(async identity => {
+          if (!identity) return;
+          const origin = await registeredTailscaleOrigin(c.env, identity.deviceId, identity);
+          if (origin) peerOrigins.set(identity.deviceId, origin);
+        }));
+      }
+    }
+    const devices = registrations.map((device, index) => {
+      const privateTailscaleOrigin = peerOrigins.get(device.deviceId);
+      return {
+        ...projectEmployee(device),
+        ...enrollmentFields(identities[index]),
+        ...(privateTailscaleOrigin ? { privateTailscaleOrigin } : {}),
+      };
+    });
     return {
-      body: { success: true, devices, totalDevices: devices.length },
+      body: {
+        success: true, devices, totalDevices: devices.length,
+        ...(includePeerRoutes ? { privatePeerRoutes: true as const } : {}),
+      },
       timing: `employee_catalog;dur=${catalogMs}, employee_enrollment;dur=${Math.round(performance.now() - detailsStartedAt)}`,
     };
   }
@@ -6509,11 +6532,14 @@ app.get('/me/devices', requireAuth, async c => {
     const subject = resolveCurrentDeviceSubject(c, authenticatedUser);
     const requestedView = c.req.query('view');
     const view = requestedView === 'roster' || requestedView === 'enrollment' ? requestedView : 'full';
+    const includePeerRoutes = view === 'enrollment' && c.req.query('includePeerRoutes') === 'true' &&
+      c.env.AGLIT_DEVICE_TRANSPORT_PROVIDER === 'tailscale' && !!c.env.AGLIT_TAILSCALE_DOMAIN &&
+      !!getTeamManagementActor(c);
     const shareKey = JSON.stringify([authenticatedUser.id, subject.id, subject.email ?? null]);
     const now = Date.now();
-    let shared = sharedDeviceLists.get(shareKey);
+    let shared = includePeerRoutes ? undefined : sharedDeviceLists.get(shareKey);
     if (!shared || shared.expiresAt <= now) {
-      if (sharedDeviceLists.size >= DEVICE_LIST_SHARE_LIMIT) {
+      if (!includePeerRoutes && sharedDeviceLists.size >= DEVICE_LIST_SHARE_LIMIT) {
         for (const [key, entry] of sharedDeviceLists) if (entry.expiresAt <= now) sharedDeviceLists.delete(key);
         if (sharedDeviceLists.size >= DEVICE_LIST_SHARE_LIMIT) sharedDeviceLists.clear();
       }
@@ -6525,19 +6551,22 @@ app.get('/me/devices', requireAuth, async c => {
         })),
       };
       shared = entry;
-      sharedDeviceLists.set(shareKey, entry);
-      // Both presentations share the original authorization window.
-      entry.catalog.then(() => { entry.expiresAt = Date.now() + DEVICE_LIST_SHARE_MS; },
-        () => { if (sharedDeviceLists.get(shareKey) === entry) sharedDeviceLists.delete(shareKey); });
+      // Peer discovery takes a fresh authorization snapshot on reconnect.
+      if (!includePeerRoutes) {
+        sharedDeviceLists.set(shareKey, entry);
+        entry.catalog.then(() => { entry.expiresAt = Date.now() + DEVICE_LIST_SHARE_MS; },
+          () => { if (sharedDeviceLists.get(shareKey) === entry) sharedDeviceLists.delete(shareKey); });
+      }
     }
     const entry = shared;
     if (!entry[view]) {
-      const projection = listAccountDevices(c, subject, entry, view);
+      const projection = listAccountDevices(c, subject, entry, view, includePeerRoutes);
       entry[view] = projection;
       void projection.catch(() => { if (entry[view] === projection) delete entry[view]; });
     }
     const waitStartedAt = performance.now();
     const { body, timing } = await entry[view];
+    if (includePeerRoutes) c.header('Cache-Control', 'no-store');
     c.header('Server-Timing', `${timing}, employee_wait;dur=${Math.round(performance.now() - waitStartedAt)}`);
     return c.json(body);
   } catch (error) {
