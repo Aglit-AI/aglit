@@ -493,7 +493,7 @@ function createExternalNodeService(deps,options){
       }
       const launch=path.join(row.attemptDirectory,'launch.json');
       const snapshotPlatform=desktopBuildPlatform(grant,row);
-      const snapshotBuild=!node.manualApproval&&!node.workflow&&(snapshotPlatform==='mac'&&process.platform==='darwin'||snapshotPlatform==='win'&&process.platform==='win32');
+      const snapshotBuild=!node.manualApproval&&!node.workflow&&snapshotPlatform==='win'&&process.platform==='win32';
       const admittedEnvironment=nativeEnvironment(handle.nativeEnvironment,input.sourceCommit);
       let executionContext;try{executionContext=resolveCommandContext(handle.commandContext,admittedEnvironment);}catch(error){throw Object.assign(error,{pipelineNativeExecutionNotStarted:true});}
       const publication=require('./pipeline-cli-origin-acceptance.cjs').isPublicationCommand(row.packagePath,node.command);
