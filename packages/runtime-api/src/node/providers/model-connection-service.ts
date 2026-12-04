@@ -235,6 +235,7 @@ export class ModelConnectionService {
     return [...new Map([...enrolled,...state.endpoints].map(value => [value.id,value])).values()];
   }
   private accountLabel(connection?: LocalModelConnection) {
+    if (connection?.id === 'local:aglit-account-pool') return connection.name;
     if (connection?.account_key) return connection.credentialInfo?.email ?? connection.name;
     if (!this.deps.employee) return connection?.name;
     if (connection?.readNativeVoice && !connection.models.length) return this.deps.employee.name + "'s " + connection.name;
@@ -253,6 +254,20 @@ export class ModelConnectionService {
     const state = await this.state();
     const explicitConnection = routing?.connectionId;
     const preferRequestedModel = options?.preferRequestedModel && !explicitConnection;
+    const savedId = state.preferred_connection_id;
+    if (preferRequestedModel && routing?.configuredCodexModel && model &&
+        (savedId?.startsWith('account:') || savedId === 'local:codex' || savedId?.startsWith('local:codex:'))) {
+      // Resolve the saved native account before discovering alternatives. A
+      // failure reading an unrelated connection must not route its chat to a pool.
+      try {
+        const saved = await this.snapshot(model, { ...routing, connectionId: savedId }, { localOnly: options?.localOnly });
+        const eligible = saved.connections.find(connection => connection.id === savedId && connection.available &&
+          connection.models.some(entry => entry.id === model && entry.provider === 'codex' && entry.transport === 'provider-credential'));
+        if (eligible && (await this.state()).preferred_connection_id === savedId) return saved;
+      } catch {
+        await this.deps.assertOwner();
+      }
+    }
     const onDeviceOnly = options?.localOnly || Boolean(explicitConnection && (explicitConnection.startsWith('account:') ||
       explicitConnection.startsWith('local:') && explicitConnection !== 'local:aglit-account-pool' &&
       !explicitConnection.startsWith('local:team-pool:')));

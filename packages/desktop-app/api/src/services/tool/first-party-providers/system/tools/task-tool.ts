@@ -1858,9 +1858,7 @@ this.notifyTaskCreated(
       updateRequest.nextRunAt = null;
     }
 
-    const task = materializeTaskForOutput(await this.taskService.updateTask(existingTask.id, updateRequest, undefined, {
-      explicitCompletion: context?.metadata?.explicitTaskCompletion === true,
-    }));
+    const task = materializeTaskForOutput(await this.taskService.updateTask(existingTask.id, updateRequest));
     if (task.priority && updateRequest.priority !== undefined) {
       const durableRuntime = container.resolve(DurableTaskRuntimeStore);
       const activeRun = await durableRuntime.getActiveByTaskId(task.id);

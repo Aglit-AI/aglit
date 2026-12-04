@@ -1,10 +1,18 @@
-import { Platform } from 'react-native';
+import * as Application from 'expo-application';
+import { NativeModules, Platform } from 'react-native';
 import { MOBILE_PINNED_APP_ORIGIN } from '../config/mobileAppIdentity';
+import { TRUSTED_MOBILE_WEB_ORIGIN } from '../config/mobileWebViewSecurity';
 import { guardMobileWebViewScript } from './mobileWebViewSecurity';
 
 // The signed private Dev client can adopt Metro JavaScript built with dev=false.
-const origin = Platform.OS === 'ios' ? MOBILE_PINNED_APP_ORIGIN : null;
-const launch = origin ? Math.random().toString(36).slice(2).padEnd(12, '0') : '';
+const devOrigin = Platform.OS === 'ios' ? MOBILE_PINNED_APP_ORIGIN : null;
+const stagingLogger = Platform.OS === 'ios' && Application.applicationId === 'ai.aglit.mobile.staging' &&
+  typeof NativeModules.PushNotificationEnvironmentModule?.recordMobileStartupTiming === 'function'
+  ? NativeModules.PushNotificationEnvironmentModule : null;
+// TestFlight records bounded local marks through iOS unified logging.
+const origin = devOrigin ?? (stagingLogger ? TRUSTED_MOBILE_WEB_ORIGIN : null);
+export const mobileStartupTraceEnabled = origin !== null;
+const launch = devOrigin ? Math.random().toString(36).slice(2).padEnd(12, '0') : '';
 const startedAt = Date.now();
 const started = performance.now();
 const timeoutMs = 180_000;
@@ -30,7 +38,18 @@ type TraceEvent = {
   status?: number;
   handoff?: boolean;
   reload?: boolean;
+  requestMs?: number;
+  headersMs?: number;
+  responseMs?: number;
+  gatewayMs?: number;
+  gatewayAuthMs?: number;
+  upstreamMs?: number;
+  desktopMs?: number;
 };
+
+const stagingResourceMetrics = [
+  'requestMs', 'headersMs', 'responseMs', 'gatewayMs', 'gatewayAuthMs', 'upstreamMs', 'desktopMs',
+] as const;
 
 const pending: TraceEvent[] = [];
 let sequence = 0;
@@ -40,7 +59,7 @@ let usable = false;
 const elapsed = () => Math.round(performance.now() - started);
 
 function scheduleFlush(delayMs: number) {
-  if (!origin || sending || flushTimer !== undefined) return;
+  if (!devOrigin || sending || flushTimer !== undefined) return;
   flushTimer = setTimeout(() => {
     flushTimer = undefined;
     void flush();
@@ -48,16 +67,16 @@ function scheduleFlush(delayMs: number) {
 }
 
 async function flush() {
-  if (!origin || !pending.length) return;
+  if (!devOrigin || !pending.length) return;
   sending = true;
   const batch = pending.slice(0, 10);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
-    const response = await fetch(`${origin}/__aglit_dev_startup_error`, {
+    const response = await fetch(`${devOrigin}/__aglit_dev_startup_error`, {
       method: 'POST',
       credentials: 'omit',
-      headers: { 'Content-Type': 'application/json', Origin: origin },
+      headers: { 'Content-Type': 'application/json', Origin: devOrigin },
       body: JSON.stringify({ kind: 'mobile-startup-trace', source: 'native', launch, startedAt, events: batch }),
       signal: controller.signal,
     });
@@ -73,9 +92,26 @@ async function flush() {
 
 export function markMobileStartup(stage: string, fields: Omit<TraceEvent, 'stage' | 'atMs' | 'sequence'> = {}) {
   if (!origin || sequence >= maxEvents || elapsed() >= timeoutMs + 2000) return;
-  pending.push({ ...fields, stage, atMs: elapsed(), sequence: ++sequence });
-  if (stage === 'first-usable-screen') usable = true;
-  scheduleFlush(stage === 'first-usable-screen' ? 0 : 4000);
+  const entry = { ...fields, stage, atMs: elapsed(), sequence: ++sequence };
+  if (devOrigin) pending.push(entry);
+  if (stagingLogger) {
+    const { atMs, phaseMs, webMs, ttfbMs, htmlMs, status, code, handoff } = entry;
+    try {
+      const metrics = {
+        atMs, phaseMs, webMs, ttfbMs, htmlMs, status, code,
+        requestMs: entry.requestMs, headersMs: entry.headersMs, responseMs: entry.responseMs,
+        gatewayMs: entry.gatewayMs, gatewayAuthMs: entry.gatewayAuthMs,
+        upstreamMs: entry.upstreamMs, desktopMs: entry.desktopMs, generation: entry.generation,
+        handoff: handoff === undefined ? undefined : Number(handoff),
+      };
+      stagingLogger.recordMobileStartupTiming(stage, Object.fromEntries(
+        Object.entries(metrics).filter(([, value]) => typeof value === 'number')
+      ));
+    } catch { /* Instrumentation must not interrupt startup. */ }
+  }
+  const becameUsable = stage === 'first-usable-screen' || stage === 'saved-chat-composer-mounted';
+  if (becameUsable) usable = true;
+  scheduleFlush(becameUsable ? 0 : 4000);
 }
 
 export function receiveMobileStartupMark(value: unknown, generation: number) {
@@ -88,8 +124,8 @@ export function receiveMobileStartupMark(value: unknown, generation: number) {
   const event: Omit<TraceEvent, 'stage' | 'atMs' | 'sequence'> = {
     document, webMs: Math.round(webMs), generation, reload: fields.reload === true,
   };
-  for (const key of ['documentStartedAt', 'phaseMs', 'ttfbMs', 'htmlMs', 'assets', 'bytes',
-    'slowestAssetMs', 'assetWaitMs', 'assetBodyMs'] as const) {
+  for (const key of ['documentStartedAt', 'phaseMs', 'ttfbMs', 'htmlMs', 'status', 'assets', 'bytes',
+    'slowestAssetMs', 'assetWaitMs', 'assetBodyMs', ...stagingResourceMetrics] as const) {
     const metric = fields[key];
     if (typeof metric === 'number' && Number.isSafeInteger(metric) && metric >= 0) event[key] = metric;
   }
@@ -116,6 +152,56 @@ export const mobileStartupTraceScript = origin ? guardMobileWebViewScript(`
     } catch (_) {}
   };
   mark('document-script');
+  // Staging device logs contain route categories and timings only.
+  if (${Boolean(stagingLogger)} && typeof PerformanceObserver !== 'undefined') {
+    try {
+      var observedReads = 0;
+      var observedForegroundReads = 0;
+      var deviceSessionRoute = new RegExp('^/remote-access/(?:(?:public|user)/)?api/auth(?:/session)?$');
+      var chatReadRoute = new RegExp('^/remote-access/(?:(?:public|user)/)?api/chats/([^/]+)$');
+      var savedChatId = new URL(location.href).searchParams.get('sessionId');
+      var resourceObserver = new PerformanceObserver(function(list) {
+        for (var entry of list.getEntries()) {
+          var url = new URL(entry.name, location.href);
+          if (url.origin !== location.origin) continue;
+          var path = url.pathname;
+          var chat = chatReadRoute.exec(path);
+          var activeChatId = savedChatId || new URL(location.href).searchParams.get('sessionId');
+          var foreground = !!(chat && activeChatId && chat[1] === encodeURIComponent(activeChatId));
+          var stage = foreground ? 'web-foreground-chat-read' : path === '/api/users/me' ? 'web-account-read' :
+            path === '/api/users/me/devices' ? 'web-device-roster' :
+            path === '/auth/session/sync' ? 'web-account-handoff' :
+            path === '/auth/native/browser-session' ? 'web-browser-session' :
+            deviceSessionRoute.test(path) ? 'web-device-session' :
+            chat ? 'web-chat-read' : null;
+          // Keep the foreground chat measurable even if the hidden dock uses
+          // the entire background sample budget.
+          if (!stage || (foreground ? observedForegroundReads >= 6 : observedReads >= 18)) continue;
+          if (foreground) ++observedForegroundReads;
+          else ++observedReads;
+          var timing = Object.create(null);
+          for (var item of entry.serverTiming || []) {
+            timing[item.name] = item.duration;
+          }
+          var hasGatewayBreakdown = ['worker_scope', 'worker_route', 'worker_response']
+            .every(function(name) { return Number.isFinite(timing[name]); });
+          mark(stage, {
+            phaseMs: Math.round(entry.duration), status: entry.responseStatus || undefined,
+            requestMs: Math.round(entry.requestStart || entry.startTime),
+            headersMs: entry.responseStart ? Math.round(entry.responseStart) : undefined,
+            responseMs: Math.round(entry.responseEnd),
+            gatewayMs: hasGatewayBreakdown ?
+              Math.round(timing.worker_scope + timing.worker_route + timing.worker_response) : undefined,
+            gatewayAuthMs: Number.isFinite(timing.worker_account_auth) ? Math.round(timing.worker_account_auth) : undefined,
+            upstreamMs: Number.isFinite(timing.worker_device_headers) ? Math.round(timing.worker_device_headers) : undefined,
+            desktopMs: Number.isFinite(timing.desktop_chat) ? Math.round(timing.desktop_chat) : undefined
+          });
+        }
+      });
+      resourceObserver.observe({ type: 'resource', buffered: true });
+      setTimeout(function() { resourceObserver.disconnect(); }, 60000);
+    } catch (_) {}
+  }
   document.addEventListener('DOMContentLoaded', function() { mark('dom-content-loaded'); }, { once: true });
   window.addEventListener('pagehide', function() { mark('page-hide'); }, { once: true });
 `, origin) : '';

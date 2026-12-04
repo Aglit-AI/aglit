@@ -10,8 +10,7 @@ export const TODO_COMPLETION_GUIDANCE =
 
 /** Returned when the last open to-do is marked done without proof a person can check. */
 export const TASK_COMPLETION_PROOF_HINT =
-  'This is the last open to-do, so marking it done marks the task complete and sends it to a person for review. ' +
-  'Mark the task complete with proof they can check without reading logs. ' +
+  'This is the last open todo. Mark it done with proof a person can check during task review. ' +
   'Hint: show the finished result working where it really runs (the app, the Console, a simulator or the device), capture it as a short screen recording, or a screenshot when a still image is enough, and pass it as proof.filePath or proof.assetUri. ' +
   'For work with nothing to watch, capture the output that settles it (the passing run, the published version, the deployed page) the same way. ' +
   'An automatically attached proof or a proof.toolExecutionId is not accepted for this last to-do. ' +

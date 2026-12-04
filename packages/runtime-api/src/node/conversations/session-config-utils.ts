@@ -29,6 +29,30 @@ export const getLocalSessionDeviceId = (): string =>
     .digest('hex')
     .slice(0, 16);
 
+export type StoredSquadCreationScope = Readonly<{
+  companyId: string;
+  teamId: string;
+  deviceId: string;
+  ownerUserId: string;
+  ownerEmail: string;
+  sessionId: string;
+  proof: string;
+}>;
+
+export function readStoredSquadCreationScope(
+  config: Record<string, unknown> | null | undefined,
+  sessionId: string,
+): StoredSquadCreationScope | undefined {
+  const value = config?.squadCreationScope;
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !sessionId) return;
+  const { companyId, teamId, deviceId, ownerUserId, ownerEmail, sessionId: storedSessionId, proof } = value as Record<string, unknown>;
+  if (storedSessionId !== sessionId || deviceId !== getLocalSessionDeviceId() ||
+      typeof companyId !== 'string' || !companyId || typeof teamId !== 'string' || !teamId ||
+      typeof ownerUserId !== 'string' || !ownerUserId || typeof ownerEmail !== 'string' || !ownerEmail ||
+      typeof proof !== 'string' || !/^[A-Za-z0-9_-]{342,1024}$/.test(proof)) return;
+  return { companyId, teamId, deviceId, ownerUserId, ownerEmail, sessionId, proof };
+}
+
 const sessionConfigWriteQueue = new Map<string, Promise<void>>();
 const DURABLE_SESSION_LINK_FIELDS = [
   'invitationBootstrap',
@@ -113,14 +137,17 @@ export const parseSessionConfigPayload = <T extends Record<string, unknown>>(
 
 const writeSessionConfigFileUnlocked = async (
   configPath: string,
-  config: Record<string, unknown>
+  config: Record<string, unknown>,
+  initialSquadScope?: StoredSquadCreationScope,
 ): Promise<void> => {
   await fs.promises.mkdir(path.dirname(configPath), { recursive: true });
   let durableLinkage: Record<string, unknown> = {};
   let protectedTitle: Record<string, unknown> = {};
+  let squadCreationScope: unknown;
   try {
     const raw = await fs.promises.readFile(configPath, 'utf-8');
     const { value: currentConfig } = parseSessionConfigPayload<Record<string, unknown>>(raw);
+    squadCreationScope = currentConfig?.squadCreationScope;
     if (currentConfig) {
       durableLinkage = Object.fromEntries(
         [...DURABLE_SESSION_LINK_FIELDS, ...DURABLE_SESSION_TITLE_FIELDS,
@@ -148,10 +175,11 @@ const writeSessionConfigFileUnlocked = async (
     if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
       throw error;
     }
+    squadCreationScope = initialSquadScope;
   }
-  const { workspaceId: _retiredWorkspaceId, ...sessionConfig } = config;
+  const { workspaceId: _retiredWorkspaceId, squadCreationScope: _incomingSquadScope, ...sessionConfig } = config;
   const payload = JSON.stringify(
-    { deviceId: getLocalSessionDeviceId(), ...durableLinkage, ...sessionConfig, ...protectedTitle },
+    { deviceId: getLocalSessionDeviceId(), ...durableLinkage, ...sessionConfig, ...protectedTitle, squadCreationScope },
     null,
     2
   );
@@ -164,10 +192,11 @@ const writeSessionConfigFileUnlocked = async (
 
 export const writeSessionConfigFile = async (
   configPath: string,
-  config: Record<string, unknown>
+  config: Record<string, unknown>,
+  initialSquadScope?: StoredSquadCreationScope,
 ): Promise<void> =>
   enqueueSessionConfigWrite(configPath, () =>
-    fenceToolUseWrite(configPath, () => writeSessionConfigFileUnlocked(configPath, config))
+    fenceToolUseWrite(configPath, () => writeSessionConfigFileUnlocked(configPath, config, initialSquadScope))
   );
 
 /** Initialize or merge under the same queue used by normal session config writes. */

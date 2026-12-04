@@ -90,6 +90,7 @@ export interface HostConfigParams {
 
 export interface PrepareSessionContext {
   env?: Record<string, string | undefined>;
+  recordTiming?: (phase: string, elapsedMs: number) => void;
 }
 
 export interface StreamEventContext {

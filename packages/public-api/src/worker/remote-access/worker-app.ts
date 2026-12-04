@@ -49,7 +49,8 @@ import {
   type SessionValidationTiming,
 } from '../../services/authorization-service';
 import { infoLog, initializeInfoLogging } from '../../core/info-logging';
-import { isDeviceViewerAuthorizedByTeam, createRequestTeamAccess } from './team-device-access';
+import { isDeviceViewerAuthorizedByTeam, createRequestTeamAccess, resolveSquadCreationScope } from './team-device-access';
+import { squadCreationProofPayload } from './squad-creation-proof';
 import { createAuthorizedRemoteMiddleware, getAuthorizedRemoteContext, remoteHuman, authorizedRemoteDevice } from './authorized-context';
 import { authenticateRemotePrincipal } from './principal-adapter';
 import { REMOTE_PIPELINE_DEVICE_CATALOG_PATH, resolveRemoteRouteInputs } from './request-scope';
@@ -509,6 +510,7 @@ const buildRemoteWorkerIdentityPayload = (input: {
   timestamp: string;
   nonce: string;
   bodyHash: string;
+  squadScope?: string;
 }): string =>
   [
     `version=${REMOTE_WORKER_IDENTITY_VERSION}`,
@@ -520,6 +522,7 @@ const buildRemoteWorkerIdentityPayload = (input: {
     `timestamp=${input.timestamp}`,
     `nonce=${input.nonce}`,
     `bodyHash=${input.bodyHash}`,
+    ...(input.squadScope ? [`squadScope=${input.squadScope}`] : []),
   ].join('\n');
 
 const buildRemoteWorkerEmailIdentityPayload = (input: {
@@ -1843,7 +1846,11 @@ const createProxiedRequest = async (
   user: AuthenticatedUser | null,
   _employeeId: string | null,
   bodyBuffer: ArrayBuffer | null = null,
-  options?: ProxiedRequestOptions & { invitationCapability?: symbol; verifiedVoiceUserToken?: string | null }
+  options?: ProxiedRequestOptions & {
+    invitationCapability?: symbol;
+    verifiedVoiceUserToken?: string | null;
+    squadScope?: string;
+  }
 ): Promise<Request> => {
   assertInvitationProxyTarget(targetUrl, options?.invitationCapability);
   const headers = new Headers(original.headers);
@@ -2099,6 +2106,7 @@ const createProxiedRequest = async (
       timestamp,
       nonce,
       bodyHash,
+      squadScope: options?.squadScope,
     });
     const signerKeyFingerprint = await computeRemoteWorkerIdentityPublicKeyFingerprint(env);
     if (!isLoopbackProxyTarget)
@@ -2121,6 +2129,7 @@ const createProxiedRequest = async (
     headers.set('x-aglit-worker-identity-timestamp', timestamp);
     headers.set('x-aglit-worker-identity-nonce', nonce);
     headers.set('x-aglit-worker-identity-path', identityPath);
+    if (options?.squadScope) headers.set('x-aglit-worker-squad-scope', options.squadScope);
     headers.set(
       'x-aglit-worker-identity-signature',
       btoa(String.fromCharCode(...new Uint8Array(signature)))
@@ -3265,6 +3274,29 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const isIdempotentMethod = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
   const canRetryRequest = isIdempotentMethod && !hasSignedNonce;
   const hasBody = !SAFE_HTTP_METHODS.has(method);
+  let squadScope: string | undefined;
+  const creationPath = resolveUpstreamForwardedPath(forwardedPath);
+  if (method === 'POST' && (creationPath === `${REMOTE_API_PREFIX}/sessions/init` || creationPath === `${REMOTE_API_PREFIX}/chats/init`)) {
+    const teamSelectors = url.searchParams.getAll('squadTeamId');
+    if (teamSelectors.length > 0) {
+      if (teamSelectors.length !== 1 || !teamSelectors[0] || teamSelectors[0].length > 128) {
+        return authControlResponse({ error: 'invalid_squad_team' }, 400);
+      }
+      try {
+        const scope = await resolveSquadCreationScope(c, env, teamSelectors[0]);
+        if (!scope || scope.deviceId !== requestedDeviceId || scope.ownerEmail !== proxiedAuthenticatedUser?.email?.trim().toLowerCase()) {
+          return authControlResponse({ error: 'squad_team_not_authorized' }, 403);
+        }
+        const boundScope = { ...scope, sessionId: crypto.randomUUID() };
+        const signature = await crypto.subtle.sign(
+          'RSASSA-PKCS1-v1_5', await importRemoteWorkerIdentityPrivateKey(env), squadCreationProofPayload(boundScope),
+        );
+        squadScope = encodeURIComponent(JSON.stringify({ ...boundScope, proof: base64urlEncode(new Uint8Array(signature)) }));
+      } catch {
+        return authControlResponse({ error: 'squad_team_unavailable' }, 503);
+      }
+    }
+  }
   let bodyBuffer: ArrayBuffer | null = null;
 
   if (hasBody) {
@@ -3322,6 +3354,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           employeeId,
           bodyBuffer,
           {
+            squadScope,
             workerIdentity: {
               email: proxiedAuthenticatedUser?.email ?? null,
               userId: authenticatedUser?.id ?? null,
@@ -3348,6 +3381,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
                 employeeId,
                 bodyBuffer,
                 {
+                  squadScope,
                   workerIdentity: {
                     email: proxiedAuthenticatedUser?.email ?? null,
                     userId: authenticatedUser?.id ?? null,

@@ -9,15 +9,15 @@ export function taskTodoItems(value: unknown): SessionTodoItem[] | null {
   ) ? items : null;
 }
 
-/** A resolved, nonempty checklist awaits human review. */
 export function taskTodoReviewUpdate(
   task: Task,
   items: SessionTodoItem[],
+  allowEmptyChecklist = false,
 ): UpdateTaskRequest | null {
   if (task.status === "completed" || task.kind === "project" || task.kind === "chat")
     return null;
   const todos = items.filter((item) => !item.type || item.type === "todo");
-  const readyForReview = todos.length > 0 && todos.every(item =>
+  const readyForReview = (todos.length > 0 || allowEmptyChecklist) && todos.every(item =>
     item.status === "completed" || item.status === "cancelled"
   );
   if (task.status === "ready_for_review") {

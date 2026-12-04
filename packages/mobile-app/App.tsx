@@ -324,7 +324,9 @@ function buildMobileWebSessionSyncSource(params: {
   }
 
   const handoffUrl = `${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}${ACCOUNT_SESSION_SYNC_PATH}`;
-  return Platform.OS === 'ios' && new URL(handoffUrl).origin === MOBILE_PINNED_APP_ORIGIN
+  // WKWebView can send the authenticated handoff directly. The inline form
+  // adds a navigation that the interrupted-POST recovery cannot renew.
+  return Platform.OS === 'ios'
     ? buildWebSessionSyncPostSource(handoffUrl, body)
     : buildWebSessionSyncFormSource(handoffUrl, body);
 }

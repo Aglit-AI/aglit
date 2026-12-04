@@ -1886,12 +1886,11 @@ function AppShell({
                       {...besideChat}
                       aria-hidden={besideChat ? besideChat['aria-hidden'] : !isTasksSurface || undefined}
                       className={besideChat
-                        // The chat page already shows the workspace header, so the board drops its own copy.
-                        ? `${besideChat.className} [&_.aglit-tasks-surface]:!min-h-0 [&_.aglit-remote-workspace-header]:hidden`
+                        ? `${besideChat.className} [&_.aglit-tasks-surface]:!min-h-0`
                         : `absolute inset-0 ${isTasksSurface ? '' : 'invisible pointer-events-none'}`}
                     >
                       <div className="flex h-full w-full min-h-0 flex-col" style={besideChat ? tasksPageStream?.inner : undefined}>
-                        <DeferredTasksPage active={isTasksSurface || showTasksBesideChat} />
+                        <DeferredTasksPage active={isTasksSurface || showTasksBesideChat} showWorkspaceHeader={!besideChat} />
                       </div>
                       {besideChat && !tasksPageStream?.onStage && <PageStreamThumbnailLabel page="tasks" />}
                     </div>;

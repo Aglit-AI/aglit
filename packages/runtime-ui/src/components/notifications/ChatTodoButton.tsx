@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { p1_todoTools } from '../../generated/tool-client';
 import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
 import { usePersistedTaskMetadata } from '../../hooks/usePersistedTaskTitle';
+import { readTaskCompletionStatus } from '../../utils/persistedTaskTitle';
 import { normalizeTodos } from '../chat/dialog/useChatTodo';
 import type { TodoProps } from '../chat/shared/ChatInputPanel';
 
@@ -31,10 +32,11 @@ function useChatTodos({ deviceId, employeeId, sessionId }: { deviceId: string; e
 export function useNotificationTodo(scope: { deviceId: string; employeeId: string; sessionId: string; taskId?: string }): TodoProps | undefined {
   const todos = useChatTodos(scope);
   const { data: task } = usePersistedTaskMetadata({ ...scope, enabled: Boolean(scope.taskId) });
-  if (!task?.humanCompletedAt && !todos.data?.some(item => !item.type || item.type === 'todo')) return undefined;
+  const taskCompletionStatus = readTaskCompletionStatus(task);
+  if (!taskCompletionStatus && !todos.data?.some(item => !item.type || item.type === 'todo')) return undefined;
   return {
     taskId: scope.taskId,
-    humanCompletedAt: task?.humanCompletedAt,
+    taskCompletionStatus,
     queuedMessages: todos.data ?? [],
     dialogProps: { sessionId: scope.sessionId },
     onOpenDialogRequest: () => { void todos.refetch(); },

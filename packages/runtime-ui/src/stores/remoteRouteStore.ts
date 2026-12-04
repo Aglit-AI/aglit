@@ -448,6 +448,12 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
   }
 
   const currentViewParam = sourceUrl.searchParams.get('view');
+  const squadTeamSelectors = sourceUrl.searchParams.getAll('squadTeamId');
+  const sourceDeviceId = sourceRoute.deviceId ?? sourceScope?.deviceId;
+  if (replace && nextState.view === 'new-chat' && deviceId && deviceId === sourceDeviceId &&
+      squadTeamSelectors.length === 1 && squadTeamSelectors[0]) {
+    url.searchParams.set('squadTeamId', squadTeamSelectors[0]);
+  }
   if (nextState.view === 'tasks' && currentViewParam === 'board') {
     url.searchParams.set('view', 'board');
   }

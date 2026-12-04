@@ -937,6 +937,8 @@ ${modelConnectionConfig}${nativeHistoryMcpConfig}`;
             return env;
         }
         async prepareSession(employeeId, sessionId, _sessionPath, workingDirectory, context) {
+            const startedAt = performance.now();
+            const recordTiming = (phase, start) => context?.recordTiming?.(phase, Math.round(performance.now() - start));
             PathManager.assertRuntimeOwnedSessionPath(_sessionPath);
             console.log(`[CodexAdapter] Preparing session for agent ${employeeId} (${sessionId}) at ${workingDirectory}`);
             // The CLI is always launched with --skip-git-repo-check. Creating synthetic repositories in
@@ -969,8 +971,11 @@ ${modelConnectionConfig}${nativeHistoryMcpConfig}`;
                     fs.rmSync(path.join(directory, 'auth.json'), { force: true });
                 }
             }
+            recordTiming('sessionHomeChecksMs', startedAt);
             if (fs.existsSync(preparationMarker) && context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED !== '1') {
+                const skillsStarted = performance.now();
                 await refreshCodexAgentSkills(employeeId, path.join(_sessionPath, '.codex-home', '.codex', 'skills'));
+                recordTiming('refreshSkillsMs', skillsStarted);
                 return;
             }
             // Seed a minimal Codex home in the session workspace so the sandboxed process can authenticate
@@ -980,6 +985,7 @@ ${modelConnectionConfig}${nativeHistoryMcpConfig}`;
                 const sessionCodexDir = path.join(sessionHome, '.codex');
                 const sessionXdgCodexDir = path.join(sessionHome, '.config', 'codex');
                 try {
+                    const seedStarted = performance.now();
                     fs.mkdirSync(sessionCodexDir, { recursive: true, mode: 0o700 });
                     fs.mkdirSync(sessionXdgCodexDir, { recursive: true, mode: 0o700 });
                     fs.mkdirSync(path.join(sessionCodexDir, 'memories'), { recursive: true, mode: 0o700 });
@@ -1052,7 +1058,10 @@ ${modelConnectionConfig}${nativeHistoryMcpConfig}`;
                     for (const dirName of seedDirectories) {
                         await seedDirectoryFromSources(dirName, seedSourceDirs, sessionCodexDir);
                     }
+                    recordTiming('seedAssetsMs', seedStarted);
+                    const skillsStarted = performance.now();
                     await refreshCodexAgentSkills(employeeId, path.join(sessionCodexDir, 'skills'));
+                    recordTiming('refreshSkillsMs', skillsStarted);
                     // Codex expands the bundled marketplace into .tmp/plugins. That checkout is immutable
                     // runtime content (and includes its own Git object database), not session trace data.
                     // Ordinary Codex sessions expand this cache too, even with native control disabled.

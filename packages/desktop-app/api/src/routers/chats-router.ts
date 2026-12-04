@@ -88,7 +88,7 @@ import { ChatHistoryService } from '../services/chat/chat-history-service';
 import { sendTimedChatDetailResponse } from '../services/chat/chat-detail-response-timing';
 import { projectCompactChatHistory } from '../services/chat/compact-chat-history';
 import { initializeAgentSession } from '../services/chat/session-init-service';
-import { readAuthenticatedInitRemoteAuth } from './session-init-auth';
+import { readAuthenticatedInitRemoteAuth, readVerifiedSquadCreationScope } from './session-init-auth';
 
 // A client retries chat creation with the same clientRequestId when a relay or
 // API restart hides the first answer. Replay that answer to the same principal
@@ -97,11 +97,11 @@ type InitSessionOutcome = { status: number; body: any };
 const INIT_SESSION_REPLAY_TTL_MS = 10 * 60_000;
 const INIT_SESSION_REPLAY_LIMIT = 1000;
 const initSessionReplays = new Map<string, { expiresAt: number; outcome: Promise<InitSessionOutcome> }>();
-function initSessionReplayKey(clientRequestId: unknown, principal: string, employeeId: string): string | null {
+function initSessionReplayKey(clientRequestId: unknown, principal: string, employeeId: string, scopeKey?: string): string | null {
   if (typeof clientRequestId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clientRequestId)) {
     return null;
   }
-  return JSON.stringify([principal, employeeId, clientRequestId.toLowerCase()]);
+  return JSON.stringify([principal, employeeId, clientRequestId.toLowerCase(), scopeKey]);
 }
 function rememberInitSession(key: string, outcome: Promise<InitSessionOutcome>): void {
   const now = Date.now();
@@ -1460,6 +1460,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   };
 
   const getChatHandler = async (req: Request, res: Response) => {
+    const startedAtMs = Date.now();
     try {
       // Nested remote routers match URL params after surface admission. Resolve
       // the native pointer here too, before looking up its Aglit metadata alias.
@@ -1472,8 +1473,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           error: 'sessionId is required',
         });
       }
-
-      const startedAtMs = Date.now();
 
       const explicitEmployeeId =
         typeof req.query.employeeId === 'string' && req.query.employeeId.trim().length > 0
@@ -1671,13 +1670,18 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     } = req.body ?? {};
     const focusRequested = parseSessionFocusFlag(focus);
     const authenticatedRemoteAuth = readAuthenticatedInitRemoteAuth(req);
+    const squadCreationScope = readVerifiedSquadCreationScope(req);
+    if (squadCreationScope === null || (squadCreationScope && projectOncallId !== undefined)) {
+      return res.status(403).json({ error: 'Squad creation scope was not verified for this chat.' });
+    }
     if (projectOncallId !== undefined && (userInitiated !== true || (
       (req.headers[REMOTE_ACCESS_REQUEST_HEADER] === '1' || (req.originalUrl ?? req.url)?.includes('/remote-access/')) && !authenticatedRemoteAuth?.userEmail
     ))) {
       return res.status(403).json({ error: 'An authenticated project owner must open the Oncall chat.' });
     }
     const replayKey = projectOncallId !== undefined ? null : initSessionReplayKey(
-      req.body?.clientRequestId, authenticatedRemoteAuth?.userEmail ?? '', normalizedEmployeeId
+      req.body?.clientRequestId, authenticatedRemoteAuth?.userEmail ?? '', normalizedEmployeeId,
+      squadCreationScope && JSON.stringify([squadCreationScope.companyId, squadCreationScope.teamId, squadCreationScope.ownerUserId])
     );
     const replay = replayKey ? initSessionReplays.get(replayKey) : undefined;
     if (replay && replay.expiresAt > Date.now()) {
@@ -1698,6 +1702,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         workingDirectory,
         projectOncallId,
         remoteAuth: authenticatedRemoteAuth,
+        squadCreationScope,
       },
       {
         employeeManagementService,

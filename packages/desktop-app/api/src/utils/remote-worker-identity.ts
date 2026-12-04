@@ -20,6 +20,7 @@ const HEADER_WORKER_IDENTITY_NONCE = 'x-aglit-worker-identity-nonce';
 const HEADER_WORKER_IDENTITY_ALGORITHM = 'x-aglit-worker-identity-algorithm';
 const HEADER_WORKER_IDENTITY_VERSION = 'x-aglit-worker-identity-version';
 const HEADER_WORKER_IDENTITY_PATH = 'x-aglit-worker-identity-path';
+const HEADER_WORKER_SQUAD_SCOPE = 'x-aglit-worker-squad-scope';
 const HEADER_WORKER_EMAIL_IDENTITY_SIGNATURE = 'x-aglit-worker-email-signature';
 const HEADER_WORKER_EMAIL_IDENTITY_TIMESTAMP = 'x-aglit-worker-email-timestamp';
 const HEADER_WORKER_EMAIL_IDENTITY_NONCE = 'x-aglit-worker-email-nonce';
@@ -41,6 +42,7 @@ export interface RemoteWorkerIdentityClaims {
   email: string;
   userId: string | null;
   authMode: string;
+  squadScope?: string;
 }
 
 export type RemoteWorkerIdentityVerificationResult =
@@ -134,6 +136,7 @@ function buildWorkerIdentityPayload(input: {
   timestamp: string;
   nonce: string;
   bodyHash: string;
+  squadScope?: string;
 }): string {
   return [
     `version=${WORKER_IDENTITY_VERSION}`,
@@ -145,6 +148,7 @@ function buildWorkerIdentityPayload(input: {
     `timestamp=${input.timestamp}`,
     `nonce=${input.nonce}`,
     `bodyHash=${input.bodyHash}`,
+    ...(input.squadScope ? [`squadScope=${input.squadScope}`] : []),
   ].join('\n');
 }
 
@@ -230,7 +234,8 @@ type VerifiedWorkerEmailIdentityCacheEntry = {
 
 function claimsEqual(left: RemoteWorkerIdentityClaims, right: RemoteWorkerIdentityClaims): boolean {
   return (
-    left.email === right.email && left.userId === right.userId && left.authMode === right.authMode
+    left.email === right.email && left.userId === right.userId && left.authMode === right.authMode &&
+    left.squadScope === right.squadScope
   );
 }
 
@@ -302,8 +307,17 @@ export function verifyWorkerIdentitySignature(
 
 export function verifyRemoteWorkerIdentity(
   req: Request,
-  claims: RemoteWorkerIdentityClaims
+  identity: Omit<RemoteWorkerIdentityClaims, 'squadScope'>
 ): RemoteWorkerIdentityVerificationResult {
+  const squadScope = req.headers[HEADER_WORKER_SQUAD_SCOPE];
+  if (squadScope !== undefined && (typeof squadScope !== 'string' || !squadScope || squadScope.length > 2048)) {
+    return {
+      ok: false,
+      code: 'REMOTE_WORKER_IDENTITY_INVALID',
+      message: 'Invalid signed squad scope header',
+    };
+  }
+  const claims: RemoteWorkerIdentityClaims = { ...identity, squadScope };
   const signature = normalizeHeaderValue(req.headers[HEADER_WORKER_IDENTITY_SIGNATURE]);
   const timestamp = normalizeHeaderValue(req.headers[HEADER_WORKER_IDENTITY_TIMESTAMP]);
   const nonce = normalizeHeaderValue(req.headers[HEADER_WORKER_IDENTITY_NONCE]);
@@ -392,6 +406,7 @@ export function verifyRemoteWorkerIdentity(
     timestamp,
     nonce,
     bodyHash,
+    squadScope: claims.squadScope,
   });
 
   const verified = verifyPayloadWithWorkerKeys(payload, signature);

@@ -13,6 +13,9 @@ export function sendTimedChatDetailResponse(
   const hydratedAtMs = Date.now();
   const traceId = `${sessionId.slice(0, 8)}-${startedAtMs}`;
   res.locals.chatDetailTraceId = traceId;
+  if (typeof res.append === 'function') {
+    res.append('Server-Timing', `desktop_chat;dur=${Math.max(0, hydratedAtMs - startedAtMs)}`);
+  }
   let jsonReturnedAtMs: number | null = null;
   const pendingCompletion: {
     current: { event: 'finish' | 'close'; atMs: number } | null;

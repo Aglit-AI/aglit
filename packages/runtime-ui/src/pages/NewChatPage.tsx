@@ -3369,6 +3369,9 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       }));
       const initSessionParams = {
         employeeId: resolvedInitEmployeeId,
+        ...(isRemoteScopedLocation() && !isPrivateNativeRuntimeView() && typeof window !== 'undefined'
+          ? { squadTeamId: new URLSearchParams(window.location.search).get('squadTeamId') ?? undefined }
+          : {}),
         userInitiated: true as const,
         autoApproveTools: resolvedAutoApproveTools,
         ...(options?.prepareVoice ? { prepareVoice: true } : {}),

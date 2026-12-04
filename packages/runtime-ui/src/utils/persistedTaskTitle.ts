@@ -28,10 +28,14 @@ export const readPersistedTaskTitle = (task: unknown): string => {
   return readString(record?.name) || readString(record?.title);
 };
 
-export const readHumanTaskCompletion = (task: unknown): string | undefined => {
+export type TaskCompletionStatus = 'completed' | 'cancelled';
+
+export const readTaskCompletionStatus = (task: unknown): TaskCompletionStatus | undefined => {
   const record = readRecord(task);
-  return record?.status === 'completed' && record.kind !== 'chat'
-    ? readString(record.humanCompletedAt) || undefined : undefined;
+  if (!record || record.kind === 'chat') return undefined;
+  if (record.status === 'cancelled' || record.resolution === 'cancelled' ||
+      record.resolution === 'duplicate' || record.resolution === 'wont_do') return 'cancelled';
+  return record.status === 'completed' ? 'completed' : undefined;
 };
 
 export type PersistedTaskPresentationMetadata = {
@@ -39,8 +43,8 @@ export type PersistedTaskPresentationMetadata = {
   kind?: 'chat' | 'task';
   icon?: Task['icon'];
   status?: string;
+  chatSessionId?: string;
   resolution?: string;
-  humanCompletedAt?: string;
   ticketLabel: string;
   requestedByEmail: string;
   participantEmails?: string[];
@@ -65,8 +69,8 @@ export const readPersistedTaskPresentationMetadata = (
   return {
     title: readPersistedTaskTitle(record),
     status: readString(record?.status),
+    chatSessionId: readString(record?.chatSessionId) || undefined,
     resolution: readString(record?.resolution),
-    humanCompletedAt: readHumanTaskCompletion(record),
     ...(usage && kind !== 'chat' ? { usage } : {}),
     ...(Array.isArray(record?.participantEmails)
       ? { participantEmails: record.participantEmails.filter((value): value is string => typeof value === 'string') }

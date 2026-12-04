@@ -142,7 +142,6 @@ export function startClientKeyRevocationRetries(storage: FileStorageManager,
     if (stopped || work) return;
     work = Promise.allSettled([
       retryClientKeyRevocations(storage, deviceId, sessions),
-      import('./team-enrollment-broadcast').then(module => module.retryEnrollmentDelivery(storage, deviceId)),
       import('./team-member-removal').then(module => module.reconcileRemovedTeamMembersWhenDue(storage, deviceId, sessions)),
     ])
       .then(async () => { const { retryTeamSecurity } = await import('./team-security'); await retryTeamSecurity(storage, await deviceId()); })

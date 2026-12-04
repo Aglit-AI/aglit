@@ -463,7 +463,8 @@ export const useWebRtcLiveStreamInteractions = ({
   webRtcInputReady = true,
   webRtcVideoRef,
 }: UseWebRtcLiveStreamInteractionsOptions) => {
-  const { error: showFileDropError } = useToast();
+  const { error: showInputError } = useToast();
+  const lastDeviceInputErrorAtRef = useRef(0);
   const supportedInputsRef = useRef(supportedInputs);
   supportedInputsRef.current = supportedInputs;
   const supportsInput = useCallback(
@@ -472,10 +473,15 @@ export const useWebRtcLiveStreamInteractions = ({
   );
   const nativeDesktopCursor = streamType === 'desktop' && !registeredDeviceId;
   const nativeMobileInput = Boolean(mobileNativeRuntimeBridge());
-  const useRegisteredIPhoneClickProxy = !nativeMobileInput &&
-    /^device-ios-[0-9a-f]{24}$/.test(registeredDeviceId ?? '');
-  const preferFallbackInputTransport = !nativeMobileInput && (detectMobileEmbed() ||
-    (Boolean(registeredDeviceId) && isCustomerHostGuestView()));
+  const registeredNativeDevice = streamType === 'desktop' && Boolean(registeredDeviceId);
+  // Native phone drivers consume completed gestures. An app SPI can also
+  // implement click/drag without implementing the full held-pointer sequence.
+  const atomicPointer = registeredNativeDevice || (Boolean(registeredDeviceId) &&
+    (!supportsDeviceControlInput(supportedInputs, 'mouseDown') ||
+      !supportsDeviceControlInput(supportedInputs, 'mouseDrag') ||
+      !supportsDeviceControlInput(supportedInputs, 'mouseUp')));
+  const preferFallbackInputTransport = !nativeMobileInput && (registeredNativeDevice ||
+    detectMobileEmbed() || (Boolean(registeredDeviceId) && isCustomerHostGuestView()));
   const defaultMode: LiveStreamInteractionMode =
     !isPreview && hasInteractionContext ? 'interact' : 'replay';
   const mode: LiveStreamInteractionMode = defaultMode;
@@ -800,20 +806,29 @@ export const useWebRtcLiveStreamInteractions = ({
         throw new Error('Remote desktop input fallback requires a chat session and agent');
       }
       if (lastViewerInputAtRef) lastViewerInputAtRef.current = Date.now();
-      await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
-        input: {
-          sessionId,
-          body: {
-            ...payload,
-            employeeId: resolvedEmployeeId,
+      try {
+        await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
+          input: {
+            sessionId,
+            body: {
+              ...payload,
+              employeeId: resolvedEmployeeId,
+            },
           },
-        },
-        query: {
-          employeeId: resolvedEmployeeId,
-          ...(deviceId ? { deviceId } : {}),
-        },
-        transport: 'http',
-      });
+          query: {
+            employeeId: resolvedEmployeeId,
+            ...(deviceId ? { deviceId } : {}),
+          },
+          transport: 'http',
+        });
+      } catch (error) {
+        if (registeredNativeDevice && ['click', 'drag', 'type', 'key'].includes(String(payload.type)) &&
+            Date.now() - lastDeviceInputErrorAtRef.current > 4000) {
+          lastDeviceInputErrorAtRef.current = Date.now();
+          showInputError('Device input failed. Check the phone connection and control setup on its host.');
+        }
+        throw error;
+      }
     },
     preferFallbackInputTransport,
     directInputTransport: {
@@ -830,7 +845,6 @@ export const useWebRtcLiveStreamInteractions = ({
       },
       sendReliable: payload => {
         if (!supportsInput(payload.type)) return false;
-        if (useRegisteredIPhoneClickProxy && payload.type === 'click') return false;
         if (lastViewerInputAtRef) lastViewerInputAtRef.current = Date.now();
         const channel = webRtcInputReliableChannelRef.current;
         if (!channel || channel.readyState !== 'open') {
@@ -2367,6 +2381,7 @@ export const useWebRtcLiveStreamInteractions = ({
         });
       }
       if (
+        !atomicPointer &&
         pointerDragMovedRef.current &&
         !mouseFallbackButtonDownRef.current &&
         interaction.isReady
@@ -2417,6 +2432,7 @@ export const useWebRtcLiveStreamInteractions = ({
       }
     },
     [
+      atomicPointer,
       convertToVideoCoordinates,
       flushPendingMouseDragReliably,
       interaction,
@@ -2577,7 +2593,7 @@ export const useWebRtcLiveStreamInteractions = ({
         preventDefaultIfAllowed(event);
         event.stopPropagation();
         suppressNextSyntheticClick();
-        if (streamType === 'desktop') {
+        if (streamType === 'desktop' || atomicPointer) {
           if (!acquireRemoteKeyboardOwnership()) {
             return;
           }
@@ -2647,6 +2663,7 @@ export const useWebRtcLiveStreamInteractions = ({
     },
     [
       acquireRemoteKeyboardOwnership,
+      atomicPointer,
       convertToVideoCoordinates,
       flushPendingMouseDragReliably,
       interaction,
@@ -2914,15 +2931,16 @@ export const useWebRtcLiveStreamInteractions = ({
         const coords = convertToVideoCoordinates(event.clientX, event.clientY);
         const { target, coordinateSystem } = resolveInteractionPoints(coords);
         const activeTouchDrag = touchDragStartRef.current;
-        if (touchDragAtomicFallbackRef.current && activeTouchDrag?.active && target) {
+        const dragEnd = target ? { ...target, coordinateSystem } : pointerDragLastTargetRef.current;
+        if (touchDragAtomicFallbackRef.current && activeTouchDrag?.active && dragEnd) {
           touchDragAtomicFallbackRef.current = false;
           suppressNextSyntheticClick();
           void interaction.drag({
             fromX: activeTouchDrag.x,
             fromY: activeTouchDrag.y,
-            toX: target.x,
-            toY: target.y,
-            coordinateSystem,
+            toX: dragEnd.x,
+            toY: dragEnd.y,
+            coordinateSystem: dragEnd.coordinateSystem,
           });
           activeTouchGestureRef.current = null;
           touchDragStartRef.current = null;
@@ -3274,6 +3292,10 @@ export const useWebRtcLiveStreamInteractions = ({
           const touchDragStart = touchDragStartRef.current;
           if (touchDragStart && !touchDragStart.active) {
             touchDragStart.active = true;
+            if (atomicPointer) {
+              touchDragAtomicFallbackRef.current = true;
+              return;
+            }
             pointerMouseButtonDownRef.current = true;
             pointerDragLastTargetRef.current = {
               x: touchDragStart.x,
@@ -3292,16 +3314,18 @@ export const useWebRtcLiveStreamInteractions = ({
               coordinateSystem: touchDragStart.coordinateSystem,
             });
           }
-          queueMouseDrag({
-            x: target.x,
-            y: target.y,
-            clickType: 'left',
-            coordinateSystem,
-          });
+          if (!atomicPointer) {
+            queueMouseDrag({
+              x: target.x,
+              y: target.y,
+              clickType: 'left',
+              coordinateSystem,
+            });
+          }
         }
         updateLocalCursorOverlay(event.clientX, event.clientY, {
           visible: true,
-          pressed: pointerMouseButtonDownRef.current,
+          pressed: pointerMouseButtonDownRef.current || touchDragAtomicFallbackRef.current,
           source: 'touch',
         });
         return;
@@ -3368,6 +3392,7 @@ export const useWebRtcLiveStreamInteractions = ({
           });
         }
         if (
+          !atomicPointer &&
           pointerDragMovedRef.current &&
           !pointerMouseButtonDownRef.current &&
           !mouseFallbackButtonDownRef.current &&
@@ -3423,6 +3448,7 @@ export const useWebRtcLiveStreamInteractions = ({
       );
     },
     [
+      atomicPointer,
       convertToVideoCoordinates,
       flushPendingPointerMove,
       interaction,
@@ -3645,7 +3671,7 @@ export const useWebRtcLiveStreamInteractions = ({
           clientY: firstTouch.clientY,
           active: false,
         };
-        touchDragHoldTimerRef.current = window.setTimeout(() => {
+        if (!atomicPointer) touchDragHoldTimerRef.current = window.setTimeout(() => {
           touchDragHoldTimerRef.current = null;
           const dragStart = touchDragStartRef.current;
           const currentInteraction = interactionRef.current;
@@ -3680,6 +3706,7 @@ export const useWebRtcLiveStreamInteractions = ({
       preventDefaultIfAllowed(event);
     },
     [
+      atomicPointer,
       cancelPendingMouseDrag,
       clearPendingTouchTap,
       convertToVideoCoordinates,
@@ -3917,18 +3944,18 @@ export const useWebRtcLiveStreamInteractions = ({
               pressed: true,
               source: 'touch',
             });
-            void interaction.mouseDown({
-              x: pendingTouchDrag.x,
-              y: pendingTouchDrag.y,
-              clickType: 'left',
-              coordinateSystem: pendingTouchDrag.coordinateSystem,
-            });
-            queueMouseDrag({
-              x: target.x,
-              y: target.y,
-              clickType: 'left',
-              coordinateSystem,
-            });
+            if (atomicPointer) {
+              touchDragAtomicFallbackRef.current = true;
+              pointerDragLastTargetRef.current = { x: target.x, y: target.y, coordinateSystem };
+            } else {
+              void interaction.mouseDown({
+                x: pendingTouchDrag.x,
+                y: pendingTouchDrag.y,
+                clickType: 'left',
+                coordinateSystem: pendingTouchDrag.coordinateSystem,
+              });
+              queueMouseDrag({ x: target.x, y: target.y, clickType: 'left', coordinateSystem });
+            }
             activeTouchGestureRef.current = {
               kind: 'tap',
               startX: firstTouch.clientX,
@@ -3961,6 +3988,7 @@ export const useWebRtcLiveStreamInteractions = ({
     },
     [
       anchoredPanOffset,
+      atomicPointer,
       convertToVideoCoordinates,
       interaction,
       isInteractive,
@@ -4328,7 +4356,12 @@ export const useWebRtcLiveStreamInteractions = ({
 
       const touch = event.changedTouches[0] ?? event.touches[0];
       const atomicDragStart = touchDragStartRef.current;
-      const atomicDragEnd = pointerDragLastTargetRef.current;
+      const release = touch && touchDragAtomicFallbackRef.current
+        ? resolveInteractionPoints(convertToVideoCoordinates(touch.clientX, touch.clientY))
+        : null;
+      const atomicDragEnd = release?.target
+        ? { ...release.target, coordinateSystem: release.coordinateSystem }
+        : pointerDragLastTargetRef.current;
       if (touch && touchDragAtomicFallbackRef.current && atomicDragStart?.active && atomicDragEnd) {
         touchDragAtomicFallbackRef.current = false;
         suppressNextSyntheticClick();
@@ -4746,6 +4779,11 @@ export const useWebRtcLiveStreamInteractions = ({
     ) => {
       flushPendingKeyboardType();
       enqueueKeyboardActionDispatch(async () => {
+        if (!supportsInput('clipboard') && supportsInput('type')) {
+          const text = clipboardText ?? await navigator.clipboard?.readText().catch(() => '');
+          if (text) await interaction.type({ text, sensitive: true });
+          return;
+        }
         if (clipboardText !== undefined) {
           await interaction.clipboard({
             text: clipboardText,
@@ -4761,6 +4799,7 @@ export const useWebRtcLiveStreamInteractions = ({
       enqueueKeyboardActionDispatch,
       flushPendingKeyboardType,
       interaction,
+      supportsInput,
       syncBrowserClipboardToRemote,
     ]
   );
@@ -5610,7 +5649,7 @@ export const useWebRtcLiveStreamInteractions = ({
 
       for (const f of files) {
         if (f.size > FILE_DROP_MAX_BYTES) {
-          showFileDropError('File transfers are limited to 16 MiB. Choose a smaller file.');
+          showInputError('File transfers are limited to 16 MiB. Choose a smaller file.');
           console.warn('[WebRtcLiveStreamInteractions] Dropped file is too large to send', {
             name: f.name,
             size: f.size,
@@ -5638,12 +5677,12 @@ export const useWebRtcLiveStreamInteractions = ({
             });
           }
         } catch (err) {
-          showFileDropError('File transfer was not confirmed. Update the remote device if needed; check its transfer folder before retrying.');
+          showInputError('File transfer was not confirmed. Update the remote device if needed; check its transfer folder before retrying.');
           console.warn('[WebRtcLiveStreamInteractions] Versioned file transfer was not confirmed');
         }
       }
     },
-    [convertToVideoCoordinates, interaction, isInteractive, resolveInteractionPoints, supportsInput, showFileDropError]
+    [convertToVideoCoordinates, interaction, isInteractive, resolveInteractionPoints, supportsInput, showInputError]
   );
 
   const handleSearchShortcut = useCallback(() => {

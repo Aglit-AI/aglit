@@ -1099,7 +1099,11 @@ function normalizeTaskCategories(categories: unknown): string[] {
 }
 
 function normalizeTask(task: Task): Task {
-  const { workspaceId: _retiredWorkspaceId, ...definition } = task;
+  const {
+    workspaceId: _retiredWorkspaceId,
+    humanCompletedAt: _retiredHumanCompletedAt,
+    ...definition
+  } = task as Task & { humanCompletedAt?: string };
   task = definition as Task;
   if (task.chatTarget) {
     const { sessionId, deviceId, employeeId } = task.chatTarget;
@@ -1957,24 +1961,33 @@ export class TaskService {
     return nextTask;
   }
 
-  async reconcileChatSessionTaskTodos(sessionId: string, employeeId: string): Promise<Task | null> {
+  async reconcileChatSessionTaskTodos(
+    sessionId: string,
+    employeeId: string,
+    run?: { taskId: string; finalReply: boolean }
+  ): Promise<Task | null> {
     const task = await this.resolveTaskBySessionId(sessionId);
-    if (!task || getTaskDefinitionEmployeeId(task) !== employeeId) return null;
-    return this.reconcileTaskTodos(task, sessionId, employeeId);
+    if (!task || (run && task.id !== run.taskId) || getTaskDefinitionEmployeeId(task) !== employeeId) return null;
+    return this.reconcileTaskTodos(task, sessionId, employeeId, run?.finalReply);
   }
 
-  private async reconcileTaskTodos(task: Task, sessionId: string, employeeId: string): Promise<Task | null> {
+  private async reconcileTaskTodos(task: Task, sessionId: string, employeeId: string, finalReply = false): Promise<Task | null> {
     try {
       // Re-read the definition to preserve the current task and chat ownership.
       const current = await this.getTaskForLifecycle(task.id);
       if (!current || getTaskDefinitionEmployeeId(current) !== employeeId ||
           getTaskChatSessionId(current) !== sessionId) return null;
       const sessionPath = resolveSessionPath(this.storageManager, { sessionId, employeeId });
-      const items = taskTodoItems(JSON.parse(
-        await fs.promises.readFile(path.join(sessionPath, 'todo-list.json'), 'utf8')
-      ));
+      const allowEmptyChecklist = current.delegatedExecution?.role === 'employee' &&
+        (finalReply || current.status === 'ready_for_review');
+      const raw = await fs.promises.readFile(path.join(sessionPath, 'todo-list.json'), 'utf8')
+        .catch((error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT' && allowEmptyChecklist) return '[]';
+          throw error;
+        });
+      const items = taskTodoItems(JSON.parse(raw));
       if (!items) return null;
-      const updates = taskTodoReviewUpdate(current, items);
+      const updates = taskTodoReviewUpdate(current, items, allowEmptyChecklist);
       return updates ? await this.updateTask(current.id, updates, undefined, { preserveCompleted: true }) : null;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -3727,7 +3740,7 @@ export class TaskService {
     taskId: string,
     updates: UpdateTaskRequest,
     verifiedExternalProject?: { id: string },
-    options?: { preserveCompleted?: boolean; explicitCompletion?: boolean }
+    options?: { preserveCompleted?: boolean }
   ): Promise<Task> {
     if (Object.prototype.hasOwnProperty.call(updates, 'delegatedExecution')) {
       throw new Error('Delegated execution ownership is read-only');
@@ -3750,7 +3763,7 @@ export class TaskService {
     updates: UpdateTaskRequest,
     completionArtifacts: ReturnType<typeof parseTaskCompletionArtifacts> | undefined,
     verifiedExternalProject?: { id: string },
-    options?: { preserveCompleted?: boolean; todoReminderPauseSessionId?: string; explicitCompletion?: boolean }
+    options?: { preserveCompleted?: boolean; todoReminderPauseSessionId?: string }
   ): Promise<Task> {
     const existing = await this.getTaskForLifecycle(canonicalTaskId);
 
@@ -3874,15 +3887,9 @@ export class TaskService {
         ? toOptionalResolutionNote((existing as Record<string, unknown>).resolutionNote)
         : toOptionalResolutionNote(updateRecord.resolutionNote);
 
-    const successfulCompletion = kind === 'task' && resolvedStatus === 'completed' &&
-      (resolution === undefined || resolution === 'completed');
-    const explicitCompletion = options?.explicitCompletion &&
-      (updates.status === 'completed' || requestedResolution === 'completed');
-    const previousCompletion = existing.status === 'completed' ? existing.humanCompletedAt : undefined;
     const mergedWithoutTicket: Task = {
       ...existing,
       ...updates,
-      humanCompletedAt: successfulCompletion ? previousCompletion ?? (explicitCompletion ? now : undefined) : undefined,
       creationOrigin: existing.creationOrigin,
       kind,
       icon: updateRecord.icon === undefined ? existing.icon : taskHeaderIcon(updateRecord.icon),

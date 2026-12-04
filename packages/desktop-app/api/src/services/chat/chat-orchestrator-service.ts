@@ -5383,8 +5383,12 @@ invocationEnv.OPENAI_MODEL = requestedModel;
 
     const endPrepareSession = timeStart(`adapter.prepareSession (${provider})`);
     appendProviderStartupStage(sessionPath, 'prepare_session_started', { provider });
-    await adapter.prepareSession(employeeId, sessionId, sessionPath, cwd, { env: baseEnv });
-    appendProviderStartupStage(sessionPath, 'prepare_session_finished', { provider });
+    const preparationTiming: Record<string, number> = {};
+    await adapter.prepareSession(employeeId, sessionId, sessionPath, cwd, {
+      env: baseEnv,
+      recordTiming: (stage, elapsedMs) => { preparationTiming[stage] = elapsedMs; },
+    });
+    appendProviderStartupStage(sessionPath, 'prepare_session_finished', { provider, ...preparationTiming });
     endPrepareSession();
 
     const configEnv: Record<string, string> = {};
@@ -5540,6 +5544,7 @@ configEnv.OPENAI_MODEL = requestedModel;
       appendProviderStartupStage(sessionPath, 'native_resume_prepared', {
         hasOriginalRollout: Boolean(nativeInput.resumeRolloutPath),
         deviceNativeExecution: params.nativeHistoryScope.nativeExecution === true,
+        retainCodexProcess: request.retainCodexProcess === true,
       });
       // The request handler admits installed Desktop Voice preparation explicitly.
       // Its trusted retention decision must survive the transport boundary.
@@ -5565,7 +5570,8 @@ configEnv.OPENAI_MODEL = requestedModel;
           // computer: a slow start hides in one of them. Voice stages stay development-only.
           if ([
             'runtime-tools', 'previous-process-close', 'history-home-reserve', 'resident-reattach',
-            'initialize', 'thread/start', 'thread/resume', 'thread-ready',
+            'native-child-binding', 'initialize', 'thread/start', 'thread/resume', 'thread-ready',
+            'native-history-binding', 'connector-catalogue',
             'turn-submit', 'turn/start', 'turn-started', 'turn-first-model-text', 'model-retry',
           ].includes(stage) || process.env.NODE_ENV === 'development' && [
             'voice-start-submit', 'voice-start-ack', 'voice-sdp-answer',

@@ -5,7 +5,6 @@ import { rememberTeamApproval, verifyTeamActivation, activateEnrollmentTeam } fr
 import { rememberNativeMemoryClientEnrollment, recordNativeMemoryEnrollmentRefresh } from '../services/remote/native-memory-client-enrollment';
 import { issueClientEnrollment, refreshClientEnrollmentRoster, verifyEnrollmentRequest, type EnrollmentTeam } from '../services/remote/remote-client-enrollment';
 import { currentEnrollmentTeam } from '../services/remote/team-enrollment-trust';
-import { broadcastClientEnrollment } from '../services/remote/team-enrollment-broadcast';
 import { enrollmentPredatesRemoval } from '../services/remote/team-member-removal';
 import { broadcastClientKeyRevocation } from '../services/remote/device-trust-revocation';
 import { Response } from 'express';
@@ -860,7 +859,6 @@ const handleRemoteDevicePairing = async (
     // authenticates the exact signature/transcript it actually returns.
     res.locals.devicePairing = { exchangeId: result.pairingExchangeId, sessionKey: result.pairingKey };
     // Issue only after successful mutual code pairing, never login/repair alone.
-    // Optional delivery cannot invalidate successful physical-code pairing.
     let enrollmentIssueStage = 'team_roster';
     res.locals.clientEnrollment = await (async () => {
       const storage = getStorageManager();
@@ -884,9 +882,6 @@ const handleRemoteDevicePairing = async (
       if (body.teamEnrollment && !body.teamEnrollment.security) {
         if (!certificate) throw Error('Local team approval unavailable');
         await rememberTeamApproval(storage, body.teamEnrollment, certificate);
-      } else if (!body.teamEnrollment?.security && certificate && team) {
-        // The response carries the grant, so sign-in never waits for other computers.
-        void broadcastClientEnrollment(storage, certificate, team).catch(() => undefined);
       }
       void rememberNativeMemoryClientEnrollment(storage,result.session!,certificate);
       return certificate;
@@ -984,9 +979,8 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
         allowedEmailPatterns: [],
       })))) throw new Error('Session resume account denied');
       stage = 'context';
-      // An already paired key may have missed optional sharing while the native
-      // account was unavailable. Retry only after its original grant, exact keys,
-      // fresh possession proof and current account ACL have all passed above.
+      // Refresh the client-carried certificate only after the original grant,
+      // exact keys, fresh possession proof and current account ACL pass.
       let enrollmentStage:'client_instance'|'team'|'certificate'|'remember'|'complete'='client_instance';
       res.locals.clientEnrollment = await (async () => {
         const clientInstanceId = typeof signedBody.clientInstanceId === 'string' ? signedBody.clientInstanceId.trim() : '';
@@ -1001,7 +995,6 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
           account: trustedOAuthEmail, team, acceptedMember: true, clientInstanceId,
           signingPublicKey: session.signingPublicKey!, signingKeyAlgorithm: session.signingKeyAlgorithm!,
           encryptionPublicKey: session.encryptionPublicKey! });
-        if (certificate && team) void broadcastClientEnrollment(storage, certificate, team).catch(() => undefined);
         enrollmentStage='remember';
         if(!certificate)recordNativeMemoryEnrollmentRefresh(storage,'certificate');
         void rememberNativeMemoryClientEnrollment(storage,session,certificate,reason=>recordNativeMemoryEnrollmentRefresh(storage,`remember_${reason}`));

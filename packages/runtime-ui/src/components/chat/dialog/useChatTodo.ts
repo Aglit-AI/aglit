@@ -106,6 +106,20 @@ export const normalizeTodos = (items: unknown[]): SessionTodoItem[] => {
   });
 };
 
+export async function readFreshReviewTodos(scope: {
+  deviceId?: string;
+  employeeId: string;
+  sessionId: string;
+}): Promise<SessionTodoItem[]> {
+  const result = await p1_todoTools.todo({ action: 'view' }, 'Load session todos for review', {
+    ...scope, source: 'user', userInitiated: true, persistExecution: false,
+  });
+  const data = result.success && !result.isError ? asRecord(result.data) : null;
+  const items = Array.isArray(data?.todos) ? data.todos : data?.items;
+  if (!Array.isArray(items)) throw new Error('To-dos could not be loaded.');
+  return normalizeTodos(items);
+}
+
 export const useChatTodo = ({
   deviceId,
   employeeId,

@@ -378,7 +378,7 @@ const MiniChat = memo(function MiniChat({
     return () => { historyAdmission.current = null; };
   }, [hydrationScopeKey, chatReadScopeKey, canReadHistory, needsHistoryNow, hydrationReads]);
   // A remount can temporarily replace the rows the reader is viewing with the latest page.
-  const shouldRenderChatBody = !minimized && (
+  const shouldShowChatBody = !minimized && (
     isRuntimeInRange || hasFocusWithin || isReadingHistory || hasPendingLaunch
   );
   const hasRenderableConversation = deniedHydrationScopeKey !== chatReadScopeKey && (
@@ -388,6 +388,13 @@ const MiniChat = memo(function MiniChat({
     presentedScopeRef.current === hydrationScopeKey ||
     (conversation != null && presentedHydrationScopes.has(hydrationScopeKey))
   );
+  const mountedBodyScope = useRef<string | null>(null);
+  const shouldRenderChatBody = shouldShowChatBody || (
+    minimized && chat.retainMinimizedBody === true && mountedBodyScope.current === hydrationScopeKey
+  );
+  useLayoutEffect(() => {
+    mountedBodyScope.current = shouldRenderChatBody && hasRenderableConversation ? hydrationScopeKey : null;
+  }, [shouldRenderChatBody, hasRenderableConversation, hydrationScopeKey]);
 
   useEffect(() => {
     const article = articleRef.current;
@@ -808,6 +815,7 @@ const MiniChat = memo(function MiniChat({
       <div
         className={`flex min-h-0 flex-1 flex-col bg-white ${minimized ? 'invisible h-0 overflow-hidden' : ''}`}
         aria-hidden={minimized}
+        inert={minimized}
       >
         {shouldRenderChatBody && hasRenderableConversation && hydrationError === chatReadScopeKey ? (
           <button type="button" className="w-full shrink-0 px-3 py-1 text-xs text-neutral-600"

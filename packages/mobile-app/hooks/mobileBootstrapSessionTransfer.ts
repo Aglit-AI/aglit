@@ -1,4 +1,5 @@
 import type { createMobilePublicApiClient } from '../lib/publicApiClient';
+import { markMobileStartup } from '../utils/mobileStartupTrace';
 
 const BOOTSTRAP_SESSION_TRANSFER_TIMEOUT_MS = 8_000;
 
@@ -17,7 +18,9 @@ export async function requestMobileBootstrapSessionTransfer(
     });
   } finally {
     clearTimeout(timer);
-    console.info('[bootstrap] session transfer settled', { durationMs: Date.now() - startedAt });
+    const durationMs = Date.now() - startedAt;
+    markMobileStartup('native-account-transfer', { phaseMs: durationMs });
+    console.info('[bootstrap] session transfer settled', { durationMs });
   }
 }
 
@@ -52,6 +55,8 @@ export async function requestMobileBootstrapPublicSession(
     return { response, payload };
   } finally {
     clearTimeout(timer);
-    console.info('[bootstrap] public session settled', { durationMs: Date.now() - startedAt });
+    const durationMs = Date.now() - startedAt;
+    markMobileStartup('native-account-probe', { phaseMs: durationMs });
+    console.info('[bootstrap] public session settled', { durationMs });
   }
 }

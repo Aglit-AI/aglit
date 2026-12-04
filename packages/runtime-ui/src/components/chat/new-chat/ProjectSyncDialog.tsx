@@ -6,6 +6,7 @@ import { ManagementSettings } from '../../settings/ManagementSettings';
 import { MiddleEllipsis } from '../../ui/MiddleEllipsis';
 import { DevSwarmReview } from './DevSwarmReview';
 import { ProjectWiki } from './ProjectWiki';
+import { ProjectDashboard } from './ProjectDashboard';
 import { ProjectIncidents } from './ProjectIncidents';
 import { DevSwarmSetup } from './DevSwarmSetup';
 import { demoMessage, MergeSteps } from './MergeSteps';
@@ -15,6 +16,7 @@ import { ProjectRemoval } from './ProjectRemoval';
 import { projectName } from './projectDirectory';
 import { rememberProjectsHost } from '../../../utils/appNavigation';
 import { AskOncallButton } from './AskOncallButton';
+import { ChatWorkspaceControls } from './ChatWorkspaceControls';
 
 type Props = {
   employeeId: string | null;
@@ -42,12 +44,13 @@ type Props = {
 };
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--aglit-color-border)] px-3 py-2 text-sm text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500';
-const projectViews = ['Setup', 'Review', 'Pipelines', 'Wiki', 'Incidents'] as const;
+const projectViews = ['Setup', 'Review', 'Pipelines', 'Wiki', 'Dashboard', 'Incidents'] as const;
 
 function readProjectView(requested?: string | null): typeof projectViews[number] {
   const view = requested ?? new URLSearchParams(window.location.search).get('view');
   if (view === 'pipelines') return 'Pipelines';
   if (view === 'wiki') return 'Wiki';
+  if (view === 'dashboard') return 'Dashboard';
   if (view === 'incidents') return 'Incidents';
   if (view === 'setup' || view === 'credentials') return 'Setup';
   return 'Review';
@@ -131,7 +134,12 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
       <div className="flex items-center gap-2 px-4 py-3 sm:px-6" role="group" aria-label="Project context">
         <div className="min-w-0"><ProjectPickerButton path={path} label={projectLabel} disabled={!employeeId} open={projectPicker === 'select'} onClick={() => setProjectPicker('select')} /></div>
         <button type="button" className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)]" onClick={() => setProjectPicker('add')}><Plus size={15} aria-hidden="true" />Add project</button>
-        {onAskOncall && path ? <AskOncallButton className="ml-auto" busy={askingOncall} onClick={onAskOncall} /> : null}
+        {onAskOncall && path ? (
+          <div className="ml-auto flex items-center gap-2">
+            <ChatWorkspaceControls employeeId={employeeId} deviceId={deviceId} />
+            <AskOncallButton busy={askingOncall} onClick={onAskOncall} />
+          </div>
+        ) : null}
       </div>
       <div className="px-4 sm:px-6">
         <DialogTabs label="Project views" value={projectView}
@@ -150,6 +158,9 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
           : <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Connecting to this project…</p>}
       </div>}
       {employeeId && path && projectView === 'Wiki' && <ProjectWiki key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} />}
+      {employeeId && path && projectView === 'Dashboard' && (projectId
+        ? <ProjectDashboard key={JSON.stringify([employeeId, deviceId, teamId, projectId])} employeeId={employeeId} deviceId={deviceId} teamId={teamId} projectId={projectId} />
+        : <p role="status" className="py-4 text-sm text-[var(--aglit-color-secondary)]">Choose a registered project to open its dashboards.</p>)}
       {employeeId && projectId && projectView === 'Incidents' && <ProjectIncidents key={`${employeeId}:${deviceId ?? ''}:${projectId}`}
         employeeId={employeeId} deviceId={deviceId} projectId={projectId} />}
         </DialogTabs>

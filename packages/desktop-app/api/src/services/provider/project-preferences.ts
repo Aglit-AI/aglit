@@ -1,5 +1,6 @@
 import { DevSwarmReviewError, readDevSwarmReview } from './dev-swarm-review';
 import { isWikiPagePath, readProjectWiki } from './project-wiki';
+import { dashboardRefreshStatus, explicitDashboardRefresh, listProjectDashboardLinks, refreshProjectDashboard } from './project-dashboard';
 import { getReviewFeedbackDraft, recordReviewPublication } from './dev-swarm-publication';
 import { inspectDevSwarmCheckout, mergeDevSwarmRange, rebuildDevRuntime, stressTestDevSwarm, syncDevSwarmCheckout } from './dev-swarm-checkout';
 import { inspectDevSwarmSetup, setDevSwarmAutomation, setDevSwarmBranches } from './dev-swarm-setup';
@@ -29,15 +30,19 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   const feedbackAction = action === 'prepare_dev_swarm_feedback';
   const reviewAction = action === 'review_dev_swarm';
   const wikiAction = action === 'read_project_wiki';
+  const refreshDashboard = action === 'refresh_project_dashboard';
+  const dashboardAction = action === 'read_project_dashboards' || refreshDashboard;
   const incidentAction = action === 'list_project_incidents';
   // Project page checkout actions: path-based, on this computer's checkout only.
   const setupActions = ['inspect_dev_swarm_setup','set_dev_swarm_branches','set_dev_swarm_automation','list_credential_files','list_project_chats','list_project_incidents','start_merge_coordinator'];
   const checkoutAction = ['inspect_dev_swarm_checkout','sync_dev_swarm_checkout','merge_dev_swarm_range','check_dev_swarm_range','rebuild_dev_runtime','stress_test_dev_swarm',...setupActions].includes(action);
   const isReviewAction = reviewAction || publicationAction || feedbackAction || checkoutAction;
-  const byProjectId = (reviewAction || feedbackAction || wikiAction || incidentAction) && args.project_id !== undefined;
+  const byProjectId = (reviewAction || feedbackAction || wikiAction || incidentAction || dashboardAction) && args.project_id !== undefined;
   const sha = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
-  if (!isReviewAction && !wikiAction && !['get_team_projects','initialize_project','rename_project','remove_project','rebind_project'].includes(action) || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
-    Object.keys(args).some(k => !['action','employee_id','team_id','team_only','path','name','project_id','commit_sha','pull_request','base_sha','file_path','head_line','page','base_branch','integration_branch','stress_every_hours','since_hours','note','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
+  if (!isReviewAction && !wikiAction && !dashboardAction && !['get_team_projects','initialize_project','rename_project','remove_project','rebind_project'].includes(action) || dashboardAction && !byProjectId || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
+    Object.keys(args).some(k => !(dashboardAction && k === '__userInitiated') && !['action','employee_id','team_id','team_only','path','name','project_id','commit_sha','pull_request','base_sha','file_path','head_line','page','base_branch','integration_branch','stress_every_hours','since_hours','note','dashboard_id','revision','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
+    (refreshDashboard ? typeof args.dashboard_id !== 'string' || args.dashboard_id.length > 64 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(args.dashboard_id) ||
+      typeof args.revision !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(args.revision) : args.dashboard_id !== undefined || args.revision !== undefined) ||
     args.team_only !== undefined && (typeof args.team_only !== 'boolean' || action !== 'get_team_projects' || !teamId || args.project_id !== undefined) ||
     !isReviewAction && !wikiAction && !['initialize_project','rename_project','remove_project','rebind_project'].includes(action) && args.path !== undefined ||
     !['initialize_project','rename_project'].includes(action) && args.name !== undefined ||
@@ -95,6 +100,48 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     const incidents = await listChatIncidents(storage, owner, project.id, project.team_id);
     await assertOwner();
     return { action, success: true, incidents };
+  }
+  if (dashboardAction) {
+    if (principal.ownerId !== owner.ownerId) throw Error('Only the computer owner can read these project dashboards.');
+    if (refreshDashboard && !(context as (ToolExecutionContext & { [explicitDashboardRefresh]?: boolean }) | undefined)?.[explicitDashboardRefresh]) {
+      throw Error('Start dashboard refresh from the Projects Dashboard.');
+    }
+    const projectId = args.project_id as string;
+    const readSource = async () => {
+      const { registry, record } = await folderSync(storage).account.admission(projectId);
+      const project = registry.groups.find(group => group.id === projectId && group.enabled && !group.deleted);
+      if (!project || project.source.device_id !== deviceId || project.source.employee_id !== employeeId ||
+        record.scope.ownerId !== owner.ownerId || record.scope.deviceId !== deviceId || record.scope.employeeId !== employeeId ||
+        record.folder.role !== 'share' || record.folder.id !== project.source.folder_id ||
+        record.folder.team_id !== project.team_id ||
+        (project.team_id && project.team_id !== personalTeam && project.team_id !== teamId)) {
+        throw Error('Use the original project computer and team to open this Dashboard.');
+      }
+      await assertOwner();
+      if (typeof record.folder.path !== 'string' || !isAbsolute(record.folder.path)) {
+        throw Error('The registered dashboard source directory is unavailable.');
+      }
+      return record.folder;
+    };
+    const folder = await readSource();
+    const assertProjectSource = async () => {
+      const current = await readSource();
+      if (current.id !== folder.id || current.path !== folder.path || current.team_id !== folder.team_id) {
+        throw Error('The registered project source changed. Reopen the Dashboard.');
+      }
+    };
+    const scope = { ownerId: owner.ownerId, projectId, sourceFolderId: folder.id };
+    if (refreshDashboard) {
+      await container.resolve(SystemSettingsService).admitLocalExecution();
+      const { runDashboardRefreshModel } = await import('./project-dashboard-model');
+      const refresh = await refreshProjectDashboard(scope, folder.path, args.dashboard_id, args.revision, assertProjectSource,
+        request => runDashboardRefreshModel(storage, owner.email, request, assertProjectSource));
+      return { action, success: true, refresh };
+    }
+    const result = await listProjectDashboardLinks(folder.path);
+    await assertProjectSource();
+    return { action, success: true, ...result,
+      dashboards: result.dashboards.map(dashboard => ({ ...dashboard, refresh: dashboardRefreshStatus(scope, dashboard.id) })) };
   }
   let folders: RuntimeApi.FolderSyncFolderView[] = [];
   let syncUnavailable = false;

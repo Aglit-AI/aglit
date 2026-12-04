@@ -43,6 +43,7 @@ export type MiniChatDescriptor = {
   hasExplicitTitle?: boolean;
   returnView?: MiniChatReturnView;
   minimized?: boolean;
+  retainMinimizedBody?: boolean;
   examplePhrases?: Array<{ phrase: string; tags?: string[] }>;
 };
 
@@ -130,6 +131,7 @@ type WebChatDockState = {
   acknowledgeChatReveal: (request: { identityKey: string }) => void;
   setAccountScope: (accountScopeKey: string | null) => void;
   chats: MiniChatDescriptor[];
+  toggleChatBodies: () => void;
   replaceSavedChats: (chats: MiniChatDescriptor[]) => void;
   removeAutomaticChat: (chat: MiniChatDescriptor) => void;
   forgetRestoredChat: (accountScopeKey: string, chat: MiniChatDescriptor, closed?: boolean) => void;
@@ -277,6 +279,7 @@ const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
     hasExplicitTitle,
     returnView: resolveReturnView(candidate.returnView),
     minimized: candidate.minimized === true,
+    ...(candidate.minimized && candidate.retainMinimizedBody ? { retainMinimizedBody: true } : {}),
     openReason: candidate.openReason === 'explicit' || candidate.openReason === 'attention' ? candidate.openReason : 'restored',
     examplePhrases: normalizeExamplePhraseList(candidate.examplePhrases),
   };
@@ -312,7 +315,8 @@ const persistChats = (chats: MiniChatDescriptor[], accountScopeKey: string | nul
   try {
     window.localStorage.setItem(
       STORAGE_KEY_PREFIX + accountScopeKey,
-      JSON.stringify(filterDismissedSavedChats(chats.filter(chat => chat.openReason !== 'attention'), accountScopeKey))
+      JSON.stringify(filterDismissedSavedChats(chats.filter(chat => chat.openReason !== 'attention'), accountScopeKey)
+        .map(({ retainMinimizedBody: _retainMinimizedBody, ...chat }) => chat))
     );
   } catch {
     // Local persistence is best effort; in-memory chat state remains usable.
@@ -411,6 +415,17 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       };
     }),
   chats: [],
+  toggleChatBodies: () => set(state => {
+    if (state.chats.length === 0) return state;
+    const minimize = state.chats.some(chat => !chat.minimized);
+    const chats = state.chats.map(chat => ({
+      ...chat,
+      minimized: minimize,
+      retainMinimizedBody: minimize && (!chat.minimized || chat.retainMinimizedBody === true) ? true : undefined,
+    }));
+    persistChats(chats, state.accountScopeKey);
+    return { chats };
+  }),
   forgetRestoredChat: (accountScopeKey, chat, closed) => set(state => {
     if (state.accountScopeKey !== accountScopeKey || chat.openReason !== 'restored' ||
         !state.chats.some(current => current === chat && sameChat(current, chat))) return state;
@@ -754,7 +769,7 @@ if (typeof window !== 'undefined') {
       // writes back and ping-pongs storage between tabs indefinitely. A mounted chat
       // also keeps its openReason so a handoff is never downgraded.
       return current
-        ? { ...current, minimized: chat.minimized, returnView: chat.returnView }
+        ? { ...current, minimized: chat.minimized, retainMinimizedBody: chat.minimized ? current.retainMinimizedBody : undefined, returnView: chat.returnView }
         : chat;
     });
     if (JSON.stringify(chats) !== JSON.stringify(state.chats)) {

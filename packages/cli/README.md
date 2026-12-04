@@ -63,15 +63,123 @@ to view and control an enrolled computer.
    and tap **Take control** if prompted. Use touch gestures and the viewer
    keyboard to interact with the computer. Keep it online while you work.
 
-### Control a connected phone or simulator
+### Control an iPhone or Android phone
 
-On the computer that hosts the phone, open **Agent Settings → Equipment →
-Phones and simulators**. Connect the phone over USB, approve the host and
-phone's trust or debugging prompts, and select **Add device**. You can also
-add a compatible simulator or emulator that is already configured on the host.
-Select the registered device in the chat viewer's device menu to view it and,
-when its setup supports input, tap, swipe, or type. The viewer also offers
-device controls such as Home and Screenshot.
+Connect the phone to the computer that will host its stream. Run Aglit Computer
+Use on that computer and sign in to the same Aglit team as the viewer. The host
+needs to stay signed in, awake, and connected while you use the phone.
+
+#### iPhone and iPad
+
+1. Use a Mac with Aglit's iPhone bridge installed. The bridge needs macOS screen
+   capture permission for live video. Input additionally requires the Mac's
+   iOS developer tools and a compatible, signed WebDriverAgent runner installed
+   on that iPhone or iPad. Ask the host administrator to provision the Aglit
+   bridge and its Appium/XCUITest driver before registering the phone.
+2. Connect the unlocked phone with a USB data cable. Select the device in
+   Finder and complete the trust prompts on both the Mac and the phone.
+   [Apple's USB trust instructions](https://support.apple.com/en-us/109054)
+3. Pair the device in Xcode's device manager and enable Developer Mode on the
+   phone. Complete Apple's restart and confirmation prompts, then unlock the
+   phone. [Apple's Developer Mode instructions](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device/)
+4. On the Mac, open **Agent Settings → Equipment → Phones and simulators** and
+   choose **Add device**. Select the connected phone. You can also register it
+   with the CLI commands below.
+
+Video and input use separate services. If video plays and the phone ignores
+input, keep the phone unlocked and check Developer Mode and bridge control
+readiness on the host. The host administrator can check the exact phone's USB
+developer tunnel and WebDriverAgent session. After a disconnect or restart,
+reconnect and unlock the phone, reopen the stream, and try one harmless tap.
+Check the result before repeating an action.
+
+#### Android
+
+1. Install [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)
+   on the host. Aglit uses the host's authorized Android Debug Bridge (ADB)
+   connection and a compatible Aglit-configured scrcpy encoder for live video.
+   If the host can see the phone but the stream cannot start, check the
+   encoder installation on that host.
+2. Turn on **Developer options → USB debugging** on the phone. Connect it with
+   a USB data cable, unlock it, and accept the debugging key for the host.
+   Run `adb devices -l` on the host. The phone should show status `device`.
+   For `unauthorized`, complete the prompt on the phone. For `offline`, check
+   the cable and reconnect. [Android's ADB setup instructions](https://developer.android.com/tools/adb#Enabling)
+3. Add the phone from **Agent Settings → Equipment → Phones and simulators**,
+   or use the CLI below. On Windows, check the manufacturer's USB driver if
+   the phone does not appear in ADB.
+
+#### Register and verify either phone
+
+Run these commands on the phone's host, using the CLI for the Aglit environment
+that owns the device.
+
+```sh
+aglit devices discover --json
+aglit devices register DEVICE_ID --json
+aglit devices attached --json
+```
+
+Use the Aglit `deviceId` from discovery. In the Console, select the same
+employee and phone in the chat viewer's **Device** menu. Open the stream full
+screen if you need more room. If prompted, select **Take control**. Verify one
+tap, type a few characters in an empty field without submitting them, and drag
+on a scrollable screen. The phone should visibly respond to each action. The
+viewer toolbar shows the device buttons your phone supports. To remove the
+assignment, use `aglit devices detach DEVICE_ID` on its host.
+
+You can also register an existing iOS simulator or Android emulator. It needs
+its own compatible input driver before it can accept typing or gestures.
+
+### Device SPI
+
+The Device SPI lets you register a native control app as a device. Use a vendor
+app such as Bambu Studio, or build a control UI and open it in a dedicated native
+browser window on the host. Your app handles the actual device operations. Aglit
+supplies the live viewer, access checks, pointer and keyboard forwarding, and
+any toolbar actions you declare. It sends input to the exact registered window.
+
+1. On the original computer, open the device's control window and run
+   `aglit devices interfaces --json`. Copy its exact `app_id` and `window_id`
+   from the result. On macOS, allow screen capture and Accessibility for Aglit
+   Computer Use when prompted.
+2. Save a descriptor like the one below as `device.json`. Keep `device_key`
+   stable for that device on this computer. Use `printer` or `peripheral` for
+   `kind`. Replace the example window ID with the observed window ID.
+
+   ```json
+   {
+     "device_key": "bambu-studio",
+     "display_name": "Bambu Studio",
+     "kind": "printer",
+     "app_id": "com.bambulab.bambu-studio",
+     "window_id": "12345",
+     "control_interface": {
+       "inputs": ["click", "drag", "scroll", "type", "key"],
+       "actions": []
+     }
+   }
+   ```
+
+3. Run `aglit devices register --file device.json --json` and confirm the
+   device in `aglit devices attached --json`. Select it from the viewer's
+   **Device** menu. Verify its picture and each declared input on a harmless
+   control. For a printer, use a status view or an empty workspace.
+4. If the app relaunches with a different window ID, run `devices interfaces`
+   again and register the new window ID with the same `device_key`.
+
+| Declare | Aglit forwards |
+| --- | --- |
+| `click`, `drag`, `scroll` | Clicks, completed drags, and scrolling in the control window |
+| `mouseDown`, `mouseDrag`, `mouseUp` | The full held-pointer sequence for live dragging. Declare all three to use it. |
+| `focus`, `move` | Focus and pointer tracking where supported by the control surface |
+| `type`, `key`, `clipboard` | Text entry, key presses, and clipboard updates |
+
+Declare only inputs the window handles. A custom toolbar action requires
+`key` in `inputs` and an event with `type: "key"` and the shortcut your app
+handles. For example, if your own app uses F5 to refresh its status panel, use
+`{"id":"refresh","label":"Refresh status","icon":"refresh","event":{"type":"key","key":"F5"}}`
+in `actions`. The icon labels the action. Your app implements the shortcut.
 
 ## Shared project folders
 

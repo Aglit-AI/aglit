@@ -1,13 +1,13 @@
 import type { Ref } from 'react';
 import type { SessionTodoItem } from '@aglit-ai/types';
 import { useTypedTranslation } from '@/i18n';
+import type { TaskCompletionStatus } from '../../../utils/persistedTaskTitle';
 import { TaskCompletionIndicator } from '../../tasks/TaskCompletionIndicator';
 
-export function TodoChecklistButton({ todos, taskId, taskCancelled, humanCompletedAt, completionPending, onClick, sizeClass, iconSize, buttonRef, expanded }: {
+export function TodoChecklistButton({ todos, taskId, taskCompletionStatus, completionPending, onClick, sizeClass, iconSize, buttonRef, expanded }: {
   todos?: readonly SessionTodoItem[];
   taskId?: string;
-  taskCancelled?: boolean;
-  humanCompletedAt?: string;
+  taskCompletionStatus?: TaskCompletionStatus;
   completionPending?: boolean;
   onClick: () => void;
   sizeClass: string;
@@ -35,8 +35,7 @@ export function TodoChecklistButton({ todos, taskId, taskCancelled, humanComplet
     >
       <TaskCompletionIndicator
         taskId={taskId}
-        taskCancelled={taskCancelled}
-        humanCompletedAt={humanCompletedAt}
+        taskCompletionStatus={taskCompletionStatus}
         completionPending={completionPending}
         progress={todoProgress}
         sizeClass={sizeClass}

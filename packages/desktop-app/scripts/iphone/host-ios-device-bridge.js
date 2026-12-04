@@ -147,7 +147,16 @@ const appiumIphoneBackend = new AppiumIphoneBackend({
   bootstrapWda: async (udid, readStatus) => {
     // Mount once when starting/recovering WDA, never before each warm input.
     await mountDeveloperImage(udid);
-    return await withWdaRunner(udid, () => ({ ok: true }), '', readStatus);
+    const result = await withWdaRunner(udid, () => ({ ok: true }), '', readStatus);
+    if (!result.ok && !result.pending) {
+      // WDA startup diagnostics contain developer-tool details, never input payloads.
+      console.warn('[host-ios-device-bridge] WebDriverAgent startup failed', {
+        error: result.error,
+        status: result.lastStatus?.error,
+        launcher: result.stderr?.split('\n').map(line => line.trim()).filter(Boolean).slice(-3),
+      });
+    }
+    return result;
   },
 });
 
@@ -1566,16 +1575,22 @@ function pythonBin() {
   return fs.existsSync(candidate) ? candidate : '/usr/bin/python3';
 }
 
-async function getWdaRsdArguments(udid) {
-  const entries = (await readPymobiledeviceTunnelMap())?.[udid];
+function exactUsbDeveloperTunnel(tunnels, udid) {
+  const entries = tunnels?.[udid];
   const usb = Array.isArray(entries)
     ? entries.filter(entry => entry.interface === `usbmux-${udid}-USB` || entry.interface === `usbmux-${udid}`)
     : [];
-  if (usb.length !== 1 || net.isIP(usb[0]['tunnel-address']) !== 6 ||
-      !Number.isInteger(usb[0]['tunnel-port']) || usb[0]['tunnel-port'] < 1 || usb[0]['tunnel-port'] > 65535) {
+  const entry = usb[0];
+  if (usb.length !== 1 || net.isIP(entry['tunnel-address']) !== 6 ||
+      !Number.isInteger(entry['tunnel-port']) || entry['tunnel-port'] < 1 || entry['tunnel-port'] > 65535) {
     return null;
   }
-  return ['--rsd', usb[0]['tunnel-address'], String(usb[0]['tunnel-port'])];
+  return entry;
+}
+
+async function getWdaRsdArguments(udid) {
+  const endpoint = exactUsbDeveloperTunnel(await readPymobiledeviceTunnelMap(), udid);
+  return endpoint ? ['--rsd', endpoint['tunnel-address'], String(endpoint['tunnel-port'])] : null;
 }
 
 async function readWdaRunnerStatus(udid, readStatus) {
@@ -4623,7 +4638,19 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (req.method === 'GET' && url.pathname === '/devices') {
-      sendJson(res, 200, await listDevices());
+      const inventory = await listDevices();
+      if (url.searchParams.get('includeControl') === '1' && inventory.ok) {
+        const tunnels = await readPymobiledeviceTunnelMap();
+        await Promise.all(inventory.devices.map(async device => {
+          if (!exactUsbDeveloperTunnel(tunnels, device.udid)) {
+            device.controlState = 'tunnel-unavailable';
+            return;
+          }
+          const control = await appiumIphoneBackend.checkReadiness(device.udid);
+          device.controlState = control.state;
+        }));
+      }
+      sendJson(res, 200, inventory);
       return;
     }
     if (req.method === 'GET' && url.pathname === '/status') {

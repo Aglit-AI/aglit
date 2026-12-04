@@ -224,6 +224,8 @@ async def single():
     await handle(envelope, single_reply)
 async def serve():
     load()
+    wire.write('{"ready":true}\n')
+    wire.flush()
     if sys.platform == 'win32':
         # The stdin pipe inherited from Node cannot be read by the Windows proactor.
         # Keep the blocking read off the loop so requests and cancellations still multiplex.

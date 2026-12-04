@@ -7,7 +7,7 @@ $defs:
       action:
         type: string
         const: update
-        description: Update an existing employee task in the authenticated team. Reporting lines do not restrict task updates. Record completion only after inspecting the original acceptance evidence.
+        description: Update an existing employee task in the authenticated team. Reporting lines do not restrict task updates. Leave finished work ready for review. Record completion only when an authorized person explicitly requests closure and the original evidence has been checked.
       employee_id:
         type: string
         minLength: 1
