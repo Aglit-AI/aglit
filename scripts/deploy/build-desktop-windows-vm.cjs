@@ -135,7 +135,8 @@ function admit(directory, source) {
   };
   verifyInputs();
   return {
-    manifest: { from:file, to:manifestName },
+    // The ASAR file walker starts at a directory, even for one file.
+    manifest: { from: directory, to: ".", filter: [manifestName] },
     resources: names.map(to => ({ from:path.join(resourceRoot,to),to })),
     verifyInputs,
     verifyCopiedResources: verifyResources,
