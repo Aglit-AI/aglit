@@ -2,7 +2,7 @@ import { checkTeamEmailAccess } from '../auth/team-email-access';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { InvitationRuntimeInput } from './invitation-conversation-runtime';
 import { invitationTeam } from './invitation-conversation-runtime';
-import { buildTeamWelcomeEmail } from '../../../../../public-api/src/worker/team-welcome-email';
+import { buildLegacyTeamWelcomeEmail } from '../../../../../public-api/src/worker/team-welcome-email';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import type { components } from '../../../../../types/src/generated/invitation-runtime-api';
 
@@ -21,7 +21,7 @@ export async function sendInvitationEmail(
   const team = invitationTeam(input);
   if (!team?.managerMailboxEmail)
     return { delivery: 'failed', error: 'The team manager has no assigned sender mailbox.' };
-  const message = buildTeamWelcomeEmail(
+  const message = buildLegacyTeamWelcomeEmail(
     team,
     {
       email: input.recipientEmail,
@@ -96,15 +96,7 @@ export async function sendInvitationEmail(
   }
   // After dispatch, a lost response or server failure is uncertain, never safely retryable.
   try {
-    const response = await deps.fetch(
-      'https://gmail.googleapis.com/gmail/v1/users/me/messages/send',
-      {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ raw: Buffer.from(message.raw, 'utf8').toString('base64url') }),
-        signal: AbortSignal.timeout(30000),
-      }
-    );
+    const response = await postGmailMessage(token, message.raw, 30_000, deps.fetch);
     if (!response.ok)
       return {
         delivery: response.status >= 500 ? 'uncertain' : 'failed',
@@ -125,4 +117,20 @@ export async function sendInvitationEmail(
       error: 'Gmail invitation delivery response was interrupted; check delivery before retrying.',
     };
   }
+}
+
+/** Send an already-authorized MIME message through the current Gmail account. */
+export function postGmailMessage(
+  accessToken: string,
+  mime: string,
+  timeoutMs: number,
+  request: typeof fetch = fetch
+): Promise<Response> {
+  return request('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+    method: 'POST',
+    redirect: 'error',
+    headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ raw: Buffer.from(mime, 'utf8').toString('base64url') }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
 }
