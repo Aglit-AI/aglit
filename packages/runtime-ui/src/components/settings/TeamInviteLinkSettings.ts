@@ -41,7 +41,6 @@ export function mountTeamInviteLink(host: HTMLElement, team: Team, signal: Abort
     append(enabled, toggle, document.createTextNode(' Enable invite link'));
     const patterns = el('textarea');
     patterns.rows = 4;
-    patterns.placeholder = 'person@example.com\n@example.org';
     const patternLabel = el('label');
     append(patternLabel, document.createTextNode('Allowed emails and domains'), patterns);
     const save = el('button', 'Save');
