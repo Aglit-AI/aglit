@@ -17,7 +17,10 @@ function validateRouting(value,name){
  // Accept the retired selector in existing operator files. It no longer changes routing.
  if(name==='wrangler.toml'&&value&&Object.hasOwn(value,'hostedRelayDeviceId'))keys.push('hostedRelayDeviceId');
  if(name==='wrangler.toml'&&value&&Object.hasOwn(value,'relayDeviceIds'))keys.push('relayDeviceIds');
- closed(value,keys);need(value.ports&&typeof value.ports==='object'&&!Array.isArray(value.ports)&&Array.isArray(value.bindings)&&Array.isArray(value.sites)&&Array.isArray(value.routes));
+ if(name==='wrangler.toml'&&value&&Object.hasOwn(value,'relayByDefault'))keys.push('relayByDefault');
+ closed(value,keys);
+ if(keys.includes('relayByDefault'))need(typeof value.relayByDefault==='boolean');
+ need(value.ports&&typeof value.ports==='object'&&!Array.isArray(value.ports)&&Array.isArray(value.bindings)&&Array.isArray(value.sites)&&Array.isArray(value.routes));
  const relayIds=value.relayDeviceIds ?? [];
  need(Array.isArray(relayIds)&&relayIds.length<=32&&relayIds.every(device=>typeof device==='string'&&id.test(device))&&new Set(relayIds).size===relayIds.length);
  const ids=Object.keys(value.ports);
@@ -35,9 +38,12 @@ function deploymentConfiguration(name,sourceBytes,packageRoot,env=process.env){
  const setup=readSetup(env),routing=validateRouting(setup.value.workers[name],name);
  const main=validateRouting(setup.value.workers['wrangler.toml'],'wrangler.toml');
  const relayDeviceIds=main.relayDeviceIds ?? [];
+ // Every Worker must make the same choice even if it only binds a subset of tunnels.
+ const relayFallback=main.relayByDefault ? {tunnelDeviceIds:[...new Set(Object.entries(setup.value.workers)
+  .flatMap(([worker, entry])=>Object.keys(validateRouting(entry,worker).ports)))].sort()} : undefined;
  need(!(config.vpc_networks||[]).some(v=>v.binding?.startsWith('DEVICE_VPC_'))&&!config.vars.AGLIT_PRIVATE_DEVICE_PORTS&&!Object.hasOwn(config.vars,'AGLIT_PRIVATE_DEVICE_ROUTES'));
- config.vars={...config.vars,AGLIT_PRIVATE_DEVICE_ROUTES:{ports:routing.ports,relayDeviceIds},AGLIT_HOSTED_SITES:routing.sites};
- if(relayDeviceIds.length){
+ config.vars={...config.vars,AGLIT_PRIVATE_DEVICE_ROUTES:{ports:routing.ports,relayDeviceIds,...(relayFallback?{relayFallback}:{})},AGLIT_HOSTED_SITES:routing.sites};
+ if(relayDeviceIds.length||relayFallback){
   const bindings=config.durable_objects?.bindings ?? [];
   need(!bindings.some(binding=>binding.name==='AGLIT_HOSTED_RELAY'));
   const relay={name:'AGLIT_HOSTED_RELAY',class_name:'HostedRelayState',

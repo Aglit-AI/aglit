@@ -30,8 +30,7 @@ async function main(){
  if(!['relay','tailscale','custom'].includes(provider))throw Error('invalid_device_ingress');
  const relayDeviceIds=source.relayDeviceIds??[];
  if(!Array.isArray(relayDeviceIds)||relayDeviceIds.length>32||new Set(relayDeviceIds).size!==relayDeviceIds.length||
-    !relayDeviceIds.every(id=>typeof id==='string'&&/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(id))||
-    (provider==='relay'&&!relayDeviceIds.length))throw Error('invalid_device_ingress');
+    !relayDeviceIds.every(id=>typeof id==='string'&&/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(id)))throw Error('invalid_device_ingress');
  checkOrangeEngine();
  if(provider==='custom'&&typeof source.deviceApiOrigin!=='string')throw Error('invalid_device_ingress');
  let origin;
@@ -46,6 +45,7 @@ async function main(){
  if(source.environment!==undefined){if(!['production','staging','development'].includes(source.environment))throw Error('invalid_server_config');vars.ENVIRONMENT=source.environment;}
  vars.AGLIT_DEVICE_TRANSPORT_PROVIDER=provider;
  if(relayDeviceIds.length)vars.AGLIT_PRIVATE_DEVICE_ROUTES={relayDeviceIds};
+ else if(provider==='relay')vars.AGLIT_PRIVATE_DEVICE_ROUTES={relayFallback:{tunnelDeviceIds:[]}};
  if(provider==='relay')vars.AGLIT_DEVICE_TRANSPORT='private';
  const classification=JSON.parse(fs.readFileSync(path.join(__dirname,'build-classification.json'),'utf8'));
  if(classification.version!==1||typeof classification.qualificationOnly!=='boolean'||classification.qualificationOnly&&!['development','staging'].includes(vars.ENVIRONMENT))throw Error('invalid_server_config');
