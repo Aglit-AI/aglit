@@ -298,7 +298,7 @@ async function main() {
     return;
   }
   if (command === 'ssh') {
-    const result = await require('../src/ssh.cjs').sshCommand(control,email,values,modelQuestion);
+    const result = await require('../src/ssh.cjs').sshCommand(control,email,values,interactive ? ui.projectAccessCode : undefined);
     if (['on','off','status','list'].includes(email)) { ui.result(result); ui.finish('SSH settings'); }
     return;
   }
