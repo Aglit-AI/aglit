@@ -551,7 +551,14 @@ function createExternalNodeService(deps,options){
   }
   async function readNativeCliAcceptanceProjection(input){
     closed(input,['runId','sourceCommit']);if(!uuid.test(input.runId||'')||!/^[a-f0-9]{40}$/.test(input.sourceCommit||''))throw Error('Invalid native CLI acceptance input');
-    init();const rows=index.active.map(readRow).filter(row=>row.runId===input.runId&&row.sourceCommit===input.sourceCommit&&row.kind==='command'&&(['deploy','deploy:verify-production'].includes(row.command)&&row.packagePath==='packages/cli'||require('./pipeline-cli-origin-acceptance.cjs').isPublicationCommand(row.packagePath,row.command)));
+    init();
+    // Queued rows share the run and commit, but only the running command has native custody.
+    const { isPublicationCommand } = require('./pipeline-cli-origin-acceptance.cjs');
+    const rows = index.active.map(readRow).filter(row =>
+      row.runId === input.runId && row.sourceCommit === input.sourceCommit && row.kind === 'command' &&
+      row.status === 'running' && row.executionStarted === true && row.closureConfirmed !== true &&
+      (row.packagePath === 'packages/cli' && ['deploy', 'deploy:verify-production'].includes(row.command) ||
+        isPublicationCommand(row.packagePath, row.command)));
     if(rows.length!==1)throw Error('Unique original native CLI promotion unavailable');const row=rows[0],grant=authorization(row.authorizationId);
     async function current(){
       const fresh=readRow(row.id);verify(authorization(row.authorizationId),row.verified);
