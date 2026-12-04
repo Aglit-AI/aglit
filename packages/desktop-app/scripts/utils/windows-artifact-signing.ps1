@@ -139,12 +139,31 @@ $credentialOptions = @{
 }
 try {
   if ($AzurePowerShellPrincipal) {
-    $env:PSModulePath = (@($env:PSModulePath) + @($roots)) -join ';'
-    $context = Get-AzContext
-    if ($context.Account.Type -ne 'ServicePrincipal' -or
-        "$($context.Tenant.Id)/$($context.Account.Id)" -ne $AzurePowerShellPrincipal) {
-      throw 'The runner Azure PowerShell context does not match the approved signing principal'
+    # The signing client launches PowerShell separately and needs the PS 7
+    # SecureString API when reading an access token from modern Az.Accounts.
+    $powerShell = @(
+      (Join-Path $env:LOCALAPPDATA 'Aglit\ArtifactSigning\PowerShell\pwsh.exe'),
+      (Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe')
+    ) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if (!$powerShell) { throw 'Install Microsoft PowerShell 7 on the Artifact Signing runner' }
+    $powerShellSignature = Get-AuthenticodeSignature -LiteralPath $powerShell
+    if ($powerShellSignature.Status -ne 'Valid' -or
+        $powerShellSignature.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'Microsoft Corporation') {
+      throw 'The runner PowerShell 7 executable requires a valid Microsoft signature'
     }
+    $env:Path = "$(Split-Path -Parent $powerShell);$env:Path"
+    $env:PSModulePath = (@($env:PSModulePath) + @($roots)) -join ';'
+    $env:AGLIT_EXPECTED_SIGNING_PRINCIPAL = $AzurePowerShellPrincipal
+    $checkContext = @'
+$ErrorActionPreference = 'Stop'
+Import-Module Az.Accounts
+$context = Get-AzContext
+if ($context.Account.Type -ne 'ServicePrincipal' -or
+    "$($context.Tenant.Id)/$($context.Account.Id)" -ne $env:AGLIT_EXPECTED_SIGNING_PRINCIPAL) { exit 1 }
+'@
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($checkContext))
+    & $powerShell -NoProfile -NonInteractive -EncodedCommand $encoded
+    if ($LASTEXITCODE -ne 0) { throw 'The runner Azure PowerShell context does not match the approved signing principal' }
     $credentialOptions.ExcludeEnvironmentCredential = $true
   } else {
     Set-EnvironmentSigningCredential $CredentialTarget
@@ -157,5 +176,5 @@ try {
     if ($s.Status -ne 'Valid') { throw "Signing did not produce a valid signature ($($s.Status)): $file" }
   }
 } finally {
-  Remove-Item Env:AZURE_CLIENT_SECRET, Env:AZURE_CLIENT_ID, Env:AZURE_TENANT_ID -ErrorAction SilentlyContinue
+  Remove-Item Env:AZURE_CLIENT_SECRET, Env:AZURE_CLIENT_ID, Env:AZURE_TENANT_ID, Env:AGLIT_EXPECTED_SIGNING_PRINCIPAL -ErrorAction SilentlyContinue
 }
