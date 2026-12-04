@@ -1,4 +1,5 @@
-import { retiredEnrollment } from './team-access-catalog';
+import { retiredEnrollment, retiredEnrollments } from './team-access-catalog';
+import { MAX_ENROLLMENT_RETIREMENT_BATCH } from './team-access-catalog-shared';
 import type { TeamAccessEnv } from './team-access-state';
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { createHash, createPublicKey } from 'node:crypto';
@@ -34,8 +35,9 @@ export async function hasPublishedComputer(env: ComputerIdentityEnv, deviceId: s
   return (await env.SCOPED_REMOTE_DEVICES?.get(computerKey(deviceId), { type: 'text', cacheTtlBypass: true } as any)) != null;
 }
 
-/** Public keys are enrolled by the authenticated owner, never by a signed request itself. */
-export async function enrolledComputerIdentity(env: ComputerIdentityEnv, deviceId: string, options: { requireEnabled?: boolean } = {}): Promise<ComputerIdentity | undefined> {
+type IdentityOptions = { requireEnabled?: boolean };
+
+async function readComputerIdentity(env: ComputerIdentityEnv, deviceId: string, options: IdentityOptions): Promise<ComputerIdentity | undefined> {
   if (isProjectPhoneDeviceId(deviceId)) return;
   const row = await env.SCOPED_REMOTE_DEVICES?.get<ComputerIdentity & { enabled?: boolean }>(
     computerKey(deviceId), { type: 'json', cacheTtlBypass: true } as any);
@@ -45,7 +47,34 @@ export async function enrolledComputerIdentity(env: ComputerIdentityEnv, deviceI
   if (options.requireEnabled && (row.enabled !== true || row.publicKey.trim().length < 256 || row.publicKey.length > 16384 ||
       !/^-----BEGIN PUBLIC KEY-----[\r\nA-Za-z0-9+/=]+-----END PUBLIC KEY-----$/.test(row.publicKey.trim()))) return;
   if (options.requireEnabled && !rsaKeyMatchesFingerprint(row.publicKey, row.publicKeyFingerprint)) return;
-  if (env.TEAM_ACCESS_STATE && await retiredEnrollment(env, row.ownerUserId, deviceId, row.publicKeyFingerprint)) return;
   return { deviceId, publicKey: options.requireEnabled ? row.publicKey.trim() : row.publicKey, publicKeyFingerprint: row.publicKeyFingerprint,
     ownerUserId: row.ownerUserId, ownerEmail: row.ownerEmail };
+}
+
+/** Public keys are enrolled by the authenticated owner, never by a signed request itself. */
+export async function enrolledComputerIdentity(env: ComputerIdentityEnv, deviceId: string, options: IdentityOptions = {}) {
+  const identity = await readComputerIdentity(env, deviceId, options);
+  if (identity && env.TEAM_ACCESS_STATE &&
+      await retiredEnrollment(env, identity.ownerUserId, deviceId, identity.publicKeyFingerprint)) return;
+  return identity;
+}
+
+/** Keep the original order and check every present identity in a fresh, bounded batch. */
+export async function enrolledComputerIdentities(env: ComputerIdentityEnv, deviceIds: readonly string[], options: IdentityOptions = {}) {
+  const result: (ComputerIdentity | undefined)[] = [];
+  for (let offset = 0; offset < deviceIds.length; offset += MAX_ENROLLMENT_RETIREMENT_BATCH) {
+    const ids = deviceIds.slice(offset, offset + MAX_ENROLLMENT_RETIREMENT_BATCH);
+    const rows = await Promise.all(ids.map(id => readComputerIdentity(env, id, options)));
+    if (!env.TEAM_ACCESS_STATE) {
+      result.push(...rows);
+      continue;
+    }
+    const present = rows.filter((row): row is ComputerIdentity => row !== undefined);
+    const retirements = await retiredEnrollments(env, present);
+    let index = 0;
+    for (const row of rows) {
+      result.push(row && retirements[index++] === null ? row : undefined);
+    }
+  }
+  return result;
 }

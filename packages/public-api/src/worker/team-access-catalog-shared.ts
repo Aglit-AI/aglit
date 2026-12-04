@@ -19,3 +19,6 @@ export type TeamDefinition = {
   deviceIds: string[];
   initialAdmins: string[];
 };
+
+export type EnrollmentRetirementLookup = { ownerUserId: string; deviceId: string; publicKeyFingerprint: string };
+export const MAX_ENROLLMENT_RETIREMENT_BATCH = 50;
