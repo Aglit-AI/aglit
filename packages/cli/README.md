@@ -255,8 +255,9 @@ Save a JSON array of the exact Aglit `deviceId` values from
 (`chmod 600` on macOS), then restart Desktop through its normal launcher.
 
 Only assigned iOS simulators and Android emulators on that computer are
-eligible. Viewers need Desktop control permission on that computer. The owning
-account performs registration and attachment changes. To stop sharing a simulator, remove its ID and restart Desktop.
+eligible. Existing Desktop access determines whether a viewer can view or
+control the simulator. The owning account performs registration and attachment
+changes. To stop sharing a simulator, remove its ID and restart Desktop.
 On older Desktop builds, open attached simulators using the owning account.
 
 ### Device SPI
@@ -311,12 +312,12 @@ stable for that device on this computer. Use `printer` or `peripheral` for
 If the app relaunches with a different window ID, run `devices interfaces`
 again and register the new window ID with the same `device_key`.
 
-- `click`, `drag` and `scroll` forward clicks, completed drags and scrolling.
-- `mouseDown`, `mouseDrag` and `mouseUp` forward a held-pointer sequence.
-  Declare all three to receive individual pointer events.
-- `focus` and `move` forward focus and pointer tracking where supported.
-- `type`, `key` and `clipboard` forward text entry, key presses and
-  clipboard updates.
+| Declare | Aglit forwards |
+| --- | --- |
+| `click`, `drag`, `scroll` | Clicks, completed drags, and scrolling in the control window |
+| `mouseDown`, `mouseDrag`, `mouseUp` | A held-pointer sequence for adapters that need individual pointer events. Declare all three. |
+| `focus`, `move` | Focus and pointer tracking where supported by the control surface |
+| `type`, `key`, `clipboard` | Text entry, key presses, and clipboard updates |
 
 Declare only inputs the window handles. When a registered app declares both
 `click` and `drag`, the viewer uses completed gestures. For an adapter that
@@ -519,10 +520,10 @@ connected by `aglit browser setup`. An agent's terminal uses the automation
 profile, so tabs the agent opens afterwards are already signed in. Set
 `AGLIT_CONSOLE_BROWSER=automation` or `default` to choose.
 
-With no flags it opens this computer. Use `--device` for an enrolled computer,
-`--employee` for an employee’s default device view, or both flags for a
-specific device assigned to that employee. The usual device access checks
-apply to the selected target.
+With no flags it opens this computer. Use `--employee` to open an employee on
+the enrolled computer. When Desktop signs in with a computer credential,
+`--device` must match that computer. Sign in to the Console on your own device
+to switch between computers you can access.
 
 ### Access
 
@@ -692,12 +693,14 @@ aglit teams enroll --team TEAM_ID --codes-file team-codes.json
 ```
 
 `aglit teams list` shows the account's memberships. At initial registration,
-a new computer joins Personal Team. Create teams, move computers, and invite
-members from Teams after signing in to Aglit on your own device. Sign out of
-Google and any other accounts you want to keep private on shared computers.
+a new computer joins Personal Team. To create a team, move a computer, or
+invite someone, sign in on your own device and open Teams in the web or mobile
+app. Sign out of Google and any other accounts you want to keep private on
+shared computers.
 
-For enrollment, request a security code, then save the selected computer ID
-and its code in a private JSON file.
+Use enrollment to verify this computer's access to its assigned team. Request a
+security code, then save the selected computer ID and its code in a private
+JSON file.
 
 #### Team roles and permissions
 
