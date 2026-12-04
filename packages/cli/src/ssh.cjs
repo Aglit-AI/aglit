@@ -16,7 +16,7 @@ async function setupSsh(control, ui) {
   return status;
 }
 
-async function sshCommand(control, command, values, question, input, authentication) {
+async function sshCommand(control, command, values, question, input, authentication, foreground = Boolean(question)) {
   if (command === 'list') return control('ssh-discover');
   if (['on','off'].includes(command)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
   if (command === 'status') return control('ssh-status');
@@ -42,7 +42,7 @@ async function sshCommand(control, command, values, question, input, authenticat
     throw Error('SSH-based SMB mounting requires macOS. On Windows, use project Sync to mount a registered project.');
   const endpoint = {
     device_id: command,
-    ...(projectId ? { project_id: projectId, ...(question ? { foreground: 'true' } : {}) } : {}),
+    ...(projectId ? { project_id: projectId, ...(foreground ? { foreground: 'true' } : {}) } : {}),
     ...(port === undefined ? {} : { purpose: 'smb3' }),
   };
   let connection = await control('ssh-connect', { ...endpoint, ...authentication });

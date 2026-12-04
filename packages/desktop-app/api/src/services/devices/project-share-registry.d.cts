@@ -24,7 +24,7 @@ export class ProjectShareRegistry {
   configure(scope: FolderSyncScope, folders: import('@aglit-ai/types').RuntimeApi.FolderSyncFolder[]): Promise<import('@aglit-ai/types').RuntimeApi.FolderSyncFolderView[]>;
   list(scope: FolderSyncScope): Promise<import('@aglit-ai/types').RuntimeApi.FolderSyncFolderView[]>;
   rebind(scope: FolderSyncScope, folderId: string, target: string): Promise<{source:string;recovery?:string}>;
-  run(scope: FolderSyncScope, folderId: string, authentication?: { challenge_id: string; code: string }, resolvePaths?: string[]): Promise<void>;
+  run(scope: FolderSyncScope, folderId: string, authentication?: { challenge_id: string; code: string }, resolvePaths?: string[], foreground?: boolean): Promise<void>;
   pauseForUpdate(): void;
   readonly activeTransfers: number;
   start(): void;

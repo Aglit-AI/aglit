@@ -188,7 +188,7 @@ export class SshTunnelService {
     return this.incoming.claim(JSON.stringify([email, sessionId]), tunnelId);
   }
   async mountWindowsProject(record: import('../devices/project-share-registry.cjs').FolderSyncRecord,
-      authentication?: {challenge_id:string; code:string}) {
+      authentication?: {challenge_id:string; code:string}, foreground = false) {
     const group = record.folder.account_group_id, source = record.folder.source;
     if (process.platform !== 'win32' || !group || !source || record.folder.role !== 'follow')
       throw Error('Registered Windows project required');
@@ -210,7 +210,7 @@ export class SshTunnelService {
     const deps = {...privateAccountDeviceChannel(this.storage, source), nativeDeviceOnly:true, origin:getPublicApiBaseUrl(), consoleOrigin:getAppBaseUrl(), identity,
       assertDevice:async (id:string) => { await this.assertRegisteredOwner(await identity(),id); }};
     const response = await requestPrivateDevice(deps,'openSshTunnel',
-      {purpose:'project-smb',project_id:group,client_platform:'win32'},AbortSignal.timeout(20000),authentication);
+      {purpose:'project-smb',project_id:group,client_platform:'win32'},AbortSignal.timeout(25000),authentication,{foreground});
     if (!response.ok) throw Error('Project source declined the SMB connection');
     const {tunnel_id,project} = await response.json() as {tunnel_id:string; project?:{groupId:string;user:string;password:string}};
     if (typeof tunnel_id !== 'string' || !/^[a-f0-9-]{36}$/.test(tunnel_id)) throw Error('Invalid project session');

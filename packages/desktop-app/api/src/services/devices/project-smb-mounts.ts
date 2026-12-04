@@ -6,7 +6,8 @@ import type { FolderSyncRecord } from './project-share-registry.cjs';
 
 type Authentication = { challenge_id: string; code: string };
 type Mount = { ready: Promise<string>; directory?: string; volume?: number; record: FolderSyncRecord };
-type Challenge = { message: string; challengeId?: string; consoleUrl?: string; until: number };
+type ChallengePhase = 'catalog' | 'transport';
+type Challenge = { message: string; challengeId?: string; consoleUrl?: string; phase?: ChallengePhase; until: number };
 
 export class ProjectSmbMounts {
   private mounts = new Map<string, Mount>();
@@ -35,7 +36,7 @@ export class ProjectSmbMounts {
     }
     return false;
   }
-  async open(record: FolderSyncRecord, authentication?: Authentication): Promise<string> {
+  async open(record: FolderSyncRecord, authentication?: Authentication, foreground = false): Promise<string> {
     if (!this.supports(record) || !record.folder.enabled) throw Error('Enabled SMB project required');
     const key = this.key(record);
     const existing = this.mounts.get(key);
@@ -52,17 +53,17 @@ export class ProjectSmbMounts {
         if (this.mounts.get(key) !== existing || waited >= 30_000) break;
         await new Promise(resolve => setTimeout(resolve, 1000));
       }
-      if (this.mounts.get(key) !== existing) return this.open(record, authentication);
+      if (this.mounts.get(key) !== existing) return this.open(record, authentication, foreground);
       throw Error('Project share disconnected. Open it again.');
     }
     const failure = this.status(record).failure;
-    if (failure && !authentication) throw Error(failure.message);
+    if (failure && !authentication && (!foreground || failure.challengeId)) throw Error(failure.message);
     if (authentication && authentication.challenge_id !== failure?.challengeId) throw Error('Project confirmation expired');
     this.failures.delete(key);
     if (process.platform === 'win32') {
       const ready = Promise.resolve().then(async () => {
         const {sshTunnels} = await import('../remote/ssh-tunnel-service');
-        const volume = await sshTunnels(this.storage).mountWindowsProject(record,authentication);
+        const volume = await sshTunnels(this.storage).mountWindowsProject(record,authentication,foreground);
         void volume.closed.finally(() => { if (this.mounts.get(key) === mount) this.mounts.delete(key); }).catch(() => undefined);
         mount.directory = volume.directory;
         try { mount.volume = (await stat(volume.directory)).dev; }
@@ -100,10 +101,10 @@ export class ProjectSmbMounts {
         if (this.mounts.get(key) === mount) this.mounts.delete(key);
         reject(Error('Project share closed before it was mounted'));
       });
-      child.once('message', async (message: { directory?: string; error?: string; challengeId?: string; consoleUrl?: string }) => {
+      child.once('message', async (message: { directory?: string; error?: string; challengeId?: string; consoleUrl?: string; phase?: ChallengePhase }) => {
         if (message.error) {
           this.failures.set(key, { message: message.error, challengeId: message.challengeId,
-            consoleUrl: message.consoleUrl, until: Date.now() + (message.challengeId ? 180000 : 5000) });
+            consoleUrl: message.consoleUrl, phase: message.phase, until: Date.now() + (message.challengeId ? 180000 : 5000) });
           reject(Error(message.error));
           return;
         }
@@ -126,7 +127,7 @@ export class ProjectSmbMounts {
       void stat(directory).then(volume => { mount.volume = volume.dev; }, () => undefined);
     });
     this.mounts.set(key, mount);
-    child.send({ groupId: record.folder.account_group_id, authentication });
+    child.send({ groupId: record.folder.account_group_id, authentication, foreground, phase: failure?.phase });
     return ready;
   }
 }

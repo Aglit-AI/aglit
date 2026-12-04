@@ -59,6 +59,7 @@ export async function readSshPublicKey(key: string) {
 
 type Entry = {
   project?: ProjectShareSession;
+  rawProjectStream?: true;
   pendingSshd?: { peer: net.Socket; config: string };
   pendingWindowsSshd?: string;
   id: string; binding: string; directory?: string; socket?: net.Socket; child?: ChildProcess;
@@ -161,7 +162,14 @@ export class SshTunnelStreams {
     const {id, binding} = entry;
     if (entry.socket) this.observeSocket(entry, entry.socket);
     entry.timer = setInterval(() => {
-      if (Date.now() - entry.touched > IDLE_MS) { console.warn('[SshTunnel] closing idle tunnel'); void this.close(id, binding, 'idle'); return; }
+      // A mounted raw SMB share can sit idle indefinitely and the proxy may
+      // answer WebSocket pings itself. Once claimed, follow transport closure
+      // and ongoing authorization instead of waiting for filesystem traffic.
+      if (!(entry.rawProjectStream && entry.claimed) && Date.now() - entry.touched > IDLE_MS) {
+        console.warn('[SshTunnel] closing idle tunnel');
+        void this.close(id, binding, 'idle');
+        return;
+      }
       if (!entry.checking) { entry.checking = true; void entry.assertCurrent().catch(error => {
         console.warn('[SshTunnel] closing tunnel after authorization check:', error instanceof Error ? error.message : 'unknown error');
         return this.close(id, binding, 'authorization');
@@ -193,7 +201,7 @@ export class SshTunnelStreams {
       socket = net.createConnection({ host: '127.0.0.1', port: project.port });
       await new Promise<void>((resolve,reject) => { socket!.once('connect',resolve); socket!.once('error',reject); });
       const share = project;
-      const entry: Entry = { id, binding, socket, project, closed:false, output:Buffer.alloc(0),
+      const entry: Entry = { id, binding, socket, project, rawProjectStream: true, closed:false, output:Buffer.alloc(0),
         touched:Date.now(), checking:false, timer:undefined!,
         assertCurrent:async () => { await assertCurrent(); await share.assertCurrent(); } };
       this.observe(entry);
