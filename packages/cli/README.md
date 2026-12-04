@@ -195,12 +195,17 @@ aglit devices register DEVICE_ID --json
 aglit devices attached --json
 ```
 
-In the Console, sign in with the Aglit account that owns the enrolled
-computer. Open a chat with the owning employee, choose the attached device
-from the viewer's **Device** menu, and select **Take control** if prompted.
-On releases with owner-only access for attached devices, other team members
-can see the computer but receive **Registered device access denied** when
-opening its attached device. A second registration does not change access.
+In the attachment response, find the registered ID under the owning employee’s
+`employees[].devices` array. This confirms the saved assignment. Use a fresh
+discovery result to check live availability before opening the viewer.
+
+In the Console, open a chat with the owning employee, choose the attached
+device from the viewer's **Device** menu, and select **Take control** if
+prompted. Use the account that owns the enrolled computer for physical phones
+and app-backed devices. On compatible releases, a host administrator can share
+specific simulators with people who already have access to that computer.
+Registration saves the assignment. The viewer enforces the computer's access
+policy separately.
 Confirm a live picture, tap a control, type in an empty field, and drag on a
 scrollable screen. Each action should visibly affect the phone or simulator.
 Use `aglit devices detach DEVICE_ID` to remove the assignment.
@@ -240,6 +245,19 @@ For Android, set `AGLIT_ANDROID_ADB_HOST` to the private ADB endpoint and
 `AGLIT_ANDROID_ADB_PATH` to the installed ADB client if it is outside the usual
 paths. Install the configured scrcpy encoder where Aglit runs the viewer's
 capture service. Keep ADB off public networks.
+
+To share a dedicated simulator on a compatible Desktop build, the host
+administrator creates `shared-simulators.json` in the enrolled computer's
+private Desktop profile. For a standalone production CLI installation on
+macOS, the profile is `~/Library/Application Support/Aglit Computer Use/profile`.
+Save a JSON array of the exact Aglit `deviceId` values from
+`aglit devices discover --json`. Give only the Desktop OS user access to the file
+(`chmod 600` on macOS), then restart Desktop through its normal launcher.
+
+Only assigned iOS simulators and Android emulators on that computer are
+eligible. Viewers need Desktop control permission on that computer. The owning
+account performs registration and attachment changes. To stop sharing a simulator, remove its ID and restart Desktop.
+On older Desktop builds, open attached simulators using the owning account.
 
 ### Device SPI
 
