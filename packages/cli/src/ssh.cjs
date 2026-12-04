@@ -40,7 +40,11 @@ async function sshCommand(control, command, values, question, input, authenticat
       !port || share !== undefined || user !== undefined)) throw Error('Use --smb-project PROJECT_ID with --smb-port PORT');
   if (windows && (projectId !== undefined || share !== undefined))
     throw Error('SSH-based SMB mounting requires macOS. On Windows, use project Sync to mount a registered project.');
-  const endpoint = { device_id: command, ...(projectId ? { project_id: projectId } : {}), ...(port === undefined ? {} : { purpose: 'smb3' }) };
+  const endpoint = {
+    device_id: command,
+    ...(projectId ? { project_id: projectId, ...(question ? { foreground: 'true' } : {}) } : {}),
+    ...(port === undefined ? {} : { purpose: 'smb3' }),
+  };
   let connection = await control('ssh-connect', { ...endpoint, ...authentication });
   if (connection.authentication_required) {
     if (!question || !connection.challenge_id) throw Object.assign(Error('Enter the Remote Access code in project Sync settings.'), { challengeId: connection.challenge_id, consoleUrl: connection.console_url });

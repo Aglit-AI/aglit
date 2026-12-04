@@ -238,13 +238,13 @@ export class SshTunnelService {
       } catch (error) { socket.terminate(); throw error; }
     } catch (error) { await close(); throw error; }
   }
-  async connect(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3'; project_id?: string }) {
+  async connect(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3'; project_id?: string; foreground?: 'true' }) {
     if (this.outgoing.size + this.connecting >= 4) throw Error('SSH tunnel capacity reached');
     this.connecting++;
     try { return await this.connectPrepared(input); }
     finally { this.connecting--; }
   }
-  private async connectPrepared(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3'; project_id?: string }) {
+  private async connectPrepared(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3'; project_id?: string; foreground?: 'true' }) {
     const owner = await this.owner(), status = await this.status();
     if (!status.enabled || !status.available) throw Error('Enable Anywhere Access before using private SSH');
     const localDeviceId = status.device_id;
@@ -291,7 +291,8 @@ export class SshTunnelService {
       ? { challenge_id: input.challenge_id, code: input.code } : undefined;
     const request = (operation: 'openSshTunnel' | 'closeSshTunnel', body: unknown) =>
       requestPrivateDevice(operation === 'closeSshTunnel' ? { ...deps, identity: () => identity(false) } : deps,
-        operation, body, AbortSignal.timeout(20000), authentication);
+        operation, body, AbortSignal.timeout(20000), authentication,
+        { foreground: input.foreground === 'true' && operation === 'openSshTunnel' });
     try {
       const identityFile = await createSshKey(directory, 'identity');
       const response = await request('openSshTunnel', { public_key: await readSshPublicKey(identityFile), ...(input.purpose ? { purpose: input.purpose } : {}), ...(input.project_id ? { project_id: input.project_id, client_platform: process.platform } : {}) });

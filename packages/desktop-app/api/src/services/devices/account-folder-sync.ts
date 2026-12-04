@@ -26,6 +26,10 @@ type Registry = {
   teams: { team_id: string; device_ids: string[] }[];
 };
 type Folder = RuntimeApi.FolderSyncFolder;
+type ProjectSourceVerification = {
+  foreground?: boolean;
+  authentication?: { challenge_id: string; code: string };
+};
 /** Skipped projects already reported, so a 30-second reconcile does not repeat the warning. */
 const skippedNoted=new Set<string>();
 type CatalogState = { updated: Record<string, { digest: string; at: string; group: Group }>; tombstones: Group[]; unfollowed: string[] };
@@ -174,7 +178,9 @@ export class AccountFolderSync {
   }
   /** Reads each online enrolled computer's catalog over the encrypted private device
    * channel. Returns the computers that answered; their catalogs are authoritative. */
-  private async refreshPeers(registry:Registry, sourceDeviceId?:string):Promise<Set<string>>{
+  private async refreshPeers(
+    registry: Registry, sourceDeviceId?: string, verification?: ProjectSourceVerification,
+  ): Promise<Set<string>> {
     const owner=await currentModelOwner(this.storage),own=getLocalSessionDeviceId();
     // A selected, enrolled source can answer even if presence telemetry is stale.
     const roster=await readEnrolledAccountDevices(this.storage, undefined,
@@ -192,7 +198,8 @@ export class AccountFolderSync {
           const channel=privateAccountDeviceChannel(this.storage,
             {device_id:peer.device_id,identity_fingerprint:peer.identity_fingerprint},undefined,undefined,roster);
           const response=await requestPrivateDevice({...channel,nativeDeviceOnly:true},
-            'listFolderSyncCatalog',{version:1},AbortSignal.timeout(PEER_TIMEOUT_MS));
+            'listFolderSyncCatalog', {version:1}, AbortSignal.timeout(verification?.foreground ? 25000 : PEER_TIMEOUT_MS),
+            verification?.authentication, {foreground:verification?.foreground});
           if(!response.ok){console.warn('[account-folder-sync] peer catalog refused',{peer:peer.device_id,status:response.status});await response.body?.cancel().catch(()=>undefined);continue;}
           const data:unknown=await response.json();
           if(!validCatalog(data)){console.warn('[account-folder-sync] peer catalog invalid',{peer:peer.device_id});continue;}
@@ -202,6 +209,7 @@ export class AccountFolderSync {
           if(current.ownerId!==owner.ownerId||current.sessionId!==owner.sessionId)return;
           this.peers.set(peer.device_id,{owner:owner.ownerId,groups});answered.add(peer.device_id);
         }catch(error){
+          if (verification?.foreground) throw error;
           // An offline or older computer keeps its last known catalog, but say why.
           console.warn('[account-folder-sync] peer catalog unavailable',{peer:peer.device_id,error:error instanceof Error?error.message:String(error)});
         }
@@ -494,7 +502,7 @@ export class AccountFolderSync {
       this.error=undefined;
     }).catch(error=>{this.error=error instanceof Error?error.message:'Account folder synchronization unavailable';console.warn('[account-folder-sync] reconcile failed',{error:this.error});throw error;});
   }
-  async admission(groupId:string){
+  async admission(groupId: string, verification?: ProjectSourceVerification) {
     const scope=await this.localScope();
     const findRecord=async()=>(await this.engine.records()).find(r=>r.scope.ownerId===scope.ownerId&&
       r.scope.deviceId===scope.deviceId&&r.folder.account_group_id===groupId&&r.folder.enabled);
@@ -504,8 +512,8 @@ export class AccountFolderSync {
     let group=registry.groups.find(g=>g.id===groupId);
     // Opening a saved share can race the first catalog refresh after sign-in.
     // Ask only that share's registered source before reporting it unavailable.
-    if(!group&&record.folder.role==='follow'&&record.folder.source){
-      await this.refreshPeers(registry,record.folder.source.device_id);
+    if ((!group || verification?.authentication) && record.folder.role === 'follow' && record.folder.source) {
+      await this.refreshPeers(registry, record.folder.source.device_id, verification);
       const current=await this.localScope();
       if(current.ownerId!==scope.ownerId||current.deviceId!==scope.deviceId||current.employeeId!==scope.employeeId)
         throw Error('Project account changed');

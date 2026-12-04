@@ -286,9 +286,15 @@ async function main() {
     }
   }
   if (command === 'projects-mount') {
-    const project = await control('projects-mount-source', { project_id: email });
+    const fields = { project_id: email, ...(interactive ? { foreground: 'true' } : {}) };
+    let project = await control('projects-mount-source', fields);
+    if (project.authentication_required && interactive && project.challenge_id) {
+      const code = await ui.projectAccessCode();
+      project = await control('projects-mount-source', { ...fields, challenge_id: project.challenge_id, code });
+    }
+    if (project.authentication_required) throw Error('Open this project interactively to verify Anywhere Access on its source.');
     const port = values['smb-port'] || String(await require('../src/smb-project-mount.cjs').availablePort());
-    await require('../src/ssh.cjs').sshCommand(control, project.device_id, { 'smb-project': email, 'smb-port': port }, modelQuestion);
+    await require('../src/ssh.cjs').sshCommand(control, project.device_id, { 'smb-project': email, 'smb-port': port }, interactive ? ui.projectAccessCode : undefined);
     return;
   }
   if (command === 'ssh') {
