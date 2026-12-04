@@ -569,6 +569,7 @@ export const isKeyboardCaptureEnterInputType = (inputType: string): boolean =>
 export type InteractionCoordinateSet = {
   viewport?: { x: number; y: number };
   window?: { x: number; y: number };
+  windowNormalized?: { x: number; y: number };
   display?: { x: number; y: number };
   screen?: { x: number; y: number };
 };
@@ -576,7 +577,7 @@ export type InteractionCoordinateSet = {
 export type ResolvedInteractionTarget = {
   target: { x: number; y: number } | null;
   screen: { x: number; y: number } | null;
-  coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+  coordinateSystem: WebRtcInputCoordinateSystem;
 };
 
 export type RemoteWindowInfo = {

@@ -15,16 +15,22 @@ export interface NativeWebRtcFrameTarget {
 export function assertNativeWebRtcFrameTarget(
   payload: NativeWebRtcFrameTarget,
   rtc: { sessionId: string; chatSessionId: string; employeeId?: string; streamId: string;
-    target?: Omit<NativeWebRtcFrameTarget, 'sessionId' | 'chatSessionId' | 'employeeId' | 'streamId'> } | null,
+    target?: Omit<NativeWebRtcFrameTarget, 'sessionId' | 'chatSessionId' | 'employeeId' | 'streamId'> &
+      { attachmentOwnerKey?: string; appProcessId?: number } } | null,
   deviceId: string
-): void {
+): number | undefined {
   if (!rtc || !deviceId || !rtc.employeeId ||
       payload.sessionId !== rtc.sessionId || payload.chatSessionId !== rtc.chatSessionId ||
       payload.employeeId !== rtc.employeeId || payload.streamId !== rtc.streamId) {
     throw Error('Exact native WebRTC session required');
   }
   const target = rtc.target;
-  if (!target || (target.registeredDeviceId && target.registeredDeviceId !== deviceId) ||
+  const registeredApp = Boolean(target?.registeredDeviceId &&
+    target.registeredDeviceId !== deviceId &&
+    target.streamType === 'app' && target.primaryLaptopDeviceId === deviceId &&
+    target.attachmentOwnerKey && target.appId &&
+    Number.isSafeInteger(target.appProcessId) && Number(target.appProcessId) > 0);
+  if (!target || (target.registeredDeviceId && target.registeredDeviceId !== deviceId && !registeredApp) ||
       (target.primaryLaptopDeviceId && target.primaryLaptopDeviceId !== deviceId)) {
     throw Error('Local native WebRTC target required');
   }
@@ -40,4 +46,5 @@ export function assertNativeWebRtcFrameTarget(
   } else if (!target.windowId || !/^(?:window:)?[1-9]\d*(?::\d+)?$/.test(target.windowId)) {
     throw Error('Exact native window required');
   }
+  return registeredApp ? target.appProcessId : undefined;
 }

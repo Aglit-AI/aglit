@@ -73,14 +73,27 @@ needs to stay signed in, awake, and connected while you use the phone.
 
 #### iPhone and iPad
 
-1. Use a Mac with Aglit's iPhone bridge installed. The bridge needs macOS screen
-   capture permission for live video. Input additionally requires the Mac's
-   iOS developer tools and a compatible, signed WebDriverAgent runner installed
-   on that iPhone or iPad. Ask the host administrator to provision the Aglit
-   bridge, its local USB developer tunnel, and its Appium/XCUITest driver before
-   registering the phone. The runner's signing profile must include the target
-   device and its bundle ID must match the bridge configuration.
-   [WebDriverAgent signing and provisioning](https://appium.github.io/appium-xcuitest-driver/latest/getting-started/provisioning-profile/)
+1. Use a Mac with Aglit's iPhone bridge and its signed **Aglit iPhone Video**
+   helper installed. On the Mac, grant that helper **Camera** access for USB
+   display capture. If it has never requested access, run the installed launcher
+   from the Mac desktop session and approve the prompt.
+
+   ```sh
+   "$HOME/Library/Application Support/Aglit AI/host-ios-bridge/iphone-video-capture" --authorize-capture
+   ```
+
+   Input requires the Mac's iOS developer tools, its local USB developer tunnel,
+   the bridge's Appium/XCUITest driver, and a compatible, signed WebDriverAgent
+   runner on the phone or tablet. Have the host administrator provision these
+   before registering the phone. The runner's signing profile must include the
+   target device and its bundle ID must match the bridge configuration.
+   Use pymobiledevice3 11.20.0 or a newer qualified version for recent iOS
+   releases. The bridge installer accepts the executable path in
+   `PYMOBILEDEVICE3_BIN`. If video works and the device refuses control,
+   the host administrator can reconnect the USB developer tunnel after updating
+   the client.
+   [WebDriverAgent signing and provisioning](https://appium.github.io/appium-xcuitest-driver/latest/getting-started/provisioning-profile/),
+   [pymobiledevice3 RSD compatibility fix](https://github.com/doronz88/pymobiledevice3/releases/tag/v11.20.0)
 2. Connect the unlocked phone with a USB data cable. Select the device in
    Finder and complete the trust prompts on both the Mac and the phone.
    [Apple's USB trust instructions](https://support.apple.com/en-us/109054)
@@ -89,9 +102,9 @@ needs to stay signed in, awake, and connected while you use the phone.
    phone. Enable **UI Automation** in the phone's Developer settings if your
    iOS version exposes that switch.
    [Apple's Developer Mode instructions](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device/)
-4. On the Mac, open **Agent Settings → Equipment → Phones and simulators** and
-   choose **Add device**. Select the connected phone. You can also register it
-   with the CLI commands below.
+4. In the Console, open **Employee Settings → Devices** for the owning
+   employee. Select the phone under **Phone or existing simulator**, then choose
+   **Add device**. You can also register it with the CLI commands below.
 
 Video and input use separate services. If video plays and the phone ignores
 input, keep the phone unlocked and check Developer Mode and bridge control
@@ -100,7 +113,10 @@ displays **Enter iPhone Passcode for “XCTest”** with **Enable UI Automation*
 enter the passcode directly on the phone while that prompt is open. Once it
 closes, try a new harmless tap and verify the phone responds. If the prompt keeps
 returning, have the host administrator check the USB developer tunnel and
-WebDriverAgent session for that phone. A lost session can require fresh approval.
+WebDriverAgent session for that phone. Aglit keeps a healthy control session
+available while idle and across viewer reconnects. iOS can require fresh
+approval after a phone restart, a lost USB connection, or the end of its
+automation session.
 
 #### Android
 
@@ -119,9 +135,9 @@ WebDriverAgent session for that phone. A lost session can require fresh approval
    Run `adb devices -l` on the host. The phone should show status `device`.
    For `unauthorized`, complete the prompt on the phone. For `offline`, check
    the cable and reconnect. [Android's ADB setup instructions](https://developer.android.com/tools/adb#Enabling)
-3. Add the phone from **Agent Settings → Equipment → Phones and simulators**,
-   or use the CLI below. On Windows, check the manufacturer's USB driver if
-   the phone does not appear in ADB.
+3. In **Employee Settings → Devices**, choose the phone under **Phone or
+   existing simulator** and select **Add device**, or use the CLI below. On
+   Windows, check the manufacturer's USB driver if the phone is missing in ADB.
 
 #### Register and verify either phone
 
@@ -142,7 +158,15 @@ on a scrollable screen. The phone should visibly respond to each action. The
 viewer toolbar shows the device buttons your phone supports. To remove the
 assignment, use `aglit devices detach DEVICE_ID` on its host.
 
-For an iOS simulator, boot it in Xcode on the Mac that hosts it. Set
+#### iOS Simulator and Android Emulator
+
+Create or choose a simulator in Xcode or Android Studio and start it on its host
+before opening the viewer. A VM-backed employee needs a private connection from
+its VM to the simulator's original host. Have the host administrator configure
+that connection before you register a simulator for a shared team.
+
+For an iOS simulator, boot it in Xcode on the Mac that hosts it. Install the
+[idb client and companion](https://fbidb.io/idb/installation/) on that Mac. Set
 `AGLIT_IOS_SIMULATOR_IDB_PATH` for the Aglit iOS bridge to the absolute path of
 the installed `idb` client. Set `AGLIT_IOS_SIMULATOR_COMPANIONS` to a JSON
 object mapping the simulator's uppercase UDID to its running
@@ -151,7 +175,24 @@ object mapping the simulator's uppercase UDID to its running
 be view-only. For an Android emulator, boot an existing Android Virtual Device
 in Android Studio and confirm it shows status `device` in the host's
 `adb devices -l` output. Register the simulator or emulator using its Aglit
-`deviceId` and verify the same three inputs.
+`deviceId` and verify the same three inputs. For guest-host setups, configure
+the guest to reach the intended host's iOS bridge or ADB service through the
+existing private transport. On a compatible simulator-only iOS bridge, set
+`AGLIT_HOST_IOS_BRIDGE_BIND` to the host-side VM interface,
+`AGLIT_HOST_IOS_BRIDGE_GUEST_ADDRESS` to the enrolled guest's private address,
+and `AGLIT_IOS_SIMULATOR_ALLOWED_UDIDS` to the exact IDs to share. Provision the
+same `AGLIT_HOST_IOS_BRIDGE_TOKEN` in the host and guest's private configuration.
+On a Mac without an existing Aglit iOS bridge, the administrator can install the
+simulator-only bridge from an Aglit source checkout with these settings.
+
+```sh
+node packages/desktop-app/scripts/iphone/install-host-ios-device-bridge.js --simulators-only
+```
+
+For Android, set `AGLIT_ANDROID_ADB_HOST` to the private ADB endpoint and
+`AGLIT_ANDROID_ADB_PATH` to the installed ADB client if it is outside the usual
+paths. Install the configured scrcpy encoder where Aglit runs the viewer's
+capture service. Keep ADB off public networks.
 
 ### Device SPI
 
@@ -160,6 +201,8 @@ app such as Bambu Studio, or build a control UI and open it in a dedicated nativ
 browser window on the host. Your app handles the actual device operations. Aglit
 supplies the live viewer, access checks, pointer and keyboard forwarding, and
 any toolbar actions you declare. It sends input to the exact registered window.
+On macOS, Aglit may bring that window forward to deliver pointer input to controls
+drawn by the app. Keep the window visible so the host can verify where input will land.
 
 1. On the original computer, open the device's control window and run
    `aglit devices interfaces --json`. Copy its exact `app_id` and `window_id`
@@ -193,11 +236,14 @@ any toolbar actions you declare. It sends input to the exact registered window.
 | Declare | Aglit forwards |
 | --- | --- |
 | `click`, `drag`, `scroll` | Clicks, completed drags, and scrolling in the control window |
-| `mouseDown`, `mouseDrag`, `mouseUp` | The full held-pointer sequence for live dragging. Declare all three to use it. |
+| `mouseDown`, `mouseDrag`, `mouseUp` | A held-pointer sequence for adapters that need individual pointer events. Declare all three. |
 | `focus`, `move` | Focus and pointer tracking where supported by the control surface |
 | `type`, `key`, `clipboard` | Text entry, key presses, and clipboard updates |
 
-Declare only inputs the window handles. A custom toolbar action requires
+Declare only inputs the window handles. When a registered app declares both
+`click` and `drag`, the viewer uses completed gestures. For an adapter that
+requires individual pointer events, declare the full held-pointer sequence
+instead of the completed gestures. A custom toolbar action requires
 `key` in `inputs` and an event with `type: "key"` and the shortcut your app
 handles. For example, if your own app uses F5 to refresh its status panel, use
 `{"id":"refresh","label":"Refresh status","icon":"refresh","event":{"type":"key","key":"F5"}}`

@@ -145,13 +145,13 @@ export function createNativeWebRtcVideoTransport(resolveExecutable: () => string
     p.registeredDeviceId, p.primaryLaptopDeviceId, p.displayId, p.windowId, p.appId,
     p.captureSpeakerAudio === true, p.excludeCursor === true,
   ]);
-  return async (payload: Request, event: IpcMainInvokeEvent, assertAuthorized: () => void) => {
+  return async (payload: Request, event: IpcMainInvokeEvent, assertAuthorized: () => number | undefined) => {
     const requestTarget = scope(payload);
     if (payload.operation === 'start') {
-      assertAuthorized();
+      const ownerProcessId = assertAuthorized();
       if (captures.size >= 64) throw Error('Screen Control video viewer capacity reached');
       const target = captureTarget(payload);
-      const sourceKey = JSON.stringify([target, payload.appId ?? null]);
+      const sourceKey = JSON.stringify([target, payload.appId ?? null, ownerProcessId ?? null]);
       let source = sources.get(sourceKey);
       if (!source || source.ended) {
         if ([...sources.values()].filter(value => !value.ended).length >= 4)

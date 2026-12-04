@@ -25,6 +25,8 @@ const bindHost = process.env.AGLIT_HOST_IOS_BRIDGE_BIND || (simulatorsOnly ? '12
 const port = process.env.AGLIT_HOST_IOS_BRIDGE_PORT || '51873';
 const bridgeToken = process.env.AGLIT_HOST_IOS_BRIDGE_TOKEN ||
   (simulatorsOnly ? require('node:crypto').randomBytes(32).toString('hex') : '');
+const simulatorGuestAddress = process.env.AGLIT_HOST_IOS_BRIDGE_GUEST_ADDRESS || '';
+const simulatorAllowedUdids = process.env.AGLIT_IOS_SIMULATOR_ALLOWED_UDIDS || '';
 const videoCaptureBindings =
   argumentValue('--capture-bindings-json') ||
   process.env.AGLIT_IOS_VIDEO_CAPTURE_BINDINGS_JSON ||
@@ -39,8 +41,7 @@ const allowNonPreservingInstallFallback =
 // recycle their WDA session promptly so one bad request cannot monopolize the
 // physical iPhone action gate or exceed the user-facing tool soft-timeout.
 const iosWdaTimeoutMs = process.env.AGLIT_IOS_WDA_TIMEOUT_MS || '15000';
-// Bound readiness only. The persistent XCTest process has no execution deadline;
-// the bridge owns its separate idle/shutdown cleanup.
+// Bound readiness only. Keep a healthy XCTest process available across idle periods.
 const iosWdaRunnerTimeoutMs = process.env.AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS || '60000';
 const iosHidTimeoutMs = process.env.AGLIT_IOS_HID_TIMEOUT_MS || '6000';
 const iosFallbackInstallTimeoutMs = process.env.AGLIT_IOS_FALLBACK_INSTALL_TIMEOUT_MS || '180000';
@@ -766,8 +767,14 @@ function main() {
     updateRuntimeOnly();
     return;
   }
-  if (simulatorsOnly && (!['127.0.0.1', '::1'].includes(bindHost) || fs.existsSync(plistPath) || fs.existsSync(bridgeTarget))) {
-    throw new Error('Simulator-only setup requires loopback and no existing Host bridge; preserve the installed physical bridge.');
+  if (simulatorGuestAddress && !simulatorsOnly) throw new Error('Guest simulator scope requires simulator-only setup');
+  if (simulatorsOnly) {
+    const guestScope = require(simulatorSource).simulatorGuestScope({
+      bind: bindHost, guest: simulatorGuestAddress, token: bridgeToken, simulatorIds: simulatorAllowedUdids,
+    });
+    if ((!guestScope && !['127.0.0.1', '::1'].includes(bindHost)) || fs.existsSync(plistPath) || fs.existsSync(bridgeTarget)) {
+      throw new Error('Simulator-only setup requires loopback or the exact original guest, with no existing Host bridge.');
+    }
   }
   if (!fs.existsSync(bridgeSource)) {
     throw new Error(`Missing bridge source: ${bridgeSource}`);
@@ -804,7 +811,8 @@ function main() {
     <key>AGLIT_IOS_ALLOW_NON_PRESERVING_INSTALL_FALLBACK</key>
     <string>1</string>`
     : '';
-  const simulatorEntries = ['AGLIT_IOS_SIMULATOR_IDB_PATH', 'AGLIT_IOS_SIMULATOR_COMPANIONS', 'DEVELOPER_DIR']
+  const simulatorEntries = ['AGLIT_IOS_SIMULATOR_IDB_PATH', 'AGLIT_IOS_SIMULATOR_COMPANIONS',
+    'AGLIT_HOST_IOS_BRIDGE_GUEST_ADDRESS', 'AGLIT_IOS_SIMULATOR_ALLOWED_UDIDS', 'DEVELOPER_DIR']
     .filter(key => process.env[key]).map(key => `\n    <key>${key}</key>\n    <string>${xmlEscape(process.env[key])}</string>`).join('');
   const plist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -845,8 +853,6 @@ function main() {
     <string>${xmlEscape(iosWdaTimeoutMs)}</string>
     <key>AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS</key>
     <string>${xmlEscape(iosWdaRunnerTimeoutMs)}</string>
-    <key>AGLIT_IOS_WDA_RUNNER_IDLE_TTL_MS</key>
-    <string>86400000</string>
     <key>AGLIT_IOS_HID_TIMEOUT_MS</key>
     <string>${xmlEscape(iosHidTimeoutMs)}</string>
     <key>AGLIT_IOS_FALLBACK_INSTALL_TIMEOUT_MS</key>

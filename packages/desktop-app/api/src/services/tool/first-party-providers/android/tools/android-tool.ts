@@ -123,8 +123,20 @@ export class AndroidTool extends BaseTool {
   }
 
   async registeredEmulatorName(connection: { host: string; port: number; serial: string }, signal?: AbortSignal): Promise<string> {
-    const result = await this.runAdb(['-H', connection.host, '-P', String(connection.port),
-      '-s', connection.serial, 'emu', 'avd', 'name'], { timeoutMs: 15000, maxBuffer: 1024, signal });
+    const target = ['-H', connection.host, '-P', String(connection.port), '-s', connection.serial];
+    const options = { timeoutMs: 15000, maxBuffer: 1024, signal };
+    // The adb client resolves "emu" commands against its own loopback, even
+    // when -H points at the device's original control host. Read through its
+    // admitted ADB transport first so a VM identifies the actual host emulator.
+    const property = await this.runAdb([...target, 'shell', 'getprop', 'ro.boot.qemu.avd_name'], options);
+    const avdName = property.stdout.toString('utf8').trim();
+    if (/^[A-Za-z0-9._-]{1,128}$/.test(avdName)) return avdName;
+    // Keep the existing local console read for older host-local AVDs.
+    const local = this.localAdbEndpoint();
+    if (avdName || connection.host !== local?.host || connection.port !== local?.port) {
+      throw Error('Unable to identify the existing Android emulator through its original ADB host');
+    }
+    const result = await this.runAdb([...target, 'emu', 'avd', 'name'], options);
     const lines = result.stdout.toString('utf8').trim().split(/\r?\n/);
     if (lines.length !== 2 || lines[1] !== 'OK' || !/^[A-Za-z0-9._-]{1,128}$/.test(lines[0]))
       throw Error('Unable to identify the existing Android emulator');
