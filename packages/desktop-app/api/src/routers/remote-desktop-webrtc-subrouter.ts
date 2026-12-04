@@ -1668,7 +1668,7 @@ export function addRemoteDesktopWebRtcRoutes(
 
       const resolvedEmployeeId =
         typeof req.resolvedAgent?.employeeId === 'string' ? req.resolvedAgent.employeeId.trim() : '';
-      if (resolvedEmployeeId && session.streamId) {
+      if (!webrtcSessionId.startsWith('rdw-watch-') && resolvedEmployeeId && session.streamId) {
         try {
           getDesktopService().stopInteractiveCapture({
             employeeId: resolvedEmployeeId,
