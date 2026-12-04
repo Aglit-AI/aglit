@@ -13,7 +13,9 @@ export type WebRtcInputTarget = {
   resolvedProcessId?: number;
 };
 
-export type WebRtcInputCoordinateSystem = 'viewport' | 'window' | 'display' | 'screen';
+// Integer units from 0 to 10,000 on each axis of the exact registered app window.
+export const WEBRTC_NORMALIZED_WINDOW_UNITS = 10_000;
+export type WebRtcInputCoordinateSystem = 'viewport' | 'window' | 'windowNormalized' | 'display' | 'screen';
 
 // Versioned HTTP-only wire event. Older hosts reject this type before any file write.
 export type WebRtcFileDropChunkV1 = {

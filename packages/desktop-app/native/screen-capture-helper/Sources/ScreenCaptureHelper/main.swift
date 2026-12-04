@@ -867,7 +867,8 @@ private func clickMouse(
     clickType: String?,
     pid: Int32? = nil,
     windowNumber: UInt32? = nil,
-    forceHid: Bool = false
+    forceHid: Bool = false,
+    registeredApp: InputCommand? = nil
 ) throws {
     let source = try inputEventSource()
     if let pid = pid, pid > 0 {
@@ -893,9 +894,18 @@ private func clickMouse(
             rememberInputAuthorization(for: pid, windowNumber: windowNumber)
             return
         }
-        throw HelperError.inputFailed(
-            "Background click was not acknowledged in window \(windowNumber) for pid \(pid)"
-        )
+        // Some vendor applications draw their own controls without AX actions.
+        // Use a real click only after the admitted app window owns this point.
+        guard let registeredApp else {
+            throw HelperError.inputFailed(
+                "Background click was not acknowledged in window \(windowNumber) for pid \(pid)"
+            )
+        }
+        try focusExactAppWindow(registeredApp)
+        guard pointBelongsToFocusedWindow(point, pid: pid, windowNumber: windowNumber) else {
+            throw HelperError.inputFailed("The registered app window no longer owns the click position")
+        }
+        rememberInputAuthorization(for: pid, windowNumber: windowNumber)
     }
 
     try moveMouse(point, source)
@@ -903,10 +913,8 @@ private func clickMouse(
     // A real global click is the authorization boundary for subsequent HID
     // keyboard delivery. Record the hit process before Accessibility handling
     // can return early for editable web/native controls.
-    rememberInputAuthorization(at: point)
-    // Explicit user-driven/global clicks retain HID delivery. Background input
-    // must return above through an acknowledged Accessibility path.
-    if !forceHid, clickType != "right", pressAccessibilityElement(at: point) {
+    if pid == nil { rememberInputAuthorization(at: point) }
+    if pid == nil, !forceHid, clickType != "right", pressAccessibilityElement(at: point) {
         return
     }
     let rightClick = clickType == "right"
@@ -921,13 +929,38 @@ private func clickMouse(
         }
         down.setIntegerValueField(.mouseEventClickState, value: Int64(index + 1))
         up.setIntegerValueField(.mouseEventClickState, value: Int64(index + 1))
-        postMouseEvent(down, pid: pid)
+        if let pid, let windowNumber, registeredApp != nil {
+            guard pointBelongsToFocusedWindow(point, pid: pid, windowNumber: windowNumber),
+                  accessibilityHitIsInWindow(point, pid: pid, windowNumber: windowNumber) else {
+                throw HelperError.inputFailed("The registered app window is covered at the click position")
+            }
+        }
+        // The HID fallback uses the verified on-screen hit, including apps
+        // that do not respond to an event posted directly to their process.
+        postMouseEvent(down, pid: registeredApp == nil ? pid : nil)
         usleep(18_000)
-        postMouseEvent(up, pid: pid)
+        postMouseEvent(up, pid: registeredApp == nil ? pid : nil)
         if index < clickCount - 1 {
             usleep(35_000)
         }
     }
+}
+
+private func pointBelongsToFocusedWindow(_ point: CGPoint, pid: pid_t, windowNumber: UInt32) -> Bool {
+    guard hasExactFocusedAppKeyWindow(pid: pid, windowNumber: windowNumber),
+          let window = exactAXWindow(pid: pid, windowNumber: windowNumber),
+          let frame = copyAXFrame(window) else { return false }
+    return frame.contains(point)
+}
+
+private func accessibilityHitIsInWindow(_ point: CGPoint, pid: pid_t, windowNumber: UInt32) -> Bool {
+    var hit: AXUIElement?
+    var owner: pid_t = 0
+    return AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success
+        && hit.map {
+            AXUIElementGetPid($0, &owner) == .success && owner == pid &&
+                copyAXWindowNumber($0) == windowNumber
+        } == true
 }
 
 private func dragMouse(from start: CGPoint, to end: CGPoint, pid: Int32? = nil) throws {
@@ -2235,7 +2268,8 @@ private func dispatchInput(_ command: InputCommand) throws {
             clickType: command.clickType,
             pid: command.pid,
             windowNumber: command.windowNumber,
-            forceHid: command.forceHid == true
+            forceHid: command.forceHid == true,
+            registeredApp: command.appId == nil ? nil : command
         )
     case "drag":
         try releasePointerButtonLatchIfNeeded()

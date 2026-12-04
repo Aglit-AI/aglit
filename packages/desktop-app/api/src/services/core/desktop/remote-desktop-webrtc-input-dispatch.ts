@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { WEBRTC_NORMALIZED_WINDOW_UNITS } from '@aglit-ai/types/device-control';
 import * as fs from 'fs';
 import { dispatchRegisteredDeviceInput } from '../../devices/registered-device-input';
 import * as os from 'os';
@@ -613,6 +614,18 @@ const toScreenPoint = async (
   point: { x: number; y: number },
   coordinateSystem?: WebRtcInputCoordinateSystem
 ): Promise<{ x: number; y: number }> => {
+  if (coordinateSystem === 'windowNormalized') {
+    if (target.streamType !== 'app' || !target.registeredDeviceId ||
+        ![point.x, point.y].every(value => Number.isFinite(value) && value >= 0 && value <= WEBRTC_NORMALIZED_WINDOW_UNITS)) {
+      throw new Error('Invalid registered app pointer coordinates');
+    }
+    const { bounds } = await resolveDesktopInputTarget(target);
+    if (!bounds) throw new Error('Window bounds unavailable for registered app input');
+    return {
+      x: Math.round(bounds.x) + Math.min(Math.ceil(bounds.width) - 1, Math.floor(bounds.width * point.x / WEBRTC_NORMALIZED_WINDOW_UNITS)),
+      y: Math.round(bounds.y) + Math.min(Math.ceil(bounds.height) - 1, Math.floor(bounds.height * point.y / WEBRTC_NORMALIZED_WINDOW_UNITS)),
+    };
+  }
   if (coordinateSystem === 'screen') {
     return { x: Math.round(point.x), y: Math.round(point.y) };
   }
@@ -1493,7 +1506,9 @@ const dispatchWebRtcInputOnceForTarget = async (
     }
   }
   if (
-    message.target.streamType === 'desktop' &&
+    (message.target.streamType === 'desktop' ||
+      (process.platform === 'darwin' && message.target.streamType === 'app' &&
+        message.target.registeredDeviceId && message.type === 'click')) &&
     GLOBAL_POINTER_ACTIONS.has(message.type as GlobalPointerAction)
   ) {
     return withGlobalPointerLease(message.target, message.type as GlobalPointerAction, () =>
@@ -2017,6 +2032,8 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
           y: point.y,
           clickType: message.clickType ?? 'left',
           pid: target.processId,
+          windowNumber: target.windowId,
+          ...(message.target.registeredDeviceId ? { appId: target.appId } : {}),
         });
         return true;
       }

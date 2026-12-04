@@ -1,3 +1,4 @@
+import type { WebRtcInputCoordinateSystem } from '@aglit-ai/types/device-control';
 import type { DeviceControlEvent } from '@aglit-ai/types/device-control';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
@@ -78,7 +79,7 @@ export interface ClickParams {
   /** Click type (default: 'left') */
   clickType?: ClickType;
   /** Coordinate system for the provided x/y */
-  coordinateSystem?: 'viewport' | 'window' | 'display' | 'screen';
+  coordinateSystem?: WebRtcInputCoordinateSystem;
   /** Reason for the action (shown in live stream footer) */
   reason?: string;
 }
@@ -98,14 +99,14 @@ export interface ScrollParams {
   /** Y coordinate for scroll origin */
   y?: number;
   /** Coordinate system for the optional scroll origin */
-  coordinateSystem?: 'viewport' | 'window' | 'display' | 'screen';
+  coordinateSystem?: WebRtcInputCoordinateSystem;
 }
 
 export interface GestureParams {
   gestureType: GestureType;
   x?: number;
   y?: number;
-  coordinateSystem?: 'viewport' | 'window' | 'display' | 'screen';
+  coordinateSystem?: WebRtcInputCoordinateSystem;
 }
 
 /** Type event parameters */
@@ -155,7 +156,7 @@ export interface FileDropParams {
   chunkCount?: number;
   x?: number;
   y?: number;
-  coordinateSystem?: 'viewport' | 'window' | 'display' | 'screen';
+  coordinateSystem?: WebRtcInputCoordinateSystem;
   reason?: string;
 }
 
@@ -177,7 +178,7 @@ export interface UseVisualStreamInteractionResult {
     fromY: number;
     toX: number;
     toY: number;
-    coordinateSystem?: 'viewport' | 'window' | 'display' | 'screen';
+    coordinateSystem?: WebRtcInputCoordinateSystem;
   }) => Promise<void>;
   /** Send a scroll event */
   scroll: (params: ScrollParams) => Promise<void>;
@@ -785,7 +786,7 @@ export function useVisualStreamInteraction({
       fromY: number;
       toX: number;
       toY: number;
-      coordinateSystem?: 'viewport' | 'window' | 'display' | 'screen';
+      coordinateSystem?: WebRtcInputCoordinateSystem;
     }) => {
       if (!supportsInput('drag')) return;
       if (!isReady) {

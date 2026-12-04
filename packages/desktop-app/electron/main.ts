@@ -7024,26 +7024,45 @@ const registerAppLevelIpcHandlers = () => {
       .finally(() => { miniComputerCaptureConsentWatching = false; });
   };
   setTimeout(watchMiniComputerCaptureConsent, 8_000).unref();
+  const verifyRegisteredCaptureWindow = async (
+    payload: Parameters<typeof assertNativeWebRtcFrameTarget>[0],
+    ownerProcessId: number | undefined,
+  ) => {
+    if (ownerProcessId === undefined) return;
+    const windows = await container.resolve(DesktopService).getWindows();
+    if (!windows.some(window => String(window.id) === payload.windowId &&
+        window.ownerProcessId === ownerProcessId && window.appId === payload.appId)) {
+      throw Error('Registered control window changed; reconnect before capture');
+    }
+  };
   const handleNativeWebRtcVideo = createNativeWebRtcVideoTransport(() =>
     verifyScreenControlExecutable(PathManager.getScreenCaptureHelperPath()),
     watchMiniComputerCaptureConsent
   );
   ipcMain.removeHandler('remote-desktop:webrtc-capture-video');
-  ipcMain.handle('remote-desktop:webrtc-capture-video', (
+  ipcMain.handle('remote-desktop:webrtc-capture-video', async (
     event: IpcMainInvokeEvent, payload: Parameters<typeof handleNativeWebRtcVideo>[0]
   ) => {
     if (!payload || process.platform !== 'darwin' ||
         !isOriginalCaptureHostFrame(event.sender, event.senderFrame)) {
       throw Error('Original native capture host required');
     }
-    return handleNativeWebRtcVideo(payload, event, () => {
+    const assertAuthorized = () => {
       if ((app as any).isQuitting || !isOriginalCaptureHostFrame(event.sender, event.senderFrame)) {
         throw Error('Original native capture host required');
       }
-      assertNativeWebRtcFrameTarget(payload,
+      return assertNativeWebRtcFrameTarget(payload,
         container.resolve(RemoteDesktopWebRtcService).getSession(payload.sessionId ?? ''),
         getLocalSessionDeviceId());
-    });
+    };
+    if (payload.operation === 'start') {
+      const ownerProcessId = assertAuthorized();
+      await verifyRegisteredCaptureWindow(payload, ownerProcessId);
+      if (assertAuthorized() !== ownerProcessId) {
+        throw Error('Registered control window changed; reconnect before capture');
+      }
+    }
+    return handleNativeWebRtcVideo(payload, event, assertAuthorized);
   });
   const handleNativeWebRtcAudio = createNativeWebRtcAudioTransport();
   ipcMain.removeHandler('remote-desktop:webrtc-capture-frame');
@@ -7077,7 +7096,7 @@ const registerAppLevelIpcHandlers = () => {
           if (process.platform !== 'darwin') return;
           if (!isOriginalCaptureHostFrame(_event.sender, _event.senderFrame) || (app as any).isQuitting)
             throw Error('Original native capture host required');
-          assertNativeWebRtcFrameTarget(payload ?? {},
+          return assertNativeWebRtcFrameTarget(payload ?? {},
             container.resolve(RemoteDesktopWebRtcService).getSession(payload?.sessionId ?? ''),
             getLocalSessionDeviceId());
         };
@@ -7088,7 +7107,13 @@ const registerAppLevelIpcHandlers = () => {
           return await handleNativeWebRtcAudio(payload.operation, payload, _event,
             windowRecordingService, assertNativeTarget);
         }
-        assertNativeTarget();
+        const ownerProcessId = assertNativeTarget();
+        if (ownerProcessId !== undefined && payload) {
+          await verifyRegisteredCaptureWindow(payload, ownerProcessId);
+          if (assertNativeTarget() !== ownerProcessId) {
+            throw Error('Registered control window changed; reconnect before capture');
+          }
+        }
         const streamType =
           payload?.streamType === 'desktop' ||
           payload?.streamType === 'app' ||
