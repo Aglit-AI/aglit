@@ -120,8 +120,8 @@ let supervisorRoutingStatusCache: {
   state: SupervisorRoutingState | null;
 } | null = null;
 
-const randomId = (): string =>
-  `rdw-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+const randomId = (watchOnly: boolean): string =>
+  `rdw-${watchOnly ? 'watch-' : ''}${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 const currentRuntimeGenerationId = (): string | null => {
   const generationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim();
@@ -1065,7 +1065,8 @@ export class RemoteDesktopWebRtcService {
     streamId: string,
     target?: RemoteDesktopWebRtcSessionTarget,
     iceServers?: RemoteDesktopWebRtcIceServer[],
-    tailnetOnly = false
+    tailnetOnly = false,
+    watchOnly = false
   ): RemoteDesktopWebRtcSession {
     this.syncSessions();
     const now = Date.now();
@@ -1074,7 +1075,7 @@ export class RemoteDesktopWebRtcService {
       throw new Error('employeeId is required');
     }
     const session: RemoteDesktopWebRtcSession = {
-      sessionId: randomId(),
+      sessionId: randomId(watchOnly),
       remoteClientSessionId: remoteClientRequestContext.getStore(),
       viewerEmail: remoteClientRequestContext.getStore()
         ? container.resolve(RemoteSessionService).getAdmittedSessionEmail(remoteClientRequestContext.getStore()!)
