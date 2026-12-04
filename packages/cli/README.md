@@ -639,11 +639,11 @@ shows the code on the target computer, and the second run with `--challenge`
 and `--code` pairs a fresh connection key that later sessions reuse.
 `devices discover` lists available phones and simulators on the owning
 computer. `devices register DEVICE_ID` and `devices attach DEVICE_ID` attach
-the exact Aglit ID from discovery to that computer's employee. `devices
-attached` lists saved assignments. `devices detach DEVICE_ID` removes the
-assignment. `devices interfaces` lists live app windows for [Device SPI
-registration](#device-spi). See [production setup](#register-a-device-in-production)
-for team enrollment and viewer verification.
+the exact Aglit ID from discovery to that computer's employee.
+`devices attached` lists saved assignments. `devices detach DEVICE_ID`
+removes the assignment. `devices interfaces` lists live app windows for
+[Device SPI registration](#device-spi). For team and viewer setup, see
+[Register a device in production](#register-a-device-in-production).
 
 ### Teams
 
