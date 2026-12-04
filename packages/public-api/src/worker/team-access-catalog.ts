@@ -22,7 +22,7 @@ export async function accountTeamDirectory(env: TeamAccessEnv, operation: TeamDi
 }
 export async function computerTransferDirectory(env: TeamAccessEnv, operation: TransferDirectoryOperation): Promise<TransferDirectoryResult> {
   const result = await accountDirectoryStub(env).directory(operation);
-  if (!result || Array.isArray(result)) throw Error('Invalid computer transfer directory result');
+  if (!result || Array.isArray(result) || 'retirements' in result) throw Error('Invalid computer transfer directory result');
   return result;
 }
 
@@ -33,19 +33,20 @@ export async function computerTransferDirectory(env: TeamAccessEnv, operation: T
 // across requests.
 const retiredPairs = new Map<string, string>();
 const RETIRED_PAIR_LIMIT = 4096;
-export async function retiredEnrollment(env: TeamAccessEnv, ownerId: string, deviceId: string, fingerprint?: string) {
-  if (!env.TEAM_ACCESS_STATE) throw Error('Account team directory unavailable');
+async function readRetirement(
+  env: TeamAccessEnv,
+  ownerId: string,
+  deviceId: string,
+  fingerprint: string | undefined,
+  load: () => Promise<string | null>
+) {
+  const namespace = env.TEAM_ACCESS_STATE;
+  if (!namespace) throw Error('Account team directory unavailable');
   const key = ownerId + '\n' + deviceId;
   const retired = retiredPairs.get(key);
   if (retired) return retired;
-  const namespace = env.TEAM_ACCESS_STATE;
   const checkKey = fingerprint === undefined ? key : key + '\n' + fingerprint;
-  const teamId = await readRequestDeviceRetirement(namespace, checkKey, () => {
-    const registry = accountDirectoryStub(env);
-    return fingerprint === undefined
-      ? registry.retiredEnrollment(ownerId, deviceId)
-      : registry.retiredEnrollment(ownerId, deviceId, fingerprint);
-  });
+  const teamId = await readRequestDeviceRetirement(namespace, checkKey, load);
   // A transferred computer can be transferred back to its previous owner.
   if (teamId && teamId !== TRANSFERRED_COMPUTER_ENROLLMENT) {
     if (retiredPairs.size >= RETIRED_PAIR_LIMIT) retiredPairs.clear();
@@ -53,11 +54,61 @@ export async function retiredEnrollment(env: TeamAccessEnv, ownerId: string, dev
   }
   return teamId;
 }
-/** Check every identity against the account directory's existing per-device RPC. */
+
+export function retiredEnrollment(env: TeamAccessEnv, ownerId: string, deviceId: string, fingerprint?: string) {
+  return readRetirement(env, ownerId, deviceId, fingerprint, () => {
+    const registry = accountDirectoryStub(env);
+    return fingerprint === undefined
+      ? registry.retiredEnrollment(ownerId, deviceId)
+      : registry.retiredEnrollment(ownerId, deviceId, fingerprint);
+  });
+}
+
+export type EnrollmentRetirementOperation = {
+  action: 'read_enrollment_retirements';
+  identities: readonly EnrollmentRetirementLookup[];
+};
+export type EnrollmentRetirementResult = { retirements: (string | null)[] };
+
+async function readRetirementBatch(env: TeamAccessEnv, identities: readonly EnrollmentRetirementLookup[]) {
+  const directory = accountDirectoryStub(env);
+  const checkOne = ({ ownerUserId, deviceId, publicKeyFingerprint }: EnrollmentRetirementLookup) =>
+    directory.retiredEnrollment(ownerUserId, deviceId, publicKeyFingerprint);
+  let retirements: (string | null)[];
+  if (identities.length === 1) {
+    retirements = [await checkOne(identities[0])];
+  } else {
+    try {
+      const result = await directory.directory({ action: 'read_enrollment_retirements', identities });
+      if (!result || !('retirements' in result)) throw Error('Invalid enrollment retirement response');
+      retirements = result.retirements;
+    } catch (error) {
+      // Older Workers reject unknown directory actions. Apply the same live
+      // authorization checks individually while a deployment has mixed versions.
+      if (!(error instanceof Error) || error.message !== 'Invalid team directory operation') throw error;
+      retirements = await Promise.all(identities.map(checkOne));
+    }
+  }
+  if (!Array.isArray(retirements) || retirements.length !== identities.length ||
+      Array.from(retirements).some(value => value !== null && (typeof value !== 'string' || !value))) {
+    throw Error('Invalid enrollment retirement response');
+  }
+  return retirements;
+}
+
+/** Reuse request-local reads and send the outstanding checks in one directory call. */
 export function retiredEnrollments(env: TeamAccessEnv, identities: readonly EnrollmentRetirementLookup[]) {
   if (identities.length > MAX_ENROLLMENT_RETIREMENT_BATCH) throw Error('Enrollment retirement batch exceeds limit');
-  return Promise.all(identities.map(({ ownerUserId, deviceId, publicKeyFingerprint }) =>
-    retiredEnrollment(env, ownerUserId, deviceId, publicKeyFingerprint)));
+  const pending: EnrollmentRetirementLookup[] = [];
+  let batch: Promise<(string | null)[]> | undefined;
+  return Promise.all(identities.map(identity => readRetirement(
+    env, identity.ownerUserId, identity.deviceId, identity.publicKeyFingerprint, () => {
+      const index = pending.push(identity) - 1;
+      // Collect this call's cache misses before dispatching the directory request.
+      batch ??= Promise.resolve().then(() => readRetirementBatch(env, pending));
+      return batch.then(result => result[index]);
+    }
+  )));
 }
 
 export async function provisionLoginTeam(env: TeamAccessEnv, session: { userId: string; email: string }) {

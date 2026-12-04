@@ -1,6 +1,12 @@
 /// <reference types="@cloudflare/workers-types" />
 import { DurableObject } from 'cloudflare:workers';
-import { accountTeamDirectory, type TeamDefinition } from './team-access-catalog';
+import {
+  accountTeamDirectory,
+  type EnrollmentRetirementOperation,
+  type EnrollmentRetirementResult,
+  type TeamDefinition,
+} from './team-access-catalog';
+import { MAX_ENROLLMENT_RETIREMENT_BATCH } from './team-access-catalog-shared';
 import type { TeamAccessEnv } from './team-access-state';
 import { AccountTeamDirectory, type TeamDirectoryOperation } from './account-team-directory';
 import type { TransferDirectoryOperation, TransferDirectoryResult } from './account-computer-transfers';
@@ -16,8 +22,28 @@ import {
 /** Private namespace RPC wrapper over the original state, with no public route. */
 export class TeamAccessDurableObject extends DurableObject {
   private readonly accountDirectory = new AccountTeamDirectory(this.ctx as unknown as ConstructorParameters<typeof AccountTeamDirectory>[0]);
-  async directory(operation: TeamDirectoryOperation | TransferDirectoryOperation): Promise<TeamDefinition[] | TransferDirectoryResult> {
+  async directory(
+    operation: TeamDirectoryOperation | TransferDirectoryOperation | EnrollmentRetirementOperation
+  ): Promise<TeamDefinition[] | TransferDirectoryResult | EnrollmentRetirementResult> {
     switch (operation.action) {
+      case 'read_enrollment_retirements': {
+        const { identities } = operation;
+        if (!Array.isArray(identities) || identities.length > MAX_ENROLLMENT_RETIREMENT_BATCH) {
+          throw Error('Invalid enrollment retirement batch');
+        }
+        const retirements: (string | null)[] = [];
+        for (const identity of identities) {
+          if (!identity || typeof identity.ownerUserId !== 'string' || !identity.ownerUserId ||
+              typeof identity.deviceId !== 'string' || !identity.deviceId ||
+              typeof identity.publicKeyFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(identity.publicKeyFingerprint)) {
+            throw Error('Invalid enrollment retirement batch');
+          }
+          retirements.push(this.accountDirectory.retiredEnrollment(
+            identity.ownerUserId, identity.deviceId, identity.publicKeyFingerprint
+          ));
+        }
+        return { retirements };
+      }
       case 'request_transfer':
         return { receipt: this.accountDirectory.computerTransfers().request(operation.actor, operation.input) ?? null };
       case 'inspect_transfer':
