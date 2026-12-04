@@ -27,7 +27,7 @@ function formatTeamDisplayName(name, ownerEmail) {
   const owner = typeof ownerEmail === 'string' ? ownerEmail.trim() : '';
   return owner ? `${owner}'s ${name.trim()}` : name.trim();
 }
-const noApprovalDevicesMessage = 'No trusted computer could receive the approval request. Bring a trusted computer online and retry. If every original computer is permanently gone, create a new team on a newly registered computer. A team admin can retire the old team once its data is no longer needed.';
+const noApprovalDevicesMessage = 'No trusted computer could receive the approval request. Bring a trusted computer online and retry. If every original computer is permanently gone, create a new team on a newly registered computer. The team owner can retire the old team once its data is no longer needed.';
 module.exports = { createTeamAccessClient, isPersonalTeam, formatTeamDisplayName, noApprovalDevicesMessage };
 
 /** One physical code authorizes this client. Existing team trust authorizes

@@ -5,6 +5,7 @@ export type TeamDefinition = {
   /** One-time backfill from the retired owner-list catalog. */
   ownerRegistrationVersion?: 1;
   ownerUserId?: string;
+  ownership?: { version: number; requestId: string; ownerEmail: string };
   teamId: string;
   teamName: string;
   companyId: string;

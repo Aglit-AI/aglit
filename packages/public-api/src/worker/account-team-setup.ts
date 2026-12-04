@@ -61,6 +61,7 @@ export async function setupAccountTeam(env: Env, actor: TeamDirectoryActor, inpu
     ...((existing?.managerMailboxEmail ?? manager.agentEmailBoxes?.[0]?.actualEmail) ? { managerMailboxEmail: existing?.managerMailboxEmail ?? manager.agentEmailBoxes?.[0]?.actualEmail } : {}),
     deviceIds: [...new Set([...(existing?.deviceIds ?? []), ...body.deviceIds as string[]])], deviceNames: { ...existing?.deviceNames, ...Object.fromEntries(computers.map(device => [device.deviceId, device.deviceName])) },
     deviceEmployeeIds: { ...existing?.deviceEmployeeIds, [manager.deviceId]: employeeId },
+    ...(existing?.ownership ? { ownership: existing.ownership } : {}),
     initialAdmins: existing?.initialAdmins ?? existingPolicy?.members.filter(member => member.status === 'accepted' && member.role === 'team_admin').map(member => member.email) ?? [actor.email],
   };
   try {
@@ -71,6 +72,8 @@ export async function setupAccountTeam(env: Env, actor: TeamDirectoryActor, inpu
   catch (error) {
     if (error instanceof Error && /Team setup request (identity conflict|was retired)/.test(error.message))
       throw new TeamPolicyError(error.message, 409);
+    if (error instanceof Error && error.message === 'Team ownership changed')
+      throw new TeamPolicyError('Team ownership changed. Refresh Teams.', 409);
     if (error instanceof Error && error.message.includes('Team name already exists for this owner'))
       throw new TeamPolicyError('A team with this name already exists for this owner', 409);
     if (error instanceof Error && error.message.includes('Computer is no longer assigned to Personal Team'))

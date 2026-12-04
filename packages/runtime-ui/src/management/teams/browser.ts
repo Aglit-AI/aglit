@@ -5,6 +5,7 @@ import { trackTopLoading } from '../../components/ui/top-loading-bar';
 import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { TEAM_ROLES, type TeamRole } from '@aglit-ai/types';
+import type { ConfirmTeamOwnership } from '../../components/settings/TeamOwnershipSettings';
 
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
 import { isPrivateNativeRuntimeView } from '../../api/private-native-runtime';
@@ -47,6 +48,7 @@ type TeamNavigation = {
   mountProjects?: TeamMount;
   mountSessions?: TeamMount;
   mountInviteLink?: TeamMount;
+  mountOwnership?: (host: HTMLElement, team: Team, signal: AbortSignal, confirm: ConfirmTeamOwnership, refresh: () => Promise<void>) => void;
   loadPasswordCount?: (team: Team, signal: AbortSignal) => TeamPasswordCount | Promise<TeamPasswordCount>;
   mountPasswords?: (host: HTMLElement, team: Team, signal: AbortSignal, onCount: (count: number | null, incomplete: boolean) => void) => { clear: () => void };
   securityStatus?: (team: Team) => Promise<TeamSecuritySnapshot>;
@@ -670,6 +672,12 @@ export async function teamManagementBrowser(management: typeof managementCompone
       const passwordsPanel = navigation?.mountPasswords ? addTab('passwords', 'Passwords') : undefined;
       const securityPanel = addTab('security', 'Security');
       const settingsPanel = addTab('settings', 'Settings');
+      const mountOwnership = navigation?.mountOwnership;
+      if (mountOwnership && snapshot.humanSession && !isPersonalTeam(team)) {
+        lazyTabs.set('settings', () => mountSection(settingsPanel, (host, currentTeam, currentSignal) =>
+          mountOwnership(host, currentTeam, currentSignal, (title, detail, label) => confirm(title, el('p', detail), label),
+            async () => { await load(); })));
+      }
       lazyTabs.set('security', () => {
         if (navigation?.mountInviteLink && (team.inviteLink || team.inviteLinkUrl))
           mountSection(securityPanel, navigation.mountInviteLink);
@@ -783,7 +791,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         pairingActions.set(pairing, team.agents);
         card.prepend(pairing);
       }
-      if (team.canManage) append(settingsPanel, action('Delete team', async () => {
+      if (team.canManageDevices) append(settingsPanel, action('Delete team', async () => {
         const details = el('p', 'This removes the team from the registry and ends team access for everyone. When an enrolled computer reconnects, its user can erase the local Drive, keys and sessions.');
         if (!await confirm('Delete ' + team.teamName + '?', details, 'Delete team')) return;
         await request({ teamId: team.teamId, expectedRevision: team.revision }, '/api/team/retire');
@@ -873,7 +881,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         const avatar = el('span', member.email.slice(0, 1).toUpperCase(), 'team-human-avatar');
         avatar.setAttribute('aria-hidden', 'true');
         const personText = el('div');
-        append(personText, el('strong', member.email), el('small', teamRoleLabel[member.role] ?? 'Operator'));
+        append(personText, el('strong', member.email), el('small', member.isOwner ? 'Owner' : teamRoleLabel[member.role] ?? 'Operator'));
         append(identity, avatar, personText);
         append(person, identity);
         const acceptance = el('td');
@@ -886,7 +894,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         }
         append(row, person, acceptance);
         const controls = el('td');
-        if (team.canManage && !member.isSelf && member.status !== 'revoked') {
+        if (team.canManage && !member.isSelf && !member.isOwner && member.status !== 'revoked') {
           const role = el('select');
           role.setAttribute('aria-label', 'Role for ' + member.email);
           const roleLabel = el('span', teamRoleLabel[member.role]);
@@ -898,9 +906,17 @@ export async function teamManagementBrowser(management: typeof managementCompone
           }
           role.value = member.role;
           role.onchange = async () => {
-            roleLabel.textContent = teamRoleLabel[role.value as TeamRole];
+            const selected = role.value as TeamRole;
             role.disabled = true;
-            try { await finish(await write({ action: 'set_role', email: member.email, role: role.value })); }
+            try {
+              if (selected === 'team_admin' && member.role !== 'team_admin' &&
+                  !await confirm('Make ' + member.email + ' an admin?', el('p', 'Admins can manage the team and control team computers.'), 'Make admin')) {
+                role.value = member.role;
+                return;
+              }
+              roleLabel.textContent = teamRoleLabel[selected];
+              await finish(await write({ action: 'set_role', email: member.email, role: selected }));
+            }
             catch (error) {
               role.value = member.role;
               roleLabel.textContent = teamRoleLabel[member.role];
@@ -914,7 +930,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         if (team.canManage && team.emailDeliveryAvailable && member.status === 'pending') append(controls, action('Resend', async () => {
           await sendInvitation(member.email, 'resend_invitation');
         }));
-        if (team.canManage && !member.isSelf && member.status !== 'revoked' && !(member.role === 'team_admin' && team.members.filter(person => person.role === 'team_admin' && person.status === 'accepted').length === 1)) append(controls, action('Revoke', async () => {
+        if (team.canManage && !member.isSelf && !member.isOwner && member.status !== 'revoked' && !(member.role === 'team_admin' && team.members.filter(person => person.role === 'team_admin' && person.status === 'accepted').length === 1)) append(controls, action('Revoke', async () => {
           if (await confirm('Revoke team access?', el('p', 'Remove ' + member.email + ' from ' + team.teamName + ' and all its agents?'), 'Revoke access')) await finish(await write({ action: 'revoke', email: member.email }));
         }));
         controls.className = 'team-human-actions';

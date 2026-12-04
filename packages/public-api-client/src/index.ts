@@ -763,6 +763,9 @@ const routeSpecOverrides: RouteSpecOverrides = {
   '/team/account-pool': {
     buildQuery: input => 'expectedRevision' in input ? {} : { teamId: input.teamId },
   },
+  '/team/ownership-transfer': {
+    buildQuery: input => 'action' in input ? {} : { teamId: input.teamId },
+  },
   '/subscriptions/checkout': {
     buildJsonBody: input => input as PublicApiSubscriptionCheckoutInput,
   },
@@ -862,6 +865,7 @@ const resolveRequestMethod = <Path extends PublicApiRoutePath>(
   const generated = GENERATED_PUBLIC_API_ROUTE_SPECS[path];
   if (path === '/users/me/devices') return 'deviceId' in input ? 'POST' : 'GET';
   if (path === '/team/account-pool') return 'expectedRevision' in input ? 'POST' : 'GET';
+  if (path === '/team/ownership-transfer') return 'action' in input ? 'POST' : 'GET';
   const pathKeys = new Set(
     [...generated.pathTemplate.matchAll(/:([^/]+)/g)].map(match => match[1])
   );
