@@ -394,7 +394,7 @@ const publicRemoteChallenge = (challenge: {
 const publicRemoteAuthMetadata = (body: Record<string, unknown>): Record<string, unknown> => {
   const result: Record<string, unknown> = { authenticated: false };
   for (const key of ['viewerAuthorized', 'requiresKeyEnrollment', 'requiresTwoFactor',
-    'requiresApiKey', 'requiresEmail']) {
+    'requiresApiKey', 'requiresEmail', 'enrollmentRevoked']) {
     if (typeof body[key] === 'boolean') result[key] = body[key];
   }
   if (body.authMode === 'email') result.authMode = 'email';

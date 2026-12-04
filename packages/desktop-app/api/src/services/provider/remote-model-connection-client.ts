@@ -1,4 +1,5 @@
 import type { NativeTeamClientIdentity } from '../remote/private-account-device-channel';
+import type { NativePeerPairing } from '../remote/peer-recovery-client';
 import { appendFile } from 'node:fs/promises';
 import path from 'node:path';
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
@@ -95,6 +96,8 @@ export async function requestPrivateDevice(deps: {
   assertDevice(deviceId: string): Promise<void>;
   approvedClient?(ownerId: string): Promise<{ identity: NativeTeamClientIdentity; certificate: RemoteClientEnrollment } | null>;
   enrollment?(client: { clientInstanceId: string; signingPublicKey: string; encryptionPublicKey: string }): Promise<RemoteClientEnrollment | null>;
+  nativePairing?(ownerId: string): Promise<NativePeerPairing | null>;
+  rememberNativePairing?(ownerId: string, pairing: NativePeerPairing): Promise<void>;
   recoveryClient?(ownerId: string): Promise<{ identity: NativeTeamClientIdentity; certificate?: RemoteClientEnrollment } | null>;
   startRecovery?(ownerId: string, revokedClientInstanceId: string): Promise<unknown>;
   rememberRecoveryCertificate?(ownerId: string, certificate: RemoteClientEnrollment): Promise<void>;
@@ -139,12 +142,17 @@ export async function requestPrivateDevice(deps: {
   const { approved, recovery } = await privateDeviceClientGrant(deps, owner.ownerId);
   // Recovery takes precedence once the computer has refused a shared viewer key.
   const chosen = recovery ?? approved;
+  const savedNative = chosen ? null : await deps.nativePairing?.(owner.ownerId);
+  const native = savedNative && savedNative.certificate.issuerDeviceId === deps.endpoint.device_id &&
+    savedNative.certificate.signingPublicKey === deviceIdentity.publicKey &&
+    savedNative.certificate.account === owner.email.trim().toLowerCase() &&
+    savedNative.certificate.expiresAt > Date.now() ? savedNative : undefined;
   // Reuse one session when both paths sign with the enrolled device key. A second
   // bootstrap with new encryption keys would revoke the first session.
   const cacheKey = privateDeviceClientKey(original, deps.endpoint, Boolean(chosen));
   const grantSignature = recovery
     ? 'recovery:' + recovery.identity.clientInstanceId + ':' + (recovery.certificate?.signature ?? '')
-    : approved?.certificate.signature;
+    : approved?.certificate.signature ?? native?.certificate.signature;
   let client = clients.get(cacheKey);
   if (client?.grantSignature !== grantSignature) client = undefined;
   if (client && Date.now()-client.usedAt > 12*60*60*1000) { clients.delete(cacheKey); client=undefined; }
@@ -156,6 +164,8 @@ export async function requestPrivateDevice(deps: {
       const key = createPrivateKey(chosen.identity.encryptionPrivateKey).export({ format: 'jwk' });
       if (key.crv !== 'P-256' || !key.d) throw Error('Invalid approved client encryption key');
       ecdh.setPrivateKey(Buffer.from(key.d, 'base64url'));
+    } else if (native) {
+      ecdh.setPrivateKey(Buffer.from(native.encryptionPrivateKey, 'hex'));
     } else ecdh.generateKeys();
     const raw = ecdh.getPublicKey();
     const encryptionPublicKey = createPublicKey({ format: 'jwk', key: { kty: 'EC', crv: 'P-256', x: raw.subarray(1,33).toString('base64url'), y: raw.subarray(33).toString('base64url') } }).export({type:'spki',format:'der'}).toString('base64');
@@ -163,7 +173,7 @@ export async function requestPrivateDevice(deps: {
       : approved && approved.certificate.signingPublicKey !== deviceIdentity.publicKey
         ? createPrivateKey(approved.identity.privateKey) : deviceIdentity.key;
     const signing = { privateKey, publicKey: createPublicKey(privateKey) };
-    client = { ecdh, encryptionPublicKey, signing, signingPublicKey: signing.publicKey.export({type:'spki',format:'der'}).toString('base64'), clientId: chosen?.identity.clientInstanceId ?? randomUUID(), grantSignature, usedAt:Date.now() };
+    client = { ecdh, encryptionPublicKey, signing, signingPublicKey: signing.publicKey.export({type:'spki',format:'der'}).toString('base64'), clientId: chosen?.identity.clientInstanceId ?? native?.certificate.clientInstanceId ?? randomUUID(), grantSignature, usedAt:Date.now() };
     if (clients.size >= 32) clients.delete(clients.keys().next().value!);
     clients.set(cacheKey,client);
   }
@@ -178,13 +188,13 @@ export async function requestPrivateDevice(deps: {
     : signal ? AbortSignal.any([signal, AbortSignal.timeout(300000)]) : AbortSignal.timeout(300000);
   if (!held.auth) {
     waitingPhase = 'enrollment';
-    const enrollment = recovery ? recovery.certificate ?? null : approved?.certificate ?? (!authentication && deps.enrollment
-      ? await deps.enrollment({clientInstanceId: held.clientId, signingPublicKey, encryptionPublicKey}) : null);
+    const enrollment = recovery ? recovery.certificate ?? null : approved?.certificate ?? native?.certificate ??
+      (!authentication && deps.enrollment ? await deps.enrollment({clientInstanceId: held.clientId, signingPublicKey, encryptionPublicKey}) : null);
     completePhase('enrollment'); waitingPhase = 'bootstrap';
     // Passive discovery must not create pairing approvals for untrusted/unregistered peers.
     if (['listAgents','syncProviderAccountFolder','codexMemoryBackend','publishCodexMemorySnapshot','exchangeTaskReassignment','listFolderSyncCatalog','nativeRuntimeRequest'].includes(operation) && !authentication && !enrollment && !options?.foreground)
       throw new RemoteModelAuthenticationRequired(held.challenge?.challengeId, consoleUrl);
-    if (held.challenge && !authentication && !enrollment) {
+    if (held.challenge && !authentication && (!enrollment || deps.nativeDeviceOnly)) {
       if (!held.challengeExpiresAt || Date.now() < held.challengeExpiresAt) throw held.challenge;
       // This folder/endpoint was already selected by its owner. Re-run the normal
       // bootstrap after expiry; the fresh challenge still requires its pairing proof.
@@ -211,6 +221,15 @@ export async function requestPrivateDevice(deps: {
         finally {await reader.cancel().catch(()=>undefined);reader.releaseLock()}
         const raw = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         if (!bootstrap.ok) {
+          // A project must retain its registered signing key. A foreground open can
+          // request local pairing for that key, while background sync keeps failing closed.
+          if (verification?.enrollment && deps.nativeDeviceOnly && options?.foreground &&
+              bootstrap.status === 401 && raw?.reason === 'enrollment_pairing_required') {
+            const pairing = await postBootstrap();
+            if (pairing?.authenticated !== false || pairing.requiresTwoFactor !== true)
+              throw Error('The source must require a local security code to restore project access');
+            return pairing;
+          }
           // A computer that revoked the key just presented says so with enrollmentRevoked.
           // Older computers answer only enrollment_pairing_required; a foreground
           // verification treats that the same way, since the fresh client still
@@ -250,7 +269,7 @@ export async function requestPrivateDevice(deps: {
       };
       const challengeId = authentication?.challenge_id, code = authentication?.code;
       if (Boolean(challengeId) !== Boolean(code)) throw Error('Model endpoint verification code and challenge are required together');
-      if (challengeId && held.challenge?.challengeId && held.challenge.challengeId !== challengeId)
+      if (challengeId && (deps.nativeDeviceOnly || held.challenge?.challengeId) && held.challenge?.challengeId !== challengeId)
         throw Error('Model endpoint challenge changed; reconnect the endpoint');
       let auth: any;
       if (challengeId && code) {
@@ -292,10 +311,18 @@ export async function requestPrivateDevice(deps: {
       // Keep the certificate the computer itself issued at code pairing, so a restart
       // restores this recovery client without another code. Only an exact match is kept.
       const issued = auth.clientEnrollment as RemoteClientEnrollment | undefined;
-      if (recovery && challengeId && code && issued && issued.issuerDeviceId === deps.endpoint.device_id &&
+      if (challengeId && code && issued && issued.issuerDeviceId === deps.endpoint.device_id &&
           issued.clientInstanceId === held.clientId && issued.signingPublicKey === signingPublicKey &&
-          issued.encryptionPublicKey === encryptionPublicKey && issued.account === owner.email.trim().toLowerCase())
-        await deps.rememberRecoveryCertificate?.(owner.ownerId, issued).catch(() => undefined);
+          issued.encryptionPublicKey === encryptionPublicKey && issued.account === owner.email.trim().toLowerCase()) {
+        if (recovery) await deps.rememberRecoveryCertificate?.(owner.ownerId, issued).catch(() => undefined);
+        else if (deps.nativeDeviceOnly && deps.rememberNativePairing) {
+          await deps.rememberNativePairing(owner.ownerId, {
+            certificate: issued, encryptionPrivateKey: ecdh.getPrivateKey().toString('hex').padStart(64, '0'),
+          });
+          held.grantSignature = issued.signature;
+          refusedEnrollmentUntil.delete(refusalKey);
+        }
+      }
     })().finally(()=>{held.pending=undefined});
     await held.pending; completePhase('bootstrap');
   }

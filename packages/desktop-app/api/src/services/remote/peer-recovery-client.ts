@@ -19,6 +19,11 @@ export type PeerRecoveryClient = {
   createdAt: number;
 };
 
+export type NativePeerPairing = {
+  certificate: RemoteClientEnrollment;
+  encryptionPrivateKey: string;
+};
+
 const NAMESPACE = 'security/peer-recovery-clients';
 const recoveryKey = (ownerId: string, deviceId: string) => JSON.stringify([ownerId, deviceId]);
 const pendingWrites = new WeakMap<FileStorageManager, Map<string, Promise<unknown>>>();
@@ -33,6 +38,23 @@ function writeRecoveryClient<Result>(storage: FileStorageManager, key: string, w
   writes.set(key, pending);
   return pending.finally(() => {
     if (writes.get(key) === pending) writes.delete(key);
+  });
+}
+
+const nativePairingKey = (ownerId: string, deviceId: string) => JSON.stringify(['native', ownerId, deviceId]);
+
+export async function readNativePeerPairing(storage: FileStorageManager, ownerId: string, deviceId: string) {
+  return await storage.get<NativePeerPairing>(NAMESPACE, nativePairingKey(ownerId, deviceId)) ?? null;
+}
+
+export async function rememberNativePeerPairing(
+  storage: FileStorageManager, ownerId: string, deviceId: string, pairing: NativePeerPairing,
+): Promise<void> {
+  const key = nativePairingKey(ownerId, deviceId);
+  await writeRecoveryClient(storage, key, async () => {
+    const current = await readNativePeerPairing(storage, ownerId, deviceId);
+    if (current && current.certificate.issuedAt > pairing.certificate.issuedAt) return;
+    await storage.put(NAMESPACE, key, pairing);
   });
 }
 

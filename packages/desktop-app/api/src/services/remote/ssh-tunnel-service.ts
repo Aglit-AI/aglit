@@ -140,10 +140,13 @@ export class SshTunnelService {
     catch (error) { if (expectedEmail) throw error; return describeSshAccess(); }
     if (expectedEmail && owner.email !== expectedEmail) throw Error('SSH owner required');
     const client = createDesktopPublicApiClient();
-    const response = await fetch(client.resolveUrl('/users/me/devices', {}), {
+    const response = await fetch(client.resolveUrl('/users/me/devices', { view: 'roster' }), {
       headers: createBearerAuthHeaders(owner.token), redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
     });
-    if (!response.ok) throw Error('SSH account inventory unavailable');
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw Error(`SSH account inventory unavailable (HTTP ${response.status})`);
+    }
     const reader = response.body?.getReader(); if (!reader) throw Error('Missing SSH account inventory');
     const chunks: Uint8Array[] = []; let size = 0;
     try { for (;;) { const item = await reader.read(); if (item.done) break;
@@ -185,7 +188,7 @@ export class SshTunnelService {
     return this.incoming.claim(JSON.stringify([email, sessionId]), tunnelId);
   }
   async mountWindowsProject(record: import('../devices/project-share-registry.cjs').FolderSyncRecord,
-      authentication?: {challenge_id:string; code:string}) {
+      authentication?: {challenge_id:string; code:string}, foreground = false) {
     const group = record.folder.account_group_id, source = record.folder.source;
     if (process.platform !== 'win32' || !group || !source || record.folder.role !== 'follow')
       throw Error('Registered Windows project required');
@@ -207,7 +210,7 @@ export class SshTunnelService {
     const deps = {...privateAccountDeviceChannel(this.storage, source), nativeDeviceOnly:true, origin:getPublicApiBaseUrl(), consoleOrigin:getAppBaseUrl(), identity,
       assertDevice:async (id:string) => { await this.assertRegisteredOwner(await identity(),id); }};
     const response = await requestPrivateDevice(deps,'openSshTunnel',
-      {purpose:'project-smb',project_id:group,client_platform:'win32'},AbortSignal.timeout(20000),authentication);
+      {purpose:'project-smb',project_id:group,client_platform:'win32'},AbortSignal.timeout(25000),authentication,{foreground});
     if (!response.ok) throw Error('Project source declined the SMB connection');
     const {tunnel_id,project} = await response.json() as {tunnel_id:string; project?:{groupId:string;user:string;password:string}};
     if (typeof tunnel_id !== 'string' || !/^[a-f0-9-]{36}$/.test(tunnel_id)) throw Error('Invalid project session');
@@ -235,13 +238,13 @@ export class SshTunnelService {
       } catch (error) { socket.terminate(); throw error; }
     } catch (error) { await close(); throw error; }
   }
-  async connect(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3'; project_id?: string }) {
+  async connect(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3'; project_id?: string; foreground?: 'true' }) {
     if (this.outgoing.size + this.connecting >= 4) throw Error('SSH tunnel capacity reached');
     this.connecting++;
     try { return await this.connectPrepared(input); }
     finally { this.connecting--; }
   }
-  private async connectPrepared(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3'; project_id?: string }) {
+  private async connectPrepared(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3'; project_id?: string; foreground?: 'true' }) {
     const owner = await this.owner(), status = await this.status();
     if (!status.enabled || !status.available) throw Error('Enable Anywhere Access before using private SSH');
     const localDeviceId = status.device_id;
@@ -288,7 +291,8 @@ export class SshTunnelService {
       ? { challenge_id: input.challenge_id, code: input.code } : undefined;
     const request = (operation: 'openSshTunnel' | 'closeSshTunnel', body: unknown) =>
       requestPrivateDevice(operation === 'closeSshTunnel' ? { ...deps, identity: () => identity(false) } : deps,
-        operation, body, AbortSignal.timeout(20000), authentication);
+        operation, body, AbortSignal.timeout(20000), authentication,
+        { foreground: input.foreground === 'true' && operation === 'openSshTunnel' });
     try {
       const identityFile = await createSshKey(directory, 'identity');
       const response = await request('openSshTunnel', { public_key: await readSshPublicKey(identityFile), ...(input.purpose ? { purpose: input.purpose } : {}), ...(input.project_id ? { project_id: input.project_id, client_platform: process.platform } : {}) });

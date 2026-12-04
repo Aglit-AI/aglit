@@ -75,7 +75,7 @@ export function createFolderSyncCatalogRouter(storage: FileStorageManager) {
       const fingerprint = createHash('sha256').update(createPublicKey({
         key: Buffer.from(session.signingPublicKey, 'base64'), format: 'der', type: 'spki',
       }).export({ type: 'spki', format: 'der' })).digest('hex');
-      const peers = (await readEnrolledAccountDevices(storage))
+      const peers = (await readEnrolledAccountDevices(storage, undefined, { view: 'enrollment' }))
         .filter(device => device.owned === true && device.publicKeyFingerprint === fingerprint);
       if (peers.length !== 1) throw Error('Original enrolled computer required');
       const projectId = body?.version === 2 ? body.project_id as string : undefined;

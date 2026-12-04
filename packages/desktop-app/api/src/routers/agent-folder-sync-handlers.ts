@@ -41,7 +41,7 @@ const validators = Object.fromEntries(['configureAgentFolderSync', 'runAgentFold
 type AsyncRequestHandler = (req: Parameters<RequestHandler>[0], res: Parameters<RequestHandler>[1]) => Promise<void>;
 
 export function createAgentFolderSyncHandlers(storage: FileStorageManager, authorize: (req: Request) => (() => Promise<void>) | null): Record<'get' | 'configure' | 'run' | 'exchange', AsyncRequestHandler> {
-  const handler = (operation: string | undefined, action: (service: ReturnType<typeof folderSync>, scope: Awaited<ReturnType<ReturnType<typeof folderSync>['scope']>>, body: any, teamId?: string) => Promise<unknown>): AsyncRequestHandler =>
+  const handler = (operation: string | undefined, action: (service: ReturnType<typeof folderSync>, scope: Awaited<ReturnType<ReturnType<typeof folderSync>['scope']>>, body: any, teamId: string | undefined, nativeOwner: boolean) => Promise<unknown>): AsyncRequestHandler =>
     async (req, res) => {
       const assertCurrent = authorize(req) ?? nativeOwners.get(req);
       if (!assertCurrent) { res.status(403).json({ error: 'Original employee owner required' }); return; }
@@ -58,7 +58,7 @@ export function createAgentFolderSyncHandlers(storage: FileStorageManager, autho
         const scope = await service.scope(req.params.employeeId, deviceId);
         const teamId = req.query.teamId;
         if (teamId !== undefined && (typeof teamId !== 'string' || !/^(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}|personal:[a-f0-9]{64})$/.test(teamId))) throw Error('Valid project team required');
-        const result = await action(service, scope, req.body, teamId as string | undefined);
+        const result = await action(service, scope, req.body, teamId as string | undefined, nativeOwners.has(req));
         await assertCurrent(); res.setHeader('Cache-Control', 'no-store'); res.json(result);
       } catch (error) { res.status(409).json({ error: error instanceof Error ? error.message : 'Folder synchronization unavailable' }); }
     };
@@ -67,9 +67,9 @@ export function createAgentFolderSyncHandlers(storage: FileStorageManager, autho
     configure: handler('configureAgentFolderSync', async (service, scope, body: RuntimeApi.ConfigureAgentFolderSyncInput, teamId) => {
       await service.configure(scope, body.folders, teamId); return service.list(scope, teamId);
     }),
-    run: handler('runAgentFolderSync', async (service, scope, body: RuntimeApi.RunAgentFolderSyncInput, teamId) => {
+    run: handler('runAgentFolderSync', async (service, scope, body: RuntimeApi.RunAgentFolderSyncInput, teamId, nativeOwner) => {
       if (!managementRecords(await service.engine.records(), scope, teamId).some(record => record.folder.id === body.folder_id)) throw Error('Project is not in the selected team');
-      await service.engine.run(scope, body.folder_id, body.source_authentication, body.resolve_paths); return service.list(scope, teamId);
+      await service.engine.run(scope, body.folder_id, body.source_authentication, body.resolve_paths, nativeOwner); return service.list(scope, teamId);
     }),
     exchange: async (req, res) => {
       const assertCurrent = authorize(req) ?? nativeOwners.get(req);
