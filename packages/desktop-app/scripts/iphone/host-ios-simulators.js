@@ -168,8 +168,12 @@ async function action(payload, configuration, allowedUdids) {
   };
   let args;
   if (payload.action === 'tap') args = ['ui', 'tap', ...point(payload.x, payload.y)];
-  else if (payload.action === 'swipe') args = ['ui', 'swipe', ...point(payload.startX, payload.startY),
-    ...point(payload.endX, payload.endY)];
+  else if (payload.action === 'swipe') {
+    // A completed viewer drag supplies endpoints. Give its touch sequence a
+    // duration so the simulator has time to recognize it as a gesture.
+    args = ['ui', 'swipe', ...point(payload.startX, payload.startY),
+      ...point(payload.endX, payload.endY), '--duration', String(payload.duration || 0.35)];
+  }
   else if (payload.action === 'type' && typeof payload.text === 'string' && payload.text.length <= 10000) {
     const keys = { '\n': '40', '\t': '43', '\uE003': '42' };
     args = /^\uE003{2,32}$/.test(payload.text)
