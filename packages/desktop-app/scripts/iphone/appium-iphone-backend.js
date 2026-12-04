@@ -195,15 +195,6 @@ class AppiumIphoneBackend {
     finally { this.readinessPromises.delete(udid); }
   }
 
-  async prewarm(udid, bundleId) {
-    await this.ensureSession(udid, bundleId);
-    // Warm native control without a hierarchy dump: the first hierarchy query
-    // can hang independently of a healthy WDA transport on physical iPhones.
-    await this.execute(udid, { action: 'windowSize', bundleId });
-    await this.execute(udid, { action: 'screenshot', bundleId });
-    return this.sessions.get(udid);
-  }
-
   async ensureProxy(udid, port) {
     const existing = this.proxyProcesses.get(udid);
     if (existing && !existing.killed) return;

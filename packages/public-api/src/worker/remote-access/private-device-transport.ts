@@ -1,5 +1,5 @@
 import type { KVNamespace } from '@cloudflare/workers-types';
-import { enrolledComputerIdentity } from '../computer-identity';
+import { enrolledComputerIdentity, type ComputerIdentity } from '../computer-identity';
 import { fetchHostedRelay, hostedRelaySelected, type HostedRelayEnv } from './hosted-relay-routing';
 
 /** Private routing is transport only; callers must authorize the device first. */
@@ -50,13 +50,18 @@ export function allowedTailscaleRoute(env: PrivateDeviceTransportEnv, value: str
 
 export const tailscaleRouteKey = (deviceId: string) => 'private-tailscale-route:' + deviceId;
 
-export async function registeredTailscaleOrigin(env: PrivateDeviceTransportEnv, deviceId: string): Promise<string | null> {
-  if (env.AGLIT_DEVICE_TRANSPORT_PROVIDER !== 'tailscale') return null;
+export async function registeredTailscaleOrigin(
+  env: PrivateDeviceTransportEnv,
+  deviceId: string,
+  enrolledIdentity?: ComputerIdentity,
+): Promise<string | null> {
+  if (env.AGLIT_DEVICE_TRANSPORT_PROVIDER !== 'tailscale' ||
+      (enrolledIdentity && enrolledIdentity.deviceId !== deviceId)) return null;
   const route = await env.SUBDOMAIN_REGISTRY?.get<{origin: string; fingerprint: string}>(tailscaleRouteKey(deviceId), 'json');
   if (!route) return null;
   const origin = allowedTailscaleRoute(env, route.origin);
   if (!origin) return null;
-  const identity = await enrolledComputerIdentity(env, deviceId, {requireEnabled: true});
+  const identity = enrolledIdentity ?? await enrolledComputerIdentity(env, deviceId, {requireEnabled: true});
   return identity && identity.publicKeyFingerprint === route.fingerprint ? origin : null;
 }
 

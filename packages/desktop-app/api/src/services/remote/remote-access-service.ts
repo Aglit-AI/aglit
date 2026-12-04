@@ -1961,6 +1961,12 @@ export class RemoteAccessService extends EventEmitter {
     return null;
   }
 
+  getTeamPeerTailscalePolicy() {
+    const policy = this.privateRoutePolicy;
+    return policy?.provider === 'tailscale' &&
+      policy.origin === new URL(this.managementServiceUrl).origin ? policy : null;
+  }
+
   private async discoverPrivateRoutePolicy(): Promise<RemoteAccessService['privateRoutePolicy']> {
     const origin = new URL(this.managementServiceUrl).origin;
     if (new URL(origin).protocol !== 'https:') return null;

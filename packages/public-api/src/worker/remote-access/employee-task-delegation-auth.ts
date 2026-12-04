@@ -108,7 +108,10 @@ export async function authenticateEmployeeRequest(
     if (pipeline && envelope.employeeId === `pipeline-device:${envelope.targetDeviceId}`)
       return await authenticateOwnerPipelineRequest(request, env, envelope, rawBody);
     if (url.pathname === '/remote-access/api/pipelines/native/receipt-ready') return deny(403, 'Pipeline owner endpoints required');
-    const enrolled = await enrolledTeamForDevice(env, envelope.sourceDeviceId);
+    // A trust message addresses one peer. Authorize both endpoints and keep the
+    // full roster lookup for routes that need the roster itself.
+    const enrolled = await enrolledTeamForDevice(env, envelope.sourceDeviceId,
+      enrollment ? envelope.targetDeviceId : undefined);
     if (!enrolled) return deny(403, 'Employee team assignment unavailable');
     if (enrollment && enrolled.team.teamId !== enrollment[1]) return deny(403, 'Enrollment team scope mismatch');
     const trustedPublicKeys = enrolled.keys;

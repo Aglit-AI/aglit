@@ -166,10 +166,16 @@ with a later timestamp. A fresh locally approved code pairing on each destinatio
 can restore access; deleting a key on another computer is not possible.
 
 The original device persists the exact trusted peer roster and revocation intent
-before changing local trust. Peers receive signed, sealed revocations over the
-existing enrollment-broadcast transport, validate the current team, account,
-source identity, destination key and nonce, and acknowledge only after persisting
-local revocation. A local outbox records peer acknowledgements. Security inventory
+before changing local trust. Peers receive signed, sealed revocations and
+team-security messages through the enrolled peer endpoint. For updated Tailscale
+account servers, the Desktop resolves a current, proof-registered HTTPS route
+for each authorized peer identity and sends the sealed message directly to the
+device. The account API reads the existing route registry for discovery. Message
+authentication, replay protection and revocation acknowledgements remain on the
+receiving device. During a mixed-version rollout, older account servers and
+deployments using other transports retain their existing delivery path. Devices
+validate the current team, account, source identity, destination key and nonce and
+acknowledge revocation after persisting it locally. A local outbox records peer acknowledgements. Security inventory
 reads report delivery status without driving delivery. The remote gateway starts
 a device-owned retry controller immediately and every five seconds, independent
 of settings visibility. Each pass attempts at most four peers; failed peers and

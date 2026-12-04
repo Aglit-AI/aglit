@@ -621,6 +621,7 @@ export interface GeneratedPublicApiRoutes {
   '/users/me/devices': {
     input: {
   "view"?: "roster" | "enrollment";
+  "includePeerRoutes"?: boolean;
 } | components['schemas']['PublicApiComputerRegistrationRequest'];
     output: components['schemas']['PublicApiRemoteDesktopDeviceListResponse'] | components['schemas']['GenericObject'];
   };
