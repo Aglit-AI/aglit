@@ -702,6 +702,23 @@ Use enrollment to verify this computer's access to its assigned team. Request a
 security code, then save the selected computer ID and its code in a private
 JSON file.
 
+#### Team roles and permissions
+
+In **Teams → Members**, an Admin can change another member's role from the
+dropdown on their row. New invitations start as **Operator**. An Admin can
+change the role on a pending invitation before the recipient accepts.
+
+- **Admin** can control team computers, use chats, and manage the team,
+  including invitations and member roles.
+- **Operator** can control team computers and use chats.
+- **Delegator** can read chats, watch live desktops, and start chats with one
+  opening message per chat.
+- **Viewer** can read chats and watch live desktops.
+
+Desktop streams are watch-only for Delegators and Viewers. Sending follow-up
+messages and using desktop input or terminal controls require Operator or
+Admin access.
+
 ### Transfer a computer to another owner
 
 Use the original computer and the current owners of both teams. Sign the
