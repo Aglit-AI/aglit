@@ -302,6 +302,9 @@ export class AccountTeamDirectory {
           const existing = [...sql.exec<{ owner_user_id: string; request_id: string; definition: string }>(
             'SELECT owner_user_id, request_id, definition FROM account_teams WHERE team_id = ?', team.teamId)][0];
           if (existing && existing.owner_user_id !== actor.userId) throw Error('Team account owner differs');
+          const registered = existing ? JSON.parse(existing.definition) as TeamDefinition : undefined;
+          if (registered?.ownership?.requestId !== team.ownership?.requestId)
+            throw Error('Team ownership changed');
           if (existing?.request_id === requestId) {
             if (existing.definition !== definition) throw Error('Team setup request identity conflict');
             return [JSON.parse(existing.definition) as TeamDefinition];
