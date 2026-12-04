@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { WEBRTC_NORMALIZED_WINDOW_UNITS } from '@aglit-ai/types/device-control';
 import * as fs from 'fs';
 import { dispatchRegisteredDeviceInput } from '../../devices/registered-device-input';
 import * as os from 'os';
@@ -613,6 +614,18 @@ const toScreenPoint = async (
   point: { x: number; y: number },
   coordinateSystem?: WebRtcInputCoordinateSystem
 ): Promise<{ x: number; y: number }> => {
+  if (coordinateSystem === 'windowNormalized') {
+    if (target.streamType !== 'app' || !target.registeredDeviceId ||
+        ![point.x, point.y].every(value => Number.isFinite(value) && value >= 0 && value <= WEBRTC_NORMALIZED_WINDOW_UNITS)) {
+      throw new Error('Invalid registered app pointer coordinates');
+    }
+    const { bounds } = await resolveDesktopInputTarget(target);
+    if (!bounds) throw new Error('Window bounds unavailable for registered app input');
+    return {
+      x: Math.round(bounds.x) + Math.min(Math.ceil(bounds.width) - 1, Math.floor(bounds.width * point.x / WEBRTC_NORMALIZED_WINDOW_UNITS)),
+      y: Math.round(bounds.y) + Math.min(Math.ceil(bounds.height) - 1, Math.floor(bounds.height * point.y / WEBRTC_NORMALIZED_WINDOW_UNITS)),
+    };
+  }
   if (coordinateSystem === 'screen') {
     return { x: Math.round(point.x), y: Math.round(point.y) };
   }
@@ -1493,7 +1506,10 @@ const dispatchWebRtcInputOnceForTarget = async (
     }
   }
   if (
-    message.target.streamType === 'desktop' &&
+    (message.target.streamType === 'desktop' ||
+      (process.platform === 'darwin' && message.target.streamType === 'app' &&
+        message.target.registeredDeviceId &&
+        (message.type === 'click' || message.type === 'drag' || message.type === 'scroll'))) &&
     GLOBAL_POINTER_ACTIONS.has(message.type as GlobalPointerAction)
   ) {
     return withGlobalPointerLease(message.target, message.type as GlobalPointerAction, () =>
@@ -1996,6 +2012,9 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
     message.target.resolvedWindowId = target.windowId;
     message.target.resolvedProcessId = target.processId;
     const coordinateSystem = 'coordinateSystem' in message ? message.coordinateSystem : undefined;
+    const registeredWindow = message.target.registeredDeviceId
+      ? { appId: target.appId, windowNumber: target.windowId }
+      : undefined;
     const pointFor = async (point: { x: number; y: number }) =>
       toScreenPoint(message.target, point, coordinateSystem);
 
@@ -2017,6 +2036,8 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
           y: point.y,
           clickType: message.clickType ?? 'left',
           pid: target.processId,
+          windowNumber: target.windowId,
+          ...registeredWindow,
         });
         return true;
       }
@@ -2052,6 +2073,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
           toX: end.x,
           toY: end.y,
           pid: target.processId,
+          ...registeredWindow,
         });
         return true;
       }
@@ -2067,9 +2089,10 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
             deltaY: message.deltaY ?? 0,
             ...(point ? { x: point.x, y: point.y } : {}),
             pid: target.processId,
+            ...registeredWindow,
           },
           undefined,
-          { waitForResponse: false }
+          { waitForResponse: Boolean(registeredWindow) }
         );
         return true;
       }
@@ -2080,6 +2103,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
             text: message.text,
             pid: target.processId,
             windowNumber: target.windowId,
+            ...registeredWindow,
             forceHid: true,
           },
           undefined,
@@ -2095,6 +2119,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
             modifiers: message.modifiers,
             pid: target.processId,
             windowNumber: target.windowId,
+            ...registeredWindow,
             forceHid: true,
           };
           await dispatchMacWebRtcInput(command, undefined, MAC_KEY_DISPATCH_OPTIONS);

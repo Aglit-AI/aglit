@@ -38,6 +38,12 @@ an additional app-level consent migration. Native transport data stays private.
   deployments can still configure `AGLIT_HOST_IOS_DEVICE_BRIDGE_URL` and
   `AGLIT_HOST_IOS_BRIDGE_TOKEN`, or use their unique registered bridge. Only trusted phones are offered.
   Interactive control still requires the bridge's qualified development tooling.
+  On recent iOS versions, qualify the bridge's developer client with
+  pymobiledevice3 11.20.0 or newer. Older clients can reach the USB tunnel while
+  the phone refuses the advertised developer service on subsequent connections.
+  The installer reads `PYMOBILEDEVICE3_BIN` to select the client. Verify several
+  exact-device reads on the same tunnel before changing the serving bridge.
+  [Upstream RSD fix](https://github.com/doronz88/pymobiledevice3/releases/tag/v11.20.0)
 - **Android:** use the existing approved private connection to the original
   host's ADB server, configured through `AGLIT_ANDROID_ADB_HOST` (`host:port`,
   default port 5037), or that host's unique registered ADB endpoint. The runtime
@@ -49,6 +55,11 @@ an additional app-level consent migration. Native transport data stays private.
   `platform: android`, with explicit `runtime.kind: android_emulator`, `nativeId`,
   `avdName` and original `hostDeviceId`. Private ADB routing must match those fields;
   capture and input recheck the AVD identity before use.
+  For an emulator on the original physical host, the VM's ADB endpoint can
+  be a loopback SSH forward to a dedicated host ADB server. Check that this
+  server lists only the demo emulator before attaching it. Read the AVD name
+  through the selected ADB transport with `shell getprop ro.boot.qemu.avd_name`.
+  The `adb emu` console command resolves locally on the client.
   The serial and AVD name identify the configured runtime, not an immutable VM
   instance: recreating an AVD under the same name cannot be detected by these
   checks. The identity read and subsequent ADB action are separate operations;
@@ -71,13 +82,18 @@ an additional app-level consent migration. Native transport data stays private.
   Capture rechecks the exact booted simulator before using `simctl io screenshot`.
   Input additionally needs the host's existing idb executable selected by
   `AGLIT_IOS_SIMULATOR_IDB_PATH` and `AGLIT_IOS_SIMULATOR_COMPANIONS`, a private
-  JSON map from uppercase simulator UDID to its already running `127.0.0.1:port`
-  companion. No companion is started implicitly. The bridge checks companion
-  UDID, simulator type and booted state before sending bounded input, and maps
-  captured pixels to the companion's logical screen points. Without that
+  JSON map from uppercase simulator UDID to its already running companion on a
+  private Unix socket or `127.0.0.1:port`. No companion is started implicitly.
+  The bridge checks companion UDID, simulator type and booted state before
+  sending input and maps captured pixels to the companion's logical screen points. Without that
   configuration the simulator advertises viewing only. Existing bridges need
   the updated bridge runtime and its `host-ios-simulators.js` module; older
   bridges retain physical discovery without claiming simulator support.
+  A simulator-only bridge can serve an enrolled VM through the original
+  host-only interface. Configure the guest address and exact allowed simulator
+  UDIDs, and use the same private token in the host process and the binding
+  provisioned for the original guest. Confirm that the guest inventory
+  excludes other host simulators and physically attached devices.
 
 For agent inventory use `p1_employee` with `{"action":"list_devices"}`. Supply
 `employee_id` from the authenticated roster to filter one employee, or omit it

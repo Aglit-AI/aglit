@@ -358,7 +358,8 @@ export const resolveWebRtcRequestEmployeeId = (
 };
 
 const parseCoordinateSystem = (value: unknown): WebRtcInputCoordinateSystem | undefined =>
-  value === 'viewport' || value === 'window' || value === 'display' || value === 'screen'
+  value === 'viewport' || value === 'window' || value === 'windowNormalized' ||
+  value === 'display' || value === 'screen'
     ? value
     : undefined;
 
@@ -1282,9 +1283,9 @@ export function addRemoteDesktopWebRtcRoutes(
         ) {
           console.info('[RemoteDesktopWebRTC] Authorized iPhone proxy tap', { inputDebugId: inputMessage.inputDebugId });
         }
-        // Phone control is a completed operation in a separate USB driver.
-        // Surface driver rejection to the viewer without retrying the action.
-        if (webrtcSession?.target?.streamType === 'desktop' && webrtcSession.target.registeredDeviceId &&
+        // A registered adapter can reject input after signaling has succeeded.
+        // Return that rejection to the viewer without replaying the operation.
+        if (webrtcSession?.target?.registeredDeviceId &&
             ['click', 'drag', 'type', 'key'].includes(inputMessage.type)) {
           await dispatchWebRtcInput(requestEmployeeId, chatSessionId, inputMessage);
           return res.json({ success: true, accepted: true });

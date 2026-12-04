@@ -1,5 +1,5 @@
 import { useToast } from '../../../hooks/useToast';
-import type { DeviceControlEvent } from '@aglit-ai/types/device-control';
+import { WEBRTC_NORMALIZED_WINDOW_UNITS, type DeviceControlEvent, type WebRtcInputCoordinateSystem } from '@aglit-ai/types/device-control';
 import { mobileNativeRuntimeBridge } from '../../../api/private-native-runtime';
 import { recordNativeInputStage } from './nativeInputDiagnostics';
 /* eslint-disable max-lines */
@@ -474,13 +474,19 @@ export const useWebRtcLiveStreamInteractions = ({
   const nativeDesktopCursor = streamType === 'desktop' && !registeredDeviceId;
   const nativeMobileInput = Boolean(mobileNativeRuntimeBridge());
   const registeredNativeDevice = streamType === 'desktop' && Boolean(registeredDeviceId);
-  // Native phone drivers consume completed gestures. An app SPI can also
-  // implement click/drag without implementing the full held-pointer sequence.
-  const atomicPointer = registeredNativeDevice || (Boolean(registeredDeviceId) &&
-    (!supportsDeviceControlInput(supportedInputs, 'mouseDown') ||
-      !supportsDeviceControlInput(supportedInputs, 'mouseDrag') ||
-      !supportsDeviceControlInput(supportedInputs, 'mouseUp')));
-  const preferFallbackInputTransport = !nativeMobileInput && (registeredNativeDevice ||
+  const registeredAppDevice = streamType === 'app' && Boolean(registeredDeviceId);
+  // Registered apps that declare complete gestures use the same click and
+  // drag route as native mobile devices. The held-pointer sequence remains
+  // available to app adapters that declare it instead of complete gestures.
+  const hasCompleteAppGestures = registeredAppDevice && supportedInputs != null &&
+    supportsDeviceControlInput(supportedInputs, 'click') &&
+    supportsDeviceControlInput(supportedInputs, 'drag');
+  const atomicPointer = registeredNativeDevice || hasCompleteAppGestures ||
+    (Boolean(registeredDeviceId) &&
+      (!supportsDeviceControlInput(supportedInputs, 'mouseDown') ||
+        !supportsDeviceControlInput(supportedInputs, 'mouseDrag') ||
+        !supportsDeviceControlInput(supportedInputs, 'mouseUp')));
+  const preferFallbackInputTransport = !nativeMobileInput && (registeredNativeDevice || registeredAppDevice ||
     detectMobileEmbed() || (Boolean(registeredDeviceId) && isCustomerHostGuestView()));
   const defaultMode: LiveStreamInteractionMode =
     !isPreview && hasInteractionContext ? 'interact' : 'replay';
@@ -550,7 +556,7 @@ export const useWebRtcLiveStreamInteractions = ({
   const pointerDragStartRef = useRef<{
     x: number;
     y: number;
-    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+    coordinateSystem: WebRtcInputCoordinateSystem;
   } | null>(null);
   const pointerDragStartClientRef = useRef<{
     pointerId: number;
@@ -563,21 +569,21 @@ export const useWebRtcLiveStreamInteractions = ({
   const lastDesktopPrimaryClickRef = useRef<{
     x: number;
     y: number;
-    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+    coordinateSystem: WebRtcInputCoordinateSystem;
     timestamp: number;
   } | null>(null);
   const suppressNextDoubleClickRef = useRef(false);
   const pointerDragLastTargetRef = useRef<{
     x: number;
     y: number;
-    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+    coordinateSystem: WebRtcInputCoordinateSystem;
   } | null>(null);
   // Hover updates lastTarget. Button recovery must use the last mouseDown/drag
   // point or a later click will finish the old resize at the new cursor.
   const remoteButtonDownPointRef = useRef<{
     x: number;
     y: number;
-    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+    coordinateSystem: WebRtcInputCoordinateSystem;
   } | null>(null);
   const mouseDragStartRef = useRef<{
     x: number;
@@ -593,7 +599,7 @@ export const useWebRtcLiveStreamInteractions = ({
   const pendingMoveEventRef = useRef<{
     x: number;
     y: number;
-    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+    coordinateSystem: WebRtcInputCoordinateSystem;
     screenX: number;
     screenY: number;
   } | null>(null);
@@ -602,7 +608,7 @@ export const useWebRtcLiveStreamInteractions = ({
     x: number;
     y: number;
     clickType: 'left' | 'right';
-    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+    coordinateSystem: WebRtcInputCoordinateSystem;
   } | null>(null);
   const releaseCursorPressTimerRef = useRef<number | null>(null);
   const pendingKeyboardTextRef = useRef('');
@@ -631,7 +637,7 @@ export const useWebRtcLiveStreamInteractions = ({
   const touchDragStartRef = useRef<{
     x: number;
     y: number;
-    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+    coordinateSystem: WebRtcInputCoordinateSystem;
     clientX: number;
     clientY: number;
     active: boolean;
@@ -822,13 +828,16 @@ export const useWebRtcLiveStreamInteractions = ({
           transport: 'http',
         });
       } catch (error) {
-        if (registeredNativeDevice && ['click', 'drag', 'type', 'key'].includes(String(payload.type)) &&
+        if ((registeredNativeDevice || registeredAppDevice) &&
+            ['click', 'drag', 'type', 'key'].includes(String(payload.type)) &&
             Date.now() - lastDeviceInputErrorAtRef.current > 4000) {
           lastDeviceInputErrorAtRef.current = Date.now();
           const message = error instanceof Error ? error.message : '';
           showInputError(/UI Automation was not authorized|WebDriverAgent startup is still in progress/i.test(message)
             ? 'Complete the XCTest prompt on the iPhone if shown, then try a new input.'
-            : 'Device input failed. Check the phone connection and control setup on its host.');
+            : registeredAppDevice
+              ? 'Device input failed. Reopen the registered app window and reconnect the stream.'
+              : 'Device input failed. Check the phone connection and control setup on its host.');
         }
         throw error;
       }
@@ -1622,6 +1631,14 @@ export const useWebRtcLiveStreamInteractions = ({
 
       const clampValue = (value: number, max: number) => Math.min(Math.max(value, 0), max);
       const coords: InteractionCoordinateSet = {};
+      if (registeredAppDevice) {
+        return {
+          windowNormalized: {
+            x: Math.round(clampValue(normalizedX, 1) * WEBRTC_NORMALIZED_WINDOW_UNITS),
+            y: Math.round(clampValue(normalizedY, 1) * WEBRTC_NORMALIZED_WINDOW_UNITS),
+          },
+        };
+      }
 
       if (isLiveWebRtcVideo && streamType === 'desktop') {
         const displayWidth =
@@ -1942,6 +1959,7 @@ export const useWebRtcLiveStreamInteractions = ({
       frameImageNaturalSize.width,
       getMediaClientPosition,
       getMediaNaturalSize,
+      registeredAppDevice,
       streamType,
       webRtcVideoRef,
     ]
@@ -1974,6 +1992,10 @@ export const useWebRtcLiveStreamInteractions = ({
           screen: screenPoint,
           coordinateSystem: 'viewport',
         };
+      }
+
+      if (coordSet.windowNormalized) {
+        return { target: coordSet.windowNormalized, screen: null, coordinateSystem: 'windowNormalized' };
       }
 
       if (coordSet.window) {
@@ -2123,7 +2145,7 @@ export const useWebRtcLiveStreamInteractions = ({
       x: number;
       y: number;
       clickType?: 'left' | 'right';
-      coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+      coordinateSystem: WebRtcInputCoordinateSystem;
     }) => {
       remoteButtonDownPointRef.current = {
         x: event.x,

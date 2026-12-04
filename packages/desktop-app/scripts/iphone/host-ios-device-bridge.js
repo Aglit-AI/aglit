@@ -71,10 +71,6 @@ const WDA_TIMEOUT_MS = Math.min(
 // Include native startup time so the bridge does not stop that same attempt early.
 const configuredRunnerTimeout = Number.parseInt(process.env.AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS || '', 10);
 const WDA_RUNNER_TIMEOUT_MS = Math.min(120_000, Math.max(75_000, configuredRunnerTimeout || 75_000));
-const WDA_RUNNER_IDLE_TTL_MS = Number.parseInt(
-  process.env.AGLIT_IOS_WDA_RUNNER_IDLE_TTL_MS || '86400000',
-  10
-);
 const WDA_XCTRUNNER_BUNDLE_ID =
   process.env.AGLIT_IOS_WDA_XCTRUNNER_BUNDLE_ID || 'ai.aglit.WebDriverAgentRunner.xctrunner';
 const CORE_DEVICE_TIMEOUT_MS = Number.parseInt(
@@ -144,10 +140,6 @@ const MAX_METRO_PROXY_LISTENERS = Math.max(
 );
 let metroProxyRestoreStarted = false;
 const appiumIphoneBackend = new AppiumIphoneBackend({
-  retainWdaRunner: udid => {
-    const state = wdaRunnerByUdid.get(udid);
-    if (state && !state.stopping) state.lastUsedAt = Date.now();
-  },
   bootstrapWda: async (udid, readStatus) => {
     const start = () => withWdaRunner(udid, () => ({ ok: true }), '', readStatus);
     // Reuse the existing developer tunnel when the phone already has its
@@ -1697,7 +1689,6 @@ async function stopWdaRunner(udid, expectedState) {
   if (!state || (expectedState && state !== expectedState)) return;
   wdaRunnerByUdid.delete(udid);
   state.stopping = true;
-  if (state.idleTimer) clearTimeout(state.idleTimer);
   if (state.launchFailed) return;
   signalChildTree(state.child, 'SIGTERM');
   const waitForExit = timeoutMs =>
@@ -1723,19 +1714,6 @@ async function stopWdaRunner(udid, expectedState) {
   await waitForExit(1000);
 }
 
-function scheduleWdaRunnerIdleStop(udid, state) {
-  if (wdaRunnerByUdid.get(udid) !== state) return;
-  if (state.idleTimer) clearTimeout(state.idleTimer);
-  state.idleTimer = setTimeout(() => {
-    if (state.inUse === 0 && Date.now() - state.lastUsedAt >= WDA_RUNNER_IDLE_TTL_MS) {
-      void stopWdaRunner(udid, state);
-    } else {
-      scheduleWdaRunnerIdleStop(udid, state);
-    }
-  }, WDA_RUNNER_IDLE_TTL_MS);
-  state.idleTimer.unref?.();
-}
-
 async function startWdaRunner(udid, passcode, readStatus) {
   const rsdArguments = await getWdaRsdArguments(udid);
   if (!rsdArguments) throw Error('Exact USB developer tunnel is unavailable for WebDriverAgent');
@@ -1756,7 +1734,7 @@ async function startWdaRunner(udid, passcode, readStatus) {
       '--output-log',
       outputLog,
       // xcuitest --timeout limits the entire runner lifetime, not startup.
-      // Keep startup bounded in waitForWda; idle/shutdown owns runner cleanup.
+      // Bound startup in waitForWda and keep the runner for subsequent controls.
     ],
     {
       detached: process.platform !== 'win32',
@@ -1769,9 +1747,6 @@ async function startWdaRunner(udid, passcode, readStatus) {
     stdout: '',
     stderr: '',
     startedAt: Date.now(),
-    lastUsedAt: Date.now(),
-    inUse: 0,
-    idleTimer: null,
     readyPromise: null,
     stopping: false,
     launchFailed: false,
@@ -1797,7 +1772,6 @@ async function startWdaRunner(udid, passcode, readStatus) {
     if (wdaRunnerByUdid.get(udid) === state && !state.sessionId) {
       wdaRunnerByUdid.delete(udid);
     }
-    if (state.idleTimer) clearTimeout(state.idleTimer);
   });
   state.readyPromise = waitForWda(udid, state, passcode, () =>
     [
@@ -1807,7 +1781,6 @@ async function startWdaRunner(udid, passcode, readStatus) {
     ].join('\n'), readStatus
   );
   wdaRunnerByUdid.set(udid, state);
-  scheduleWdaRunnerIdleStop(udid, state);
   return state;
 }
 
@@ -1822,39 +1795,30 @@ async function withWdaRunner(udid, fn, passcode, readStatus) {
     if (state) await stopWdaRunner(udid, state);
     state = await startWdaRunner(udid, passcode, readStatus);
   }
-  state.inUse += 1;
-  state.lastUsedAt = Date.now();
-
-  try {
-    const ready = await Promise.race([
-      state.readyPromise,
-      sleep(WDA_TIMEOUT_MS).then(() => ({
-        ok: false,
-        pending: true,
-        retryable: true,
-        error: `WebDriverAgent startup is still in progress after ${WDA_TIMEOUT_MS}ms; retry shortly`,
-      })),
-    ]);
-    if (!ready.ok) {
-      if (!ready.pending) await stopWdaRunner(udid, state);
-      return { ...ready, stdout: state.stdout, stderr: state.stderr, outputLog: state.outputLog };
-    }
-    const result = await fn(state);
-    return {
-      ...result,
-      wdaRunner: {
-        ok: true,
-        reused,
-        outputLog: state.outputLog,
-        runnerAgeMs: Date.now() - state.startedAt,
-        passcodeAttempt: ready.passcodeAttempt,
-      },
-    };
-  } finally {
-    state.inUse = Math.max(0, state.inUse - 1);
-    state.lastUsedAt = Date.now();
-    if (wdaRunnerByUdid.get(udid) === state) scheduleWdaRunnerIdleStop(udid, state);
+  const ready = await Promise.race([
+    state.readyPromise,
+    sleep(WDA_TIMEOUT_MS).then(() => ({
+      ok: false,
+      pending: true,
+      retryable: true,
+      error: `WebDriverAgent startup is still in progress after ${WDA_TIMEOUT_MS}ms; retry shortly`,
+    })),
+  ]);
+  if (!ready.ok) {
+    if (!ready.pending) await stopWdaRunner(udid, state);
+    return { ...ready, stdout: state.stdout, stderr: state.stderr, outputLog: state.outputLog };
   }
+  const result = await fn(state);
+  return {
+    ...result,
+    wdaRunner: {
+      ok: true,
+      reused,
+      outputLog: state.outputLog,
+      runnerAgeMs: Date.now() - state.startedAt,
+      passcodeAttempt: ready.passcodeAttempt,
+    },
+  };
 }
 
 async function toWdaPointCoordinates(
@@ -3132,7 +3096,6 @@ async function runWdaAction(udid, payload) {
           runnerState.sessionTarget = sessionTarget;
           if (wdaRunnerByUdid.get(udid) !== runnerState) {
             wdaRunnerByUdid.set(udid, runnerState);
-            scheduleWdaRunnerIdleStop(udid, runnerState);
           }
         } else if (
           /session does not exist|invalid session/i.test(String(result.error || result.stderr))
@@ -4623,6 +4586,18 @@ function mcpManifest() {
 }
 
 const simulatorBridge = require('./host-ios-simulators');
+const simulatorsOnly = process.env.AGLIT_HOST_IOS_SIMULATORS_ONLY === '1';
+const simulatorGuest = process.env.AGLIT_HOST_IOS_BRIDGE_GUEST_ADDRESS;
+if (simulatorGuest && !simulatorsOnly) throw new Error('Guest simulator scope requires a simulator-only bridge');
+const guestScope = simulatorBridge.simulatorGuestScope({
+  bind: configuredBindHost,
+  guest: simulatorGuest,
+  token,
+  simulatorIds: process.env.AGLIT_IOS_SIMULATOR_ALLOWED_UDIDS,
+});
+if (simulatorsOnly && !guestScope && !isLoopbackBind(configuredBindHost)) {
+  throw new Error('The simulator-only bridge requires loopback or its admitted original guest');
+}
 const server = http.createServer(async (req, res) => {
   // A tool soft-timeout may close its socket while a bounded physical-device
   // operation is still finishing. Never let that expected disconnect crash the
@@ -4634,6 +4609,10 @@ const server = http.createServer(async (req, res) => {
     }
   });
   try {
+    if (guestScope && req.socket.remoteAddress !== guestScope.guest) {
+      sendJson(res, 403, { ok: false, error: 'Original simulator guest required' });
+      return;
+    }
     if (req.method === 'OPTIONS') {
       writeCorsHeaders(res);
       res.writeHead(204);
@@ -4648,22 +4627,22 @@ const server = http.createServer(async (req, res) => {
 
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     if (req.method === 'GET' && url.pathname === '/simulators') {
-      sendJson(res, 200, await simulatorBridge.listSimulators());
+      sendJson(res, 200, await simulatorBridge.listSimulators(undefined, guestScope?.allowedUdids));
       return;
     }
     if (req.method === 'POST' && url.pathname === '/simulator/screenshot') {
-      sendJson(res, 200, await simulatorBridge.screenshot(await readJson(req)));
+      sendJson(res, 200, await simulatorBridge.screenshot(await readJson(req), undefined, guestScope?.allowedUdids));
       return;
     }
     if (req.method === 'POST' && url.pathname === '/simulator/action') {
-      sendJson(res, 200, await simulatorBridge.action(await readJson(req)));
+      sendJson(res, 200, await simulatorBridge.action(await readJson(req), undefined, guestScope?.allowedUdids));
       return;
     }
     if (req.method === 'GET' && url.pathname === '/health') {
       sendJson(res, 200, { ok: true });
       return;
     }
-    if (process.env.AGLIT_HOST_IOS_SIMULATORS_ONLY === '1') {
+    if (simulatorsOnly) {
       sendJson(res, req.method === 'GET' && url.pathname === '/devices' ? 200 : 503,
         req.method === 'GET' && url.pathname === '/devices'
           ? { ok: true, devices: [] } : { ok: false, error: 'Physical iPhone support is not installed on this simulator-only bridge' });
@@ -4817,7 +4796,7 @@ server.on('listening', () => {
   if (token) {
     console.log('[host-ios-device-bridge] Token authentication enabled.');
   }
-  void restoreMetroProxyConfigurations();
+  if (!simulatorsOnly) void restoreMetroProxyConfigurations();
   // Registration, live video and bridge restarts must not raise Apple's
   // authorization prompt. The first explicit control action owns driver startup.
 });
@@ -4826,7 +4805,7 @@ server.on('error', error => {
   if (listenStarted || !['EADDRNOTAVAIL', 'EADDRINUSE'].includes(error?.code)) {
     throw error;
   }
-  if (error.code === 'EADDRNOTAVAIL' && !isLoopbackBind(bindHost)) {
+  if (error.code === 'EADDRNOTAVAIL' && !guestScope && !isLoopbackBind(bindHost)) {
     const previousBindHost = bindHost;
     bindHost = '127.0.0.1';
     console.warn(
