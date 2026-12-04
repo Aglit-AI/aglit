@@ -3,6 +3,7 @@
 const schema = require('./npm-desktop-runtime.schema.json');
 const release = require('./github-package-contract.cjs');
 const need = (value, message) => { if (!value) throw Error(message); };
+const diagnosticCode = reason => `NPM_RUNTIME_${reason}`;
 function rule(value) {
   if (value.$ref?.startsWith('#/$defs/')) return rule(schema.$defs[value.$ref.slice(8)]);
   if (value.$ref === 'github-package-release.schema.json') return require('./github-package-release.schema.json');
@@ -62,11 +63,11 @@ function qualification(value) {
     need(value.runtimeVersion === stagingRuntimeVersion(receipt.version, 'mac', receipt.sourceCommit), 'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
   need(receipt.package === 'desktop-app' && receipt.platform === value.platform && receipt.sourceCommit === value.sourceCommit && [runtimeVersion(receipt.version, receipt.platform, undefined, receipt.aglitDesktopEnvironment), runtimeVersion(receipt.version, receipt.platform, value.sourceCommit, receipt.aglitDesktopEnvironment)].includes(value.runtimeVersion) && (!receipt.windowsSigningPolicy || receipt.platform === 'win' && receipt.windowsSigningPolicy === 'unsigned-user-accepted'), 'NPM_RUNTIME_NATIVE_INSPECTION');
   environmentName(value.aglitDesktopEnvironment);
-  need(JSON.stringify(value.aglitDesktopEnvironment) === JSON.stringify(receipt.aglitDesktopEnvironment), 'NPM_RUNTIME_INSPECTION_ENVIRONMENT');
+  need(JSON.stringify(value.aglitDesktopEnvironment) === JSON.stringify(receipt.aglitDesktopEnvironment), diagnosticCode('INSPECTION_ENVIRONMENT'));
   const zip = receipt.assets.find(item => item.name.endsWith('.zip'));
   need(zip && value.archive.name === 'desktop.zip' && ['size', 'sha256', 'sha512'].every(key => value.archive[key] === zip[key]), 'NPM_RUNTIME_INSPECTED_ARCHIVE');
   need(value.packages.at(-1).version === value.runtimeVersion && new Set(value.packages.map(item => item.version)).size === value.packages.length, 'NPM_RUNTIME_QUALIFIED_PACKAGES');
   for (const [index, item] of value.packages.slice(0, -1).entries()) need(item.version === value.runtimeVersion + '.part-' + String(index).padStart(2, '0'), 'NPM_RUNTIME_QUALIFIED_PARTS');
   return value;
 }
-module.exports = {descriptor, qualification, runtimeEvidence, isStagingBuildCustody, macStagingCustodyKind, windowsStagingCustodyKind, platformKey, runtimeVersion, stagingRuntimeVersion, runtimeTag, descriptorVersion, environmentName};
+module.exports = {descriptor, qualification, diagnosticCode, runtimeEvidence, isStagingBuildCustody, macStagingCustodyKind, windowsStagingCustodyKind, platformKey, runtimeVersion, stagingRuntimeVersion, runtimeTag, descriptorVersion, environmentName};
