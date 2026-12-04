@@ -83,7 +83,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
           isOpen
           title="Email"
           emailPromptText="Enter your email to receive a one-time verification code."
-          emailPlaceholder="name@example.com"
+          emailPlaceholder="Email address"
           showCloseButton
           onRequestCode={async email => {
             const result = await signIn({ email });

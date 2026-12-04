@@ -124,7 +124,7 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
               required
               value={email}
               onChange={event => setEmail(event.target.value)}
-              placeholder="name@example.com"
+              placeholder="Email address"
               disabled={busy}
             />
             {!policy.canManage && (

@@ -830,7 +830,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         form.id = 'team-human-invite';
         form.hidden = true;
         invite.setAttribute('aria-controls', form.id);
-        const email = el('input'); email.type = 'email'; email.required = true; email.maxLength = 254; email.placeholder = 'person@example.com'; email.setAttribute('aria-label', team.teamName + ' email');
+        const email = el('input'); email.type = 'email'; email.required = true; email.maxLength = 254; email.setAttribute('aria-label', team.teamName + ' email');
         const invitationLabel = team.emailDeliveryAvailable ? 'Send invitation email' : 'Invite';
         const save = el('button', invitationLabel); save.type = 'submit'; save.className = 'primary';
         const address = el('label', 'Email address');
