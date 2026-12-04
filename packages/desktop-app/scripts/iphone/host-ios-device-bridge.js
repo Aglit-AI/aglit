@@ -4623,6 +4623,18 @@ function mcpManifest() {
 }
 
 const simulatorBridge = require('./host-ios-simulators');
+const simulatorsOnly = process.env.AGLIT_HOST_IOS_SIMULATORS_ONLY === '1';
+const simulatorGuest = process.env.AGLIT_HOST_IOS_BRIDGE_GUEST_ADDRESS;
+if (simulatorGuest && !simulatorsOnly) throw new Error('Guest simulator scope requires a simulator-only bridge');
+const guestScope = simulatorBridge.simulatorGuestScope({
+  bind: configuredBindHost,
+  guest: simulatorGuest,
+  token,
+  simulatorIds: process.env.AGLIT_IOS_SIMULATOR_ALLOWED_UDIDS,
+});
+if (simulatorsOnly && !guestScope && !isLoopbackBind(configuredBindHost)) {
+  throw new Error('The simulator-only bridge requires loopback or its admitted original guest');
+}
 const server = http.createServer(async (req, res) => {
   // A tool soft-timeout may close its socket while a bounded physical-device
   // operation is still finishing. Never let that expected disconnect crash the
@@ -4634,6 +4646,10 @@ const server = http.createServer(async (req, res) => {
     }
   });
   try {
+    if (guestScope && req.socket.remoteAddress !== guestScope.guest) {
+      sendJson(res, 403, { ok: false, error: 'Original simulator guest required' });
+      return;
+    }
     if (req.method === 'OPTIONS') {
       writeCorsHeaders(res);
       res.writeHead(204);
@@ -4648,22 +4664,22 @@ const server = http.createServer(async (req, res) => {
 
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     if (req.method === 'GET' && url.pathname === '/simulators') {
-      sendJson(res, 200, await simulatorBridge.listSimulators());
+      sendJson(res, 200, await simulatorBridge.listSimulators(undefined, guestScope?.allowedUdids));
       return;
     }
     if (req.method === 'POST' && url.pathname === '/simulator/screenshot') {
-      sendJson(res, 200, await simulatorBridge.screenshot(await readJson(req)));
+      sendJson(res, 200, await simulatorBridge.screenshot(await readJson(req), undefined, guestScope?.allowedUdids));
       return;
     }
     if (req.method === 'POST' && url.pathname === '/simulator/action') {
-      sendJson(res, 200, await simulatorBridge.action(await readJson(req)));
+      sendJson(res, 200, await simulatorBridge.action(await readJson(req), undefined, guestScope?.allowedUdids));
       return;
     }
     if (req.method === 'GET' && url.pathname === '/health') {
       sendJson(res, 200, { ok: true });
       return;
     }
-    if (process.env.AGLIT_HOST_IOS_SIMULATORS_ONLY === '1') {
+    if (simulatorsOnly) {
       sendJson(res, req.method === 'GET' && url.pathname === '/devices' ? 200 : 503,
         req.method === 'GET' && url.pathname === '/devices'
           ? { ok: true, devices: [] } : { ok: false, error: 'Physical iPhone support is not installed on this simulator-only bridge' });
@@ -4826,7 +4842,7 @@ server.on('error', error => {
   if (listenStarted || !['EADDRNOTAVAIL', 'EADDRINUSE'].includes(error?.code)) {
     throw error;
   }
-  if (error.code === 'EADDRNOTAVAIL' && !isLoopbackBind(bindHost)) {
+  if (error.code === 'EADDRNOTAVAIL' && !guestScope && !isLoopbackBind(bindHost)) {
     const previousBindHost = bindHost;
     bindHost = '127.0.0.1';
     console.warn(

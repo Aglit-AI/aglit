@@ -163,8 +163,14 @@ in Android Studio and confirm it shows status `device` in the host's
 `adb devices -l` output. Register the simulator or emulator using its Aglit
 `deviceId` and verify the same three inputs. For guest-host setups, configure
 the guest to reach the intended host's iOS bridge or ADB service through the
-existing private transport. Keep bridge credentials in the private host and
-guest configuration and keep ADB off public networks.
+existing private transport. On a compatible simulator-only iOS bridge, set
+`AGLIT_HOST_IOS_BRIDGE_BIND` to the host-side VM interface,
+`AGLIT_HOST_IOS_BRIDGE_GUEST_ADDRESS` to the enrolled guest's private address,
+and `AGLIT_IOS_SIMULATOR_ALLOWED_UDIDS` to the exact IDs to share. Provision the
+same `AGLIT_HOST_IOS_BRIDGE_TOKEN` in the host and guest's private configuration.
+For Android, set `AGLIT_ANDROID_ADB_HOST` to the private ADB endpoint and
+`AGLIT_ANDROID_ADB_PATH` to the installed ADB client if it is outside the usual
+paths. Keep ADB off public networks.
 
 ### Device SPI
 
@@ -173,6 +179,8 @@ app such as Bambu Studio, or build a control UI and open it in a dedicated nativ
 browser window on the host. Your app handles the actual device operations. Aglit
 supplies the live viewer, access checks, pointer and keyboard forwarding, and
 any toolbar actions you declare. It sends input to the exact registered window.
+On macOS, Aglit may bring that window forward to deliver pointer input to controls
+drawn by the app. Keep the window visible so the host can verify where input will land.
 
 1. On the original computer, open the device's control window and run
    `aglit devices interfaces --json`. Copy its exact `app_id` and `window_id`
