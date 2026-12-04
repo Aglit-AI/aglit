@@ -896,7 +896,9 @@ export async function teamManagementBrowser(management: typeof managementCompone
               if (current()) message.textContent = error instanceof Error ? error.message : 'Unable to change role.';
             } finally { role.disabled = false; }
           };
-          append(controls, role);
+          const roleSelect = el('span', undefined, 'team-role-select');
+          append(roleSelect, role);
+          append(controls, roleSelect);
         }
         if (team.canManage && team.emailDeliveryAvailable && member.status === 'pending') append(controls, action('Resend', async () => {
           await sendInvitation(member.email, 'resend_invitation');
