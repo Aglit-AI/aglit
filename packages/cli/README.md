@@ -166,7 +166,36 @@ automation session.
 
 Run discovery on the Aglit computer that will own the device. For a VM-backed
 employee, run it inside the enrolled VM after configuring its private connection
-to the physical host. In the attachment response, find the registered ID under the owning employee’s
+to the physical host. In the Console, you can also use **Employee Settings →
+Devices → Phone or existing simulator → Add device**.
+
+```sh
+aglit devices discover --json
+```
+
+Read these fields under `inventory`:
+
+- `connections` reports each platform's connection status. `unconfigured`
+  means this Aglit runtime needs the iOS bridge or Android ADB setup.
+  `unavailable` means it has a configured connection that the discovery probe
+  could not use. `ready` means the probe ran successfully. Check the device
+  lists for the specific phone or simulator.
+- `available` lists devices you can attach. Use the entry's Aglit `deviceId`
+  exactly as printed. A booted simulator on a physical host appears here only
+  after the enrolled VM can discover it through its own connection.
+- `devices` lists the computer and its existing assignments. If `available`
+  is empty, check here for a device you already attached. An `offline`
+  simulator needs to be started before you can use its viewer.
+
+Register a candidate and confirm that the same ID appears in the saved
+assignments:
+
+```sh
+aglit devices register DEVICE_ID --json
+aglit devices attached --json
+```
+
+In the attachment response, find the registered ID under the owning employee’s
 `employees[].devices` array. This confirms the saved assignment. Use a fresh
 discovery result to check live availability before opening the viewer.
 
@@ -226,8 +255,8 @@ Save a JSON array of the exact Aglit `deviceId` values from
 (`chmod 600` on macOS), then restart Desktop through its normal launcher.
 
 Only assigned iOS simulators and Android emulators on that computer are
-eligible. Viewers need Desktop control permission on that computer. The owning account performs registration and attachment
-changes. To stop sharing a simulator, remove its ID and restart Desktop.
+eligible. Viewers need Desktop control permission on that computer. The owning
+account performs registration and attachment changes. To stop sharing a simulator, remove its ID and restart Desktop.
 On older Desktop builds, open attached simulators using the owning account.
 
 ### Device SPI
