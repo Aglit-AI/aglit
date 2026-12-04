@@ -43,8 +43,12 @@ async function dispatchDeviceControlEvent(event, platform, dispatch, frame) {
                 return dispatch('press', { button: compact === 'volumeup' ? 'volume-up' : 'volume-down' });
             if (key === 'enter' || key === 'return')
                 return dispatch('type', { text: '\n' });
-            if (key === 'backspace')
-                return platform === 'android' ? dispatch('press', { button: '67' }) : dispatch('type', { text: '\uE003' });
+            if (key === 'backspace') {
+                const repeat = Number.isInteger(event.repeat) ? Math.min(32, Math.max(1, event.repeat)) : 1;
+                return platform === 'android'
+                    ? dispatch('press', { button: '67', repeat })
+                    : dispatch('type', { text: '\uE003'.repeat(repeat) });
+            }
             if (key === 'tab' || event.key.length === 1)
                 return dispatch('type', { text: key === 'tab' ? '\t' : event.key });
             throw Error('Unsupported device key');

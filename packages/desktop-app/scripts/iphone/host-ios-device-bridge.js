@@ -144,6 +144,10 @@ const MAX_METRO_PROXY_LISTENERS = Math.max(
 );
 let metroProxyRestoreStarted = false;
 const appiumIphoneBackend = new AppiumIphoneBackend({
+  retainWdaRunner: udid => {
+    const state = wdaRunnerByUdid.get(udid);
+    if (state && !state.stopping) state.lastUsedAt = Date.now();
+  },
   bootstrapWda: async (udid, readStatus) => {
     const start = () => withWdaRunner(udid, () => ({ ok: true }), '', readStatus);
     // Reuse the existing developer tunnel when the phone already has its

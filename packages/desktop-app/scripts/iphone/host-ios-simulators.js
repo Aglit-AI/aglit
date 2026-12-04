@@ -147,7 +147,9 @@ async function action(payload, configuration) {
     ...point(payload.endX, payload.endY)];
   else if (payload.action === 'type' && typeof payload.text === 'string' && payload.text.length <= 10000) {
     const keys = { '\n': '40', '\t': '43', '\uE003': '42' };
-    args = keys[payload.text] ? ['ui', 'key', keys[payload.text]] : ['ui', 'text', '--', payload.text];
+    args = /^\uE003{2,32}$/.test(payload.text)
+      ? ['ui', 'key-sequence', ...Array(payload.text.length).fill(keys['\uE003'])]
+      : keys[payload.text] ? ['ui', 'key', keys[payload.text]] : ['ui', 'text', '--', payload.text];
   } else if (payload.action === 'press') {
     const buttons = { home: 'HOME', lock: 'LOCK', 'volume-up': 'VOLUME_UP', 'volume-down': 'VOLUME_DOWN' };
     if (!buttons[payload.button]) throw Error('Unsupported simulator button');

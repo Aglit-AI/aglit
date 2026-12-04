@@ -45,6 +45,8 @@ const parseElementUuid = result => {
   );
 };
 
+const APP_READ_ACTIONS = new Set(['screenshot', 'source', 'windowSize']);
+
 const isRecoverableSessionError = error =>
   /fetch failed|ECONNRESET|ECONNREFUSED|socket|connection (?:closed|reset)|invalid session|no active driver session|session (?:does not exist|not found)|could not proxy command|timed out|timeout|aborted/i.test(
     error?.message || String(error)
@@ -60,6 +62,7 @@ class AppiumIphoneBackend {
   constructor(options) {
     this.now = options.now || Date.now;
     this.bootstrapWda = options.bootstrapWda;
+    this.retainWdaRunner = options.retainWdaRunner;
     this.fetch = options.fetch || fetch;
     this.sessions = new Map();
     this.startPromises = new Map();
@@ -313,7 +316,9 @@ class AppiumIphoneBackend {
       'appium:autoLaunch': false,
       'appium:defaultActiveApplication': 'auto',
       'appium:noReset': true,
-      'appium:newCommandTimeout': 3600,
+      // The bridge owns session lifetime and USB health. A quiet viewer
+      // should not discard the user's established XCTest authorization.
+      'appium:newCommandTimeout': 0,
       // Live phone UIs keep animating; bound XCTest waits instead of waiting
       // ten seconds for a spinner or stream to become idle after every action.
       'appium:waitForIdleTimeout': 0.5,
@@ -369,11 +374,11 @@ class AppiumIphoneBackend {
     this.activeCommands.set(udid, (this.activeCommands.get(udid) || 0) + 1);
     try {
       const session = this.sessions.get(udid);
-      if (payload.action === 'tap' && this.sessionsWithUnavailableTransport.has(session)) {
+      if (!APP_READ_ACTIONS.has(payload.action) && this.sessionsWithUnavailableTransport.has(session)) {
         try {
           await this.executeWithRecovery(udid, { action: 'windowSize', bundleId: payload.bundleId }, deadline);
         } catch {
-          throw new Error('iPhone tap was not sent because the native input session could not be verified');
+          throw new Error('iPhone input was not sent because the native input session could not be verified');
         }
         this.sessionsWithUnavailableTransport.delete(session);
       }
@@ -391,12 +396,12 @@ class AppiumIphoneBackend {
     } catch (firstError) {
       this.readiness.delete(udid);
       if (!isRecoverableSessionError(firstError)) throw firstError;
-      if (payload.action === 'tap' && commandSession && this.sessions.get(udid) === commandSession) {
+      if (!APP_READ_ACTIONS.has(payload.action) && commandSession && this.sessions.get(udid) === commandSession) {
         this.sessionsWithUnavailableTransport.add(commandSession);
       }
       // Recovery shares the action budget. Never send a late retry after its caller expired.
       if (deadline?.expired()) throw firstError;
-      const readOnly = ['screenshot', 'source', 'windowSize'].includes(payload.action);
+      const readOnly = APP_READ_ACTIONS.has(payload.action);
       const rejectedSession = /invalid session|no active driver session|session (?:does not exist|not found)/i.test(
         firstError?.message || String(firstError)
       );
@@ -461,6 +466,14 @@ class AppiumIphoneBackend {
     }
   }
 
+  retainVerifiedSession(udid, session, status) {
+    if (this.sessions.get(udid) !== session || !session.wdaSessionId ||
+        status?.sessionId !== session.wdaSessionId) return false;
+    this.retainWdaRunner?.(udid);
+    this.sessionsWithUnavailableTransport.delete(session);
+    return true;
+  }
+
   async keepAliveIdleSessions() {
     const now = Date.now();
     for (const [udid, session] of this.sessions.entries()) {
@@ -475,7 +488,8 @@ class AppiumIphoneBackend {
         // A bounded readiness probe exercises the same usbmux/iproxy path and
         // leaves the Appium session untouched. Real user commands remain the
         // authority for deciding whether that session needs recovery.
-        await this.waitForWda(session.port, 1_500);
+        const status = await this.waitForWda(session.port, 1_500);
+        this.retainVerifiedSession(udid, session, status);
       } catch (probeError) {
         try {
           // A short usbmux/iproxy hiccup must not discard a healthy Appium
@@ -483,7 +497,8 @@ class AppiumIphoneBackend {
           // mobile-action timeout, which can deliver a stale tap after its
           // caller has already failed. Require a sustained transport outage
           // before invalidating the session.
-          await this.waitForWda(session.port, 10_000);
+          const status = await this.waitForWda(session.port, 10_000);
+          this.retainVerifiedSession(udid, session, status);
         } catch (error) {
           this.readiness.delete(udid);
           // Repair only the USB forwarding process, and only while this probe
@@ -500,7 +515,7 @@ class AppiumIphoneBackend {
               this.transportRepairs.set(udid, repair.catch(() => null));
               try {
                 const status = await repair;
-                if (this.sessions.get(udid) === session && status?.sessionId === session.wdaSessionId && session.wdaSessionId) {
+                if (this.retainVerifiedSession(udid, session, status)) {
                   this.lastRecoveries.set(udid, {
                     at: new Date().toISOString(), action: 'keepAlive', sessionPreserved: true,
                     transportRepaired: true, error: error?.message || String(error),
