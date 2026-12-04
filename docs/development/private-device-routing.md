@@ -37,14 +37,19 @@ The consolidated parent middleware verifies its enrolled device signature; only
 that signing device can be probed. The endpoint accepts no query destination and
 returns a status-only result after reaching the actual device health handler.
 
-## Shared relay for selected devices
+## Shared relay for Anywhere Access
 
-An operator can select enrolled computer IDs for the shared relay. Put
-`relayDeviceIds` in the main Worker's protected `routing.json` entry, or in
-an OpenOrange server's private `serverconfig.json` to qualify it there.
-An empty or absent selection leaves the existing routes in use. Production
-publication reuses the existing `HostedRelayState` namespace when relay
-devices are selected.
+In a Cloudflare deployment, set `relayByDefault: true` in the main Worker's
+protected `routing.json` entry after approving use of the existing
+`HostedRelayState` namespace. Anywhere Access then enrolls eligible computers
+on the shared relay automatically. Every Worker preserves configured private
+tunnels. `relayDeviceIds` still supports a limited rollout or an explicit
+migration of a computer with a private tunnel.
+
+An OpenOrange server with `deviceTransport: "relay"` automatically admits
+eligible computers. Set `relayDeviceIds` to a nonempty list to limit admission.
+The Public API checks the device signature and current enabled enrollment
+before admitting either connection.
 
 The guest signs discovery and connects outbound over TLS to its existing API
 origin. The same enrollment, signature, fresh nonce and authorization checks
@@ -74,12 +79,10 @@ WebSocket upgrades are outside this transport's scope.
   This reads Cloudflare and writes a protected `routing.json` operator setup file. It does not deploy or mutate DNS/tunnels. Discovery selects
   the configured production hostname exactly: a tunnel can also carry a dev
   hostname on a different local port. Never infer the port from the first rule.
-- Bindings are currently deployed per device. New enrollment needs its binding
-  added and deployed before private connector provisioning succeeds. Missing
-  configuration fails closed; there is no automatic public enrollment fallback.
-  Private mode applies to the whole Worker: include every device that Worker
-  must serve. A single-device config is for a separately named development
-  Worker, not a partial production rollout.
+- Private tunnel routes require a binding for each computer. With the shared
+  relay enabled by default, newly enrolled computers can use it without a
+  dedicated tunnel. Missing private routing fails closed. Keep existing tunnel
+  bindings during a scoped rollout so their computers remain reachable.
 - Coordinate gateway, notification worker, alias worker and compatible Desktop
   connector delivery. Existing HTTP/2 connectors are not private-ready. Keep
   existing identities and generations; do not switch production ingress before

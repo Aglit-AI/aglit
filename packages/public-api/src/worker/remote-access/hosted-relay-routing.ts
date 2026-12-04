@@ -7,14 +7,20 @@ export const HOSTED_RELAY_PROTOCOL = frames.PROTOCOL;
 
 export type HostedRelayBindings = {
   AGLIT_HOSTED_RELAY?: DurableObjectNamespace;
-  AGLIT_PRIVATE_DEVICE_ROUTES?: { ports?: Record<string, number>; relayDeviceIds?: string[] };
+  AGLIT_PRIVATE_DEVICE_ROUTES?: {
+    ports?: Record<string, number>;
+    relayDeviceIds?: string[];
+    relayFallback?: { tunnelDeviceIds: string[] };
+  };
 };
 
 export type HostedRelayEnv = ComputerIdentityEnv & HostedRelayBindings;
 
 export function hostedRelaySelected(env: HostedRelayBindings, deviceId: string): boolean {
-  return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(deviceId) &&
-    env.AGLIT_PRIVATE_DEVICE_ROUTES?.relayDeviceIds?.includes(deviceId) === true;
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(deviceId)) return false;
+  const routes = env.AGLIT_PRIVATE_DEVICE_ROUTES;
+  return routes?.relayDeviceIds?.includes(deviceId) === true ||
+    routes?.relayFallback?.tunnelDeviceIds.includes(deviceId) === false;
 }
 
 async function openRelay(

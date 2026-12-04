@@ -62,10 +62,11 @@ async function main() {
     const hosts=new Set(sites.map(site=>`${site.name}.${site.deviceId}.sites.aglit.ai`));
     const routes=file==='wrangler.toml'?(previous?.routes??[]).filter(route=>hosts.has(route.pattern)):[];
     workers[file]={ports,bindings,sites:file==='wrangler-notification.toml'?[]:sites,routes,
-      ...(file==='wrangler.toml'&&previous?.relayDeviceIds?{relayDeviceIds:previous.relayDeviceIds}:{})};
+      ...(file==='wrangler.toml'&&previous?.relayDeviceIds?{relayDeviceIds:previous.relayDeviceIds}:{}),
+      ...(file==='wrangler.toml'&&previous?.relayByDefault!==undefined?{relayByDefault:previous.relayByDefault}:{})};
   }
   fs.writeFileSync(path.join(output,'routing.json'),JSON.stringify({version:1,workers},null,2)+'\n',{flag:'wx',mode:0o600});
   console.log(`Prepared private routing for ${devices.length} selected devices. No deployment, DNS or tunnel mutation performed.`);
-  console.log('Private mode is Worker-wide: unlisted devices fail closed. Use a separate development Worker for a single-device proof.');
+  console.log('Private mode is Worker-wide. Preserve existing tunnels and any configured shared relay policy.');
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; });
