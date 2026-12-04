@@ -4,6 +4,7 @@ import { isNativeHistoryIpcRequest } from './native-history-routing';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import { getAuthenticatedRemoteChannel } from './remote-channel-principal';
+import { isAuthorizedSimulatorViewer, isDesktopWebRtcRequest, isSharedSimulator, sharedSimulatorDeviceIds } from './shared-simulator-viewer';
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { admitRemoteTerminalOperation, getTerminalOperation } from './terminal-operation-admission';
 import { authenticateManagedDeviceChannel, requireAuthenticatedRemoteChannel } from './remote-channel-admission';
@@ -118,6 +119,7 @@ export interface RemoteAccessRequest extends SubdomainRequest {
   };
   /** Private native binding produced only after consolidated authorization. */
   registeredDeviceTarget?: {
+    access: 'owner' | 'shared-simulator';
     deviceId: string;
     attachmentOwnerKey: string;
     primaryLaptopDeviceId: string;
@@ -764,21 +766,32 @@ export async function registeredDeviceScopeMiddleware(
       const personalCaller = personal && (isAuthenticatedLocalSdkRequest(req) || isNativeHistoryIpcRequest(req) ||
         getAuthenticatedRemoteChannel(req)?.kind === 'viewer' &&
         req.remoteUser?.email?.trim().toLowerCase() === personal.email.trim().toLowerCase());
-      if (local && (native && !native.attachmentOwnerKey || personalCaller)) {
-        await native?.assertCurrent();
-        await local.scope.assertCurrent();
-        if (requestedDeviceId !== local.scope.primaryLaptopDeviceId ||
-            requestedDeviceId !== getLocalSessionDeviceId() ||
-            native && native.employeeId !== employeeId)
-          throw Error('Original native phone owner required');
-        const connection = resolveAssignedDeviceConnection(local.registry, local.assignments, local.scope,
-          selectedDeviceId, 'screen_view', local.scope.primaryLaptopDeviceId);
-        req.employeeId = employeeId;
-        req.registeredDeviceTarget = { deviceId: selectedDeviceId, attachmentOwnerKey: local.scope.attachmentOwnerKey,
-          primaryLaptopDeviceId: local.scope.primaryLaptopDeviceId, connection };
-        next(); return;
+      const owner = Boolean(native && !native.attachmentOwnerKey || personalCaller);
+      if (!local || requestedDeviceId !== local.scope.primaryLaptopDeviceId ||
+          requestedDeviceId !== getLocalSessionDeviceId() || native && native.employeeId !== employeeId) {
+        throw new Error('Original registered device host required');
       }
-      throw new Error('Original authenticated device owner required');
+      if (!owner) {
+        const registered = local.registry.devices.find(entry => entry.descriptor.deviceId === selectedDeviceId);
+        if (!personal || !registered || !isDesktopWebRtcRequest(req) || !isAuthorizedSimulatorViewer(req) ||
+            !isSharedSimulator(registered.descriptor, requestedDeviceId, sharedSimulatorDeviceIds(storage.userDataPath))) {
+          throw new Error('Original authenticated device owner required');
+        }
+      }
+      await native?.assertCurrent();
+      await local.scope.assertCurrent();
+      const connection = resolveAssignedDeviceConnection(local.registry, local.assignments, local.scope,
+        selectedDeviceId, 'screen_view', local.scope.primaryLaptopDeviceId);
+      req.employeeId = employeeId;
+      req.registeredDeviceTarget = {
+        access: owner ? 'owner' : 'shared-simulator',
+        deviceId: selectedDeviceId,
+        attachmentOwnerKey: local.scope.attachmentOwnerKey,
+        primaryLaptopDeviceId: local.scope.primaryLaptopDeviceId,
+        connection,
+      };
+      next();
+      return;
     } catch {
       res.status(403).json({ error: 'Registered device access denied' });
       return;
