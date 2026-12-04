@@ -38,6 +38,12 @@ an additional app-level consent migration. Native transport data stays private.
   deployments can still configure `AGLIT_HOST_IOS_DEVICE_BRIDGE_URL` and
   `AGLIT_HOST_IOS_BRIDGE_TOKEN`, or use their unique registered bridge. Only trusted phones are offered.
   Interactive control still requires the bridge's qualified development tooling.
+  On recent iOS versions, qualify the bridge's developer client with
+  pymobiledevice3 11.20.0 or newer. Older clients can reach the USB tunnel while
+  the phone refuses the advertised developer service on subsequent connections.
+  The installer reads `PYMOBILEDEVICE3_BIN` to select the client. Verify several
+  exact-device reads on the same tunnel before changing the serving bridge.
+  [Upstream RSD fix](https://github.com/doronz88/pymobiledevice3/releases/tag/v11.20.0)
 - **Android:** use the existing approved private connection to the original
   host's ADB server, configured through `AGLIT_ANDROID_ADB_HOST` (`host:port`,
   default port 5037), or that host's unique registered ADB endpoint. The runtime

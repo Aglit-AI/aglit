@@ -87,7 +87,13 @@ needs to stay signed in, awake, and connected while you use the phone.
    runner on the phone or tablet. Have the host administrator provision these
    before registering the phone. The runner's signing profile must include the
    target device and its bundle ID must match the bridge configuration.
-   [WebDriverAgent signing and provisioning](https://appium.github.io/appium-xcuitest-driver/latest/getting-started/provisioning-profile/)
+   Use pymobiledevice3 11.20.0 or a newer qualified version for recent iOS
+   releases. The bridge installer accepts the executable path in
+   `PYMOBILEDEVICE3_BIN`. If video works and the device refuses control,
+   the host administrator can reconnect the USB developer tunnel after updating
+   the client.
+   [WebDriverAgent signing and provisioning](https://appium.github.io/appium-xcuitest-driver/latest/getting-started/provisioning-profile/),
+   [pymobiledevice3 RSD compatibility fix](https://github.com/doronz88/pymobiledevice3/releases/tag/v11.20.0)
 2. Connect the unlocked phone with a USB data cable. Select the device in
    Finder and complete the trust prompts on both the Mac and the phone.
    [Apple's USB trust instructions](https://support.apple.com/en-us/109054)
