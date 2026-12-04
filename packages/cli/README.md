@@ -164,26 +164,42 @@ automation session.
 
 #### Register and verify either phone
 
-Run these commands on the Aglit computer that owns the device. For a
-VM-backed employee using a configured physical-host connection, run them
-inside the enrolled VM. In the Console you can also open **Employee Settings →
-Devices**, choose **Phone or existing simulator**, and select **Add device**.
+Run discovery on the Aglit computer that will own the device. For a VM-backed
+employee, run it inside the enrolled VM after configuring its private connection
+to the physical host. In the Console, you can also use **Employee Settings →
+Devices → Phone or existing simulator → Add device**.
 
 ```sh
 aglit devices discover --json
+```
+
+Read these fields under `inventory`:
+
+- `connections` reports each platform's connection status. `unconfigured`
+  means this Aglit runtime needs the iOS bridge or Android ADB setup.
+  `unavailable` means it has a configured connection that the discovery probe
+  could not use. `ready` means the probe ran successfully. Check the device
+  lists for the specific phone or simulator.
+- `available` lists devices you can attach. Use the entry's Aglit `deviceId`
+  exactly as printed. A booted simulator on a physical host appears here only
+  after the enrolled VM can discover it through its own connection.
+- `devices` lists the computer and its existing assignments. If `available`
+  is empty, check here for a device you already attached. An `offline`
+  simulator needs to be started before you can use its viewer.
+
+Register a candidate and confirm that the same ID appears in the saved
+assignments:
+
+```sh
 aglit devices register DEVICE_ID --json
 aglit devices attached --json
 ```
 
-Use the candidate's Aglit `deviceId` from `inventory.available` in
-discovery. The `connections` entries report setup issues for each platform.
-If a platform is `unconfigured`, complete its bridge or ADB setup and run
-discovery again. In the Console, select that employee and device in the chat
-viewer's **Device** menu. Open the stream full screen if you need more room. If prompted, select **Take control**. Verify one
-tap, type a few characters in an empty field without submitting them, and drag
-on a scrollable screen. The phone should visibly respond to each action. The
-viewer toolbar shows the device buttons your phone supports. To remove the
-assignment, use `aglit devices detach DEVICE_ID` on its host.
+In the Console, open a chat with the owning employee and select the device
+from the viewer's **Device** menu. Select **Take control** if prompted.
+Confirm a live picture, tap a control, type in an empty field, and drag on a
+scrollable screen. Each action should visibly affect the phone or simulator.
+Use `aglit devices detach DEVICE_ID` to remove the assignment.
 
 #### iOS Simulator and Android Emulator
 
