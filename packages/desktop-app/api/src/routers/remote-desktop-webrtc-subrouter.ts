@@ -250,6 +250,20 @@ const getRequestedTarget = (body: unknown): RemoteDesktopWebRtcSessionTarget | u
   };
 };
 
+const getAdmittedSessionTarget = (req: RemoteAccessRequest): RemoteDesktopWebRtcSessionTarget | undefined => {
+  const device = req.registeredDeviceTarget;
+  if (!device) return getRequestedTarget(req.body);
+  const binding = {
+    registeredDeviceId: device.deviceId,
+    attachmentOwnerKey: device.attachmentOwnerKey,
+    primaryLaptopDeviceId: device.primaryLaptopDeviceId,
+  };
+  if (device.access === 'shared-simulator') {
+    return { ...binding, streamType: 'desktop', captureSpeakerAudio: false, sendViewerMicrophoneAudio: false };
+  }
+  return { ...getRequestedTarget(req.body), ...binding };
+};
+
 const deriveRequestedStreamId = (body: unknown): string => {
   if (!body || typeof body !== 'object') {
     return '';
@@ -790,17 +804,7 @@ export function addRemoteDesktopWebRtcRoutes(
         if (watchOnly && !remoteClientRequestContext.getStore()) {
           return res.status(403).json({ error: 'team_role_forbidden' });
         }
-        const requestedTarget = getRequestedTarget({
-          ...req.body,
-          ...(req.registeredDeviceTarget ? {
-            registeredDeviceId: req.registeredDeviceTarget.deviceId,
-            attachmentOwnerKey: req.registeredDeviceTarget.attachmentOwnerKey,
-            deviceId: req.registeredDeviceTarget.primaryLaptopDeviceId,
-          } : {}),
-        });
-        if (requestedTarget && req.registeredDeviceTarget) {
-          requestedTarget.attachmentOwnerKey = req.registeredDeviceTarget.attachmentOwnerKey;
-        }
+        const requestedTarget = getAdmittedSessionTarget(req);
         if (watchOnly && requestedTarget) requestedTarget.sendViewerMicrophoneAudio = false;
         if (requestedTarget?.fanoutOnly === true) {
           return res.status(410).json({success: false, error: 'Direct WebRTC is required', code: 'direct_webrtc_required'});
@@ -972,17 +976,7 @@ export function addRemoteDesktopWebRtcRoutes(
         if (watchOnly && !remoteClientRequestContext.getStore()) {
           return res.status(403).json({ error: 'team_role_forbidden' });
         }
-        const requestedTarget = getRequestedTarget({
-          ...req.body,
-          ...(req.registeredDeviceTarget ? {
-            registeredDeviceId: req.registeredDeviceTarget.deviceId,
-            attachmentOwnerKey: req.registeredDeviceTarget.attachmentOwnerKey,
-            deviceId: req.registeredDeviceTarget.primaryLaptopDeviceId,
-          } : {}),
-        });
-        if (requestedTarget && req.registeredDeviceTarget) {
-          requestedTarget.attachmentOwnerKey = req.registeredDeviceTarget.attachmentOwnerKey;
-        }
+        const requestedTarget = getAdmittedSessionTarget(req);
         if (watchOnly && requestedTarget) requestedTarget.sendViewerMicrophoneAudio = false;
         if (requestedTarget?.fanoutOnly === true) {
           return res.status(410).json({success: false, error: 'Direct WebRTC is required', code: 'direct_webrtc_required'});

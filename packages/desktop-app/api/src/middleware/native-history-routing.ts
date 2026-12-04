@@ -23,10 +23,10 @@ export const nativeHistoryRequestBinding = (request: object, sourceSessionId: st
 /** A user-only legacy history grant does not grant the whole employee catalogue. */
 export async function assertNativeHistoryRequestAccess(req: Request, storage: FileStorageManager,
   scope?: { employeeId: string; sourceSessionId?: string }): Promise<void> {
-  const admitted = req as Request & { registeredDeviceTarget?: unknown; employeeId?: string };
+  const admitted = req as RemoteAccessRequest;
   const local = customerGuestConsoleReceipt(req);
   await local?.assertCurrent();
-  if (local || nativeIpcRequests.has(req) || admitted.registeredDeviceTarget && admitted.employeeId ||
+  if (local || nativeIpcRequests.has(req) || admitted.registeredDeviceTarget?.access === 'owner' && admitted.employeeId ||
       req.socket && isSourceDevelopmentSdkOperator(req, storage.userDataPath)) return;
   const remote = req as RemoteAccessRequest;
   const admittedScope = remote.authorizedSessionEventScope;

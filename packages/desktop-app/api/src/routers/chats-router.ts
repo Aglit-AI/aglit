@@ -5,6 +5,7 @@ import { readModelUsage } from '../services/task/task-session-lifecycle';
 import { assertNativeHistoryRequestAccess, isNativeHistoryIpcRequest, nativeHistoryRequestBinding, normalizeNativeHistorySelectors, projectNativeActivity, projectNativeHistoryResponse, readNativeActivityThreadId } from '../middleware/native-history-routing';
 import { subscribeSessionEvents, sessionEventReplayState } from '../services/chat/chat-orchestrator-service';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
+import { isAuthenticatedDesktopViewer, isSharedSimulator, sharedSimulatorDeviceIds } from '../middleware/shared-simulator-viewer';
 import { isSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../../source-development-sdk-operator';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
@@ -2251,11 +2252,23 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       }
       const local = await customerPhoneScope(storageManager, employeeId);
       if (local?.personalOwner) {
-        if (!originalOperator && (req as RemoteAccessRequest).remoteUser?.email?.trim().toLowerCase() !==
-            local.personalOwner.email.trim().toLowerCase())
-          return res.status(403).json({ error: 'Original native device owner required' });
+        const remote = req as RemoteAccessRequest;
+        const owner = originalOperator ||
+          remote.remoteUser?.email?.trim().toLowerCase() === local.personalOwner.email.trim().toLowerCase();
+        if (!owner && (remote.employeeId !== employeeId || !isAuthenticatedDesktopViewer(remote))) {
+          return res.status(403).json({ error: 'Authorized desktop viewer required' });
+        }
         await local.scope.assertCurrent();
-        return res.json({ ...resolveEmployeeDeviceInventory(local.registry, local.assignments, local.scope), participants: [] });
+        const inventory = resolveEmployeeDeviceInventory(local.registry, local.assignments, local.scope);
+        if (owner) return res.json({ ...inventory, participants: [] });
+        const sharedIds = sharedSimulatorDeviceIds(storageManager.userDataPath);
+        const simulators = inventory.devices.filter(device => isSharedSimulator(device, primaryLaptopDeviceId, sharedIds));
+        if (!simulators.length) return res.status(403).json({ error: 'Original native device owner required' });
+        return res.json({
+          assignment: { ...inventory.assignment, additionalDeviceIds: simulators.map(device => device.deviceId) },
+          devices: [...inventory.devices.filter(device => device.deviceId === primaryLaptopDeviceId), ...simulators],
+          participants: [],
+        });
       }
       const employee = await employeeManagementService.getInstalledEmployee();
       return res.json({
