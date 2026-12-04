@@ -2,6 +2,7 @@ import type { RestrictedTeamRole } from '@aglit-ai/types';
 
 // The encrypted generic tool route is admitted here and checked by the device.
 const TOOL_EXECUTION = /^\/(?:agents\/[^/]+\/)?tools\/execute$/;
+const DESKTOP_VIEW_START = /^\/chats\/[^/]+\/live-streams\/desktop\/start$/;
 const WEBRTC_CREATE = /^\/chats\/(?:remote-desktop\/webrtc\/connect|[^/]+\/remote-desktop\/webrtc\/sessions)$/;
 // Older devices only issue regular session IDs. Allowing watch-only signaling
 // by ID keeps the relay closed to control peers during a mixed-version rollout.
@@ -17,7 +18,7 @@ const READ_ROUTES = [
 export function allowsRestrictedTeamRoute(role: RestrictedTeamRole, method: string, pathname: string): boolean {
   const path = pathname.replace(/^\/remote-access\/api(?=\/|$)/, '').replace(/\/$/, '');
   if (method === 'GET' && path === '/auth/session') return true;
-  if (method === 'POST' && WEBRTC_CREATE.test(path)) return true;
+  if (method === 'POST' && (DESKTOP_VIEW_START.test(path) || WEBRTC_CREATE.test(path))) return true;
   const stream = WATCH_SESSION.exec(path);
   if (stream) {
     const operation = stream[1];
