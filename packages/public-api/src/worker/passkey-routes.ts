@@ -123,6 +123,8 @@ export async function handlePasskeyAccount(c: Context) {
     const { enabled, count } = await accountPasskeyPolicy(c.env, session.email, session);
     return c.json({ enabled, count });
   }
+  if (session.principal !== 'human')
+    return c.json({ error: 'Sign in on your own device to change account passkeys.' }, 403);
   if (!await parse(c, [])) return c.json({ error: 'Invalid request' }, 400);
   if (Date.now() - Date.parse(session.passkeyVerifiedAt ?? session.createdAt) > 10 * 60_000)
     return c.json({ error: 'Sign in again before changing passkey security.' }, 403);

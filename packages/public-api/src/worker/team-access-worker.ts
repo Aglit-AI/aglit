@@ -20,6 +20,7 @@ import {
   type TeamTaskIdOperation,
 } from './team-access-state';
 import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
+import { authorizeHumanTeamAction } from './team-management-access';
 import {
   type TeamNotificationMembershipEnv,
   syncTeamNotificationMembership,
@@ -223,6 +224,8 @@ app.get('/teams/:teamId/access', async c => {
   );
 });
 app.post('/teams/:teamId/access', async c => {
+  const denied = authorizeHumanTeamAction(c);
+  if (denied) return denied;
   if (c.get('authContext')?.isImpersonating)
     return c.json({ error: 'Use your own team administrator account' }, 403);
   const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
@@ -285,6 +288,8 @@ app.post('/teams/:teamId/access', async c => {
   );
 });
 app.post('/teams/:teamId/accept', async c => {
+  const denied = authorizeHumanTeamAction(c);
+  if (denied) return denied;
   if (c.get('authContext')?.isImpersonating)
     return c.json({ error: 'Accept using your own invited email account' }, 403);
   // No body-selected recipient or role; scanner GETs and navigation never mutate membership.
@@ -299,6 +304,8 @@ app.post('/teams/:teamId/accept', async c => {
   return c.json(result);
 });
 app.post('/teams/:teamId/reject', async c => {
+  const denied = authorizeHumanTeamAction(c);
+  if (denied) return denied;
   if (c.get('authContext')?.isImpersonating)
     return c.json({ error: 'Reject using your own invited email account' }, 403);
   if ((await c.req.text()).trim()) return c.json({ error: 'Rejection takes no inputs' }, 400);

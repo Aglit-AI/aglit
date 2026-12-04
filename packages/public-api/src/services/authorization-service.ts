@@ -25,6 +25,16 @@ const googleNativeJwks = createRemoteJWKSet(new URL(googleNativeJwksUrl), {
   },
 });
 
+export type SessionPrincipal = 'human' | { computerId: string };
+
+export function isComputerId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,127}$/.test(value);
+}
+
+function isComputerSessionPrincipal(value: unknown): value is { computerId: string } {
+  return !!value && typeof value === 'object' && isComputerId((value as { computerId?: unknown }).computerId);
+}
+
 export interface AuthSession {
   sessionId: string;
   userId: string;
@@ -36,6 +46,7 @@ export interface AuthSession {
   passkeyVersion?: string;
   passkeyVerifiedAt?: string;
   sessionGeneration?: string;
+  principal?: SessionPrincipal;
 }
 
 export interface SessionTokenRecord {
@@ -65,10 +76,11 @@ export interface EmailSessionRefreshRecord {
   sessionId?: string;
   sessionGeneration?: string;
   createdAt?: string;
+  principal?: SessionPrincipal;
 }
 
 type SessionRenewal = Pick<AuthSession, 'userId' | 'email' | 'sessionId' | 'sessionGeneration'> &
-  Partial<Pick<AuthSession, 'createdAt' | 'csrfToken' | 'passkeyVersion' | 'passkeyVerifiedAt'>>;
+  Partial<Pick<AuthSession, 'createdAt' | 'csrfToken' | 'passkeyVersion' | 'passkeyVerifiedAt' | 'principal'>>;
 
 type SessionValidationCacheEntry = {
   session: AuthSession;
@@ -270,6 +282,8 @@ interface GoogleUserInfo {
   given_name: string;
   family_name: string;
   picture: string;
+  loginAudience?: string;
+  loginAuthorizedParty?: string;
 }
 
 interface GoogleOAuthTokenResponse {
@@ -282,6 +296,7 @@ interface GoogleOAuthTokenResponse {
 
 interface GoogleIdTokenInfoResponse {
   aud?: string;
+  azp?: string;
   sub?: string;
   email?: string;
   email_verified?: boolean | string;
@@ -1557,6 +1572,8 @@ export class AuthorizationService {
         given_name: payload.given_name ?? '',
         family_name: payload.family_name ?? '',
         picture: payload.picture ?? '',
+        loginAudience: payload.aud,
+        loginAuthorizedParty: payload.azp,
       };
     } catch (error) {
       console.error('Error verifying Google ID token:', error);
@@ -1573,6 +1590,7 @@ export class AuthorizationService {
     persistentNative?: boolean;
     renewSession?: SessionRenewal;
     legacyOAuthExchange?: boolean;
+    principal?: SessionPrincipal;
   } = {}): Promise<AuthSession> {
     // Every session, browser or native, lasts until sign-out. Only callers that
     // must bound a session to an external identity token opt out explicitly.
@@ -1602,6 +1620,7 @@ export class AuthorizationService {
       csrfToken,
       passkeyVersion: previous?.passkeyVersion,
       passkeyVerifiedAt: previous?.passkeyVerifiedAt,
+      principal: previous ? previous.principal : options.principal,
     };
 
     if (!this.sessionSigningKey) {
@@ -1989,6 +2008,7 @@ export class AuthorizationService {
       sessionId: session.sessionId,
       sessionGeneration: session.sessionGeneration,
       createdAt: session.createdAt,
+      principal: session.principal,
     };
     await this.sessions.put(
       this.emailSessionRefreshStorageKey(refreshToken),
@@ -2171,6 +2191,7 @@ export class AuthorizationService {
         pk: session.passkeyVersion,
         pkat: session.passkeyVerifiedAt,
         sg: session.sessionGeneration,
+        principal: session.principal,
       })
     );
     const signature = createHmac('sha256', this.sessionSigningKey)
@@ -2212,6 +2233,7 @@ export class AuthorizationService {
         pk?: string;
         pkat?: string;
         sg?: string;
+        principal?: unknown;
       };
       if (
         !parsed.sid ||
@@ -2234,6 +2256,8 @@ export class AuthorizationService {
         passkeyVersion: parsed.pk,
         passkeyVerifiedAt: parsed.pkat,
         sessionGeneration: parsed.sg,
+        principal: parsed.principal === 'human' ? 'human' :
+          isComputerSessionPrincipal(parsed.principal) ? parsed.principal : undefined,
       };
       return isUsableSessionValidation(session, Date.now()) ? session : null;
     } catch {

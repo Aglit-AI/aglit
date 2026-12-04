@@ -6,8 +6,14 @@ import type {FileStorageManager} from '../core/file-storage-manager';
 import {OAuthStorageHelper,type UnifiedOAuthStorage,type UserOAuthSession} from '../core/oauth-storage-schema';
 import {createAccountServerController,type NativeAccountSession} from '../../../../../host-setup-shared/src/account-server/controller';
 import {readAccountServerSelection,writeAccountServerSelection} from './account-server-state';
-function applicationSessionCredential(origin: string, value: {sessionId: string; csrfToken: string; expiresAt: string}): string {
+export function applicationSessionCredential(origin: string, value: {sessionId: string; csrfToken: string; expiresAt: string}): string {
  return 'aglit-session-v1.'+Buffer.from(JSON.stringify({origin,session:value.sessionId,csrf:value.csrfToken,expiresAt:value.expiresAt})).toString('base64url');
+}
+
+export async function accountLoginComputerId(): Promise<string> {
+ const { container } = await import('tsyringe');
+ const { RemoteAccessService } = await import('../remote/remote-access-service');
+ return container.resolve(RemoteAccessService).getRegisteredDeviceId();
 }
 
 const renewalTimers=new Map<string,ReturnType<typeof setInterval>>();
@@ -75,7 +81,8 @@ export async function localEmailSignIn(storage: FileStorageManager, input: unkno
  const response = await fetch(origin + '/auth/email/' + endpoint, {
   method: 'POST', redirect: 'error', signal: AbortSignal.timeout(60_000),
   headers: { 'Content-Type': 'application/json', Origin: origin },
-  body: JSON.stringify({ email: normalizedEmail, code }),
+  body: JSON.stringify(code === undefined ? { email: normalizedEmail } :
+    { email: normalizedEmail, code, computerId: await accountLoginComputerId() }),
  });
  const json = await response.json().catch(() => null);
  const fields: Record<string, unknown> = json && typeof json === 'object' ? { ...json } : {};
@@ -120,6 +127,7 @@ export function accountServerController(storage:FileStorageManager){
  controller=createAccountServerController({
   openAuthorization:async url=>{const command=process.platform==='darwin'?'open':process.platform==='win32'?'rundll32':'xdg-open';const args=process.platform==='win32'?['url.dll,FileProtocolHandler',url]:[url];await new Promise<void>((resolve,reject)=>{const child=spawn(command,args,{stdio:'ignore',windowsHide:true});child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(Error('Unable to open company sign-in')));});},
   persistentNativeSession:true,
+  computerId: accountLoginComputerId,
   defaultOrigin:new URL(getDefaultPublicApiBaseUrl()).origin,allowLoopback:process.env.AGLIT_ACCOUNT_ALLOW_LOOPBACK_HTTP==='1',
   read:async()=>readAccountServerSelection(),
   hasAccount:async()=>{

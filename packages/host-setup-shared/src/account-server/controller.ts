@@ -20,7 +20,7 @@ export function createAccountServerController(adapter:{
  read():Promise<AccountServerSelection>;save(value:AccountServerSelection):Promise<void>;hasAccount():Promise<boolean>;
  hasAccountSession?():Promise<boolean>;
  user():Promise<{email:string}|null>;saveSession(origin:string,session:NativeAccountSession):Promise<void>;
- random():string;challenge(verifier:string):Promise<string>;defaultOrigin:string;persistentNativeSession?:boolean;allowBrowserSession?(origin:string):boolean;allowLoopback?:boolean;restartRequired?:boolean|(()=>boolean);
+ random():string;challenge(verifier:string):Promise<string>;defaultOrigin:string;computerId?():Promise<string>;persistentNativeSession?:boolean;allowBrowserSession?(origin:string):boolean;allowLoopback?:boolean;restartRequired?:boolean|(()=>boolean);
 }){
  let pending=false,error:string|null=null,active=0;const billing=new Map<string,boolean>();
  async function discover(value:string){
@@ -68,7 +68,9 @@ export function createAccountServerController(adapter:{
   const verifier=adapter.random(),challenge=await adapter.challenge(verifier);
   const browserSession = discovery.browserAccountSession && adapter.allowBrowserSession?.(selected.origin) === true;
   const client = clientFor(selected.origin, browserSession ? 'include' : 'omit');
-  const started=await withAccountRequestTimeout(signal=>client.invoke('/auth/native/start',{providerId,codeChallenge:challenge,...(browserSession?{browserSession:true}:{})},{
+  const computerId = browserSession ? undefined : await adapter.computerId?.();
+  const started=await withAccountRequestTimeout(signal=>client.invoke('/auth/native/start',{providerId,codeChallenge:challenge,
+   ...(browserSession?{browserSession:true}:{}),...(computerId?{computerId}:{})},{
    signal,...(adapter.persistentNativeSession?{headers:{'X-Aglit-Native-Session':'persistent-v1'}}:{})
   }));
   const destination=new URL(started.authorizationUrl);if(typeof started.requestId!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(started.requestId)||!Number.isFinite(Date.parse(started.expiresAt))||Date.parse(started.expiresAt)<=Date.now()||Date.parse(started.expiresAt)>Date.now()+360000||destination.origin!==selected.origin||destination.pathname!=='/auth/providers/'+providerId+'/start'||destination.searchParams.get('native_request')!==started.requestId)throw Error('Invalid sign-in destination.');

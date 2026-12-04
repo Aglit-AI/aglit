@@ -1,4 +1,5 @@
 import { isAccountBrowserOrigin } from '../auth/deployment';
+import type { SessionPrincipal } from '../services/authorization-service';
 import { noApprovalDevicesMessage } from '@aglit-ai/runtime-api/provider/teams';
 import { Hono } from 'hono';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
@@ -8,7 +9,7 @@ import {
   type TeamAccessEnv, type TeamAccountPoolReference, type TeamPolicyView,
 } from './team-access-state';
 import type { TeamNotificationMembershipEnv } from './team-notification-recipient-policy';
-import { authorizeTeamManagementActor, getTeamManagementActor } from './team-management-access';
+import { authorizeHumanTeamAction, authorizeTeamManagementActor, getTeamManagementActor, hasHumanAccountSession } from './team-management-access';
 import type { GmailSendEnv } from './gmail-send-service';
 import { hasGmailSendCredentials } from './gmail-send-service';
 import { setupAccountTeam } from './account-team-setup';
@@ -52,6 +53,14 @@ async function inspect(env: TeamAccessEnv & GmailSendEnv, team: TeamDefinition, 
 export const teamManagementApp = new Hono<{ Bindings: TeamNotificationMembershipEnv & GmailSendEnv & PasskeyEnv & SessionAuthorityEnv & { ENVIRONMENT?: string; USER_TUNNELS?: KVNamespace } }>();
 teamManagementApp.use('/api/team/*', async (c, next) => {
   const denied = authorizeTeamManagementActor(c); if (denied) return denied;
+  // Enrollment is a membership-checked read. Squads and computer transfer
+  // check the session in their handlers because their actions differ.
+  const path = c.req.path.replace(/\/$/, '');
+  if ((c.req.method === 'POST' && !['/api/team/enrollment', '/api/team/squads', '/api/team/computer-transfer'].includes(path)) ||
+      path === '/api/team/sessions') {
+    const humanRequired = authorizeHumanTeamAction(c);
+    if (humanRequired) return humanRequired;
+  }
   c.header('Cache-Control', 'private, no-store');
   return next();
 });
@@ -63,6 +72,19 @@ teamManagementApp.post('/api/team/computer-transfer', async c => {
   if (text.length > 12000) return c.json({ error: 'Transfer request too large' }, 400);
   let body: unknown;
   try { body = JSON.parse(text); } catch { return c.json({ error: 'Invalid computer transfer' }, 400); }
+  const input = body as { action?: unknown; deviceId?: unknown } | null;
+  const context = (c as import('hono').Context).get('authContext') as {
+    source?: string; principal?: SessionPrincipal;
+  };
+  // A computer may request transfer of itself with its existing signing key.
+  // Only the source owner's personal sign-in can approve and change ownership.
+  const principal = context.principal;
+  const ownRequest = input?.action === 'request' && context.source === 'session' &&
+    typeof principal === 'object' && input.deviceId === principal.computerId;
+  if (!ownRequest) {
+    const denied = authorizeHumanTeamAction(c);
+    if (denied) return denied;
+  }
   try {
     return c.json(await transferTeamComputer(c.env, getTeamManagementActor(c)!, body));
   } catch (error) {
@@ -109,7 +131,14 @@ teamManagementApp.get('/api/team/access', async c => {
       else if (!(result.reason instanceof TeamPolicyError && result.reason.status === 403)) partial = true;
     });
   }
-  return c.json({ teams, partial, coverage: 'account_teams' as const });
+  const humanSession = hasHumanAccountSession(c);
+  return c.json({
+    humanSession,
+    teams: humanSession ? teams : teams.map(team =>
+      ({ ...team, canManage: false, canManageDevices: false, canLeave: false })),
+    partial,
+    coverage: 'account_teams' as const,
+  });
 });
 const validTeamPoolIdentity = (value: unknown): value is string =>
   typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(value);
@@ -296,6 +325,8 @@ teamManagementApp.post('/api/team/squads', async c => {
   const team = await teamDefinition(c.env, body.teamId);
   if (!team) return c.json({ error: 'Team scope unavailable' }, 403);
   if (action === 'save_squad' || action === 'delete_squad') {
+    const denied = authorizeHumanTeamAction(c);
+    if (denied) return denied;
     await requestTeamPolicy(c.env, team, {
       action,
       email: actor.email,
