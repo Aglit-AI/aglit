@@ -878,32 +878,30 @@ private func clickMouse(
         guard let window = exactAXWindow(pid: pid, windowNumber: windowNumber) else {
             throw HelperError.inputFailed("Window \(windowNumber) was not found in pid \(pid)")
         }
-        if clickType != "right", pressAXDescendant(containing: point, from: window) {
-            return
-        }
-        if clickType != "right",
-           focusAXDescendant(
-               containing: point,
-               from: window,
-               pid: pid,
-               windowNumber: windowNumber
-           ) != nil {
-            // The caller supplied an exact PID/window and the editable element
-            // was resolved inside that same window. Preserve that identity for
-            // secure HID typing; never authorize only the process.
-            rememberInputAuthorization(for: pid, windowNumber: windowNumber)
-            return
-        }
-        // Some vendor applications draw their own controls without AX actions.
-        // Use a real click only after the admitted app window owns this point.
-        guard let registeredApp else {
+        if let registeredApp {
+            // Hit-based input activates the exact control that was streamed.
+            // Accessibility action fallback can activate a parent control.
+            try focusExactAppWindow(registeredApp)
+            try requireRegisteredPointerHit(point, command: registeredApp)
+        } else {
+            if clickType != "right", pressAXDescendant(containing: point, from: window) {
+                return
+            }
+            if clickType != "right",
+               focusAXDescendant(
+                   containing: point,
+                   from: window,
+                   pid: pid,
+                   windowNumber: windowNumber
+               ) != nil {
+                // The caller supplied an exact PID/window and the editable
+                // element focused through Accessibility belongs to that window.
+                rememberInputAuthorization(for: pid, windowNumber: windowNumber)
+                return
+            }
             throw HelperError.inputFailed(
                 "Background click was not acknowledged in window \(windowNumber) for pid \(pid)"
             )
-        }
-        try focusExactAppWindow(registeredApp)
-        guard pointBelongsToFocusedWindow(point, pid: pid, windowNumber: windowNumber) else {
-            throw HelperError.inputFailed("The registered app window no longer owns the click position")
         }
     }
 
@@ -2236,6 +2234,12 @@ private func dispatchInput(_ command: InputCommand) throws {
         try guardHeldAppInputOwner(command)
     }
     if command.action != "systemPromptPassword" { try ensureInputTrusted() }
+    // A registered peripheral sends keyboard input to its exact admitted
+    // window. A previous click cannot authorize typing into the current
+    // foreground after focus has moved to another application.
+    if command.appId != nil && (command.action == "type" || command.action == "key") {
+        try focusExactAppWindow(command)
+    }
     switch command.action {
     case "focusWindow":
         try focusExactAppWindow(command)

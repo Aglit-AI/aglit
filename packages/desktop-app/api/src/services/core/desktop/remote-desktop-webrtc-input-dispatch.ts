@@ -2103,6 +2103,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
             text: message.text,
             pid: target.processId,
             windowNumber: target.windowId,
+            ...registeredWindow,
             forceHid: true,
           },
           undefined,
@@ -2118,6 +2119,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
             modifiers: message.modifiers,
             pid: target.processId,
             windowNumber: target.windowId,
+            ...registeredWindow,
             forceHid: true,
           };
           await dispatchMacWebRtcInput(command, undefined, MAC_KEY_DISPATCH_OPTIONS);

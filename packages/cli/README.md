@@ -214,11 +214,14 @@ drawn by the app. Keep the window visible so the host can verify where input wil
 | Declare | Aglit forwards |
 | --- | --- |
 | `click`, `drag`, `scroll` | Clicks, completed drags, and scrolling in the control window |
-| `mouseDown`, `mouseDrag`, `mouseUp` | The full held-pointer sequence for live dragging. Declare all three to use it. |
+| `mouseDown`, `mouseDrag`, `mouseUp` | A held-pointer sequence for adapters that need individual pointer events. Declare all three. |
 | `focus`, `move` | Focus and pointer tracking where supported by the control surface |
 | `type`, `key`, `clipboard` | Text entry, key presses, and clipboard updates |
 
-Declare only inputs the window handles. A custom toolbar action requires
+Declare only inputs the window handles. When a registered app declares both
+`click` and `drag`, the viewer uses completed gestures. For an adapter that
+requires individual pointer events, declare the full held-pointer sequence
+instead of the completed gestures. A custom toolbar action requires
 `key` in `inputs` and an event with `type: "key"` and the shortcut your app
 handles. For example, if your own app uses F5 to refresh its status panel, use
 `{"id":"refresh","label":"Refresh status","icon":"refresh","event":{"type":"key","key":"F5"}}`

@@ -475,12 +475,17 @@ export const useWebRtcLiveStreamInteractions = ({
   const nativeMobileInput = Boolean(mobileNativeRuntimeBridge());
   const registeredNativeDevice = streamType === 'desktop' && Boolean(registeredDeviceId);
   const registeredAppDevice = streamType === 'app' && Boolean(registeredDeviceId);
-  // Native phone drivers consume completed gestures. An app SPI can also
-  // implement click/drag without implementing the full held-pointer sequence.
-  const atomicPointer = registeredNativeDevice || (Boolean(registeredDeviceId) &&
-    (!supportsDeviceControlInput(supportedInputs, 'mouseDown') ||
-      !supportsDeviceControlInput(supportedInputs, 'mouseDrag') ||
-      !supportsDeviceControlInput(supportedInputs, 'mouseUp')));
+  // Registered apps that declare complete gestures use the same click and
+  // drag route as native mobile devices. The held-pointer sequence remains
+  // available to app adapters that declare it instead of complete gestures.
+  const hasCompleteAppGestures = registeredAppDevice && supportedInputs != null &&
+    supportsDeviceControlInput(supportedInputs, 'click') &&
+    supportsDeviceControlInput(supportedInputs, 'drag');
+  const atomicPointer = registeredNativeDevice || hasCompleteAppGestures ||
+    (Boolean(registeredDeviceId) &&
+      (!supportsDeviceControlInput(supportedInputs, 'mouseDown') ||
+        !supportsDeviceControlInput(supportedInputs, 'mouseDrag') ||
+        !supportsDeviceControlInput(supportedInputs, 'mouseUp')));
   const preferFallbackInputTransport = !nativeMobileInput && (registeredNativeDevice || registeredAppDevice ||
     detectMobileEmbed() || (Boolean(registeredDeviceId) && isCustomerHostGuestView()));
   const defaultMode: LiveStreamInteractionMode =
