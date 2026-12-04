@@ -610,6 +610,7 @@ const isIdempotentRemoteBootstrapProxyRequest = (req: http.IncomingMessage): boo
 };
 const TERMINAL_GENERATION_RETENTION = 0;
 const CLOUDFLARE_TUNNEL_MONITOR_INTERVAL_MS = 10_000;
+const CLOUDFLARE_TUNNEL_REGISTRATION_RETRY_MS = 5 * 60_000;
 const CLOUDFLARE_TUNNEL_PUBLIC_HEALTH_TIMEOUT_MS = 2_500;
 // cloudflared reconnects its own edge sessions. Replacing a live connector after three short
 // alias-probe misses causes stream churn whenever the VM is CPU pressured. Require a sustained
@@ -2373,6 +2374,7 @@ export class RuntimeGenerationSupervisor {
   private tunnelProcess: ChildProcess | null = null;
   private adoptedTunnelPid: number | null = null;
   private tunnelStartupPromise: Promise<void> | null = null;
+  private cloudflareTunnelRegistrationRetryAt = 0;
   private tunnelMonitorTimer: NodeJS.Timeout | null = null;
   private tunnelMonitorInFlight = false;
   private cloudflarePublicAliasFailures: {
@@ -6558,6 +6560,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     if (this.tunnelStartupPromise) {
       return this.tunnelStartupPromise;
     }
+    if (performance.now() < this.cloudflareTunnelRegistrationRetryAt) return;
     // Adoption below verifies this device's token and required transport first.
     // An HTTP/2 connector cannot serve Workers VPC even when its PID is alive.
     this.tunnelStartupPromise = this.startCloudflareTunnel(reason).finally(() => {
@@ -6741,6 +6744,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       path: targetUrl.pathname,
       privateKey: keypair.privateKey,
       timeoutMs: 30_000,
+    }).catch((error: unknown) => {
+      // An unmet private route prerequisite needs a configuration change.
+      // Recheck for that change without registering on every monitor tick.
+      if (error instanceof Error && 'status' in error && error.status === 409)
+        this.cloudflareTunnelRegistrationRetryAt = performance.now() + CLOUDFLARE_TUNNEL_REGISTRATION_RETRY_MS;
+      throw error;
     })) as DeviceTunnelTokenApiResponse;
     if (!parsed.success || !parsed.connectorToken) {
       throw new Error('Cloudflare connector token request failed: connector token missing');

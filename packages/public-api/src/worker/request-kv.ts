@@ -27,7 +27,7 @@ const DEV_FRESH_MS = 15_000, DEV_MAX_AGE_MS = 5 * 60_000, DEV_ENTRIES = 2_000;
 const devReads = new WeakMap<object, Map<string, DevEntry>>();
 const scopes = new AsyncLocalStorage<Scope>();
 
-/** Read-only roster and session requests share one check for the same enrollment. */
+/** Eligible requests share one check for the same enrollment within that request. */
 export function readRequestDeviceRetirement(
   namespace: object, key: string, read: () => Promise<string | null>
 ): Promise<string | null> {
@@ -137,6 +137,8 @@ export const requestKvMiddleware = (): MiddlewareHandler => async (c, next) => {
   if (scopes.getStore() && !scopes.getStore()!.closed) return next();
   const sharesDeviceRetirementReads =
     (c.req.method === 'GET' && c.req.path === '/api/users/me/devices') ||
+    // Tunnel registration writes connector metadata and leaves enrollment untouched.
+    (c.req.method === 'POST' && c.req.path === '/api/subdomains/register-device') ||
     c.req.path === '/remote-access/api/auth/session' ||
     /^\/remote-access\/api\/chats\/(?:[^/]+\/)?remote-desktop\/webrtc(?:\/|$)/.test(c.req.path);
   const scope: Scope = {
