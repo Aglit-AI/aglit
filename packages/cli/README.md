@@ -95,12 +95,12 @@ needs to stay signed in, awake, and connected while you use the phone.
 
 Video and input use separate services. If video plays and the phone ignores
 input, keep the phone unlocked and check Developer Mode and bridge control
-readiness on the host. If the phone displays **Enter iPhone Passcode for
-“XCTest”** with **Enable UI Automation**, enter the passcode directly on the
-phone. Supply it on the phone again if iOS asks after reconnecting. The host
-administrator can check the USB developer tunnel and WebDriverAgent session
-for that phone. Reopen the stream and try one harmless tap after control is
-ready. Check the result before repeating an action.
+readiness on the host. The first control action can start XCTest. If the phone
+displays **Enter iPhone Passcode for “XCTest”** with **Enable UI Automation**,
+enter the passcode directly on the phone while that prompt is open. Once it
+closes, try a new harmless tap and verify the phone responds. If the prompt keeps
+returning, have the host administrator check the USB developer tunnel and
+WebDriverAgent session for that phone. A lost session can require fresh approval.
 
 #### Android
 

@@ -67,10 +67,10 @@ const WDA_TIMEOUT_MS = Math.min(
   ),
   30000
 );
-const WDA_RUNNER_TIMEOUT_MS = Number.parseInt(
-  process.env.AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS || '60000',
-  10
-);
+// XCTest itself allows 60 seconds for approval after its prompt appears.
+// Include native startup time so the bridge does not stop that same attempt early.
+const configuredRunnerTimeout = Number.parseInt(process.env.AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS || '', 10);
+const WDA_RUNNER_TIMEOUT_MS = Math.min(120_000, Math.max(75_000, configuredRunnerTimeout || 75_000));
 const WDA_RUNNER_IDLE_TTL_MS = Number.parseInt(
   process.env.AGLIT_IOS_WDA_RUNNER_IDLE_TTL_MS || '86400000',
   10
@@ -4814,29 +4814,8 @@ server.on('listening', () => {
     console.log('[host-ios-device-bridge] Token authentication enabled.');
   }
   void restoreMetroProxyConfigurations();
-  if (process.env.AGLIT_HOST_IOS_SIMULATORS_ONLY === '1') return;
-  setTimeout(() => {
-    void listDevices()
-      .then(result =>
-        Promise.allSettled(
-          (result.devices || []).map(device => appiumIphoneBackend.prewarm(device.udid))
-        )
-      )
-      .then(results => {
-        const failures = (results || []).filter(result => result.status === 'rejected');
-        if (failures.length > 0) {
-          console.warn(
-            '[host-ios-device-bridge] Appium prewarm failed:',
-            failures.map(result => result.reason?.message || String(result.reason)).join(' | ')
-          );
-        } else if ((results || []).length > 0) {
-          console.log('[host-ios-device-bridge] Persistent Appium iPhone session ready.');
-        }
-      })
-      .catch(error => {
-        console.warn('[host-ios-device-bridge] Appium prewarm failed:', error);
-      });
-  }, 250);
+  // Registration, live video and bridge restarts must not raise Apple's
+  // authorization prompt. The first explicit control action owns driver startup.
 });
 
 server.on('error', error => {
