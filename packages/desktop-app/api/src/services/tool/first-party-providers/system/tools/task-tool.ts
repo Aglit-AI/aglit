@@ -889,6 +889,16 @@ export class TaskTool extends BaseTool {
         if (action !== 'cancel' && action !== 'resume' && !resolves)
           return this.createErrorResult('Task reassignment is pending; the original execution is fenced. ' +
             'Resume, cancel or resolve this task to abandon the unfinished transfer.');
+        if (action === 'resume') {
+          await inputArgs._nativeConsoleAuthority?.assertCurrent();
+          const { runId, sessionId } = await transfer.requestTaskReassignmentResume(
+            storage, requestedTask.id, readTaskScopedIdentifier(args, 'run_id', 'runId')
+          );
+          return this.createSuccessResult({
+            success: true, action: 'resume', task_id: requestedTask.id,
+            run_id: runId, session_id: sessionId, resumed: false, deferred: true,
+          });
+        }
         const { advisory } = await transfer.abandonTaskReassignment(storage, requestedTask.id);
         if (advisory) console.warn('[TaskReassignment] Abandoned transfer for ' + requestedTask.id + ': ' + advisory);
       }

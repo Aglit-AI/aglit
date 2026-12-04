@@ -24,3 +24,6 @@ $defs:
       run_id: { type: string }
       session_id: { type: string }
       resumed: { type: boolean }
+      deferred:
+        type: boolean
+        description: Resume is saved and will continue the same run after the original provider exits.
