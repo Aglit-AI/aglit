@@ -449,6 +449,12 @@ export interface GeneratedPublicApiRoutes {
   "teamId": string;
   "expectedRevision": number;
   "email": string;
+} | {
+  "action": string;
+  "teamId": string;
+  "expectedRevision": number;
+  "email": string;
+  "role": components['schemas']['TeamRole'];
 };
     output: components['schemas']['TeamManagementSnapshot'] | components['schemas']['TeamManagementTeam'];
   };
@@ -1944,7 +1950,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["computerId","provider","authorizationCode","accessToken","loginIdentityToken","redirectUri","oauthClientId","oauthCredentialSource","identityToken","firstName","lastName","oauthToken","oauthVerifier","oauthTokenSecret","codeVerifier","connectGoogleWorkspace"],
+    requestBodyKeys: ["computerId","connectGoogleWorkspace","provider","authorizationCode","accessToken","loginIdentityToken","redirectUri","oauthClientId","oauthCredentialSource","identityToken","firstName","lastName","oauthToken","oauthVerifier","oauthTokenSecret","codeVerifier"],
   },
   '/users/me': {
     pathTemplate: '/users/me',

@@ -987,7 +987,7 @@ paths:
         '503': { description: Team access storage unavailable }
     post:
       operationId: update_team_management_access
-      summary: Manage team names, invitations, members, and computer assignments
+      summary: Manage team names, invitations, member roles, and computer assignments
       description: Requires current accepted team_admin membership, a same-origin request and session CSRF validation. Adding a person sends their invitation. Explicit resend preserves the pending invitation and acceptance link; an active delivery cannot be restarted. Platform directory monitoring alone never permits writes.
       requestBody:
         required: true
@@ -1027,6 +1027,15 @@ paths:
                     teamId: { type: string, minLength: 1, maxLength: 128 }
                     expectedRevision: { type: integer, minimum: 0 }
                     email: { type: string, format: email, maxLength: 254 }
+                - type: object
+                  additionalProperties: false
+                  required: [action, teamId, expectedRevision, email, role]
+                  properties:
+                    action: { type: string, const: set_role }
+                    teamId: { type: string, minLength: 1, maxLength: 128 }
+                    expectedRevision: { type: integer, minimum: 0 }
+                    email: { type: string, format: email, maxLength: 254 }
+                    role: { $ref: '#/components/schemas/TeamRole' }
       responses:
         '200':
           description: Current team policy and invitation delivery status; pending invitations grant no access
@@ -6913,13 +6922,16 @@ components:
             required: [email, role, status, scope]
             properties:
               email: { type: string, format: email }
-              role: { type: string, enum: [team_admin, member] }
+              role: { $ref: '#/components/schemas/TeamRole' }
               status: { type: string, enum: [pending, accepted, revoked] }
               isSelf: { type: boolean, description: This row belongs to the signed-in account. }
               scope: { type: string, const: team, description: Access is granted only by accepted team membership. }
               invitedBy: { type: string }
               acceptedAt: { type: string }
               delivery: { type: string, enum: [not_sent, sending, sent, failed, uncertain] }
+    TeamRole:
+      type: string
+      enum: [team_admin, operator, delegator, viewer]
     PublicApiTeamAccess:
       type: object
       required: [teamId, teamName, managerName, managerEmail, members]
@@ -6958,7 +6970,7 @@ components:
             required: [email, role, status]
             properties:
               email: { type: string, format: email }
-              role: { type: string, enum: [team_admin, member] }
+              role: { $ref: '#/components/schemas/TeamRole' }
               status: { type: string, enum: [pending, accepted, revoked] }
               invitedBy: { type: string }
               acceptedAt: { type: string }
@@ -8149,6 +8161,9 @@ components:
           type: string
           pattern: '^[a-z0-9][a-z0-9-]{0,127}$'
           description: Request a computer account session bound to this installation. Computer sessions lack human team-management authority.
+        connectGoogleWorkspace:
+          type: boolean
+          description: Return the OAuth grant for a separately connected Google Workspace integration.
         provider:
           type: string
           enum:
@@ -8267,9 +8282,6 @@ components:
           type: string
           pattern: '^[a-z0-9][a-z0-9-]{0,127}$'
           description: Request a computer account session bound to this installation. Computer sessions lack human team-management authority.
-        connectGoogleWorkspace:
-          type: boolean
-          description: Return the OAuth grant for a separately connected Google Workspace integration.
         provider:
           type: string
           enum:

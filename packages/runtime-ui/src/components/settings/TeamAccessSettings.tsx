@@ -209,7 +209,7 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
                       <div className="min-w-0 break-all">
                         {member.email}
                         <span className="ml-2 text-[var(--aglit-color-secondary)]">
-                          {member.role === 'team_admin' ? 'Team admin' : 'Member'} · {member.status}
+                          {({ team_admin: 'Admin', operator: 'Operator', delegator: 'Delegator', viewer: 'Viewer' } as const)[member.role] ?? 'Operator'} · {member.status}
                         </span>
                       </div>
                       {policy.canManage && member.status !== 'revoked' && (

@@ -184,6 +184,13 @@ offline peer cannot starve others. Retries cannot expand to a new team or silent
 substitute a changed peer key. No cloud resources or cloud revocation state are
 created.
 
+A device with a saved team 2FA preparation reads the committed proof from its
+enrolled teammates when its verified Tailscale route returns. One route discovery
+serves the recovery pass. The device tries at most four teammates, stops when it
+verifies the full signed quorum, and backs off when the proof is unavailable.
+A device that already acknowledged a change to require 2FA enforces it while
+waiting for the quorum. Decreasing the requirement still requires the full proof.
+
 A partial broadcast is reported as pending rather than completed. Offline peers
 cannot learn a revocation until reachable. Local SSH sessions revalidate every
 second, encrypted push recipients require a currently active client session, and

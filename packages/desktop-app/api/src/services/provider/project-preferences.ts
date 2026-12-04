@@ -5,7 +5,6 @@ import { getReviewFeedbackDraft, recordReviewPublication } from './dev-swarm-pub
 import { inspectDevSwarmCheckout, mergeDevSwarmRange, rebuildDevRuntime, stressTestDevSwarm, syncDevSwarmCheckout } from './dev-swarm-checkout';
 import { inspectDevSwarmSetup, setDevSwarmAutomation, setDevSwarmBranches } from './dev-swarm-setup';
 import { type CredentialFolder, ensureProjectCredentialFolder, listCredentialFolderFiles } from '../devices/credential-folder-files';
-import {projectPreferencePrincipal} from './project-preference-resolution';
 import type {ToolExecutionContext} from '../tool/tool-provider-types';
 import { listProjectChats } from '../chat/project-chat-index';
 import { listChatIncidents } from '../chat/chat-incidents';
@@ -63,7 +62,12 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     action === 'rename_project' && args.name === undefined ||
     args.page !== undefined && (!wikiAction || typeof args.page !== 'string' || !isWikiPagePath(args.page))) throw Error('Invalid project preference input');
   const owner = await currentModelOwner(storage);
-  const principal = projectPreferencePrincipal(owner,context);
+  const callerEmail = (context?.metadata?.remoteAuth as { userEmail?: unknown } | undefined)?.userEmail;
+  const callerId = context?.userId;
+  const isOwner = (!callerId || callerId === owner.ownerId) &&
+    (callerEmail !== undefined
+      ? typeof callerEmail === 'string' && callerEmail.trim().toLowerCase() === owner.email
+      : Boolean(callerId) || (!context?.isRemoteSession && !context?.publicApiAccessToken));
   const assertOwner = async () => {const now = await currentModelOwner(storage); if (now.ownerId !== owner.ownerId || now.sessionId !== owner.sessionId) throw Error('Project account changed');};
   if (!await container.resolve(EmployeeManagementService).getAgent(employeeId,{skipProviderHydration:true})) {
     throw Error(action === 'get_team_projects'
@@ -71,13 +75,17 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       : 'Employee unavailable');
   }
   const deviceId = getLocalSessionDeviceId();
-  if (args.team_only && principal.ownerId !== owner.ownerId &&
-      (await currentEnrollmentTeam(storage, deviceId, 'required'))?.teamId !== teamId)
-    throw Error('Select a computer enrolled in this team.');
+  const teamOnly = args.team_only || !isOwner;
+  let listingTeamId = teamId || undefined;
+  if (!isOwner && action === 'get_team_projects' && args.project_id === undefined) {
+    const team = await currentEnrollmentTeam(storage, deviceId, 'required');
+    if (!team || (teamId && team.teamId !== teamId)) throw Error('Select a computer enrolled in this team.');
+    listingTeamId = team.teamId;
+  }
   // Personal projects are untagged or tagged with the owner's personal team (the Worker's personalTeamId).
   const personalTeam = `personal:${createHash('sha256').update(owner.ownerId).digest('hex')}`;
   if (action === 'get_team_projects' && args.project_id !== undefined) {
-    if (principal.ownerId !== owner.ownerId || typeof args.project_id !== 'string' ||
+    if (!isOwner || typeof args.project_id !== 'string' ||
         !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.project_id)) throw Error('Registered owner project required');
     const sync = folderSync(storage);
     const {record} = await sync.account.admission(args.project_id);
@@ -88,7 +96,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     return {action, success:true, selected, project_id:args.project_id, project_name:record.folder.name, projects:[selected]};
   }
   if (incidentAction && byProjectId) {
-    if (principal.ownerId !== owner.ownerId) throw Error('Only the computer owner can read project incidents.');
+    if (!isOwner) throw Error('Only the computer owner can read project incidents.');
     const { registry, record } = await folderSync(storage).account.admission(args.project_id);
     const project = registry.groups.find(group => group.id === args.project_id && group.enabled && !group.deleted);
     if (!project || project.source.device_id !== deviceId || project.source.employee_id !== employeeId ||
@@ -102,7 +110,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     return { action, success: true, incidents };
   }
   if (dashboardAction) {
-    if (principal.ownerId !== owner.ownerId) throw Error('Only the computer owner can read these project dashboards.');
+    if (!isOwner) throw Error('Only the computer owner can read these project dashboards.');
     if (refreshDashboard && !(context as (ToolExecutionContext & { [explicitDashboardRefresh]?: boolean }) | undefined)?.[explicitDashboardRefresh]) {
       throw Error('Start dashboard refresh from the Projects Dashboard.');
     }
@@ -151,8 +159,8 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   {
     const sync = folderSync(storage);
     const scope = await sync.scope(employeeId,deviceId);
-    const settings = await sync.list(scope,teamId || undefined);
-    const listings = args.team_only ? [settings] : [
+    const settings = await sync.list(scope, listingTeamId);
+    const listings = teamOnly ? [settings] : [
       ...(teamId ? [await sync.list(scope)] : []),
       ...(teamId === personalTeam ? [] : [await sync.list(scope, personalTeam)]),
       settings];
@@ -184,7 +192,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   const pickerFolders = (list: RuntimeApi.FolderSyncFolderView[]) => list.filter(folder => folder.account_group_id && !hiddenGroups.has(folder.account_group_id));
   const teamProjects = pickerFolders(folders).map(folder => {
     const source = folder.role === 'share' ? folder.connection : folder.source;
-    const ownerSource = principal.ownerId === owner.ownerId ? source : undefined;
+    const ownerSource = isOwner ? source : undefined;
     return {
       id:folder.account_group_id!, name:folder.name, path:folder.local_path, enabled:folder.enabled,
       ...(ownerSource ? {source_device_id:ownerSource.device_id, source_employee_id:ownerSource.employee_id}
@@ -193,7 +201,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     };
   });
   if(action==='rebind_project'){
-    if(principal.ownerId!==owner.ownerId)throw Error('Only the computer owner can adopt a project source');
+    if(!isOwner)throw Error('Only the computer owner can adopt a project source');
     if(typeof args.project_id!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.project_id)||typeof args.path!=='string'||!isAbsolute(args.path)||args.path.length>4096||/[\u0000\r\n]/.test(args.path))throw Error('An exact registered project and canonical target directory are required');
     await container.resolve(SystemSettingsService).admitLocalExecution();
     const target=await realpath(args.path);
@@ -210,7 +218,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       recovery_path:adopted.recovery,sync_unavailable:!!listed.account_error};
   }
   if (isReviewAction) {
-    if (principal.ownerId !== owner.ownerId) throw Error('Only the computer owner can review this project.');
+    if (!isOwner) throw Error('Only the computer owner can review this project.');
     const matches = folders.filter(candidate => candidate.account_group_id && candidate.enabled && (byProjectId
       ? candidate.account_group_id === args.project_id && candidate.role === 'share' && candidate.enabled
       : candidate.local_path === args.path));
@@ -339,7 +347,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     }
   }
   if (wikiAction) {
-    if (principal.ownerId !== owner.ownerId) throw Error('Only the computer owner can read this project wiki.');
+    if (!isOwner) throw Error('Only the computer owner can read this project wiki.');
     const matches = folders.filter(candidate => candidate.account_group_id && candidate.enabled && (byProjectId
       ? candidate.account_group_id === args.project_id && candidate.role === 'share' && candidate.enabled
       : candidate.local_path === args.path));
@@ -363,10 +371,10 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   if (action === 'get_team_projects') {
     await assertOwner();
     return {action,success:true,projects:[],team_projects:teamProjects,sync_unavailable:syncUnavailable,
-      ...(syncUnavailable && syncError ? {sync_error:syncError} : {})};
+      ...(isOwner && syncUnavailable && syncError ? {sync_error:syncError} : {})};
   }
   if(action==='remove_project'){
-    if(principal.ownerId!==owner.ownerId)throw Error('Only the computer owner can remove synced projects');
+    if(!isOwner)throw Error('Only the computer owner can remove synced projects');
     await container.resolve(SystemSettingsService).admitLocalExecution();
     if(args.project_id!==undefined&&(typeof args.project_id!=='string'||!(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.project_id))))throw Error('Registered project ID required');
     let groupId=args.project_id as string|undefined;
@@ -389,7 +397,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   }
   // Only initialization and renaming remain: both register the project with account sync.
   await container.resolve(SystemSettingsService).admitLocalExecution();
-  if (principal.ownerId !== owner.ownerId) throw Error('Only the computer owner can manage synced projects');
+  if (!isOwner) throw Error('Only the computer owner can manage synced projects');
   if (action === 'initialize_project' && args.path === undefined) {
     if (typeof args.name !== 'string' || !args.name.trim()) throw Error('A project name or absolute directory is required');
     const name = projectFolderName(args.name);

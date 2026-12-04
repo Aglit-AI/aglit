@@ -3,6 +3,7 @@ import type { SessionPrincipal } from '../services/authorization-service';
 import { noApprovalDevicesMessage } from '@aglit-ai/runtime-api/provider/teams';
 import { Hono } from 'hono';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
+import { isTeamRole } from '@aglit-ai/types';
 import { accountTeamDirectory, accountTeams, registeredTeamInvitationUrl, retiredEnrollment, teamDefinition, type TeamDefinition } from './team-access-catalog';
 import {
   isIndividualEmail, MAX_TEAM_POOL_ACCOUNTS, requestTeamAccountPool, requestTeamPolicy, requestTeamTaskIds, TeamPolicyError,
@@ -411,8 +412,10 @@ teamManagementApp.post('/api/team/access', async c => {
     if (!moved) return c.json({ error: 'Computer assignment changed or this computer cannot move. Refresh both teams.' }, 409);
     return c.json(await inspect(c.env, moved, actor.email, actor.userId));
   }
-  const allowed = ['invite', 'resend_invitation', 'retry_invitation', 'revoke'].includes(String(body?.action))
-    ? ['action', 'teamId', 'expectedRevision', 'email'] : [];
+  const allowed = body?.action === 'set_role' && isTeamRole(body.role)
+    ? ['action', 'teamId', 'expectedRevision', 'email', 'role']
+    : ['invite', 'resend_invitation', 'retry_invitation', 'revoke'].includes(String(body?.action))
+      ? ['action', 'teamId', 'expectedRevision', 'email'] : [];
   if (!body || Array.isArray(body) || typeof body !== 'object' || !allowed.length ||
       Object.keys(body).some(key => !allowed.includes(key)) || allowed.some(key => !Object.hasOwn(body, key)) ||
       typeof body.teamId !== 'string' || body.teamId.length > 128 ||
@@ -422,9 +425,10 @@ teamManagementApp.post('/api/team/access', async c => {
   const team = await teamDefinition(c.env, body.teamId);
   if (!team) return c.json({ error: 'Team scope unavailable' }, 403);
   // Read permission never authorizes writes; the durable policy rechecks admin membership.
-  await requestTeamPolicy(c.env, team, { action: body.action as 'invite' | 'resend_invitation' | 'retry_invitation' | 'revoke',
+  await requestTeamPolicy(c.env, team, { action: body.action as 'invite' | 'resend_invitation' | 'retry_invitation' | 'revoke' | 'set_role',
     email: actor.email, expectedRevision: body.expectedRevision as number,
     value: (body.email as string).trim().toLowerCase(),
+    ...(isTeamRole(body.role) ? { role: body.role } : {}),
   });
   let invitationWarning: string | undefined;
   if (body.action === 'invite' || body.action === 'resend_invitation' || body.action === 'retry_invitation') {

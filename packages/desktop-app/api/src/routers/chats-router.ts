@@ -89,6 +89,8 @@ import { sendTimedChatDetailResponse } from '../services/chat/chat-detail-respon
 import { projectCompactChatHistory } from '../services/chat/compact-chat-history';
 import { initializeAgentSession } from '../services/chat/session-init-service';
 import { readAuthenticatedInitRemoteAuth, readVerifiedSquadCreationScope } from './session-init-auth';
+import { getRestrictedTeamRole, getVerifiedRemoteWorkerEmail } from './remote-worker-api-gate';
+import { claimDelegatedFirstMessage } from './delegated-chat-start';
 
 // A client retries chat creation with the same clientRequestId when a relay or
 // API restart hides the first answer. Replay that answer to the same principal
@@ -1256,6 +1258,27 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         ? req.body.sessionId.trim()
         : null;
 
+    const role = getRestrictedTeamRole(req);
+    if (role) {
+      const email = getVerifiedRemoteWorkerEmail(req);
+      const message = toTrimmedString(req.body?.message) ?? toTrimmedString(req.body?.query);
+      const messageId = toTrimmedString(req.body?.queuedMessageId);
+      if (role !== 'delegator' || !email || !sessionIdFromBody ||
+          !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(sessionIdFromBody) ||
+          !/^[A-Za-z0-9_-]+$/.test(normalizedEmployeeId) || !message || message.length > 65536 ||
+          !messageId || messageId.length > 256 ||
+          Object.keys(req.body).some(key => !['employeeId', 'sessionId', 'message', 'query', 'queuedMessageId'].includes(key)))
+        return res.status(403).json({ error: 'Delegators can send one opening text message in a new chat.' });
+      const sessionPath = storageManager.getFullFilePath(['agents', normalizedEmployeeId, 'sessions', sessionIdFromBody]);
+      const config = readSessionConfig(sessionPath) as { delegatedChatStarter?: string } | null;
+      if (config?.delegatedChatStarter !== email)
+        return res.status(403).json({ error: 'This chat was not opened by the current delegator.' });
+      const claim = await claimDelegatedFirstMessage(sessionPath, email, messageId, message);
+      if (claim === 'denied') return res.status(403).json({ error: 'This chat already has an opening message.' });
+      if (claim === 'duplicate') return res.json({ success: true, sessionId: sessionIdFromBody });
+      req.body = { employeeId: normalizedEmployeeId, sessionId: sessionIdFromBody, query: message, queuedMessageId: messageId };
+    }
+
     req.params.employeeId = normalizedEmployeeId;
     if (typeof req.body.query !== 'string' && typeof req.body.message === 'string')
       req.body.query = req.body.message;
@@ -1648,6 +1671,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   };
 
   const initSessionHandler = async (req: Request, res: Response) => {
+    const role = getRestrictedTeamRole(req);
+    const delegator = role === 'delegator' ? getVerifiedRemoteWorkerEmail(req) : null;
+    if (role && (!delegator || req.body?.prepareVoice || req.body?.forkSessionId ||
+        req.body?.projectOncallId || req.query.squadTeamId !== undefined))
+      return res.status(403).json({ error: 'Delegators can start a new text chat.' });
     const employeeIdQuery = req.query?.employeeId;
     const bodyEmployeeId = toTrimmedString(req.body?.employeeId);
     const queryEmployeeId = toTrimmedString(
@@ -1702,16 +1730,17 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     const pending = initializeAgentSession(
       {
         employeeId: normalizedEmployeeId,
-        provider,
-        model,
-        context,
-        userInitiated,
-        remotelyInitiated,
-        autoApproveTools,
-        workingDirectory,
+        provider: delegator ? undefined : provider,
+        model: delegator ? undefined : model,
+        context: delegator ? undefined : context,
+        userInitiated: delegator ? true : userInitiated,
+        remotelyInitiated: delegator ? true : remotelyInitiated,
+        autoApproveTools: delegator ? false : autoApproveTools,
+        workingDirectory: delegator ? undefined : workingDirectory,
         projectOncallId,
         remoteAuth: authenticatedRemoteAuth,
         squadCreationScope,
+        ...(delegator ? { delegatedChatStarter: delegator } : {}),
       },
       {
         employeeManagementService,

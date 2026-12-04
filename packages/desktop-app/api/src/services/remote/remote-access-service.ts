@@ -2028,7 +2028,13 @@ export class RemoteAccessService extends EventEmitter {
         throw Error('The configured device route could not be reached from the Aglit server');
       this.privateDevelopmentReachable = true;
       this.privateRouteVerifiedAt = Date.now();
-      if (this.privateRouteFailedPhase) console.info('[RemoteAccess] Private route restored', {after: this.privateRouteFailedPhase});
+      if (this.privateRouteFailedPhase) {
+        console.info('[RemoteAccess] Private route restored', {after: this.privateRouteFailedPhase});
+        if (policy.provider === 'tailscale') {
+          void import('./team-security').then(({recoverTeamSecurity}) =>
+            recoverTeamSecurity(this.storageManager, deviceId, true)).catch(() => undefined);
+        }
+      }
       this.privateRouteFailedPhase = null;
       if (!this.userRemoteAccessHeartbeat) this.startUserRemoteAccessHeartbeat();
       return policy.origin + '/remote-access?deviceId=' + encodeURIComponent(deviceId);

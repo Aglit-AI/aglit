@@ -35,6 +35,8 @@ import {
   PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER,
 } from '@aglit-ai/public-api-client';
 import {
+  isRestrictedTeamRole,
+  type RestrictedTeamRole,
   REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
   REMOTE_ACCESS_ERRORS,
   REMOTE_BROWSER_ROUTE_DEFS,
@@ -53,6 +55,7 @@ import { isDeviceViewerAuthorizedByTeam, createRequestTeamAccess, resolveSquadCr
 import { squadCreationProofPayload } from './squad-creation-proof';
 import { createAuthorizedRemoteMiddleware, getAuthorizedRemoteContext, remoteHuman, authorizedRemoteDevice } from './authorized-context';
 import { authenticateRemotePrincipal } from './principal-adapter';
+import { allowsRestrictedTeamRoute } from './restricted-team-routes';
 import { REMOTE_PIPELINE_DEVICE_CATALOG_PATH, resolveRemoteRouteInputs } from './request-scope';
 import { isVoiceWebSocketPath, readVoiceWebSocketProtocol, VOICE_WEBSOCKET_PROTOCOL } from './voice-websocket-protocol';
 
@@ -511,6 +514,7 @@ const buildRemoteWorkerIdentityPayload = (input: {
   nonce: string;
   bodyHash: string;
   squadScope?: string;
+  restrictedTeamRole?: RestrictedTeamRole;
 }): string =>
   [
     `version=${REMOTE_WORKER_IDENTITY_VERSION}`,
@@ -523,6 +527,7 @@ const buildRemoteWorkerIdentityPayload = (input: {
     `nonce=${input.nonce}`,
     `bodyHash=${input.bodyHash}`,
     ...(input.squadScope ? [`squadScope=${input.squadScope}`] : []),
+    ...(input.restrictedTeamRole ? [`teamRole=${input.restrictedTeamRole}`] : []),
   ].join('\n');
 
 const buildRemoteWorkerEmailIdentityPayload = (input: {
@@ -1327,7 +1332,13 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         } catch { return c.json({ error: 'subscription_verification_unavailable' }, 503); }
       }
       const selectedRecord = deviceId ? [...records.entries()].find(([id]) => remoteDeviceIdsMatch(id, deviceId))?.[1] ?? null : null;
-      return { deviceId, workspaceId, selectedDevice, selectedRecord, visibleDevices: visible, allowedDeviceIds: visible.map(device => device.deviceId) };
+      const role = deviceId && !ownerDevices.has(deviceId) ? teamAccess.role(deviceId) : undefined;
+      const restrictedTeamRole = isRestrictedTeamRole(role) ? role : undefined;
+      if (restrictedTeamRole && !inputs.isDocument && !inputs.isAuth &&
+          !allowsRestrictedTeamRoute(restrictedTeamRole, c.req.method, inputs.pathname))
+        return c.json({ error: 'team_role_forbidden' }, 403);
+      return { deviceId, workspaceId, selectedDevice, selectedRecord, visibleDevices: visible,
+        allowedDeviceIds: visible.map(device => device.deviceId), restrictedTeamRole };
     } catch (error) {
       console.warn('[RemoteAccess] Device authorization unavailable', {
         method: c.req.method,
@@ -1850,6 +1861,7 @@ const createProxiedRequest = async (
     invitationCapability?: symbol;
     verifiedVoiceUserToken?: string | null;
     squadScope?: string;
+    restrictedTeamRole?: RestrictedTeamRole;
   }
 ): Promise<Request> => {
   assertInvitationProxyTarget(targetUrl, options?.invitationCapability);
@@ -2107,6 +2119,7 @@ const createProxiedRequest = async (
       nonce,
       bodyHash,
       squadScope: options?.squadScope,
+      restrictedTeamRole: options?.restrictedTeamRole,
     });
     const signerKeyFingerprint = await computeRemoteWorkerIdentityPublicKeyFingerprint(env);
     if (!isLoopbackProxyTarget)
@@ -2130,6 +2143,7 @@ const createProxiedRequest = async (
     headers.set('x-aglit-worker-identity-nonce', nonce);
     headers.set('x-aglit-worker-identity-path', identityPath);
     if (options?.squadScope) headers.set('x-aglit-worker-squad-scope', options.squadScope);
+    if (options?.restrictedTeamRole) headers.set('x-aglit-worker-team-role', options.restrictedTeamRole);
     headers.set(
       'x-aglit-worker-identity-signature',
       btoa(String.fromCharCode(...new Uint8Array(signature)))
@@ -3276,7 +3290,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const hasBody = !SAFE_HTTP_METHODS.has(method);
   let squadScope: string | undefined;
   const creationPath = resolveUpstreamForwardedPath(forwardedPath);
-  if (method === 'POST' && (creationPath === `${REMOTE_API_PREFIX}/sessions/init` || creationPath === `${REMOTE_API_PREFIX}/chats/init`)) {
+  if (!context.restrictedTeamRole && method === 'POST' &&
+      (creationPath === `${REMOTE_API_PREFIX}/sessions/init` || creationPath === `${REMOTE_API_PREFIX}/chats/init`)) {
     const teamSelectors = url.searchParams.getAll('squadTeamId');
     if (teamSelectors.length > 0) {
       if (teamSelectors.length !== 1 || !teamSelectors[0] || teamSelectors[0].length > 128) {
@@ -3355,6 +3370,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           bodyBuffer,
           {
             squadScope,
+            restrictedTeamRole: context.restrictedTeamRole,
             workerIdentity: {
               email: proxiedAuthenticatedUser?.email ?? null,
               userId: authenticatedUser?.id ?? null,
@@ -3382,6 +3398,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
                 bodyBuffer,
                 {
                   squadScope,
+                  restrictedTeamRole: context.restrictedTeamRole,
                   workerIdentity: {
                     email: proxiedAuthenticatedUser?.email ?? null,
                     userId: authenticatedUser?.id ?? null,

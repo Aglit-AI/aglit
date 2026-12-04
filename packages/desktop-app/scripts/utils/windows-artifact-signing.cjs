@@ -22,7 +22,9 @@ const NAMES = Object.freeze({
   accountName: 'AGLIT_WINDOWS_ARTIFACT_SIGNING_ACCOUNT',
   certificateProfileName: 'AGLIT_WINDOWS_ARTIFACT_SIGNING_PROFILE',
   publisherSubject: 'AGLIT_WINDOWS_ARTIFACT_SIGNING_PUBLISHER',
+  publisherProfileEku: 'AGLIT_WINDOWS_ARTIFACT_SIGNING_PROFILE_EKU',
   credentialTarget: 'AGLIT_WINDOWS_ARTIFACT_SIGNING_CREDENTIAL',
+  azurePowerShellPrincipal: 'AGLIT_WINDOWS_ARTIFACT_SIGNING_AZURE_POWERSHELL_PRINCIPAL',
 });
 const ENVIRONMENT_NAMES = Object.freeze(Object.values(NAMES));
 const DEFAULT_CREDENTIAL_TARGET = 'Aglit/AzureArtifactSigning';
@@ -31,20 +33,32 @@ const DEFAULT_CREDENTIAL_TARGET = 'Aglit/AzureArtifactSigning';
 const AGLIT_PUBLISHER = /(?:^|,\s*)CN="?Aglit AI(?:[,"]|$)/;
 // Artifact Signing leaf certificates are issued by Microsoft's ID Verified CS CAs.
 const ARTIFACT_SIGNING_ISSUER = /(?:^|,\s*)CN="?Microsoft ID Verified CS /;
+// Azure Public Trust profile 'allen-windows-public' during the publisher transition.
+const TEMPORARY_DESKTOP_PROFILE_EKU = '1.3.6.1.4.1.311.97.671679781.663151708.525747025.49833456';
+const ARTIFACT_SIGNING_PUBLIC_TRUST_EKU = '1.3.6.1.4.1.311.97.1.0';
+const ARTIFACT_SIGNING_PROFILE_EKU = /^1\.3\.6\.1\.4\.1\.311\.97(?:\.(?:0|[1-9][0-9]{0,9})){4}$/;
 const SCRIPT = path.join(__dirname, 'windows-artifact-signing.ps1');
 const fail = message => { throw Error('Windows Artifact Signing: ' + message); };
 
 /** Validate the non-secret Artifact Signing selection (also used by the native input contract). */
 function parseSettings(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail('settings required');
-  const {endpoint, accountName, certificateProfileName, publisherSubject, credentialTarget = DEFAULT_CREDENTIAL_TARGET} = value;
+  const {endpoint, accountName, certificateProfileName, publisherSubject, publisherProfileEku, credentialTarget, azurePowerShellPrincipal} = value;
   if (typeof endpoint !== 'string' || !/^https:\/\/[a-z0-9]+\.codesigning\.azure\.net\/?$/.test(endpoint)) fail('endpoint must be https://<region>.codesigning.azure.net/');
   if (typeof accountName !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9-]{1,62}[A-Za-z0-9]$/.test(accountName)) fail('account name required');
   if (typeof certificateProfileName !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9-]{1,98}[A-Za-z0-9]$/.test(certificateProfileName)) fail('certificate profile name required');
   if (publisherSubject !== undefined && (typeof publisherSubject !== 'string' || publisherSubject.length > 1024 ||
-      /[\r\n\0]/.test(publisherSubject) || !AGLIT_PUBLISHER.test(publisherSubject))) fail('publisher subject must name CN=Aglit AI');
-  if (typeof credentialTarget !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(credentialTarget)) fail('credential target name invalid');
-  return Object.freeze({endpoint, accountName, certificateProfileName, publisherSubject, credentialTarget});
+      /[\r\n\0]/.test(publisherSubject) || (!AGLIT_PUBLISHER.test(publisherSubject) && publisherProfileEku !== TEMPORARY_DESKTOP_PROFILE_EKU))) fail('publisher subject is not admitted for this profile');
+  if (publisherProfileEku !== undefined && (typeof publisherProfileEku !== 'string' || !ARTIFACT_SIGNING_PROFILE_EKU.test(publisherProfileEku))) fail('invalid Public Trust certificate profile EKU');
+  const guid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+  if (azurePowerShellPrincipal !== undefined &&
+      (credentialTarget !== undefined || typeof azurePowerShellPrincipal !== 'string' ||
+        !new RegExp('^' + guid + '/' + guid + '$', 'i').test(azurePowerShellPrincipal)))
+    fail('Azure PowerShell authentication requires a tenant/application pair and a single credential source');
+  if (credentialTarget !== undefined &&
+      (typeof credentialTarget !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(credentialTarget))) fail('credential target name invalid');
+  return Object.freeze({endpoint, accountName, certificateProfileName, publisherSubject, publisherProfileEku,
+    ...(azurePowerShellPrincipal === undefined ? {credentialTarget: credentialTarget ?? DEFAULT_CREDENTIAL_TARGET} : {azurePowerShellPrincipal})});
 }
 
 /** Settings from the environment; null when Artifact Signing is not selected. */
@@ -66,8 +80,11 @@ function run(mode, files, value) {
   try {
     fs.writeFileSync(catalog, files.join('\r\n') + '\r\n', {mode: 0o600, flag: 'wx'});
     const args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-Mode', mode, '-Catalog', catalog];
-    if (mode === 'Sign') args.push('-Endpoint', value.endpoint, '-Account', value.accountName,
-      '-CertificateProfile', value.certificateProfileName, '-CredentialTarget', value.credentialTarget);
+    if (mode === 'Sign') {
+      args.push('-Endpoint', value.endpoint, '-Account', value.accountName, '-CertificateProfile', value.certificateProfileName);
+      if (value.azurePowerShellPrincipal !== undefined) args.push('-AzurePowerShellPrincipal', value.azurePowerShellPrincipal);
+      else args.push('-CredentialTarget', value.credentialTarget);
+    }
     return execFileSync(powershell(), args, {encoding: 'utf8', stdio: ['ignore', mode === 'Sign' ? 'inherit' : 'pipe', 'inherit'], windowsHide: true,
       maxBuffer: 64 * 1024 * 1024, timeout: Math.max(10 * 60 * 1000, files.length * 60 * 1000)});
   } finally { fs.rmSync(directory, {recursive: true, force: true}); }
@@ -78,7 +95,14 @@ function inspect(files) {
   if (rows.length !== files.length || rows.some((row, index) => row.path !== files[index])) fail('incomplete signature inspection');
   return rows;
 }
-const ours = row => row.status === 'Valid' && AGLIT_PUBLISHER.test(row.subject || '') && ARTIFACT_SIGNING_ISSUER.test(row.issuer || '');
+function matchesPublisher(row, value) {
+  if (row.status !== 'Valid' || (value.publisherSubject !== undefined && row.subject !== value.publisherSubject)) return false;
+  if (value.publisherProfileEku !== undefined &&
+      (!row.timestamped || !row.microsoftRoot || !row.ekus.includes(ARTIFACT_SIGNING_PUBLIC_TRUST_EKU) ||
+        !row.ekus.includes(value.publisherProfileEku))) return false;
+  return value.publisherProfileEku === TEMPORARY_DESKTOP_PROFILE_EKU ||
+    (AGLIT_PUBLISHER.test(row.subject || '') && ARTIFACT_SIGNING_ISSUER.test(row.issuer || ''));
+}
 
 const signedHere = new Set();
 function signFiles(files, value) {
@@ -89,7 +113,7 @@ function signFiles(files, value) {
   if (!pending.length) return [];
   run('Sign', pending, value);
   const rows = inspect(pending);
-  const wrong = rows.filter(row => !ours(row) || value.publisherSubject !== undefined && row.subject !== value.publisherSubject);
+  const wrong = rows.filter(row => !matchesPublisher(row, value));
   if (wrong.length) fail('unexpected signature after signing:\n' + wrong.map(row => `  ${row.status} ${row.subject || '-'} ${row.path}`).join('\n'));
   for (const file of pending) signedHere.add(file);
   return pending;
@@ -119,7 +143,7 @@ async function signTree(appOutDir, value) {
   const signed = signFiles(files, value);
   const rows = inspect(files);
   const invalid = rows.filter(row => row.status !== 'Valid');
-  const ownWrong = rows.filter(row => signedHere.has(path.resolve(row.path)) && !ours(row));
+  const ownWrong = rows.filter(row => signedHere.has(path.resolve(row.path)) && !matchesPublisher(row, value));
   if (invalid.length || ownWrong.length) {
     fail('every shipped PE file must carry a valid signature:\n' +
       [...invalid, ...ownWrong].map(row => `  ${row.status} ${row.subject || '-'} ${path.relative(appOutDir, row.path)}`).join('\n'));
@@ -129,7 +153,7 @@ async function signTree(appOutDir, value) {
     const name = (row.subject || '').split(/,\s*(?=[A-Z]+=)/)[0];
     vendors.set(name, (vendors.get(name) || 0) + 1);
   }
-  console.log(`[windows-artifact-signing] ${files.length} PE files valid: ${signedHere.size} Aglit-signed (${signed.length} in the tree pass), ` +
+  console.log(`[windows-artifact-signing] ${files.length} PE files valid: ${signedHere.size} release-signed (${signed.length} in the tree pass), ` +
     [...vendors].map(([name, count]) => `${count} ${name}`).join(', '));
 }
 

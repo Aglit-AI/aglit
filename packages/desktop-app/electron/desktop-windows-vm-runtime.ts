@@ -45,11 +45,35 @@ export async function admitDesktopWindowsVm(): Promise<AdmittedDesktopWindowsVm>
   const signature = await promisify(execFile)(customerWindowsPowerShell(), [
     '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(String.raw`
 $ErrorActionPreference='Stop'
+function Test-TemporaryArtifactPublisher($signature) {
+  $leaf = $signature.SignerCertificate
+  if (!$leaf -or !$signature.TimeStamperCertificate) { return $false }
+  $extension = $leaf.Extensions['2.5.29.37']
+  if (!$extension) { return $false }
+  $usage = [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($extension, $extension.Critical)
+  $ekus = @($usage.EnhancedKeyUsages | ForEach-Object { $_.Value })
+  if ($ekus -notcontains '1.3.6.1.4.1.311.97.1.0' -or
+      $ekus -notcontains '1.3.6.1.4.1.311.97.671679781.663151708.525747025.49833456') { return $false }
+  $chain = [System.Security.Cryptography.X509Certificates.X509Chain]::new()
+  try {
+    # Authenticode already validated the timestamp and signature. Use the leaf's
+    # issuance time for this separate check of the issuing hierarchy.
+    $chain.ChainPolicy.VerificationTime = $leaf.NotBefore.AddSeconds(1)
+    $chain.ChainPolicy.RevocationMode = 'NoCheck'
+    if (!$chain.Build($leaf)) { return $false }
+    $root = $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+      return [BitConverter]::ToString($sha256.ComputeHash($root.RawData)).Replace('-', '') -ceq '5367F20C7ADE0E2BCA790915056D086B720C33C1FA2A2661ACF787E3292E1270'
+    } finally { $sha256.Dispose() }
+  } finally { $chain.Dispose() }
+}
 $file=$env:AGLIT_DESKTOP_VM_EXECUTABLE
 $signature=Get-AuthenticodeSignature -LiteralPath $file
 if ($signature.Status -ne 'Valid' -or !$signature.SignerCertificate -or
-    $signature.SignerCertificate.Subject -notmatch '(?:^|,\s*)CN="?Aglit AI(?:[,"]|$)' -or
-    $signature.SignerCertificate.Issuer -notmatch '(?:^|,\s*)CN="?Microsoft ID Verified CS ') {
+    (($signature.SignerCertificate.Subject -notmatch '(?:^|,\s*)CN="?Aglit AI(?:[,"]|$)' -or
+      $signature.SignerCertificate.Issuer -notmatch '(?:^|,\s*)CN="?Microsoft ID Verified CS ') -and
+     !(Test-TemporaryArtifactPublisher $signature))) {
   throw 'Original Artifact Signing publisher required'
 }
 [Console]::Write('signed')

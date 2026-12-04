@@ -1,4 +1,5 @@
 import type { Context, MiddlewareHandler } from "hono";
+import type { RestrictedTeamRole } from '@aglit-ai/types';
 import { REMOTE_SESSION_COOKIE_NAMES } from "./auth-session";
 import type {
   AuthenticatedUser,
@@ -51,6 +52,7 @@ export type AuthorizedRemoteContext = Readonly<{
   selectedRecord: ScopedRemoteDeviceRecord | null;
   visibleDevices: readonly DeviceRegistration[];
   allowedDeviceIds: readonly string[];
+  restrictedTeamRole?: RestrictedTeamRole;
 }>;
 export type RemoteContextDependencies = {
   authenticate(

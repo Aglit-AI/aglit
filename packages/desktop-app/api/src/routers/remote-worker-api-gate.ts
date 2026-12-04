@@ -1,9 +1,10 @@
 import { authenticateManagedDeviceChannel } from '../middleware/remote-channel-admission';
+import type { RestrictedTeamRole } from '@aglit-ai/types';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { trackRemoteResponse } from '../services/remote/live-remote-responses';
 
 type WorkerIdentityResult =
-  | { ok: true; remoteUserEmail: string }
+  | { ok: true; remoteUserEmail: string; restrictedTeamRole?: RestrictedTeamRole }
   | { ok: false };
 
 export type RemoteWorkerIdentityVerifier = (
@@ -13,7 +14,12 @@ export type RemoteWorkerIdentityVerifier = (
 
 export type VerifiedRemoteWorkerRequest = Request & {
   remoteWorkerUserEmail?: string;
+  restrictedTeamRole?: RestrictedTeamRole;
 };
+
+export function getRestrictedTeamRole(req: Request): RestrictedTeamRole | undefined {
+  return (req as VerifiedRemoteWorkerRequest).restrictedTeamRole;
+}
 
 export function getVerifiedRemoteWorkerEmail(req: Request): string | null {
   const email = (req as VerifiedRemoteWorkerRequest).remoteWorkerUserEmail;
@@ -38,7 +44,9 @@ export function createRemoteWorkerApiGate(
       return;
     }
 
-    (req as VerifiedRemoteWorkerRequest).remoteWorkerUserEmail = verified.remoteUserEmail;
+    const verifiedRequest = req as VerifiedRemoteWorkerRequest;
+    verifiedRequest.remoteWorkerUserEmail = verified.remoteUserEmail;
+    verifiedRequest.restrictedTeamRole = verified.restrictedTeamRole;
     // Account revocation (for example team removal) ends this response if it is still open.
     trackRemoteResponse(verified.remoteUserEmail, res);
     next();

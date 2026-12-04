@@ -90,9 +90,22 @@ To turn on signing, replace that file **between runs** on the build runner:
 {"kind":"aglit-package-cd-windows-native-input-v1","package":"desktop-app","windowsSigningPolicy":"signed","artifactSigning":{"endpoint":"https://<region>.codesigning.azure.net/","accountName":"<account>","certificateProfileName":"<profile>"},"inputs":{}}
 ```
 
-Optional `artifactSigning` fields: `publisherSubject`, which pins the exact
-certificate subject after the first signed build, and `credentialTarget`, which
-defaults to `Aglit/AzureArtifactSigning`.
+The `artifactSigning` input also accepts these optional fields.
+
+- `publisherSubject` pins the exact certificate subject.
+- `publisherProfileEku` pins the Azure Public Trust certificate profile across
+  daily certificate renewals. Get the profile-specific Enhanced Key Usage OID
+  from the certificate on a known-good signed artifact. A pinned build requires
+  a valid timestamped Authenticode signature with that profile OID and the Azure
+  Public Trust EKU.
+- `azurePowerShellPrincipal` selects the runner OS user's certificate-authenticated
+  Azure PowerShell context. Set it to `<tenant-id>/<application-id>`, with the
+  service principal signed in through the non-exportable certificate in that
+  user's Windows certificate store. Grant the signer role on the exact certificate
+  profile. The signing process verifies the active context and selects Azure
+  PowerShell as its only Azure credential.
+- `credentialTarget` selects Windows Credential Manager and defaults to
+  `Aglit/AzureArtifactSigning` when Azure PowerShell authentication is absent.
 
 - **Staging** flips on the next Windows Desktop build. The build's Staging check
   in `packages/desktop-app/scripts/package-commands.cjs` accepts `signed` along

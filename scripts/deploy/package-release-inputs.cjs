@@ -284,6 +284,7 @@ const WINDOWS_INSPECTION_INPUTS=Object.freeze([
  'packages/types/schema/api.openapi.yaml',
  'packages/types/schema/public-api.openapi.yaml',
  'packages/desktop-app/api/src/middleware/remote-api-access-security-middleware.ts',
+ 'packages/desktop-app/api/src/routers/remote-worker-api-gate.ts',
  'packages/desktop-app/api/src/routers/workspaces-router.ts',
  'packages/desktop-app/api/src/services/chat/invitation-email-sender.ts',
  'packages/desktop-app/api/src/services/core/auto-updater-service.ts',

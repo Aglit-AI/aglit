@@ -30,7 +30,7 @@ function commandGroups(positionals) {
     if (['list','health','discover','attached','interfaces'].includes(action) && positionals.length === 2) return ['devices-'+action];
     if (['attach','register','detach','verify'].includes(action) && argument && positionals.length === 3) return [action === 'register' ? 'devices-attach' : 'devices-'+action, argument];
     if (action === 'register' && positionals.length === 2) return ['devices-register'];
-    throw Error('Use aglit devices list [--employee EMPLOYEE_ID], devices health [--json], devices discover|attached|interfaces, devices register DEVICE_ID, devices register --file JSON_FILE, devices detach DEVICE_ID, or devices verify DEVICE_ID [--challenge ID --code CODE].');
+    throw Error('Use aglit devices list [--employee EMPLOYEE_ID], devices health [--json], devices discover|attached|interfaces, devices register DEVICE_ID, devices register --file JSON_FILE, devices register --app APP_ID --window WINDOW_ID --key DEVICE_KEY --name NAME, devices detach DEVICE_ID, or devices verify DEVICE_ID [--challenge ID --code CODE].');
   }
   if (group === 'web') throw Error('Use aglit console.');
   if (['start','providers','team','invite'].includes(group)) throw Error('Use aglit ui, aglit models, or aglit teams. Run aglit --help.');

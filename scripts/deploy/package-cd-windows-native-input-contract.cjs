@@ -11,7 +11,7 @@ function parseWindowsPublisher(value){
 }
 function parseArtifactSigning(value,packageName){
  if(packageName!=='desktop-app')fail();
- object(value,['endpoint','accountName','certificateProfileName'],['endpoint','accountName','certificateProfileName','publisherSubject','credentialTarget']);
+ object(value,['endpoint','accountName','certificateProfileName'],['endpoint','accountName','certificateProfileName','publisherSubject','publisherProfileEku','credentialTarget','azurePowerShellPrincipal']);
  return require('../../packages/desktop-app/scripts/utils/windows-artifact-signing.cjs').parseSettings(value);
 }
 function object(value,required,allowed=required){if(!value||typeof value!=='object'||Array.isArray(value)||required.some(k=>!Object.hasOwn(value,k))||Object.keys(value).some(k=>!allowed.includes(k)))fail();}

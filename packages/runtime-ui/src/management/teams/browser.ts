@@ -4,10 +4,16 @@ import type { TeamSecuritySnapshot } from './index';
 import { trackTopLoading } from '../../components/ui/top-loading-bar';
 import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
+import { TEAM_ROLES, type TeamRole } from '@aglit-ai/types';
+
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
 import { isPrivateNativeRuntimeView } from '../../api/private-native-runtime';
 import { buildCanonicalRemoteDevicePath } from '../../config/api';
 import { isElectronDesktopContext } from '../../config/electron-desktop-context';
+
+const teamRoleLabel: Record<TeamRole, string> = {
+  team_admin: 'Admin', operator: 'Operator', delegator: 'Delegator', viewer: 'Viewer',
+};
 
 type TeamMount = (host: HTMLElement, team: components['schemas']['TeamManagementTeam'], signal: AbortSignal) => void;
 type Team = components['schemas']['TeamManagementTeam'];
@@ -860,7 +866,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         const avatar = el('span', member.email.slice(0, 1).toUpperCase(), 'team-human-avatar');
         avatar.setAttribute('aria-hidden', 'true');
         const personText = el('div');
-        append(personText, el('strong', member.email), el('small', member.role === 'team_admin' ? 'Administrator' : 'Member'));
+        append(personText, el('strong', member.email), el('small', teamRoleLabel[member.role] ?? 'Operator'));
         append(identity, avatar, personText);
         append(person, identity);
         const acceptance = el('td');
@@ -873,6 +879,25 @@ export async function teamManagementBrowser(management: typeof managementCompone
         }
         append(row, person, acceptance);
         const controls = el('td');
+        if (team.canManage && !member.isSelf && member.status !== 'revoked') {
+          const role = el('select');
+          role.setAttribute('aria-label', 'Role for ' + member.email);
+          for (const value of TEAM_ROLES) {
+            const option = el('option', teamRoleLabel[value]);
+            option.value = value;
+            role.append(option);
+          }
+          role.value = member.role;
+          role.onchange = async () => {
+            role.disabled = true;
+            try { await finish(await write({ action: 'set_role', email: member.email, role: role.value })); }
+            catch (error) {
+              role.value = member.role;
+              if (current()) message.textContent = error instanceof Error ? error.message : 'Unable to change role.';
+            } finally { role.disabled = false; }
+          };
+          append(controls, role);
+        }
         if (team.canManage && team.emailDeliveryAvailable && member.status === 'pending') append(controls, action('Resend', async () => {
           await sendInvitation(member.email, 'resend_invitation');
         }));

@@ -1968,12 +1968,45 @@ def inspect_nsis_outer_entry(name, stream, length):
     return scan_stream(io.BytesIO(body), length, public_prefix=prefix)
 
 
-def inspect_windows(installer, zipped, allow_unsigned=False):
+def inspect_windows(installer, zipped, allow_unsigned=False, allow_desktop_profile=False):
     need(sys.platform == 'win32', 'native-windows-inspection-required')
     # No installer execution or installation. Native Authenticode is read-only.
     script = "$ErrorActionPreference='Stop';$p=[Console]::In.ReadToEnd();$s=Get-AuthenticodeSignature -LiteralPath $p;if($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(?:^|,\\s*)CN=\\x22?Aglit AI(?:[,\\x22]|$)'){exit 1};[Console]::Out.Write((@{subject=$s.SignerCertificate.Subject;certificateThumbprint=$s.SignerCertificate.Thumbprint.ToUpperInvariant()}|ConvertTo-Json -Compress))"
     if allow_unsigned:
         script = "$ErrorActionPreference='Stop';$p=[Console]::In.ReadToEnd();$s=Get-AuthenticodeSignature -LiteralPath $p;if($s.Status -ne 'NotSigned'){exit 1};[Console]::Out.Write('null')"
+    if allow_desktop_profile and not allow_unsigned:
+        script = r'''$ErrorActionPreference='Stop'
+# Temporary Azure Public Trust profile used during the Desktop publisher transition.
+function Test-TemporaryArtifactPublisher($signature) {
+  $leaf = $signature.SignerCertificate
+  if (!$leaf -or !$signature.TimeStamperCertificate) { return $false }
+  $extension = $leaf.Extensions['2.5.29.37']
+  if (!$extension) { return $false }
+  $usage = [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($extension, $extension.Critical)
+  $ekus = @($usage.EnhancedKeyUsages | ForEach-Object { $_.Value })
+  if ($ekus -notcontains '1.3.6.1.4.1.311.97.1.0' -or
+      $ekus -notcontains '1.3.6.1.4.1.311.97.671679781.663151708.525747025.49833456') { return $false }
+  $chain = [System.Security.Cryptography.X509Certificates.X509Chain]::new()
+  try {
+    # Authenticode already validated the timestamp and signature. Use the leaf's
+    # issuance time for this separate check of the issuing hierarchy.
+    $chain.ChainPolicy.VerificationTime = $leaf.NotBefore.AddSeconds(1)
+    $chain.ChainPolicy.RevocationMode = 'NoCheck'
+    if (!$chain.Build($leaf)) { return $false }
+    $root = $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+      return [BitConverter]::ToString($sha256.ComputeHash($root.RawData)).Replace('-', '') -ceq '5367F20C7ADE0E2BCA790915056D086B720C33C1FA2A2661ACF787E3292E1270'
+    } finally { $sha256.Dispose() }
+  } finally { $chain.Dispose() }
+}
+$p=[Console]::In.ReadToEnd()
+$s=Get-AuthenticodeSignature -LiteralPath $p
+if ($s.Status -ne 'Valid' -or !$s.SignerCertificate -or
+    ($s.SignerCertificate.Subject -notmatch '(?:^|,\s*)CN="?Aglit AI(?:[,"]|$)' -and
+     !(Test-TemporaryArtifactPublisher $s))) { exit 1 }
+[Console]::Out.Write((@{subject=$s.SignerCertificate.Subject;certificateThumbprint=$s.SignerCertificate.Thumbprint.ToUpperInvariant()}|ConvertTo-Json -Compress))
+'''
     publisher = json.loads(run(['powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], input_bytes=str(installer).encode('utf8')))
     need(publisher is None if allow_unsigned else isinstance(publisher, dict) and set(publisher) == {'subject', 'certificateThumbprint'} and isinstance(publisher['subject'], str) and 0 < len(publisher['subject']) <= 1024 and not re.search(r'[\r\n\x00]', publisher['subject']) and re.fullmatch('[A-F0-9]{40}', publisher['certificateThumbprint']), 'windows-publisher')
     encoded_publisher = json.dumps(publisher, separators=(',', ':')).encode()
@@ -2079,7 +2112,7 @@ def main():
     elif platform == 'mac':
         inspect_mac(installer, comparison_inventory, package)
     else:
-        publisher = inspect_windows(installer, inventory, allow_unsigned)
+        publisher = inspect_windows(installer, inventory, allow_unsigned, allow_desktop_profile=package == 'desktop-app')
     # Source/build-info and native installer identity are admitted before any
     # selected artifact methods run; application/module initialization never runs.
     INSPECTION_PHASE = 'native-elicitation'
