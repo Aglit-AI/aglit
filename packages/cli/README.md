@@ -195,6 +195,10 @@ aglit devices register DEVICE_ID --json
 aglit devices attached --json
 ```
 
+In the attachment response, find the registered ID under the owning employee’s
+`employees[].devices` array. This confirms the saved assignment. Use a fresh
+discovery result to check live availability before opening the viewer.
+
 In the Console, sign in with the Aglit account that owns the enrolled
 computer. Open a chat with the owning employee, choose the attached device
 from the viewer's **Device** menu, and select **Take control** if prompted.
