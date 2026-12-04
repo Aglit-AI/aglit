@@ -82,6 +82,7 @@ Use the optional `deviceTransport` field to select the mode advertised in `GET /
 
 | Mode | Server setup |
 | --- | --- |
+| `relay` | The HTTPS gateway admits enabled, enrolled computers on its shared relay. An optional nonempty `relayDeviceIds` list limits the rollout. |
 | `tailscale` | Set `tailscaleDomain` to your MagicDNS suffix, for example `tail12345.ts.net`. Enable MagicDNS, HTTPS certificates, and tailnet access from the server to the desktop Serve port. The app manages per-device listeners and registers verified routes. Dev uses port 8446. Staging and other deployments use 9443. |
 | `public` | Set `deviceApiOrigin` to a private HTTPS template such as `https://{deviceId}.devices.company.com`. Configure the VPN or VPC routing, DNS records and TLS certificate through your infrastructure. |
 

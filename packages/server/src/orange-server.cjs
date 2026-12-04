@@ -44,7 +44,8 @@ async function startOrange({ packageDirectory, state, manifest, bindings, notifi
   const serve = Boolean(pool.RIVET_ENDPOINT);
   const selectedPort = await choosePort(port);
   const kv = names => names.map(binding => ({ binding, id: binding }));
-  const relayEnabled = Boolean(bindings.AGLIT_PRIVATE_DEVICE_ROUTES?.relayDeviceIds?.length);
+  const privateRoutes = bindings.AGLIT_PRIVATE_DEVICE_ROUTES;
+  const relayEnabled = Boolean(privateRoutes?.relayDeviceIds?.length || privateRoutes?.relayFallback);
  const durable = Object.entries(manifest.durableObjects).filter(([name]) =>
    name !== 'AGLIT_HOSTED_RELAY' || relayEnabled).map(([name, value]) => ({
     name, class_name: value.className,
