@@ -155,7 +155,16 @@ function stageMainRuntimeResources(outputDir) {
   // a Windows controller without it cannot prove supervisor identity.
   if (process.platform === 'win32') {
     const { buildWindowsProcessHelper, HELPER } = require('./build-windows-process-helper.js');
-    fs.copyFileSync(buildWindowsProcessHelper(), path.join(outputDir, 'pipeline-resources', HELPER));
+    const helper = path.join(outputDir, 'pipeline-resources', HELPER);
+    fs.copyFileSync(buildWindowsProcessHelper(), helper);
+    if (process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app' &&
+        process.env.SKIP_CODE_SIGNING !== '1' && !process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY) {
+      const signing = require('./utils/windows-artifact-signing.cjs');
+      const signingSettings = signing.settings();
+      // The controller manifest and build receipt must hash the signed helper.
+      // The later tree-signing pass preserves valid existing signatures.
+      if (signingSettings) signing.signFiles([helper], signingSettings);
+    }
   }
 }
 
