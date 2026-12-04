@@ -905,7 +905,6 @@ private func clickMouse(
         guard pointBelongsToFocusedWindow(point, pid: pid, windowNumber: windowNumber) else {
             throw HelperError.inputFailed("The registered app window no longer owns the click position")
         }
-        rememberInputAuthorization(for: pid, windowNumber: windowNumber)
     }
 
     try moveMouse(point, source)
@@ -940,6 +939,9 @@ private func clickMouse(
         postMouseEvent(down, pid: registeredApp == nil ? pid : nil)
         usleep(18_000)
         postMouseEvent(up, pid: registeredApp == nil ? pid : nil)
+        if registeredApp != nil {
+            rememberInputAuthorization(for: pid, windowNumber: windowNumber)
+        }
         if index < clickCount - 1 {
             usleep(35_000)
         }
