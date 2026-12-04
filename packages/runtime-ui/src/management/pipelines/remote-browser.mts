@@ -521,7 +521,7 @@ function setupRegistration() {
   const form = document.createElement('form');
   const heading = document.createElement('h2'); heading.textContent = 'New Pipeline';
   const employee = document.createElement('select'); employee.required = true;
-  const repository = document.createElement('input'); repository.required = true; repository.placeholder = 'git@github.com:organization/repository.git'; repository.autocomplete = 'off';
+  const repository = document.createElement('input'); repository.required = true; repository.placeholder = 'https://github.com/organization/repository'; repository.autocomplete = 'off';
   const branch = document.createElement('input'); branch.placeholder = 'Repository default branch'; branch.autocomplete = 'off';
   const hint = document.createElement('p'); hint.textContent = 'The orchestrator uses its existing Git access to initialize every .aglit/pipelines.yaml in this repository. Steps run on their assigned devices after their dependencies finish.';
   const inspect = document.createElement('button'); inspect.type = 'button'; inspect.textContent = 'Discover Pipeline files';

@@ -199,7 +199,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
   const nativeEmailSignIn = useRef<NativeEmailSignIn>(undefined);
   const resolvedCompanyName = DEFAULT_REMOTE_COMPANY_NAME;
   const emailPromptText = 'Use your email to continue. We will send a one-time verification code.';
-  const emailPlaceholder = 'name@example.com';
+  const emailPlaceholder = 'Email address';
   const companyLogoSrc = userGlobal ? '/favicon.png' : DEFAULT_REMOTE_COMPANY_LOGO_SRC;
 
   const requestEmailCode = useCallback(
