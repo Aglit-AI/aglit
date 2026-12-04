@@ -289,14 +289,11 @@ const normalizeRuntimeInstanceId = (runtimeInstanceId: unknown): string =>
 
 const provisionDeviceTunnel = async (
   env: Env,
-  requestData: SubdomainRegistrationRequest
+  requestData: SubdomainRegistrationRequest,
+  deviceId: string,
+  localPort: number,
+  privateTransport: boolean
 ): Promise<DeviceTunnelTokenApiResponse> => {
-  const requestedDeviceId = requestData.deviceTunnel?.deviceId ?? '';
-  const deviceId = normalizeDeviceId(requestedDeviceId);
-  if (!deviceId || !isValidDeviceId(deviceId)) {
-    return createErrorResponse('Bad Request', 'Missing or invalid device id.');
-  }
-
   const identity = await enrolledComputerIdentity(env, deviceId);
   if (!identity || normalizePublicKeyPem(identity.publicKey) !== normalizePublicKeyPem(requestData.publicKey) ||
       identity.publicKeyFingerprint !== requestData.fingerprint)
@@ -316,11 +313,6 @@ const provisionDeviceTunnel = async (
     return createErrorResponse('Bad Request', 'Device API origin is not configured.');
   }
   const tunnelName = buildDeviceTunnelName(deviceId);
-  const localPort = getRequestedLocalPort(env, requestData.deviceTunnel?.localPort);
-  const privateTransport = usesPrivateDeviceTransport(env);
-  if (privateTransport && privateDevicePort(env, deviceId) !== localPort) {
-    return createErrorResponse('Private device transport port does not match the installed runtime.');
-  }
   const tunnel = await ensureCloudflareTunnel(env, tunnelName);
   await ensureCloudflareTunnelConfiguration(env, tunnel.id, hostname, localPort);
   if (!privateTransport) await ensureCloudflareDnsRecord(env, hostname, tunnel.id);
@@ -387,26 +379,42 @@ const handleSubdomainRegistration = async (c: Context<{ Bindings: Env; Variables
   try {
     const managementService = c.get('managementService');
     const requestData = (await c.req.json()) as SubdomainRegistrationRequest;
+    const tunnel = requestData.deviceTunnel;
+    if (!tunnel) {
+      const result = await managementService.register(requestData);
+      return c.json(result, result.success ? 200 : 400);
+    }
+
+    const privateTransport = usesPrivateDeviceTransport(c.env);
+    if (privateTransport && tunnel.private_transport_version !== 1) {
+      return c.json(createErrorResponse('Private device transport requires a compatible connector runtime.'), 409);
+    }
+    const deviceId = typeof tunnel.deviceId === 'string' ? normalizeDeviceId(tunnel.deviceId) : '';
+    if (!isValidDeviceId(deviceId)) {
+      return c.json(createErrorResponse('Bad Request', 'Missing or invalid device id.'), 400);
+    }
     // Check the account's enrolled key before registration or provider side effects.
-    if (requestData.deviceTunnel) {
-      if (usesPrivateDeviceTransport(c.env) && requestData.deviceTunnel.private_transport_version !== 1) {
-        return c.json(createErrorResponse('Private device transport requires a compatible connector runtime.'), 409);
+    const identity = await enrolledComputerIdentity(c.env, deviceId);
+    if (!identity || normalizePublicKeyPem(identity.publicKey) !== normalizePublicKeyPem(requestData.publicKey) ||
+        identity.publicKeyFingerprint !== requestData.fingerprint) {
+      return c.json(createErrorResponse('Forbidden', 'Account-enrolled computer required.'), 403);
+    }
+    const localPort = getRequestedLocalPort(c.env, tunnel.localPort);
+    if (privateTransport) {
+      let configuredPort: number;
+      try {
+        configuredPort = privateDevicePort(c.env, deviceId);
+      } catch {
+        return c.json(createErrorResponse('device_transport_unavailable', 'Private device transport is not configured.'), 409);
       }
-      const identity = await enrolledComputerIdentity(c.env, normalizeDeviceId(requestData.deviceTunnel.deviceId));
-      if (!identity || normalizePublicKeyPem(identity.publicKey) !== normalizePublicKeyPem(requestData.publicKey) || identity.publicKeyFingerprint !== requestData.fingerprint)
-        return c.json(createErrorResponse('Forbidden', 'Account-enrolled computer required.'), 403);
+      if (configuredPort !== localPort)
+        return c.json(createErrorResponse('Private device transport port does not match the installed runtime.'), 400);
     }
+
     const result = await managementService.register(requestData);
-    if (!result.success) {
-      return c.json(result, 400);
-    }
-
-    if (requestData.deviceTunnel) {
-      const deviceTunnelResult = await provisionDeviceTunnel(c.env, requestData);
-      return c.json(deviceTunnelResult, deviceTunnelResult.success ? 200 : 400);
-    }
-
-    return c.json(result, 200);
+    if (!result.success) return c.json(result, 400);
+    const deviceTunnelResult = await provisionDeviceTunnel(c.env, requestData, deviceId, localPort, privateTransport);
+    return c.json(deviceTunnelResult, deviceTunnelResult.success ? 200 : 400);
   } catch (error) {
     console.error('Register chat subdomain error:', error);
     return c.json(
