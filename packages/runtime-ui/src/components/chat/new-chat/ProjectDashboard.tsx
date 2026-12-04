@@ -34,7 +34,7 @@ export function ProjectDashboard({ employeeId, deviceId, teamId, projectId }: Pr
           ...(teamId ? { team_id: teamId } : {}),
         }, 'Read project dashboards', { employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false });
         const data = result.data;
-        if (!result.success || data?.action !== 'read_project_dashboards' || !('dashboards' in data)) {
+        if (!result.success || !data || !('dashboards' in data) || data.action !== 'read_project_dashboards') {
           throw Error(result.error || 'Couldn’t load dashboards from the project source computer.');
         }
         if (active) setState({ revision: data.revision, dashboards: data.dashboards });
@@ -61,7 +61,7 @@ export function ProjectDashboard({ employeeId, deviceId, teamId, projectId }: Pr
         dashboard_id: dashboard.id, revision, ...(teamId ? { team_id: teamId } : {}),
       }, 'Refresh project dashboard', { employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false });
       const data = result.data;
-      if (!result.success || data?.action !== 'refresh_project_dashboard' || !('refresh' in data)) {
+      if (!result.success || !data || !('refresh' in data) || data.action !== 'refresh_project_dashboard') {
         throw Error(result.error || 'Couldn’t refresh this dashboard.');
       }
       setState(current => current && 'revision' in current && current.revision === revision ? {

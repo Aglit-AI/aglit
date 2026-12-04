@@ -5,6 +5,7 @@ import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { readChatForwardingTarget } from '../../utils/chatRouteSessionRead';
 import { stripPastedTags } from '../chat/PastedContentInput';
+import { resolveRuntimeChatConversation } from '../chat/dialog/runtimeChatResponse';
 import { getChatCardBubbleClass, UserCard } from '../chat/text/ChatCard';
 import { resolveMessageSenderLabel } from '../chat/text/messageAuthor';
 import { ChatMessageSender, isDesktopRestartNotice, resolveMessageContentText, type AssistantChainMessage } from '../chat/text/TextMessageItem';
@@ -73,8 +74,8 @@ async function readChatAsk(scope: OriginScope, signal: AbortSignal): Promise<Cha
     const response = await runtimeAPI.instance.getChat(sessionId, employeeId, {
       includeMessages: true, includeToolExecutions: false, messageLimit: 50, messageOffset, messageCursor,
     }, deviceId, { signal, revalidateAuthorization: true, notificationRead: true, timeoutMs: 10_000 });
-    const conversation = response.conversation ?? response.chat;
-    if (response.success === false || !conversation || conversation.id !== sessionId || conversation.employeeId !== employeeId ||
+    const conversation = resolveRuntimeChatConversation(response);
+    if (response.success === false || !conversation?.sessionContext || conversation.id !== sessionId || conversation.employeeId !== employeeId ||
         !customerHostChatDeviceMatches(deviceId, conversation.sessionContext?.deviceId, conversation.employeeId)) {
       throw new Error('The original chat could not be verified.');
     }
@@ -154,9 +155,10 @@ async function readOriginalAsk(scope: AskScope, signal: AbortSignal) {
     const key = JSON.stringify([current.deviceId, current.employeeId, current.sessionId, current.creation?.taskId]);
     if (visited.has(key)) break;
     visited.add(key);
-    const chat = await readChatAsk(current, signal).catch(() => {
+    const chat: ChatAsk | undefined = await readChatAsk(current, signal).catch(() => {
       signal.throwIfAborted();
       unavailable = true;
+      return undefined;
     });
     if (hop === 0) agentName = chat?.agentName;
     if (chat?.message) return { agentName, message: chat.message, unavailable: false };

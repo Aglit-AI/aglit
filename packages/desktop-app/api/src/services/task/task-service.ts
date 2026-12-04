@@ -1099,11 +1099,7 @@ function normalizeTaskCategories(categories: unknown): string[] {
 }
 
 function normalizeTask(task: Task): Task {
-  const {
-    workspaceId: _retiredWorkspaceId,
-    humanCompletedAt: _retiredHumanCompletedAt,
-    ...definition
-  } = task as Task & { humanCompletedAt?: string };
+  const { workspaceId: _retiredWorkspaceId, ...definition } = task;
   task = definition as Task;
   if (task.chatTarget) {
     const { sessionId, deviceId, employeeId } = task.chatTarget;
@@ -3740,7 +3736,7 @@ export class TaskService {
     taskId: string,
     updates: UpdateTaskRequest,
     verifiedExternalProject?: { id: string },
-    options?: { preserveCompleted?: boolean }
+    options?: { preserveCompleted?: boolean; explicitCompletion?: boolean }
   ): Promise<Task> {
     if (Object.prototype.hasOwnProperty.call(updates, 'delegatedExecution')) {
       throw new Error('Delegated execution ownership is read-only');
@@ -3763,7 +3759,7 @@ export class TaskService {
     updates: UpdateTaskRequest,
     completionArtifacts: ReturnType<typeof parseTaskCompletionArtifacts> | undefined,
     verifiedExternalProject?: { id: string },
-    options?: { preserveCompleted?: boolean; todoReminderPauseSessionId?: string }
+    options?: { preserveCompleted?: boolean; todoReminderPauseSessionId?: string; explicitCompletion?: boolean }
   ): Promise<Task> {
     const existing = await this.getTaskForLifecycle(canonicalTaskId);
 
@@ -3887,9 +3883,15 @@ export class TaskService {
         ? toOptionalResolutionNote((existing as Record<string, unknown>).resolutionNote)
         : toOptionalResolutionNote(updateRecord.resolutionNote);
 
+    const successfulCompletion = kind === 'task' && resolvedStatus === 'completed' &&
+      (resolution === undefined || resolution === 'completed');
+    const explicitCompletion = options?.explicitCompletion &&
+      (updates.status === 'completed' || requestedResolution === 'completed');
+    const previousCompletion = existing.status === 'completed' ? existing.humanCompletedAt : undefined;
     const mergedWithoutTicket: Task = {
       ...existing,
       ...updates,
+      humanCompletedAt: successfulCompletion ? previousCompletion ?? (explicitCompletion ? now : undefined) : undefined,
       creationOrigin: existing.creationOrigin,
       kind,
       icon: updateRecord.icon === undefined ? existing.icon : taskHeaderIcon(updateRecord.icon),

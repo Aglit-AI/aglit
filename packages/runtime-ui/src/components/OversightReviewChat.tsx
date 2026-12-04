@@ -2,7 +2,8 @@ import { NotificationActions } from './notifications/NotificationActions';
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
-import { RuntimeAPI, runtimeAPI, type SendMessageAttachmentInput } from '../api/runtime-api';
+import type { Task } from '@aglit-ai/types';
+import { RuntimeAPI, type SendMessageAttachmentInput } from '../api/runtime-api';
 import { useTaskQueryIdentity } from '../hooks/useTaskQueryIdentity';
 import { useUpdateTask } from '../hooks/useTasks';
 import { playHaptic } from '../utils/haptics';
@@ -65,8 +66,10 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     const taskResult = await executeTool({ toolName: 'p1_task', args: { action: 'get', taskId }, deviceId, employeeId, sessionId,
       persistExecution: false, x_aglit_ai_tool_reason: 'Check the task is still waiting for review' });
     if (!taskResult.success) throw new Error('Task status could not be checked.');
-    const task = taskResult.data?.task;
-    if (task?.status !== 'ready_for_review' || (task.chatSessionId && task.chatSessionId !== sessionId)) return null;
+    const task = taskResult.data?.task as Task | undefined;
+    if (task?.status !== 'ready_for_review') return null;
+    const taskSessionId = task.chatTarget?.sessionId ?? task.chatSessionId;
+    if (taskSessionId && taskSessionId !== sessionId) return null;
     return readFreshReviewTodos({ deviceId, employeeId, sessionId });
   };
   const todos = useQuery({
