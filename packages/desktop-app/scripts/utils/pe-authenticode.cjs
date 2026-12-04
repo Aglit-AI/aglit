@@ -32,6 +32,15 @@ function isPeFile(file) {
   } finally { fs.closeSync(fd); }
 }
 
+// Some stripped distributions leave a security-directory entry at EOF even
+// though the certificate table itself has been removed. Clear only that entry.
+function clearMissingCertificateTable(bytes) {
+  const pe = layout(bytes);
+  if (!pe || !pe.size || pe.offset !== bytes.length || pe.offset % 8 !== 0) return false;
+  bytes.fill(0, pe.security, pe.security + 8);
+  return true;
+}
+
 /** Size of the embedded Authenticode certificate table (0 = unsigned). */
 function signatureSize(bytes) {
   const pe = layout(bytes);
@@ -65,4 +74,4 @@ function isSignedCopyOf(copied, original) {
     unsignedImageSha256(copied) === unsignedImageSha256(original);
 }
 
-module.exports = {isPeFile, signatureSize, unsignedImageSha256, isSignedCopyOf};
+module.exports = {isPeFile, signatureSize, unsignedImageSha256, isSignedCopyOf, clearMissingCertificateTable};
