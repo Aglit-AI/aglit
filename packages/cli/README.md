@@ -311,12 +311,12 @@ stable for that device on this computer. Use `printer` or `peripheral` for
 If the app relaunches with a different window ID, run `devices interfaces`
 again and register the new window ID with the same `device_key`.
 
-| Declare | Aglit forwards |
-| --- | --- |
-| `click`, `drag`, `scroll` | Clicks, completed drags, and scrolling in the control window |
-| `mouseDown`, `mouseDrag`, `mouseUp` | A held-pointer sequence for adapters that need individual pointer events. Declare all three. |
-| `focus`, `move` | Focus and pointer tracking where supported by the control surface |
-| `type`, `key`, `clipboard` | Text entry, key presses, and clipboard updates |
+- `click`, `drag` and `scroll` forward clicks, completed drags and scrolling.
+- `mouseDown`, `mouseDrag` and `mouseUp` forward a held-pointer sequence.
+  Declare all three to receive individual pointer events.
+- `focus` and `move` forward focus and pointer tracking where supported.
+- `type`, `key` and `clipboard` forward text entry, key presses and
+  clipboard updates.
 
 Declare only inputs the window handles. When a registered app declares both
 `click` and `drag`, the viewer uses completed gestures. For an adapter that
