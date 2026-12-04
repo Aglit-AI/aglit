@@ -515,6 +515,7 @@ export interface GetChatOptions {
   messageLimit?: number;
   messageOffset?: number;
   messageCursor?: string;
+  historyHandoffId?: string;
   toolExecutionLimit?: number;
   toolExecutionOffset?: number;
 }
@@ -3755,6 +3756,7 @@ export class RuntimeAPI {
     appendNumberParam('messageLimit', options?.messageLimit);
     appendNumberParam('messageOffset', options?.messageOffset);
     if (options?.messageCursor) queryParams.set('messageCursor', options.messageCursor);
+    if (options?.historyHandoffId) queryParams.set('historyHandoffId', options.historyHandoffId);
     appendNumberParam('toolExecutionLimit', options?.toolExecutionLimit);
     appendNumberParam('toolExecutionOffset', options?.toolExecutionOffset);
     // A device-scoped read resolves its employee on the server. An explicit

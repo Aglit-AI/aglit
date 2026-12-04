@@ -85,6 +85,21 @@ export function parseTaskReassignmentHistory(value: unknown): TaskReassignmentAc
   ) : [];
 }
 
+/** Early receivers persisted the source scope before storing handoff activities. */
+export function getTaskReassignmentHistory(
+  config: ReturnType<typeof readTaskReassignmentConfig>,
+  destination: TaskReassignmentActivity['destination'],
+  createdAt?: string
+) {
+  if (config.history.length || config.origin?.requestId !== destination.sessionId || !createdAt) return config.history;
+  return parseTaskReassignmentHistory([{
+    id: destination.sessionId,
+    at: new Date(createdAt).getTime(),
+    source: config.origin,
+    destination,
+  }]);
+}
+
 export function taskReassignmentActivity(task: TaskReassignment, at: number): TaskReassignmentActivity {
   return {
     id: task.requestId,
@@ -100,8 +115,10 @@ const id = (value: string) => {
 };
 export const taskReassignmentPath = (root: string, taskId: string) =>
   path.join(root, 'task-reassignments', 'outgoing', id(taskId) + '.json');
-export function readTaskReassignment(root: string, taskId: string, includeReturning = false): TaskReassignment | null {
-  const file = taskReassignmentPath(root, taskId);
+const historicalReassignmentPath = (root: string, taskId: string, sessionId: string) =>
+  path.join(root, 'task-reassignments', 'history', id(taskId), id(sessionId) + '.json');
+
+function readReassignmentFile(file: string, taskId: string, includeReturning = false): TaskReassignment | null {
   try {
     const stat = fs.lstatSync(file);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 16384 || fs.realpathSync(file) !== file)
@@ -114,6 +131,71 @@ export function readTaskReassignment(root: string, taskId: string, includeReturn
     return value.returning && !includeReturning ? null : value;
   } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
 }
+export function readTaskReassignment(root: string, taskId: string, includeReturning = false) {
+  return readReassignmentFile(taskReassignmentPath(root, taskId), taskId, includeReturning);
+}
+
+export function readSessionReassignment(root: string, taskId: string, sessionId: string) {
+  const active = readTaskReassignment(root, taskId);
+  if (active?.sourceSessionId === sessionId) return active;
+  return readReassignmentFile(historicalReassignmentPath(root, taskId, sessionId), taskId);
+}
+
+export function readCompletedSessionHandoff(root: string, taskId: string, source: ReassignmentTarget) {
+  if (![taskId, source.sessionId].every(value => /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(value))) return null;
+  const value = readSessionReassignment(root, taskId, source.sessionId);
+  // Preserve the existing presentation cutover after destination activation is acknowledged.
+  return value?.status === 'completed' && value.sourceSessionId === source.sessionId &&
+    value.sourceEmployeeId === source.employeeId && value.sourceDeviceId === source.deviceId ? value : null;
+}
+
+export async function archiveCompletedTaskReassignment(root: string, value: TaskReassignment) {
+  const file = historicalReassignmentPath(root, value.taskId, value.sourceSessionId);
+  if (value.status !== 'completed') throw Error('Only completed handoffs can be archived');
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  if (fs.realpathSync(path.dirname(file)) !== path.dirname(file)) throw Error('Canonical reassignment history required');
+  const prior = readReassignmentFile(file, value.taskId);
+  if (prior && prior.requestId !== value.requestId) throw Error('Historical handoff identity changed');
+  if (!prior) await replaceJsonFileDurably(file, JSON.stringify(value));
+}
+
+const completedReceiptWrites = new Map<string, Promise<unknown>>();
+
+async function serializeCompletedReceiptWrite<T>(root: string, taskId: string, write: () => Promise<T>) {
+  const key = taskReassignmentPath(root, taskId);
+  const previous = completedReceiptWrites.get(key) ?? Promise.resolve();
+  const pending = previous.catch(() => undefined).then(write);
+  completedReceiptWrites.set(key, pending);
+  try {
+    return await pending;
+  } finally {
+    if (completedReceiptWrites.get(key) === pending) completedReceiptWrites.delete(key);
+  }
+}
+
+export function updateTaskReassignmentSettlement(
+  root: string,
+  value: TaskReassignment,
+  settlement: Pick<TaskReassignment, 'settleCheckAt' | 'sourceSettledAt'>
+) {
+  return serializeCompletedReceiptWrite(root, value.taskId, async () => {
+    const active = readTaskReassignment(root, value.taskId);
+    if (active?.requestId !== value.requestId || active.status !== 'completed') return false;
+    await writeTaskReassignment(root, { ...active, ...settlement });
+    return true;
+  });
+}
+
+export function releaseArchivedTaskReassignment(root: string, value: TaskReassignment) {
+  return serializeCompletedReceiptWrite(root, value.taskId, async () => {
+    const active = readTaskReassignment(root, value.taskId);
+    const archived = readReassignmentFile(historicalReassignmentPath(root, value.taskId, value.sourceSessionId), value.taskId);
+    if (active?.requestId !== value.requestId || active.status !== 'completed' || archived?.requestId !== value.requestId)
+      throw Error('Archived handoff identity changed');
+    fs.unlinkSync(taskReassignmentPath(root, value.taskId));
+  });
+}
+
 export async function writeTaskReassignment(root: string, value: TaskReassignment) {
   const file = taskReassignmentPath(root, value.taskId);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -122,13 +204,9 @@ export async function writeTaskReassignment(root: string, value: TaskReassignmen
 }
 export function taskReassignmentTarget(root: string, taskId: string, source?: ReassignmentTarget): ReassignmentTarget | null {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(taskId)) return null;
+  if (source) return readCompletedSessionHandoff(root, taskId, source)?.destination ?? null;
   const value = readTaskReassignment(root, taskId);
-  // Keep chat presentation on the source until the destination acknowledges activation.
-  if (!value || value.status !== 'completed') return null;
-  if (source && (value.sourceSessionId !== source.sessionId ||
-      value.sourceEmployeeId !== source.employeeId || value.sourceDeviceId !== source.deviceId))
-    return null;
-  return value.destination;
+  return value?.status === 'completed' ? value.destination : null;
 }
 
 export function isReassignedSourceChat(root: string, taskId: string, scope: ReassignmentTarget): boolean {
@@ -150,7 +228,8 @@ export function assertIncomingTaskActivated(root: string, taskId: string, sessio
 }
 export function assertTaskNotReassigning(root: string, taskId: string, sessionId?: string, runId?: string) {
   if (sessionId) assertIncomingTaskActivated(root, taskId, sessionId, runId);
-  const value = readTaskReassignment(root, taskId);
+  const value = readTaskReassignment(root, taskId) ??
+    (sessionId ? readSessionReassignment(root, taskId, sessionId) : null);
   if (value) {
     const message = value.status === 'completed'
       ? 'This task moved to another employee. Open the receiving task to continue.'

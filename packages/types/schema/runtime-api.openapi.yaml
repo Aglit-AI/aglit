@@ -3679,6 +3679,12 @@ paths:
           schema:
             type: string
             maxLength: 8192
+        - name: historyHandoffId
+          in: query
+          description: Exact completed handoff receipt for reading this historical session in place.
+          schema:
+            type: string
+            format: uuid
         - name: toolExecutionLimit
           in: query
           description: Newest tool execution window to hydrate.

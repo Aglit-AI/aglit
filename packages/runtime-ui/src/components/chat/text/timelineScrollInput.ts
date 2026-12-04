@@ -11,7 +11,7 @@ export function handleTimelineScrollInput(
   cancelAnimation();
   // At the top, wheel/touch intent produces no scroll event. This also covers
   // short pages that do not overflow yet but still have older history.
-  if (viewport && deltaY < 0 && viewport.scrollTop <= 0) {
+  if (viewport && deltaY < 0 && viewport.scrollTop <= 2) {
     requestOlderHistory?.();
   }
   if (

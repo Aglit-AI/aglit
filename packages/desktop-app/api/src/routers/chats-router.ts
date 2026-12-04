@@ -1505,6 +1505,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const messageOffset = parsePositiveIntQuery('messageOffset') ?? 0;
       const toolExecutionOffset = parsePositiveIntQuery('toolExecutionOffset') ?? 0;
       const messageCursor = typeof req.query.messageCursor === 'string' ? req.query.messageCursor : undefined;
+      const historyHandoffId = req.query.historyHandoffId;
+      if (historyHandoffId !== undefined &&
+          (typeof historyHandoffId !== 'string' || !/^[0-9a-f-]{36}$/i.test(historyHandoffId))) {
+        return res.status(400).json({ success: false, error: 'Invalid history handoff identity' });
+      }
       const initialCompactHistory = compactHistory && !messageCursor &&
         messageOffset === 0 && toolExecutionOffset === 0;
       const historyReadOptions =
@@ -1552,12 +1557,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const taskId = conversation.taskId ?? conversation.sessionContext?.taskId;
       const reassignment = ownsDelivery && typeof taskId === 'string'
         ? await import('../services/devices/task-reassignment-state') : null;
-      const target = reassignment && typeof taskId === 'string'
-        ? reassignment.taskReassignmentTarget(storageManager.userDataPath, taskId, {
+      const handoff = reassignment && typeof taskId === 'string'
+        ? reassignment.readCompletedSessionHandoff(storageManager.userDataPath, taskId, {
           sessionId: deliverySessionId,
           employeeId: conversation.employeeId,
           deviceId: selectedNative?.scope.originalDeviceId ?? conversation.sessionContext?.deviceId ?? '',
         }) : null;
+      if (historyHandoffId !== undefined && handoff?.requestId !== historyHandoffId) {
+        return res.status(404).json({ success: false, error: 'Historical chat not found' });
+      }
+      const target = historyHandoffId === undefined ? handoff?.destination : undefined;
       if (target) {
         return sendTimedChatDetailResponse(res, sessionId, startedAtMs, {
           ...conversation,
@@ -1566,36 +1575,33 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           sessionContext: { ...conversation.sessionContext, reassignmentTarget: target },
         });
       }
-      conversation = await hydrateNativeConversation(storageManager, conversation, selectedNative, {
-        includeMessages,
-        compactHistory: initialCompactHistory,
-        messageLimit: parsePositiveIntQuery('messageLimit') ?? 100,
-        messageOffset,
-        messageCursor,
-      });
+      const activity = reassignment && typeof sessionPath === 'string'
+        ? reassignment.readTaskReassignmentConfig(sessionPath) : null;
+      // A receiver's local journal contains only entries delivered to this session.
+      // The imported native thread is a continuation source for Codex and includes a
+      // copy of the earlier transcript. Read that transcript from its delivery owner.
+      const receivedHandoff = activity?.origin?.requestId === deliverySessionId ||
+        activity?.history.some(entry => entry.destination.sessionId === deliverySessionId);
+      if (!receivedHandoff) {
+        conversation = await hydrateNativeConversation(storageManager, conversation, selectedNative, {
+          includeMessages,
+          compactHistory: initialCompactHistory,
+          messageLimit: parsePositiveIntQuery('messageLimit') ?? 100,
+          messageOffset,
+          messageCursor,
+        });
+      }
       if (!conversation) {
         return res.status(404).json({ success: false, error: 'Conversation not found' });
       }
-      if (reassignment && typeof taskId === 'string') {
-        const { parseTaskReassignmentHistory, readTaskReassignmentConfig } = reassignment;
-        const activity = typeof sessionPath === 'string' && sessionPath
-          ? readTaskReassignmentConfig(sessionPath) : { history: [], origin: undefined };
-        const history = activity.history;
-        if (history.length === 0 && activity.origin?.requestId === deliverySessionId) {
-          // Earlier receivers saved the original scope but no handoff card.
-          // Their destination task was created after import and before activation.
-          const destinationTask = await taskService.getTaskForLifecycle(taskId);
-          if (destinationTask && destinationTask.chatSessionId === deliverySessionId && destinationTask.createdAt) {
-            history.push(...parseTaskReassignmentHistory([{
-              id: deliverySessionId,
-              at: new Date(destinationTask.createdAt).getTime(),
-              source: activity.origin,
-              destination: { deviceId: conversation.sessionContext?.deviceId,
-                employeeId: conversation.employeeId, sessionId: deliverySessionId,
-                name: conversation.agentName || undefined },
-            }]));
-          }
-        }
+      if (reassignment && activity && typeof taskId === 'string') {
+        const isLegacyReceiver = activity.history.length === 0 && receivedHandoff;
+        const destinationTask = isLegacyReceiver ? await taskService.getTaskForLifecycle(taskId) : undefined;
+        const history = reassignment.getTaskReassignmentHistory(activity, {
+          deviceId: conversation.sessionContext?.deviceId ?? '',
+          employeeId: conversation.employeeId, sessionId: deliverySessionId,
+          name: conversation.agentName || undefined,
+        }, destinationTask?.chatSessionId === deliverySessionId ? destinationTask.createdAt : undefined);
         if (history.length) {
           conversation.sessionContext = {
             ...conversation.sessionContext,
@@ -1617,6 +1623,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             },
           };
         }
+      }
+      if (typeof historyHandoffId === 'string') {
+        conversation.sessionContext = { ...conversation.sessionContext, historyHandoffId };
       }
       if (initialCompactHistory && includeMessages && includeToolExecutions) {
         conversation.sessionContext = { ...conversation.sessionContext, compactHistory: true };

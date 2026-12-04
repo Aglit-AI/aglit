@@ -48,7 +48,7 @@ export function registerNativeChatReads(options: {
       throw new Error('Invalid local chat read request.');
     const path = (request as { path: string }).path;
     const target = new URL(path, 'http://aglit.invalid');
-    const allowed = new Set(['employeeId', 'deviceId', 'includeMessages', 'includeToolExecutions', 'includeFullToolData', 'compactHistory', 'messageLimit', 'messageOffset', 'messageCursor', 'toolExecutionLimit', 'toolExecutionOffset']);
+    const allowed = new Set(['employeeId', 'deviceId', 'includeMessages', 'includeToolExecutions', 'includeFullToolData', 'compactHistory', 'messageLimit', 'messageOffset', 'messageCursor', 'historyHandoffId', 'toolExecutionLimit', 'toolExecutionOffset']);
     if (!path.startsWith('/') || path.length > 8192 || target.origin !== 'http://aglit.invalid' || target.hash ||
         matchRoute('GET', target.pathname)?.operationId !== 'getChat' ||
         [...target.searchParams.keys()].some(key => !allowed.has(key) || target.searchParams.getAll(key).length !== 1))

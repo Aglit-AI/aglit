@@ -1795,6 +1795,10 @@ interface TextChatTimelineProps {
   hasOlderHistory?: boolean;
   loadingOlderHistory?: boolean;
   olderHistoryLoadFailed?: boolean;
+  olderHistoryUnavailable?: string | null;
+  skippedHistoryHandoffIds?: readonly string[];
+  olderHistoryVersion?: number;
+  onSkipOlderHistory?: () => void;
   onLoadOlderHistory?: () => Promise<void> | void;
   onReadingHistoryChange?: (readingHistory: boolean) => void;
 
@@ -2211,6 +2215,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   hasOlderHistory,
   loadingOlderHistory,
   olderHistoryLoadFailed = false,
+  olderHistoryUnavailable,
+  skippedHistoryHandoffIds,
+  olderHistoryVersion,
+  onSkipOlderHistory,
   onLoadOlderHistory,
   onReadingHistoryChange,
 
@@ -3425,13 +3433,15 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
       try {
         const offset = resolveToolExecutionOffset(tool);
-        const targetEmployeeId = session.employeeId || employeeId;
+        const historicalMove = reassignmentHistory.find(move => move.source.sessionId === tool.sessionId);
+        const source = historicalMove?.source;
+        const targetEmployeeId = source?.employeeId ?? (session.employeeId || employeeId);
         if (!targetEmployeeId) {
           return;
         }
         const fetchToolWindow = (limit: number, offset: number, full: boolean) =>
           getRuntimeAPI().getChat(
-            session.id,
+            source?.sessionId ?? session.id,
             targetEmployeeId,
             {
               includeMessages: false,
@@ -3440,8 +3450,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
               includeFullToolData: full,
               toolExecutionLimit: limit,
               toolExecutionOffset: offset,
+              historyHandoffId: historicalMove?.id,
             },
-            deviceId
+            source?.deviceId ?? deviceId,
+            source ? { revalidateAuthorization: true } : undefined
           );
 
         let fetchedConversation: unknown = null;
@@ -3501,7 +3513,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         delete fullToolHydrationInflightRef.current[toolExecutionId];
       }
     },
-    [employeeId, deviceId, resolveToolExecutionOffset, session.employeeId, session.id]
+    [employeeId, deviceId, resolveToolExecutionOffset, reassignmentHistory, session.employeeId, session.id]
   );
 
   const handleToolBadgeClick = useCallback(
@@ -3516,7 +3528,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         (typeof tool.id === 'string' &&
           typeof pendingApproval?.id === 'string' &&
           tool.id === pendingApproval.id);
-      if (hasActivePendingApproval && isClickedPendingTool) {
+      if (hasActivePendingApproval && isClickedPendingTool &&
+          (typeof tool.sessionId !== 'string' || tool.sessionId === session.id)) {
         setSelectedTool(null);
         onReviewPendingApproval();
         return;
@@ -3531,6 +3544,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       onReviewPendingApproval,
       pendingApproval?.id,
       pendingApproval?.status,
+      session.id,
       trackTimelineEvent,
     ]
   );
@@ -3833,13 +3847,17 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             {reassignmentName(move.source) || 'The previous agent'} re-assigned this task to{' '}
             {reassignmentName(move.destination) || 'the receiving agent'}
           </TaskActivityCard>
+          {skippedHistoryHandoffIds?.includes(move.id) ? (
+            <p className="mt-1 text-xs text-slate-500">
+              Some earlier messages from {reassignmentName(move.source) || 'the previous employee'} are unavailable.
+            </p>
+          ) : null}
         </div>
       );
     }
-    const nextReassignment = reassignmentHistory.find(move => item.timestamp.getTime() <= move.at);
-    const itemAgentName = nextReassignment
-      ? reassignmentName(nextReassignment.source) || 'Previous agent'
-      : agentName;
+    const itemSessionId = (item.data as SessionMessage | ToolExecutionRecord)?.sessionId;
+    const itemSource = reassignmentHistory.find(move => move.source.sessionId === itemSessionId)?.source;
+    const itemAgentName = itemSource ? reassignmentName(itemSource) || 'Previous employee' : agentName;
     if (item.type === 'task-message') {
       const tool = item.data as ToolExecutionRecord;
       return (
@@ -3899,10 +3917,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     return (
       <>
         <MessageItem
-          deviceId={deviceId}
+          deviceId={itemSource?.deviceId ?? deviceId}
           item={item}
           index={index}
-          session={session}
+          session={itemSource
+            ? { ...session, id: itemSource.sessionId, employeeId: itemSource.employeeId,
+                sessionContext: { deviceId: itemSource.deviceId } }
+            : session}
           latestAssistantMessage={latestAssistantCard}
           collapsedMessages={collapsedMessages}
           onToggleMessageCollapsed={onToggleMessageCollapsed}
@@ -4027,7 +4048,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     return () => observer.disconnect();
   }, [effectiveHasOlderHistory, displayItems.length, session.id, rowWindowStart,
     session.sessionContext?.nextMessageCursor, session.sessionContext?.nextMessageOffset,
-    session.sessionContext?.nextToolExecutionOffset]);
+    session.sessionContext?.nextToolExecutionOffset, olderHistoryVersion]);
 
   const handleStreamPreviewOpen = useCallback(
     (streamId: string, frameTimestamp?: number | null) => {
@@ -4575,6 +4596,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           if (event.target === event.currentTarget &&
               ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
             takeTimelineViewportControl();
+            if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) {
+              handleTimelineScrollInput(scrollContainerRef.current, -1, cancelSmoothTimelineScroll,
+                pauseTimelineFollowing, requestOlderHistoryAtStart);
+            }
           }
         }}
         onTouchStartCapture={event => {
@@ -4625,7 +4650,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             <div ref={olderHistoryBoundaryRef} className="flex w-full items-center justify-center gap-1 pb-3">
               {olderHistoryLoadFailed ? (
                 <span role="status" className="text-xs text-slate-500">
-                  {t('common.error.loadFailed')}
+                  {olderHistoryUnavailable
+                    ? `Earlier messages from ${olderHistoryUnavailable} are unavailable.`
+                    : t('common.error.loadFailed')}
                 </span>
               ) : null}
               <button
@@ -4640,6 +4667,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                   ? t('chat.timeline.loadingOlderHistory')
                   : olderHistoryLoadFailed ? t('common.action.retry') : t('chat.timeline.loadOlderHistory')}
               </button>
+              {olderHistoryUnavailable && onSkipOlderHistory ? (
+                <button type="button" onClick={onSkipOlderHistory}
+                  className="px-2 py-1 text-xs text-slate-400 hover:underline">
+                  Continue to earlier history
+                </button>
+              ) : null}
             </div>
           ) : null}
           <TimelineRows rows={renderedItems} />
