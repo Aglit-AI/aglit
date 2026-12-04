@@ -1714,28 +1714,79 @@ async function stopWdaRunner(udid, expectedState) {
   await waitForExit(1000);
 }
 
+// Keep XCTest's developer connection in its launcher process so cycling the
+// shared tunneld service does not disconnect an already authorized runner.
+const WDA_USB_RUNNER = String.raw`
+import asyncio
+import os
+import sys
+
+udid, bundle_id, output_log, executable, *rsd_args = sys.argv[1:]
+
+def launch_with_tunneld():
+    if not rsd_args:
+        raise RuntimeError("Exact USB developer tunnel is unavailable for WebDriverAgent")
+    os.execvp(executable, [executable, "developer", "dvt", "xcuitest", bundle_id,
+                         *rsd_args, "--env", "USE_PORT=8100", "--output-log", output_log])
+
+try:
+    from pymobiledevice3 import usbmux
+    from pymobiledevice3.exceptions import UserspaceTunnelUnavailableError
+    from pymobiledevice3.remote.userspace_tunnel import UserspaceRsdTunnel
+    from pymobiledevice3.services.dvt.testmanaged.xcuitest import (
+        TestConfig, XCUITestListener, XCUITestService,
+    )
+except ImportError:
+    launch_with_tunneld()
+
+class RunnerLog(XCUITestListener):
+    def __init__(self, stream):
+        self.stream = stream
+
+    async def log_message(self, message):
+        print(message, file=self.stream, flush=True)
+
+    async def log_debug_message(self, message):
+        await self.log_message(message)
+
+    async def did_begin_executing_test_plan(self):
+        await self.log_message("didBeginExecutingTestPlan")
+
+async def run():
+    os.environ.pop("USBMUXD_SOCKET_ADDRESS", None)
+    device = await usbmux.select_device(udid, connection_type="USB")
+    if not device or not device.is_usb:
+        raise RuntimeError("The registered iPhone is no longer attached over USB")
+    tunnel = UserspaceRsdTunnel(serial=udid, autopair=False, remotepairing_fallback=False)
+    try:
+        rsd = await tunnel.aopen()
+    except UserspaceTunnelUnavailableError:
+        launch_with_tunneld()
+    try:
+        attached = await usbmux.select_device(udid, connection_type="USB")
+        if rsd.udid != udid or not rsd.is_in_process_tunnel or attached != device:
+            raise RuntimeError("Unexpected iPhone developer transport identity")
+        config = await TestConfig.create_for(rsd, bundle_id, None)
+        config.runner_app_env = {"USE_PORT": "8100"}
+        fd = os.open(output_log, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as log:
+            await XCUITestService(rsd).run(config, listener=RunnerLog(log))
+    finally:
+        await tunnel.aclose()
+
+asyncio.run(run())
+`;
+
 async function startWdaRunner(udid, passcode, readStatus) {
   const rsdArguments = await getWdaRsdArguments(udid);
-  if (!rsdArguments) throw Error('Exact USB developer tunnel is unavailable for WebDriverAgent');
   const outputLog = path.join(
     os.tmpdir(),
     `aglit-wda-${Date.now()}-${Math.random().toString(36).slice(2)}.log`
   );
   const child = spawn(
-    pymobiledevice3Bin,
-    [
-      'developer',
-      'dvt',
-      'xcuitest',
-      WDA_XCTRUNNER_BUNDLE_ID,
-      ...rsdArguments,
-      '--env',
-      'USE_PORT=8100',
-      '--output-log',
-      outputLog,
-      // xcuitest --timeout limits the entire runner lifetime, not startup.
-      // Bound startup in waitForWda and keep the runner for subsequent controls.
-    ],
+    pythonBin(),
+    ['-u', '-c', WDA_USB_RUNNER, udid, WDA_XCTRUNNER_BUNDLE_ID, outputLog,
+      pymobiledevice3Bin, ...(rsdArguments || [])],
     {
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -4657,12 +4708,10 @@ const server = http.createServer(async (req, res) => {
       if (url.searchParams.get('includeControl') === '1' && inventory.ok) {
         const tunnels = await readPymobiledeviceTunnelMap();
         await Promise.all(inventory.devices.map(async device => {
-          if (!exactUsbDeveloperTunnel(tunnels, device.udid)) {
-            device.controlState = 'tunnel-unavailable';
-            return;
-          }
           const control = await appiumIphoneBackend.checkReadiness(device.udid);
-          device.controlState = control.state;
+          device.controlState = control.state === 'not-started' && !exactUsbDeveloperTunnel(tunnels, device.udid)
+            ? 'tunnel-unavailable'
+            : control.state;
         }));
       }
       sendJson(res, 200, inventory);
