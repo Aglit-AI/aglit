@@ -142,8 +142,16 @@ on a scrollable screen. The phone should visibly respond to each action. The
 viewer toolbar shows the device buttons your phone supports. To remove the
 assignment, use `aglit devices detach DEVICE_ID` on its host.
 
-You can also register an existing iOS simulator or Android emulator. It needs
-its own compatible input driver before it can accept typing or gestures.
+For an iOS simulator, boot it in Xcode on the Mac that hosts it. Set
+`AGLIT_IOS_SIMULATOR_IDB_PATH` for the Aglit iOS bridge to the absolute path of
+the installed `idb` client. Set `AGLIT_IOS_SIMULATOR_COMPANIONS` to a JSON
+object mapping the simulator's uppercase UDID to its running
+`idb_companion` endpoint, a private Unix socket or a loopback
+`127.0.0.1:PORT` address. Without a configured companion the simulator can
+be view-only. For an Android emulator, boot an existing Android Virtual Device
+in Android Studio and confirm it shows status `device` in the host's
+`adb devices -l` output. Register the simulator or emulator using its Aglit
+`deviceId` and verify the same three inputs.
 
 ### Device SPI
 
