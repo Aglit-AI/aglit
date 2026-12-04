@@ -55,6 +55,9 @@ main header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:st
 .team-human-identity strong{font-weight:600;overflow-wrap:anywhere}
 .team-human-avatar{display:grid;place-items:center;flex:none;width:32px;height:32px;border:1px solid var(--line);border-radius:9px;background:var(--aglit-color-raised);color:var(--ink);font-size:13px;font-weight:650}
 .team-humans [data-member-status=pending]{background:color-mix(in srgb,var(--aglit-color-warning) 12%,var(--aglit-color-surface));color:var(--aglit-color-warning);border-color:color-mix(in srgb,var(--aglit-color-warning) 12%,var(--aglit-color-surface))}
+.team-role-select{display:inline-flex;align-items:center;position:relative}
+.team-role-select select{appearance:none;padding-inline-end:24px}
+.team-role-select::after{content:'';position:absolute;inset-inline-end:9px;width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:translateY(-2px) rotate(45deg);pointer-events:none}
 .team-human-actions button+button{margin-inline-start:6px}
 .team-human-actions:empty::after{content:'—';color:var(--muted)}
 @container team-humans (max-width:34rem){
