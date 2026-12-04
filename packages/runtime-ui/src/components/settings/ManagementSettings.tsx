@@ -18,6 +18,7 @@ import { teamManagementBrowser, type TeamDialogTabs, type TeamPasswordCount } fr
 import { mountTeamAccountPool } from './TeamAccountPoolSettings';
 import { mountTeamProjects } from './TeamProjectsSettings';
 import { mountTeamSessions } from './TeamSessionsSettings';
+import { mountTeamInviteLink } from './TeamInviteLinkSettings';
 import { pipelineShell } from '../../management/pipelines';
 import { pipelineBrowser } from '../../management/pipelines/browser';
 import { mountPipelineRemote } from '../../management/pipelines/remote-browser.mjs';
@@ -30,11 +31,27 @@ import { loadRemoteDeviceInventory } from '../../stores/remoteDeviceInventory';
 import { beginTopLoading } from '../ui/top-loading-bar';
 import { ModelAccountSetup, openModelAccountSetupDesktop } from '../chat/shared/ChatModelPicker';
 import { Dialog } from '../Dialog';
+import { Users } from 'lucide-react';
 import { DialogTabs } from '../DialogTabs';
 import { useNativeLocalDeviceId } from '../../hooks/useNativeLocalDeviceId';
 import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
 
 const PLATFORM_NAMES: Record<string, string> = { mac: 'Mac', win: 'Windows', linux: 'Linux', ios: 'iPhone', android: 'Android' };
+type TeamDetail = { name: string; back: () => void };
+
+export function TeamsDialog({ onClose }: { onClose: () => void }) {
+  const [detail, setDetail] = useState<TeamDetail | null>(null);
+  return <Dialog isOpen onClose={onClose} maxWidth="xl" className="settings-appearance-dialog"
+    title={detail?.name ?? 'Teams'} headerIcon={<Users className="h-[18px] w-[18px]" />}
+    onHeaderBack={detail?.back} headerBackLabel={detail ? 'Back to teams' : undefined}
+    contentScrollable={false} contentClassName="flex flex-col px-4 py-4 sm:px-6 sm:py-6">
+    <p className="mb-4 text-sm text-[var(--aglit-color-secondary)]">
+      People with access to a shared computer can use accounts left signed in. Sign out of Google and any other accounts you want to keep private.
+    </p>
+    <ManagementSettings view="teams" onTeamDetail={setDetail} />
+  </Dialog>;
+}
+
 /** A computer's own registered name, then its employee and platform: "Mac mini · Ada · Mac". */
 function computerPickerLabel(device: RemoteHeaderDeviceOption | undefined, employeeName: string) {
   const specs = device?.specs;
@@ -45,8 +62,11 @@ function computerPickerLabel(device: RemoteHeaderDeviceOption | undefined, emplo
 }
 
 /** The existing administration views share the app's origin, session and device-key store. */
-export function ManagementSettings({ view, pipelineProjectId, pipelineDeviceId }: {
-  view: 'teams' | 'pipelines'; pipelineProjectId?: string; pipelineDeviceId?: string;
+export function ManagementSettings({ view, pipelineProjectId, pipelineDeviceId, onTeamDetail }: {
+  view: 'teams' | 'pipelines';
+  pipelineProjectId?: string;
+  pipelineDeviceId?: string;
+  onTeamDetail?: (detail: TeamDetail | null) => void;
 }) {
   const [securityChange,setSecurityChange] = useState<{snapshot:TeamSecuritySnapshot;required:boolean;teamName:string;resolve:(value:TeamSecuritySnapshot)=>void;reject:(error:Error)=>void}|null>(null);
   const container = useRef<HTMLDivElement>(null);
@@ -103,6 +123,10 @@ export function ManagementSettings({ view, pipelineProjectId, pipelineDeviceId }
     const compact = document.createElement('style');
     compact.textContent = ':host{display:block;--ink:var(--aglit-color-text);--muted:var(--aglit-color-secondary);--line:var(--aglit-color-border);--accent:var(--aglit-color-primary);--surface:var(--aglit-color-surface);--bg:var(--aglit-color-canvas);--soft:var(--aglit-color-raised);color-scheme:inherit;font-family:inherit;font-size:12px;line-height:1.5;color:var(--ink)}main{max-width:none;margin:0;padding:0;color:var(--aglit-color-text)}header{gap:12px;flex-wrap:wrap}h1{font-size:16px}#team-console{display:none}';
     root.append(compact, documentModel.querySelector('main')!.cloneNode(true));
+    if (onTeamDetail && view === 'teams') {
+      root.querySelector('header')!.hidden = true;
+      root.querySelector<HTMLElement>('#team-back')!.style.display = 'none';
+    }
     const components = () => managementComponents(root);
     if (view === 'pipelines') {
       if (!pipelineProjectId) return;
@@ -125,10 +149,11 @@ export function ManagementSettings({ view, pipelineProjectId, pipelineDeviceId }
       passwordCounts.set(team.teamId, { roster: rosterKey(team), value, expires: performance.now() + (value.incomplete ? 5000 : 30000) });
     };
     let navigationFocus: { selected: string | null; previous: string | null } | undefined;
-    const selectTeam = (id: string | null) => {
+    const selectTeam = (id: string | null, name?: string) => {
       navigationFocus = { selected: id, previous: selected };
       selected = id;
       setTeamTabs(null);
+      onTeamDetail?.(id === null ? null : { name: name ?? 'Team', back: () => selectTeam(null) });
       refresh();
     };
     const status = root.querySelector('#sync-state')!;
@@ -158,6 +183,7 @@ export function ManagementSettings({ view, pipelineProjectId, pipelineDeviceId }
       };
       void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, current, viewSignal, { selected, select: selectTeam, connect: (id, name) => setEnrollingTeam({ id, name }),
         showTabs: setTeamTabs, focusActiveTab,
+        showDetail: name => onTeamDetail?.(name === null ? null : { name, back: () => selectTeam(null) }),
         connectionWarning: id => warningsRef.current.get(id),
         computerLabel: (deviceId, employeeName) =>
           computerPickerLabel(devicesRef.current.find(device => device.deviceId === deviceId), employeeName),
@@ -174,6 +200,7 @@ export function ManagementSettings({ view, pipelineProjectId, pipelineDeviceId }
         },
         mountProjects: mountTeamProjects,
         mountSessions: mountTeamSessions,
+        mountInviteLink: mountTeamInviteLink,
         loadPasswordCount: (team, signal) => {
           const cached = passwordCounts.get(team.teamId);
           if (countsCurrent() && cached?.roster === rosterKey(team) && cached.expires > performance.now()) return cached.value;
@@ -255,6 +282,7 @@ export function ManagementSettings({ view, pipelineProjectId, pipelineDeviceId }
       clearCounts();
       root.querySelector('#teams')?.replaceChildren();
       selected = null;
+      onTeamDetail?.(null);
       setTeamTabs(null);
       navigationFocus = undefined;
       refresh();
@@ -266,7 +294,7 @@ export function ManagementSettings({ view, pipelineProjectId, pipelineDeviceId }
       for (const dialog of root.querySelectorAll('dialog')) (dialog as HTMLDialogElement).close();
       root.replaceChildren();
     };
-  }, [view, pipelineProjectId, pipelineDeviceId]);
+  }, [view, pipelineProjectId, pipelineDeviceId, onTeamDetail]);
   const content = <div ref={container} className="min-w-0" />;
   return <div ref={tabsContainer} className={view === 'teams' ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'space-y-4'}>
     {modelSetup && <Dialog isOpen title="Add accounts or models" maxWidth="lg" zIndex={100016} showHeaderIcon={false}

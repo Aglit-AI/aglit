@@ -100,7 +100,40 @@ function verifyPublisher(executable, release = {}, {allowLegacyInstalled = false
   } else {
     const unsigned = release.windowsSigningPolicy === 'unsigned-user-accepted';
     // Authenticode subjects quote values with commas: CN="Aglit AI, Inc." (Artifact Signing).
-    const script = unsigned ? '$ErrorActionPreference="Stop";$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_VERIFY_EXECUTABLE;if($s.Status -ne "NotSigned"){throw "Explicit unsigned Windows release required"}' : '$ErrorActionPreference="Stop";$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_VERIFY_EXECUTABLE; if($s.Status -ne "Valid" -or $s.SignerCertificate.Subject -notmatch "(?:^|,\\s*)CN=\\x22?Aglit AI(?:[,\\x22]|$)"){throw "Aglit publisher signature required"}';
+    const script = unsigned ? String.raw`$ErrorActionPreference='Stop'
+$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_VERIFY_EXECUTABLE
+if ($s.Status -ne 'NotSigned') { throw 'Explicit unsigned Windows release required' }
+` : String.raw`
+$ErrorActionPreference='Stop'
+# Temporary Azure Public Trust profile used during the Desktop publisher transition.
+function Test-TemporaryArtifactPublisher($signature) {
+  $leaf = $signature.SignerCertificate
+  if (!$leaf -or !$signature.TimeStamperCertificate) { return $false }
+  $extension = $leaf.Extensions['2.5.29.37']
+  if (!$extension) { return $false }
+  $usage = [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($extension, $extension.Critical)
+  $ekus = @($usage.EnhancedKeyUsages | ForEach-Object { $_.Value })
+  if ($ekus -notcontains '1.3.6.1.4.1.311.97.1.0' -or
+      $ekus -notcontains '1.3.6.1.4.1.311.97.671679781.663151708.525747025.49833456') { return $false }
+  $chain = [System.Security.Cryptography.X509Certificates.X509Chain]::new()
+  try {
+    # Authenticode already validated the timestamp and signature. Use the leaf's
+    # issuance time for this separate check of the issuing hierarchy.
+    $chain.ChainPolicy.VerificationTime = $leaf.NotBefore.AddSeconds(1)
+    $chain.ChainPolicy.RevocationMode = 'NoCheck'
+    if (!$chain.Build($leaf)) { return $false }
+    $root = $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+      return [BitConverter]::ToString($sha256.ComputeHash($root.RawData)).Replace('-', '') -ceq '5367F20C7ADE0E2BCA790915056D086B720C33C1FA2A2661ACF787E3292E1270'
+    } finally { $sha256.Dispose() }
+  } finally { $chain.Dispose() }
+}
+$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_VERIFY_EXECUTABLE
+if ($s.Status -ne 'Valid' -or !$s.SignerCertificate -or
+    ($s.SignerCertificate.Subject -notmatch '(?:^|,\s*)CN="?Aglit AI(?:[,"]|$)' -and
+     !(Test-TemporaryArtifactPublisher $s))) { throw 'Aglit publisher signature required' }
+`;
     run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], { timeout: 120000, env: { ...process.env, PSModulePath: path.join(path.dirname(powershell), 'Modules'), AGLIT_VERIFY_EXECUTABLE: executable } });
   }
 }

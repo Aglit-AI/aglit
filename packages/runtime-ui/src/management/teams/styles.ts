@@ -75,6 +75,15 @@ main header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:st
 .team-settings-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .team-settings-heading h3{margin:0}
 .team-settings-heading button{margin:0}
+.team-invite-link-form{display:grid;gap:8px;justify-items:start;margin-bottom:12px}
+.team-invite-link-form label{margin:0}
+.team-invite-link-form label:has(textarea){display:grid;gap:4px;width:100%;font-weight:550}
+.team-invite-link-form textarea{width:100%;resize:vertical;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit}
+.team-invite-link-form input[type=checkbox]{width:auto;min-height:0;accent-color:var(--aglit-color-primary)}
+.team-invite-link-form p{margin:0}
+.team-invite-link-share{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.team-invite-link-share[hidden]{display:none}
+.team-invite-link-share input{flex:1 1 220px;min-width:0;margin:0}
 .team-pool-account{display:flex;align-items:center;gap:10px;margin:0;padding:7px 0;overflow-wrap:anywhere}
 .team-pool-entry{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 0;border-bottom:1px solid var(--line)}.team-pool-row-action{flex:none}
 .team-pool-account span,.team-pool-account small{display:block;min-width:0}

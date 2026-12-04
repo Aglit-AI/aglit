@@ -1,6 +1,7 @@
 import {readAccountServerSelection} from '../services/user/account-server-state';
 import type { Request } from 'express';
 import { createHash, createPublicKey, verify } from 'crypto';
+import { isRestrictedTeamRole, type RestrictedTeamRole } from '@aglit-ai/types';
 
 const WORKER_IDENTITY_PUBLIC_KEY_ENV = 'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY';
 // SPKI of the public API worker signer. Verification always trusts this key.
@@ -20,6 +21,7 @@ const HEADER_WORKER_IDENTITY_NONCE = 'x-aglit-worker-identity-nonce';
 const HEADER_WORKER_IDENTITY_ALGORITHM = 'x-aglit-worker-identity-algorithm';
 const HEADER_WORKER_IDENTITY_VERSION = 'x-aglit-worker-identity-version';
 const HEADER_WORKER_IDENTITY_PATH = 'x-aglit-worker-identity-path';
+const HEADER_WORKER_TEAM_ROLE = 'x-aglit-worker-team-role';
 const HEADER_WORKER_SQUAD_SCOPE = 'x-aglit-worker-squad-scope';
 const HEADER_WORKER_EMAIL_IDENTITY_SIGNATURE = 'x-aglit-worker-email-signature';
 const HEADER_WORKER_EMAIL_IDENTITY_TIMESTAMP = 'x-aglit-worker-email-timestamp';
@@ -43,6 +45,7 @@ export interface RemoteWorkerIdentityClaims {
   userId: string | null;
   authMode: string;
   squadScope?: string;
+  restrictedTeamRole?: RestrictedTeamRole;
 }
 
 export type RemoteWorkerIdentityVerificationResult =
@@ -137,6 +140,7 @@ function buildWorkerIdentityPayload(input: {
   nonce: string;
   bodyHash: string;
   squadScope?: string;
+  restrictedTeamRole?: RestrictedTeamRole;
 }): string {
   return [
     `version=${WORKER_IDENTITY_VERSION}`,
@@ -149,6 +153,7 @@ function buildWorkerIdentityPayload(input: {
     `nonce=${input.nonce}`,
     `bodyHash=${input.bodyHash}`,
     ...(input.squadScope ? [`squadScope=${input.squadScope}`] : []),
+    ...(input.restrictedTeamRole ? [`teamRole=${input.restrictedTeamRole}`] : []),
   ].join('\n');
 }
 
@@ -235,7 +240,7 @@ type VerifiedWorkerEmailIdentityCacheEntry = {
 function claimsEqual(left: RemoteWorkerIdentityClaims, right: RemoteWorkerIdentityClaims): boolean {
   return (
     left.email === right.email && left.userId === right.userId && left.authMode === right.authMode &&
-    left.squadScope === right.squadScope
+    left.squadScope === right.squadScope && left.restrictedTeamRole === right.restrictedTeamRole
   );
 }
 
@@ -307,7 +312,7 @@ export function verifyWorkerIdentitySignature(
 
 export function verifyRemoteWorkerIdentity(
   req: Request,
-  identity: Omit<RemoteWorkerIdentityClaims, 'squadScope'>
+  identity: Omit<RemoteWorkerIdentityClaims, 'squadScope' | 'restrictedTeamRole'>
 ): RemoteWorkerIdentityVerificationResult {
   const squadScope = req.headers[HEADER_WORKER_SQUAD_SCOPE];
   if (squadScope !== undefined && (typeof squadScope !== 'string' || !squadScope || squadScope.length > 2048)) {
@@ -317,7 +322,11 @@ export function verifyRemoteWorkerIdentity(
       message: 'Invalid signed squad scope header',
     };
   }
-  const claims: RemoteWorkerIdentityClaims = { ...identity, squadScope };
+  const role = req.headers[HEADER_WORKER_TEAM_ROLE];
+  if (role !== undefined && !isRestrictedTeamRole(role)) {
+    return { ok: false, code: 'REMOTE_WORKER_IDENTITY_INVALID', message: 'Invalid signed team role' };
+  }
+  const claims: RemoteWorkerIdentityClaims = { ...identity, squadScope, restrictedTeamRole: role };
   const signature = normalizeHeaderValue(req.headers[HEADER_WORKER_IDENTITY_SIGNATURE]);
   const timestamp = normalizeHeaderValue(req.headers[HEADER_WORKER_IDENTITY_TIMESTAMP]);
   const nonce = normalizeHeaderValue(req.headers[HEADER_WORKER_IDENTITY_NONCE]);
@@ -407,6 +416,7 @@ export function verifyRemoteWorkerIdentity(
     nonce,
     bodyHash,
     squadScope: claims.squadScope,
+    restrictedTeamRole: claims.restrictedTeamRole,
   });
 
   const verified = verifyPayloadWithWorkerKeys(payload, signature);

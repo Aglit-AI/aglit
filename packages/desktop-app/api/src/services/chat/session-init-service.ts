@@ -46,6 +46,8 @@ export interface InitSessionParams {
   employeeId: string;
   /** Trusted backend purpose; never accepted from public request bodies. */
   purpose?: 'setup-terminal';
+  /** Authenticated remote caller allowed to submit this chat's opening turn. */
+  delegatedChatStarter?: string;
   provider?: string;
   model?: string;
   context?: string | null;
@@ -449,6 +451,7 @@ export async function initializeAgentSession(
       updatedAt: now,
       context: sessionContext,
       ...(params.purpose ? { purpose: params.purpose } : {}),
+      ...(params.delegatedChatStarter ? { delegatedChatStarter: params.delegatedChatStarter } : {}),
       ...(requestedDirectory ? { workingDirectorySource: 'user' } : {}),
       ...(syncedProject ? { syncedProject } : {}),
       ...(agentFilePath ? { agentFilePath } : {}),

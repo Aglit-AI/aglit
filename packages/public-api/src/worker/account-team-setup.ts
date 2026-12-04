@@ -79,6 +79,7 @@ export async function setupAccountTeam(env: Env, actor: TeamDirectoryActor, inpu
   }
   const policy = await requestTeamPolicy<TeamPolicy>(env, team, { action: 'view', email: actor.email });
   await accountTeamDirectory(env, { action: 'index_members', teamId: team.teamId,
+    revision: policy.accessRevision ?? 0,
     emails: policy.members.filter(member => member.status !== 'revoked').map(member => member.email) });
   return team;
 }

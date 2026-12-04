@@ -1,7 +1,12 @@
 import { isHostedEnvironmentAppHostname } from './local-dev-origins';
 
-function isTeamInvitationId(value: string): boolean {
-  return /^(?:[a-z0-9-]{1,80}|personal:[a-f0-9]{64})$/.test(value);
+export function isTeamInvitationUuid(value: string): boolean {
+  return /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value);
+}
+
+/** Accept the bare slugs used by previously delivered invitation emails. */
+export function isTeamInvitationId(value: string): boolean {
+  return /^[a-z0-9-]{1,80}$/.test(value);
 }
 
 /** Invitation identifiers select a team; they never grant access or choose the recipient. */
@@ -24,6 +29,11 @@ export function parseTeamInvitationUrl(value: string): string | null {
   } catch {
     return null;
   }
+}
+
+export function buildTeamInvitationUrl(origin: string, invitationId: string): string {
+  if (!isTeamInvitationUuid(invitationId)) throw new Error('Invalid invitation UUID');
+  return new URL('/invitations/' + invitationId, origin).href;
 }
 
 export function buildNativeTeamInvitationUrl(teamId: string): string {

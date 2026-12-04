@@ -3,10 +3,11 @@ import type { SessionPrincipal } from '../services/authorization-service';
 import { noApprovalDevicesMessage } from '@aglit-ai/runtime-api/provider/teams';
 import { Hono } from 'hono';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
-import { accountTeamDirectory, accountTeams, retiredEnrollment, teamDefinition, type TeamDefinition } from './team-access-catalog';
+import { isTeamRole } from '@aglit-ai/types';
+import { accountTeamDirectory, accountTeams, registeredTeamInvitationUrl, retiredEnrollment, teamDefinition, type TeamDefinition } from './team-access-catalog';
 import {
   isIndividualEmail, MAX_TEAM_POOL_ACCOUNTS, requestTeamAccountPool, requestTeamPolicy, requestTeamTaskIds, TeamPolicyError,
-  type TeamAccessEnv, type TeamAccountPoolReference, type TeamPolicyView,
+  defaultTeamInviteLinkPolicy, type TeamAccessEnv, type TeamAccountPoolReference, type TeamPolicyView,
 } from './team-access-state';
 import type { TeamNotificationMembershipEnv } from './team-notification-recipient-policy';
 import { authorizeHumanTeamAction, authorizeTeamManagementActor, getTeamManagementActor, hasHumanAccountSession } from './team-management-access';
@@ -27,10 +28,11 @@ function trustedTeamOrigin(request: Request): boolean {
 }
 
 type AccessTeam = components['schemas']['TeamManagementTeam'];
-async function inspect(env: TeamAccessEnv & GmailSendEnv, team: TeamDefinition, email: string, userId: string): Promise<AccessTeam> {
+async function inspect(env: TeamAccessEnv & GmailSendEnv & Parameters<typeof registeredTeamInvitationUrl>[0], team: TeamDefinition, email: string, userId: string): Promise<AccessTeam> {
   // The canonical view filters member details and derives current administration.
   const policy = await requestTeamPolicy<TeamPolicyView>(env, team, { action: 'view', email });
   const taskIds = await requestTeamTaskIds(env, team, { action: 'read', email });
+  const inviteLinkUrl = policy.inviteLinkEnabled ? await registeredTeamInvitationUrl(env, team.teamId) : undefined;
   return {
     companyId: team.companyId, kind: team.kind ?? 'managed', canManage: policy.canManage,
     canLeave: !policy.canManage,
@@ -39,6 +41,8 @@ async function inspect(env: TeamAccessEnv & GmailSendEnv, team: TeamDefinition, 
     ...(team.managerDeviceId ? { managerDeviceId: team.managerDeviceId } : {}),
     teamId: team.teamId, teamName: team.teamName, revision: policy.accessRevision ?? 0,
     taskIds: { prefix: taskIds.prefix, nextNumber: taskIds.nextNumber, revision: taskIds.revision },
+    ...(policy.canManage ? { inviteLink: policy.inviteLink ?? defaultTeamInviteLinkPolicy } : {}),
+    ...(inviteLinkUrl ? { inviteLinkUrl } : {}),
     agents: team.deviceIds.filter(deviceId => !isProjectPhoneDeviceId(deviceId)).map(deviceId => ({ deviceId,
       name: team.deviceNames?.[deviceId] ?? deviceId })),
     members: policy.members.map(member => ({ scope: 'team', isSelf: member.email === email, email: member.email, role: member.role, status: member.status,
@@ -134,7 +138,7 @@ teamManagementApp.get('/api/team/access', async c => {
   const humanSession = hasHumanAccountSession(c);
   return c.json({
     humanSession,
-    teams: humanSession ? teams : teams.map(team =>
+    teams: humanSession ? teams : teams.map(({ inviteLink: _inviteLink, ...team }) =>
       ({ ...team, canManage: false, canManageDevices: false, canLeave: false })),
     partial,
     coverage: 'account_teams' as const,
@@ -408,8 +412,10 @@ teamManagementApp.post('/api/team/access', async c => {
     if (!moved) return c.json({ error: 'Computer assignment changed or this computer cannot move. Refresh both teams.' }, 409);
     return c.json(await inspect(c.env, moved, actor.email, actor.userId));
   }
-  const allowed = ['invite', 'resend_invitation', 'retry_invitation', 'revoke'].includes(String(body?.action))
-    ? ['action', 'teamId', 'expectedRevision', 'email'] : [];
+  const allowed = body?.action === 'set_role' && isTeamRole(body.role)
+    ? ['action', 'teamId', 'expectedRevision', 'email', 'role']
+    : ['invite', 'resend_invitation', 'retry_invitation', 'revoke'].includes(String(body?.action))
+      ? ['action', 'teamId', 'expectedRevision', 'email'] : [];
   if (!body || Array.isArray(body) || typeof body !== 'object' || !allowed.length ||
       Object.keys(body).some(key => !allowed.includes(key)) || allowed.some(key => !Object.hasOwn(body, key)) ||
       typeof body.teamId !== 'string' || body.teamId.length > 128 ||
@@ -419,9 +425,10 @@ teamManagementApp.post('/api/team/access', async c => {
   const team = await teamDefinition(c.env, body.teamId);
   if (!team) return c.json({ error: 'Team scope unavailable' }, 403);
   // Read permission never authorizes writes; the durable policy rechecks admin membership.
-  await requestTeamPolicy(c.env, team, { action: body.action as 'invite' | 'resend_invitation' | 'retry_invitation' | 'revoke',
+  await requestTeamPolicy(c.env, team, { action: body.action as 'invite' | 'resend_invitation' | 'retry_invitation' | 'revoke' | 'set_role',
     email: actor.email, expectedRevision: body.expectedRevision as number,
     value: (body.email as string).trim().toLowerCase(),
+    ...(isTeamRole(body.role) ? { role: body.role } : {}),
   });
   let invitationWarning: string | undefined;
   if (body.action === 'invite' || body.action === 'resend_invitation' || body.action === 'retry_invitation') {

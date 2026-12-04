@@ -14,6 +14,7 @@ export interface AglitTaskEmailTemplateOptions {
   sharedDemoAccount?: boolean;
   continueConversation?: boolean;
   allowReplies?: boolean;
+  kind?: 'invitation';
 }
 const DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX = 640;
 const DEFAULT_EMAIL_CARD_CONTENT_MAX_WIDTH_PX = 560;
@@ -250,6 +251,7 @@ export function renderAglitTaskEmail(
   markdown: string,
   options: AglitTaskEmailTemplateOptions = {}
 ): string {
+  const isInvitation = options.kind === 'invitation';
   const body = renderMarkdownBlocks(markdown);
   const auditUrl = toNonEmptyString(options.auditUrl);
   const auditLabel = toNonEmptyString(options.auditLabel) ?? 'Audit';
@@ -266,10 +268,13 @@ export function renderAglitTaskEmail(
   const infoCardOpen =
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="email-card" style="width:100%;background:#ffffff;border:1px solid #e5e7eb;border-radius:18px;padding:20px 24px;">';
   const responseHeaderHtml = [
-    '<div style="font-size:14px;line-height:20px;font-weight:700;color:#0f172a;margin:0 0 14px;">',
+    isInvitation
+      ? '<div role="heading" aria-level="1" style="font-size:24px;line-height:30px;font-weight:700;color:#111111;margin:0 0 14px;">'
+      : '<div style="font-size:14px;line-height:20px;font-weight:700;color:#0f172a;margin:0 0 14px;">',
     `${escapeHtml(options.headline ?? `${agentLabel} responded:`)}`,
     '</div>',
   ].join('');
+  const ctaColor = isInvitation ? '#111111' : '#0f172a';
   const actionCtaHtml =
     auditHref || workspaceHref
       ? [
@@ -279,7 +284,7 @@ export function renderAglitTaskEmail(
           '<div style="font-size:0;line-height:0;">',
           ...(auditHref
             ? [
-                `<a href="${escapeHtml(auditHref)}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;font-size:14px;line-height:20px;font-weight:600;padding:12px 20px;border-radius:999px;border:1px solid #0f172a;margin:0 8px 8px 0;">${escapeHtml(auditLabel)}</a>`,
+                `<a href="${escapeHtml(auditHref)}" style="display:inline-block;background:${ctaColor};color:#ffffff;text-decoration:none;font-size:14px;line-height:20px;font-weight:600;padding:12px 20px;border-radius:999px;border:1px solid ${ctaColor};margin:0 8px 8px 0;">${escapeHtml(auditLabel)}</a>`,
               ]
             : []),
           ...(workspaceHref
@@ -294,19 +299,24 @@ export function renderAglitTaskEmail(
         ].join('')
       : '';
   const useDemoAccountNotice = options.sharedDemoAccount !== false;
+  const footer = isInvitation
+    ? [options.allowReplies === false ? 'This mailbox does not accept replies.' : 'Questions? Reply to this email.']
+    : [
+        options.allowReplies === false
+          ? 'This mailbox does not accept replies. '
+          : options.continueConversation
+          ? 'Reply to this email to send a follow-up and continue the same conversation. '
+          : 'Reply to this email to follow up. ',
+        useDemoAccountNotice ? 'This is a shared demo account. ' : '',
+        'Please avoid sending passwords, secrets, regulated data, or other sensitive information. ',
+        `<a href="${escapeHtml(UPGRADE_PLAN_URL)}" style="color:#1d4ed8;text-decoration:underline;">Upgrade your plan</a>`,
+        ' for company-grade security and private deployments.',
+      ];
   const warningHtml = [
     '<tr>',
     `<td class="email-footnote" style="padding-top:0px;font-size:12px;line-height:18px;color:#64748b;">`,
     cardInnerOpen,
-    options.allowReplies === false
-      ? 'This mailbox does not accept replies. '
-      : options.continueConversation
-      ? 'Reply to this email to send a follow-up and continue the same conversation. '
-      : 'Reply to this email to follow up. ',
-    useDemoAccountNotice ? 'This is a shared demo account. ' : '',
-    'Please avoid sending passwords, secrets, regulated data, or other sensitive information. ',
-    `<a href="${escapeHtml(UPGRADE_PLAN_URL)}" style="color:#1d4ed8;text-decoration:underline;">Upgrade your plan</a>`,
-    ' for company-grade security and private deployments.',
+    ...footer,
     cardInnerClose,
     '</td>',
     '</tr>',

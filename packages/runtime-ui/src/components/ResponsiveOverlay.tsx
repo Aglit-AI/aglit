@@ -1,4 +1,5 @@
 import type { CSSProperties, HTMLAttributes, ReactNode } from 'react';
+import { uiText } from './layouts/typography';
 
 export const RESPONSIVE_OVERLAY_PANEL_CLASS =
   'aglit-overlay-surface relative overflow-hidden rounded-[28px] border border-[var(--aglit-color-border)] bg-[rgb(var(--aglit-color-surface-rgb))] text-[var(--aglit-color-text)] [color-scheme:light] dark:[color-scheme:dark] shadow-[0_28px_84px_-34px_rgba(0,0,0,0.32)] ring-1 ring-black/5 backdrop-blur-2xl';
@@ -55,9 +56,9 @@ export function ResponsiveOverlayHeader({
       data-responsive-overlay-header="true"
     >
       <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-semibold text-neutral-950">{title}</div>
+        <div className={`truncate ${uiText.body} font-semibold text-neutral-950`}>{title}</div>
         {description ? (
-          <div className="mt-0.5 truncate text-xs text-neutral-500">{description}</div>
+          <div className={`mt-0.5 truncate ${uiText.caption} text-neutral-500`}>{description}</div>
         ) : null}
       </div>
       {trailing}
@@ -119,8 +120,8 @@ export function ResponsiveOverlayMenuItem({
         </span>
       ) : null}
       <span className={`min-w-0 ${subtitle ? 'flex flex-1 flex-col' : 'block flex-1'}`}>
-        <span className="truncate text-sm font-semibold">{label}</span>
-        {subtitle ? <span className="truncate text-xs text-neutral-500">{subtitle}</span> : null}
+        <span className={`truncate ${uiText.control} font-semibold`}>{label}</span>
+        {subtitle ? <span className={`truncate ${uiText.caption} text-neutral-500`}>{subtitle}</span> : null}
       </span>
     </>
   );

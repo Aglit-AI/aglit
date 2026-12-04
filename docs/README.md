@@ -65,6 +65,8 @@ The lists below are the working notes: procedures, devices, and credentials.
 ## Development environments
 - [Development and validation](agent-guidance/development-and-validation.md) · [Development environment](agent-guidance/development-environment.md)
 - [Staging environment](development/staging-environment.md) · [Native development](agent-guidance/native-development.md)
+
+For shared app UI, use [`uiText`](../packages/runtime-ui/src/components/layouts/typography.ts) instead of introducing one-off font sizes. At the default text size, use 12px captions for helper text and compact chips, 13px controls for menu rows and search, 14px body text, 16px headings, and 18px section titles. Keep hit targets independent of text size.
 - [Fresh OS bootstrap](agent-guidance/fresh-os-bootstrap.md)
 
 ## Debugging the app

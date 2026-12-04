@@ -874,7 +874,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   const verifyIncomingRemoteWorkerRequest = (
     req: any,
     res: Response
-  ): { ok: true; remoteUserEmail: string } | { ok: false } => {
+  ): ReturnType<import('./routers/remote-worker-api-gate').RemoteWorkerIdentityVerifier> => {
     const remoteUserEmail =
       (req.headers[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] as string | undefined)?.trim() ||
       '';
@@ -909,7 +909,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       return { ok: false };
     }
 
-    return { ok: true, remoteUserEmail };
+    return { ok: true, remoteUserEmail, restrictedTeamRole: workerIdentityVerification.claims.restrictedTeamRole };
   };
 
   const requireVerifiedRemoteWorkerRequest = (

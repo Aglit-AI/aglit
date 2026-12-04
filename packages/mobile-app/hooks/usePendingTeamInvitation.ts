@@ -4,7 +4,7 @@ import { getInitialMobileLaunchURL, mobileBrowserLinkURL } from '../on-device-co
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Linking from 'expo-linking';
 import * as SecureStore from 'expo-secure-store';
-import { parseTeamInvitationUrl } from '@aglit-ai/types';
+import { isTeamInvitationId, parseTeamInvitationUrl } from '@aglit-ai/types';
 import { parseDeepLink } from '../links/mobileDeepLinks';
 
 const STORAGE_KEY = scopedMobileStorageKey('aglit.pendingTeamInvitation');
@@ -40,7 +40,7 @@ export function usePendingTeamInvitation() {
         const explicitTarget = url ? parseDeepLink(url) : null;
         const value = url ? nativeInvitationTarget(url) : null;
         const pending = value || ((explicitTarget || mobileBrowserLinkURL(url)) ? null
-          : saved && /^[a-z0-9-]{1,80}$/.test(saved) ? saved : null);
+          : saved && isTeamInvitationId(saved) ? saved : null);
         if (pending) select(pending);
       })
       .finally(() => { if (!cancelled) setReady(true); })

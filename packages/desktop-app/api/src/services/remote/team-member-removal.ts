@@ -6,6 +6,7 @@ import { approvedEnrollmentTeam } from './team-enrollment-state';
 import { personalDeviceEnrollmentTeam } from './personal-device-enrollment';
 import { teamRemovedMembersPath } from './team-enrollment-route';
 import type { RemoteSessionService } from './remote-session-service';
+import { syncTeamInviteLink } from './team-invite-link';
 
 /**
  * Team removal reaches this computer by pull, not push: on start-up and then every
@@ -77,6 +78,9 @@ export async function reconcileRemovedTeamMembers(storage: FileStorageManager, d
     await storage.put(namespace, team.teamId, applied);
     count += 1;
   }
+  await syncTeamInviteLink(storage, deviceId, team.teamId).catch(error => {
+    if (![403, 404].includes(error?.status)) throw error;
+  });
   return count;
 }
 

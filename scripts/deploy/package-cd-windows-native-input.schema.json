@@ -71,6 +71,16 @@
           "minLength": 1,
           "maxLength": 1024
         },
+        "publisherProfileEku": {
+          "description": "Profile-specific Enhanced Key Usage OID in the Microsoft Public Trust signing certificate.",
+          "type": "string",
+          "pattern": "^1\\.3\\.6\\.1\\.4\\.1\\.311\\.97(?:\\.(?:0|[1-9][0-9]{0,9})){4}$"
+        },
+        "azurePowerShellPrincipal": {
+          "description": "Tenant ID and application ID of the runner's certificate-authenticated Azure PowerShell context.",
+          "type": "string",
+          "pattern": "^[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$"
+        },
         "credentialTarget": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$"

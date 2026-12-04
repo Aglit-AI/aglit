@@ -116,6 +116,20 @@ export class EmployeeTool extends BaseTool {
         : { action: 'write', prefix: args.prefix as string, expectedRevision: args.expected_revision as number });
       return this.createSuccessResult({ action: 'team_task_ids', team_id: args.team_id, ...value });
     }
+    if (args.action === 'apply_team_invite_link') {
+      if (!validateGeneratedToolInput('p1_employee', args).ok || !context?.employeeId || context.employeeTaskDelegation ||
+          (await container.resolve(EmployeeManagementService).getInstalledEmployee()).id !== context.employeeId)
+        return this.createErrorResult('Original team computer and valid invite-link inputs required');
+      const { syncTeamInviteLink } = await import('../../../../remote/team-invite-link');
+      try {
+        const deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
+        const value = await syncTeamInviteLink(container.resolve<FileStorageManager>('StorageManager'),
+          deviceId, args.team_id as string, args.request_id as string);
+        return this.createSuccessResult({ action: 'apply_team_invite_link', ...value });
+      } catch (error) {
+        return this.createErrorResult(error instanceof Error ? error.message : 'Invite link could not be saved.');
+      }
+    }
     if (args.action === 'team_security_status' || args.action === 'apply_team_security') {
       if (!validateGeneratedToolInput('p1_employee',args).ok || !context?.employeeId || context.employeeTaskDelegation ||
           (await container.resolve(EmployeeManagementService).getInstalledEmployee()).id !== context.employeeId)

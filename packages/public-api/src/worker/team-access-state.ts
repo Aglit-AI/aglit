@@ -7,11 +7,15 @@ import { enrolledComputerIdentity, type ComputerIdentityEnv } from './computer-i
 import { verifySquadCreationProof, type SignedSquadCreationScope } from './remote-access/squad-creation-proof';
 import type { TeamDefinition } from './team-access-catalog';
 import type { TeamAccessDurableObject } from './team-access-durable-object';
+import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { accountTeamDirectory, teamDefinition } from './team-access-catalog';
 import {
   GENERATED_EMPLOYEE_NAMES,
   OPENAI_CODEX_REALTIME_VOICES,
   type OpenAiCodexRealtimeVoice,
+  isTeamRole,
+  isRestrictedTeamRole,
+  type TeamRole,
 } from '@aglit-ai/types';
 
 export type TeamAccessEnv = NotificationEventEnv & {
@@ -101,10 +105,11 @@ export type InvitationConversationOperation = {
 export type InvitationConversationResult = InvitationConversation & { dispatchClaimed?: boolean };
 export type TeamMember = {
   email: string;
-  role: 'team_admin' | 'member';
+  role: TeamRole;
   status: 'pending' | 'accepted' | 'revoked';
   /** When access was last removed; devices revoke keys enrolled before it. */
   revokedAt?: string;
+  joinedViaInviteLink?: true;
   invitedAt?: string;
   invitedBy?: string;
   inviterName?: string;
@@ -119,6 +124,14 @@ export type TeamMember = {
   deliveryStartedAt?: number;
 };
 export type TeamSquad = { id: string; name: string; memberEmails: string[] };
+export type TeamInviteLinkPolicy = components['schemas']['TeamInviteLinkPolicy'];
+type TeamInviteLinkUpdate = Omit<TeamInviteLinkPolicy, 'revision'> & { expectedRevision: number };
+type InviteLinkRequest = { requestId: string; by: string; update: TeamInviteLinkUpdate; expiresAt: number };
+const inviteLinkRequestKey = 'invite-link-request:v1';
+export const defaultTeamInviteLinkPolicy: TeamInviteLinkPolicy = { enabled: false, patterns: [], revision: 0 };
+const directoryActions = new Set(['invite', 'approve_invite', 'accept', 'revoke', 'leave', 'decline']);
+type DirectoryProjection = { emails: string[]; revision: number };
+
 export type TeamPolicy = {
   retiredBy?: string;
   companyId?: string;
@@ -130,12 +143,14 @@ export type TeamPolicy = {
   squads?: TeamSquad[];
   invitationRequests?: TeamInvitationRequest[];
   accessRevision?: number;
+  roleVersion?: 1;
+  inviteLink?: TeamInviteLinkPolicy;
   /** Retired persisted fields, removed on the next policy operation. */
   accessMigration?: { completedAt: string; completedBy: string };
   patterns?: { id: string; pattern: string; grandfathered: boolean; deviceIds: string[] }[];
 };
 /** Team view projection; write authority always comes from current accepted membership. */
-export type TeamPolicyView = TeamPolicy & { canManage: boolean };
+export type TeamPolicyView = TeamPolicy & { canManage: boolean; inviteLinkEnabled: boolean };
 export type TeamInvitationRequest = {
   id: string;
   email: string;
@@ -157,8 +172,13 @@ export type TeamOperation = {
     | 'authorize_devices'
     | 'authorize_notification'
     | 'removed_members'
+    | 'device_invite_link'
     | 'mine'
+    | 'preview_invitation'
     | 'accept'
+    | 'update_invite_link'
+    | 'request_invite_link'
+    | 'apply_invite_link'
     | 'retire'
     | 'leave'
     | 'decline'
@@ -166,6 +186,7 @@ export type TeamOperation = {
     | 'approve_invite'
     | 'reject_invite'
     | 'revoke'
+    | 'set_role'
     | 'retry_invitation'
     | 'resend_invitation'
     | 'claim_delivery'
@@ -175,10 +196,13 @@ export type TeamOperation = {
   value?: string;
   reason?: string;
   requestId?: string;
+  inviteLink?: TeamInviteLinkUpdate;
+  allowInviteLink?: boolean;
   actorUserId?: string;
   deviceId?: string;
   deviceIds?: string[];
   expectedRevision?: number;
+  role?: TeamRole;
   squadId?: string;
   memberEmails?: string[];
   attempt?: string;
@@ -199,8 +223,38 @@ const singleEmail = (email: string) =>
   ) && email.length <= 254;
 export const isIndividualEmail = singleEmail;
 const normalizedEmail = (email: string) => email.trim().toLowerCase();
+function migrateTeamRoles(policy: TeamPolicy): boolean {
+  if (policy.roleVersion === 1) return false;
+  policy.roleVersion = 1;
+  let changed = false;
+  for (const member of policy.members) {
+    if ((member.role as TeamRole | 'member') !== 'member') continue;
+    member.role = hasAcceptedTeamAccess(member) && !member.joinedViaInviteLink ? 'team_admin' : 'operator';
+    changed = true;
+  }
+  return changed;
+}
+
 const hasAcceptedTeamAccess = (member: TeamMember | undefined): boolean =>
   member?.status === 'accepted' && !Object.hasOwn(member, 'legacyAccess');
+
+function normalizeInviteLinkPatterns(values: unknown): string[] {
+  if (!Array.isArray(values) || values.length > 250)
+    throw new TeamPolicyError('Enter up to 250 email addresses or domains.', 400);
+  const patterns = values.map(value => {
+    if (typeof value !== 'string' || value.length > 254)
+      throw new TeamPolicyError('Enter valid email addresses or domains.', 400);
+    const pattern = normalizedEmail(value).replace(/^\*@/, '@');
+    const at = pattern.lastIndexOf('@');
+    const domain = pattern.slice(at + 1);
+    if (at < 0 || !singleEmail(at === 0 ? 'user' + pattern : pattern) || !domain.split('.').every(label =>
+      /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)
+    ))
+      throw new TeamPolicyError('Enter exact email addresses or domains such as @example.com.', 400);
+    return pattern;
+  });
+  return [...new Set(patterns)].sort();
+}
 
 export function resolveSquadParticipantEmails(
   policy: TeamPolicy,
@@ -270,6 +324,7 @@ export function initialTeamPolicy(team: TeamDefinition): TeamPolicy {
     managerEmail: team.managerEmail,
     members: team.initialAdmins.map(email => ({ email, role: 'team_admin', status: 'accepted' })),
     accessRevision: 0,
+    roleVersion: 1,
   };
 }
 export function applyTeamOperation(
@@ -281,16 +336,21 @@ export function applyTeamOperation(
   assertTeamScope(policy, team);
   const email = normalizedEmail(op.email);
   if (!singleEmail(email)) throw new TeamPolicyError('Authenticated email required');
-  const member = policy.members.find(entry => entry.email === email);
-  const accepted = member?.status === 'accepted';
+  let member = policy.members.find(entry => entry.email === email);
+  const accepted = hasAcceptedTeamAccess(member);
   const invitation = () => ({
+    ...((op.action === 'preview_invitation' || op.action === 'accept') ? {
+      administratorEmail: policy.members.find(entry => entry.email === member?.invitedBy &&
+        hasAcceptedTeamAccess(entry) && entry.role === 'team_admin')?.email ??
+        policy.members.find(entry => hasAcceptedTeamAccess(entry) && entry.role === 'team_admin')?.email,
+    } : {}),
     teamId: team.teamId,
     teamName: team.teamName,
     managerName: team.managerName,
     managerEmail: team.managerEmail,
     invitedAt: member?.invitedAt ?? (member?.deliveryStartedAt ? new Date(member.deliveryStartedAt).toISOString() : member?.acceptedAt),
     revision: policy.accessRevision ?? 0,
-    canDecline: member?.role === 'member' && member.status === 'pending',
+    canDecline: member?.status === 'pending',
     status:
       accepted
         ? 'accepted'
@@ -310,13 +370,17 @@ export function applyTeamOperation(
     return { removedMembers: policy.members.filter(entry => entry.status === 'revoked')
       .slice(0, 250).map(entry => ({ email: entry.email, revokedAt: entry.revokedAt ?? null })) };
   }
+  const inviteLink = policy.inviteLink ?? defaultTeamInviteLinkPolicy;
+  if (op.action === 'device_invite_link') return inviteLink;
   if (op.action === 'authorize_devices') {
     if (Object.keys(op).some(key => !['action', 'email', 'deviceIds'].includes(key)) ||
         !Array.isArray(op.deviceIds) || op.deviceIds.length > 50 ||
         op.deviceIds.some(id => typeof id !== 'string' || !team.deviceIds.includes(id)) ||
         new Set(op.deviceIds).size !== op.deviceIds.length)
       throw new TeamPolicyError('Invalid device authorization batch', 400);
-    return { authorizedDeviceIds: hasAcceptedTeamAccess(member) ? op.deviceIds : [] };
+    return accepted && member && isTeamRole(member.role)
+      ? { authorizedDeviceIds: op.deviceIds, role: member.role }
+      : { authorizedDeviceIds: [] };
   }
   if (op.action === 'authorize') {
     if (!op.deviceId || !team.deviceIds.includes(op.deviceId)) return { authorized: false };
@@ -325,13 +389,29 @@ export function applyTeamOperation(
       authorized: hasAcceptedTeamAccess(member),
     };
   }
-  if (op.action === 'mine')
-    return !member || member.status === 'revoked' || Object.hasOwn(member, 'legacyAccess')
-      ? null : invitation();
+  const explicitInvitation = member && member.status !== 'revoked' && !Object.hasOwn(member, 'legacyAccess');
+  if (op.action === 'mine') return explicitInvitation ? invitation() : null;
+  if (op.action === 'preview_invitation' || op.action === 'accept') {
+    const eligible = (op.action === 'preview_invitation' || op.allowInviteLink === true) && !member && inviteLink.enabled &&
+      (inviteLink.patterns.includes(email) || inviteLink.patterns.includes(email.slice(email.lastIndexOf('@')))) &&
+      !policy.invitationRequests?.some(request => request.email === email && request.status === 'rejected');
+    if (!explicitInvitation && !eligible) throw new TeamPolicyError('Invitation unavailable for this account');
+    if (op.action === 'preview_invitation') return invitation();
+    if (!member) {
+      if (policy.members.length >= 250) throw new TeamPolicyError('Team member limit reached', 409);
+      member = { email, role: 'operator', status: 'pending', joinedViaInviteLink: true };
+      policy.members.push(member);
+    }
+    if (member.conversation?.state === 'ready') readyConversation(member, team);
+    if (!accepted) {
+      member.status = 'accepted';
+      member.acceptedAt = new Date(now).toISOString();
+    }
+    return { ...invitation(), status: 'accepted', canDecline: false };
+  }
   if (op.action === 'decline' && op.expectedRevision === undefined) {
     if (!member || !member.invitationId || Object.hasOwn(member, 'legacyAccess'))
       throw new TeamPolicyError('Explicit invitation required');
-    if (member.role === 'team_admin') throw new TeamPolicyError('Team administrators cannot leave their team');
     if (accepted) throw new TeamPolicyError('Accepted membership cannot be rejected', 409);
     member.status = 'revoked';
     member.revokedAt = new Date(now).toISOString();
@@ -340,7 +420,7 @@ export function applyTeamOperation(
   if (op.action === 'leave' || op.action === 'decline') {
     if (!member || Object.hasOwn(member, 'legacyAccess'))
       throw new TeamPolicyError('Team membership required');
-    if (member.role === 'team_admin') throw new TeamPolicyError('Team administrators cannot leave their team');
+    if (member.role === 'team_admin' && accepted) throw new TeamPolicyError('Team administrators cannot leave their team');
     if (member.status === 'revoked') return policy;
     if (op.expectedRevision !== (policy.accessRevision ?? 0))
       throw new TeamPolicyError('Membership changed. Refresh and try again.', 409);
@@ -351,23 +431,25 @@ export function applyTeamOperation(
     delete member.conversation;
     return policy;
   }
-  if (op.action === 'accept') {
-    // Only an explicit invitation can become accepted whole-team membership.
-    if (!member || member.status === 'revoked') throw new TeamPolicyError('Explicit invitation required');
-    if (member.conversation?.state === 'ready') readyConversation(member, team);
-    if (Object.hasOwn(member, 'legacyAccess')) throw new TeamPolicyError('Team invitation required');
-    if (!accepted) {
-      member.status = 'accepted';
-      member.acceptedAt = new Date(now).toISOString();
-    }
-    return { ...invitation(), status: 'accepted' };
-  }
-
   const administrator = hasAcceptedTeamAccess(member) && member?.role === 'team_admin';
   if (member && Object.hasOwn(member, 'legacyAccess'))
     throw new TeamPolicyError('Prior device access does not grant team management');
-  const teamMember = accepted;
-  if (!teamMember) throw new TeamPolicyError('Accepted team membership required');
+  if (!accepted || !member) throw new TeamPolicyError('Accepted team membership required');
+  if (op.action === 'update_invite_link') {
+    if (!administrator) throw new TeamPolicyError('Accepted team administrator required');
+    const update = op.inviteLink;
+    if (!update || typeof update.enabled !== 'boolean' || !Number.isSafeInteger(update.expectedRevision) ||
+        update.expectedRevision < 0)
+      throw new TeamPolicyError('Invalid invite-link policy', 400);
+    const patterns = normalizeInviteLinkPatterns(update.patterns);
+    if (update.enabled && !patterns.length)
+      throw new TeamPolicyError('Add at least one email address or domain to enable the invite link.', 400);
+    if (inviteLink.enabled === update.enabled && JSON.stringify(inviteLink.patterns) === JSON.stringify(patterns))
+      return inviteLink;
+    if (inviteLink.revision !== update.expectedRevision)
+      throw new TeamPolicyError('Invite link settings changed. Reopen Teams and try again.', 409);
+    return policy.inviteLink = { enabled: update.enabled, patterns, revision: inviteLink.revision + 1 };
+  }
   if (op.action === 'list_squads' || op.action === 'save_squad' || op.action === 'delete_squad') {
     const eligibleMembers = policy.members.filter(hasAcceptedTeamAccess).map(entry => entry.email);
     const eligible = new Set(eligibleMembers);
@@ -412,10 +494,13 @@ export function applyTeamOperation(
     const activePolicy = { ...policy };
     delete activePolicy.patterns;
     delete activePolicy.accessMigration;
+    delete activePolicy.roleVersion;
     delete activePolicy.squads;
+    if (!administrator) delete activePolicy.inviteLink;
     return {
       ...activePolicy,
       canManage: administrator,
+      inviteLinkEnabled: inviteLink.enabled,
       canApprove: administrator,
       canViewMembers: administrator || !team.isDemo,
       members: administrator
@@ -437,6 +522,7 @@ export function applyTeamOperation(
     throw new TeamPolicyError('Accepted team administrator required');
   const value = normalizedEmail(op.value ?? '');
   if (op.action === 'invite' && !administrator) {
+    if (isRestrictedTeamRole(member.role)) throw new TeamPolicyError('Invitation permission required');
     if (!singleEmail(value)) throw new TeamPolicyError('A single email address is required', 400);
     const reason = typeof op.reason === 'string' ? op.reason.trim() : '';
     if (!reason || reason.length > 2000)
@@ -504,12 +590,24 @@ export function applyTeamOperation(
     throw new TeamPolicyError('Access changed. Refresh and review the latest policy.', 409);
   if (!singleEmail(value)) throw new TeamPolicyError('A single email address is required', 400);
   let target = policy.members.find(entry => entry.email === value);
+  if (op.action === 'set_role') {
+    if (op.expectedRevision === undefined || !isTeamRole(op.role))
+      throw new TeamPolicyError('Current revision and valid role required', 400);
+    if (!target || target.status === 'revoked' || Object.hasOwn(target, 'legacyAccess'))
+      throw new TeamPolicyError('Team member or pending invitation required', 409);
+    if (op.role !== 'team_admin' && (team.initialAdmins.includes(value) ||
+        (target.role === 'team_admin' && target.status === 'accepted' &&
+         !policy.members.some(entry => entry.email !== value && entry.role === 'team_admin' && hasAcceptedTeamAccess(entry)))))
+      throw new TeamPolicyError('The team owner and at least one accepted administrator must remain administrators', 409);
+    target.role = op.role;
+    return policy;
+  }
   if (op.action === 'invite') {
     if (!target) {
       if (policy.members.length >= 250) throw new TeamPolicyError('Team member limit reached', 409);
       target = {
         email: value,
-        role: 'member',
+        role: 'operator',
         status: 'pending',
         invitationId: crypto.randomUUID(),
         invitedAt: new Date(now).toISOString(),
@@ -521,6 +619,7 @@ export function applyTeamOperation(
     } else if (target.status === 'revoked') {
       delete target.legacyAccess;
       Object.assign(target, {
+        role: 'operator',
         status: 'pending',
         invitedAt: new Date(now).toISOString(),
         invitedBy: email,
@@ -557,7 +656,7 @@ export function applyTeamOperation(
       delete target.legacyAccess;
     } else {
       if (policy.members.length >= 250) throw new TeamPolicyError('Team member limit reached', 409);
-      policy.members.push({ email: value, role: 'member', status: 'revoked', revokedAt: new Date(now).toISOString() });
+      policy.members.push({ email: value, role: 'operator', status: 'revoked', revokedAt: new Date(now).toISOString() });
     }
     return policy;
   }
@@ -913,6 +1012,14 @@ export class TeamAccessState {
       return await this.ctx.storage.transaction(async transaction => {
         const existing = await transaction.get<TeamPolicy>('policy');
         const policy = existing ?? initialTeamPolicy(body.team);
+        const previousPolicy = JSON.stringify(existing);
+        const rolesMigrated = migrateTeamRoles(policy);
+        if (rolesMigrated) {
+          await transaction.put(`access-audit:v1:${crypto.randomUUID()}`, {
+            action: 'migrate_team_roles', actor: 'system', at: new Date().toISOString(),
+            previousPolicy: JSON.parse(previousPolicy), nextPolicy: structuredClone(policy),
+          });
+        }
         if (body.operation.action === 'retire') {
           const email = normalizedEmail(body.operation.email);
           if (!body.operation.actorUserId) throw new TeamPolicyError('Authenticated administrator required');
@@ -931,8 +1038,28 @@ export class TeamAccessState {
           return Response.json({ retired: true });
         }
         assertTeamScope(policy, body.team);
-        const before = JSON.stringify(existing);
-        const operation = body.operation;
+        const before = previousPolicy;
+        let operation = body.operation;
+        if (operation.action === 'request_invite_link') {
+          // Validate the proposed write without changing the authorization policy.
+          const proposed = applyTeamOperation({ ...policy }, body.team, { ...operation, action: 'update_invite_link' }) as TeamInviteLinkPolicy;
+          const request: InviteLinkRequest = {
+            requestId: crypto.randomUUID(),
+            by: normalizedEmail(operation.email),
+            update: { enabled: proposed.enabled, patterns: proposed.patterns, expectedRevision: operation.inviteLink!.expectedRevision },
+            expiresAt: Date.now() + 120000,
+          };
+          await transaction.put(inviteLinkRequestKey, request);
+          return Response.json({ requestId: request.requestId });
+        }
+        if (operation.action === 'apply_invite_link') {
+          const request = await transaction.get<InviteLinkRequest>(inviteLinkRequestKey);
+          if (!request || request.requestId !== operation.requestId || request.expiresAt <= Date.now())
+            throw new TeamPolicyError('Invite link request expired or changed. Save the settings again.', 409);
+          // Recheck the original requester, since the device signature alone
+          // authenticates the enrolled computer, not a human administrator.
+          operation = { action: 'update_invite_link', email: request.by, inviteLink: request.update };
+        }
         if (retireLegacyEmailRules(policy))
           await transaction.put(`access-audit:v1:${crypto.randomUUID()}`, {
             action: 'retire_legacy_email_rules', actor: 'system', at: new Date().toISOString(),
@@ -942,7 +1069,7 @@ export class TeamAccessState {
         // Cold decisions remain separately persisted. Rehydrate only the exact
         // record needed for rejection enforcement or retry idempotency.
         const archiveKey =
-          operation.action === 'accept'
+          operation.action === 'accept' || operation.action === 'preview_invitation'
             ? `invitation-rejection:${normalizedEmail(operation.email)}`
             : operation.action === 'approve_invite' || operation.action === 'reject_invite'
               ? `invitation-request:${operation.requestId}`
@@ -961,12 +1088,12 @@ export class TeamAccessState {
           return Boolean(member && member.status === 'pending' && !Object.hasOwn(member, 'legacyAccess'));
         };
         const priorInvitation = pendingInvitation();
-        let result = applyTeamOperation(policy, body.team, body.operation);
+        let result = applyTeamOperation(policy, body.team, operation);
         if (policy.squads && ['revoke', 'leave'].includes(operation.action)) {
           const eligibleMembers = new Set(policy.members.filter(hasAcceptedTeamAccess).map(entry => entry.email));
           for (const squad of policy.squads) squad.memberEmails = squad.memberEmails.filter(email => eligibleMembers.has(email));
         }
-        if (['invite', 'revoke', 'leave', 'decline', 'retry_invitation', 'resend_invitation', 'save_squad', 'delete_squad'].includes(operation.action) && before !== JSON.stringify(policy))
+        if (['invite', 'revoke', 'leave', 'decline', 'retry_invitation', 'resend_invitation', 'save_squad', 'delete_squad', 'update_invite_link', 'accept', 'set_role'].includes(operation.action) && before !== JSON.stringify(policy))
           await transaction.put(`access-audit:v1:${crypto.randomUUID()}`, {
             action: operation.action, actor: normalizedEmail(operation.email), at: new Date().toISOString(),
             previousPolicy: before ? JSON.parse(before) : null, nextPolicy: structuredClone(policy),
@@ -1003,7 +1130,12 @@ export class TeamAccessState {
         if (operation.action === 'view' || operation.action === 'list_squads')
           result = applyTeamOperation(policy, body.team, operation);
         const changed = priorInvitation !== pendingInvitation();
-        return Response.json(result, changed ? { headers: { 'x-invitation-changed': '1' } } : undefined);
+        const directory: DirectoryProjection | undefined = directoryActions.has(operation.action) ? {
+          revision: policy.accessRevision ?? 0,
+          emails: policy.members.filter(member => member.status !== 'revoked').map(member => member.email),
+        } : undefined;
+        return Response.json(directory ? { result, directory } : result,
+          changed ? { headers: { 'x-invitation-changed': '1' } } : undefined);
       });
     } catch (error) {
       if (error instanceof TeamPolicyError)
@@ -1029,7 +1161,7 @@ export async function requestTeamPolicy<T = TeamPolicy>(
         5000
       ) as unknown as import('@cloudflare/workers-types').AbortSignal,
     });
-  const data = (await response.json()) as T & { error?: string };
+  const data = (await response.json()) as { result?: T; directory?: DirectoryProjection; error?: string };
   if (!response.ok) {
     if ([400, 403, 409].includes(response.status))
       throw new TeamPolicyError(
@@ -1038,11 +1170,7 @@ export async function requestTeamPolicy<T = TeamPolicy>(
       );
     throw new Error('Team access storage failed');
   }
-  if (['invite', 'approve_invite', 'accept', 'revoke', 'leave', 'decline'].includes(operation.action)) {
-    const members = (data as { members?: TeamMember[] }).members;
-    if (Array.isArray(members)) await accountTeamDirectory(env, { action: 'index_members', teamId: team.teamId,
-      emails: members.filter(member => member.status !== 'revoked').map(member => member.email) });
-  }
+  if (data?.directory) await accountTeamDirectory(env, { action: 'index_members', teamId: team.teamId, ...data.directory });
   if (response.headers.get('x-invitation-changed') === '1' && env.USER_NOTIFICATION_EVENTS &&
       env.USER_REGISTRY && env.EMAIL_TO_USER_ID) {
     try {
@@ -1059,7 +1187,7 @@ export async function requestTeamPolicy<T = TeamPolicy>(
       console.warn('[TeamAccess] Invitation change notice unavailable');
     }
   }
-  return data;
+  return data?.directory ? data.result as T : data as T;
 }
 
 /** Private namespace RPC. Principal email must come from consolidated authentication. */

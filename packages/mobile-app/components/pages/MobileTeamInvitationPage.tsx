@@ -28,16 +28,16 @@ export function MobileTeamInvitationPage({ teamId, email, client, onSignIn, onDe
     setBusy(true);
     setInvitation(null);
     setError(null);
-    void client.invoke('/companies/me/team-invitations', {}, { signal: controller.signal })
+    void client.invoke('/companies/teams/:teamId/invitation', { teamId }, { signal: controller.signal })
       .then(result => {
         if (controller.signal.aborted) return;
-        const match = result.invitations.find(entry => entry.teamId === teamId);
-        setInvitation(match ?? null);
-        if (!match) setError('Sign in with the email that received this invitation.');
+        setInvitation(result);
       })
       .catch(failure => {
         if (controller.signal.aborted) return;
         if (failure instanceof PublicApiClientError && failure.status === 401) onSignIn();
+        else if (failure instanceof PublicApiClientError && failure.status === 403)
+          setError('This team invitation is unavailable for your account. Try a different email.');
         else setError('Unable to load your invitation. Please open the invitation again.');
       })
       .finally(() => { if (!controller.signal.aborted) setBusy(false); });
@@ -78,13 +78,15 @@ export function MobileTeamInvitationPage({ teamId, email, client, onSignIn, onDe
         <Text style={styles.brand}>Aglit</Text>
         {email ? <Text style={styles.secondary}>Signed in as {email}</Text> : null}
         {invitation ? <>
-          <Text accessibilityRole="header" style={styles.title}>Meet {invitation.managerName}</Text>
-          <Text style={styles.description}>Your manager and {invitation.teamName} can help with projects, sprints and recurring work.</Text>
+          <Text accessibilityRole="header" style={styles.title}>{invitation.status === 'accepted'
+            ? 'You’re on the team' : 'Join ' + invitation.teamName}</Text>
+          {invitation.administratorName && <Text style={styles.secondary}>Team admin · {invitation.administratorName}</Text>}
           <Text style={styles.description}>To access this team, you’ll need a one-time access code displayed on one of the team’s devices. Ask a team member with access to that device for the code.</Text>
           {invitation.status === 'accepted' ? <Text style={styles.description}>You’re part of the team.</Text> : null}
           <TouchableOpacity accessibilityRole="button" disabled={busy} style={styles.button}
             onPress={() => void (invitation.status === 'accepted' ? continueWithTeam() : accept())}>
-            <Text style={styles.buttonText}>{busy ? 'Please wait…' : invitation.status === 'accepted' ? `Continue with ${invitation.managerName}` : 'Accept invitation'}</Text>
+            <Text style={styles.buttonText}>{busy ? 'Please wait…' : invitation.status === 'accepted'
+              ? `Continue with ${invitation.managerName}` : invitation.status === 'eligible' ? 'Join team' : 'Accept invitation'}</Text>
           </TouchableOpacity>
           {invitation.canDecline ? <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={() => void reject()}><Text style={styles.link}>Reject invitation</Text></TouchableOpacity> : null}
         </> : rejected ? <Text style={styles.description}>Invitation rejected.</Text> : busy ? <ActivityIndicator accessibilityLabel="Loading invitation" /> : null}

@@ -19,3 +19,11 @@ Managed devices use current consistent team policy, including when an old owned-
 Explicit login at the app root ignores its stale implicit device cookie, preserving a metadata-free login shell. Signed employee and managed-device principals keep the exact scope established by the existing signature boundary. Public session sync, health, branding and preflight exceptions keep their existing narrow contracts.
 
 In Staging, verify that a denied remote scope cannot select a device tunnel and that an allowed scope opens the intended employee's device.
+
+## Team roles
+
+Admin manages the team and controls computers. Operator controls computers. Delegator reads team activity and can start a chat with one opening text message. Viewer reads team activity. The team policy migrates accepted legacy members to Admin. Pending legacy invitations and new invitations default to Operator, and an Admin can choose a role before acceptance or update it afterwards. The owning account remains an Admin.
+
+The Worker returns the role from the existing request-scoped device membership lookup. Delegator and Viewer requests reach the device only on admitted routes. The existing Worker signature covers the restricted role as well as the request identity and body. The desktop reads that claim only after signature verification and allows the restricted account's exact tool action before dispatch. Tool inputs remain end-to-end encrypted.
+
+The existing chat initializer binds a Delegator's new chat to the authenticated account and disables requester-controlled execution options. The chat send handler accepts one opening text message for that binding. Viewer cannot initialize a chat or send a message. Agent work continues through the configured agent and its existing execution and approval policy. Direct human role checks do not convert provider-managed tools into a sandbox.

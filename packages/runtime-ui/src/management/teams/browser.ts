@@ -4,10 +4,16 @@ import type { TeamSecuritySnapshot } from './index';
 import { trackTopLoading } from '../../components/ui/top-loading-bar';
 import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
+import { TEAM_ROLES, type TeamRole } from '@aglit-ai/types';
+
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
 import { isPrivateNativeRuntimeView } from '../../api/private-native-runtime';
 import { buildCanonicalRemoteDevicePath } from '../../config/api';
 import { isElectronDesktopContext } from '../../config/electron-desktop-context';
+
+const teamRoleLabel: Record<TeamRole, string> = {
+  team_admin: 'Admin', operator: 'Operator', delegator: 'Delegator', viewer: 'Viewer',
+};
 
 type TeamMount = (host: HTMLElement, team: components['schemas']['TeamManagementTeam'], signal: AbortSignal) => void;
 type Team = components['schemas']['TeamManagementTeam'];
@@ -23,15 +29,17 @@ export type TeamDialogTabs = {
 };
 type TeamNavigation = {
   showTabs: (tabs: TeamDialogTabs | null) => void;
+  showDetail?: (name: string | null) => void;
   focusActiveTab: () => void;
   selected: string | null;
-  select: (id: string | null) => void;
+  select: (id: string | null, name?: string) => void;
   connect?: (id: string, teamName: string) => void;
   connectionWarning?: (deviceId: string) => string | undefined;
   rosterLabels?: { title: string; empty: string };
   mountModels?: TeamMount;
   mountProjects?: TeamMount;
   mountSessions?: TeamMount;
+  mountInviteLink?: TeamMount;
   loadPasswordCount?: (team: Team, signal: AbortSignal) => TeamPasswordCount | Promise<TeamPasswordCount>;
   mountPasswords?: (host: HTMLElement, team: Team, signal: AbortSignal, onCount: (count: number | null, incomplete: boolean) => void) => { clear: () => void };
   securityStatus?: (team: Team) => Promise<TeamSecuritySnapshot>;
@@ -212,7 +220,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
       try {
         const id = await navigation.createTeam!({ name: name.value.trim(), requestId, deviceId: manager.value });
         if (!current()) return;
-        dialog.close(); navigation.select(id);
+        dialog.close(); navigation.select(id, name.value.trim());
       } catch (failure) {
         error.textContent = failure instanceof Error ? failure.message : 'Team creation could not be confirmed. Refresh your teams before retrying.';
       } finally {
@@ -376,6 +384,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
     else if (location.hash.startsWith('#team=')) { try { selectedId = decodeURIComponent(location.hash.slice(6)); } catch { selectedId = ''; } }
     const selectedTeam = snapshot.teams.find(team => team.teamId === selectedId);
     if (!selectedTeam) navigation?.showTabs(null);
+    navigation?.showDetail?.(selectedId ? selectedTeam?.teamName ?? 'Team unavailable' : null);
     scope.querySelector('#team-title')!.textContent = selectedId ? selectedTeam?.teamName ?? 'Team unavailable' : 'All Teams';
     (scope.querySelector('#team-back') as HTMLAnchorElement).hidden = selectedId === null;
     detailRender?.abort();
@@ -491,7 +500,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         if (navigation) summary.onclick = event => {
           if (event.defaultPrevented) return;
           event.preventDefault();
-          navigation.select(team.teamId);
+          navigation.select(team.teamId, team.teamName);
         };
         const copy = el('span'); copy.className = 'team-list-copy';
         const name = el('span'); name.className = 'team-list-name';
@@ -654,10 +663,11 @@ export async function teamManagementBrowser(management: typeof managementCompone
       const passwordsPanel = navigation?.mountPasswords ? addTab('passwords', 'Passwords') : undefined;
       const securityPanel = addTab('security', 'Security');
       const settingsPanel = addTab('settings', 'Settings');
-      if (navigation?.mountSessions) {
-        const mountSessions = navigation.mountSessions;
-        lazyTabs.set('security', () => mountSection(securityPanel, mountSessions));
-      }
+      lazyTabs.set('security', () => {
+        if (navigation?.mountInviteLink && (team.inviteLink || team.inviteLinkUrl))
+          mountSection(securityPanel, navigation.mountInviteLink);
+        if (navigation?.mountSessions) mountSection(securityPanel, navigation.mountSessions);
+      });
       const security = deviceSecurityControl(team);
       const activate = (id: string) => {
         const selected = tabs.find(tab => tab.id === id);
@@ -856,7 +866,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         const avatar = el('span', member.email.slice(0, 1).toUpperCase(), 'team-human-avatar');
         avatar.setAttribute('aria-hidden', 'true');
         const personText = el('div');
-        append(personText, el('strong', member.email), el('small', member.role === 'team_admin' ? 'Administrator' : 'Member'));
+        append(personText, el('strong', member.email), el('small', teamRoleLabel[member.role] ?? 'Operator'));
         append(identity, avatar, personText);
         append(person, identity);
         const acceptance = el('td');
@@ -869,6 +879,25 @@ export async function teamManagementBrowser(management: typeof managementCompone
         }
         append(row, person, acceptance);
         const controls = el('td');
+        if (team.canManage && !member.isSelf && member.status !== 'revoked') {
+          const role = el('select');
+          role.setAttribute('aria-label', 'Role for ' + member.email);
+          for (const value of TEAM_ROLES) {
+            const option = el('option', teamRoleLabel[value]);
+            option.value = value;
+            role.append(option);
+          }
+          role.value = member.role;
+          role.onchange = async () => {
+            role.disabled = true;
+            try { await finish(await write({ action: 'set_role', email: member.email, role: role.value })); }
+            catch (error) {
+              role.value = member.role;
+              if (current()) message.textContent = error instanceof Error ? error.message : 'Unable to change role.';
+            } finally { role.disabled = false; }
+          };
+          append(controls, role);
+        }
         if (team.canManage && team.emailDeliveryAvailable && member.status === 'pending') append(controls, action('Resend', async () => {
           await sendInvitation(member.email, 'resend_invitation');
         }));

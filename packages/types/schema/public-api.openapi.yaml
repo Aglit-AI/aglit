@@ -987,7 +987,7 @@ paths:
         '503': { description: Team access storage unavailable }
     post:
       operationId: update_team_management_access
-      summary: Manage team names, invitations, members, and computer assignments
+      summary: Manage team names, invitations, member roles, and computer assignments
       description: Requires current accepted team_admin membership, a same-origin request and session CSRF validation. Adding a person sends their invitation. Explicit resend preserves the pending invitation and acceptance link; an active delivery cannot be restarted. Platform directory monitoring alone never permits writes.
       requestBody:
         required: true
@@ -1027,6 +1027,15 @@ paths:
                     teamId: { type: string, minLength: 1, maxLength: 128 }
                     expectedRevision: { type: integer, minimum: 0 }
                     email: { type: string, format: email, maxLength: 254 }
+                - type: object
+                  additionalProperties: false
+                  required: [action, teamId, expectedRevision, email, role]
+                  properties:
+                    action: { type: string, const: set_role }
+                    teamId: { type: string, minLength: 1, maxLength: 128 }
+                    expectedRevision: { type: integer, minimum: 0 }
+                    email: { type: string, format: email, maxLength: 254 }
+                    role: { $ref: '#/components/schemas/TeamRole' }
       responses:
         '200':
           description: Current team policy and invitation delivery status; pending invitations grant no access
@@ -1347,7 +1356,7 @@ paths:
   /api/companies/me/team-invitations:
     get:
       operationId: get_my_team_invitations
-      summary: List only teams the authenticated email is invited or eligible to join
+      summary: List the authenticated account's explicit invitations and memberships
       responses:
         '200':
           description: Personal invitations
@@ -1363,12 +1372,94 @@ paths:
                     items: { $ref: '#/components/schemas/PublicApiTeamInvitation' }
         '401': { description: Authentication required }
         '503': { description: Consistent storage unavailable }
+  /api/companies/teams/{teamId}/invitation:
+    get:
+      operationId: preview_team_invitation
+      summary: Preview an explicit invitation or a matching shared link for this signed-in account
+      parameters:
+        - name: teamId
+          in: path
+          required: true
+          description: Invitation UUID, or the bare team slug from a previously sent invitation.
+          schema: { type: string, pattern: '^[a-z0-9-]{1,80}$' }
+      responses:
+        '200':
+          description: Invitation available to the authenticated account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicApiTeamInvitation' }
+        '401': { description: Authentication required }
+        '403': { description: Invitation unavailable for this account }
+        '503': { description: Consistent storage unavailable }
+  /api/companies/teams/{teamId}/invite-link-request:
+    post:
+      operationId: request_team_invite_link
+      summary: Authorize a revision-bound invite-link change as a current team administrator
+      parameters:
+        - { name: teamId, in: path, required: true, schema: { type: string, pattern: '^(?!\.{1,2}$)[A-Za-z0-9._:-]{1,128}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled, patterns, expectedRevision]
+              properties:
+                enabled: { type: boolean }
+                patterns: { $ref: '#/components/schemas/TeamInviteLinkPatterns' }
+                expectedRevision: { type: integer, minimum: 0 }
+      responses:
+        '200':
+          description: Short-lived request for an enrolled team computer to apply
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TeamInviteLinkRequest' }
+        '400': { description: Invalid policy }
+        '401': { description: Authentication required }
+        '403': { description: Current team administrator required }
+        '409': { description: Policy revision changed }
+        '503': { description: Consistent storage unavailable }
+  /remote-access/api/teams/{teamId}/invite-link:
+    get:
+      operationId: sync_team_invite_link
+      summary: Read the current invite-link policy via the enrolled device signature
+      parameters:
+        - { name: teamId, in: path, required: true, schema: { type: string, pattern: '^(?!\.{1,2}$)[A-Za-z0-9._:-]{1,128}$' } }
+      responses:
+        '200':
+          description: Current invite-link policy for the signed device's enrolled team
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TeamInviteLinkPolicy' }
+        '403': { description: Current signed team device required }
+        '503': { description: Consistent storage unavailable }
+    post:
+      operationId: apply_team_invite_link
+      summary: Apply an administrator-authorized request using the enrolled device signature
+      parameters:
+        - { name: teamId, in: path, required: true, schema: { type: string, pattern: '^(?!\.{1,2}$)[A-Za-z0-9._:-]{1,128}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TeamInviteLinkRequest' }
+      responses:
+        '200':
+          description: Committed invite-link policy
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TeamInviteLinkPolicy' }
+        '400': { description: Invalid request }
+        '403': { description: Current signed team device and administrator authorization required }
+        '409': { description: Policy revision changed or request expired }
+        '503': { description: Consistent storage unavailable }
   /api/companies/teams/{teamId}/accept:
     parameters:
       - { name: teamId, in: path, required: true, schema: { type: string } }
     post:
       operationId: accept_team_invitation
-      summary: Accept for the authenticated invited email; GET navigation never accepts an invitation
+      summary: Join using an explicit invitation or current matching link policy for the authenticated email
       responses:
         '200':
           description: Accepted membership
@@ -6767,6 +6858,25 @@ components:
         coverage: { type: string, const: account_teams }
         teams: { type: array, maxItems: 100, description: Teams owned by or shared with the authenticated account., items: { $ref: '#/components/schemas/TeamManagementTeam' } }
         partial: { type: boolean }
+    TeamInviteLinkPatterns:
+      type: array
+      maxItems: 250
+      items: { type: string, minLength: 1, maxLength: 254 }
+      description: Exact email addresses or exact domains prefixed with @.
+    TeamInviteLinkPolicy:
+      type: object
+      additionalProperties: false
+      required: [enabled, patterns, revision]
+      properties:
+        enabled: { type: boolean }
+        patterns: { $ref: '#/components/schemas/TeamInviteLinkPatterns' }
+        revision: { type: integer, minimum: 0 }
+    TeamInviteLinkRequest:
+      type: object
+      additionalProperties: false
+      required: [requestId]
+      properties:
+        requestId: { type: string, format: uuid }
     TeamManagementTeam:
       type: object
       additionalProperties: false
@@ -6783,6 +6893,8 @@ components:
         teamName: { type: string }
         revision: { type: integer, minimum: 0 }
         invitationWarning: { type: string }
+        inviteLink: { $ref: '#/components/schemas/TeamInviteLinkPolicy' }
+        inviteLinkUrl: { type: string, format: uri }
         taskIds:
           type: object
           additionalProperties: false
@@ -6810,13 +6922,16 @@ components:
             required: [email, role, status, scope]
             properties:
               email: { type: string, format: email }
-              role: { type: string, enum: [team_admin, member] }
+              role: { $ref: '#/components/schemas/TeamRole' }
               status: { type: string, enum: [pending, accepted, revoked] }
               isSelf: { type: boolean, description: This row belongs to the signed-in account. }
               scope: { type: string, const: team, description: Access is granted only by accepted team membership. }
               invitedBy: { type: string }
               acceptedAt: { type: string }
               delivery: { type: string, enum: [not_sent, sending, sent, failed, uncertain] }
+    TeamRole:
+      type: string
+      enum: [team_admin, operator, delegator, viewer]
     PublicApiTeamAccess:
       type: object
       required: [teamId, teamName, managerName, managerEmail, members]
@@ -6855,7 +6970,7 @@ components:
             required: [email, role, status]
             properties:
               email: { type: string, format: email }
-              role: { type: string, enum: [team_admin, member] }
+              role: { $ref: '#/components/schemas/TeamRole' }
               status: { type: string, enum: [pending, accepted, revoked] }
               invitedBy: { type: string }
               acceptedAt: { type: string }
@@ -6865,6 +6980,7 @@ components:
       type: object
       required: [teamId, teamName, managerName, managerEmail, status]
       properties:
+        administratorName: { type: string, maxLength: 120 }
         teamId: { type: string }
         teamName: { type: string }
         managerName: { type: string }
@@ -7842,6 +7958,10 @@ components:
         - email
         - code
       properties:
+        computerId:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9-]{0,127}$'
+          description: Request a computer account session for this installation.
         email:
           type: string
         code:
@@ -7879,10 +7999,6 @@ components:
       required:
         - email
       properties:
-        computerId:
-          type: string
-          pattern: '^[a-z0-9][a-z0-9-]{0,127}$'
-          description: Request a computer account session for this installation.
         email:
           type: string
           format: email
@@ -8045,6 +8161,9 @@ components:
           type: string
           pattern: '^[a-z0-9][a-z0-9-]{0,127}$'
           description: Request a computer account session bound to this installation. Computer sessions lack human team-management authority.
+        connectGoogleWorkspace:
+          type: boolean
+          description: Return the OAuth grant for a separately connected Google Workspace integration.
         provider:
           type: string
           enum:
@@ -8163,9 +8282,6 @@ components:
           type: string
           pattern: '^[a-z0-9][a-z0-9-]{0,127}$'
           description: Request a computer account session bound to this installation. Computer sessions lack human team-management authority.
-        connectGoogleWorkspace:
-          type: boolean
-          description: Return the OAuth grant for a separately connected Google Workspace integration.
         provider:
           type: string
           enum:

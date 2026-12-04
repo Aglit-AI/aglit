@@ -5,7 +5,7 @@ import { enrolledTeamForDevice, type EnrolledTeamEnv } from '../enrolled-team';
 import { verifyThirdPartyDeviceRequest } from '../third-party-api/device-signature-auth';
 import { enrolledComputerIdentity } from '../computer-identity';
 import { currentSharedDeviceTeam } from './team-device-access';
-import { requestTeamPolicy } from '../team-access-state';
+import { requestTeamPolicy, TeamPolicyError, type TeamInviteLinkPolicy } from '../team-access-state';
 
 const TASK_ROUTE = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/;
 const PIPELINE_ROUTE = /^\/remote-access\/api\/pipelines\/native\/(?:authorizations|admissions|cancellations|receipts|logs|cli-acceptance|receipt-ready)$/;
@@ -52,24 +52,46 @@ export async function authenticateEmployeeRequest(
   const url = new URL(request.url);
   // `membership` lists current computers; `removed-members` lists people whose access was
   // removed, so each team computer revokes their client keys (also after being offline).
-  const membership = /^\/remote-access\/api\/teams\/([A-Za-z0-9._:-]{1,128})\/(membership|removed-members)$/.exec(url.pathname);
+  const membership = /^\/remote-access\/api\/teams\/([A-Za-z0-9._:-]{1,128})\/(membership|removed-members|invite-link)$/.exec(url.pathname);
   if (membership) {
     const deny = () => Response.json({ error: 'team_membership_denied' }, { status: 403 });
-    if (request.method !== 'GET' || url.search || request.headers.has('content-encoding')) return deny();
+    const applyInviteLink = membership[2] === 'invite-link' && request.method === 'POST';
+    if ((!applyInviteLink && request.method !== 'GET') || url.search || request.headers.has('content-encoding')) return deny();
+    if (applyInviteLink && Number(request.headers.get('content-length')) > 128) return deny();
     try {
       const source = request.headers.get('x-aglit-device-id') ?? '';
       const enrolled = await enrolledTeamForDevice(env, source);
       if (!enrolled || enrolled.team.teamId !== membership[1] || enrolled.keys.size > 50) return deny();
+      const rawBody = applyInviteLink ? await request.text() : '';
+      if (rawBody.length > 128) return deny();
       const signed = await verifyThirdPartyDeviceRequest({ request, expectedPath: url.pathname,
-        bodySha256: createHash('sha256').update('').digest('hex'), trustedPublicKeys: enrolled.keys, env: {} });
+        bodySha256: createHash('sha256').update(rawBody).digest('hex'), trustedPublicKeys: enrolled.keys, env: {} });
       if (!signed.ok || signed.deviceId !== source) return deny();
+      if (membership[2] === 'invite-link') {
+        let input: { requestId?: unknown } | null = null;
+        if (applyInviteLink) {
+          try { input = JSON.parse(rawBody); } catch { /* Invalid request below. */ }
+          if (!input || Object.keys(input).join(',') !== 'requestId' || typeof input.requestId !== 'string' ||
+              !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(input.requestId))
+            return Response.json({ error: 'Invalid invite link request' }, { status: 400 });
+        }
+        const policy = await requestTeamPolicy<TeamInviteLinkPolicy>(env, enrolled.team, {
+          action: applyInviteLink ? 'apply_invite_link' : 'device_invite_link', email: enrolled.ownerEmail,
+          ...(input ? { requestId: input.requestId as string } : {}),
+        });
+        return Response.json(policy, { headers: { 'Cache-Control': 'private, no-store' } });
+      }
       if (membership[2] === 'removed-members') {
         const result = await requestTeamPolicy<{ removedMembers: Array<{ email: string; revokedAt: string | null }> }>(
           env, enrolled.team, { action: 'removed_members', email: enrolled.ownerEmail });
         return Response.json({ removedMembers: result.removedMembers }, { headers: { 'Cache-Control': 'private, no-store' } });
       }
       return Response.json({ deviceIds: [...enrolled.keys.keys()] }, { headers: { 'Cache-Control': 'private, no-store' } });
-    } catch { return Response.json({ error: 'team_membership_unavailable' }, { status: 503 }); }
+    } catch (error) {
+      if (membership[2] === 'invite-link' && error instanceof TeamPolicyError)
+        return Response.json({ error: error.message }, { status: error.status });
+      return Response.json({ error: 'team_membership_unavailable' }, { status: 503 });
+    }
   }
   const file = request.method === 'PUT';
   const pipeline = PIPELINE_ROUTE.test(url.pathname);

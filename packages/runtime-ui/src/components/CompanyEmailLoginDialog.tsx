@@ -40,6 +40,8 @@ interface CompanyEmailLoginDialogProps {
   contextPanel?: ReactNode;
   /** Verify the account without bootstrapping a device the invitee cannot access yet. */
   userGlobal?: boolean;
+  embedded?: boolean;
+  onGoogleSignIn?: () => void;
 }
 
 export interface CompanyEmailLoginSuccessPayload {
@@ -166,6 +168,8 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
   onSuccess,
   contextPanel = null,
   userGlobal = false,
+  embedded = false,
+  onGoogleSignIn,
 }: CompanyEmailLoginDialogProps) {
   const selectedAccountOrigin = useMemo(() => browserAccountServerOrigin(), []);
   const publicApiOrigin = useMemo(() => selectedAccountOrigin ?? resolveCanonicalPublicAppOrigin(), [selectedAccountOrigin]);
@@ -373,16 +377,17 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
   );
 
   if (isStandaloneServer()) {
-    return isOpen ? <main className="flex min-h-screen items-center justify-center bg-[#fbfbfc] p-5"><div className="w-full max-w-md"><AccountServerSettings loginOnly onSignedIn={email => onSuccess({authenticatedEmail:email})}/></div></main> : null;
+    return isOpen && embedded ? <AccountServerSettings loginOnly onSignedIn={email => onSuccess({authenticatedEmail:email})}/> : isOpen ? <main className="flex min-h-screen items-center justify-center bg-[#fbfbfc] p-5"><div className="w-full max-w-md"><AccountServerSettings loginOnly onSignedIn={email => onSuccess({authenticatedEmail:email})}/></div></main> : null;
   }
 
   return (
     <SharedCompanyEmailLoginDialog
       isOpen={isOpen}
       title="Login"
-      emailPromptText={emailPromptText}
+      emailPromptText={embedded ? '' : emailPromptText}
       emailPlaceholder={emailPlaceholder}
       onRequestCode={requestEmailCode}
+      onGoogleSignIn={onGoogleSignIn}
       onVerifyCode={verifyEmailCode}
       onSuccess={payload => {
         onSuccess(payload as CompanyEmailLoginSuccessPayload | undefined);
@@ -390,13 +395,13 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       onDialogShown={() => {
         trackEvent('remote_chat_email_login_prompt_shown');
       }}
-      showHeader
+      showHeader={!embedded}
       showCloseButton={false}
       companyLogoSrc={companyLogoSrc}
       companyName={resolvedCompanyName}
       contextPanel={contextPanel}
-      className="w-full max-w-md"
-      contentClassName="px-4 py-4 sm:px-6 sm:py-6"
+      className={embedded ? "invitation-email-form" : "w-full max-w-md"}
+      contentClassName={embedded ? "p-0" : "px-4 py-4 sm:px-6 sm:py-6"}
       headerClassName="px-4 py-4 sm:px-6 sm:py-5"
     />
   );

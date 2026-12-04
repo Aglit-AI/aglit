@@ -11,6 +11,7 @@ import { isElectronDesktopContext } from '../../../config/electron-desktop-conte
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { p1_chatTools } from '../../../generated/tool-client';
 import { Dialog } from '../../Dialog';
+import { uiText } from '../../layouts/typography';
 import { navigateWithinApp } from '../../../utils/appNavigation';
 import { EXPAND_DEVICE_DESKTOP_EVENT } from '../../../utils/deviceViewLaunchIntent';
 import { AgentSettingsDeviceContext } from '../../settings/agent-settings-action';
@@ -275,7 +276,7 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
     catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not save chat model settings.'); }
     finally { setSaving(false); }
   };
-  const selectClass = 'block w-full min-w-0 rounded-md border border-neutral-300 bg-white px-2 py-1.5 text-sm text-neutral-950 disabled:opacity-60';
+  const selectClass = `block w-full min-w-0 rounded-md border border-neutral-300 bg-white px-2 py-1.5 ${uiText.body} text-neutral-950 disabled:opacity-60`;
   const selectModel = (nextKey: string) => {
     const selected = options.find(option => option.key === nextKey);
     if (selected?.available) {
@@ -317,14 +318,14 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
       if (group) group.push(entry); else providerGroups.set(heading, [entry]);
     }
     const secondaryText = 'text-[var(--aglit-color-secondary)]';
-    const rowClass = 'flex min-h-9 w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-[var(--aglit-color-raised)] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 disabled:opacity-50';
-    return <div className="text-sm" aria-busy={saving}>
+    const rowClass = `flex min-h-9 w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left ${uiText.control} hover:bg-[var(--aglit-color-raised)] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 disabled:opacity-50`;
+    return <div aria-busy={saving}>
       <div className="border-b border-[var(--aglit-line-soft)] p-1.5" role="group" aria-label="Model">
         {models.size > 7 ? <label className={`mx-2 my-1 flex items-center gap-2 border-b border-[var(--aglit-line-soft)] py-1.5 ${secondaryText}`}>
           <Search size={14} aria-hidden="true" />
           <input type="search" aria-label="Search models" placeholder="Search models" value={query}
             onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }}
-            className="w-full min-w-0 bg-transparent text-xs text-current outline-none placeholder:text-[var(--aglit-color-secondary)] focus-visible:ring-1 focus-visible:ring-ring" />
+            className={`w-full min-w-0 bg-transparent ${uiText.control} text-current outline-none placeholder:text-[var(--aglit-color-secondary)] focus-visible:ring-1 focus-visible:ring-ring`} />
         </label> : null}
         <div ref={modelList} className="max-h-[min(14rem,25dvh)] overflow-y-auto overscroll-contain">
           {forReassignment && <button type="button" className={rowClass} disabled={disabled || saving} aria-pressed={!value?.chatModel}
@@ -334,10 +335,10 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
           </button>}
           {selectedUnavailable && !search ? <div className={`${rowClass} ${secondaryText}`}>
             <span className="min-w-0 flex-1 truncate">{value?.chatModel}</span>
-            <span className="shrink-0 text-xs">{loading ? 'Checking…' : 'Unavailable'}</span>
+            <span className={`shrink-0 ${uiText.caption}`}>{loading ? 'Checking…' : 'Unavailable'}</span>
           </div> : null}
           {[...providerGroups].map(([heading, entries]) => <div key={heading} role="group" aria-label={heading}>
-            <p className={`px-2 pb-0.5 pt-2 text-[11px] font-medium uppercase tracking-wide ${secondaryText}`}>{heading}</p>
+            <p className={`px-2 pb-0.5 pt-2 ${uiText.caption} font-medium ${secondaryText}`}>{heading}</p>
             {entries.map(([id, choices]) => <button type="button" key={id} className={rowClass.replace('min-h-9', 'min-h-8').replace('py-1.5', 'py-1')}
               aria-pressed={!selectedUnavailable && selectedModelKey === id} disabled={disabled || saving} onClick={() => {
                 if (selectedModelKey === id && selectedAccount) { onSelectionComplete?.(); return; }
@@ -349,35 +350,35 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
               <Check size={15} className={`shrink-0 ${!selectedUnavailable && selectedModelKey === id ? '' : 'invisible'}`} aria-hidden="true" />
             </button>)}
           </div>)}
-          {search && !visibleModels.length ? <p className={`px-2 py-3 text-xs ${secondaryText}`}>No matching models.</p> : null}
+          {search && !visibleModels.length ? <p className={`px-2 py-3 ${uiText.caption} ${secondaryText}`}>No matching models.</p> : null}
         </div>
-        {catalogNotice !== undefined ? <p role="status" className={`min-h-7 truncate px-2 py-1.5 text-xs ${secondaryText}`}>{catalogNotice}</p> :
-          status ? <div className={`px-2 py-1.5 text-xs ${secondaryText}`}>{status}</div> : !models.size ? <p role="status" className={`px-2 py-1.5 text-xs ${secondaryText}`}>No available models.</p> : null}
+        {catalogNotice !== undefined ? <p role="status" className={`min-h-7 truncate px-2 py-1.5 ${uiText.caption} ${secondaryText}`}>{catalogNotice}</p> :
+          status ? <div className={`px-2 py-1.5 ${uiText.caption} ${secondaryText}`}>{status}</div> : !models.size ? <p role="status" className={`px-2 py-1.5 ${uiText.caption} ${secondaryText}`}>No available models.</p> : null}
       </div>
       {showReasoning ? <div className="border-t border-[var(--aglit-line-soft)] px-3 py-2" role="group" aria-label="Reasoning effort">
-        <p className={`mb-1 text-xs ${secondaryText}`}>Reasoning effort</p>
+        <p className={`mb-1 ${uiText.caption} font-medium ${secondaryText}`}>Reasoning effort</p>
         <div className="flex gap-0.5 overflow-x-auto whitespace-nowrap">
           {PROVIDER_REASONING_EFFORTS.map(effort => {
             const selected = currentEffort === effort;
             return <button type="button" key={effort} aria-pressed={selected} disabled={disabled || saving} onClick={() => selectEffort(effort)}
-              className={`min-h-8 shrink-0 rounded-md px-1.5 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 disabled:opacity-50 ${selected ? 'bg-[var(--aglit-color-raised)] font-medium' : `${secondaryText} hover:bg-[var(--aglit-color-raised)]`}`}>
+              className={`min-h-8 shrink-0 rounded-md px-1.5 ${uiText.caption} focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 disabled:opacity-50 ${selected ? 'bg-[var(--aglit-color-raised)] font-medium' : `${secondaryText} hover:bg-[var(--aglit-color-raised)]`}`}>
               {effortLabel(effort)}
             </button>;
           })}
         </div>
       </div> : null}
-      {!forReassignment && accounts?.length ? <details className="px-3 py-2 text-xs">
+      {!forReassignment && accounts?.length ? <details className={`px-3 py-2 ${uiText.caption}`}>
         <summary className="cursor-pointer text-[var(--aglit-color-secondary)]">Advanced</summary>
         {!forReassignment && accounts && accounts.length > 0 ? <label className="mt-2 flex items-center gap-2">
           <span className={secondaryText}>Account</span>
-          <select className="min-w-0 flex-1 rounded-md border border-[var(--aglit-line-soft)] bg-transparent px-2 py-1 text-sm text-current" value={preferredAccount?.key ?? ''}
+          <select className={`min-w-0 flex-1 rounded-md border border-[var(--aglit-line-soft)] bg-transparent px-2 py-1 ${uiText.control} text-current`} value={preferredAccount?.key ?? ''}
             disabled={disabled || saving} onChange={event => selectModel(event.target.value)}>
             {!preferredAccount ? <option value="" disabled>Account Pool</option> : null}
             {accounts.map(option => <option key={option.key} value={option.key}>{option.pool && poolCount === 1 ? 'Account Pool' : option.accountName}</option>)}
           </select>
         </label> : null}
       </details> : null}
-      {error ? <p role="alert" className="px-3 pb-2 text-xs text-red-600">{error}</p> : null}
+      {error ? <p role="alert" className={`px-3 pb-2 ${uiText.caption} text-red-600`}>{error}</p> : null}
       <div className="border-t border-[var(--aglit-line-soft)] p-1.5">
         <button type="button" className={rowClass} disabled={disabled || saving} onClick={onAddModels}>
           <Plus size={15} aria-hidden="true" /> Add accounts or models
@@ -464,7 +465,7 @@ export function ChatModelPicker({ compact = false, inline = false, modelOnly = f
     {compact ? leadingControl : null}
     <button ref={trigger} type="button" disabled={props.disabled} aria-expanded={open}
       aria-label={`${props.forReassignment ? 'Reassignment' : 'Chat'} model and reasoning effort: ${label}`} title={label}
-      className={`flex items-center gap-1 whitespace-nowrap rounded-md text-xs font-medium text-current focus-visible:outline focus-visible:outline-2 ${compact || inline ? 'h-8 min-w-0 max-w-52 border border-[var(--aglit-line-soft)] bg-white px-2 shadow-sm hover:bg-neutral-100 aria-expanded:bg-neutral-100 dark:bg-neutral-900 dark:hover:bg-neutral-800 dark:aria-expanded:bg-neutral-800' : 'h-10 max-w-36 px-1 hover:bg-neutral-500/10 aria-expanded:bg-neutral-500/10'}`}
+      className={`flex items-center gap-1 whitespace-nowrap rounded-md ${uiText.caption} font-medium text-current focus-visible:outline focus-visible:outline-2 ${compact || inline ? 'h-8 min-w-0 max-w-52 border border-[var(--aglit-line-soft)] bg-white px-2 shadow-sm hover:bg-neutral-100 aria-expanded:bg-neutral-100 dark:bg-neutral-900 dark:hover:bg-neutral-800 dark:aria-expanded:bg-neutral-800' : 'h-10 max-w-36 px-1 hover:bg-neutral-500/10 aria-expanded:bg-neutral-500/10'}`}
       onPointerDown={compact ? event => { if (event.button === 0) event.preventDefault(); } : undefined}
       onClick={() => {
         // Accounts signed in on that computer since the last read (e.g. after the

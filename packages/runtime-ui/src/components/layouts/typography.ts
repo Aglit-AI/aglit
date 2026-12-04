@@ -1,3 +1,11 @@
+export const uiText = {
+  caption: 'text-xs',
+  control: 'text-[0.8125rem] leading-[1.125rem]',
+  body: 'text-sm',
+  heading: 'text-base',
+  title: 'text-lg',
+} as const;
+
 // Typography utility classes for consistent styling across all tab components
 
 export const typography = {
@@ -8,10 +16,10 @@ export const typography = {
   section: 'space-y-6',
 
   // Main section headers (with icons)
-  sectionHeader: 'text-lg font-semibold text-slate-100 mb-4 flex items-center gap-2',
+  sectionHeader: `${uiText.title} font-semibold text-slate-100 mb-4 flex items-center gap-2`,
 
   // Subsection headers (without icons)
-  subsectionHeader: 'text-base font-medium text-slate-100 mb-3',
+  subsectionHeader: `${uiText.heading} font-medium text-slate-100 mb-3`,
 
   // Field labels (left side of key-value pairs)
   fieldLabel: 'text-sm font-medium text-slate-400',
@@ -44,10 +52,10 @@ export const typography = {
   },
 
   // Body text
-  body: 'text-sm text-slate-300',
+  body: `${uiText.body} text-slate-300`,
 
   // Small text (descriptions, help text)
-  small: 'text-xs text-slate-400',
+  small: `${uiText.caption} text-slate-400`,
 
   // Large values (for metrics, counts)
   largeValue: 'text-2xl font-semibold text-slate-100',

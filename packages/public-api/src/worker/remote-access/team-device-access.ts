@@ -1,4 +1,5 @@
 import type { Context } from 'hono';
+import { isTeamRole, type TeamRole } from '@aglit-ai/types';
 import { enrolledComputerIdentity, type ComputerIdentityEnv } from '../computer-identity';
 import { teamDefinition, teamsForDevice, teamsForEmail, type TeamDefinition } from '../team-access-catalog';
 import { requestTeamPolicy, type TeamAccessEnv } from '../team-access-state';
@@ -22,22 +23,29 @@ export async function currentSharedDeviceTeam(env: TeamAccessEnv, source: OwnedE
 }
 
 /** Both current membership and the computer's current account owner must match. */
-export async function authorizedDevicesInTeam(env: Env, team: TeamDefinition, deviceIds: string[], email: string): Promise<Set<string>> {
-  const allowed = new Set<string>();
+async function authorizedDeviceRolesInTeam(env: Env, team: TeamDefinition, deviceIds: string[], email: string): Promise<Map<string, TeamRole>> {
+  const allowed = new Map<string, TeamRole>();
   const ids = deviceIds.filter(id => team.deviceIds.includes(id));
   for (let offset = 0; offset < ids.length; offset += 50) {
     const batch = ids.slice(offset, offset + 50);
-    const result = await requestTeamPolicy<{ authorizedDeviceIds: string[] }>(env, team, {
+    const result = await requestTeamPolicy<{ authorizedDeviceIds: string[]; role?: TeamRole }>(env, team, {
       action: 'authorize_devices', email, deviceIds: batch,
     });
     if (!Array.isArray(result.authorizedDeviceIds) || result.authorizedDeviceIds.some(id => !batch.includes(id)))
       throw new Error('Invalid team authorization response');
+    if (!result.authorizedDeviceIds.length) continue;
+    if (!isTeamRole(result.role)) throw new Error('Missing authorized team role');
+    const role = result.role;
     for (let start = 0; start < result.authorizedDeviceIds.length; start += 20) {
       const identities = await Promise.all(result.authorizedDeviceIds.slice(start, start + 20).map(id => enrolledComputerIdentity(env, id)));
-      for (const identity of identities) if (identity && identity.ownerUserId === team.ownerUserId) allowed.add(identity.deviceId);
+      for (const identity of identities) if (identity && identity.ownerUserId === team.ownerUserId) allowed.set(identity.deviceId, role);
     }
   }
   return allowed;
+}
+
+export async function authorizedDevicesInTeam(env: Env, team: TeamDefinition, deviceIds: string[], email: string): Promise<Set<string>> {
+  return new Set((await authorizedDeviceRolesInTeam(env, team, deviceIds, email)).keys());
 }
 
 export async function resolveSquadCreationScope(context: Context, env: Env, selectedTeamId: string) {
@@ -79,24 +87,32 @@ export async function authorizedTeamDeviceIds(env: Env, deviceIds: string[], ema
 export function createRequestTeamAccess(env: Env, email: string) {
   let teams: Promise<TeamDefinition[]> | undefined;
   const readTeams = () => teams ??= teamsForEmail(env, email);
-  const decisions = new Map<string, Promise<Set<string>>>();
+  const decisions = new Map<string, Promise<Map<string, TeamRole>>>();
+  const roles = new Map<string, TeamRole>();
   const authorize = (team: TeamDefinition, ids: string[]) => {
     const missing = ids.filter(id => team.deviceIds.includes(id) && !decisions.has(JSON.stringify([team.teamId, id])));
     if (missing.length) {
-      const pending = authorizedDevicesInTeam(env, team, missing, email);
+      const pending = authorizedDeviceRolesInTeam(env, team, missing, email);
       for (const id of missing) decisions.set(JSON.stringify([team.teamId, id]), pending);
     }
-    return Promise.all(ids.map(async id => decisions.has(JSON.stringify([team.teamId, id])) &&
-      (await decisions.get(JSON.stringify([team.teamId, id]))!).has(id)));
+    return Promise.all(ids.map(async id => (await decisions.get(JSON.stringify([team.teamId, id])))?.get(id)));
   };
   return {
     teams: readTeams,
+    role: (deviceId: string) => roles.get(deviceId),
     async devices(ids: string[]): Promise<Set<string>> {
       const allowed = new Set<string>();
       if (!email.trim()) return allowed;
       for (const team of await readTeams()) {
         const results = await authorize(team, ids);
-        ids.forEach((id, index) => { if (results[index]) allowed.add(id); });
+        ids.forEach((id, index) => {
+          const role = results[index];
+          if (!role) return;
+          const previous = roles.get(id);
+          if (previous && previous !== role) throw new Error('Conflicting team roles for computer');
+          roles.set(id, role);
+          allowed.add(id);
+        });
       }
       return allowed;
     },

@@ -595,14 +595,14 @@ function aglit { & "$guest\host-transport-v1\node.exe" "$guest\cli-installation\
 ```sh
 aglit init --auth-provider email --account OWNER_EMAIL --anywhere-access
 aglit access status --json
-aglit teams init --name "Operations" --json
-aglit teams invite MEMBER_EMAIL --team TEAM_ID
+aglit teams list
 ```
 
 Enter the emailed code in the terminal. Approve Anywhere Access in the guest's
 system dialog when it appears. The Desktop runtime stays in the background.
-Use the team ID that the CLI returns. If device verification is required,
-follow the existing one-time code flow in [Teams](#teams).
+Sign in to Aglit on your own device and open Teams to create a team, move the
+computer, or invite a member. If device verification is required, follow the
+existing one-time code flow in [Teams](#teams).
 
 These commands manage VMs in the direct Desktop catalog. Store-created Mini
 Computers still use their existing app while their migration is qualified.
