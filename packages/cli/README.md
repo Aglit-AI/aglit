@@ -100,9 +100,10 @@ displays **Enter iPhone Passcode for “XCTest”** with **Enable UI Automation*
 enter the passcode directly on the phone while that prompt is open. Once it
 closes, try a new harmless tap and verify the phone responds. If the prompt keeps
 returning, have the host administrator check the USB developer tunnel and
-WebDriverAgent session for that phone. Aglit can reuse a healthy session
-across viewer reconnects. iOS can require fresh approval after a phone restart,
-a lost USB connection, or the end of its automation session.
+WebDriverAgent session for that phone. Aglit keeps a healthy control session
+available while idle and across viewer reconnects. iOS can require fresh
+approval after a phone restart, a lost USB connection, or the end of its
+automation session.
 
 #### Android
 

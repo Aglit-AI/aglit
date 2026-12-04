@@ -62,7 +62,6 @@ class AppiumIphoneBackend {
   constructor(options) {
     this.now = options.now || Date.now;
     this.bootstrapWda = options.bootstrapWda;
-    this.retainWdaRunner = options.retainWdaRunner;
     this.fetch = options.fetch || fetch;
     this.sessions = new Map();
     this.startPromises = new Map();
@@ -469,7 +468,6 @@ class AppiumIphoneBackend {
   retainVerifiedSession(udid, session, status) {
     if (this.sessions.get(udid) !== session || !session.wdaSessionId ||
         status?.sessionId !== session.wdaSessionId) return false;
-    this.retainWdaRunner?.(udid);
     this.sessionsWithUnavailableTransport.delete(session);
     return true;
   }
