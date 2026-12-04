@@ -256,7 +256,9 @@ async function main() {
         cwd: path.dirname(__dirname), stdio: 'inherit', windowsHide: true,
       });
     }
-    if (process.env.AGLIT_PIPELINE_DESKTOP_RELEASE_SNAPSHOT === '1') {
+    // Mac Staging and verification use the source-bound build receipt in the
+    // reusable lane. Older supervisors can still send the snapshot flag.
+    if (platform === 'win' && process.env.AGLIT_PIPELINE_DESKTOP_RELEASE_SNAPSHOT === '1') {
       if (!process.env.AGLIT_PIPELINE_RESULT_FILE || receiptCustody.sourceHead(root) !== source)
         throw Error('Original Desktop Pipeline build result context required for snapshot');
       const snapshot = await require('../../../scripts/deploy/pipeline-release-snapshot.cjs').sealPipelineBuild({

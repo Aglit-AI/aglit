@@ -510,7 +510,11 @@ export class AndroidTool extends BaseTool {
       const keycode = ANDROID_KEYCODES[rawButton] || (/^\d+$/.test(rawButton) ? rawButton : null);
       if (!keycode) throw new Error(`Unsupported Android button: ${rawButton}`);
       const longPress = typeof args.duration === 'number' && args.duration >= 0.5;
-      await this.shellInput(serial, ['keyevent', ...(longPress ? ['--longpress'] : []), keycode]);
+      const count = keycode === '67' && Number.isInteger(args.repeat)
+        ? Math.min(32, Math.max(1, args.repeat))
+        : 1;
+      await this.shellInput(serial, ['keyevent', ...(longPress ? ['--longpress'] : []),
+        ...Array<string>(longPress ? 1 : count).fill(keycode)]);
       return { serial, button: rawButton, keycode: Number(keycode), longPress };
     }
     if (action === 'source') {
