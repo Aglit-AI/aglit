@@ -99,7 +99,7 @@ async function transferComputer(command, argument, values, control, ui) {
       throw Error('Use aglit teams transfer request --source-team SOURCE_TEAM_ID --team DESTINATION_TEAM_ID.');
     const result = await control(command, { sourceTeamId: values['source-team'], targetTeamId: values.team });
     ui.result(result);
-    ui.finish('Give the request ID to the source team owner for approval');
+    ui.finish('Give the receipt to the source team owner. They approve it in Teams from their personal browser.');
     return;
   }
   if (command === 'team-transfer-approve') {
@@ -119,7 +119,7 @@ async function transferComputer(command, argument, values, control, ui) {
   if (!current.email || !deviceId(current.deviceId)) throw Error('Sign in as the destination owner on the original computer.');
   // Check the approved directory assignment before enabling remote access.
   const catalog = await control('teams');
-  const target = catalog.teams?.find(team => team.teamId === values.team && team.canManageDevices &&
+  const target = catalog.teams?.find(team => team.teamId === values.team &&
     team.agents.some(agent => agent.deviceId === current.deviceId));
   if (catalog.partial || !target) throw Error('The source team owner must approve this computer’s transfer first.');
   if (!current.enabled) await ui.step('Enable Anywhere Access', () => control('enable', { requireTwoFactor: 'true' }));

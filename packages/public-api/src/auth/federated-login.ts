@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { UserInformationService } from '../core/services/user-information-service';
-import { createAuthorizationService } from '../services/authorization-service';
+import { createAuthorizationService, type SessionPrincipal } from '../services/authorization-service';
 import { accountPasskeyPolicy, type PasskeyEnv } from '../services/passkey-service';
 import { provisionLoginTeam } from '../worker/team-access-catalog';
 import type { TeamAccessEnv } from '../worker/team-access-state';
@@ -20,7 +20,7 @@ export type FederatedLoginEnv = DeploymentEnv & PasskeyEnv & TeamAccessEnv & {
 /** The issuer/subject pair owns the account. Email never links an OIDC identity
  * to a preexisting account or grants device/team membership. */
 export async function completeFederatedLogin(
-  env: FederatedLoginEnv, identity: AccountAuthIdentity, persistentNative = false
+  env: FederatedLoginEnv, identity: AccountAuthIdentity, persistentNative = false, principal: SessionPrincipal | null = 'human'
 ) {
   const policy = deploymentPolicy(env);
   if (!policy.selfHosted || identity.provider !== 'oidc' || !identity.authority) throw new AuthProviderError('invalid_federated_identity');
@@ -52,7 +52,7 @@ export async function completeFederatedLogin(
   const auth = createAuthorizationService(env);
   const expires = Math.min(Date.now() + 3600000, (identity.tokenExpiresAt ?? 0) * 1000);
   if (expires <= Date.now()) throw new AuthProviderError('identity_expired');
-  const session = await auth.createSession(user, { persistentNative });
+  const session = await auth.createSession(user, { persistentNative, principal: principal ?? undefined });
   await provisionLoginTeam(env, session);
   if (!persistentNative) session.expiresAt = new Date(expires).toISOString();
   return { auth, session, cookieValue: auth.toSessionCookieValue(session), maxAge: Math.max(1, Math.floor((expires-Date.now())/1000)) };

@@ -8,7 +8,7 @@ import type { TeamAccessEnv } from './team-access-state';
 
 type Env = TeamAccessEnv & ComputerIdentityEnv & { USER_TUNNELS?: KVNamespace };
 const id = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(value);
-type Computer = { deviceId: string; deviceName: string; enabled?: boolean;
+type Computer = { deviceId: string; deviceName: string; employeeId?: string; enabled?: boolean;
   agentEmailBoxes?: Array<{ employeeId?: string; emailAlias?: string; actualEmail?: string }> };
 
 /** Called only with a consolidated human principal. All body values are untrusted selectors. */
@@ -37,7 +37,7 @@ export async function setupAccountTeam(env: Env, actor: TeamDirectoryActor, inpu
   }
   const manager = computers.find(device => device.deviceId === body.managerDeviceId)!;
   const employeeId = body.managerEmployeeId;
-  if (!employeeId || !manager.deviceName) throw new TeamPolicyError('Registered team manager identity unavailable', 409);
+  if (!manager.deviceName || (manager.employeeId !== employeeId && !manager.agentEmailBoxes?.some(box => box.employeeId === employeeId))) throw new TeamPolicyError('Registered team manager identity unavailable', 409);
   const existing = body.teamId ? await teamDefinition(env, body.teamId as string) : undefined;
   if (existing?.kind === 'personal') throw new TeamPolicyError('Personal Team is assigned by computer registration', 409);
   if (!existing && body.teamName.trim().toLowerCase() === 'personal team') throw new TeamPolicyError('Personal Team is reserved for the account default', 409);

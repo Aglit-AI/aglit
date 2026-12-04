@@ -890,6 +890,7 @@ export interface GeneratedPublicApiRoutes {
   "providerId": string;
   "codeChallenge": string;
   "browserSession"?: boolean;
+  "computerId"?: string;
 };
     output: {
   "requestId": string;
@@ -1911,7 +1912,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["provider","authorizationCode","accessToken","loginIdentityToken","redirectUri","oauthClientId","oauthCredentialSource","identityToken","firstName","lastName","oauthToken","oauthVerifier","oauthTokenSecret","codeVerifier"],
+    requestBodyKeys: ["computerId","connectGoogleWorkspace","provider","authorizationCode","accessToken","loginIdentityToken","redirectUri","oauthClientId","oauthCredentialSource","identityToken","firstName","lastName","oauthToken","oauthVerifier","oauthTokenSecret","codeVerifier"],
   },
   '/users/me': {
     pathTemplate: '/users/me',
@@ -2223,7 +2224,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'root',
     responseKind: 'json',
-    requestBodyKeys: ["email","code"],
+    requestBodyKeys: ["computerId","email","code"],
   },
   '/auth/native/browser-session': {
     pathTemplate: '/auth/native/browser-session',
@@ -2247,7 +2248,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'root',
     responseKind: 'json',
-    requestBodyKeys: ["providerId","codeChallenge","browserSession"],
+    requestBodyKeys: ["providerId","codeChallenge","browserSession","computerId"],
   },
   '/auth/passkeys/complete': {
     pathTemplate: '/auth/passkeys/complete',

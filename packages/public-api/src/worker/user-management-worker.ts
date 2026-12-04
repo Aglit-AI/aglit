@@ -1,3 +1,4 @@
+import { isComputerId, type SessionPrincipal } from '../services/authorization-service';
 import { validateWebHandoff, issueWebHandoff, redeemWebHandoff, cancelWebHandoff } from '../auth/desktop-web-handoff';
 import { isDeviceDirectoryInventory } from '@aglit-ai/types/device-registration';
 import type { NativeBuiltinContext } from '../auth/native-builtin-context';
@@ -8,7 +9,7 @@ import { accountPasskeyPolicy, accountSessionCutoff, listActiveAccountSessions, 
 import { summarizeClientEdgeLocation } from './remote-access/client-edge-location';
 import { EmailLoginError, requestEmailLoginChallengeCode, verifyEmailLoginChallengeCode, normalizeEmailAddress, isValidEmailLoginCode } from './email-login-shared';
 import { enrolledComputerIdentity, isProjectPhoneDeviceId } from './computer-identity';
-import { getTeamManagementActor } from './team-management-access';
+import { getTeamManagementActor, hasHumanAccountSession } from './team-management-access';
 import { isDeviceHeartbeat } from './device-telemetry';
 import { accountLoginAllowed } from './account-login-access';
 import { createPublicKey, createHash } from 'node:crypto';
@@ -39,7 +40,6 @@ import {
 import {
   type APNsEnvironment,
   CreateUserWithOAuthRequest,
-  CreateUserWithOAuthResponse,
   PushNotificationPayload,
   RegisteredPushDevice,
   UpdateUserRequest,
@@ -136,6 +136,7 @@ type AuthContext = {
   subject: AuthenticatedContextUser;
   isImpersonating: boolean;
   source: 'session' | 'oauth-token' | 'spoof-token' | 'model-proxy-token';
+  principal?: SessionPrincipal;
 };
 
 type Variables = {
@@ -261,6 +262,17 @@ app.use('*', async (c, next) => {
 });
 
 const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+function accountLoginProfile(user: User) {
+  const {
+    googleAccessToken: _googleAccess, googleRefreshToken: _googleRefresh,
+    appleAccessToken: _appleAccess, appleRefreshToken: _appleRefresh,
+    facebookAccessToken: _facebookAccess, xAccessToken: _xAccess, xRefreshToken: _xRefresh,
+    microsoftAccessToken: _microsoftAccess, microsoftRefreshToken: _microsoftRefresh,
+    ...profile
+  } = withoutAccountTrialPolicy(user);
+  return profile;
+}
 const SECURITY_HEADERS: Record<string, string> = {
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
   'Content-Security-Policy':
@@ -2600,6 +2612,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
           subject: authenticatedUser,
           isImpersonating: false,
           source: 'session',
+          principal: session.principal,
         },
         { sessionId, csrfToken: session.csrfToken }
       );
@@ -2667,6 +2680,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
           subject: authenticatedUser,
           isImpersonating: false,
           source: 'session',
+          principal: session.principal,
         },
         {
           sessionId: publicSessionId,
@@ -3469,7 +3483,9 @@ app.post('/auth/email/demo-eligibility', async c => {
 // POST /auth/email/verify-code - Verify one-time code and create a user session
 app.post('/auth/email/verify-code', async c => {
   try {
-    const requestBody = (await c.req.json().catch(() => ({}))) as { email?: string; code?: string };
+    const requestBody = (await c.req.json().catch(() => ({}))) as { email?: string; code?: string; computerId?: string };
+    if (requestBody.computerId !== undefined && !isComputerId(requestBody.computerId))
+      return c.json({ error: 'Invalid computer identity' }, 400);
     const normalizedEmail = normalizeEmailAddress(requestBody.email);
     const normalizedCode = typeof requestBody.code === 'string' ? requestBody.code.trim() : '';
 
@@ -3527,7 +3543,9 @@ app.post('/auth/email/verify-code', async c => {
       user = createResult.user;
     }
 
-    const session = await authService.createSession(user);
+    const session = await authService.createSession(user, {
+      principal: requestBody.computerId ? { computerId: requestBody.computerId } : 'human',
+    });
     const emailRefresh = await authService.createEmailSessionRefreshToken(session);
     await authService.storeSessionTokens(session.sessionId, {
       refreshToken: emailRefresh.refreshToken,
@@ -3549,7 +3567,7 @@ app.post('/auth/email/verify-code', async c => {
 
     return c.json(
       {
-        user: withoutAccountTrialPolicy(user),
+        user: accountLoginProfile(user),
         sessionId: authService.toSessionCookieValue(session),
         csrfToken: session.csrfToken,
         refreshToken: emailRefresh.refreshToken,
@@ -3583,11 +3601,16 @@ app.post('/create-with-oauth', async c => {
       oauthClientId?: string;
       oauthCredentialSource?: string;
       codeVerifier?: string;
+      computerId?: string;
+      connectGoogleWorkspace?: boolean;
     };
+    if (requestBody.computerId !== undefined && !isComputerId(requestBody.computerId))
+      return c.json({ error: 'Invalid computer identity' }, 400);
 
     const authService = c.get('authService');
     const userService = c.get('userService');
 
+    let verifiedMobileGoogleLogin = false;
     const verifyNative = async (): Promise<AccountAuthIdentity | Response> => {
     // Resolve user info based on provider
     let userEmail: string;
@@ -3769,6 +3792,12 @@ app.post('/create-with-oauth', async c => {
           );
         }
 
+        // An ID token obtained by refreshing a desktop/web grant is still
+        // reusable provider material. Only a distinct configured mobile client
+        // can provide management sign-in through the native ID-token flow.
+        verifiedMobileGoogleLogin = [c.env.GOOGLE_LOGIN_IOS_CLIENT_ID, c.env.GOOGLE_LOGIN_ANDROID_CLIENT_ID]
+          .some(clientId => !!clientId && clientId !== c.env.GOOGLE_LOGIN_CLIENT_ID &&
+            (googleUserInfo.loginAudience === clientId || googleUserInfo.loginAuthorizedParty === clientId));
         userEmail = googleUserInfo.email;
         verifiedEmail = googleUserInfo.verified_email === true;
         userId = googleUserInfo.id;
@@ -4561,11 +4590,24 @@ app.post('/create-with-oauth', async c => {
             : provider === 'microsoft'
               ? accessToken || user.microsoftAccessToken
               : accessToken || user.xAccessToken;
-    const session = await authService.createSession(user);
+    // A resource access token can preserve legacy app access, but only fresh
+    // provider sign-in can create a session with human management authority.
+    const googleAccessTokenExchange = provider === 'google' && !usedNativeGoogleLoginIdentityToken &&
+      Boolean(requestBody.accessToken);
+    const reusableGoogleProof = googleAccessTokenExchange ||
+      (usedNativeGoogleLoginIdentityToken && !verifiedMobileGoogleLogin);
+    const desktopCallback = Boolean(requestBody.redirectUri && URL.canParse(requestBody.redirectUri) &&
+      /^\/oauth\/(?:google|facebook|microsoft|x|apple)\/callback\/?$/.test(new URL(requestBody.redirectUri).pathname));
+    const computerId = c.env.__aglitNativeBuiltin?.computerId ?? requestBody.computerId;
+    const principal: SessionPrincipal | undefined = computerId ? { computerId }
+      : reusableGoogleProof || desktopCallback || c.env.__aglitNativeBuiltin?.browserSession === false ? undefined : 'human';
+    const session = await authService.createSession(user, { principal });
+    const returnProviderTokens = !googleAccessTokenExchange && (!computerId ||
+      (provider === 'google' && requestBody.connectGoogleWorkspace === true && Boolean(accessToken)));
     const nativeGoogleSessionRefresh = usedNativeGoogleLoginIdentityToken
       ? await authService.createEmailSessionRefreshToken(session)
       : null;
-    const effectiveRefreshToken =
+    const effectiveRefreshToken = googleAccessTokenExchange ? undefined :
       provider === 'google'
         ? nativeGoogleSessionRefresh?.refreshToken || refreshToken || user.googleRefreshToken
         : provider === 'apple'
@@ -4710,7 +4752,7 @@ app.post('/create-with-oauth', async c => {
     c.header('Set-Cookie', sessionCookie);
     c.header('Set-Cookie', csrfCookie, { append: true });
 
-    if (effectiveAccessToken) {
+    if (returnProviderTokens && effectiveAccessToken) {
       // httpOnly: false allows JavaScript to read the cookie for WebSocket auth
       // WebSocket connections can't use cookies directly in some environments,
       // so the client reads this cookie and passes it as a 'token' query param
@@ -4727,7 +4769,7 @@ app.post('/create-with-oauth', async c => {
       );
     }
 
-    if (effectiveRefreshToken) {
+    if (returnProviderTokens && effectiveRefreshToken) {
       const refreshTokenOptions = authService.getSecureCookieOptions({
         secure: isSecure,
         sameSite: 'Lax',
@@ -4740,7 +4782,7 @@ app.post('/create-with-oauth', async c => {
       );
     }
 
-    if (effectiveAccessTokenExpiresAt) {
+    if (returnProviderTokens && effectiveAccessTokenExpiresAt) {
       const expiresCookieOptions = authService.getSecureCookieOptions({
         secure: isSecure,
         sameSite: 'Lax',
@@ -4753,12 +4795,13 @@ app.post('/create-with-oauth', async c => {
       );
     }
 
-    const response: CreateUserWithOAuthResponse = {
-      user: withoutAccountTrialPolicy(user),
+    const response = {
+      user: accountLoginProfile(user),
       sessionId: authService.toSessionCookieValue(session),
       message: 'User authenticated successfully',
-      accessToken: effectiveAccessToken, // Include access token for desktop app
-      refreshToken: effectiveRefreshToken, // Include refresh token for automatic refresh
+      sessionExpiresAt: session.expiresAt,
+      accessToken: returnProviderTokens ? effectiveAccessToken : undefined,
+      refreshToken: returnProviderTokens ? effectiveRefreshToken : undefined,
       expiresIn: effectiveExpiresInSeconds, // Include token expiry for accurate session management
       accessTokenExpiresAt: effectiveAccessTokenExpiresAt,
       scopes,
@@ -4868,7 +4911,7 @@ app.post('/refresh-token', async c => {
         refreshToken: rotated.refreshToken,
         sessionExpiresAt: session.expiresAt,
         expiresIn: 24 * 60 * 60,
-        user: withoutAccountTrialPolicy(user),
+        user: accountLoginProfile(user),
       });
     }
 
@@ -5226,7 +5269,7 @@ app.post('/refresh-token', async c => {
       expiresIn: result.expiresIn,
       scopes: result.scopes,
       success: true,
-      user: user ? withoutAccountTrialPolicy(user) : user, // Retain public userId migration without internal trial policy.
+      user: user ? accountLoginProfile(user) : user, // Retain public userId migration without internal trial policy.
       ...(renewedSession ?? {}),
     });
   } catch (error) {
@@ -5436,6 +5479,8 @@ app.post('/telemetry', async c => {
 });
 
 const handleAccountDeletion = async (c: WorkerContext) => {
+  if (!hasHumanAccountSession(c))
+    return c.json({ error: 'Sign in on your own device to delete your account.' }, 403);
   try {
     const authenticatedUser = c.get('authenticatedUser');
     if (!authenticatedUser) {
@@ -5539,6 +5584,8 @@ app.post('/me/web-handoff', requireAuth, async c => {
     const sourceId = c.get('sessionId');
     const source = sourceId ? await auth.validateSession(sourceId) : null;
     if (!source) return c.json({ error: 'account_session_required' }, 401);
+    if (typeof source.principal === 'object' && source.principal.computerId !== body.deviceId)
+      return c.json({ error: 'device_not_authorized' }, 403);
     const sourceSessionId = source.sessionId;
     const ticket = await issueWebHandoff(c.env.AGLIT_ARTIFACTS, value, {
       origin, ownerId: user.id, sourceSessionId, email: source.email,
@@ -5615,9 +5662,9 @@ app.get('/me/session-transfer', requireAuth, async c => {
     return c.json({
       sessionId: authService.toBrowserTransferSessionCookieValue(session),
       csrfToken: session.csrfToken,
-      accessToken: tokens?.accessToken ?? null,
-      refreshToken: tokens?.refreshToken ?? null,
-      accessTokenExpiresAt: tokens?.expiresAt ?? null,
+      accessToken: session.principal === 'human' ? tokens?.accessToken ?? null : null,
+      refreshToken: session.principal === 'human' ? tokens?.refreshToken ?? null : null,
+      accessTokenExpiresAt: session.principal === 'human' ? tokens?.expiresAt ?? null : null,
     });
   } catch (error) {
     console.error('Session transfer payload error:', error);
@@ -5668,7 +5715,7 @@ async function revokeAccountSignIn(authService: AuthorizationService, sessionId:
 app.post('/me/sessions/logout', requireAuth, async c => {
   const context = c.get('authContext');
   const sessionToken = c.get('sessionId');
-  if (context?.source !== 'session' || context.isImpersonating || !sessionToken) {
+  if (context?.source !== 'session' || context.principal !== 'human' || context.isImpersonating || !sessionToken) {
     return c.json({ error: 'An account session is required' }, 403);
   }
   const authService = c.get('authService');
@@ -5850,6 +5897,8 @@ const registerRemoteAccess = async (c: any) => {
 
 // RESTful path for remote-access registration (mounted at /api/users)
 app.post('/me/remote-access', requireAuth, async c => {
+  if (!hasHumanAccountSession(c))
+    return c.json({ error: 'Use computer-scoped registration at /me/devices.' }, 403);
   try {
     return await registerRemoteAccess(c);
   } catch (error) {
@@ -5920,6 +5969,8 @@ const deregisterRemoteAccess = async (c: any) => {
 };
 
 app.delete('/me/remote-access', requireAuth, async c => {
+  if (!hasHumanAccountSession(c))
+    return c.json({ error: 'Use computer-scoped deregistration at /me/devices/:deviceId.' }, 403);
   try {
     return await deregisterRemoteAccess(c);
   } catch (error) {
@@ -6047,12 +6098,16 @@ app.post('/me/devices', requireAuth, clearSharedDeviceLists, async c => {
       );
     }
 
-    if (!getTeamManagementActor(c)) return c.json({ error: 'Verified owner account required' }, 403);
+    if (!getTeamManagementActor(c) || c.get('authContext')?.source !== 'session')
+      return c.json({ error: 'Verified account session required for computer registration' }, 403);
     if (!c.env.SCOPED_REMOTE_DEVICES) return c.json({ error: 'Device identity enrollment unavailable' }, 503);
     const body = (await c.req.json()) as Record<string, unknown>;
     if (!body || Array.isArray(body) || Object.keys(body).some(key =>
       !['deviceId', 'deviceName', 'employeeId', 'publicKey', 'appVersion', 'platform', 'specs', 'agentEmailBoxes', 'attachedDevices', 'enabled'].includes(key)))
       return c.json({ error: 'Invalid or unknown computer registration inputs' }, 400);
+    const principal = c.get('authContext')?.principal;
+    if (typeof principal === 'object' && principal.computerId !== body.deviceId)
+      return c.json({ error: 'Computer session registration scope mismatch' }, 403);
     if ((body.employeeId !== undefined && (typeof body.employeeId !== 'string' || !body.employeeId.trim() || body.employeeId.length > 128)) ||
         (body.attachedDevices !== undefined && !isDeviceDirectoryInventory(body.attachedDevices)) ||
         (body.enabled !== undefined && typeof body.enabled !== 'boolean') ||
@@ -6284,6 +6339,9 @@ app.delete('/me/devices/:deviceId', requireAuth, clearSharedDeviceLists, async c
 
     const rawDeviceId = c.req.param('deviceId');
     const deviceId = typeof rawDeviceId === 'string' ? rawDeviceId.trim() : '';
+    const principal = c.get('authContext')?.principal;
+    if (typeof principal === 'object' && principal.computerId !== deviceId)
+      return c.json({ error: 'Computer session registration scope mismatch' }, 403);
     if (!deviceId) {
       return c.json(
         {

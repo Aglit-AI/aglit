@@ -50,7 +50,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
   const root = scope.querySelector('#teams')!, message = scope.querySelector('#message')!;
   const current = () => isCurrent() && (scope instanceof Document || scope.host.isConnected);
   const { element: el, append, actionButton, confirmDialog: confirm, statusBadge, dialogFrame, dialogActions } = management();
-  const request = async (body?: unknown, routeOverride?: string) => {
+  const request = async (body?: unknown, routeOverride?: string, clearOnForbidden = true) => {
     const csrf = document.cookie.split(';').map(value => value.trim()).find(value => value.startsWith('aglit_csrf_token='));
     const route = routeOverride ?? accessRoute ?? (window as unknown as { teamManagementRoutes: Record<string, string> }).teamManagementRoutes.access;
     const headers = new Headers(authHeaders());
@@ -62,7 +62,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(body ? 45000 : 30000)]) : AbortSignal.timeout(body ? 45000 : 30000), headers,
       body: body ? JSON.stringify(body) : undefined });
     const data = await response.json() as { error?: string };
-    if (current() && (response.status === 401 || response.status === 403)) root.replaceChildren();
+    if (current() && (response.status === 401 || (response.status === 403 && clearOnForbidden))) root.replaceChildren();
     if (response.status === 401) throw Error('Sign in to manage your teams.');
     if (!response.ok) throw Error(data.error || 'Unable to load teams.');
     return data;
@@ -221,6 +221,72 @@ export async function teamManagementBrowser(management: typeof managementCompone
     };
     dialog.addEventListener('close', () => { poolCheck?.abort(); dialog.remove(); }, { once: true });
     dialog.showModal(); name.focus(); checkPool();
+  });
+
+  const approveTransfer = () => action('Approve a computer transfer', async () => {
+    const { dialog, content } = dialogFrame('Approve a computer transfer');
+    const form = el('form');
+    const input = (name: string, maxLength: number, type = 'text') => {
+      const label = el('label', name), field = el('input');
+      field.type = type;
+      field.required = true;
+      field.maxLength = maxLength;
+      field.autocomplete = 'off';
+      field.spellcheck = false;
+      append(label, field);
+      append(form, label);
+      return field;
+    };
+    const requestId = input('Request ID', 36);
+    const deviceId = input('Computer ID', 128);
+    const recipientEmail = input('Destination owner email', 254, 'email');
+    const fingerprint = input('Computer fingerprint', 64);
+    const withoutManager = el('input');
+    withoutManager.type = 'checkbox';
+    const managerLabel = el('label', ' Leave the source team without a manager if this computer manages it');
+    managerLabel.prepend(withoutManager);
+    const error = el('p');
+    error.setAttribute('role', 'alert');
+    const cancel = el('button', 'Cancel'), submit = el('button', 'Approve transfer', 'primary');
+    cancel.type = 'button';
+    cancel.onclick = () => dialog.close();
+    submit.type = 'submit';
+    append(form, managerLabel, error, dialogActions(cancel, submit));
+    append(content, el('p', 'Enter the CLI receipt details. Confirm the computer ID and fingerprint with the original computer before approving.'), form);
+    const dismiss = () => dialog.remove();
+    signal?.addEventListener('abort', dismiss, { once: true });
+    dialog.addEventListener('close', () => {
+      signal?.removeEventListener('abort', dismiss);
+      dismiss();
+    }, { once: true });
+    dialog.addEventListener('cancel', event => { if (submit.disabled) event.preventDefault(); });
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (!current() || submit.disabled) return;
+      error.textContent = '';
+      submit.disabled = cancel.disabled = true;
+      submit.textContent = 'Approving…';
+      try {
+        await request({
+          action: 'approve', requestId: requestId.value.trim(), deviceId: deviceId.value.trim(),
+          recipientEmail: recipientEmail.value.trim(), fingerprint: fingerprint.value.trim(),
+          leaveSourceWithoutManager: withoutManager.checked,
+        }, '/api/team/computer-transfer', false);
+        dialog.close();
+        if (current()) {
+          message.textContent = 'Transfer approved. Finish on the original computer.';
+          void load().catch(() => {});
+        }
+      } catch (failure) {
+        error.textContent = failure instanceof Error ? failure.message : 'Unable to confirm the transfer.';
+      } finally {
+        submit.disabled = cancel.disabled = false;
+        submit.textContent = 'Approve transfer';
+      }
+    };
+    append(scope instanceof Document ? scope.body : scope, dialog);
+    dialog.showModal();
+    requestId.focus();
   });
 
   const deviceSecurityControl = (team: Team) => {
@@ -405,10 +471,17 @@ export async function teamManagementBrowser(management: typeof managementCompone
     if (selectedId === null) {
       const managers = snapshot.partial ? [] : snapshot.teams
         .filter(team => isPersonalTeam(team) && team.canManageDevices).flatMap(team => team.agents.map(agent => ({ ...agent, teamId: team.teamId })));
-      const createButton = create(managers); createButton.className = 'primary team-create';
-      append(root, createButton, search);
+      if (snapshot.humanSession) {
+        const createButton = create(managers);
+        createButton.className = 'primary team-create';
+        append(root, createButton);
+        if (!snapshot.partial && snapshot.teams.some(team => team.canManageDevices)) append(root, approveTransfer());
+      } else {
+        append(root, el('p', 'Sign in to Aglit on your own phone or computer to manage teams.', 'team-dialog-note'));
+      }
+      append(root, search);
       if (snapshot.partial) { const warning = el('p', 'Some team policies could not be read. Refresh before making changes; missing teams do not mean nobody has access.'); warning.setAttribute('role', 'alert'); append(root, warning); }
-      if (!snapshot.teams.length) append(root, el('p', 'No teams yet. Create your first team.'));
+      if (!snapshot.teams.length) append(root, el('p', snapshot.humanSession ? 'No teams yet. Create your first team.' : 'No teams yet.'));
       const list = el('nav'); list.className = 'team-list'; list.setAttribute('aria-label', 'Teams');
       const rows: { node: HTMLElement; text: string }[] = [];
       for (const team of snapshot.teams) {

@@ -10,6 +10,8 @@ export type NativeGoogleFailure =
 /** Server-only context, never populated from request headers or JSON. */
 export type NativeBuiltinContext = {
   persistentSession?: boolean;
+  browserSession?: boolean;
+  computerId?: string;
   provider: 'google' | 'apple';
   codeVerifier?: string;
   nonce: string;

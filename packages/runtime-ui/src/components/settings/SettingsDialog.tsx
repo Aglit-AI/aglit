@@ -2826,6 +2826,9 @@ export const SettingsDialog = memo(function SettingsDialog({
         <Dialog isOpen onClose={onClose} maxWidth="xl" className="settings-appearance-dialog"
           title="Teams" headerIcon={<Users className="h-[18px] w-[18px]" />}
           contentScrollable={false} contentClassName="flex flex-col px-4 py-4 sm:px-6 sm:py-6">
+          <p className="mb-4 text-sm text-[var(--aglit-color-secondary)]">
+            People with access to a shared computer can use accounts left signed in. Sign out of Google and any other accounts you want to keep private.
+          </p>
           <ManagementSettings view="teams" />
         </Dialog>
       )}
