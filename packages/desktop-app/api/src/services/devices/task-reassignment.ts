@@ -278,7 +278,7 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
     try {
       await assertSource(storage, current);
       if (current.returning || current.resumeRunId || failedBeforeCommit) {
-        await returnFailedTaskReassignment(storage, current);
+        await returnTaskReassignmentToSource(storage, current);
         return;
       }
       await assertNoPendingApprovals(current.sourceSessionId, current.sourceEmployeeId);
@@ -403,7 +403,7 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
       // Return a failed transfer to its original owner now. A committed transfer
       // with unknown activation retains its fence until the destination answers.
       await writeTaskReassignment(storage.userDataPath, failed);
-      if (!failed.returning && !failed.resumeRunId && await returnFailedTaskReassignment(storage, failed)) return;
+      if (!failed.returning && !failed.resumeRunId && await returnTaskReassignmentToSource(storage, failed)) return;
       if (!failed.returning && !failed.resumeRunId && Date.now() - (failed.startedAt ?? failed.updatedAt) >= 3 * 60_000)
         void notifyTaskHandoff(storage, failed, 'overdue');
       throw error;
@@ -591,13 +591,31 @@ export async function abandonTaskReassignment(storage: FileStorageManager, taskI
 }
 
 /** Called under the source transfer's single-flight guard. */
-async function returnFailedTaskReassignment(storage: FileStorageManager, value: TrackedReassignment): Promise<boolean> {
+async function returnTaskReassignmentToSource(storage: FileStorageManager, value: TrackedReassignment): Promise<boolean> {
   await assertSource(storage, value);
   if (value.status === 'committed' && !value.returning) return false;
   if (value.resumeRunId) {
     await pruneReusedInMemoryProviderPidsForSession(value.sourceSessionId);
-    if (getResidentProviderInvocations().some(invocation => invocation.sessionId === value.sourceSessionId))
-      return true;
+    const residents = getResidentProviderInvocations().filter(invocation =>
+      invocation.sessionId === value.sourceSessionId);
+    if (residents.length) {
+      // Codex can keep a finished turn's process warm indefinitely. Retire only
+      // the verified idle native owner once its tool reply and history are safe.
+      if (residents.some(invocation => invocation.provider !== 'codex' ||
+          invocation.status !== 'stopped' || !invocation.awaitingUserMessage ||
+          invocation.pausedByUser || invocation.hasPendingApproval)) return true;
+      const native = await prepareNativeSessionHistory(storage, value.sourceEmployeeId, value.sourceSessionId);
+      if (!native.binding) return true;
+      await native.scope.assertCurrent();
+      const { ProviderProcessManagerService } = await import('../provider/provider-process-manager-service');
+      await container.resolve(ProviderProcessManagerService).retireIdleNativeHistoryOwner({
+        home: native.scope.originalCodexHome,
+        employeeId: value.sourceEmployeeId,
+        threadId: native.binding.threadId,
+      });
+      if (getResidentProviderInvocations().some(invocation => invocation.sessionId === value.sourceSessionId))
+        return true;
+    }
   }
   if (!value.returning) {
     try {
@@ -622,11 +640,20 @@ async function returnFailedTaskReassignment(storage: FileStorageManager, value: 
   if (task.status !== 'completed' && task.status !== 'cancelled') {
     if (value.resumeRunId) {
       const runtime = container.resolve(DurableTaskRuntimeStore);
+      const scheduler = container.resolve(TaskExecutionService);
       const run = await runtime.get(value.resumeRunId);
       if (!run || run.taskId !== task.id || run.sessionId !== value.sourceSessionId)
         throw Error('Original resume run identity changed');
-      if (run.state === 'paused' && !await container.resolve(TaskExecutionService).resumeTaskRun(task, run.id))
-        throw Error('Original task run has not resumed yet');
+      const resumed = run.state === 'paused'
+        ? await scheduler.resumeTaskRun(task, run.id, { deferTick: true }) : run;
+      if (!resumed) throw Error('Original task run has not resumed yet');
+      // A run parked before its first launch has attempt=0. Normal recovery skips
+      // it, so use the same exact-run launch path as a satisfied durable wait.
+      if (resumed.state === 'waiting') {
+        await scheduler.runTaskNow(task.id, {
+          triggerSource: 'manual', runtime: { runId: run.id, sessionId: value.sourceSessionId },
+        });
+      }
     } else if (value.originalStatus === 'active') {
       const scheduler = container.resolve(TaskExecutionService);
       const runtime = container.resolve(DurableTaskRuntimeStore);
