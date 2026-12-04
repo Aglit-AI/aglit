@@ -2,6 +2,7 @@ import type { DurableObjectState } from '@cloudflare/workers-types';
 import { TRANSFERRED_COMPUTER_ENROLLMENT, type TeamDefinition } from './team-access-catalog-shared';
 import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
 import { createHash } from 'node:crypto';
+import { isTeamInvitationUuid } from '@aglit-ai/types';
 import { AccountComputerTransfers } from './account-computer-transfers';
 
 export const personalTeamId = (ownerUserId: string) => `personal:${createHash('sha256').update(ownerUserId).digest('hex')}`;
@@ -14,12 +15,13 @@ export type TeamDirectoryOperation =
   | { action: 'rename'; actor: TeamDirectoryActor; teamId: string; teamName: string; expectedTeamName: string }
   | { action: 'retire'; teamId: string; actor: TeamDirectoryActor }
   | { action: 'get'; teamId: string }
+  | { action: 'invitation'; invitationId: string }
   | { action: 'device'; deviceId: string }
   | { action: 'list'; actor: TeamDirectoryActor }
   | { action: 'email'; email: string }
   | { action: 'save'; actor: TeamDirectoryActor; requestId: string; team: TeamDefinition; requirePersonal?: boolean }
   | { action: 'move_device'; actor: TeamDirectoryActor; sourceTeamId: string; teamId: string; deviceId: string; employeeId?: string }
-  | { action: 'index_members'; teamId: string; emails: string[] };
+  | { action: 'index_members'; teamId: string; emails: string[]; revision: number };
 
 /** A discovery directory. Every device or policy read still authorizes current membership. */
 export class AccountTeamDirectory {
@@ -37,16 +39,35 @@ export class AccountTeamDirectory {
     const sql = this.ctx.storage.sql;
     sql.exec('CREATE TABLE IF NOT EXISTS account_teams (team_id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, definition TEXT NOT NULL, request_id TEXT NOT NULL)');
     sql.exec('CREATE INDEX IF NOT EXISTS account_teams_owner ON account_teams(owner_user_id, team_id)');
+    sql.exec('CREATE TABLE IF NOT EXISTS account_team_invitation_ids (team_id TEXT PRIMARY KEY, invitation_id TEXT NOT NULL UNIQUE)');
     sql.exec('CREATE TABLE IF NOT EXISTS account_team_devices (team_id TEXT NOT NULL, device_id TEXT NOT NULL, PRIMARY KEY(team_id, device_id))');
     sql.exec('CREATE INDEX IF NOT EXISTS account_team_devices_device ON account_team_devices(device_id, team_id)');
     sql.exec('CREATE TABLE IF NOT EXISTS account_team_people (team_id TEXT NOT NULL, email TEXT NOT NULL, PRIMARY KEY(team_id, email))');
     sql.exec('CREATE INDEX IF NOT EXISTS account_team_people_email ON account_team_people(email, team_id)');
+    sql.exec('CREATE TABLE IF NOT EXISTS account_team_people_revisions (team_id TEXT PRIMARY KEY, revision INTEGER NOT NULL)');
     sql.exec('CREATE TABLE IF NOT EXISTS account_personal_teams (owner_user_id TEXT PRIMARY KEY, team_id TEXT NOT NULL UNIQUE)');
     sql.exec('CREATE TABLE IF NOT EXISTS account_team_create_requests (owner_user_id TEXT NOT NULL, request_id TEXT NOT NULL, team_id TEXT NOT NULL, selection TEXT NOT NULL, PRIMARY KEY(owner_user_id,request_id))');
     sql.exec('CREATE TABLE IF NOT EXISTS account_team_retirements (team_id TEXT PRIMARY KEY, removed_by TEXT NOT NULL, retired_at INTEGER NOT NULL)');
     sql.exec('CREATE TABLE IF NOT EXISTS account_retired_devices (device_id TEXT PRIMARY KEY, team_id TEXT NOT NULL)');
     sql.exec('CREATE TABLE IF NOT EXISTS account_retired_team_owners (team_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL)');
     this.initialized = true;
+  }
+  invitationId(teamId: string): string {
+    this.initialize();
+    const sql = this.ctx.storage.sql;
+    return this.ctx.storage.transactionSync(() => {
+      if (![...sql.exec('SELECT 1 FROM account_teams WHERE team_id = ?', teamId)].length)
+        throw Error('Team invitation unavailable');
+      const previous = [...sql.exec<{ invitation_id: string }>(
+        'SELECT invitation_id FROM account_team_invitation_ids WHERE team_id = ?', teamId
+      )][0];
+      if (previous) return previous.invitation_id;
+      const invitationId = isTeamInvitationUuid(teamId) ? teamId : crypto.randomUUID();
+      if (invitationId !== teamId && [...sql.exec('SELECT 1 FROM account_teams WHERE team_id = ?', invitationId)].length)
+        throw Error('Invitation UUID collision');
+      sql.exec('INSERT INTO account_team_invitation_ids(team_id,invitation_id) VALUES (?,?)', teamId, invitationId);
+      return invitationId;
+    });
   }
   retiredEnrollment(ownerId: string, deviceId: string, fingerprint?: string): string | null {
     this.initialize();
@@ -62,7 +83,7 @@ export class AccountTeamDirectory {
     const fields: Record<TeamDirectoryOperation['action'], string[]> = {
       login_personal: ['actor'], migrate_personal: ['actor', 'devices'], register_personal: ['actor', 'device'], retire: ['teamId', 'actor'], get: ['teamId'], device: ['deviceId'], email: ['email'], list: ['actor'],
       save: ['actor', 'requestId', 'team', 'requirePersonal'], move_device: ['actor', 'sourceTeamId', 'teamId', 'deviceId', 'employeeId'],
-      index_members: ['teamId', 'emails'], rename: ['actor', 'teamId', 'teamName', 'expectedTeamName'],
+      invitation: ['invitationId'], index_members: ['teamId', 'emails', 'revision'], rename: ['actor', 'teamId', 'teamName', 'expectedTeamName'],
     };
     if (!operation || typeof operation !== 'object' || !Object.hasOwn(fields, operation.action) ||
         Object.keys(operation).some(key => key !== 'action' && !fields[operation.action].includes(key)))
@@ -132,11 +153,14 @@ export class AccountTeamDirectory {
           sql.exec('INSERT INTO account_retired_devices(device_id,team_id) SELECT device_id,team_id FROM account_team_devices WHERE team_id = ?', teamId);
           sql.exec('DELETE FROM account_team_devices WHERE team_id = ?', teamId);
           sql.exec('DELETE FROM account_team_people WHERE team_id = ?', teamId);
+          sql.exec('DELETE FROM account_team_people_revisions WHERE team_id = ?', teamId);
           sql.exec('DELETE FROM account_teams WHERE team_id = ?', teamId);
         });
         return [];
       }
       case 'get': return read('SELECT definition FROM account_teams WHERE team_id = ?', operation.teamId);
+      case 'invitation':
+        return read('SELECT t.definition FROM account_team_invitation_ids i JOIN account_teams t ON t.team_id = i.team_id WHERE i.invitation_id = ?', operation.invitationId);
       case 'device': return read('SELECT t.definition FROM account_teams t JOIN account_team_devices d ON d.team_id = t.team_id WHERE d.device_id = ? ORDER BY t.team_id LIMIT 101', operation.deviceId);
       case 'rename': {
         const { actor, teamId, teamName, expectedTeamName } = operation;
@@ -190,11 +214,16 @@ export class AccountTeamDirectory {
       }
       case 'index_members': {
         const emails = [...new Set(operation.emails.map(value => value.trim().toLowerCase()))];
-        if (emails.length > 250) throw Error('Team directory member limit exceeded');
+        if (emails.length > 250 || !Number.isSafeInteger(operation.revision) || operation.revision < 0)
+          throw Error('Invalid team directory projection');
         this.ctx.storage.transactionSync(() => {
           if (!read('SELECT definition FROM account_teams WHERE team_id = ?', operation.teamId).length) return;
+          const previous = [...sql.exec<{ revision: number }>('SELECT revision FROM account_team_people_revisions WHERE team_id = ?', operation.teamId)][0];
+          if (previous && previous.revision >= operation.revision) return;
           sql.exec('DELETE FROM account_team_people WHERE team_id = ?', operation.teamId);
           for (const email of emails) sql.exec('INSERT INTO account_team_people(team_id,email) VALUES (?,?)', operation.teamId, email);
+          sql.exec('INSERT INTO account_team_people_revisions(team_id,revision) VALUES (?,?) ON CONFLICT(team_id) DO UPDATE SET revision=excluded.revision',
+            operation.teamId, operation.revision);
         });
         return [];
       }

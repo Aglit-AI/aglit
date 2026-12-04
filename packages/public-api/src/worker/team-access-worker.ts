@@ -1,12 +1,14 @@
-import { getAppBaseUrl } from './remote-access/http-security';
 import { Hono, type Context } from 'hono';
+import type { components } from '@aglit-ai/types/generated/public-api-types';
 
 import type { GmailSendEnv } from './gmail-send-service';
 import { GmailSendUncertainError, getGmailSendFromEmail, hasGmailSendCredentials, sendGmailRawMessage } from './gmail-send-service';
 import {
+  registeredTeamInvitationUrl,
   teamsForEmail,
   type TeamDefinition,
   teamDefinition,
+  teamDefinitionForInvitation,
   teamsForDevice,
 } from './team-access-catalog';
 import {
@@ -19,8 +21,8 @@ import {
   requestTeamTaskIds,
   type TeamTaskIdOperation,
 } from './team-access-state';
-import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
-import { authorizeHumanTeamAction } from './team-management-access';
+import { isTeamInvitationUuid, OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
+import { authorizeHumanTeamAction, getTeamManagementActor } from './team-management-access';
 import {
   type TeamNotificationMembershipEnv,
   syncTeamNotificationMembership,
@@ -43,6 +45,18 @@ type Environment = {
     authContext?: { isImpersonating?: boolean };
   };
 };
+type InvitationView = components['schemas']['PublicApiTeamInvitation'];
+type VerifiedInvitation = InvitationView & { administratorEmail?: string };
+
+async function publicInvitation(env: TeamInvitationEnv, result: VerifiedInvitation): Promise<InvitationView> {
+  const { administratorEmail, ...invitation } = result;
+  if (!administratorEmail || !env.USER_REGISTRY || !env.EMAIL_TO_USER_ID) return invitation;
+  const administrator = await new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID)
+    .getUserByEmail(administratorEmail).catch(() => null);
+  const name = [administrator?.firstName?.trim(), administrator?.lastName?.trim()].filter(Boolean).join(' ');
+  return name ? { ...invitation, administratorName: name.slice(0, 120) } : invitation;
+}
+
 const app = new Hono<Environment>();
 // Inherits the company app's consolidated default-deny authentication. Never trusts body roles/actor IDs.
 app.use('*', async (c, next) => {
@@ -88,12 +102,9 @@ export async function deliverTeamInvitation(
     } else {
       const senderEmail = getGmailSendFromEmail(env, '');
       if (!senderEmail) throw new Error('Public invitation sender is not configured. No device email was sent.');
-      await sendGmailRawMessage(
-        env,
-        // This is the configured public sender, exactly as for login codes.
-        // Employee Send-as aliases use the separate verified alias path.
-        buildTeamWelcomeEmail(team, claim.member, env.ENVIRONMENT, senderEmail, false, getAppBaseUrl(env)).raw
-      );
+      const invitationUrl = await registeredTeamInvitationUrl(env, team.teamId);
+      // This is the configured public sender, exactly as for login codes.
+      await sendGmailRawMessage(env, buildTeamWelcomeEmail(team, claim.member, invitationUrl, senderEmail, false).raw);
     }
   } catch (failure) {
     delivery = failure instanceof GmailSendUncertainError ? 'uncertain' : 'failed';
@@ -173,6 +184,34 @@ app.get('/me/team-invitations', async c => {
     if (invitation) invitations.push(invitation);
   }
   return c.json({ invitations });
+});
+app.get('/teams/:teamId/invitation', async c => {
+  const actor = getTeamManagementActor(c);
+  const teamId = c.req.param('teamId');
+  const team = actor && await teamDefinitionForInvitation(c.env, teamId);
+  if (!actor || !team) return c.json({ error: 'Invitation unavailable for this account' }, 403);
+  const invitation = await requestTeamPolicy<VerifiedInvitation>(c.env, team, { action: 'preview_invitation', email: actor.email });
+  return c.json(await publicInvitation(c.env, invitation));
+});
+app.post('/teams/:teamId/invite-link-request', async c => {
+  const denied = authorizeHumanTeamAction(c);
+  if (denied) return denied;
+  const actor = getTeamManagementActor(c);
+  if (!actor) return c.json({ error: 'Use your own team administrator account' }, 403);
+  const teamId = c.req.param('teamId');
+  const text = await c.req.text();
+  if (text.length > 160000) return c.json({ error: 'Invite-link policy too large' }, 400);
+  let body: Record<string, unknown> | null;
+  try { body = JSON.parse(text); } catch { return c.json({ error: 'Invalid invite-link policy' }, 400); }
+  if (!body || Object.keys(body).sort().join(',') !== 'enabled,expectedRevision,patterns' ||
+      typeof body.enabled !== 'boolean' || !Array.isArray(body.patterns) ||
+      typeof body.expectedRevision !== 'number')
+    return c.json({ error: 'Invalid invite-link policy' }, 400);
+  const team = /^[A-Za-z0-9._:-]{1,128}$/.test(teamId) && await teamDefinition(c.env, teamId);
+  if (!team) return c.json({ error: 'Team scope unavailable' }, 403);
+  return c.json(await requestTeamPolicy(c.env, team, { action: 'request_invite_link', email: actor.email,
+    inviteLink: { enabled: body.enabled, patterns: body.patterns, expectedRevision: body.expectedRevision },
+  }));
 });
 app.post('/teams/:teamId/task-ids', async c => {
   const body = await c.req.json().catch(() => null);
@@ -294,14 +333,16 @@ app.post('/teams/:teamId/accept', async c => {
     return c.json({ error: 'Accept using your own invited email account' }, 403);
   // No body-selected recipient or role; scanner GETs and navigation never mutate membership.
   if ((await c.req.text()).trim()) return c.json({ error: 'Acceptance takes no inputs' }, 400);
-  const team = await teamDefinition(c.env, c.req.param('teamId'));
+  const id = c.req.param('teamId');
+  const team = await (isTeamInvitationUuid(id) ? teamDefinitionForInvitation(c.env, id) : teamDefinition(c.env, id));
   if (!team) return c.json({ error: 'Forbidden' }, 403);
-  const result = await requestTeamPolicy(c.env, team, {
+  const result = await requestTeamPolicy<VerifiedInvitation>(c.env, team, {
     action: 'accept',
     email: c.get('authenticatedUser')!.email,
+    allowInviteLink: Boolean(getTeamManagementActor(c)),
   });
   await syncTeamNotificationMembership(c.env, team, c.get('authenticatedUser')!.email);
-  return c.json(result);
+  return c.json(await publicInvitation(c.env, result));
 });
 app.post('/teams/:teamId/reject', async c => {
   const denied = authorizeHumanTeamAction(c);
@@ -309,7 +350,8 @@ app.post('/teams/:teamId/reject', async c => {
   if (c.get('authContext')?.isImpersonating)
     return c.json({ error: 'Reject using your own invited email account' }, 403);
   if ((await c.req.text()).trim()) return c.json({ error: 'Rejection takes no inputs' }, 400);
-  const team = await teamDefinition(c.env, c.req.param('teamId'));
+  const id = c.req.param('teamId');
+  const team = await (isTeamInvitationUuid(id) ? teamDefinitionForInvitation(c.env, id) : teamDefinition(c.env, id));
   if (!team) return c.json({ error: 'Forbidden' }, 403);
   const email = c.get('authenticatedUser')!.email;
   const result = await requestTeamPolicy(c.env, team, { action: 'decline', email });

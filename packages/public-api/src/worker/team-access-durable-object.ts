@@ -32,6 +32,9 @@ export class TeamAccessDurableObject extends DurableObject {
         return this.accountDirectory.run(operation);
     }
   }
+  invitationId(teamId: string) {
+    return this.accountDirectory.invitationId(teamId);
+  }
   retiredEnrollment(ownerId: string, deviceId: string, fingerprint?: string) {
     return this.accountDirectory.retiredEnrollment(ownerId, deviceId, fingerprint);
   }

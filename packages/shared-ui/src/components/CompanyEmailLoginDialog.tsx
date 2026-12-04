@@ -272,7 +272,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
         companyName={companyName} className={headerClassName} />}
 
       <form onSubmit={handleSubmit} className={`space-y-4 ${contentClassName}`.trim()}>
-        <p className="text-sm leading-relaxed text-black/65">{emailPromptText}</p>
+        {emailPromptText && <p className="text-sm leading-relaxed text-black/65">{emailPromptText}</p>}
 
         {error ? (
           <div className="rounded-lg border border-red-200 bg-red-50 p-3">

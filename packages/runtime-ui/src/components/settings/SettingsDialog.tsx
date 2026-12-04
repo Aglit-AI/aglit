@@ -4,7 +4,7 @@ import './settings-appearance.css';
 import { RemoteAccessDevices } from './RemoteAccessDevices';
 import { PasskeySettings } from './PasskeySettings';
 import { AnywhereAccessSettings } from './AnywhereAccessSettings';
-import { ManagementSettings } from './ManagementSettings';
+import { TeamsDialog } from './ManagementSettings';
 import { SubscriptionIntroduction } from './SubscriptionIntroduction';
 import {
   LANGUAGE_METADATA,
@@ -46,7 +46,6 @@ import {
   Mic,
   Monitor,
   Palette,
-  Users,
   Smartphone,
   Speaker,
   Trash2,
@@ -2823,14 +2822,7 @@ export const SettingsDialog = memo(function SettingsDialog({
   return (
     <>
       {isOpen && !isLoginDialogOpen && defaultTab === 'teams' && (
-        <Dialog isOpen onClose={onClose} maxWidth="xl" className="settings-appearance-dialog"
-          title="Teams" headerIcon={<Users className="h-[18px] w-[18px]" />}
-          contentScrollable={false} contentClassName="flex flex-col px-4 py-4 sm:px-6 sm:py-6">
-          <p className="mb-4 text-sm text-[var(--aglit-color-secondary)]">
-            People with access to a shared computer can use accounts left signed in. Sign out of Google and any other accounts you want to keep private.
-          </p>
-          <ManagementSettings view="teams" />
-        </Dialog>
+        <TeamsDialog onClose={onClose} />
       )}
       <Dialog
         isOpen={isOpen && !isLoginDialogOpen && defaultTab !== 'teams'}

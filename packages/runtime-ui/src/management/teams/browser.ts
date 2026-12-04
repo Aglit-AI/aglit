@@ -23,15 +23,17 @@ export type TeamDialogTabs = {
 };
 type TeamNavigation = {
   showTabs: (tabs: TeamDialogTabs | null) => void;
+  showDetail?: (name: string | null) => void;
   focusActiveTab: () => void;
   selected: string | null;
-  select: (id: string | null) => void;
+  select: (id: string | null, name?: string) => void;
   connect?: (id: string, teamName: string) => void;
   connectionWarning?: (deviceId: string) => string | undefined;
   rosterLabels?: { title: string; empty: string };
   mountModels?: TeamMount;
   mountProjects?: TeamMount;
   mountSessions?: TeamMount;
+  mountInviteLink?: TeamMount;
   loadPasswordCount?: (team: Team, signal: AbortSignal) => TeamPasswordCount | Promise<TeamPasswordCount>;
   mountPasswords?: (host: HTMLElement, team: Team, signal: AbortSignal, onCount: (count: number | null, incomplete: boolean) => void) => { clear: () => void };
   securityStatus?: (team: Team) => Promise<TeamSecuritySnapshot>;
@@ -212,7 +214,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
       try {
         const id = await navigation.createTeam!({ name: name.value.trim(), requestId, deviceId: manager.value });
         if (!current()) return;
-        dialog.close(); navigation.select(id);
+        dialog.close(); navigation.select(id, name.value.trim());
       } catch (failure) {
         error.textContent = failure instanceof Error ? failure.message : 'Team creation could not be confirmed. Refresh your teams before retrying.';
       } finally {
@@ -376,6 +378,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
     else if (location.hash.startsWith('#team=')) { try { selectedId = decodeURIComponent(location.hash.slice(6)); } catch { selectedId = ''; } }
     const selectedTeam = snapshot.teams.find(team => team.teamId === selectedId);
     if (!selectedTeam) navigation?.showTabs(null);
+    navigation?.showDetail?.(selectedId ? selectedTeam?.teamName ?? 'Team unavailable' : null);
     scope.querySelector('#team-title')!.textContent = selectedId ? selectedTeam?.teamName ?? 'Team unavailable' : 'All Teams';
     (scope.querySelector('#team-back') as HTMLAnchorElement).hidden = selectedId === null;
     detailRender?.abort();
@@ -491,7 +494,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         if (navigation) summary.onclick = event => {
           if (event.defaultPrevented) return;
           event.preventDefault();
-          navigation.select(team.teamId);
+          navigation.select(team.teamId, team.teamName);
         };
         const copy = el('span'); copy.className = 'team-list-copy';
         const name = el('span'); name.className = 'team-list-name';
@@ -654,10 +657,11 @@ export async function teamManagementBrowser(management: typeof managementCompone
       const passwordsPanel = navigation?.mountPasswords ? addTab('passwords', 'Passwords') : undefined;
       const securityPanel = addTab('security', 'Security');
       const settingsPanel = addTab('settings', 'Settings');
-      if (navigation?.mountSessions) {
-        const mountSessions = navigation.mountSessions;
-        lazyTabs.set('security', () => mountSection(securityPanel, mountSessions));
-      }
+      lazyTabs.set('security', () => {
+        if (navigation?.mountInviteLink && (team.inviteLink || team.inviteLinkUrl))
+          mountSection(securityPanel, navigation.mountInviteLink);
+        if (navigation?.mountSessions) mountSection(securityPanel, navigation.mountSessions);
+      });
       const security = deviceSecurityControl(team);
       const activate = (id: string) => {
         const selected = tabs.find(tab => tab.id === id);
