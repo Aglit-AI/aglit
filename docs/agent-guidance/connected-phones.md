@@ -49,6 +49,11 @@ an additional app-level consent migration. Native transport data stays private.
   `platform: android`, with explicit `runtime.kind: android_emulator`, `nativeId`,
   `avdName` and original `hostDeviceId`. Private ADB routing must match those fields;
   capture and input recheck the AVD identity before use.
+  For an emulator on the original physical host, the VM's ADB endpoint can
+  be a loopback SSH forward to a dedicated host ADB server. Check that this
+  server lists only the demo emulator before attaching it. Read the AVD name
+  through the selected ADB transport with `shell getprop ro.boot.qemu.avd_name`.
+  The `adb emu` console command resolves locally on the client.
   The serial and AVD name identify the configured runtime, not an immutable VM
   instance: recreating an AVD under the same name cannot be detected by these
   checks. The identity read and subsequent ADB action are separate operations;
@@ -78,6 +83,11 @@ an additional app-level consent migration. Native transport data stays private.
   configuration the simulator advertises viewing only. Existing bridges need
   the updated bridge runtime and its `host-ios-simulators.js` module; older
   bridges retain physical discovery without claiming simulator support.
+  A simulator-only bridge can serve an enrolled VM through the original
+  host-only interface. Configure the guest address and exact allowed simulator
+  UDIDs, and use the same private token in the host process and the binding
+  provisioned for the original guest. Confirm that the guest inventory
+  excludes other host simulators and physically attached devices.
 
 For agent inventory use `p1_employee` with `{"action":"list_devices"}`. Supply
 `employee_id` from the authenticated roster to filter one employee, or omit it
