@@ -1,7 +1,6 @@
 /// <reference types="@cloudflare/workers-types" />
 import { DurableObject } from 'cloudflare:workers';
 import { accountTeamDirectory, type TeamDefinition } from './team-access-catalog';
-import { MAX_ENROLLMENT_RETIREMENT_BATCH, type EnrollmentRetirementLookup } from './team-access-catalog-shared';
 import type { TeamAccessEnv } from './team-access-state';
 import { AccountTeamDirectory, type TeamDirectoryOperation } from './account-team-directory';
 import type { TransferDirectoryOperation, TransferDirectoryResult } from './account-computer-transfers';
@@ -38,15 +37,6 @@ export class TeamAccessDurableObject extends DurableObject {
   }
   retiredEnrollment(ownerId: string, deviceId: string, fingerprint?: string) {
     return this.accountDirectory.retiredEnrollment(ownerId, deviceId, fingerprint);
-  }
-  retiredEnrollments(identities: EnrollmentRetirementLookup[]) {
-    if (!Array.isArray(identities) || identities.length > MAX_ENROLLMENT_RETIREMENT_BATCH ||
-        identities.some(identity => !identity || typeof identity.ownerUserId !== 'string' || !identity.ownerUserId ||
-          typeof identity.deviceId !== 'string' || !identity.deviceId ||
-          typeof identity.publicKeyFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(identity.publicKeyFingerprint)))
-      throw Error('Invalid enrollment retirement batch');
-    return identities.map(({ ownerUserId, deviceId, publicKeyFingerprint }) =>
-      this.accountDirectory.retiredEnrollment(ownerUserId, deviceId, publicKeyFingerprint));
   }
   async alarm() {
     const record = await this.ctx.storage.get<{ teamId: string; actor: { userId: string; email: string } }>('pending-directory-retirement');
