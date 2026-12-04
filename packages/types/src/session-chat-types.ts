@@ -311,6 +311,8 @@ export interface SessionContext {
   /** Authenticated routing hint; the destination must be independently authorized. */
   reassignmentTarget?: { sessionId: string; employeeId: string; deviceId: string };
   taskReassignmentHistory?: TaskReassignmentActivity[];
+  /** Verified receipt returned only by a historical handoff read. */
+  historyHandoffId?: string;
   /** Authenticated history-reader metadata; these fields grant no access or resume authority. */
   nativeHistory?: boolean;
   nativeHistoryReadOnly?: boolean;

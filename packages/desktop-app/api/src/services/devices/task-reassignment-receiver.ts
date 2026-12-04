@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { container } from 'tsyringe';
-import type { CreateTaskRequest, Task } from '@aglit-ai/types';
+import type { CreateTaskRequest, Task, TaskReassignmentActivity, UpdateTaskRequest } from '@aglit-ai/types';
 import { importCodexHistory, type CodexHistorySnapshot } from '@aglit-ai/runtime-api/provider/codex-history-transfer';
 import { withColdCodexHistoryHome } from '@aglit-ai/runtime-api/provider/codex-history-custody';
 import { normalizeNativeRolloutPath } from '@aglit-ai/runtime-api/node/conversations/native-session-history';
@@ -20,7 +20,8 @@ import { hasProviderInvocationOwnerForSession } from '../chat/chat-orchestrator-
 import { admitNativeSessionHistory, nativeHistoryExecutable, persistNativeSessionHistory, withNativeSessionHistory } from '../provider/codex-session-history';
 import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
 import { parseTaskReassignmentHistory, readReassignmentModel, SINGLE_STAGE_BYTES, STAGE_PART_BYTES,
-  MAX_CHUNKED_SNAPSHOT_BYTES, MAX_STAGE_PARTS } from './task-reassignment-state';
+  MAX_CHUNKED_SNAPSHOT_BYTES, MAX_STAGE_PARTS, readTaskReassignment,
+  archiveCompletedTaskReassignment, releaseArchivedTaskReassignment, type ReassignmentTarget } from './task-reassignment-state';
 import { parseReassignmentProject, resolveReassignmentProject, REASSIGNMENT_PROJECT_NOT_READY, type ReassignmentProject } from './task-reassignment-project';
 
 type ExchangeInput = { version: 1; operation: 'preflight' | 'stage' | 'stage_part' | 'activate' | 'status' | 'abandon';
@@ -49,6 +50,20 @@ async function noteIncomingFailure(file: string, operation: string, error: unkno
     console.warn('[TaskReassignment] Incoming', operation, 'failed for', saved.requestId, '(attempt', (saved.failures ?? 0) + 1 + '):', lastError);
   } catch { /* diagnostics never change the transfer outcome */ }
 }
+const sameSession = (a: ReassignmentTarget, b: ReassignmentTarget) =>
+  a.deviceId === b.deviceId && a.employeeId === b.employeeId && a.sessionId === b.sessionId;
+
+function continuesLocalHandoff(
+  history: TaskReassignmentActivity[],
+  previous: NonNullable<ReturnType<typeof readTaskReassignment>>
+) {
+  const index = history.findIndex(entry => entry.id === previous.requestId &&
+    entry.source.deviceId === previous.sourceDeviceId && entry.source.employeeId === previous.sourceEmployeeId &&
+    entry.source.sessionId === previous.sourceSessionId && sameSession(entry.destination, previous.destination));
+  return index >= 0 && index < history.length - 1 && history.slice(index + 1).every((entry, step) =>
+    sameSession(history[index + step].destination, entry.source));
+}
+
 const forkId = (id: string) => {
   const hex = createHash('sha256').update('task-reassignment-native:' + id).digest('hex');
   return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-4' + hex.slice(13, 16) + '-8' + hex.slice(17, 20) + '-' + hex.slice(20, 32);
@@ -100,8 +115,18 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
     if (saved && body.operation !== 'status' && JSON.stringify(saved.project) !== JSON.stringify(project))
       throw fail('Reassignment project changed');
     const tasks = container.resolve(TaskService);
+    const localDeviceId = getLocalSessionDeviceId();
+    const previousLocalHandoff = () => {
+      const prior = readTaskReassignment(storage.userDataPath, body.task_id, true);
+      return prior?.status === 'completed' && prior.sourceDeviceId === localDeviceId &&
+        prior.sourceEmployeeId === employee.id ? prior : null;
+    };
+    const returnTaskFile = path.join(directory, body.request_id + '.return.json');
     if (body.operation === 'preflight') {
-      if (await tasks.getTaskForExecution(body.task_id)) throw fail('Destination task identity already exists', 'task_identity');
+      const existing = await tasks.getTaskForLifecycle(body.task_id);
+      const prior = existing && previousLocalHandoff();
+      if (existing && (!prior || existing.id !== body.task_id || existing.chatSessionId !== prior.sourceSessionId))
+        throw fail('Destination task identity already exists', 'task_identity');
       const space = await fs.promises.statfs(directory);
       if (space.bavail * space.bsize < 1024 ** 3)
         throw fail('Destination computer resource readiness is unavailable', 'capacity');
@@ -131,12 +156,16 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
       }
       if (saved.status !== 'abandoned') {
         const staged = await tasks.getTaskForLifecycle(body.task_id);
-        if (staged && (getTaskDefinitionEmployeeId(staged) !== employee.id || staged.chatSessionId !== body.request_id))
+        if (saved.replacesRequestId) {
+          if (staged?.chatSessionId === body.request_id) throw fail('The return handoff already owns this task');
+        } else if (staged && (getTaskDefinitionEmployeeId(staged) !== employee.id || staged.chatSessionId !== body.request_id)) {
           throw fail('Staged task identity changed', 'task_identity');
+        }
         await principal.assertCurrent();
         // Persist first so a retried stage or activation cannot revive the copy.
         await replaceJsonFileDurably(file, JSON.stringify({ ...saved, status: 'abandoned' }));
-        if (staged) await tasks.deleteTask(staged.id);
+        if (staged && !saved.replacesRequestId) await tasks.deleteTask(staged.id);
+        if (saved.replacesRequestId) fs.rmSync(returnTaskFile, { force: true });
       }
       removeParts();
       return reply('abandoned');
@@ -208,17 +237,10 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
       if (JSON.stringify(parseReassignmentProject(snapshot.project)) !== JSON.stringify(project))
         throw fail('Task snapshot project differs from the reassignment request');
       const workingDirectory = await resolveProject();
-      if (!saved && await tasks.getTaskForExecution(body.task_id)) throw fail('Unrelated destination task identity already exists', 'task_identity');
-      saved ??= { version: 1, requestId: body.request_id, taskId: body.task_id, sourceDeviceId: principal.deviceId,
-        employeeId: employee.id, status: 'staging', sha256: body.sha256,
-        originalStatus: snapshot.task.status, reason: snapshot.reason, ...(project ? { project } : {}) };
-      await principal.assertCurrent();
-      await replaceJsonFileDurably(file, JSON.stringify(saved));
       const sourceTask = snapshot.task;
-      const sessionPath = getAgentSessionPath(storage, employee.id, body.request_id, { ensureDirectory: true });
       const reassignmentHistory = parseTaskReassignmentHistory(snapshot.reassignmentHistory);
       const activity = reassignmentHistory.at(-1);
-      const destinationDeviceId = getLocalSessionDeviceId();
+      const destinationDeviceId = localDeviceId;
       if (activity && (activity.id !== body.request_id ||
           activity.source.deviceId !== principal.deviceId ||
           activity.source.employeeId !== snapshot.sourceEmployeeId ||
@@ -226,6 +248,22 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
           activity.destination.deviceId !== destinationDeviceId ||
           activity.destination.employeeId !== employee.id ||
           activity.destination.sessionId !== body.request_id)) throw fail('Reassignment activity identity mismatch');
+      let task = await tasks.getTaskForLifecycle(body.task_id);
+      const prior = task && task.chatSessionId !== body.request_id ? previousLocalHandoff() : null;
+      if (task && task.chatSessionId !== body.request_id &&
+          (!prior || task.id !== body.task_id || task.chatSessionId !== prior.sourceSessionId ||
+          !activity || !continuesLocalHandoff(reassignmentHistory, prior))) {
+        throw fail('Unrelated destination task identity already exists', 'task_identity');
+      }
+      if (task?.chatSessionId === body.request_id && !saved) throw fail('Destination session is already in use');
+      if (saved && saved.replacesRequestId !== prior?.requestId) throw fail('The prior handoff changed during staging');
+      saved ??= { version: 1, requestId: body.request_id, taskId: body.task_id, sourceDeviceId: principal.deviceId,
+        employeeId: employee.id, status: 'staging', sha256: body.sha256,
+        originalStatus: snapshot.task.status, reason: snapshot.reason, ...(project ? { project } : {}),
+        ...(prior ? { replacesRequestId: prior.requestId } : {}) };
+      await principal.assertCurrent();
+      await replaceJsonFileDurably(file, JSON.stringify(saved));
+      const sessionPath = getAgentSessionPath(storage, employee.id, body.request_id, { ensureDirectory: true });
       if (activity) activity.destination = { ...activity.destination, name: employee.name };
       await writeSessionConfigFile(path.join(sessionPath, 'session-config.json'), {
         employeeId: employee.id, agentName: employee.name, deviceId: destinationDeviceId,
@@ -275,8 +313,7 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
         await persistNativeSessionHistory(storage, scope, binding);
       }
       if (snapshot.todos) await replaceJsonFileDurably(path.join(sessionPath, 'todo-list.json'), JSON.stringify(snapshot.todos));
-      let task = await tasks.getTaskForExecution(body.task_id);
-      if (!task) {
+      if (!task || prior) {
         const sequence = structuredClone(sourceTask.sequence);
         sequence.tool.config.employeeId = employee.id;
         const args = sequence.tool.config.arguments ?? {};
@@ -295,11 +332,17 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
           allowedNotificationRecipientEmails: sourceTask.allowedNotificationRecipientEmails,
           chatSessionId: body.request_id,
         };
-        task = await tasks.createTask(payload, { taskId: body.task_id, ticketId: sourceTask.ticketId,
-          ticketNumber: sourceTask.ticketNumber, reassignmentOrigin: { deviceId: principal.deviceId,
-            employeeId: snapshot.sourceEmployeeId, taskId: sourceTask.id, sessionId: snapshot.sourceSessionId } });
+        const origin = { deviceId: principal.deviceId, employeeId: snapshot.sourceEmployeeId,
+          taskId: sourceTask.id, sessionId: snapshot.sourceSessionId };
+        if (prior) {
+          // The old task and forwarding receipt remain authoritative until the new source commits.
+          await replaceJsonFileDurably(returnTaskFile, JSON.stringify({ ...payload, reassignmentOrigin: origin }));
+        } else {
+          task = await tasks.createTask(payload, { taskId: body.task_id, ticketId: sourceTask.ticketId,
+            ticketNumber: sourceTask.ticketNumber, reassignmentOrigin: origin });
+        }
       }
-      if (getTaskDefinitionEmployeeId(task) !== employee.id || task.chatSessionId !== body.request_id)
+      if (!prior && (!task || getTaskDefinitionEmployeeId(task) !== employee.id || task.chatSessionId !== body.request_id))
         throw fail('Destination task owner changed', 'task_identity');
       await principal.assertCurrent();
       await replaceJsonFileDurably(file, JSON.stringify({ ...saved, status: 'staged' }));
@@ -309,7 +352,20 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
     if (!saved || saved.status === 'staging') throw fail('A verified staged task is required');
     if (saved.status === 'activated') return reply('activated');
     await principal.assertCurrent();
-    const task = await tasks.getTaskForExecution(body.task_id);
+    let task = await tasks.getTaskForExecution(body.task_id);
+    if (saved.replacesRequestId) {
+      const prior = previousLocalHandoff();
+      if (prior) {
+        if (prior.requestId !== saved.replacesRequestId ||
+            (task?.chatSessionId !== prior.sourceSessionId && task?.chatSessionId !== body.request_id))
+          throw fail('The prior handoff changed before activation');
+        await archiveCompletedTaskReassignment(storage.userDataPath, prior);
+        await principal.assertCurrent();
+        const updates = JSON.parse(fs.readFileSync(returnTaskFile, 'utf8')) as UpdateTaskRequest;
+        task = await tasks.bindReturningTask(body.task_id, prior.sourceSessionId, body.request_id, updates);
+        await releaseArchivedTaskReassignment(storage.userDataPath, prior);
+      }
+    }
     if (!task || getTaskDefinitionEmployeeId(task) !== employee.id || task.chatSessionId !== body.request_id)
       throw fail('Staged task identity changed');
     if (saved.originalStatus === 'active') {
@@ -356,6 +412,7 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
     } else if (saved.originalStatus === 'draft') await tasks.updateTask(task.id, { status: 'draft' });
     await principal.assertCurrent();
     await replaceJsonFileDurably(file, JSON.stringify({ ...saved, status: 'activated' }));
+    if (saved.replacesRequestId) fs.rmSync(returnTaskFile, { force: true });
     return reply('activated');
   };
   const pending = work().catch(async (error: unknown) => {

@@ -20,7 +20,8 @@ export async function resolveChatRouteTarget(
   const follow = async (initial: ChatRouteTarget): Promise<ChatRouteTarget | null> => {
     let target = initial;
     const visited = new Set<string>();
-    for (let hop = 0; hop < 8; hop++) {
+    // Bound network work on stale links, while allowing long-lived chats to move repeatedly.
+    for (let hop = 0; hop < 64; hop++) {
       const key = JSON.stringify(target);
       if (visited.has(key)) return null;
       visited.add(key);

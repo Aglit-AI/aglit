@@ -245,6 +245,7 @@ import { useRemoteUiBridgeEvents } from './useRemoteUiBridgeEvents';
 import { useSessionActions } from './useSessionActions';
 import { useSessionConfigSummary } from './useSessionConfigSummary';
 import { useSessionEventProcessor } from './useSessionEventProcessor';
+import { useHandoffHistory } from './useHandoffHistory';
 import { defaultHistoryPaginationState, useSessionHistory } from './useSessionHistory';
 import { useSessionLifecycle } from './useSessionLifecycle';
 import { useSessionPreludeEvents } from './useSessionPreludeEvents';
@@ -7058,6 +7059,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   ) : null, [canShowTaskReview, linkedTaskId, persistedTaskMetadata?.status, ratingTaskId, reviewRead, confirmedReviewRead,
     employeeId, effectiveRemoteDeviceId,
     setRatingTaskId, refreshReviewStatus, showError]);
+  const handoffHistory = useHandoffHistory(sessionForTimeline, OLDER_SESSION_HISTORY_PAGE_SIZE);
+  const displayedTimeline = useMemo(() => handoffHistory.messages.length || handoffHistory.tools.length
+    ? {
+        ...sessionForTimeline,
+        messages: [...handoffHistory.messages, ...sessionForTimeline.messages],
+        toolExecutions: [...handoffHistory.tools, ...sessionForTimeline.toolExecutions],
+      }
+    : sessionForTimeline, [handoffHistory.messages, handoffHistory.tools, sessionForTimeline]);
   const timelinePane = (
     <NativeUserInputResourceContext.Provider value={pendingNativeInput?.sessionId ? {
       resource: pendingNativeInput.approvalResource,
@@ -7077,7 +7086,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         followUpHelperText={!nativeHistoryReadOnly && canReplyToNativeInput && (pendingNativeInput?.userInputRequest?.questions.length ?? 0) > 1
           ? nativeReplyQuestion?.question : undefined}
         taskTriggerBanner={taskTriggerBanner}
-        sessionProp={sessionForTimeline}
+        sessionProp={displayedTimeline}
         pendingToolApproval={effectivePendingApproval}
         pendingNativeInput={pendingNativeInput ?? null}
         approvingToolId={approvingToolId}
@@ -7104,10 +7113,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         onExamplePhraseSelect={handleExamplePhraseClick}
         showExampleChipsInEmptyState
         compactSizing={useUniversalWindowedSizing}
-        hasOlderHistory={hasOlderHistory}
-        loadingOlderHistory={loadingOlderHistory}
-        olderHistoryLoadFailed={activeHistoryState?.olderLoadFailed}
-        onLoadOlderHistory={loadOlderHistory}
+        hasOlderHistory={hasOlderHistory || handoffHistory.hasOlder}
+        loadingOlderHistory={loadingOlderHistory || handoffHistory.loading}
+        olderHistoryLoadFailed={activeHistoryState?.olderLoadFailed || Boolean(handoffHistory.unavailable)}
+        olderHistoryUnavailable={handoffHistory.unavailable}
+        skippedHistoryHandoffIds={handoffHistory.skippedHandoffIds}
+        olderHistoryVersion={handoffHistory.version}
+        onSkipOlderHistory={handoffHistory.canSkip ? handoffHistory.skip : undefined}
+        onLoadOlderHistory={hasOlderHistory ? loadOlderHistory : handoffHistory.retry}
         onReadingHistoryChange={props.onReadingHistoryChange}
         taskActionCard={taskActionCard}
       />

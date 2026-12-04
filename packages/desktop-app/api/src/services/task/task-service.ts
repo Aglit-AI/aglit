@@ -3732,11 +3732,29 @@ export class TaskService {
     });
   }
 
+  async bindReturningTask(
+    taskId: string,
+    previousSessionId: string,
+    sessionId: string,
+    updates: UpdateTaskRequest
+  ): Promise<Task> {
+    return this.serializeTaskWrite(taskId, async () => {
+      const existing = await this.getTaskForLifecycle(taskId);
+      if (existing?.chatSessionId === sessionId) return existing;
+      if (!existing || existing.chatSessionId !== previousSessionId) {
+        throw new Error('Previous task session changed before the return handoff');
+      }
+      return this.updateCanonicalTask(taskId, {
+        ...updates, status: 'paused', nextRunAt: null, waitingReason: null, chatSessionId: sessionId,
+      }, undefined, undefined, { clearReassignment: true });
+    });
+  }
+
   async updateTask(
     taskId: string,
     updates: UpdateTaskRequest,
     verifiedExternalProject?: { id: string },
-    options?: { preserveCompleted?: boolean; explicitCompletion?: boolean }
+    options?: { preserveCompleted?: boolean; explicitCompletion?: boolean; expectedChatSessionId?: string }
   ): Promise<Task> {
     if (Object.prototype.hasOwnProperty.call(updates, 'delegatedExecution')) {
       throw new Error('Delegated execution ownership is read-only');
@@ -3759,13 +3777,15 @@ export class TaskService {
     updates: UpdateTaskRequest,
     completionArtifacts: ReturnType<typeof parseTaskCompletionArtifacts> | undefined,
     verifiedExternalProject?: { id: string },
-    options?: { preserveCompleted?: boolean; todoReminderPauseSessionId?: string; explicitCompletion?: boolean }
+    options?: { preserveCompleted?: boolean; todoReminderPauseSessionId?: string; explicitCompletion?: boolean;
+      expectedChatSessionId?: string; clearReassignment?: boolean }
   ): Promise<Task> {
     const existing = await this.getTaskForLifecycle(canonicalTaskId);
 
     if (!existing) {
       throw new Error(`Task not found: ${canonicalTaskId}`);
     }
+    if (options?.expectedChatSessionId && existing.chatSessionId !== options.expectedChatSessionId) return existing;
     if (options?.preserveCompleted && (existing.status === 'completed' || existing.status === 'cancelled')) return existing;
 
     const now = new Date().toISOString();
@@ -3940,6 +3960,7 @@ export class TaskService {
           : existing.attentionReason,
       updatedAt: now,
     };
+    if (options?.clearReassignment) delete mergedWithoutTicket.reassignment;
     const internalTask = mergedWithoutTicket as Task & { todoReminderPauseSessionId?: string };
     internalTask.todoReminderPauseSessionId = options?.todoReminderPauseSessionId ?? (
       resolvedStatus === 'paused' && updates.status === undefined && updates.waitingReason === undefined &&

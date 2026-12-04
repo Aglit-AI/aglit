@@ -23,7 +23,7 @@ import type { CallToolResult } from '@aglit-ai/types';
 import { privateEmployeeRoster, executePrivateEmployeeTool, type PrivateEmployee } from './private-employee-tools';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { readTaskReassignment, writeTaskReassignment, taskReassignmentPath, readTaskReassignmentConfig, taskReassignmentActivity, readReassignmentModel, type TaskReassignment,
-  SINGLE_STAGE_BYTES, STAGE_PART_BYTES, MAX_CHUNKED_SNAPSHOT_BYTES } from './task-reassignment-state';
+  SINGLE_STAGE_BYTES, STAGE_PART_BYTES, MAX_CHUNKED_SNAPSHOT_BYTES, updateTaskReassignmentSettlement, getTaskReassignmentHistory } from './task-reassignment-state';
 
 import { requireReassignmentProject, REASSIGNMENT_PROJECT_NOT_READY } from './task-reassignment-project';
 import { notifyTaskHandoff } from './task-reassignment-notifications';
@@ -175,6 +175,14 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
         throw Error('This task already has a reassignment. Reuse its original request_id and destination.');
       if (modelSettings && JSON.stringify(previous.modelSettings) !== JSON.stringify(modelSettings))
         throw Error('The model settings for this reassignment are already fixed.');
+      if (previous.status === 'pending' && isRequestFromOutsideSession(previous.sourceSessionId, context) &&
+          hasProviderInvocationOwnerForSession(previous.sourceSessionId)) {
+        await assertSource(storage, previous);
+        await assertNoPendingApprovals(previous.sourceSessionId, previous.sourceEmployeeId);
+        await releaseProviderInvocationsForSession(previous.sourceSessionId, {
+          reason: 'Task reassignment retry', pausedByUser: true,
+        });
+      }
       void advanceTaskReassignment(storage, previous).catch(() => undefined);
       return receipt(previous);
     }
@@ -190,7 +198,9 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
     if (matches.length !== 1 || !matches[0].fingerprint) throw Error('One available enrolled destination computer is required');
     const runs = await tasks.listTaskRuns(task.id);
     const runSessionId = runs[0]?.chatSessionId;
-    const sourceSessionId = typeof runSessionId === 'string' && runSessionId.trim() ? runSessionId : task.chatSessionId;
+    const sourceSessionId = task.reassignmentOrigin && task.chatSessionId
+      ? task.chatSessionId
+      : typeof runSessionId === 'string' && runSessionId.trim() ? runSessionId : task.chatSessionId;
     if (!sourceSessionId) throw Error('Persisted original task chat required');
     assertCanonicalChatScope({ userDataPath: storage.userDataPath, sessionId: sourceSessionId,
       authorizedEmployeeId: context.employeeId, requiredTaskId: task.id, requirePersistedScope: true });
@@ -309,11 +319,15 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
           todos = JSON.parse(fs.readFileSync(todoPath, 'utf8'));
         } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
         const sourceConfig = readTaskReassignmentConfig(source);
+        const earlierHandoffs = getTaskReassignmentHistory(sourceConfig, {
+          employeeId: current.sourceEmployeeId, deviceId: current.sourceDeviceId,
+          sessionId: current.sourceSessionId, name: current.sourceName,
+        }, task.createdAt);
         bytes = gzipSync(Buffer.from(JSON.stringify({ version: 1, requestId: current.requestId,
           task: { ...task, status: current.originalStatus }, sourceEmployeeId: current.sourceEmployeeId,
           sourceSessionId: current.sourceSessionId, reason: current.reason, history, todos,
           ...(current.project ? { project: current.project } : {}),
-          reassignmentHistory: [...sourceConfig.history, taskReassignmentActivity(current, Date.now())],
+          reassignmentHistory: [...earlierHandoffs, taskReassignmentActivity(current, Date.now())],
           ...(sourceConfig.useModelProxy === undefined ? {} : { useModelProxy: sourceConfig.useModelProxy }),
           ...(current.modelSettings ? { modelSettings: current.modelSettings } : {}),
         })));
@@ -420,8 +434,9 @@ export async function recoverTaskReassignments(storage: FileStorageManager): Pro
     void notifyTaskHandoff(storage, value, 'transferred');
     if (value.sourceSettledAt) void notifyTaskHandoff(storage, value, 'settled');
     if (value.sourceSettledAt || (value.settleCheckAt ?? 0) > Date.now()) continue;
-    await writeTaskReassignment(storage.userDataPath, { ...value, settleCheckAt: Date.now() + SETTLE_CHECK_INTERVAL_MS });
-    await settleReassignedSourceTask(storage, value).catch(() => undefined);
+    if (await updateTaskReassignmentSettlement(storage.userDataPath, value, {
+      settleCheckAt: Date.now() + SETTLE_CHECK_INTERVAL_MS,
+    })) await settleReassignedSourceTask(storage, value).catch(() => undefined);
     return;
   }
 }
@@ -442,15 +457,16 @@ async function resolveSourceRecord(storage: FileStorageManager, value: TaskReass
   resolution: unknown, note: string) {
   const tasks = container.resolve(TaskService);
   const source = await tasks.getTaskForLifecycle(value.taskId);
+  if (readTaskReassignment(storage.userDataPath, value.taskId)?.requestId !== value.requestId ||
+      (source?.reassignmentOrigin && source.chatSessionId !== value.sourceSessionId)) return;
   if (source && source.status !== 'completed' && source.status !== 'cancelled') {
     await tasks.updateTask(value.taskId, { status: 'completed', nextRunAt: null,
       resolution: typeof resolution === 'string' && RESOLUTIONS.has(resolution) ? resolution : 'completed',
-      resolutionNote: note.slice(0, 2000) } as Parameters<TaskService['updateTask']>[1]);
+      resolutionNote: note.slice(0, 2000) } as Parameters<TaskService['updateTask']>[1], undefined,
+      { expectedChatSessionId: source.chatSessionId });
   }
-  const current = readTaskReassignment(storage.userDataPath, value.taskId);
-  if (current?.status === 'completed' || current?.status === 'committed') {
-    await writeTaskReassignment(storage.userDataPath, { ...current, sourceSettledAt: Date.now() });
-    void notifyTaskHandoff(storage, current, 'settled');
+  if (await updateTaskReassignmentSettlement(storage.userDataPath, value, { sourceSettledAt: Date.now() })) {
+    void notifyTaskHandoff(storage, value, 'settled');
   }
 }
 
@@ -541,15 +557,14 @@ export async function abandonTaskReassignment(storage: FileStorageManager, taskI
 /** Called under the source transfer's single-flight guard. */
 async function returnFailedTaskReassignment(storage: FileStorageManager, value: TrackedReassignment): Promise<boolean> {
   await assertSource(storage, value);
+  if (value.status === 'committed' && !value.returning) return false;
   if (!value.returning) {
     try {
       const abandoned = await exchange(storage, value, 'abandon', {}, 5_000);
       if (abandoned.status !== 'abandoned' && abandoned.status !== 'missing')
         throw Error('Destination did not confirm abandonment');
     } catch (error) {
-      // Without commit the receiver cannot activate. After commit, even a
-      // missing reply can hide a live destination and must keep the fence.
-      if (value.status === 'committed') return false;
+      // An uncommitted transfer cannot activate on the receiver.
       console.warn('[TaskReassignment] Returning the uncommitted task without destination cleanup:', value.requestId);
     }
     value = { ...value, returning: true, updatedAt: Date.now() };

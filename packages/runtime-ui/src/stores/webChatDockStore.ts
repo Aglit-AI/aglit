@@ -32,6 +32,7 @@ export type MiniChatAttentionOpenOutcome = 'opened' | 'duplicate' | 'dismissed' 
 
 export type MiniChatDescriptor = {
   sessionId: string;
+  windowKey?: string;
   employeeId: string;
   title: string;
   participants: MiniChatParticipant[];
@@ -225,6 +226,7 @@ const mergeOpenedDockChat = (
   const merged = existing
     ? {
         ...next,
+        windowKey: existing.windowKey ?? next.windowKey,
         taskId: next.taskId || existing.taskId || null,
         ticketLabel: next.ticketLabel || existing.ticketLabel || null,
       }
@@ -268,6 +270,8 @@ const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
     : [];
   return {
     sessionId,
+    ...(typeof candidate.windowKey === 'string' && candidate.windowKey.length <= 1024
+      ? { windowKey: candidate.windowKey } : {}),
     employeeId,
     title,
     participants:
@@ -690,6 +694,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       const previous = resolveChat(state.chats, identity);
       const replacement = normalizeChat({
         ...next, minimized: previous?.minimized, returnView: previous?.returnView,
+        windowKey: previous?.windowKey ?? (previous ? miniChatIdentityKey(previous) : undefined),
         openReason: 'explicit',
       });
       if (!previous || !replacement?.deviceId || sameChat(previous, replacement)) return state;
