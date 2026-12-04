@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { parseManagedDeviceEnvelope } from '@aglit-ai/crypto/sealed-managed-device';
 import { enrolledTeamForDevice, type EnrolledTeamEnv } from '../enrolled-team';
 import { verifyThirdPartyDeviceRequest } from '../third-party-api/device-signature-auth';
-import { enrolledComputerIdentity } from '../computer-identity';
+import { enrolledComputerIdentities } from '../computer-identity';
 import { currentSharedDeviceTeam } from './team-device-access';
 import { requestTeamPolicy, TeamPolicyError, type TeamInviteLinkPolicy } from '../team-access-state';
 
@@ -21,10 +21,9 @@ export type AuthenticatedEmployeeRequest = {
 async function authenticateOwnerPipelineRequest(request: Request, env: EnrolledTeamEnv,
   envelope: ReturnType<typeof parseManagedDeviceEnvelope>, rawBody: string): Promise<AuthenticatedEmployeeRequest | Response> {
   const deny = (status: number, error: string) => Response.json({ error }, { status });
-  const [source, target] = await Promise.all([
-    enrolledComputerIdentity(env, envelope.sourceDeviceId, { requireEnabled: true }),
-    enrolledComputerIdentity(env, envelope.targetDeviceId, { requireEnabled: true }),
-  ]);
+  const [source, target] = await enrolledComputerIdentities(
+    env, [envelope.sourceDeviceId, envelope.targetDeviceId], { requireEnabled: true }
+  );
   if (!source || !target || typeof source.ownerUserId !== 'string' || !source.ownerUserId.trim() ||
       source.ownerUserId !== target.ownerUserId) return deny(403, 'Pipeline owner endpoints unavailable');
   const signed = await verifyThirdPartyDeviceRequest({ request,

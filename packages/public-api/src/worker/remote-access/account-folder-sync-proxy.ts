@@ -2,7 +2,7 @@ import type { Context } from 'hono';
 import { createHash } from 'node:crypto';
 import { parseManagedDeviceEnvelope } from '@aglit-ai/crypto/managed-device-request';
 import { verifyThirdPartyDeviceRequest } from '../third-party-api/device-signature-auth';
-import { enrolledComputerIdentity } from '../computer-identity';
+import { enrolledComputerIdentities } from '../computer-identity';
 import { fetchDeviceRequest, permitsPrivateSshTransport } from './private-device-transport';
 import { currentSharedDeviceTeam } from './team-device-access';
 
@@ -29,8 +29,9 @@ export async function proxyAccountFolderExchange(c: Context): Promise<Response|n
       bodySha256:createHash('sha256').update(raw).digest('hex'),env:c.env});
     if(!proof.ok||proof.deviceId!==envelope.sourceDeviceId)return deny();
     stage='identity';
-    const [source,target]=await Promise.all([enrolledComputerIdentity(c.env,envelope.sourceDeviceId,{requireEnabled:true}),
-      enrolledComputerIdentity(c.env,envelope.targetDeviceId,{requireEnabled:true})]);
+    const [source,target]=await enrolledComputerIdentities(
+      c.env, [envelope.sourceDeviceId, envelope.targetDeviceId], { requireEnabled: true }
+    );
     if(!source||!target||source.ownerUserId!==target.ownerUserId||!permitsPrivateSshTransport(c.env,envelope.targetDeviceId))return deny();
     // Project definitions are not stored by the account service. Both computers hold
     // the source's catalog (exchanged end to end) and each admits the project itself:

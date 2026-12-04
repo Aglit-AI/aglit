@@ -8,7 +8,7 @@ import { gatePasskeyLogin, handlePasskeyPublic, handlePasskeyAccount } from './p
 import { accountPasskeyPolicy, accountSessionCutoff, listActiveAccountSessions, revokeOtherAccountSessions, updateAccountOAuthRefreshBinding, type SessionActivity } from '../services/passkey-service';
 import { summarizeClientEdgeLocation } from './remote-access/client-edge-location';
 import { EmailLoginError, requestEmailLoginChallengeCode, verifyEmailLoginChallengeCode, normalizeEmailAddress, isValidEmailLoginCode } from './email-login-shared';
-import { enrolledComputerIdentity, isProjectPhoneDeviceId } from './computer-identity';
+import { enrolledComputerIdentities, enrolledComputerIdentity, isProjectPhoneDeviceId } from './computer-identity';
 import { getTeamManagementActor, hasHumanAccountSession } from './team-management-access';
 import { isDeviceHeartbeat } from './device-telemetry';
 import { accountLoginAllowed } from './account-login-access';
@@ -1952,7 +1952,7 @@ const getAccountTeamDeviceCatalog = async (
     const devices: { deviceId: string; deviceName: string }[] = [];
     for (let offset = 0; offset < candidates.length; offset += 20) {
       const batch = candidates.slice(offset, offset + 20);
-      const identities = await Promise.all(batch.map(device => enrolledComputerIdentity(env, device.deviceId)));
+      const identities = await enrolledComputerIdentities(env, batch.map(device => device.deviceId));
       batch.forEach((device, index) => {
         if (identities[index]?.ownerUserId === user.id) devices.push({ deviceId: device.deviceId, deviceName: device.deviceName });
       });
@@ -6466,7 +6466,7 @@ const listAccountDevices = async (
   }
 
   const deviceIds = registrations.map(({ deviceId }) => deviceId);
-  const loadIdentities = () => Promise.all(deviceIds.map(deviceId => enrolledComputerIdentity(c.env, deviceId, { requireEnabled: true })));
+  const loadIdentities = () => enrolledComputerIdentities(c.env, deviceIds, { requireEnabled: true });
   const enrollmentFields = (identity: Awaited<ReturnType<typeof enrolledComputerIdentity>>) => ({
     ...(identity ? { publicKey: identity.publicKey, publicKeyFingerprint: identity.publicKeyFingerprint } : {}),
     owned: identity?.ownerUserId === subject.id,

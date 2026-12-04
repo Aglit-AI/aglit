@@ -1,6 +1,6 @@
 import type { Context } from 'hono';
 import { isTeamRole, type TeamRole } from '@aglit-ai/types';
-import { enrolledComputerIdentity, type ComputerIdentityEnv } from '../computer-identity';
+import { enrolledComputerIdentities, type ComputerIdentityEnv } from '../computer-identity';
 import { teamDefinition, teamsForDevice, teamsForEmail, type TeamDefinition } from '../team-access-catalog';
 import { requestTeamPolicy, type TeamAccessEnv } from '../team-access-state';
 import { getAuthorizedRemoteContext, hasAuthorizedRemoteContext } from './authorized-context';
@@ -36,10 +36,8 @@ async function authorizedDeviceRolesInTeam(env: Env, team: TeamDefinition, devic
     if (!result.authorizedDeviceIds.length) continue;
     if (!isTeamRole(result.role)) throw new Error('Missing authorized team role');
     const role = result.role;
-    for (let start = 0; start < result.authorizedDeviceIds.length; start += 20) {
-      const identities = await Promise.all(result.authorizedDeviceIds.slice(start, start + 20).map(id => enrolledComputerIdentity(env, id)));
-      for (const identity of identities) if (identity && identity.ownerUserId === team.ownerUserId) allowed.set(identity.deviceId, role);
-    }
+    const identities = await enrolledComputerIdentities(env, result.authorizedDeviceIds);
+    for (const identity of identities) if (identity && identity.ownerUserId === team.ownerUserId) allowed.set(identity.deviceId, role);
   }
   return allowed;
 }

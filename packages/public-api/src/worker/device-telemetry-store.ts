@@ -1,5 +1,5 @@
 import type { DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
-import { enrolledComputerIdentity } from './computer-identity';
+import { enrolledComputerIdentities, enrolledComputerIdentity } from './computer-identity';
 import { loadDeviceTelemetry, type DeviceTelemetry } from './device-telemetry';
 
 export type DeviceTelemetryStoreEnv = {
@@ -24,11 +24,11 @@ export async function loadCurrentDeviceTelemetries(env: DeviceTelemetryStoreEnv,
   const result = new Map<string, DeviceTelemetry>();
   const groups = new Map<string, string[]>();
   const uniqueIds = [...new Set(deviceIds)];
-  for (let offset = 0; offset < uniqueIds.length; offset += 20) {
-    const batch = uniqueIds.slice(offset, offset + 20);
-    const partitions = await Promise.all(batch.map(id => partition(env, id)));
-    batch.forEach((id, index) => groups.set(partitions[index], [...(groups.get(partitions[index]) ?? []), id]));
-  }
+  const identities = await enrolledComputerIdentities(env, uniqueIds);
+  uniqueIds.forEach((id, index) => {
+    const key = `device-telemetry:v1:${identities[index]?.ownerUserId || id}`;
+    groups.set(key, [...(groups.get(key) ?? []), id]);
+  });
   await Promise.all([...groups].map(async ([partitionKey, ids]) => {
     for (let offset = 0; offset < ids.length; offset += 50) {
       const batch = ids.slice(offset, offset + 50);
