@@ -24,6 +24,7 @@ export type RemotePrincipal =
       mechanism: "session" | "oauth" | "impersonation";
       transport: "cookie" | "session-header" | "bearer";
       csrfValidated: boolean;
+      sessionComputerId?: string;
     }>
   | Readonly<{
       kind: "device";

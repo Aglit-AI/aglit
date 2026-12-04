@@ -73,8 +73,9 @@ admin must approve it. The shared machine may still provide full computer access
 to people whom a team has authorized under its device access policy.
 
 `aglit console` opens the selected computer and employee URL. The Console
-handoff keeps the computer principal, so opening that URL grants the same
-Aglit session scope. Connecting to the destination still follows its own
+handoff keeps the computer principal. The relay limits that session’s device
+picker and requests to the currently enrolled computer in the verified session.
+Connecting to the computer still follows its own
 device-verification policy. The device's verification code does not grant
 team administration.
 
