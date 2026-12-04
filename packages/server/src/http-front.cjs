@@ -56,6 +56,8 @@ function resolveStaticFile(artifact,pathname,req,origin='http://localhost'){
  const file='assets/'+relative;
  const params=new URL(req.url,origin).searchParams;
  const nativeClient=req.headers['x-aglit-mobile-client']==='1'||params.get('client')==='mobile'||/Aglit-Mobile/i.test(String(req.headers['user-agent']||''));
+ // Account-provider routes own browser navigations and set the OAuth transaction cookie.
+ if(pathname==='/auth/providers'||/^\/auth\/providers\/[a-z][a-z0-9-]{0,47}\/(?:start|callback)$/.test(pathname))return null;
  if(pathname==='/oauth/callback'){
   const state=params.get('state');
   if(state?.startsWith('aglit-native.')||String(req.headers.cookie||'').includes('aglit_native_google='))return null;
