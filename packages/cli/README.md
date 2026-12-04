@@ -678,12 +678,14 @@ aglit teams enroll --team TEAM_ID --codes-file team-codes.json
 ```
 
 `aglit teams list` shows the account's memberships. At initial registration,
-a new computer joins Personal Team. Create teams, move computers, and invite
-members from Teams after signing in to Aglit on your own device. Sign out of
-Google and any other accounts you want to keep private on shared computers.
+a new computer joins Personal Team. To create a team, move a computer, or
+invite someone, sign in on your own device and open Teams in the web or mobile
+app. Sign out of Google and any other accounts you want to keep private on
+shared computers.
 
-For enrollment, request a security code, then save the selected computer ID
-and its code in a private JSON file.
+Use enrollment to verify this computer's access to its assigned team. Request a
+security code, then save the selected computer ID and its code in a private
+JSON file.
 
 ### Transfer a computer to another owner
 

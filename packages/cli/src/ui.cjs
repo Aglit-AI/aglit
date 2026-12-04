@@ -131,11 +131,6 @@ async function createUi(interactive, prompts) {
     account: email => answer(p.select({ message: 'Aglit account', initialValue: email ? 'keep' : 'login',
       options: email ? [{value:'keep',label:clean(email)},{value:'change',label:'Use a different account'}] :
         [{value:'login',label:'Sign in to Aglit',hint:'Recommended: use your teams and other computers'},{value:'local',label:'Continue locally',hint:'This computer only'}] })),
-    registrationTeam: (teams, initialValue) => answer(p.select({
-      message: 'Team for this computer',
-      initialValue,
-      options: teams.map(({ id, label, hint }) => ({ value: id, label: clean(label), hint })),
-    })),
     async enrollmentCode(computers) {
       activeSpinner?.stop('Requested Anywhere Access verification');
       try {
