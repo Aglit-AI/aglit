@@ -140,10 +140,13 @@ export class SshTunnelService {
     catch (error) { if (expectedEmail) throw error; return describeSshAccess(); }
     if (expectedEmail && owner.email !== expectedEmail) throw Error('SSH owner required');
     const client = createDesktopPublicApiClient();
-    const response = await fetch(client.resolveUrl('/users/me/devices', {}), {
+    const response = await fetch(client.resolveUrl('/users/me/devices', { view: 'roster' }), {
       headers: createBearerAuthHeaders(owner.token), redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
     });
-    if (!response.ok) throw Error('SSH account inventory unavailable');
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw Error(`SSH account inventory unavailable (HTTP ${response.status})`);
+    }
     const reader = response.body?.getReader(); if (!reader) throw Error('Missing SSH account inventory');
     const chunks: Uint8Array[] = []; let size = 0;
     try { for (;;) { const item = await reader.read(); if (item.done) break;

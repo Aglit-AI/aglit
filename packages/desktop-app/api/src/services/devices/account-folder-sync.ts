@@ -176,8 +176,10 @@ export class AccountFolderSync {
    * channel. Returns the computers that answered; their catalogs are authoritative. */
   private async refreshPeers(registry:Registry, sourceDeviceId?:string):Promise<Set<string>>{
     const owner=await currentModelOwner(this.storage),own=getLocalSessionDeviceId();
-    const roster=await readEnrolledAccountDevices(this.storage);
-    const online=new Set(roster.filter(d=>d.isHealthy!==false).map(d=>d.deviceId));
+    // A selected, enrolled source can answer even if presence telemetry is stale.
+    const roster=await readEnrolledAccountDevices(this.storage, undefined,
+      {view:sourceDeviceId?'enrollment':'full'});
+    const online=new Set(roster.filter(d=>sourceDeviceId||d.isHealthy!==false).map(d=>d.deviceId));
     const peers=registry.devices.filter(d=>d.device_id!==own&&online.has(d.device_id)&&
       !d.device_id.startsWith('mobile-')&&(!sourceDeviceId||d.device_id===sourceDeviceId)).slice(0,PEER_LIMIT);
     const { requestPrivateDevice } = await import('../provider/remote-model-connection-client');

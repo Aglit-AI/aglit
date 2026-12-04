@@ -101,11 +101,11 @@ export async function readEnrolledAccountDevices(storage: FileStorageManager, si
 export async function personalDeviceEnrollmentTeam(storage: FileStorageManager, deviceId: string,
   devices?: readonly EnrolledAccountDevice[]): Promise<EnrollmentTeam | null> {
   const identity = await readRemoteDeviceIdentity(storage.userDataPath);
-  let enrolled = devices ?? await readEnrolledAccountDevices(storage);
+  let enrolled = devices ?? await readEnrolledAccountDevices(storage, undefined, { view: 'enrollment' });
   let own = enrolled.find(device => device.deviceId === deviceId);
   // Enrollment may change during a lookup; re-read a miss or key mismatch once.
   if (!devices && (!own || own.publicKeyFingerprint !== identity.fingerprint)) {
-    enrolled = await readEnrolledAccountDevices(storage, undefined, { refreshOnce: true });
+    enrolled = await readEnrolledAccountDevices(storage, undefined, { refreshOnce: true, view: 'enrollment' });
     own = enrolled.find(device => device.deviceId === deviceId);
   }
   if (!own || own.employeeTeam?.kind !== 'personal') return null;
