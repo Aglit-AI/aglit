@@ -122,7 +122,8 @@ async function send(storage: FileStorageManager, deviceId: string, certificate: 
     path: teamEnrollmentBroadcastPath(certificate.teamId), method: 'POST',
     deviceId, privateKey: identity.key.export({type:'pkcs8',format:'pem'}).toString(), targetDeviceId: peerId,
     targetPublicKey: publicKey,
-    body: { type: 'team_security', phase, certificate, ...(acknowledgements ? { acknowledgements } : {}) }, timeoutMs: 10000 });
+    body: { type: 'team_security', phase, certificate, ...(acknowledgements ? { acknowledgements } : {}) },
+    timeoutMs: phase === 'recover' && originForPeer.privateRoutes ? 1500 : 10000 });
 }
 async function enqueue(storage: FileStorageManager, deviceId: string, certificate: Certificate) {
   const existing=await storage.get<Pending>(database,'pending');
@@ -219,27 +220,49 @@ async function deliver(storage: FileStorageManager, deviceId: string) {
   if (pending.delivered.length === certificate.computers.length) await storage.delete(database,'pending');
   else await putTeamSecurity(storage, database,'pending',pending);
 }
-const recoveryCursor = new WeakMap<FileStorageManager, { signature: string; next: number; retryAt: number }>();
+const recoveryCursor = new WeakMap<FileStorageManager, { signature: string; next: number; retryAt: number; privateRuns: number }>();
 
-// Every committed change contains this device's acknowledgement. An offline
-// participant can therefore be at most one committed revision behind. Any
-// peer holding that quorum can complete the participant's saved preparation.
+// Every committed change contains this device's acknowledgement. A returning
+// participant can obtain the complete proof from any current peer holding it.
 async function recoverPreparedSecurity(storage: FileStorageManager, deviceId: string) {
   const prepared = await storage.get<{ certificate: Certificate }>(database, 'prepared');
-  if (!prepared) return;
+  if (!prepared) {
+    recoveryCursor.delete(storage);
+    return;
+  }
   const cert = prepared.certificate;
-  const peers = cert.computers.filter(peer => peer.deviceId !== deviceId);
+  const peers = cert.computers.filter(peer => peer.deviceId !== deviceId)
+    .sort((left, right) => left.deviceId < right.deviceId ? -1 : left.deviceId > right.deviceId ? 1 : 0);
   if (!peers.length) return;
+  const now = Date.now();
   const previous = recoveryCursor.get(storage);
-  const attempt = previous?.signature === cert.signature ? previous : { signature: cert.signature, next: 0, retryAt: 0 };
-  if (attempt.retryAt > Date.now()) return;
-  const peer = peers[attempt.next % peers.length];
-  recoveryCursor.set(storage, { signature: cert.signature, next: attempt.next + 1, retryAt: Date.now() + 30000 });
+  if (previous?.signature === cert.signature && previous.retryAt > now) return;
+  const earlier = previous?.signature === cert.signature ? previous : undefined;
+  const attempt = { signature: cert.signature, next: earlier?.next ?? 0,
+    privateRuns: earlier?.privateRuns ?? 0, retryAt: now + 30_000 };
+  recoveryCursor.set(storage, attempt);
   const team = await currentEnrollmentTeam(storage, deviceId, 'required');
   if (!team || team.teamId !== cert.teamId || roster(team.computers) !== roster(cert.computers)) return;
-  const result = await send(storage, deviceId, cert, peer.deviceId, 'recover', await teamPeerOrigins(storage, cert.teamId));
-  if (result.accepted === true && Array.isArray(result.acknowledgements)) {
-    await serialized(storage, () => commit(storage, deviceId, cert, result.acknowledgements as Ack[]));
+  const originForPeer = await teamPeerOrigins(storage, cert.teamId);
+  // Reuse one discovery on the private network. Keep the hosted relay's
+  // existing rate and stop on the first peer with an admissible quorum.
+  const limit = originForPeer.privateRoutes ? Math.min(4, peers.length) : 1;
+  if (originForPeer.privateRoutes) {
+    // Uncommitted preparations can persist while devices are offline. Back off
+    // within this runtime; a new preparation or runtime starts with a fresh read.
+    attempt.retryAt = now + Math.min(30_000 * 2 ** attempt.privateRuns, 300_000);
+    attempt.privateRuns = Math.min(attempt.privateRuns + 1, 4);
+  }
+  for (let index = 0; index < limit; index += 1) {
+    const peer = peers[attempt.next % peers.length];
+    attempt.next += 1;
+    try {
+      const result = await send(storage, deviceId, cert, peer.deviceId, 'recover', originForPeer);
+      if (result.accepted !== true || !Array.isArray(result.acknowledgements)) continue;
+      const acknowledgements = result.acknowledgements as Ack[];
+      await serialized(storage, () => commit(storage, deviceId, cert, acknowledgements));
+      return;
+    } catch { /* Try another enrolled computer with the same locally prepared request. */ }
   }
 }
 
@@ -277,6 +300,11 @@ export async function teamSecurityRequired(storage: FileStorageManager, deviceId
   try {
     const current = await storage.get<State>(database,'current');
     if (!current || current.requireTwoFactor !== false) return true;
+    const prepared = await storage.get<{ certificate: Certificate }>(database, 'prepared');
+    // This device's acknowledgement lets the team commit an increase in
+    // security while this device is offline. Require 2FA while it catches up.
+    if (prepared?.certificate.teamId === current.teamId && prepared.certificate.security.requireTwoFactor &&
+        prepared.certificate.security.revision === current.revision + 1) return true;
     const team = await currentEnrollmentTeam(storage,deviceId);
     return !team || team.teamId !== current.teamId || roster(team.computers) !== roster(current.certificate.computers);
   } catch { return true; }

@@ -7,7 +7,11 @@ import { currentModelOwner } from '../provider/user-model-connections';
 import type { EnrolledAccountDevice } from './personal-device-enrollment';
 import type { RemoteAccessService } from './remote-access-service';
 
-export type TeamPeerOrigin = (peer: { deviceId: string; publicKey: string }) => string;
+type TeamPeer = { deviceId: string; publicKey: string };
+export type TeamPeerOrigin = {
+  (peer: TeamPeer): string;
+  privateRoutes?: true;
+};
 
 type PrivateTeamPeer = EnrolledAccountDevice & { privateTailscaleOrigin?: string };
 
@@ -47,7 +51,7 @@ export async function teamPeerOrigins(storage: FileStorageManager, teamId: strin
   if (privatePeerRoutes !== true) return viaGateway;
   if (!Array.isArray(devices) || devices.length > 256) throw Error('Invalid private team peer routes');
 
-  return peer => {
+  const privateOrigin: TeamPeerOrigin = peer => {
     currentPolicy();
     const fingerprint = createHash('sha256').update(createPublicKey(peer.publicKey)
       .export({ type: 'spki', format: 'der' })).digest('hex');
@@ -62,4 +66,6 @@ export async function teamPeerOrigins(storage: FileStorageManager, teamId: strin
       throw Error('Invalid private team peer origin');
     return route.origin;
   };
+  privateOrigin.privateRoutes = true;
+  return privateOrigin;
 }
