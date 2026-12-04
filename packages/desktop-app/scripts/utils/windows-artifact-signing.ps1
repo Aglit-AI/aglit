@@ -37,6 +37,7 @@ function Test-ArtifactSigningRoot($leaf) {
 }
 
 if ($Mode -eq 'Inspect') {
+  [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
   $microsoftRoots = @{}
   foreach ($file in $files) {
     $s = Get-AuthenticodeSignature -LiteralPath $file
@@ -57,7 +58,7 @@ if ($Mode -eq 'Inspect') {
       $microsoftRoot = $microsoftRoots[$leaf.Thumbprint]
     }
     [pscustomobject]@{
-      path = $file
+      path = [string]$file
       status = [string]$s.Status
       subject = if ($leaf) { $leaf.Subject } else { $null }
       issuer = if ($leaf) { $leaf.Issuer } else { $null }
