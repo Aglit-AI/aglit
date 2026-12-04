@@ -76,10 +76,10 @@ an additional app-level consent migration. Native transport data stays private.
   Capture rechecks the exact booted simulator before using `simctl io screenshot`.
   Input additionally needs the host's existing idb executable selected by
   `AGLIT_IOS_SIMULATOR_IDB_PATH` and `AGLIT_IOS_SIMULATOR_COMPANIONS`, a private
-  JSON map from uppercase simulator UDID to its already running `127.0.0.1:port`
-  companion. No companion is started implicitly. The bridge checks companion
-  UDID, simulator type and booted state before sending bounded input, and maps
-  captured pixels to the companion's logical screen points. Without that
+  JSON map from uppercase simulator UDID to its already running companion on a
+  private Unix socket or `127.0.0.1:port`. No companion is started implicitly.
+  The bridge checks companion UDID, simulator type and booted state before
+  sending input and maps captured pixels to the companion's logical screen points. Without that
   configuration the simulator advertises viewing only. Existing bridges need
   the updated bridge runtime and its `host-ios-simulators.js` module; older
   bridges retain physical discovery without claiming simulator support.

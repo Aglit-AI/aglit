@@ -73,13 +73,20 @@ needs to stay signed in, awake, and connected while you use the phone.
 
 #### iPhone and iPad
 
-1. Use a Mac with Aglit's iPhone bridge installed. The bridge needs macOS screen
-   capture permission for live video. Input additionally requires the Mac's
-   iOS developer tools and a compatible, signed WebDriverAgent runner installed
-   on that iPhone or iPad. Ask the host administrator to provision the Aglit
-   bridge, its local USB developer tunnel, and its Appium/XCUITest driver before
-   registering the phone. The runner's signing profile must include the target
-   device and its bundle ID must match the bridge configuration.
+1. Use a Mac with Aglit's iPhone bridge and its signed **Aglit iPhone Video**
+   helper installed. On the Mac, grant that helper **Camera** access for USB
+   display capture. If it has never requested access, run the installed launcher
+   from the Mac desktop session and approve the prompt.
+
+   ```sh
+   "$HOME/Library/Application Support/Aglit AI/host-ios-bridge/iphone-video-capture" --authorize-capture
+   ```
+
+   Input requires the Mac's iOS developer tools, its local USB developer tunnel,
+   the bridge's Appium/XCUITest driver, and a compatible, signed WebDriverAgent
+   runner on the phone or tablet. Have the host administrator provision these
+   before registering the phone. The runner's signing profile must include the
+   target device and its bundle ID must match the bridge configuration.
    [WebDriverAgent signing and provisioning](https://appium.github.io/appium-xcuitest-driver/latest/getting-started/provisioning-profile/)
 2. Connect the unlocked phone with a USB data cable. Select the device in
    Finder and complete the trust prompts on both the Mac and the phone.
@@ -169,9 +176,17 @@ existing private transport. On a compatible simulator-only iOS bridge, set
 `AGLIT_HOST_IOS_BRIDGE_GUEST_ADDRESS` to the enrolled guest's private address,
 and `AGLIT_IOS_SIMULATOR_ALLOWED_UDIDS` to the exact IDs to share. Provision the
 same `AGLIT_HOST_IOS_BRIDGE_TOKEN` in the host and guest's private configuration.
+On a Mac without an existing Aglit iOS bridge, the administrator can install the
+simulator-only bridge from an Aglit source checkout with these settings.
+
+```sh
+node packages/desktop-app/scripts/iphone/install-host-ios-device-bridge.js --simulators-only
+```
+
 For Android, set `AGLIT_ANDROID_ADB_HOST` to the private ADB endpoint and
 `AGLIT_ANDROID_ADB_PATH` to the installed ADB client if it is outside the usual
-paths. Keep ADB off public networks.
+paths. Install the configured scrcpy encoder where Aglit runs the viewer's
+capture service. Keep ADB off public networks.
 
 ### Device SPI
 
