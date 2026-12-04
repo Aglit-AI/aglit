@@ -6,8 +6,6 @@ import {
 } from '@aglit-ai/types/task-email-template';
 const safeName = (name: string) => name.replace(/[\r\n]/g, ' ').slice(0, 120);
 const escapeMarkdown = (value: string) => value.replace(/[\\`*_{}\[\]()<>!#]/g, '\\$&');
-const IOS_APP_STORE_URL = 'https://apps.apple.com/us/app/aglit-ai/id6754395814';
-const ANDROID_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=ai.aglit.mobile';
 const base64 = (value: string) => {
   const bytes = new TextEncoder().encode(value);
   let result = '';
@@ -21,26 +19,32 @@ export function buildTeamWelcomeEmail(
   senderEmail = team.managerEmail,
   allowReplies = true
 ) {
-  const inviter = escapeMarkdown(safeName(member.inviterName || member.invitedBy || 'A team administrator'));
+  const inviterName = safeName(member.inviterName?.trim() ?? '');
+  const inviter = escapeMarkdown(inviterName && !inviterName.includes('@') ? inviterName : 'A team administrator');
   const teamName = escapeMarkdown(team.teamName);
-  const replyInstructions = allowReplies
-    ? 'Questions about this invitation? Reply to this email.'
-    : 'This mailbox does not accept replies.';
-  const markdown = `${inviter} invited you to join **${teamName}** on Aglit.\n\nSelect **Accept invitation**, then sign in with the email address that received this invitation. You can review the team before accepting. No work starts on a team computer until you accept.\n\nTo access the team, you’ll also need a one-time access code. Ask a team member who has access to one of the team’s devices to share the code displayed there.\n\n${replyInstructions}\n\nGet the Aglit app: [iPhone](${IOS_APP_STORE_URL}) or [Android](${ANDROID_PLAY_STORE_URL}).`;
-  const subject = `You’re invited to join ${safeName(team.teamName)} on Aglit`;
+  const headline = `Join ${safeName(team.teamName)} on Aglit`;
+  const action = 'Review invitation';
+  const markdown = [
+    `**${inviter}** invited you to join **${teamName}**.`,
+    'Sign in with the email address that received this invitation. You can review the team before you join.',
+    'The first time you connect to a team computer, ask a team member for the one-time code shown on that computer.',
+  ].join('\n\n');
+  const subject = headline;
   const html = renderAglitTaskEmail(markdown, {
-    agentName: team.teamName,
+    kind: 'invitation',
+    agentName: 'Aglit',
     subject,
-    headline: `Join ${team.teamName} on Aglit`,
+    headline,
     auditUrl: acceptUrl,
-    auditLabel: 'Accept invitation',
+    auditLabel: action,
     replyToEmail: allowReplies ? team.managerEmail : undefined,
     allowReplies,
   });
-  const text = `${markdownToAglitEmailText(markdown)}\n\nAccept invitation: ${acceptUrl}${allowReplies ? `\nReply to: ${team.managerEmail}` : ''}`;
+  const footer = allowReplies ? `Reply to: ${team.managerEmail}` : 'This mailbox does not accept replies.';
+  const text = `${markdownToAglitEmailText(markdown)}\n\n${action}: ${acceptUrl}\n\n${footer}`;
   const boundary = `aglit-invite-${crypto.randomUUID()}`;
   const raw = [
-    `From: =?UTF-8?B?${base64(team.teamName)}?= <${senderEmail}>`,
+    `From: =?UTF-8?B?${base64('Aglit')}?= <${senderEmail}>`,
     ...(allowReplies ? [`Reply-To: ${team.managerEmail}`] : []),
     `To: ${member.email}`,
     `Subject: =?UTF-8?B?${base64(subject)}?=`,

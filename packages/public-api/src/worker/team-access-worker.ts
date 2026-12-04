@@ -48,13 +48,17 @@ type Environment = {
 type InvitationView = components['schemas']['PublicApiTeamInvitation'];
 type VerifiedInvitation = InvitationView & { administratorEmail?: string };
 
+async function registeredDisplayName(env: TeamInvitationEnv, email: string | undefined) {
+  if (!email || !env.USER_REGISTRY || !env.EMAIL_TO_USER_ID) return;
+  const user = await new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID)
+    .getUserByEmail(email).catch(() => null);
+  return [user?.firstName?.trim(), user?.lastName?.trim()].filter(Boolean).join(' ').slice(0, 120) || undefined;
+}
+
 async function publicInvitation(env: TeamInvitationEnv, result: VerifiedInvitation): Promise<InvitationView> {
   const { administratorEmail, ...invitation } = result;
-  if (!administratorEmail || !env.USER_REGISTRY || !env.EMAIL_TO_USER_ID) return invitation;
-  const administrator = await new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID)
-    .getUserByEmail(administratorEmail).catch(() => null);
-  const name = [administrator?.firstName?.trim(), administrator?.lastName?.trim()].filter(Boolean).join(' ');
-  return name ? { ...invitation, administratorName: name.slice(0, 120) } : invitation;
+  const administratorName = await registeredDisplayName(env, administratorEmail);
+  return administratorName ? { ...invitation, administratorName } : invitation;
 }
 
 const app = new Hono<Environment>();
@@ -102,9 +106,13 @@ export async function deliverTeamInvitation(
     } else {
       const senderEmail = getGmailSendFromEmail(env, '');
       if (!senderEmail) throw new Error('Public invitation sender is not configured. No device email was sent.');
-      const invitationUrl = await registeredTeamInvitationUrl(env, team.teamId);
-      // This is the configured public sender, exactly as for login codes.
-      await sendGmailRawMessage(env, buildTeamWelcomeEmail(team, claim.member, invitationUrl, senderEmail, false).raw);
+      const [invitationUrl, inviterName] = await Promise.all([
+        registeredTeamInvitationUrl(env, team.teamId),
+        registeredDisplayName(env, claim.member.invitedBy),
+      ]);
+      // Use the public sender configured for verified email login.
+      const member = { ...claim.member, inviterName: inviterName ?? claim.member.inviterName };
+      await sendGmailRawMessage(env, buildTeamWelcomeEmail(team, member, invitationUrl, senderEmail, false).raw);
     }
   } catch (failure) {
     delivery = failure instanceof GmailSendUncertainError ? 'uncertain' : 'failed';
