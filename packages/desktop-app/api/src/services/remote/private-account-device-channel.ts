@@ -6,7 +6,10 @@ import { readEnrolledAccountDevices, personalDeviceEnrollmentTeam, type Enrolled
 import { currentEnrollmentTeam } from './team-enrollment-trust';
 import { issueClientEnrollment, type EnrollmentTeam } from './remote-client-enrollment';
 import { getPublicApiBaseUrl, getAppBaseUrl } from '../../config/remote-config';
-import { readPeerRecoveryClient, rememberPeerRecoveryCertificate, startPeerRecoveryClient } from './peer-recovery-client';
+import {
+  readNativePeerPairing, readPeerRecoveryClient, rememberNativePeerPairing,
+  rememberPeerRecoveryCertificate, startPeerRecoveryClient, type NativePeerPairing,
+} from './peer-recovery-client';
 import type { RegisteredModelEndpoint } from '@aglit-ai/runtime-api/node/providers/model-connection-store';
 
 export type NativeTeamClientIdentity = {
@@ -46,6 +49,9 @@ export function privateAccountDeviceChannel(storage: FileStorageManager,
         throw Error('The approved team client does not cover this computer');
       return { identity, certificate };
     },
+    nativePairing: (ownerId: string) => readNativePeerPairing(storage, ownerId, endpoint.device_id),
+    rememberNativePairing: (ownerId: string, pairing: NativePeerPairing) =>
+      rememberNativePeerPairing(storage, ownerId, endpoint.device_id, pairing),
     recoveryClient: (ownerId: string) => readPeerRecoveryClient(storage, ownerId, endpoint.device_id),
     startRecovery: (ownerId: string, revokedClientInstanceId: string) =>
       startPeerRecoveryClient(storage, ownerId, endpoint.device_id, revokedClientInstanceId),

@@ -238,7 +238,7 @@ class ProjectShareRegistry {
     if(layoutError)throw layoutError;
     return record;
   }
-  async run(scope,folderId,authentication,resolvePaths=[]) {
+  async run(scope,folderId,authentication,resolvePaths=[],foreground=false) {
     if(this.closed || this.updatePauseUntil>this.now()) throw Error('Project access is paused');
     if(resolvePaths.length) throw Error('SMB projects have no replica conflicts to resolve');
     const record = await this.shared(scope,folderId);
@@ -246,7 +246,7 @@ class ProjectShareRegistry {
     if(record.folder.role === 'share') return;
     const key = scope.employeeId+'/'+folderId;
     if(this.jobs.has(key)) return this.jobs.get(key);
-    const job = this.mounts.open(record,authentication).catch(error => {
+    const job = this.mounts.open(record,authentication,foreground).catch(error => {
       if(!this.mounts.status(record).failure?.challengeId) throw error;
     }).finally(() => {
       this.jobs.delete(key);

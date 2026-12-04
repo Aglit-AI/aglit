@@ -491,9 +491,19 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       case 'projects-mount-source': {
         await account();
         const { folderSync } = await import('../api/src/services/devices/folder-sync-service');
-        const { record } = await folderSync(storage).account.admission(input.project_id);
-        if (record.folder.role !== 'follow' || !record.folder.source) throw Error('Project already lives on this computer');
-        return { device_id: record.folder.source.device_id };
+        const { RemoteModelAuthenticationRequired } = await import('../api/src/services/provider/remote-model-connection-client');
+        const foreground = input.foreground === 'true';
+        try {
+          const { record } = await folderSync(storage).account.admission(input.project_id, {
+            foreground,
+            authentication: input.challenge_id ? { challenge_id: input.challenge_id, code: input.code } : undefined,
+          });
+          if (record.folder.role !== 'follow' || !record.folder.source) throw Error('Project already lives on this computer');
+          return { device_id: record.folder.source.device_id };
+        } catch (error) {
+          if (!(error instanceof RemoteModelAuthenticationRequired)) throw error;
+          return { authentication_required: true, challenge_id: error.challengeId, console_url: error.consoleUrl };
+        }
       }
       case 'projects-list':
       case 'projects-register':

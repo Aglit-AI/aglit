@@ -16,7 +16,7 @@ async function setupSsh(control, ui) {
   return status;
 }
 
-async function sshCommand(control, command, values, question, input, authentication) {
+async function sshCommand(control, command, values, question, input, authentication, foreground = Boolean(question)) {
   if (command === 'list') return control('ssh-discover');
   if (['on','off'].includes(command)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
   if (command === 'status') return control('ssh-status');
@@ -40,10 +40,20 @@ async function sshCommand(control, command, values, question, input, authenticat
       !port || share !== undefined || user !== undefined)) throw Error('Use --smb-project PROJECT_ID with --smb-port PORT');
   if (windows && (projectId !== undefined || share !== undefined))
     throw Error('SSH-based SMB mounting requires macOS. On Windows, use project Sync to mount a registered project.');
-  const endpoint = { device_id: command, ...(projectId ? { project_id: projectId } : {}), ...(port === undefined ? {} : { purpose: 'smb3' }) };
+  const endpoint = {
+    device_id: command,
+    ...(projectId ? { project_id: projectId } : {}),
+    ...(foreground ? { foreground: 'true' } : {}),
+    ...(port === undefined ? {} : { purpose: 'smb3' }),
+  };
   let connection = await control('ssh-connect', { ...endpoint, ...authentication });
+  // A revoked viewer grant is replaced before the destination can issue a
+  // challenge for the new client. Retry that admission once on an explicit open.
+  if (connection.authentication_required && !connection.challenge_id && foreground && !authentication) {
+    connection = await control('ssh-connect', endpoint);
+  }
   if (connection.authentication_required) {
-    if (!question || !connection.challenge_id) throw Object.assign(Error('Enter the Remote Access code in project Sync settings.'), { challengeId: connection.challenge_id, consoleUrl: connection.console_url });
+    if (!question || !connection.challenge_id) throw Object.assign(Error(projectId ? 'Enter the Remote Access code in project Sync settings.' : 'Open SSH interactively to verify the destination computer.'), { challengeId: connection.challenge_id, consoleUrl: connection.console_url });
     const code = (await question('Remote Access security code shown on the target computer: ')).trim();
     if (!/^[0-9]{4,12}$/.test(code)) throw Error('Numeric security code required');
     connection = await control('ssh-connect', { ...endpoint, challenge_id: connection.challenge_id, code });

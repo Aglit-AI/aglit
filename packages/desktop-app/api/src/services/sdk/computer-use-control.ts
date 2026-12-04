@@ -50,12 +50,12 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   const fields: Record<string, string[]> = {
     ...computerControlFields,
     ...vmCliControlFields,
-    'projects-mount-source': ['project_id'], 'projects-list': ['teamId'], 'projects-register': ['path','name','teamId'], 'projects-rename': ['path','name','teamId'], 'projects-remove': ['path','teamId'],
+    'projects-mount-source': ['project_id', 'foreground', 'challenge_id', 'code'], 'projects-list': ['teamId'], 'projects-register': ['path','name','teamId'], 'projects-rename': ['path','name','teamId'], 'projects-remove': ['path','teamId'],
     'capture-display': [],
     'devices-list': [], 'devices-verify': ['device_id', 'challenge_id', 'code'],
     'devices-discover': [], 'devices-attached': [], 'devices-interfaces': [],
     'devices-attach': ['device_id'], 'devices-detach': ['device_id'], 'devices-register': ['registration'],
-    'ssh-discover': [], 'ssh-status': [], 'ssh-configure': ['enabled'], 'ssh-connect': ['device_id', 'identity_fingerprint', 'challenge_id', 'code', 'purpose', 'project_id'],
+    'ssh-discover': [], 'ssh-status': [], 'ssh-configure': ['enabled'], 'ssh-connect': ['device_id', 'identity_fingerprint', 'challenge_id', 'code', 'purpose', 'project_id', 'foreground'],
     'ssh-exchange': ['tunnel_id', 'sequence', 'data', 'eof'], 'ssh-close': ['tunnel_id'],
     'application-status': [], 'application-prepare': ['archive_sha256'], 'application-activate': ['archive_sha256'], 'application-accept': ['source'],
     'update-status': [], 'remote-codes': [], 'update-prepare': [], 'update-accept': [], status: ['repair_activity'], 'transport-status': [], 'open-web': ['environment', 'browser'], 'open-console': ['environment', 'employee_id', 'device_id', 'browser'], login: ['provider_id','email','code'], 'account-server':['operation','server_url','provider_id'], 'account-sign-out': [], 'account-reset': [], 'pipelines-list': [], 'pipelines-cli-acceptance': ['run_id','source'], 'pipelines-init': ['repository_url','branch'], permissions: ['permission'], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id', 'model_id'], window: ['mode'],
@@ -79,7 +79,14 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
       throw Error('Invalid employee device input');
   }
   if (['projects-register','projects-rename','projects-remove'].includes(input.action) && (typeof input.path !== 'string' || !input.path || input.path.length > 4096 || /[\u0000\r\n]/.test(input.path))) throw Error('A project directory is required');
-  if (input.action === 'projects-mount-source' && (typeof input.project_id !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(input.project_id))) throw Error('A registered project ID is required');
+  if (input.action === 'projects-mount-source' &&
+      (typeof input.project_id !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(input.project_id) ||
+        input.foreground !== undefined && input.foreground !== 'true' ||
+        (input.challenge_id !== undefined || input.code !== undefined) &&
+          (input.foreground !== 'true' || typeof input.challenge_id !== 'string' ||
+            !/^[A-Za-z0-9._:-]{1,128}$/.test(input.challenge_id) || typeof input.code !== 'string' ||
+            !/^[0-9]{4,12}$/.test(input.code))))
+    throw Error('A registered project ID and valid security code are required');
   if (input.action === 'projects-rename' && input.name === undefined || ['projects-register','projects-rename'].includes(input.action) && input.name !== undefined && (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100 || /[\u0000-\u001f\u007f]/.test(input.name))) throw Error('A printable project name is required');
   if (['open-web', 'open-console'].includes(input.action) && !['production','dev','staging'].includes(input.environment))
     throw Error('CLI environment required');
@@ -99,6 +106,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     if (input.action === 'ssh-connect' && (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(input.device_id ?? '') ||
         input.identity_fingerprint !== undefined && !/^[a-f0-9]{64}$/.test(input.identity_fingerprint) ||
         input.project_id !== undefined && (input.purpose !== 'smb3' || !/^[0-9a-f-]{36}$/.test(input.project_id)) ||
+        input.foreground !== undefined && input.foreground !== 'true' ||
         input.purpose !== undefined && input.purpose !== 'smb3' || Boolean(input.challenge_id) !== Boolean(input.code) ||
         input.code && (!/^[0-9]{4,12}$/.test(input.code) || !/^[A-Za-z0-9._:-]{1,256}$/.test(input.challenge_id)))) throw Error('A registered SSH device and valid challenge are required');
     if (['ssh-exchange', 'ssh-close'].includes(input.action) && !/^[a-f0-9-]{36}$/.test(input.tunnel_id ?? '')) throw Error('SSH tunnel ID required');

@@ -124,6 +124,10 @@ async function createUi(interactive, prompts) {
       message: `Enter the 6-digit code sent to ${clean(email)}`,
       validate: value => /^\d{6}$/.test(value?.trim() ?? '') ? undefined : 'Enter the 6-digit code.',
     })).then(value => value.trim()),
+    projectAccessCode: () => answer(p.password({
+      message: 'Enter the Anywhere Access security code from the project’s source computer',
+      validate: value => /^[0-9]{4,12}$/.test(value?.trim() ?? '') ? undefined : 'Enter the security code shown on the source.',
+    })).then(value => value.trim()),
     accountProvider: providers => answer(p.select({
       message: 'Company sign-in provider',
       options: providers.map(provider => ({value:provider.id, label:clean(provider.displayName)})),

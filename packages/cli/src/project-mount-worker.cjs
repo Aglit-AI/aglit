@@ -11,18 +11,29 @@ const RECONNECT_WINDOW_MS = 10 * 60_000;
 let stopping = false;
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => { stopping = true; });
 process.once('disconnect', () => process.kill(process.pid, 'SIGTERM'));
-process.once('message', async ({ groupId, authentication }) => {
+process.once('message', async ({ groupId, authentication, foreground, phase }) => {
   const config = path.join(process.env.AGLIT_PROJECT_MOUNT_PROFILE, 'ipc/sdk-ipc.json');
   const invoke = (action, fields) => control(config, action, fields);
-  let directory, lastMounted = 0, attempt = 0;
+  let directory, lastMounted = 0, attempt = 0, activePhase;
   try {
     for (;;) {
       try {
-        const source = await invoke('projects-mount-source', { project_id: groupId });
+        activePhase = 'catalog';
+        const source = await invoke('projects-mount-source', {
+          project_id: groupId,
+          ...(!directory && foreground ? { foreground: 'true' } : {}),
+          ...(!directory && phase === 'catalog' ? authentication : undefined),
+        });
+        if (source.authentication_required) {
+          throw Object.assign(Error('Verify Anywhere Access on the source computer to open this project.'), {
+            challengeId: source.challenge_id, consoleUrl: source.console_url,
+          });
+        }
+        activePhase = 'transport';
         const result = await sshCommand(invoke, source.device_id, {
           'smb-project': groupId, 'smb-port': String(await availablePort()),
           ...(directory ? { 'smb-directory': directory } : {}),
-        }, undefined, undefined, directory ? undefined : authentication);
+        }, undefined, undefined, !directory && phase === 'transport' ? authentication : undefined, !directory && foreground);
         directory = result?.directory ?? directory;
         lastMounted = Date.now(); attempt = 0;
         if (stopping || result?.reason !== 'disconnected' || !directory) break;
@@ -36,7 +47,7 @@ process.once('message', async ({ groupId, authentication }) => {
       if (stopping) break;
     }
   } catch (error) {
-    if (process.connected) process.send({ error: error.message, challengeId: error.challengeId, consoleUrl: error.consoleUrl });
+    if (process.connected) process.send({ error: error.message, challengeId: error.challengeId, consoleUrl: error.consoleUrl, phase: activePhase });
     process.exitCode = 1;
   } finally {
     if (directory) await releaseMountPoint(directory);
