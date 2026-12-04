@@ -1709,6 +1709,7 @@ export const useWebRtcLiveStreamViewer = ({
       if (!webrtcSessionId) {
         throw new Error('viewer session id missing');
       }
+      const watchOnly = webrtcSessionId.startsWith('rdw-watch-');
       const resolvedWebRtcChatSessionId =
         typeof (createBody as any)?.chatSessionId === 'string' &&
         (createBody as any).chatSessionId.trim().length > 0
@@ -1825,13 +1826,13 @@ export const useWebRtcLiveStreamViewer = ({
       });
       const peer = standby?.peer ?? new RTCPeerConnection(createViewerPeerConnectionConfiguration(peerIceServers, iceAttempt));
       webRtcPeerRef.current = peer;
-      if (!requireTailnetPair && webAuthnEnabled && streamType === 'desktop') {
+      if (!watchOnly && !requireTailnetPair && webAuthnEnabled && streamType === 'desktop') {
         webAuthnPeerCleanupRef.current = attachWebAuthnPeer?.(peer) ?? null;
       }
-      const reliableInputChannel = standby?.reliableInput ?? peer.createDataChannel(WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL, {
+      const reliableInputChannel = watchOnly ? null : standby?.reliableInput ?? peer.createDataChannel(WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL, {
         ordered: true,
       });
-      const volatileInputChannel = standby?.volatileInput ?? peer.createDataChannel(WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL, {
+      const volatileInputChannel = watchOnly ? null : standby?.volatileInput ?? peer.createDataChannel(WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL, {
         ordered: false,
         maxRetransmits: 0,
       });
@@ -1848,9 +1849,9 @@ export const useWebRtcLiveStreamViewer = ({
         }
         webRtcInputReliableChannelRef.current = verified ? reliableInputChannel : null;
         webRtcInputVolatileChannelRef.current = verified ? volatileInputChannel : null;
-        setWebRtcInputReady(verified && reliableInputChannel.readyState === 'open' && volatileInputChannel.readyState === 'open');
+        setWebRtcInputReady(verified && reliableInputChannel?.readyState === 'open' && volatileInputChannel?.readyState === 'open');
         if (verified) {
-          if (webAuthnEnabled && streamType === 'desktop') {
+          if (!watchOnly && webAuthnEnabled && streamType === 'desktop') {
             webAuthnPeerCleanupRef.current = attachWebAuthnPeer?.(peer) ?? null;
           }
           markMediaConnectionReady();
@@ -1864,12 +1865,12 @@ export const useWebRtcLiveStreamViewer = ({
       if (tailnetGuard) {
         tailnetPathCleanupRef.current = () => {
           tailnetGuard.dispose();
-          reliableInputChannel.close();
-          volatileInputChannel.close();
+          reliableInputChannel?.close();
+          volatileInputChannel?.close();
         };
       }
       const aggregatedRemoteStream = standby?.media ?? new MediaStream();
-      if (standbyKey && !requireTailnetPair) {
+      if (standbyKey && !requireTailnetPair && reliableInputChannel && volatileInputChannel) {
         directStandbyPeerRef.current = {
           key: standbyKey,
           peer,
@@ -1923,7 +1924,10 @@ export const useWebRtcLiveStreamViewer = ({
         channel.onerror = clearRemoteCursor;
       };
 
-      peer.ondatachannel = event => bindCursorChannel(event.channel);
+      peer.ondatachannel = event => {
+        if (watchOnly) event.channel.close();
+        else bindCursorChannel(event.channel);
+      };
       if (standby?.cursor) bindCursorChannel(standby.cursor);
       let hasRemoteVideoTrack = Boolean(standby?.media.getVideoTracks().length);
       let offerSubmitted = Boolean(standby);
@@ -2238,16 +2242,12 @@ export const useWebRtcLiveStreamViewer = ({
           scheduleInputChannelRestart(`${kind}-input-channel-error`);
         };
       };
-      installInputChannelDiagnostics(
-        WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL,
-        reliableInputChannel,
-        'reliable'
-      );
-      installInputChannelDiagnostics(
-        WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
-        volatileInputChannel,
-        'volatile'
-      );
+      if (reliableInputChannel) {
+        installInputChannelDiagnostics(WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL, reliableInputChannel, 'reliable');
+      }
+      if (volatileInputChannel) {
+        installInputChannelDiagnostics(WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL, volatileInputChannel, 'volatile');
+      }
       let viewerCandidateCount = 0;
       let remoteCandidateCount = 0;
       const pendingRemoteIceCandidates: RTCIceCandidateInit[] = [];
@@ -2273,7 +2273,7 @@ export const useWebRtcLiveStreamViewer = ({
       const videoTransceiver = peer.addTransceiver('video', { direction: 'recvonly' });
       preferScreenRenderableVideoCodecs(videoTransceiver, Boolean(registeredDeviceId && registeredDeviceId !== deviceId));
       peer.addTransceiver('audio', { direction: 'recvonly' });
-      if (viewerMicrophoneEnabled) {
+      if (!watchOnly && viewerMicrophoneEnabled) {
         let microphoneStream: MediaStream | null = null;
         try {
           microphoneStream = await navigator.mediaDevices.getUserMedia({
@@ -3163,7 +3163,7 @@ export const useWebRtcLiveStreamViewer = ({
       if (standby) {
         setWebRtcRemoteStream(aggregatedRemoteStream);
         markInteractiveConnectionReady();
-        setWebRtcInputReady(reliableInputChannel.readyState === 'open' && volatileInputChannel.readyState === 'open');
+        setWebRtcInputReady(reliableInputChannel?.readyState === 'open' && volatileInputChannel?.readyState === 'open');
         recordViewerDebugStep('direct-desktop-standby-resumed', { webrtcSessionId });
         void listenForEvents();
         return;

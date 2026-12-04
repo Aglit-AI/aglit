@@ -211,21 +211,23 @@ export function createDirectRemoteStreamTransport(
             : [{ urls: 'stun:stun.l.google.com:19302' }],
         });
         const currentPeer = peer;
-        reliable = peer.createDataChannel('aglit-input-reliable', { ordered: true });
-        volatile = peer.createDataChannel('aglit-input-volatile', { ordered: false, maxRetransmits: 0 });
-        reliable.onopen = () => handlers.onInputStateChange(binding.target.streamType === 'app');
-        reliable.onclose = () => {
-          control = false;
-          handlers.onInputStateChange(false);
-          handlers.onControlChange({ hasControl: false });
-        };
-        reliable.onerror = fail;
-        reliable.onmessage = event => {
-          if (typeof event.data !== 'string' || event.data.length > 1024) return;
-          try {
-            if (record(JSON.parse(event.data)).type === 'aglit-app-input-unavailable') fail(new Error('Remote app input ownership is unavailable'));
-          } catch { /* Unknown host messages cannot grant control. */ }
-        };
+        if (!webrtcSessionId.startsWith('rdw-watch-')) {
+          reliable = peer.createDataChannel('aglit-input-reliable', { ordered: true });
+          volatile = peer.createDataChannel('aglit-input-volatile', { ordered: false, maxRetransmits: 0 });
+          reliable.onopen = () => handlers.onInputStateChange(binding.target.streamType === 'app');
+          reliable.onclose = () => {
+            control = false;
+            handlers.onInputStateChange(false);
+            handlers.onControlChange({ hasControl: false });
+          };
+          reliable.onerror = fail;
+          reliable.onmessage = event => {
+            if (typeof event.data !== 'string' || event.data.length > 1024) return;
+            try {
+              if (record(JSON.parse(event.data)).type === 'aglit-app-input-unavailable') fail(new Error('Remote app input ownership is unavailable'));
+            } catch { /* Unknown host messages cannot grant control. */ }
+          };
+        }
         const media = new MediaStream();
         let streamReady = false;
         const checkReady = () => {

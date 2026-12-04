@@ -39,6 +39,9 @@ import { SystemSettingsService } from '../services/system-settings-service';
 import { isAuthorizedRemoteDesktopInputTarget } from './remote-desktop-webrtc-input-target';
 import { getMacWebRtcAppInputCapabilities } from '../services/core/desktop/macos-webrtc-input-worker';
 import { streamRemoteDesktopSignaling } from './remote-desktop-webrtc-signaling-sse';
+import { getRestrictedTeamRole } from './remote-worker-api-gate';
+import { remoteClientRequestContext } from '../services/remote/remote-client-request-context';
+import { isReceiveOnlyDesktopOffer } from './remote-desktop-watch-offer';
 
 export interface RemoteDesktopWebRtcSubrouterOptions {
   securityMiddleware: RequestHandler | RequestHandler[];
@@ -635,7 +638,15 @@ export function addRemoteDesktopWebRtcRoutes(
   if (cryptoMiddleware) {
     middleware.push(cryptoMiddleware);
   }
-  middleware.push(registeredDeviceScopeMiddleware);
+  middleware.push(registeredDeviceScopeMiddleware, (req, res, next) => {
+    const { webrtcSessionId } = req.params;
+    if (webrtcSessionId && getRestrictedTeamRole(req) &&
+        (!webrtcSessionId.startsWith('rdw-watch-') || !remoteClientRequestContext.getStore())) {
+      res.status(403).json({ error: 'team_role_forbidden' });
+      return;
+    }
+    next();
+  });
   const routePath = (suffix: string): string =>
     buildRemoteDesktopWebRtcRoutePath(routePrefix, suffix);
 
@@ -775,6 +786,10 @@ export function addRemoteDesktopWebRtcRoutes(
         if (!decryptRemoteAccessBodyIfNeeded(req, res, logPrefix)) {
           return;
         }
+        const watchOnly = Boolean(getRestrictedTeamRole(req));
+        if (watchOnly && !remoteClientRequestContext.getStore()) {
+          return res.status(403).json({ error: 'team_role_forbidden' });
+        }
         const requestedTarget = getRequestedTarget({
           ...req.body,
           ...(req.registeredDeviceTarget ? {
@@ -786,6 +801,7 @@ export function addRemoteDesktopWebRtcRoutes(
         if (requestedTarget && req.registeredDeviceTarget) {
           requestedTarget.attachmentOwnerKey = req.registeredDeviceTarget.attachmentOwnerKey;
         }
+        if (watchOnly && requestedTarget) requestedTarget.sendViewerMicrophoneAudio = false;
         if (requestedTarget?.fanoutOnly === true) {
           return res.status(410).json({success: false, error: 'Direct WebRTC is required', code: 'direct_webrtc_required'});
         }
@@ -822,7 +838,8 @@ export function addRemoteDesktopWebRtcRoutes(
           hostContext.streamId,
           hostTarget,
           iceServers,
-          tailnetOnly
+          tailnetOnly,
+          watchOnly
         );
         const sessionIceServers = session.iceServers ?? getRemoteDesktopWebRtcIceServers();
         const hostReadyPromise = waitForWebRtcHostReady(session.sessionId);
@@ -951,6 +968,10 @@ export function addRemoteDesktopWebRtcRoutes(
           return;
         }
         const chatSessionId = req.params?.sessionId;
+        const watchOnly = Boolean(getRestrictedTeamRole(req));
+        if (watchOnly && !remoteClientRequestContext.getStore()) {
+          return res.status(403).json({ error: 'team_role_forbidden' });
+        }
         const requestedTarget = getRequestedTarget({
           ...req.body,
           ...(req.registeredDeviceTarget ? {
@@ -962,6 +983,7 @@ export function addRemoteDesktopWebRtcRoutes(
         if (requestedTarget && req.registeredDeviceTarget) {
           requestedTarget.attachmentOwnerKey = req.registeredDeviceTarget.attachmentOwnerKey;
         }
+        if (watchOnly && requestedTarget) requestedTarget.sendViewerMicrophoneAudio = false;
         if (requestedTarget?.fanoutOnly === true) {
           return res.status(410).json({success: false, error: 'Direct WebRTC is required', code: 'direct_webrtc_required'});
         }
@@ -1004,7 +1026,7 @@ export function addRemoteDesktopWebRtcRoutes(
         // Advertise holds only when this packaged native helper confirms expiry
         // and exact-owner cleanup. Old helpers remain usable for viewing/presses.
         let appInputCapabilities;
-        if (process.platform === 'darwin' && requestedTarget?.streamType === 'app' && !requestedTarget.registeredDeviceId) {
+        if (!watchOnly && process.platform === 'darwin' && requestedTarget?.streamType === 'app' && !requestedTarget.registeredDeviceId) {
           try { appInputCapabilities = await getMacWebRtcAppInputCapabilities(); }
           catch { console.warn(`[${logPrefix}] Native app held-key capability is unavailable`); }
         }
@@ -1019,7 +1041,8 @@ export function addRemoteDesktopWebRtcRoutes(
           streamId,
           hostTarget,
           iceServers,
-          tailnetOnly
+          tailnetOnly,
+          watchOnly
         );
         const sessionIceServers = session.iceServers ?? getRemoteDesktopWebRtcIceServers();
         const hostReadyPromise = waitForWebRtcHostReady(session.sessionId);
@@ -1162,6 +1185,7 @@ export function addRemoteDesktopWebRtcRoutes(
     routePath('/:sessionId/remote-desktop/webrtc/input'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
+      if (getRestrictedTeamRole(req)) return res.status(403).json({ error: 'team_role_forbidden' });
       try {
         if (!decryptRemoteAccessBodyIfNeeded(req, res, logPrefix)) {
           return;
@@ -1190,6 +1214,9 @@ export function addRemoteDesktopWebRtcRoutes(
           return res.status(400).json({ success: false, error: 'Invalid WebRTC input payload' });
         }
         const inputTarget = inputMessage.target;
+        if (inputTarget.webrtcSessionId?.startsWith('rdw-watch-')) {
+          return res.status(403).json({ error: 'team_role_forbidden' });
+        }
         const webrtcSession = getRemoteDesktopWebRtcService().getSession(
           inputTarget.webrtcSessionId
         );
@@ -1314,6 +1341,7 @@ export function addRemoteDesktopWebRtcRoutes(
     routePath('/:sessionId/remote-desktop/webrtc/clipboard'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
+      if (getRestrictedTeamRole(req)) return res.status(403).json({ error: 'team_role_forbidden' });
       try {
         const chatSessionId = req.params?.sessionId;
         const requestEmployeeId = toTrimmedString(req.query?.employeeId);
@@ -1368,6 +1396,9 @@ export function addRemoteDesktopWebRtcRoutes(
       if (existingSession.employeeId !== requestEmployeeId) {
         return res.status(403).json({ success: false, error: 'WebRTC session agent mismatch' });
       }
+      if (webrtcSessionId.startsWith('rdw-watch-') && (from !== 'viewer' || !isReceiveOnlyDesktopOffer(sdp))) {
+        return res.status(403).json({ error: 'watch_only_media_required' });
+      }
       const session = webrtc.setOffer(webrtcSessionId, from, sdp);
       if (!session) {
         return res.status(404).json({ success: false, error: 'WebRTC session not found' });
@@ -1384,6 +1415,7 @@ export function addRemoteDesktopWebRtcRoutes(
     routePath('/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/answer'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
+      if (getRestrictedTeamRole(req)) return res.status(403).json({ error: 'team_role_forbidden' });
       if (!decryptRemoteAccessBodyIfNeeded(req, res, logPrefix)) {
         return;
       }
@@ -1411,6 +1443,9 @@ export function addRemoteDesktopWebRtcRoutes(
       if (existingSession.employeeId !== requestEmployeeId) {
         return res.status(403).json({ success: false, error: 'WebRTC session agent mismatch' });
       }
+      if (webrtcSessionId.startsWith('rdw-watch-') && from !== 'host') {
+        return res.status(403).json({ error: 'watch_only_media_required' });
+      }
       const session = webrtc.setAnswer(webrtcSessionId, from, sdp);
       if (!session) {
         return res.status(404).json({ success: false, error: 'WebRTC session not found' });
@@ -1435,6 +1470,9 @@ export function addRemoteDesktopWebRtcRoutes(
       const requestEmployeeId = toTrimmedString(req.body?.employeeId);
       const from = req.body?.from === 'host' ? 'host' : 'viewer';
       const candidate = req.body?.candidate;
+      if (getRestrictedTeamRole(req) && from !== 'viewer') {
+        return res.status(403).json({ error: 'team_role_forbidden' });
+      }
 
       if (!chatSessionId || !webrtcSessionId || !requestEmployeeId) {
         return res.status(400).json({
@@ -1534,6 +1572,9 @@ export function addRemoteDesktopWebRtcRoutes(
         ? Math.max(0, Math.min(25_000, requestedWaitMs))
         : 0;
       const role = req.query?.role === 'host' ? 'host' : 'viewer';
+      if (getRestrictedTeamRole(req) && role !== 'viewer') {
+        return res.status(403).json({ error: 'team_role_forbidden' });
+      }
 
       if (!chatSessionId || !webrtcSessionId || !requestEmployeeId) {
         return res
@@ -1546,6 +1587,9 @@ export function addRemoteDesktopWebRtcRoutes(
 
       const webrtc = getRemoteDesktopWebRtcService();
       const cursor = Number.isFinite(since) ? since : 0;
+      if (getRestrictedTeamRole(req) && !webrtc.getSession(webrtcSessionId)) {
+        return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+      }
       if (req.headers.accept?.toLowerCase().includes('text/event-stream')) {
         const session = webrtc.getSession(webrtcSessionId);
         if (!session || session.chatSessionId !== chatSessionId) {
