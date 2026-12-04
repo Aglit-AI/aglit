@@ -4833,7 +4833,7 @@ server.on('listening', () => {
   if (token) {
     console.log('[host-ios-device-bridge] Token authentication enabled.');
   }
-  void restoreMetroProxyConfigurations();
+  if (!simulatorsOnly) void restoreMetroProxyConfigurations();
   // Registration, live video and bridge restarts must not raise Apple's
   // authorization prompt. The first explicit control action owns driver startup.
 });
