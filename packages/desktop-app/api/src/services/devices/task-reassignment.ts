@@ -14,7 +14,13 @@ import { TaskExecutionService } from '../task/task-execution-service';
 import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
 import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { PausedToolService } from '../../runtime/desktop-approvals';
-import { hasProviderInvocationOwnerForSession, isRequestFromOutsideSession, releaseProviderInvocationsForSession } from '../chat/chat-orchestrator-service';
+import {
+  getResidentProviderInvocations,
+  hasProviderInvocationOwnerForSession,
+  isRequestFromOutsideSession,
+  pruneReusedInMemoryProviderPidsForSession,
+  releaseProviderInvocationsForSession,
+} from '../chat/chat-orchestrator-service';
 import { currentModelOwner } from '../provider/user-model-connections';
 import { prepareNativeSessionHistory } from '../provider/codex-session-history';
 import { requestPrivateDevice } from '../provider/remote-model-connection-client';
@@ -170,7 +176,7 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
     const modelSettings = readReassignmentModel(args.model, args.reasoning_effort);
     const previous = readTaskReassignment(storage.userDataPath, task.id, true);
     if (previous) {
-      if (previous.returning) throw Error('The original task is resuming after a failed handoff.');
+      if (previous.returning || previous.resumeRunId) throw Error('The original task is resuming on this computer.');
       if (previous.requestId !== args.request_id || previous.destination.employeeId !== args.employee_id)
         throw Error('This task already has a reassignment. Reuse its original request_id and destination.');
       if (modelSettings && JSON.stringify(previous.modelSettings) !== JSON.stringify(modelSettings))
@@ -271,8 +277,8 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
     if ((current.retryAt ?? 0) > Date.now()) return;
     try {
       await assertSource(storage, current);
-      if (current.returning || failedBeforeCommit) {
-        await returnFailedTaskReassignment(storage, current);
+      if (current.returning || current.resumeRunId || failedBeforeCommit) {
+        await returnTaskReassignmentToSource(storage, current);
         return;
       }
       await assertNoPendingApprovals(current.sourceSessionId, current.sourceEmployeeId);
@@ -391,13 +397,14 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
       const failed: TrackedReassignment = {
         ...saved, startedAt: saved.startedAt ?? saved.updatedAt, updatedAt: Date.now(),
         retryAt: Date.now() + retryDelay(failures), failures,
-        error: saved.returning ? saved.error : error instanceof Error ? error.message : 'Task reassignment failed',
+        error: saved.returning || saved.resumeRunId ? saved.error
+          : error instanceof Error ? error.message : 'Task reassignment failed',
       };
       // Return a failed transfer to its original owner now. A committed transfer
       // with unknown activation retains its fence until the destination answers.
       await writeTaskReassignment(storage.userDataPath, failed);
-      if (!failed.returning && await returnFailedTaskReassignment(storage, failed)) return;
-      if (!failed.returning && Date.now() - (failed.startedAt ?? failed.updatedAt) >= 3 * 60_000)
+      if (!failed.returning && !failed.resumeRunId && await returnTaskReassignmentToSource(storage, failed)) return;
+      if (!failed.returning && !failed.resumeRunId && Date.now() - (failed.startedAt ?? failed.updatedAt) >= 3 * 60_000)
         void notifyTaskHandoff(storage, failed, 'overdue');
       throw error;
     }
@@ -425,7 +432,7 @@ export async function recoverTaskReassignments(storage: FileStorageManager): Pro
     const value: TrackedReassignment | null = readTaskReassignment(storage.userDataPath, taskId, true);
     if (!value) continue;
     if (value.status !== 'completed') {
-      if (!value.returning && Date.now() - (value.startedAt ?? value.updatedAt) >= 3 * 60_000)
+      if (!value.returning && !value.resumeRunId && Date.now() - (value.startedAt ?? value.updatedAt) >= 3 * 60_000)
         void notifyTaskHandoff(storage, value, 'overdue');
       if ((value.retryAt ?? 0) > Date.now()) continue;
       await advanceTaskReassignment(storage, value).catch(() => undefined);
@@ -520,6 +527,35 @@ export async function forwardReassignedTaskOperation(storage: FileStorageManager
     _meta: { toolName: 'p1_task', result: outcome, ...meta } } as CallToolResult;
 }
 
+/** Persist Resume before removing the transfer fence or waiting for the old provider. */
+export async function requestTaskReassignmentResume(
+  storage: FileStorageManager, taskId: string, runId?: string
+): Promise<{ runId: string; sessionId: string }> {
+  const key = storage.userDataPath + ':' + taskId;
+  if (inFlight.has(key) || admissions.has(key)) throw Error('This task reassignment is advancing now; retry shortly.');
+  const work = (async () => {
+    const current = readTaskReassignment(storage.userDataPath, taskId, true);
+    if (!current || (current.status !== 'pending' && current.status !== 'staged'))
+      throw Error('Task reassignment changed; retry Resume.');
+    await assertSource(storage, current);
+    if (current.resumeRunId) {
+      if (runId && runId !== current.resumeRunId) throw Error('Another run is already queued to resume.');
+      return { runId: current.resumeRunId, sessionId: current.sourceSessionId };
+    }
+    const runtime = container.resolve(DurableTaskRuntimeStore);
+    const run = runId ? await runtime.get(runId) : await runtime.getResumableBySessionId(current.sourceSessionId);
+    if (!run || run.taskId !== taskId || run.sessionId !== current.sourceSessionId || run.state !== 'paused')
+      throw Error('No paused run matches the original task and chat.');
+    await writeTaskReassignment(storage.userDataPath, {
+      ...current, resumeRunId: run.id, retryAt: undefined, updatedAt: Date.now(),
+    });
+    return { runId: run.id, sessionId: current.sourceSessionId };
+  })();
+  const fence = work.then(() => undefined, () => undefined);
+  inFlight.set(key, fence);
+  try { return await work; } finally { if (inFlight.get(key) === fence) inFlight.delete(key); }
+}
+
 /** Abandon a transfer before its ownership cutover. The receiver activates only
  * after this source commits, so a pending or staged transfer still belongs here. */
 export async function abandonTaskReassignment(storage: FileStorageManager, taskId: string): Promise<{ advisory?: string }> {
@@ -527,7 +563,7 @@ export async function abandonTaskReassignment(storage: FileStorageManager, taskI
   if (inFlight.has(key) || admissions.has(key)) throw Error('This task reassignment is advancing now; retry shortly.');
   let outcome: { advisory?: string } = {};
   const work = (async () => {
-    const current = readTaskReassignment(storage.userDataPath, taskId);
+    const current = readTaskReassignment(storage.userDataPath, taskId, true);
     if (!current) return;
     if (current.status !== 'pending' && current.status !== 'staged')
       throw Error('This task already moved to the receiving employee.');
@@ -555,9 +591,32 @@ export async function abandonTaskReassignment(storage: FileStorageManager, taskI
 }
 
 /** Called under the source transfer's single-flight guard. */
-async function returnFailedTaskReassignment(storage: FileStorageManager, value: TrackedReassignment): Promise<boolean> {
+async function returnTaskReassignmentToSource(storage: FileStorageManager, value: TrackedReassignment): Promise<boolean> {
   await assertSource(storage, value);
   if (value.status === 'committed' && !value.returning) return false;
+  if (value.resumeRunId) {
+    await pruneReusedInMemoryProviderPidsForSession(value.sourceSessionId);
+    const residents = getResidentProviderInvocations().filter(invocation =>
+      invocation.sessionId === value.sourceSessionId);
+    if (residents.length) {
+      // Codex can keep a finished turn's process warm indefinitely. Retire only
+      // the verified idle native owner once its tool reply and history are safe.
+      if (residents.some(invocation => invocation.provider !== 'codex' ||
+          invocation.status !== 'stopped' || !invocation.awaitingUserMessage ||
+          invocation.pausedByUser || invocation.hasPendingApproval)) return true;
+      const native = await prepareNativeSessionHistory(storage, value.sourceEmployeeId, value.sourceSessionId);
+      if (!native.binding) return true;
+      await native.scope.assertCurrent();
+      const { ProviderProcessManagerService } = await import('../provider/provider-process-manager-service');
+      await container.resolve(ProviderProcessManagerService).retireIdleNativeHistoryOwner({
+        home: native.scope.originalCodexHome,
+        employeeId: value.sourceEmployeeId,
+        threadId: native.binding.threadId,
+      });
+      if (getResidentProviderInvocations().some(invocation => invocation.sessionId === value.sourceSessionId))
+        return true;
+    }
+  }
   if (!value.returning) {
     try {
       const abandoned = await exchange(storage, value, 'abandon', {}, 5_000);
@@ -579,7 +638,23 @@ async function returnFailedTaskReassignment(storage: FileStorageManager, value: 
   assertCanonicalChatScope({ userDataPath: storage.userDataPath, sessionId: value.sourceSessionId,
     authorizedEmployeeId: value.sourceEmployeeId, requiredTaskId: task.id, requirePersistedScope: true });
   if (task.status !== 'completed' && task.status !== 'cancelled') {
-    if (value.originalStatus === 'active') {
+    if (value.resumeRunId) {
+      const runtime = container.resolve(DurableTaskRuntimeStore);
+      const scheduler = container.resolve(TaskExecutionService);
+      const run = await runtime.get(value.resumeRunId);
+      if (!run || run.taskId !== task.id || run.sessionId !== value.sourceSessionId)
+        throw Error('Original resume run identity changed');
+      const resumed = run.state === 'paused'
+        ? await scheduler.resumeTaskRun(task, run.id, { deferTick: true }) : run;
+      if (!resumed) throw Error('Original task run has not resumed yet');
+      // A run parked before its first launch has attempt=0. Normal recovery skips
+      // it, so use the same exact-run launch path as a satisfied durable wait.
+      if (resumed.state === 'waiting') {
+        await scheduler.runTaskNow(task.id, {
+          triggerSource: 'manual', runtime: { runId: run.id, sessionId: value.sourceSessionId },
+        });
+      }
+    } else if (value.originalStatus === 'active') {
       const scheduler = container.resolve(TaskExecutionService);
       const runtime = container.resolve(DurableTaskRuntimeStore);
       const live = (await runtime.list(500))

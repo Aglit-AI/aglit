@@ -23,6 +23,8 @@ export type TaskReassignment = {
   updatedAt: number; retryAt?: number; error?: string; snapshotSha256?: string;
   /** The destination cannot activate. Keep the receipt until the source has resumed. */
   returning?: true;
+  /** Exact local run selected by an explicit Resume before transfer cutover. */
+  resumeRunId?: string;
   sourceName?: string; destinationName?: string; project?: ReassignmentProject;
   modelSettings?: ReassignmentModel;
   /** The receiver accepts UTF-8 history text, which gzip compresses better than base64 (~30% smaller measured). */
@@ -126,6 +128,9 @@ function readReassignmentFile(file: string, taskId: string, includeReturning = f
     const value = JSON.parse(fs.readFileSync(file, 'utf8')) as TaskReassignment;
     if (value.version !== 1 || value.taskId !== taskId ||
         (value.returning !== undefined && value.returning !== true) ||
+        (value.resumeRunId !== undefined &&
+          (typeof value.resumeRunId !== 'string' || !value.resumeRunId ||
+            (value.status !== 'pending' && value.status !== 'staged'))) ||
         !['pending', 'staged', 'committed', 'completed'].includes(value.status))
       throw Error('Invalid task reassignment record');
     return value.returning && !includeReturning ? null : value;
