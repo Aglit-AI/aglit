@@ -81,9 +81,12 @@ team administration.
 ### Existing sign-ins and shared browsers
 
 The upgrade does not erase previously stored credentials or browser sessions.
-On an upgraded computer, sign out of Aglit and sign back in through ordinary
-computer sign-in to replace the old local Aglit sign-in. Sign out of personal
-accounts in shared browsers and disconnect unwanted integrations separately.
+Switching accounts can leave inactive credential records in Desktop storage.
+On an upgraded computer, sign out of the affected account from Desktop and
+sign back in through ordinary computer sign-in. Desktop sign-out removes the
+stored records for the account being signed out. Other accounts in Desktop,
+personal accounts in shared browsers, and unwanted integrations each need
+their own sign-out or disconnect action.
 If a provider credential or a personal browser session may already have been
 copied, revoke it from the relevant account or session controls. Switching the
 local Aglit sign-in does not revoke copies elsewhere.
