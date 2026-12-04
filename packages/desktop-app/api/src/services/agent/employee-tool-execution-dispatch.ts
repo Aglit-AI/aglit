@@ -524,6 +524,11 @@ export async function dispatchEmployeeTool(
           args.__userInitiated === true && _meta.source === 'user' &&
           Boolean((req as any).remoteSession) && !isAuthenticatedLocalSdkRequest(req)
             ? authenticatedSenderEmail || undefined : undefined,
+        explicitTaskCompletion: toolName === 'p1_task' && args.action === 'update' &&
+          args.__userInitiated === true && _meta.source === 'user' &&
+          (isDesktopRendererRequest(req) ||
+            (!isAuthenticatedLocalSdkRequest(req) &&
+              (getAuthenticatedRemoteChannel(req)?.kind === 'viewer' || Boolean(customerGuestConsoleReceipt(req))))),
         userInitiated,
       },
       source: typeof _meta?.source === 'string' ? _meta.source : undefined,

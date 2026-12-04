@@ -2,9 +2,9 @@
 // Packaging must verify every authoritative input SHA below before compiling.
 export const MANAGED_VIEWER_POLICY_INPUT_SHA256 = {
   "packages/types/schema/api.openapi.yaml": "5155a2a512892e508847fd588427347f1954f35442cb47a0c935473fc0efa698",
-  "packages/types/schema/runtime-api.openapi.yaml": "cfd663b0bc648ca209f914a53c92cb59cca95de1289fc005f7e71553ddbea328",
+  "packages/types/schema/runtime-api.openapi.yaml": "23ce4efa4541550f11bdd72415c5fb1c84ef6eab8b00d3a76c7e707f7a51a897",
   "packages/types/schema/remote-api.openapi.yaml": "4b4fa152a3aef6bd469e732d95493ffc3b13d5aafbdcaadff417e53af69b8693",
-  "scripts/sync/sync-runtime-api.js": "4dbeb0087f7d3f267a0034c5890dffa994b261c45a00048c69ce0baf6b23b846",
+  "scripts/sync/sync-runtime-api.js": "6266f08f124803646b7d8c4b1043eb5c4f2402d0b40e21161ec9a6887c5b0012",
   "scripts/sync/boolean-schema-type.js": "f43974b52d1808f50f437dbd032373775a995450867d7d875778684334d0791d",
   "scripts/sync/write-file-if-changed.js": "db31eb1df974425970e21a7ceec3ae21e2ad948d558dcccff5ed515104f9c430"
 } as const;

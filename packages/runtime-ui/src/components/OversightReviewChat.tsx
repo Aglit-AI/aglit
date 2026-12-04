@@ -2,7 +2,7 @@ import { NotificationActions } from './notifications/NotificationActions';
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
-import { RuntimeAPI, runtimeAPI, type SendMessageAttachmentInput } from '../api/runtime-api';
+import { RuntimeAPI, type SendMessageAttachmentInput } from '../api/runtime-api';
 import { useTaskQueryIdentity } from '../hooks/useTaskQueryIdentity';
 import { useUpdateTask } from '../hooks/useTasks';
 import { playHaptic } from '../utils/haptics';
@@ -66,7 +66,10 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
       persistExecution: false, x_aglit_ai_tool_reason: 'Check the task is still waiting for review' });
     if (!taskResult.success) throw new Error('Task status could not be checked.');
     const task = taskResult.data?.task;
-    if (task?.status !== 'ready_for_review' || (task.chatSessionId && task.chatSessionId !== sessionId)) return null;
+    if (task?.status !== 'ready_for_review') return null;
+    const taskSessionId = task.chatTarget?.sessionId ??
+      ('chatSessionId' in task && typeof task.chatSessionId === 'string' ? task.chatSessionId : undefined);
+    if (taskSessionId && taskSessionId !== sessionId) return null;
     return readFreshReviewTodos({ deviceId, employeeId, sessionId });
   };
   const todos = useQuery({
