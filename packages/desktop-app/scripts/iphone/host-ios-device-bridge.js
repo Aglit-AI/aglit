@@ -145,11 +145,22 @@ const MAX_METRO_PROXY_LISTENERS = Math.max(
 let metroProxyRestoreStarted = false;
 const appiumIphoneBackend = new AppiumIphoneBackend({
   bootstrapWda: async (udid, readStatus) => {
-    // Mount once when starting/recovering WDA, never before each warm input.
-    await mountDeveloperImage(udid);
-    const result = await withWdaRunner(udid, () => ({ ok: true }), '', readStatus);
+    const start = () => withWdaRunner(udid, () => ({ ok: true }), '', readStatus);
+    // Reuse the existing developer tunnel when the phone already has its
+    // image. Mounting on every cold start can disturb a working USB route.
+    let result = await start();
+    const launcherError = result.stderr || '';
+    if (!result.ok && !result.pending && !result.runnerLogShowsStartup) {
+      if (/InvalidServiceError|DeveloperDiskImage|developer image/i.test(launcherError)) {
+        const image = await mountDeveloperImage(udid);
+        if (image.ok) result = await start();
+      } else if (/ConnectionRefusedError|ConnectionResetError|IncompleteReadError/i.test(launcherError)) {
+        // Only startup is retried. No tap, swipe, or text was sent.
+        await sleep(500);
+        result = await start();
+      }
+    }
     if (!result.ok && !result.pending) {
-      // WDA startup diagnostics contain developer-tool details, never input payloads.
       console.warn('[host-ios-device-bridge] WebDriverAgent startup failed', {
         error: result.error,
         status: result.lastStatus?.error,
@@ -1614,6 +1625,21 @@ async function readWdaRunnerStatus(udid, readStatus) {
   }
 }
 
+function readWdaLogTail(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const size = fs.fstatSync(fd).size;
+    const bytes = Buffer.alloc(Math.min(size, 16_000));
+    const read = fs.readSync(fd, bytes, 0, bytes.length, size - bytes.length);
+    return bytes.toString('utf8', 0, read);
+  } catch {
+    return '';
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
 async function waitForWda(udid, state, passcode, getRunnerLogText, readStatus) {
   let passcodeAttempt = null;
   let lastStatus = null;
@@ -1627,7 +1653,7 @@ async function waitForWda(udid, state, passcode, getRunnerLogText, readStatus) {
     const runnerLog = String(getRunnerLogText() || '').slice(-16000);
     if (runnerLog.includes('Failed to initialize for UI testing:') &&
         runnerLog.includes('Timed out while enabling automation mode.')) {
-      return { ok: false, error: 'WebDriverAgent failed to enable automation mode',
+      return { ok: false, error: 'iPhone UI Automation was not authorized. Complete the XCTest prompt on the phone if shown, then reconnect.',
         runnerLogShowsStartup: runnerLogShowsStartup(), passcodeAttempt };
     }
     const status = await readWdaRunnerStatus(udid, readStatus);
@@ -1637,7 +1663,7 @@ async function waitForWda(udid, state, passcode, getRunnerLogText, readStatus) {
       return { ok: true, status, passcodeAttempt };
     }
     lastStatus = status;
-    if (state.child.exitCode !== null || state.child.signalCode !== null) {
+    if (state.launchFailed || state.child.exitCode !== null || state.child.signalCode !== null) {
       return {
         ok: false,
         error: 'WebDriverAgent launcher exited before control became ready',
@@ -1668,6 +1694,7 @@ async function stopWdaRunner(udid, expectedState) {
   wdaRunnerByUdid.delete(udid);
   state.stopping = true;
   if (state.idleTimer) clearTimeout(state.idleTimer);
+  if (state.launchFailed) return;
   signalChildTree(state.child, 'SIGTERM');
   const waitForExit = timeoutMs =>
     new Promise(resolve => {
@@ -1743,6 +1770,7 @@ async function startWdaRunner(udid, passcode, readStatus) {
     idleTimer: null,
     readyPromise: null,
     stopping: false,
+    launchFailed: false,
     sessionId: null,
     sessionTarget: null,
   };
@@ -1752,6 +1780,10 @@ async function startWdaRunner(udid, passcode, readStatus) {
   });
   child.stderr?.on('data', chunk => {
     state.stderr = appendBounded(state.stderr, chunk);
+  });
+  child.once('error', error => {
+    state.launchFailed = true;
+    state.stderr = appendBounded(state.stderr, error.code || error.name);
   });
   child.once('exit', () => {
     // The host-side xcuitest launcher can exit after WDA is established while
@@ -1767,7 +1799,7 @@ async function startWdaRunner(udid, passcode, readStatus) {
     [
       state.stdout,
       state.stderr,
-      fs.existsSync(outputLog) ? fs.readFileSync(outputLog, 'utf8') : '',
+      readWdaLogTail(outputLog),
     ].join('\n'), readStatus
   );
   wdaRunnerByUdid.set(udid, state);

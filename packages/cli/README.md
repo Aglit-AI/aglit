@@ -63,6 +63,8 @@ to view and control an enrolled computer.
    and tap **Take control** if prompted. Use touch gestures and the viewer
    keyboard to interact with the computer. Keep it online while you work.
 
+## Phones and connected equipment
+
 ### Control an iPhone or Android phone
 
 Connect the phone to the computer that will host its stream. Run Aglit Computer
@@ -75,23 +77,30 @@ needs to stay signed in, awake, and connected while you use the phone.
    capture permission for live video. Input additionally requires the Mac's
    iOS developer tools and a compatible, signed WebDriverAgent runner installed
    on that iPhone or iPad. Ask the host administrator to provision the Aglit
-   bridge and its Appium/XCUITest driver before registering the phone.
+   bridge, its local USB developer tunnel, and its Appium/XCUITest driver before
+   registering the phone. The runner's signing profile must include the target
+   device and its bundle ID must match the bridge configuration.
+   [WebDriverAgent signing and provisioning](https://appium.github.io/appium-xcuitest-driver/latest/getting-started/provisioning-profile/)
 2. Connect the unlocked phone with a USB data cable. Select the device in
    Finder and complete the trust prompts on both the Mac and the phone.
    [Apple's USB trust instructions](https://support.apple.com/en-us/109054)
 3. Pair the device in Xcode's device manager and enable Developer Mode on the
    phone. Complete Apple's restart and confirmation prompts, then unlock the
-   phone. [Apple's Developer Mode instructions](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device/)
+   phone. Enable **UI Automation** in the phone's Developer settings if your
+   iOS version exposes that switch.
+   [Apple's Developer Mode instructions](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device/)
 4. On the Mac, open **Agent Settings → Equipment → Phones and simulators** and
    choose **Add device**. Select the connected phone. You can also register it
    with the CLI commands below.
 
 Video and input use separate services. If video plays and the phone ignores
 input, keep the phone unlocked and check Developer Mode and bridge control
-readiness on the host. The host administrator can check the exact phone's USB
-developer tunnel and WebDriverAgent session. After a disconnect or restart,
-reconnect and unlock the phone, reopen the stream, and try one harmless tap.
-Check the result before repeating an action.
+readiness on the host. If the phone displays **Enter iPhone Passcode for
+“XCTest”** with **Enable UI Automation**, enter the passcode directly on the
+phone. Supply it on the phone again if iOS asks after reconnecting. The host
+administrator can check the USB developer tunnel and WebDriverAgent session
+for that phone. Reopen the stream and try one harmless tap after control is
+ready. Check the result before repeating an action.
 
 #### Android
 
@@ -99,7 +108,12 @@ Check the result before repeating an action.
    on the host. Aglit uses the host's authorized Android Debug Bridge (ADB)
    connection and a compatible Aglit-configured scrcpy encoder for live video.
    If the host can see the phone but the stream cannot start, check the
-   encoder installation on that host.
+   encoder installation on that host. With Aglit source available, run
+   Aglit's checksum-verified installer from the source root.
+
+   ```sh
+   node packages/desktop-app/scripts/android/install-video-server.cjs
+   ```
 2. Turn on **Developer options → USB debugging** on the phone. Connect it with
    a USB data cable, unlock it, and accept the debugging key for the host.
    Run `adb devices -l` on the host. The phone should show status `device`.
