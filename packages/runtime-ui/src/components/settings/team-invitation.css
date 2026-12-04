@@ -1,0 +1,114 @@
+.team-invitation {
+  min-height: 100dvh;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  padding: 24px 16px;
+  background: #f7f7f7;
+  color: #111;
+}
+.team-invitation-card {
+  width: min(100%, 400px);
+  overflow: hidden;
+  border: 1px solid #dedede;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 20px 52px -36px #0003;
+}
+.team-invitation-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 18px clamp(20px, 6vw, 28px);
+  border-bottom: 1px solid #e6e6e6;
+  background: #fafafa;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -.02em;
+}
+.team-invitation-content {
+  display: grid;
+  gap: 12px;
+  padding: clamp(22px, 7vw, 30px) clamp(20px, 6vw, 28px);
+}
+.team-invitation-icon {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  border: 1px solid #e5e5e5;
+  border-radius: 14px;
+  background: #f5f5f5;
+  color: #111;
+}
+.team-invitation h1 {
+  margin: 0;
+  font-size: clamp(24px, 5vw, 30px);
+  font-weight: 720;
+  letter-spacing: -.035em;
+  line-height: 1.12;
+  overflow-wrap: anywhere;
+}
+.team-invitation-success {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.team-invitation-success .team-invitation-icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+}
+.team-invitation p { margin: 0; color: #4d4d4d; font-size: 14px; line-height: 1.6 }
+.team-invitation-admin { display: flex; align-items: center; gap: 10px; min-width: 0; margin: 4px 0 }
+.team-invitation-avatar { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 50%; background: #eee; font-size: 12px; font-weight: 650 }
+.team-invitation-admin strong, .team-invitation-admin small { display: block; overflow-wrap: anywhere }
+.team-invitation-admin strong { font-size: 14px; font-weight: 650 }
+.team-invitation-admin small { color: #555; font-size: 12px }
+.team-invitation-actions { display: grid; gap: 8px; margin-top: 8px }
+.team-invitation-primary {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  padding: 10px 16px;
+  background: #111;
+  color: white;
+  font-size: 14px;
+  font-weight: 650;
+  text-align: center;
+}
+.team-invitation-primary:hover { background: #333 }
+.team-invitation button:disabled { opacity: .55 }
+.team-invitation-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  padding: 10px clamp(20px, 6vw, 28px);
+  border-top: 1px solid #e6e6e6;
+}
+.team-invitation-footer a,
+.team-invitation .team-invitation-text {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: #383838;
+  font-size: 13px;
+  font-weight: 550;
+}
+.team-invitation-footer a:hover,
+.team-invitation-text:hover { text-decoration: underline }
+.team-invitation :focus-visible { outline: 2px solid #111; outline-offset: 3px }
+.team-invitation .team-invitation-error { color: #111 }
+.team-invitation .invitation-email-form { margin-top: 6px; border: 0; border-radius: 0; box-shadow: none }
+.team-invitation .invitation-email-form button[type="submit"],
+.team-invitation .invitation-email-form input[type="email"] + button { background: #111; border-color: #111 }
+.team-invitation-brand img { filter: grayscale(1) }
+.team-invitation .invitation-email-form [class*="bg-red-"] { background: #f5f5f5; border-color: #dedede }
+.team-invitation .invitation-email-form [class*="text-red-"] { color: #111 }

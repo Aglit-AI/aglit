@@ -82,6 +82,22 @@ export interface GeneratedPublicApiRoutes {
 });
     output: components['schemas']['PublicApiTeamAccess'];
   };
+  '/companies/teams/:teamId/invitation': {
+    input: {
+  "teamId": string;
+};
+    output: components['schemas']['PublicApiTeamInvitation'];
+  };
+  '/companies/teams/:teamId/invite-link-request': {
+    input: {
+  "teamId": string;
+} & {
+  "enabled": boolean;
+  "patterns": components['schemas']['TeamInviteLinkPatterns'];
+  "expectedRevision": number;
+};
+    output: components['schemas']['TeamInviteLinkRequest'];
+  };
   '/companies/teams/:teamId/reject': {
     input: {
   "teamId": string;
@@ -1321,6 +1337,22 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/companies/teams/:teamId/invitation': {
+    pathTemplate: '/companies/teams/:teamId/invitation',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/companies/teams/:teamId/invite-link-request': {
+    pathTemplate: '/companies/teams/:teamId/invite-link-request',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["enabled","patterns","expectedRevision"],
   },
   '/companies/teams/:teamId/reject': {
     pathTemplate: '/companies/teams/:teamId/reject',

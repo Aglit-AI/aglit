@@ -1,9 +1,11 @@
 import type { DurableObjectStub } from '@cloudflare/workers-types';
+import { buildTeamInvitationUrl, isTeamInvitationId, isTeamInvitationUuid } from '@aglit-ai/types';
 import type { TeamAccessDurableObject } from './team-access-durable-object';
 import type { TeamAccessEnv } from './team-access-state';
 import type { TeamDirectoryActor, TeamDirectoryOperation } from './account-team-directory';
 import type { TransferDirectoryOperation, TransferDirectoryResult } from './account-computer-transfers';
 import { readRequestDeviceRetirement } from './request-kv';
+import { getAppBaseUrl } from './remote-access/http-security';
 import { TRANSFERRED_COMPUTER_ENROLLMENT } from './team-access-catalog-shared';
 export type { TeamDefinition } from './team-access-catalog-shared';
 
@@ -62,6 +64,25 @@ export const teamsForDevice = (env: TeamAccessEnv, deviceId: string) => accountT
 export async function teamDefinition(env: TeamAccessEnv, teamId: string) {
   const teams = await accountTeamDirectory(env, { action: 'get', teamId });
   return teams.length === 1 ? teams[0] : undefined;
+}
+export async function registeredTeamInvitationUrl(
+  env: TeamAccessEnv & Parameters<typeof getAppBaseUrl>[0],
+  teamId: string
+) {
+  const origin = new URL(getAppBaseUrl(env));
+  if (origin.hostname === 'dev.aglit.ai' || origin.hostname === 'staging.aglit.ai')
+    origin.hostname = 'console.' + origin.hostname;
+  const invitationId = await accountDirectoryStub(env).invitationId(teamId);
+  return buildTeamInvitationUrl(origin.origin, invitationId);
+}
+export async function teamDefinitionForInvitation(env: TeamAccessEnv, invitationId: string) {
+  if (!isTeamInvitationId(invitationId)) return;
+  if (isTeamInvitationUuid(invitationId)) {
+    const [team] = await accountTeamDirectory(env, { action: 'invitation', invitationId });
+    if (team) return team;
+  }
+  // Older emails used the original team ID. The policy store still authorizes the recipient.
+  return teamDefinition(env, invitationId);
 }
 export async function teamForDevice(env: TeamAccessEnv, deviceId: string) {
   const teams = await teamsForDevice(env, deviceId);

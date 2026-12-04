@@ -53,6 +53,8 @@ interface DialogProps {
   description?: string;
   showHeaderIcon?: boolean;
   headerIcon?: React.ReactNode;
+  onHeaderBack?: () => void;
+  headerBackLabel?: string;
   children: React.ReactNode;
   maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl' | '5xl' | '6xl' | '7xl';
   showCloseButton?: boolean;
@@ -93,6 +95,8 @@ export const Dialog = memo(function Dialog({
   description,
   showHeaderIcon = true,
   headerIcon,
+  onHeaderBack,
+  headerBackLabel,
   children,
   maxWidth = 'sm',
   showCloseButton = true,
@@ -281,7 +285,12 @@ export const Dialog = memo(function Dialog({
       }`}
     >
       <div className="flex min-w-0 items-center gap-3">
-        {showHeaderIcon ? (
+        {onHeaderBack ? (
+          <button type="button" onClick={onHeaderBack} aria-label={headerBackLabel ?? 'Back'}
+            className="inline-flex h-10 w-10 flex-none items-center justify-center rounded-xl border border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100">
+            <ArrowLeft className="h-[18px] w-[18px]" aria-hidden="true" />
+          </button>
+        ) : showHeaderIcon ? (
           <span
             className={`inline-flex flex-none items-center justify-center rounded-xl border border-neutral-200 bg-neutral-50 text-neutral-700 ${
               mobileSheet ? 'h-9 w-9' : 'h-10 w-10'
@@ -441,9 +450,9 @@ export const Dialog = memo(function Dialog({
               >
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={onHeaderBack ?? onClose}
                   className="inline-flex h-10 w-10 flex-none items-center justify-center rounded-full text-neutral-800 hover:bg-neutral-100"
-                  aria-label="Back"
+                  aria-label={headerBackLabel ?? 'Back'}
                 >
                   <ArrowLeft className="h-5 w-5" />
                 </button>

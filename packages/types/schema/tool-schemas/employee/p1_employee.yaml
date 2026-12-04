@@ -27,6 +27,7 @@ p1_employee:
     oneOf:
       - $ref: ./team_security.yaml#/$defs/TeamSecurityStatusInput
       - $ref: ./team_security.yaml#/$defs/TeamSecurityApplyInput
+      - $ref: ./team_security.yaml#/$defs/ApplyTeamInviteLinkInput
       - $ref: ./team_setup.yaml#/$defs/CreateTeamInput
       - $ref: ./team_setup.yaml#/$defs/TeamTaskIdsInput
       - $ref: ./registration.yaml#/$defs/P1EmployeeRemoveRegistrationInput
@@ -62,6 +63,7 @@ p1_employee:
       mapping:
         team_security_status: ./team_security.yaml#/$defs/TeamSecurityStatusInput
         apply_team_security: ./team_security.yaml#/$defs/TeamSecurityApplyInput
+        apply_team_invite_link: ./team_security.yaml#/$defs/ApplyTeamInviteLinkInput
         create_team: ./team_setup.yaml#/$defs/CreateTeamInput
         team_task_ids: ./team_setup.yaml#/$defs/TeamTaskIdsInput
         remove_registration: ./registration.yaml#/$defs/P1EmployeeRemoveRegistrationInput
@@ -95,6 +97,7 @@ p1_employee:
   outputSchema:
     oneOf:
       - $ref: ./team_security.yaml#/$defs/TeamSecurityOutput
+      - $ref: ./team_security.yaml#/$defs/ApplyTeamInviteLinkOutput
       - $ref: ./team_setup.yaml#/$defs/CreateTeamOutput
       - $ref: ./team_setup.yaml#/$defs/TeamTaskIdsOutput
       - $ref: ./registration.yaml#/$defs/P1EmployeeRemoveRegistrationOutput

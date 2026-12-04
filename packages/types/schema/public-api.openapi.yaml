@@ -1347,7 +1347,7 @@ paths:
   /api/companies/me/team-invitations:
     get:
       operationId: get_my_team_invitations
-      summary: List only teams the authenticated email is invited or eligible to join
+      summary: List the authenticated account's explicit invitations and memberships
       responses:
         '200':
           description: Personal invitations
@@ -1363,12 +1363,94 @@ paths:
                     items: { $ref: '#/components/schemas/PublicApiTeamInvitation' }
         '401': { description: Authentication required }
         '503': { description: Consistent storage unavailable }
+  /api/companies/teams/{teamId}/invitation:
+    get:
+      operationId: preview_team_invitation
+      summary: Preview an explicit invitation or a matching shared link for this signed-in account
+      parameters:
+        - name: teamId
+          in: path
+          required: true
+          description: Invitation UUID, or the bare team slug from a previously sent invitation.
+          schema: { type: string, pattern: '^[a-z0-9-]{1,80}$' }
+      responses:
+        '200':
+          description: Invitation available to the authenticated account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicApiTeamInvitation' }
+        '401': { description: Authentication required }
+        '403': { description: Invitation unavailable for this account }
+        '503': { description: Consistent storage unavailable }
+  /api/companies/teams/{teamId}/invite-link-request:
+    post:
+      operationId: request_team_invite_link
+      summary: Authorize a revision-bound invite-link change as a current team administrator
+      parameters:
+        - { name: teamId, in: path, required: true, schema: { type: string, pattern: '^(?!\.{1,2}$)[A-Za-z0-9._:-]{1,128}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled, patterns, expectedRevision]
+              properties:
+                enabled: { type: boolean }
+                patterns: { $ref: '#/components/schemas/TeamInviteLinkPatterns' }
+                expectedRevision: { type: integer, minimum: 0 }
+      responses:
+        '200':
+          description: Short-lived request for an enrolled team computer to apply
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TeamInviteLinkRequest' }
+        '400': { description: Invalid policy }
+        '401': { description: Authentication required }
+        '403': { description: Current team administrator required }
+        '409': { description: Policy revision changed }
+        '503': { description: Consistent storage unavailable }
+  /remote-access/api/teams/{teamId}/invite-link:
+    get:
+      operationId: sync_team_invite_link
+      summary: Read the current invite-link policy via the enrolled device signature
+      parameters:
+        - { name: teamId, in: path, required: true, schema: { type: string, pattern: '^(?!\.{1,2}$)[A-Za-z0-9._:-]{1,128}$' } }
+      responses:
+        '200':
+          description: Current invite-link policy for the signed device's enrolled team
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TeamInviteLinkPolicy' }
+        '403': { description: Current signed team device required }
+        '503': { description: Consistent storage unavailable }
+    post:
+      operationId: apply_team_invite_link
+      summary: Apply an administrator-authorized request using the enrolled device signature
+      parameters:
+        - { name: teamId, in: path, required: true, schema: { type: string, pattern: '^(?!\.{1,2}$)[A-Za-z0-9._:-]{1,128}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TeamInviteLinkRequest' }
+      responses:
+        '200':
+          description: Committed invite-link policy
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TeamInviteLinkPolicy' }
+        '400': { description: Invalid request }
+        '403': { description: Current signed team device and administrator authorization required }
+        '409': { description: Policy revision changed or request expired }
+        '503': { description: Consistent storage unavailable }
   /api/companies/teams/{teamId}/accept:
     parameters:
       - { name: teamId, in: path, required: true, schema: { type: string } }
     post:
       operationId: accept_team_invitation
-      summary: Accept for the authenticated invited email; GET navigation never accepts an invitation
+      summary: Join using an explicit invitation or current matching link policy for the authenticated email
       responses:
         '200':
           description: Accepted membership
@@ -6767,6 +6849,25 @@ components:
         coverage: { type: string, const: account_teams }
         teams: { type: array, maxItems: 100, description: Teams owned by or shared with the authenticated account., items: { $ref: '#/components/schemas/TeamManagementTeam' } }
         partial: { type: boolean }
+    TeamInviteLinkPatterns:
+      type: array
+      maxItems: 250
+      items: { type: string, minLength: 1, maxLength: 254 }
+      description: Exact email addresses or exact domains prefixed with @.
+    TeamInviteLinkPolicy:
+      type: object
+      additionalProperties: false
+      required: [enabled, patterns, revision]
+      properties:
+        enabled: { type: boolean }
+        patterns: { $ref: '#/components/schemas/TeamInviteLinkPatterns' }
+        revision: { type: integer, minimum: 0 }
+    TeamInviteLinkRequest:
+      type: object
+      additionalProperties: false
+      required: [requestId]
+      properties:
+        requestId: { type: string, format: uuid }
     TeamManagementTeam:
       type: object
       additionalProperties: false
@@ -6783,6 +6884,8 @@ components:
         teamName: { type: string }
         revision: { type: integer, minimum: 0 }
         invitationWarning: { type: string }
+        inviteLink: { $ref: '#/components/schemas/TeamInviteLinkPolicy' }
+        inviteLinkUrl: { type: string, format: uri }
         taskIds:
           type: object
           additionalProperties: false
@@ -6865,6 +6968,7 @@ components:
       type: object
       required: [teamId, teamName, managerName, managerEmail, status]
       properties:
+        administratorName: { type: string, maxLength: 120 }
         teamId: { type: string }
         teamName: { type: string }
         managerName: { type: string }

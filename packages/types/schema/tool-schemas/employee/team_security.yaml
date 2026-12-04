@@ -1,4 +1,23 @@
 $defs:
+  ApplyTeamInviteLinkInput:
+    type: object
+    additionalProperties: false
+    required: [action, team_id, request_id]
+    properties:
+      action: {type: string, const: apply_team_invite_link}
+      team_id: {type: string, pattern: '^(?!\.{1,2}$)[A-Za-z0-9._:-]{1,128}$'}
+      request_id: {type: string, format: uuid}
+  ApplyTeamInviteLinkOutput:
+    type: object
+    additionalProperties: false
+    required: [action, enabled, patterns, revision]
+    properties:
+      action: {type: string, const: apply_team_invite_link}
+      enabled: {type: boolean}
+      patterns:
+        type: array
+        items: {type: string}
+      revision: {type: integer, minimum: 0}
   TeamSecurityStatusInput:
     type: object
     additionalProperties: false

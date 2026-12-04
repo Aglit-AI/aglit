@@ -3,10 +3,10 @@ import type { SessionPrincipal } from '../services/authorization-service';
 import { noApprovalDevicesMessage } from '@aglit-ai/runtime-api/provider/teams';
 import { Hono } from 'hono';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
-import { accountTeamDirectory, accountTeams, retiredEnrollment, teamDefinition, type TeamDefinition } from './team-access-catalog';
+import { accountTeamDirectory, accountTeams, registeredTeamInvitationUrl, retiredEnrollment, teamDefinition, type TeamDefinition } from './team-access-catalog';
 import {
   isIndividualEmail, MAX_TEAM_POOL_ACCOUNTS, requestTeamAccountPool, requestTeamPolicy, requestTeamTaskIds, TeamPolicyError,
-  type TeamAccessEnv, type TeamAccountPoolReference, type TeamPolicyView,
+  defaultTeamInviteLinkPolicy, type TeamAccessEnv, type TeamAccountPoolReference, type TeamPolicyView,
 } from './team-access-state';
 import type { TeamNotificationMembershipEnv } from './team-notification-recipient-policy';
 import { authorizeHumanTeamAction, authorizeTeamManagementActor, getTeamManagementActor, hasHumanAccountSession } from './team-management-access';
@@ -27,10 +27,11 @@ function trustedTeamOrigin(request: Request): boolean {
 }
 
 type AccessTeam = components['schemas']['TeamManagementTeam'];
-async function inspect(env: TeamAccessEnv & GmailSendEnv, team: TeamDefinition, email: string, userId: string): Promise<AccessTeam> {
+async function inspect(env: TeamAccessEnv & GmailSendEnv & Parameters<typeof registeredTeamInvitationUrl>[0], team: TeamDefinition, email: string, userId: string): Promise<AccessTeam> {
   // The canonical view filters member details and derives current administration.
   const policy = await requestTeamPolicy<TeamPolicyView>(env, team, { action: 'view', email });
   const taskIds = await requestTeamTaskIds(env, team, { action: 'read', email });
+  const inviteLinkUrl = policy.inviteLinkEnabled ? await registeredTeamInvitationUrl(env, team.teamId) : undefined;
   return {
     companyId: team.companyId, kind: team.kind ?? 'managed', canManage: policy.canManage,
     canLeave: !policy.canManage,
@@ -39,6 +40,8 @@ async function inspect(env: TeamAccessEnv & GmailSendEnv, team: TeamDefinition, 
     ...(team.managerDeviceId ? { managerDeviceId: team.managerDeviceId } : {}),
     teamId: team.teamId, teamName: team.teamName, revision: policy.accessRevision ?? 0,
     taskIds: { prefix: taskIds.prefix, nextNumber: taskIds.nextNumber, revision: taskIds.revision },
+    ...(policy.canManage ? { inviteLink: policy.inviteLink ?? defaultTeamInviteLinkPolicy } : {}),
+    ...(inviteLinkUrl ? { inviteLinkUrl } : {}),
     agents: team.deviceIds.filter(deviceId => !isProjectPhoneDeviceId(deviceId)).map(deviceId => ({ deviceId,
       name: team.deviceNames?.[deviceId] ?? deviceId })),
     members: policy.members.map(member => ({ scope: 'team', isSelf: member.email === email, email: member.email, role: member.role, status: member.status,
@@ -134,7 +137,7 @@ teamManagementApp.get('/api/team/access', async c => {
   const humanSession = hasHumanAccountSession(c);
   return c.json({
     humanSession,
-    teams: humanSession ? teams : teams.map(team =>
+    teams: humanSession ? teams : teams.map(({ inviteLink: _inviteLink, ...team }) =>
       ({ ...team, canManage: false, canManageDevices: false, canLeave: false })),
     partial,
     coverage: 'account_teams' as const,
