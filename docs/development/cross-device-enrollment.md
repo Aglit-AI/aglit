@@ -8,7 +8,7 @@ The user approves on any one device and enters its Anywhere Access code once.
 Console and CLI use the same runtime-api function. Requests and code-bound PAKE
 verification have at most four concurrent operations, with no background polling.
 The code is never sent in plaintext to the provider. One valid signed approval
-completes enrollment and broadcasts trust to the remaining team computers.
+gives the client a certificate it can present to each trusted team computer.
 
 Entry reuses OneTimeCodeField. Entry and the existing code generator share the
 same RemoteSecurityCodeDialog and TwoFactorHeader as ordinary 2FA. There is no
@@ -18,9 +18,9 @@ separate synthetic preview route has been removed; the saved screenshots show th
 actual account-settings enrollment UI.
 
 OPAQUE pairing binds the account and client signing/encryption keys. The approving
-computer signs the enrollment using its existing decentralized team roster and
-broadcasts it through the existing signed, sealed employee communication channel.
-A provider roster cannot install peer trust. A computer without existing team
+computer signs the enrollment using its existing decentralized team roster.
+The receiving computer verifies that certificate and the client's key proof when
+the client connects. A provider roster cannot install peer trust. A computer without existing team
 trust fails closed rather than trusting server-supplied keys.
 
 A Personal team roster belongs to its owner account. Invited members use it too:
@@ -31,10 +31,9 @@ members for the same roster, ends their sessions and keys, and saves a removal
 time. Grants approved at or before that time stay refused after a new invitation.
 A key revoked on a computer still needs that computer’s own code.
 
-The broadcast permits four concurrent sends within a 1.5-second total budget.
-Enrollment does not open sessions to every peer or wait for offline computers.
 The client retains its signed certificate and supplies it with a fresh possession
-proof on reconnect. This works with the approving computer offline. No private
+proof on connect or reconnect. The approving computer does not contact peers or
+retry historical enrollment deliveries. This works with the approving computer offline. No private
 keys transit the relay. Certificates expire after 30 days and bind exact recipient
 computer identities. Native CLI client signing and ECDH private keys persist in
 its original private account/profile; enabling Anywhere Access is not required to
