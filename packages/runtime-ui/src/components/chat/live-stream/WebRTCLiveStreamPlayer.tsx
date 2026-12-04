@@ -1920,12 +1920,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       : (viewportSize?.width ?? 0) > 720 && (viewportSize?.height ?? 0) > 560
   );
   const showDesktopControl = isFullscreenLike || showEmbeddedDesktopControl;
-  // Who holds control is shown on every desktop stream, including a window too
-  // narrow for embedded control (720 px); only the Take control button needs it.
-  const showDesktopControlWarning = Boolean(
-    desktopControlBanner.warning &&
-      (showDesktopControl || (streamType === 'desktop' && !isPreview && !mobileClient))
-  );
+  const showDesktopControlStatus = showDesktopControl || (streamType === 'desktop' && !isPreview);
+  const desktopControlStatusText = mobileClient
+    ? desktopControlBanner.compactWarning ?? desktopControlBanner.warning
+    : desktopControlBanner.warning;
+  const desktopControlStatus = showDesktopControlStatus ? desktopControlStatusText : null;
   // A web window too narrow for embedded input still offers the button; there it
   // opens the stream in full screen, where input works, and takes control.
   const takeControlOpensFullscreen = !showDesktopControl && streamType === 'desktop' && !isPreview && !mobileClient;
@@ -1937,16 +1936,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     onTakeDesktopControl?.();
     if (takeControlOpensFullscreen) void toggleFullScreen();
   };
-  // With the button visible the short line only says who holds control;
-  // without it, the line carries the whole message.
-  const mobileDesktopControlNote = showTakeDesktopControl
-    ? desktopControlBanner.compactWarning
-    : (desktopControlBanner.compactWarning ?? desktopControlBanner.warning);
-  const showDesktopControlStatusRow = showDesktopControlWarning || showTakeDesktopControl;
+  const showDesktopControlCard = Boolean(desktopControlStatus || showTakeDesktopControl);
   const showDemoDeviceBanner = !mobileClient && (viewportSize?.width ?? 640) >= 640;
   const showDesktopControlBanner =
     (showDemoDeviceBanner && Boolean(desktopControlBanner.demoWarning)) ||
-    showDesktopControlStatusRow;
+    showDesktopControlCard;
   const stableDesktopSurfaceStyle = useStableDesktopMediaSurface
     ? mobileClient && isFullscreenLike
       ? {
@@ -2293,15 +2287,13 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                   ) : null}
                 </div>
               ) : null}
-              {showDesktopControlStatusRow ? (
+              {showDesktopControlCard ? (
                 <div
-                  className={`${
-                    mobileClient
-                      ? 'flex max-w-full flex-col items-center gap-1'
-                      : 'flex max-w-[min(50rem,calc(100vw-2rem))] flex-wrap items-center justify-center gap-x-3 gap-y-1'
-                  } aglit-stream-status-pill rounded-2xl border px-3 py-1.5 shadow-lg backdrop-blur-sm`}
+                  className="aglit-stream-status-pill flex max-w-full flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-2xl border px-3 py-1.5 shadow-lg backdrop-blur-sm"
                 >
-                  {showDesktopControlWarning && !mobileClient ? <span>{desktopControlBanner.warning}</span> : null}
+                  {desktopControlStatus ? (
+                    <span role="status" className="min-w-0 max-w-full break-words">{desktopControlStatus}</span>
+                  ) : null}
                   {showTakeDesktopControl && onTakeDesktopControl ? (
                     <button
                       type="button"
@@ -2339,11 +2331,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                     >
                       Take control
                     </button>
-                  ) : null}
-                  {showDesktopControlWarning && mobileClient && mobileDesktopControlNote ? (
-                    <span className="block max-w-full break-words text-[11px] font-normal opacity-80">
-                      {mobileDesktopControlNote}
-                    </span>
                   ) : null}
                 </div>
               ) : null}
