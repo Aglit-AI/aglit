@@ -3,6 +3,8 @@ p1_system:
   x_aglit_ai_action_display_names:
     review_dev_swarm: "Review dev swarm changes"
     read_project_wiki: "Read project wiki"
+    read_project_dashboards: "Read project dashboards"
+    refresh_project_dashboard: "Refresh project dashboard"
     record_dev_swarm_publication: "Record dev swarm publication"
     prepare_dev_swarm_feedback: "Prepare dev swarm feedback"
     inspect_dev_swarm_checkout: "Inspect project checkout sync"
@@ -47,6 +49,7 @@ p1_system:
     - inspect_account_server
     - review_dev_swarm
     - read_project_wiki
+    - read_project_dashboards
     - prepare_dev_swarm_feedback
     - inspect_dev_swarm_checkout
     - check_dev_swarm_range
@@ -81,6 +84,8 @@ p1_system:
       - $ref: ./native_mcp_legacy_cancel.yaml#/$defs/P1SystemNativeMcpLegacyCancelInput
       - $ref: ./native_mcp_approval_coverage.yaml#/$defs/P1SystemNativeMcpApprovalCoverageInput
       - $ref: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
+      - $ref: ./project_dashboards.yaml#/$defs/P1SystemReadProjectDashboardsInput
+      - $ref: ./project_dashboards.yaml#/$defs/P1SystemRefreshProjectDashboardInput
       - $ref: ./incidents.yaml#/$defs/P1SystemListProjectIncidentsInput
       - $ref: ./incidents.yaml#/$defs/P1SystemRecordIncidentInput
       - $ref: ./agent_settings.yaml#/$defs/P1SystemAgentSettingsInput
@@ -132,6 +137,8 @@ p1_system:
         native_mcp_approval_coverage: ./native_mcp_approval_coverage.yaml#/$defs/P1SystemNativeMcpApprovalCoverageInput
         review_dev_swarm: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         read_project_wiki: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
+        read_project_dashboards: ./project_dashboards.yaml#/$defs/P1SystemReadProjectDashboardsInput
+        refresh_project_dashboard: ./project_dashboards.yaml#/$defs/P1SystemRefreshProjectDashboardInput
         record_dev_swarm_publication: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         prepare_dev_swarm_feedback: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         inspect_dev_swarm_checkout: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
@@ -199,6 +206,8 @@ p1_system:
       - $ref: ./native_mcp_approval_coverage.yaml#/$defs/P1SystemNativeMcpApprovalCoverageOutput
       - $ref: ./account_server.yaml#/$defs/P1SystemAccountServerOutput
       - $ref: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesOutput
+      - $ref: ./project_dashboards.yaml#/$defs/P1SystemReadProjectDashboardsOutput
+      - $ref: ./project_dashboards.yaml#/$defs/P1SystemRefreshProjectDashboardOutput
       - $ref: ./incidents.yaml#/$defs/P1SystemListProjectIncidentsOutput
       - $ref: ./incidents.yaml#/$defs/P1SystemRecordIncidentOutput
       - $ref: ./agent_settings.yaml#/$defs/P1SystemAgentSettingsOutput

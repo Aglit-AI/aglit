@@ -1,12 +1,15 @@
 import type { P1ChatConversationSummary, SessionTodoItem, Task } from '@aglit-ai/types';
 
-export const humanReviewCompletion = {
-  status: 'completed', resolution: 'completed', resolutionNote: 'Accepted after human review.',
+export const taskReviewCompletion = {
+  status: 'completed', resolution: 'completed', resolutionNote: 'Accepted after review.',
 } as const;
 
 /** Cancelled-only and empty checklists have no work for a human to review. */
-export const hasReviewableTodos = (items: readonly Pick<SessionTodoItem, 'type' | 'status'>[]): boolean =>
-  items.some(item => (!item.type || item.type === 'todo') && item.status !== 'cancelled');
+export const hasReviewableTodos = (items: readonly Pick<SessionTodoItem, 'type' | 'status'>[]): boolean => {
+  const todos = items.filter(item => !item.type || item.type === 'todo');
+  return todos.some(item => item.status === 'completed') &&
+    todos.every(item => item.status === 'completed' || item.status === 'cancelled');
+};
 
 export type TaskStatusBucket = 'draft' | 'active' | 'paused' | 'ready_for_review' | 'completed' | 'cancelled';
 export const getTaskBoardColumnId = (status: TaskStatusBucket): TaskStatusBucket =>

@@ -101,7 +101,7 @@ function isolatedJob(python: string, envelope: string): WorkerJob {
   return { chunks: child.stdout[Symbol.asyncIterator](), done, cancel: () => { child.kill('SIGKILL'); } };
 }
 
-type SharedWorker = { request(envelope: string): WorkerJob };
+type SharedWorker = { request(envelope: string): WorkerJob; ready: Promise<boolean> };
 const sharedWorkers = new Map<string, SharedWorker>();
 /** One long-lived LiteLLM interpreter per Python runtime. Importing LiteLLM costs
  * seconds of CPU and ~200 MB; paying it per model call starved busy devices.
@@ -113,6 +113,10 @@ function sharedWorker(python: string): SharedWorker {
   type Pending = { push(chunk: Buffer): void; end(code: number): void };
   const pending = new Map<number, Pending>();
   let next = 1, buffered: Buffer = Buffer.alloc(0), dead = false, idle: ReturnType<typeof setTimeout> | undefined;
+  let settleReady!: (ready: boolean) => void;
+  const ready = new Promise<boolean>(resolve => { settleReady = resolve; });
+  const bootTimeout = setTimeout(() => fail(), 60_000);
+  bootTimeout.unref?.();
   const hold = (on: boolean) => {
     // Never keep a CLI process alive just because an idle worker exists.
     for (const handle of [child, child.stdin, child.stdout] as unknown as { ref?(): void; unref?(): void }[]) {
@@ -122,8 +126,10 @@ function sharedWorker(python: string): SharedWorker {
   const fail = () => {
     if (dead) return;
     dead = true;
+    clearTimeout(bootTimeout);
+    clearTimeout(idle);
+    settleReady(false);
     if (sharedWorkers.get(python) === worker) sharedWorkers.delete(python);
-    if (idle) clearTimeout(idle);
     for (const entry of pending.values()) entry.end(1);
     pending.clear();
     child.kill('SIGKILL');
@@ -144,8 +150,14 @@ function sharedWorker(python: string): SharedWorker {
     while ((split = buffered.indexOf(10)) >= 0) {
       const line = buffered.subarray(0, split);
       buffered = buffered.subarray(split + 1);
-      let frame: { id?: unknown; body?: unknown; end?: unknown };
+      let frame: { id?: unknown; body?: unknown; end?: unknown; ready?: unknown };
       try { frame = JSON.parse(line.toString('utf8')); } catch { fail(); return; }
+      if (frame?.ready === true) {
+        clearTimeout(bootTimeout);
+        settleReady(true);
+        arm();
+        continue;
+      }
       const target = typeof frame?.id === 'number' ? pending.get(frame.id) : undefined;
       if (!target) continue;
       if (typeof frame.body === 'string') target.push(Buffer.from(frame.body, 'utf8'));
@@ -154,6 +166,7 @@ function sharedWorker(python: string): SharedWorker {
     if (buffered.length > SHARED_WORKER_LINE_MAX_BYTES) fail();
   });
   const worker: SharedWorker = {
+    ready,
     request(envelope) {
       if (dead) throw denied();
       if (idle) { clearTimeout(idle); idle = undefined; }
@@ -187,6 +200,11 @@ function sharedWorker(python: string): SharedWorker {
   };
   sharedWorkers.set(python, worker);
   return worker;
+}
+
+/** Validate the Python environment with the same worker that will serve inference. */
+export async function prepareLiteLLMAccountWorker(python: string): Promise<void> {
+  if (!path.isAbsolute(python) || !await sharedWorker(python).ready) throw denied('worker-start');
 }
 
 /** One transport per admitted owner/account. OAuth and protected storage remain

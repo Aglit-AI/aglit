@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Check, ListChecks } from 'lucide-react';
+import { readTaskCompletionStatus, type TaskCompletionStatus } from '../../utils/persistedTaskTitle';
 
-const completionEvent = 'aglit:explicit-task-completion';
-type TaskCompletionChange = { taskId: string; completedAt?: string; animate: boolean };
+const completionEvent = 'aglit:task-completion';
+type TaskCompletionChange = { taskId: string; status: string; resolution?: string };
+type CompletionReceipt = { taskId: string; status?: TaskCompletionStatus; animate: boolean };
 
-/** A save receipt lives only in the document where the person updated the task. */
+/** Keep a task update visible locally while the saved task state refreshes. */
 export function announceTaskCompletion(change: TaskCompletionChange) {
   document.dispatchEvent(new CustomEvent<TaskCompletionChange>(completionEvent, { detail: change }));
 }
@@ -15,36 +17,42 @@ export function subscribeTaskCompletion(listener: (change: TaskCompletionChange)
   return () => document.removeEventListener(completionEvent, onChange);
 }
 
-export function TaskCompletionIndicator({ taskId, taskCancelled, humanCompletedAt, completionPending, progress, sizeClass, iconSize, showChecklist = false }: {
+export function TaskCompletionIndicator({ taskId, taskCompletionStatus, completionPending, progress, sizeClass, iconSize, showChecklist = false }: {
   taskId?: string;
-  taskCancelled?: boolean;
-  humanCompletedAt?: string;
+  taskCompletionStatus?: TaskCompletionStatus;
   completionPending?: boolean;
   progress: number;
   sizeClass: string;
   iconSize: number;
   showChecklist?: boolean;
 }) {
-  const [receipt, setReceipt] = useState<TaskCompletionChange>();
+  const [receipt, setReceipt] = useState<CompletionReceipt>();
   useEffect(() => {
     if (!taskId) return;
     return subscribeTaskCompletion(change => {
       if (change.taskId !== taskId) return;
+      const status = readTaskCompletionStatus(change);
       const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      setReceipt(change.animate && reducedMotion ? { ...change, animate: false } : change);
+      setReceipt(previous => {
+        if (previous?.taskId === taskId && previous.status === status) return previous;
+        const priorStatus = previous?.taskId === taskId ? previous.status : taskCompletionStatus;
+        return { taskId, status, animate: status === 'completed' && priorStatus !== 'completed' && !reducedMotion };
+      });
     });
-  }, [taskId]);
+  }, [taskId, taskCompletionStatus]);
   const currentReceipt = receipt?.taskId === taskId ? receipt : undefined;
   const animate = currentReceipt?.animate === true;
-  const checked = !taskCancelled && Boolean(currentReceipt ? currentReceipt.completedAt : humanCompletedAt);
+  const status = currentReceipt ? currentReceipt.status : taskCompletionStatus;
+  const checked = status === 'completed';
+  const taskCancelled = status === 'cancelled';
   // Keep the confirmed change visible until the persisted task metadata catches up.
   useEffect(() => {
-    if (currentReceipt && !animate && currentReceipt.completedAt === humanCompletedAt) {
+    if (currentReceipt && !animate && currentReceipt.status === taskCompletionStatus) {
       setReceipt(previous => previous === currentReceipt ? undefined : previous);
     }
-  }, [animate, currentReceipt, humanCompletedAt]);
-  // Wait for the initial task read before showing either completion state.
-  if (completionPending && !currentReceipt && !taskCancelled) {
+  }, [animate, currentReceipt, taskCompletionStatus]);
+  // Wait for the initial task read before showing checklist progress.
+  if (completionPending && !currentReceipt && !status) {
     return <span aria-hidden="true" className={`inline-flex shrink-0 ${sizeClass}`} />;
   }
   const todosComplete = progress === 1;
@@ -55,7 +63,7 @@ export function TaskCompletionIndicator({ taskId, taskCancelled, humanCompletedA
       role="img"
       aria-label={label}
       title={label}
-      data-task-completion-indicator={taskCancelled ? 'cancelled' : checked ? 'human-completed' : todosComplete ? 'todos-complete' : 'in-progress'}
+      data-task-completion-indicator={taskCancelled ? 'cancelled' : checked ? 'completed' : todosComplete ? 'todos-complete' : 'in-progress'}
       className={`aglit-task-completion-indicator relative inline-flex shrink-0 ${sizeClass} items-center justify-center rounded-full`}
     >
       {!taskCancelled && !checked && (

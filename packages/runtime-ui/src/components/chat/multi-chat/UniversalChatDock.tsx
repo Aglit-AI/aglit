@@ -1,9 +1,10 @@
-import { Activity, lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Activity, lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { ChatReconnectBoundary } from './ChatReconnectBoundary';
 
 import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
 import { retryTransientModuleLoad } from '../../../config/stale-chunk-recovery';
+import { isFloatingChatViewport } from '../../../constants/responsiveLayout';
 
 import { useOpenedChatLayout } from '../../../hooks/useOpenedChatLayout';
 import { useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
@@ -22,11 +23,24 @@ const loadWebChatDock = () =>
     default: module.WebChatDock,
   }));
 
-export function UniversalChatDock({
-  accountScopeKey,
-}: {
-  accountScopeKey: string | null;
-}) {
+const readFloatingViewport = () => typeof window !== 'undefined' && isFloatingChatViewport(window);
+const subscribeFloatingViewport = (onChange: () => void) => {
+  window.addEventListener('resize', onChange);
+  window.addEventListener('aglitMobileBridgeReady', onChange);
+  return () => {
+    window.removeEventListener('resize', onChange);
+    window.removeEventListener('aglitMobileBridgeReady', onChange);
+  };
+};
+
+export function UniversalChatDock({ accountScopeKey }: { accountScopeKey: string | null }) {
+  const floating = useSyncExternalStore(subscribeFloatingViewport, readFloatingViewport, () => false);
+  // On mobile the full-page chat owns its own authorized read. A dock that
+  // cannot render should never restore saved windows or connect to their devices.
+  return floating ? <FloatingChatDock accountScopeKey={accountScopeKey} /> : null;
+}
+
+function FloatingChatDock({ accountScopeKey }: { accountScopeKey: string | null }) {
   const [loadAttempt, setLoadAttempt] = useState(0);
   const WebChatDock = useMemo(() => lazy(loadWebChatDock), [loadAttempt]);
   const layoutRestoring = useOpenedChatLayout(accountScopeKey);

@@ -47,6 +47,25 @@ export function startStartupTiming(): void {
   }
 }
 
+/** The foreground chat may use a WebSocket and never appear in Resource Timing. */
+export function savedChatStartupReporter(url: URL) {
+  if (typeof window === 'undefined') return undefined;
+  const browser = window as ReporterWindow;
+  const mark = browser.__AGLIT_MOBILE_STARTUP_MARK__;
+  if (!mark) return undefined;
+  const sessionId = new URLSearchParams(browser.location.search).get('sessionId');
+  return sessionId && url.pathname === `/remote-access/api/chats/${encodeURIComponent(sessionId)}`
+    ? mark : undefined;
+}
+
+export function reportSavedChatComposerMounted(sessionId: string): void {
+  const browser = window as ReporterWindow;
+  const mark = browser.__AGLIT_MOBILE_STARTUP_MARK__;
+  if (mark && new URLSearchParams(browser.location.search).get('sessionId') === sessionId) {
+    mark('saved-chat-composer-mounted');
+  }
+}
+
 export function reportStartupTiming(stage: string, startedAt?: number): void {
   if (typeof window === 'undefined') return;
   performance.mark(`aglit-startup:${stage}`);

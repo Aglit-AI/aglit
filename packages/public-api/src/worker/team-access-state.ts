@@ -1,11 +1,13 @@
 import { UserInformationService } from '../core/services/user-information-service';
 import { notificationEventStub, type NotificationEventEnv } from './notification-event-state';
-import { createHash } from 'node:crypto';
+import { createHash, type KeyObject } from 'node:crypto';
 import type { DurableObjectNamespace, DurableObjectState, KVNamespace } from '@cloudflare/workers-types';
 import { uniqueNamesGenerator } from 'unique-names-generator';
+import { enrolledComputerIdentity, type ComputerIdentityEnv } from './computer-identity';
+import { verifySquadCreationProof, type SignedSquadCreationScope } from './remote-access/squad-creation-proof';
 import type { TeamDefinition } from './team-access-catalog';
 import type { TeamAccessDurableObject } from './team-access-durable-object';
-import { accountTeamDirectory } from './team-access-catalog';
+import { accountTeamDirectory, teamDefinition } from './team-access-catalog';
 import {
   GENERATED_EMPLOYEE_NAMES,
   OPENAI_CODEX_REALTIME_VOICES,
@@ -219,6 +221,28 @@ export function resolveSquadParticipantEmails(
     }
   }
   return [...participants].sort();
+}
+
+export async function readCurrentSquadParticipantEmails(
+  env: ComputerIdentityEnv,
+  target: Readonly<{ deviceId: string; sessionId: string; verifiedSignerFingerprint: string }>,
+  scope: SignedSquadCreationScope | undefined,
+  trustedWorkerKey: KeyObject,
+): Promise<string[]> {
+  const namespace = env.TEAM_ACCESS_STATE;
+  if (!namespace || !target.verifiedSignerFingerprint || !scope?.teamId || !scope.companyId || !scope.sessionId || !scope.deviceId ||
+      scope.sessionId !== target.sessionId || scope.deviceId !== target.deviceId ||
+      !verifySquadCreationProof(scope, trustedWorkerKey)) return [];
+  const team = await teamDefinition(env, scope.teamId);
+  if (team?.kind !== 'managed' || team.companyId !== scope.companyId ||
+      team.teamId !== scope.teamId || !team.deviceIds.includes(target.deviceId)) return [];
+  const signer = await enrolledComputerIdentity(env, target.deviceId, { requireEnabled: true });
+  if (!signer || signer.ownerUserId !== team.ownerUserId ||
+      signer.publicKeyFingerprint !== target.verifiedSignerFingerprint) return [];
+  const stub = namespace.get(namespace.idFromName(`team-access:v1:${team.companyId}:${team.teamId}`)) as unknown as
+    Pick<TeamAccessDurableObject, 'existingPolicy'>;
+  const policy = await stub.existingPolicy() as TeamPolicy | undefined;
+  return policy ? resolveSquadParticipantEmails(policy, scope) : [];
 }
 
 /** Remove all old per-agent grants. Historical records remain in the access audit. */

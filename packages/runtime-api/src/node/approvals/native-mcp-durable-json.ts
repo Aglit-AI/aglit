@@ -168,11 +168,21 @@ async function stageAsync(file: string, value: Buffer): Promise<void> {
   try { await handle.writeFile(value); await handle.sync(); } finally { await handle.close(); }
 }
 function windowsInvocation(p: Plan) {
+  const input = JSON.stringify({ source:p.source,target:p.target,beforeSource:p.beforeSource,beforeTarget:p.beforeTarget,nonce:p.nonce,payload:p.payload,priorHash:p.priorHash });
+  const runtimeRoot = process.env.AGLIT_RUNTIME_ROOT;
+  if (runtimeRoot && path.isAbsolute(runtimeRoot)) {
+    const helper = path.join(runtimeRoot, 'dist-electron', 'desktop-app', 'electron', 'pipeline-resources', 'WindowsProcessHelper.exe');
+    const stat = fs.lstatSync(helper, { throwIfNoEntry: false });
+    if (stat) {
+      if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Bundled Windows replacement helper required');
+      return { command: helper, args: ['replace-json'], input };
+    }
+  }
+  // Standalone callers outside a Desktop runtime keep the same durable bridge.
   const systemRoot = process.env.SystemRoot;
   if (!systemRoot || !path.isAbsolute(systemRoot)) throw new Error('Windows system bridge unavailable');
   return { command: path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-    args: ['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(WINDOWS_REPLACE,'utf16le').toString('base64')],
-    input: JSON.stringify({ source:p.source,target:p.target,beforeSource:p.beforeSource,beforeTarget:p.beforeTarget,nonce:p.nonce,payload:p.payload,priorHash:p.priorHash }) };
+    args: ['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(WINDOWS_REPLACE,'utf16le').toString('base64')], input };
 }
 function commitSync(p: Plan): void {
   if (process.platform === 'win32') {

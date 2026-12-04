@@ -5,6 +5,7 @@
  * end-to-end payload encryption are unchanged. See docs/remote-access/device-data-channel.md.
  */
 import { recordRelayTiming } from '../utils/operationsTiming';
+import { savedChatStartupReporter } from '../utils/startupTiming';
 import { subscribeMobileAppBackground } from '../utils/mobileAppLifecycle';
 import { getPublicChatAuthGeneration } from '../config/api-auth-storage';
 import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
@@ -265,6 +266,8 @@ export async function channelFetch(input: RequestInfo | URL, init?: RequestInit)
   // Let the platform serialize every body type (JSON, FormData, Blob...) and its content type.
   const request = new Request(input instanceof Request ? input : resolveUrl(input), { ...init, signal: undefined });
   const url = new URL(request.url);
+  const markStartup = request.method === 'GET' ? savedChatStartupReporter(url) : undefined;
+  const channelStartedAt = markStartup ? performance.now() : 0;
   // Scoped requests already bind this value before signing. The pool key only
   // controls browser connection reuse; the Public API still authorizes the request.
   const deviceId = url.searchParams.get('deviceId')?.trim()
@@ -274,7 +277,13 @@ export async function channelFetch(input: RequestInfo | URL, init?: RequestInit)
   try {
     await waitForChannel(channel, signal);
     if (channel.socket.readyState !== WebSocket.OPEN) throw transportError();
+    markStartup?.('web-foreground-chat-channel-ready', {
+      phaseMs: Math.round(performance.now() - channelStartedAt),
+    });
   } catch {
+    markStartup?.('web-foreground-chat-channel-fallback', {
+      phaseMs: Math.round(performance.now() - channelStartedAt),
+    });
     release(channel);
     if (signal?.aborted) throw abortError(signal);
     // The socket never dispatched this request. Use the same authenticated HTTP route.
@@ -358,6 +367,29 @@ export async function deviceFetch(input: RequestInfo | URL, init?: RequestInit, 
   const start = performance.now();
   try {
     const response = overChannel ? await channelFetch(input, init) : await fetch(input, init);
+    const markStartup = method === 'GET' ? savedChatStartupReporter(url) : undefined;
+    if (markStartup) {
+      const timings = new Map(
+        Array.from(response.headers.get('server-timing')?.matchAll(/([a-z_]+);dur=([0-9.]+)/g) ?? [],
+          match => [match[1], Math.round(Number(match[2]))])
+      );
+      const scope = timings.get('worker_scope');
+      const route = timings.get('worker_route');
+      const proxyResponse = timings.get('worker_response');
+      const gatewayAuth = timings.get('worker_account_auth');
+      const upstream = timings.get('worker_device_headers');
+      const desktop = timings.get('desktop_chat');
+      markStartup('web-foreground-chat-headers', {
+        phaseMs: Math.round(performance.now() - start),
+        requestMs: Math.round(start),
+        status: response.status,
+        ...(scope !== undefined && route !== undefined && proxyResponse !== undefined ?
+          { gatewayMs: scope + route + proxyResponse } : {}),
+        ...(gatewayAuth !== undefined ? { gatewayAuthMs: gatewayAuth } : {}),
+        ...(upstream !== undefined ? { upstreamMs: upstream } : {}),
+        ...(desktop !== undefined ? { desktopMs: desktop } : {}),
+      });
+    }
     // Tool calls include the OpEx reporter itself. Keeping them out here avoids telemetry feedback.
     if (measureRelay) {
       recordRelayTiming({ path, elapsedMs: performance.now() - start, result: response,

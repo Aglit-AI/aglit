@@ -2,55 +2,115 @@
 const fs=require('node:fs'),path=require('node:path');
 const {spawn}=require('node:child_process');
 const unavailable=()=>Error('Original account credential unavailable');
-async function windowsAccountCustody(home,file){
- const script=String.raw`$ErrorActionPreference='Stop'
-$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
-$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$trusted=@($sid,'S-1-5-18','S-1-5-32-544')
-$sandbox=$null
-try {
- $group=[Security.Principal.NTAccount]::new([Environment]::MachineName,'CodexSandboxUsers')
- $sandbox=$group.Translate([Security.Principal.SecurityIdentifier]).Value
-} catch {}
-foreach($p in @($r.home,$r.file)) {
- $item=Get-Item -LiteralPath $p -Force
- if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Canonical native account required'}
- $acl=Get-Acl -LiteralPath $p
- $owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
- if(($p -eq $r.file -and $owner -ne $sid) -or ($p -eq $r.home -and $owner -notin $trusted)){throw 'Original account owner required'}
- foreach($ace in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
-  if($ace.AccessControlType -ne 'Allow'){continue}
-  $who=$ace.IdentityReference.Value
-  if($who -in $trusted){continue}
-  # Codex's existing Windows sandbox group may read its owner's login, but
-  # must not be able to replace it, change its ACL or take ownership.
-  if($sandbox -and $who -eq $sandbox -and (([long]$ace.FileSystemRights -band 0xD0116) -eq 0)){continue}
-  throw 'Private native account ACL required'
- }
+const windowsCustodyScript = String.raw`$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+[Console]::InputEncoding=[Text.UTF8Encoding]::new($false,$true)
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+function Assert-AccountCustody($r) {
+  $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  $trusted=@($sid,'S-1-5-18','S-1-5-32-544')
+  $sandbox=$null
+  try {
+   $group=[Security.Principal.NTAccount]::new([Environment]::MachineName,'CodexSandboxUsers')
+   $sandbox=$group.Translate([Security.Principal.SecurityIdentifier]).Value
+  } catch {}
+  foreach($p in @($r.home,$r.file)) {
+   $item=Get-Item -LiteralPath $p -Force
+   if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Canonical native account required'}
+   $acl=Get-Acl -LiteralPath $p
+   $owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+   if(($p -eq $r.file -and $owner -ne $sid) -or ($p -eq $r.home -and $owner -notin $trusted)){throw 'Original account owner required'}
+   foreach($ace in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+    if($ace.AccessControlType -ne 'Allow'){continue}
+    $who=$ace.IdentityReference.Value
+    if($who -in $trusted){continue}
+    # Codex's existing Windows sandbox group may read its owner's login, but
+    # must not be able to replace it, change its ACL or take ownership.
+    if($sandbox -and $who -eq $sandbox -and (([long]$ace.FileSystemRights -band 0xD0116) -eq 0)){continue}
+    throw 'Private native account ACL required'
+   }
+  }
 }
-[Console]::Write('private')`;
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  $result='denied'
+  try {
+    Assert-AccountCustody (ConvertFrom-Json -InputObject $line)
+    $result='private'
+  } catch {}
+  [Console]::Out.WriteLine($result)
+  [Console]::Out.Flush()
+}
+`;
+
+// Share the interpreter, while checking the current ACL on every request.
+let windowsCustodyWorker;
+function startWindowsCustodyWorker() {
  const powershell=path.join(process.env.SystemRoot||'C:\\Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
- await new Promise((resolve,reject)=>{
-  const child=spawn(powershell,['-NoLogo','-NoProfile','-NonInteractive','-Command',script],
-   {windowsHide:true,stdio:['pipe','pipe','pipe'],env:{...process.env,PSModulePath:path.join(path.dirname(powershell),'Modules')}});
-  let settled=false,output='',errorBytes=0;
-  const finish=error=>{
-   if(settled)return;settled=true;clearTimeout(timer);
-   if(error){child.stdin.destroy();child.stdout.destroy();child.stderr.destroy();child.kill();reject(unavailable());}
-   else resolve();
-  };
-  // A synchronous spawn can remain in libuv after its child exits. Keep the
-  // deadline on the app's event loop and do not await inherited pipe closure.
-  const timer=setTimeout(()=>finish(true),10000);
-  child.once('error',()=>finish(true));
-  child.stdin.on('error',()=>finish(true));
-  child.stdout.on('error',()=>finish(true));
-  child.stderr.on('error',()=>finish(true));
-  child.stdout.on('data',chunk=>{output+=chunk.toString('utf8');if(output.length>4096)finish(true);});
-  child.stderr.on('data',chunk=>{errorBytes+=chunk.length;if(errorBytes>4096)finish(true);});
-  child.once('close',(code,signal)=>finish(code!==0||Boolean(signal)||output!=='private'));
-  child.stdin.end(JSON.stringify({home,file}));
+ const child=spawn(powershell,['-NoLogo','-NoProfile','-NonInteractive','-Command',windowsCustodyScript],
+  {windowsHide:true,stdio:['pipe','pipe','ignore'],env:{...process.env,PSModulePath:path.join(path.dirname(powershell),'Modules')}});
+ const pending=[];
+ let buffer='',idle,closed=false;
+ const hold=active=>{
+  for(const handle of [child,child.stdin,child.stdout]) {
+   if(active)handle.ref?.();
+   else handle.unref?.();
+  }
+ };
+ const stop=()=>{
+  if(closed)return;
+  closed=true;
+  clearTimeout(idle);
+  if(windowsCustodyWorker===worker)windowsCustodyWorker=undefined;
+  for(const request of pending.splice(0)){
+   clearTimeout(request.deadline);
+   request.reject(unavailable());
+  }
+  child.stdin.destroy();
+  child.stdout.destroy();
+  child.kill();
+ };
+ child.once('error',stop);
+ child.once('close',stop);
+ child.stdin.on('error',stop);
+ child.stdout.on('error',stop);
+ child.stdout.setEncoding('utf8');
+ child.stdout.on('data',text=>{
+  if(closed)return;
+  buffer+=text;
+  let end;
+  while((end=buffer.indexOf('\n'))!==-1){
+   const response=buffer.slice(0,end).replace(/\r$/,'');
+   buffer=buffer.slice(end+1);
+   if(!pending.length||!['private','denied'].includes(response)){stop();return;}
+   const request=pending.shift();
+   clearTimeout(request.deadline);
+   if(response==='private')request.resolve();
+   else request.reject(unavailable());
+  }
+  if(buffer.length>8){stop();return;}
+  if(!pending.length){
+   hold(false);
+   idle=setTimeout(stop,60_000);
+   idle.unref();
+  }
  });
+ const worker={
+  check(home,file){
+   clearTimeout(idle);
+   hold(true);
+   return new Promise((resolve,reject)=>{
+    const deadline=setTimeout(stop,10_000);
+    pending.push({resolve,reject,deadline});
+    child.stdin.write(JSON.stringify({home,file})+'\n');
+   });
+  },
+ };
+ return worker;
+}
+
+function windowsAccountCustody(home,file){
+ windowsCustodyWorker??=startWindowsCustodyWorker();
+ return windowsCustodyWorker.check(home,file);
 }
 /** Read the original OS user's account in place. No credential copying, ACL
  * mutation, login, refresh or fallback to a different account is performed. */

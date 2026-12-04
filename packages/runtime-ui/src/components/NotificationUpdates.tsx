@@ -16,6 +16,7 @@ import { VirtualList } from './shared/VirtualList';
 import { ExpandableText } from './shared/ExpandableText';
 import { useTaskQueryIdentity } from '../hooks/useTaskQueryIdentity';
 import { NotificationChatLink } from './NotificationChatLink';
+import { NotificationOriginalAsk } from './notifications/NotificationOriginalAsk';
 import { isSessionProofImagePath } from '../utils/sessionAssetPath';
 
 const client = createDesktopPublicApiClient();
@@ -157,6 +158,7 @@ const NotificationRow = memo(function NotificationRow({ row, identityKey, accoun
               <h3 className="min-w-0 break-words text-xs font-medium text-[var(--aglit-color-secondary)]">{title || 'Notification'}</h3>
               <time className="block text-xs text-[var(--aglit-color-secondary)]" title={new Date(row.createdAt).toLocaleString()} dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</time>
             </div>
+            {target && <div className="mt-1.5 empty:hidden"><NotificationOriginalAsk scope={target} /></div>}
             {presentation.isError && !needsAppUpdate && <button type="button" className={`${button} mt-2`} disabled={presentation.isFetching}
               onClick={() => void presentation.refetch()}>Try loading details again</button>}
             {(body || imageSrc) && <ExpandableText text={body} title={title || 'Notification'} image={imageSrc ? { src: imageSrc, alt: 'Notification proof' } : undefined} className="mt-1 text-sm leading-5 text-[var(--aglit-color-text)]">

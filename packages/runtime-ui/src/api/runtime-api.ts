@@ -468,6 +468,7 @@ interface InitSessionParamsBase {
   prepareVoice?: boolean;
   workingDirectory?: string;
   projectOncallId?: string;
+  squadTeamId?: string;
   provider?: string;
   model?: string;
   forkSessionId?: string;
@@ -3602,6 +3603,7 @@ export class RuntimeAPI {
       autoApproveTools,
       workingDirectory,
       projectOncallId,
+      squadTeamId,
       prepareVoice,
     } = params;
 
@@ -3614,7 +3616,13 @@ export class RuntimeAPI {
     }
 
     // Use consolidated route. Agent selection is explicit for every remote app surface.
-    const basePath = this.getRoutePath(RuntimeApiEndpoint.INIT_SESSION);
+    const initPath = this.getRoutePath(RuntimeApiEndpoint.INIT_SESSION);
+    if (squadTeamId && (this.context !== 'remote' || !isScopedRemoteAccessRoute ||
+        forkSessionId || projectOncallId || isPrivateNativeRuntimeView())) {
+      throw new Error('A team chat must start as a new chat in the remote Console.');
+    }
+    const separator = initPath.includes('?') ? '&' : '?';
+    const basePath = squadTeamId ? `${initPath}${separator}squadTeamId=${encodeURIComponent(squadTeamId)}` : initPath;
 
     const resolvedEmployeeId = normalizedEmployeeId;
     const body: Record<string, any> = { employeeId: resolvedEmployeeId };

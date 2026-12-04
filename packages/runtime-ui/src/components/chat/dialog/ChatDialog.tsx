@@ -83,7 +83,7 @@ import type { ApiAgent } from '../../../types/api';
 import type { MCPTool } from '../../../types/toolTypes';
 import { resolveConversationDisplayTitle } from '../../../utils/conversationDisplayTitle';
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
-import { readPersistedTaskPresentationMetadata, resolveSessionTaskId, type PersistedTaskPresentationMetadata } from '../../../utils/persistedTaskTitle';
+import { readPersistedTaskPresentationMetadata, readTaskCompletionStatus, resolveSessionTaskId, type PersistedTaskPresentationMetadata } from '../../../utils/persistedTaskTitle';
 import {
   isRemoteScopedLocation,
   readPreferredRemoteChatDesktopSnapshot,
@@ -217,11 +217,11 @@ import {
 import { useChatSessionEventCache } from './useChatSessionEventCache';
 import { useChatTitleRename } from './useChatTitleRename';
 import { TaskReviewCompletion } from '../../tasks/TaskReviewCompletion';
-import { hasReviewableTodos, taskCancellationReasons } from '../../tasks/taskStatus';
+import { hasReviewableTodos } from '../../tasks/taskStatus';
 import { taskActionClass, useTaskMoreActions } from '../../notifications/TaskMoreActions';
 import { useUpdateTask } from '../../../hooks/useTasks';
 import { isTodoPendingLikeStatus } from './todoPendingCount';
-import { useChatTodo } from './useChatTodo';
+import { readFreshReviewTodos, useChatTodo } from './useChatTodo';
 import { useDialogState } from './useDialogState';
 import { useLiveStreamEnvelopeEvents } from './useLiveStreamEnvelopeEvents';
 import { useLiveStreamUI } from './useLiveStreamUI';
@@ -3240,13 +3240,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const embeddedTaskMetadata = readPersistedTaskPresentationMetadata(
     savedTaskContext && 'task' in savedTaskContext ? savedTaskContext.task : null
   );
-  const taskStatus = persistedTaskMetadata?.status || embeddedTaskMetadata.status;
-  const taskResolution = persistedTaskMetadata?.status
-    ? persistedTaskMetadata.resolution
-    : embeddedTaskMetadata.resolution;
-  const taskCancelled = taskStatus === 'cancelled' || taskResolution === 'cancelled' ||
-    taskCancellationReasons.some(reason => reason.resolution === taskResolution);
-  const closedTaskStatus = taskCancelled ? 'cancelled' : taskStatus === 'completed' ? 'completed' : null;
+  const closedTaskStatus = readTaskCompletionStatus(persistedTaskMetadata?.status ? persistedTaskMetadata : embeddedTaskMetadata);
   const baseSessionTitle = useMemo(() => {
     if (!sessionTitleSource) {
       return '';
@@ -7027,17 +7021,42 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       awaitingClarification={awaitingUserMessage} deviceId={effectiveRemoteDeviceId} />
   ) : null, [linkedTaskId, timelineSessionId, employeeId, timelineExecutionStatus, timelineUserStopped,
     awaitingUserMessage, effectiveRemoteDeviceId]);
-  const taskReviewCard = useMemo(() => !nativeHistoryReadOnly && !stopAvailable && !isChatActive && !localSendPending && !shouldShowHydrationAsInputLoading && linkedTaskId && (
+  const canShowTaskReview = isOpen && !nativeHistoryReadOnly && !stopAvailable && !isChatActive &&
+    !localSendPending && !shouldShowHydrationAsInputLoading;
+  const reviewSessionId = sessionTitleSource?.id ?? sessionId;
+  const canonicalReviewSessionId = persistedTaskMetadata?.chatSessionId;
+  const reviewEmployeeId = sessionTitleSource?.employeeId ?? employeeId;
+  const queuedTodosReviewable = hasReviewableTodos(queuedMessages);
+  const reviewRead = useMemo(() => canShowTaskReview && linkedTaskId && reviewSessionId && reviewEmployeeId &&
+    (!canonicalReviewSessionId || canonicalReviewSessionId === reviewSessionId) &&
+    persistedTaskMetadata?.status === 'ready_for_review' && ratingTaskId !== linkedTaskId ? {
+      sessionId: reviewSessionId,
+      employeeId: reviewEmployeeId,
+      deviceId: effectiveRemoteDeviceId ?? undefined,
+      queuedTodosReviewable,
+    } : null, [canShowTaskReview, linkedTaskId, reviewSessionId, reviewEmployeeId, canonicalReviewSessionId,
+    persistedTaskMetadata?.status, ratingTaskId, effectiveRemoteDeviceId, queuedTodosReviewable]);
+  const [confirmedReviewRead, setConfirmedReviewRead] = useState<typeof reviewRead>(null);
+  useEffect(() => {
+    if (!reviewRead) return;
+    let current = true;
+    const { sessionId, employeeId, deviceId } = reviewRead;
+    void readFreshReviewTodos({ sessionId, employeeId, deviceId }).then(items => {
+      if (current && hasReviewableTodos(items)) setConfirmedReviewRead(reviewRead);
+    }, () => undefined);
+    return () => { current = false; };
+  }, [reviewRead]);
+  const taskReviewCard = useMemo(() => canShowTaskReview && linkedTaskId && (
     (persistedTaskMetadata?.status === 'ready_for_review' &&
-      (ratingTaskId === linkedTaskId || hasReviewableTodos(queuedMessages))) ||
+      (ratingTaskId === linkedTaskId || (reviewRead && confirmedReviewRead === reviewRead))) ||
     (persistedTaskMetadata?.status === 'completed' && ratingTaskId === linkedTaskId)
   ) ? (
     <TaskReviewCompletion key={linkedTaskId} verified={ratingTaskId === linkedTaskId} taskId={linkedTaskId} employeeId={employeeId} deviceId={effectiveRemoteDeviceId}
       onVerified={() => { setRatingTaskId(linkedTaskId); void refreshReviewStatus(); }}
       onCompleted={() => { setRatingTaskId(null); void refreshReviewStatus(); }}
       onError={showError} />
-  ) : null, [nativeHistoryReadOnly, stopAvailable, isChatActive, localSendPending, shouldShowHydrationAsInputLoading,
-    linkedTaskId, persistedTaskMetadata?.status, ratingTaskId, queuedMessages, employeeId, effectiveRemoteDeviceId,
+  ) : null, [canShowTaskReview, linkedTaskId, persistedTaskMetadata?.status, ratingTaskId, reviewRead, confirmedReviewRead,
+    employeeId, effectiveRemoteDeviceId,
     setRatingTaskId, refreshReviewStatus, showError]);
   const timelinePane = (
     <NativeUserInputResourceContext.Provider value={pendingNativeInput?.sessionId ? {
@@ -7477,8 +7496,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             queueing,
             queuedMessages,
             taskId: linkedTaskId || undefined,
-            humanCompletedAt: persistedTaskMetadata?.humanCompletedAt,
-            taskCancelled,
+            taskCompletionStatus: closedTaskStatus,
             completionPending: Boolean(linkedTaskId && taskMetadataPending),
             dialogProps: {
               sessionId: sessionIdForStreams,

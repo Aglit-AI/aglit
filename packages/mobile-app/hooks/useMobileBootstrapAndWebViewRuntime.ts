@@ -11,6 +11,7 @@ import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
 import { injectMobileWebViewBridgeRepair } from '../utils/mobileWebViewBridgeRepair';
 import { buildMobileWebViewAppStateScript } from '../utils/mobileWebViewDocumentBridge';
 import { readMobileBootstrapStorage, readVerifiedStoredRemoteSessions } from './mobileBootstrapStorage';
+import { markMobileStartup } from '../utils/mobileStartupTrace';
 import {
   deriveECDHPublicKeyBase64,
   generateECDHKeyPair,
@@ -484,6 +485,7 @@ true;
           storedSigningKeys,
           storedEncryptionKeys,
         }] = await Promise.all([storage.publicSession, storage.remaining]);
+        markMobileStartup('native-keychain-restored', { phaseMs: Date.now() - bootstrapStartedAt });
         console.info('[bootstrap] secure storage restored', {
           durationMs: Date.now() - bootstrapStartedAt,
           readCount: 10,
@@ -528,6 +530,7 @@ true;
                 deviceId => SecureStore.getItemAsync(mobileDeviceIdentityStorageKey(accountId, deviceId)));
               remoteSessionByDeviceRef.current = restored.sessions;
               setRemoteSessionByDevice(restored.sessions);
+              markMobileStartup('native-device-trust-restored', { phaseMs: Date.now() - pinRestoreStartedAt });
               console.info('[bootstrap] device trust restored', {
                 durationMs: Date.now() - pinRestoreStartedAt,
                 readCount: restored.readCount,
@@ -950,6 +953,7 @@ true;
         console.warn('Failed to bootstrap auth tokens', error);
         markBootstrapPublicAuthInactive('bootstrap_exception');
       } finally {
+        markMobileStartup('native-bootstrap-finished', { phaseMs: Date.now() - bootstrapStartedAt });
         console.info('[bootstrap] native preparation finished', {
           durationMs: Date.now() - bootstrapStartedAt,
         });

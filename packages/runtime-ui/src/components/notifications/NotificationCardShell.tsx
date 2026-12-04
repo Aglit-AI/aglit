@@ -11,6 +11,7 @@ import { HoverScrollTitle } from '../chat/shared/HoverScrollTitle';
 import { LiquidGlass } from '../glass/LiquidGlass';
 import type { ChatScope } from './ChatScreenStage';
 import { useNotificationTodo } from './ChatTodoButton';
+import { NotificationOriginalAsk } from './NotificationOriginalAsk';
 import { TodoChecklistButton } from '../chat/shared/TodoChecklistButton';
 
 const TodoListDialog = lazy(() => import('../chat/shared/TodoListDialog').then(module => ({ default: module.TodoListDialog })));
@@ -21,7 +22,7 @@ function HeaderTodos({ scope }: { scope: ChatScope & { taskId?: string } }) {
   const [open, setOpen] = useState(false);
   if (!todo) return null;
   return <span data-swipe-ignore className="inline-flex shrink-0 items-center">
-    <TodoChecklistButton todos={todo.queuedMessages} taskId={todo.taskId} humanCompletedAt={todo.humanCompletedAt}
+    <TodoChecklistButton todos={todo.queuedMessages} taskId={todo.taskId} taskCompletionStatus={todo.taskCompletionStatus}
       expanded={open} sizeClass="h-7 w-7" iconSize={15} onClick={() => { setOpen(true); void todo.onOpenDialogRequest?.(); }} />
     {open && <Suspense fallback={null}><TodoListDialog isOpen onClose={() => setOpen(false)} todos={todo.queuedMessages} {...todo.dialogProps} /></Suspense>}
   </span>;
@@ -114,6 +115,7 @@ export function NotificationCardHeader({ title, status, at, scope, identity, err
     </div>
     {employeeUnavailable && <p className={notificationCaptionClass}>{employeeUnavailable}</p>}
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
+    {scope && <NotificationOriginalAsk scope={scope} />}
   </header>;
   return headerSlot ? createPortal(header, headerSlot) : header;
 }

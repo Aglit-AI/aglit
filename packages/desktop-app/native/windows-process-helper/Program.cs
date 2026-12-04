@@ -6,7 +6,10 @@
 // start time.
 //
 //   WindowsProcessHelper identity <pid>
+//   WindowsProcessHelper image <pid>                 (live executable path and full creation ticks)
+//   WindowsProcessHelper measure-image <pid>         (live identity and full executable SHA-256)
 //   WindowsProcessHelper ancestry <fromPid> <toPid>   (fromPid, its parent, ... up to toPid; at most 16)
+//   WindowsProcessHelper replace-json               (durable JSON replacement request on stdin)
 //   WindowsProcessHelper list                        (every process except this helper)
 //
 // Output is one JSON value on stdout. Exit 0 on success, 2 for bad arguments,
@@ -14,7 +17,9 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 internal static class Program
 {
@@ -34,6 +39,12 @@ internal static class Program
                 Console.Out.Write(Json(Inspect(pid, full: true)));
                 return 0;
             }
+            if (args.Length == 2 && args[0] is ("image" or "measure-image") && TryPid(args[1], out var imagePid))
+            {
+                Console.OutputEncoding = Encoding.UTF8;
+                Console.Out.Write(LiveImage(imagePid, args[0] == "measure-image"));
+                return 0;
+            }
             if (args.Length == 3 && args[0] == "ancestry" && TryPid(args[1], out var from) && TryPid(args[2], out var to))
             {
                 var rows = Ancestry(from, to);
@@ -41,12 +52,18 @@ internal static class Program
                 Console.Out.Write("[" + string.Join(",", rows.Select(Json)) + "]");
                 return 0;
             }
+            if (args.Length == 1 && args[0] == "replace-json")
+            {
+                Console.InputEncoding = Encoding.UTF8;
+                Console.Out.WriteLine(DurableJson.Commit(Console.In.ReadToEnd()));
+                return 0;
+            }
             if (args.Length == 1 && args[0] == "list")
             {
                 Console.Out.Write("[" + string.Join(",", List().Select(Json)) + "]");
                 return 0;
             }
-            Console.Error.WriteLine("usage: identity <pid> | ancestry <fromPid> <toPid> | list");
+            Console.Error.WriteLine("usage: identity <pid> | image <pid> | measure-image <pid> | ancestry <fromPid> <toPid> | list | replace-json");
             return 2;
         }
         catch (Exception error)
@@ -98,6 +115,70 @@ internal static class Program
             CloseHandle(handle);
         }
     }
+
+    private static string LiveImage(uint pid, bool measure)
+    {
+        var handle = OpenProcess(ProcessQueryLimitedInformation | Synchronize, false, pid);
+        if (handle == IntPtr.Zero)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot open native process");
+        try
+        {
+            const uint waitTimeout = 258;
+            if (WaitForSingleObject(handle, 0) != waitTimeout)
+                throw new InvalidOperationException("Native process is no longer running");
+            if (!GetProcessTimes(handle, out var creation, out _, out _, out _))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot read process start time");
+            var image = ImagePath(handle);
+            if (image == null || WaitForSingleObject(handle, 0) != waitTimeout)
+                throw new InvalidOperationException("Cannot verify the live native process image");
+            // Preserve the exact UTC ticks used in existing Codex custody receipts.
+            var ticks = DateTime.FromFileTimeUtc(creation).Ticks.ToString(CultureInfo.InvariantCulture);
+            var identity = "{\"start\":" + Text(ticks) + ",\"path\":" + Text(image);
+            if (!measure) return identity + "}";
+
+            // Hold both the original process and its image while hashing. The
+            // file share mode denies writers and replacement through this handle.
+            using var file = new FileStream(image, FileMode.Open, FileAccess.Read, FileShare.Read,
+                256 * 1024, FileOptions.SequentialScan);
+            if (file.Length < 4 || file.Length > 512L * 1024 * 1024)
+                throw new IOException("Unsupported native executable size");
+            Span<byte> magic = stackalloc byte[4];
+            file.ReadExactly(magic);
+            file.Position = 0;
+            var sha = Convert.ToHexString(SHA256.HashData(file)).ToLowerInvariant();
+            if (WaitForSingleObject(handle, 0) != waitTimeout ||
+                !String.Equals(ImagePath(handle), image, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Native process image changed");
+            // A parent path can be retargeted even while the original file is held.
+            using var current = File.Open(image, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (!FileIdentity(file.SafeFileHandle).Equals(FileIdentity(current.SafeFileHandle)))
+                throw new IOException("Native executable path changed");
+            return identity + ",\"sha256\":" + Text(sha) +
+                ",\"magic\":" + Text(Convert.ToHexString(magic).ToLowerInvariant()) + "}";
+        }
+        finally
+        {
+            CloseHandle(handle);
+        }
+    }
+
+    private static (uint Volume, uint High, uint Low) FileIdentity(SafeFileHandle file)
+    {
+        if (!GetFileInformationByHandle(file, out var facts))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot verify executable file identity");
+        return (facts.Volume, facts.IndexHigh, facts.IndexLow);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileInformation
+    {
+        public uint Attributes;
+        public System.Runtime.InteropServices.ComTypes.FILETIME Creation, Access, Write;
+        public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation facts);
 
     // Same text the old CIM lookup produced: UTC, microsecond precision, written
     // with seven fractional digits ("2026-11-23T18:33:12.6452410Z"). Receipts and

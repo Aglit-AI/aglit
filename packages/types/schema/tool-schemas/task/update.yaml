@@ -12,12 +12,12 @@ $defs:
         description: Action to perform.
       taskId:
         type: string
-        description: Exact task ID in the authenticated team. Any team employee may update it regardless of reporting lines. Record completion only after inspecting the original acceptance evidence.
+        description: Exact task ID in the authenticated team. Any team employee may update it regardless of reporting lines.
       attention_reason:
         type: [string, 'null']
         minLength: 1
         maxLength: 2000
-        description: Persist an actionable acceptance or review gap and exact remaining work in Needs attention without pausing execution. Null clears the gap after verification. Complete verified work with status=completed; completion clears attention. An assigned manager updates attention separately on its canonical manager record; employee execution edits use p1_employee.
+        description: Persist an actionable acceptance or review gap and exact remaining work in Needs attention without pausing execution. Null clears the gap after verification. Completion clears attention. An assigned manager updates attention separately on its canonical manager record; employee execution edits use p1_employee.
       complexity:
         type: string
         enum: [low, medium, high]
@@ -88,7 +88,7 @@ $defs:
           - paused
           - ready_for_review
           - completed
-        description: Task status. After inspecting original acceptance evidence, the assigned manager may set completed on the canonical delegated manager record; this does not rerun or stop the employee execution. Use p1_employee for delegated pauses, edits and continuation. A pause rejection does not prohibit manager acceptance.
+        description: Task status. Leave finished work ready for review by default. Set completed only when an authorized person explicitly requests closure and the original evidence has been checked. An assigned manager records delegated acceptance on the canonical manager record without interrupting the employee execution. Use p1_employee for delegated pauses, edits and continuation. A pause rejection does not prohibit manager acceptance.
       priority:
         type: string
         enum:
@@ -106,7 +106,7 @@ $defs:
           - not_reproducible
           - merged
           - other
-        description: Terminal resolution reason. Use this to mark tasks resolved for reasons such as completed, cancelled, or duplicate without deleting audit history.
+        description: Terminal resolution reason. Set completed only when an authorized person explicitly requests closure. A resolution preserves the task audit history.
       resolutionNote:
         type: string
         description: Short human-readable explanation for the task resolution. For manager acceptance, record the original reviewed evidence and remaining limitations; preserve the employee owner, run and history.

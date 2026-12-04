@@ -8,13 +8,13 @@ import { CompletionProofGallery } from './InlineCompletionProof';
 import { completionProofs } from './completionProofPreference';
 import { Check, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useUpdateTask } from '../../hooks/useTasks';
-import { humanReviewCompletion } from './taskStatus';
+import { taskReviewCompletion } from './taskStatus';
 
 const pill = 'inline-flex shrink-0 items-center justify-center rounded-full border border-[var(--aglit-color-border)] text-[var(--aglit-color-secondary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--aglit-color-focus)] disabled:opacity-50';
 
 /** The completion note that records the reviewer's rating after they accepted the work. */
 export const ratingNote = (good: boolean) =>
-  `${humanReviewCompletion.resolutionNote} Rating: ${good ? 'good job' : 'could be better'}.`;
+  `${taskReviewCompletion.resolutionNote} Rating: ${good ? 'good job' : 'could be better'}.`;
 
 /** Step 1: the reviewer checks the work and completes the task. */
 export function ReviewVerify({ busy = false, onComplete, className = '' }: { busy?: boolean; onComplete(): void; className?: string }) {
@@ -92,7 +92,7 @@ export function TaskReviewCompletion({ taskId, employeeId, deviceId, verified, o
     if (saving.current) return;
     saving.current = true;
     try {
-      const task = await save(humanReviewCompletion);
+      const task = await save(taskReviewCompletion);
       if (task.status !== 'completed') throw new Error('Task completion was not confirmed.');
       onVerified();
     } catch (error) {

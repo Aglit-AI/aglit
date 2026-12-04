@@ -1282,6 +1282,13 @@ export function addRemoteDesktopWebRtcRoutes(
         ) {
           console.info('[RemoteDesktopWebRTC] Authorized iPhone proxy tap', { inputDebugId: inputMessage.inputDebugId });
         }
+        // Phone control is a completed operation in a separate USB driver.
+        // Surface driver rejection to the viewer without retrying the action.
+        if (webrtcSession?.target?.streamType === 'desktop' && webrtcSession.target.registeredDeviceId &&
+            ['click', 'drag', 'type', 'key'].includes(inputMessage.type)) {
+          await dispatchWebRtcInput(requestEmployeeId, chatSessionId, inputMessage);
+          return res.json({ success: true, accepted: true });
+        }
         // Authorization and queue admission are the HTTP contract. Input execution can involve
         // native automation and must not hold the viewer's fallback queue open until that work
         // completes: a slow host response otherwise turns typing and scrolling into multi-second

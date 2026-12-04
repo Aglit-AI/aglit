@@ -46,6 +46,7 @@ import { TaskReassignForm, type TaskReassignScope } from '../components/tasks/Ta
 import { finishTasksPageTiming } from '../utils/operationsTiming';
 import { FleetHealthButton } from '../components/tasks/FleetHealthDialog';
 import { AskOncallButton, seedAskOncallPhrases } from '../components/chat/new-chat/AskOncallButton';
+import { ChatWorkspaceControls } from '../components/chat/new-chat/ChatWorkspaceControls';
 import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
 import { taskMatchesCreator } from '../components/tasks/projectUserFilter';
 import {
@@ -54,7 +55,7 @@ import {
 } from '../components/tasks/taskPresentation';
 import { resolveTaskRecordProofPath } from '../components/tasks/taskProofPreview';
 import {
-  humanReviewCompletion,
+  taskReviewCompletion,
   type TaskStatusBucket,
   getTaskBoardColumnId,
   getTaskDependencyIds,
@@ -2175,7 +2176,7 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
   );
 });
 
-export const TasksPage = React.memo(function TasksPage({ active = true }: { active?: boolean }) {
+export const TasksPage = React.memo(function TasksPage({ active = true, showWorkspaceHeader = true }: { active?: boolean; showWorkspaceHeader?: boolean }) {
   const tasksView = useTasksSurfaceStore(state => state.view);
   const setTasksView = useTasksSurfaceStore(state => state.setView);
   const focusedTaskId = useTasksSurfaceStore(state => state.focusedTaskId);
@@ -3061,7 +3062,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         const completionOnly = completing && (taskSettingsIntent === 'complete_task' ||
           JSON.stringify({ ...draft, status: original.status }) === JSON.stringify(original));
         const statusUpdate = draft.status === 'completed' && (completionOnly || getTaskStatusBucket(taskSettingsSummary) === 'ready_for_review')
-          ? humanReviewCompletion
+          ? taskReviewCompletion
           : { status };
         const updatedTask = await updateTaskMutation.mutateAsync({
           taskId,
@@ -3176,7 +3177,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         updates: destination === 'cancelled'
           ? { status: 'completed', resolution: 'cancelled', resolutionNote: 'Cancelled from the Tasks board.' }
           : destination === 'completed' && getTaskStatusBucket(summary) === 'ready_for_review'
-            ? humanReviewCompletion : { status: destination },
+            ? taskReviewCompletion : { status: destination },
         sessionId: getSummaryChatSessionId(summary),
         ...(deviceId ? { deviceId } : {}),
         ...(employeeId ? { employeeId } : {}),
@@ -3492,7 +3493,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     <div className="aglit-new-chat-surface aglit-tasks-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950">
       <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
       <div className="aglit-new-chat-main-shell aglit-new-chat-main-shell-padded relative z-20 flex h-full min-h-0 w-full min-w-0 max-w-full flex-col overflow-hidden px-1 pt-1 sm:px-3.5 sm:pt-2">
-        <EmployeePageHeader
+        {showWorkspaceHeader && <EmployeePageHeader
           selector={null}
           recentChatDeviceId={headerSelectorSelectedDeviceId}
           chatsOpen={chatsOpen}
@@ -3517,7 +3518,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           onBrandClick={handleOpenNewChatPage}
           onNewChat={handleOpenNewChatPage}
           newChatHref={newChatHref}
-        />
+        />}
         <main className="relative flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden pt-1.5 sm:pt-2">
           {employeeChatLoadStatus === 'timeout' && !selectedComputerUnavailable ? (
             <div
@@ -3663,7 +3664,10 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                   </button>
                 ))}
               </nav>
-              <AskOncallButton className="ml-auto" busy={askOncallBusy} onClick={() => { void handleAskOncall(); }} />
+              <div className="ml-auto flex items-center gap-2">
+                <ChatWorkspaceControls employeeId={taskEmployeeId} deviceId={taskDeviceId} />
+                <AskOncallButton busy={askOncallBusy} onClick={() => { void handleAskOncall(); }} />
+              </div>
             </div>
           </div>
           <section className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">

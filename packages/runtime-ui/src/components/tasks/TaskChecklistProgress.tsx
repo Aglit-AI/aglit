@@ -2,7 +2,7 @@ import type { P1ChatConversationSummary } from '@aglit-ai/types';
 import { ListChecks, Loader2 } from 'lucide-react';
 
 import { useSessionTodoProgress } from '../../stores/sessionTodoProgressStore';
-import { readHumanTaskCompletion, resolveSessionTaskId } from '../../utils/persistedTaskTitle';
+import { readTaskCompletionStatus, resolveSessionTaskId } from '../../utils/persistedTaskTitle';
 import { TaskCompletionIndicator } from './TaskCompletionIndicator';
 import { getTaskTodoProgress } from './taskMetadata';
 
@@ -84,10 +84,10 @@ export function TaskChecklistProgress(props: Props) {
     const counts = tracksAcceptance ? acceptanceCounts : checklist;
     const countPercent = counts && counts.total > 0 ? (counts.completed / counts.total) * 100 : null;
     const percent = tracksAcceptance ? percentage ?? countPercent : countPercent;
-    const humanCompletedAt = readHumanTaskCompletion(task);
-    const indicator = checklist || humanCompletedAt ? (
-      <TaskCompletionIndicator taskId={resolveSessionTaskId(summary)} humanCompletedAt={humanCompletedAt}
-        progress={checklist ? checklist.completed / checklist.total : 0} sizeClass="h-4 w-4" iconSize={11} />
+    const taskCompletionStatus = readTaskCompletionStatus(task);
+    const indicator = checklist || taskCompletionStatus ? (
+      <TaskCompletionIndicator taskId={resolveSessionTaskId(summary)} taskCompletionStatus={taskCompletionStatus}
+        progress={checklist?.total ? checklist.completed / checklist.total : 0} sizeClass="h-4 w-4" iconSize={11} />
     ) : null;
     if (percent === null) return indicator;
     const unit = tracksAcceptance ? 'tasks' : 'todos';

@@ -4,7 +4,7 @@ import { TASK_LIFECYCLE_ACTIONS } from '@aglit-ai/types';
 import type { SendNotificationAction } from '../approvalOversightModel';
 import { ActionResultLine, failedOutcome, type ActionOutcome } from './ActionResultLine';
 import { useCancelTaskChat, useUpdateTask } from '../../hooks/useTasks';
-import { humanReviewCompletion, taskCancellationReasons, type TaskCancellationResolution } from '../tasks/taskStatus';
+import { taskReviewCompletion, taskCancellationReasons, type TaskCancellationResolution } from '../tasks/taskStatus';
 import { TaskReassignForm } from '../tasks/TaskReassignForm';
 import { AnchoredMenu } from '../AnchoredMenu';
 import { glassButtonClass } from '../glass/LiquidGlass';
@@ -66,7 +66,7 @@ export function useTaskMoreActions({ row, disabled = false, taskActionsDisabled 
   });
   const complete = () => void run('complete', 'Completing', 'Completion failed', async () => {
     if (!taskId) return;
-    const task = await updateTask.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
+    const task = await updateTask.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: taskReviewCompletion });
     if (task.id !== taskId || (task.status !== 'completed' && task.status !== 'cancelled')) {
       throw new Error('Task completion could not be confirmed.');
     }

@@ -28,6 +28,7 @@ export async function discoverAgentPhones(scope: DeviceSettingsScope, registry: 
   // A failed iPhone receipt must not suppress an independently configured Android.
   let iosConfigured = true;
   let iosMessage: string | undefined;
+  const iosControlHints = new Set<string>();
   const adbOrigin = process.env.AGLIT_ANDROID_ADB_HOST?.trim();
   // An already-authorized USB phone on the original native computer needs
   // no guest-network bridge or caller-supplied endpoint.
@@ -65,7 +66,7 @@ export async function discoverAgentPhones(scope: DeviceSettingsScope, registry: 
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
           url.pathname !== '/' || url.search || url.hash) throw Error('Invalid configured phone bridge');
       const physical = async () => {
-      const response = await fetch(new URL('/devices', url), { redirect: 'error', signal: AbortSignal.timeout(15000),
+      const response = await fetch(new URL('/devices?includeControl=1', url), { redirect: 'error', signal: AbortSignal.timeout(15000),
         headers: bridge.token ? { authorization: `Bearer ${bridge.token}` } : {} });
       if (!response.ok) throw Error('Phone bridge unavailable');
       const raw: unknown = await response.json();
@@ -73,10 +74,17 @@ export async function discoverAgentPhones(scope: DeviceSettingsScope, registry: 
       const payload = raw as { ok?: unknown; devices?: unknown };
       if (payload.ok !== true || !Array.isArray(payload.devices) || payload.devices.length > 16) throw Error('Invalid phone inventory');
       const seen = new Set<string>();
-      return payload.devices.flatMap((phone: { udid?: unknown; name?: unknown; trustedHostAttached?: unknown }) => {
+      return payload.devices.flatMap((phone: { udid?: unknown; name?: unknown; trustedHostAttached?: unknown; controlState?: unknown }) => {
         if (typeof phone.udid !== 'string' || !/^(?:[a-fA-F0-9]{8}-?[a-fA-F0-9]{16}|[a-fA-F0-9]{40})$/.test(phone.udid) ||
             ![true, 'true'].includes(phone.trustedHostAttached as boolean | string)) return [];
         const udid = canonicalUdid(phone.udid);
+        if (phone.controlState === 'tunnel-unavailable') {
+          iosControlHints.add('For iPhone input, unlock the phone and check USB pairing, Developer Mode, and the host developer tunnel.');
+        } else if (phone.controlState === 'unavailable') {
+          iosControlHints.add('An iPhone control session is unavailable. Check the host WebDriverAgent setup.');
+        } else if (phone.controlState === 'not-started') {
+          iosControlHints.add('iPhone video and input start separately. Open the stream and verify a tap after registration.');
+        }
         if (seen.has(udid)) throw Error('Ambiguous phone inventory');
         seen.add(udid);
         const existing = runtimes.find(entry => entry.connection.transport === 'ios_bridge' && canonicalUdid(entry.connection.udid) === udid);
@@ -153,7 +161,7 @@ export async function discoverAgentPhones(scope: DeviceSettingsScope, registry: 
     message: !configured[index]
       ? index === 0 ? 'Set up the iPhone bridge on this computer’s original host.' : 'Set up Android platform tools on this computer’s original host.'
       : probe.status === 'rejected' ? 'The phone connection is unavailable. Check the original host and reconnect the phone.'
-        : index === 0 ? iosMessage ?? 'Connect an iPhone or select an existing iOS simulator on this original host.'
+        : index === 0 ? iosMessage ?? ([...iosControlHints].join(' ') || 'Connect an iPhone or select an existing iOS simulator on this original host.')
           : 'Connect and authorize an Android phone, or connect an already configured emulator on this original host.',
   }));
   const apps = await discoverAppDeviceSurfaces(scope, registered);

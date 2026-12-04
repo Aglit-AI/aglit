@@ -1,25 +1,23 @@
 import { NotificationActions } from './notifications/NotificationActions';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { RuntimeAPI, runtimeAPI, type SendMessageAttachmentInput } from '../api/runtime-api';
-import { p1_todoTools } from '../generated/tool-client';
 import { useTaskQueryIdentity } from '../hooks/useTaskQueryIdentity';
 import { useUpdateTask } from '../hooks/useTasks';
 import { playHaptic } from '../utils/haptics';
-import { readHumanTaskCompletion } from '../utils/persistedTaskTitle';
 import { CompletionProofGallery } from './tasks/InlineCompletionProof';
 import { completionProofs } from './tasks/completionProofPreference';
 import { executeTool } from '../hooks/useToolsAPI';
 import { ChatScreenStage, clearCardDraft, notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments, type StageChrome, useCardDraft } from './notifications/ChatScreenStage';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
-import { ChatMessageSender, MessageItem, type AssistantChainMessage } from './chat/text/TextMessageItem';
-import { getPersistedMessageSpeaker } from './chat/text/messageAuthor';
+import { ChatMessageSender } from './chat/text/TextMessageItem';
+import { useNotificationOriginalAsk } from './notifications/NotificationOriginalAsk';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import type { ReviewChat, SendNotificationAction } from './approvalOversightModel';
-import { normalizeTodos } from './chat/dialog/useChatTodo';
+import { readFreshReviewTodos } from './chat/dialog/useChatTodo';
 import { useTaskMoreActions } from './notifications/TaskMoreActions';
-import { hasReviewableTodos, humanReviewCompletion } from './tasks/taskStatus';
+import { hasReviewableTodos, taskReviewCompletion } from './tasks/taskStatus';
 import { glassButtonClass, glassPrimaryClass } from './glass/LiquidGlass';
 
 const changeRequest = (reason: string) => [
@@ -29,44 +27,6 @@ const changeRequest = (reason: string) => [
   '',
   'Reopen or add to-dos for this, fix it, verify it in the real product, and mark each to-do done with new proof.',
 ].join('\n');
-
-function isOriginalUserPrompt(message: AssistantChainMessage) {
-  if (message.role !== 'user' || message.hidden) return false;
-  const speaker = getPersistedMessageSpeaker(message);
-  const { source, sourceDetail } = message.metadata ?? {};
-  return speaker?.kind !== 'agent' && speaker?.kind !== 'system' &&
-    !(source === 'p1_chat' && sourceDetail === 'background_task_execution') &&
-    source !== 'pending_todo_automation' && source !== 'task_message' && source !== 'task_lifecycle' &&
-    source !== 'tool_rejection_reason' && source !== 'agent_tool_withdrawal' && source !== 'user_tool_execution' &&
-    !(typeof message.content === 'string' && /^Hint:\s/.test(message.content));
-}
-
-async function readReviewTimeline({ deviceId, employeeId, sessionId }: ReviewChat, signal: AbortSignal) {
-  let messageOffset = 0;
-  let messageCursor: string | undefined;
-  let originalMessage: AssistantChainMessage | undefined;
-  for (;;) {
-    const { success, conversation } = await runtimeAPI.instance.getChat(sessionId, employeeId, {
-      includeMessages: true, includeToolExecutions: false, messageLimit: 50, messageOffset, messageCursor,
-    }, deviceId, { signal, revalidateAuthorization: true, notificationRead: true, timeoutMs: 10_000 });
-    if (success === false || !conversation || conversation.id !== sessionId ||
-        conversation.employeeId !== employeeId || conversation.sessionContext?.deviceId !== deviceId) {
-      throw new Error('The original chat could not be verified.');
-    }
-    originalMessage = conversation.messages.find(isOriginalUserPrompt) ?? originalMessage;
-    const { hasOlderMessages, nextMessageCursor, nextMessageOffset } = conversation.sessionContext;
-    if (!hasOlderMessages) return { conversation, originalMessage };
-    if (nextMessageCursor && nextMessageCursor !== messageCursor ||
-        !nextMessageCursor && typeof nextMessageOffset === 'number' && nextMessageOffset > messageOffset) {
-      messageCursor = nextMessageCursor ?? undefined;
-      messageOffset = nextMessageOffset ?? messageOffset + conversation.messages.length;
-    } else {
-      throw new Error('The original chat could not be loaded.');
-    }
-  }
-}
-
-const formatReviewTimestamp = (date: Date) => date.toLocaleString();
 
 /**
  * One Ready for Review task with the employee's summary. Complete accepts the
@@ -90,7 +50,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   const [changesOpen, setChangesOpen] = useState(() => Boolean(reason));
   const changesInputRef = useRef<HTMLDivElement>(null);
   const [sending, setSending] = useState(false);
-  const [completedAt, setCompletedAt] = useState<string>();
+  const [completionSaved, setCompletionSaved] = useState(false);
   const completionTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(completionTimer.current), []);
   const [error, setError] = useState('');
@@ -99,70 +59,57 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   const attachmentKey = useAttachmentStorageKey(`notification-${sessionId}`, deviceId);
   const reviewMutation = useUpdateTask(deviceId ? { deviceId } : undefined);
 
-  const timeline = useQuery({
-    queryKey: ['notification-review-timeline', identity.key, deviceId, employeeId, sessionId],
-    enabled: identity.ready, staleTime: 60_000, retry: false,
-    queryFn: ({ signal }) => readReviewTimeline(row, signal),
-  }).data;
-  const originalMessage = timeline?.originalMessage;
-  const agentName = timeline?.conversation.agentName?.trim();
-  const projectedTodos = useMemo(() => Array.isArray(row.todos) ? normalizeTodos(row.todos) : undefined, [row.todos]);
+  const agentName = useNotificationOriginalAsk(row).data?.agentName;
+  const readReviewTodos = async () => {
+    if (!taskId) return null;
+    const taskResult = await executeTool({ toolName: 'p1_task', args: { action: 'get', taskId }, deviceId, employeeId, sessionId,
+      persistExecution: false, x_aglit_ai_tool_reason: 'Check the task is still waiting for review' });
+    if (!taskResult.success) throw new Error('Task status could not be checked.');
+    const task = taskResult.data?.task;
+    if (task?.status !== 'ready_for_review' || (task.chatSessionId && task.chatSessionId !== sessionId)) return null;
+    return readFreshReviewTodos({ deviceId, employeeId, sessionId });
+  };
   const todos = useQuery({
-    queryKey: ['notification-review-todos', identity.key, deviceId, employeeId, sessionId],
-    enabled: identity.ready && !projectedTodos, staleTime: 30_000, retry: false,
-    queryFn: async () => {
-      const result = await p1_todoTools.todo({ action: 'view' }, 'Load session todos for review', {
-        deviceId, employeeId, sessionId, source: 'user', userInitiated: true, persistExecution: false,
-      });
-      const data = result.success && result.data ? result.data as { todos?: unknown; items?: unknown } : null;
-      const raw = Array.isArray(data?.todos) ? data.todos : data?.items;
-      if (!Array.isArray(raw)) throw new Error('To-dos could not be loaded.');
-      return normalizeTodos(raw);
-    },
+    queryKey: ['notification-review-todos', identity.key, deviceId, employeeId, taskId, sessionId, row.raisedAt],
+    enabled: identity.ready && Boolean(taskId), refetchOnMount: 'always', retry: false,
+    queryFn: readReviewTodos,
   });
-  const todoItems = todos.data ?? projectedTodos;
+  const todoItems = identity.ready && todos.isFetchedAfterMount && !todos.isFetching && !todos.isError ? todos.data : undefined;
   const checklist = (todoItems ?? []).filter(item => !item.type || item.type === 'todo');
   const completed = checklist.filter(item => item.status === 'completed');
   const unfinished = checklist.filter(item => item.status === 'pending' || item.status === 'in_progress');
   const proofs = completionProofs(checklist);
   const reviewable = hasReviewableTodos(checklist);
-  const todosKnown = Boolean(todoItems);
+  const todosKnown = todoItems !== undefined;
   useEffect(() => {
-    if (todosKnown && !reviewable && !sending && !completedAt) onUnavailable?.();
-  }, [todosKnown, reviewable, sending, completedAt, onUnavailable]);
+    if (todosKnown && !reviewable && !sending && !completionSaved) onUnavailable?.();
+  }, [todosKnown, reviewable, sending, completionSaved, onUnavailable]);
 
   const busy = sending || reviewMutation.isPending;
   const canDecide = Boolean(taskId && reviewable);
-  const showDecisions = Boolean(canDecide || completedAt);
+  const showDecisions = Boolean(canDecide || completionSaved);
   const more = useTaskMoreActions({
     row, disabled: busy, taskActionsDisabled: !showDecisions, onSend, onResolved: onCompleted, onDismissNotification,
   });
-  /** False when a teammate already completed or cancelled this task. */
   const reviewOpen = async () => {
-    if (!taskId) return false;
-    const result = await executeTool({ toolName: 'p1_task', args: { action: 'get', taskId }, deviceId, employeeId, sessionId,
-      persistExecution: false, x_aglit_ai_tool_reason: 'Check the task is still waiting for review' })
-      .catch(() => null);
-    const data = result?.success && result.data && typeof result.data === 'object' ? result.data as { task?: { status?: string } } : null;
-    const status = data?.task?.status;
-    return status !== 'completed' && status !== 'cancelled';
+    const items = await readReviewTodos();
+    return items !== null && hasReviewableTodos(items);
   };
   const stillInReview = async () => {
     if (await reviewOpen()) return true;
-    setNotice('Someone already reviewed this task.');
+    setNotice('This task is no longer ready for review.');
     window.setTimeout(onCompleted, 1_200);
     return false;
   };
   // Complete accepts the work and the card moves on; no rating is asked for here.
   const complete = async () => {
-    if (!taskId || busy || completedAt) return;
+    if (!taskId || busy || completionSaved) return;
     const completeTask = async () => {
-      const task = await reviewMutation.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
+      const task = await reviewMutation.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: taskReviewCompletion });
       if (task.id !== taskId || (task.status !== 'completed' && task.status !== 'cancelled')) {
         throw new Error('Task completion could not be confirmed.');
       }
       clearCardDraft(draftKey);
-      return task;
     };
     if (onSend) {
       onSend(async () => { if (await reviewOpen()) await completeTask(); }, 'Completion failed');
@@ -172,7 +119,8 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     setError('');
     try {
       if (!(await stillInReview())) return;
-      setCompletedAt(readHumanTaskCompletion(await completeTask()));
+      await completeTask();
+      setCompletionSaved(true);
       playHaptic('success');
       completionTimer.current = window.setTimeout(onCompleted, 600);
     } catch (failure) {
@@ -223,12 +171,6 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
 
   const card = <>
     {chrome.header}
-    {timeline && originalMessage && <div data-swipe-ignore className="min-w-0">
-      <MessageItem deviceId={deviceId} session={timeline.conversation}
-        item={{ data: originalMessage, timestamp: new Date(originalMessage.timestamp) }} index={0}
-        latestAssistantMessage={null} collapsedMessages={{}} onToggleMessageCollapsed={() => undefined}
-        formatTimestamp={formatReviewTimestamp} isSessionActive={false} wasSessionManuallyStopped={false} />
-    </div>}
     <div data-swipe-ignore className={notificationMessageClass}>
       {agentName && <ChatMessageSender role="assistant" name={agentName} />}
       {todoItems ? <>

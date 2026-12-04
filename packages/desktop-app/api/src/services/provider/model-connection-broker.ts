@@ -84,14 +84,16 @@ export async function resolveUserModelConnection(storage: FileStorageManager, pr
     { preferRequestedModel });
   const candidates = snapshot.connections.filter(value => value.available && value.models.some(model =>
     model.provider === provider && (!configuredModel || model.id === configuredModel)));
-  const requested = connectionId ?? (preferRequestedModel ? undefined : snapshot.preferred_connection_id);
-  const preferred = candidates.find(value => value.id === requested || value.connection_ids?.includes(requested ?? ''));
+  const preferredId = connectionId ?? snapshot.preferred_connection_id;
+  const preferred = candidates.find(value => value.id === preferredId || value.connection_ids?.includes(preferredId ?? ''));
   if (connectionId && !preferred) throw Error('Selected model account is unavailable' +
     (isTeamPoolConnectionId(connectionId) ? '\n\n' + poolRouteUnavailable(connectionId) : ''));
-  const selection = selectModelConnection(candidates, preferred?.id ?? requested ?? null, configuredModel);
+  // Exact-model discovery may fall back when the saved account cannot serve the model.
+  const requiredId = connectionId ?? (preferRequestedModel ? undefined : preferredId);
+  const selection = selectModelConnection(candidates, preferred?.id ?? requiredId ?? null, configuredModel);
   const selected = candidates.find(value => value.id === selection.connection_id);
-  if (requested && !selected) throw Error((endpointId ? 'Selected model account is unavailable' : 'Preferred model account is unavailable for this provider') +
-    (isTeamPoolConnectionId(requested) ? '\n\n' + poolRouteUnavailable(requested) : ''));
+  if (requiredId && !selected) throw Error((endpointId ? 'Selected model account is unavailable' : 'Preferred model account is unavailable for this provider') +
+    (isTeamPoolConnectionId(requiredId) ? '\n\n' + poolRouteUnavailable(requiredId) : ''));
   if (!selected) throw Error('Connect a '+provider+' account to use its models');
   return selected;
 }

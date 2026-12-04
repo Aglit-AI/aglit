@@ -23,7 +23,7 @@
   outline-color: var(--aglit-color-focus);
 }
 .aglit-todo-button:hover:not(:disabled) { background: var(--aglit-color-success-surface); }
-.aglit-task-completion-indicator[data-task-completion-indicator='human-completed'] {
+.aglit-task-completion-indicator[data-task-completion-indicator='completed'] {
   background: var(--aglit-color-success);
   color: var(--aglit-color-on-success);
 }

@@ -52,7 +52,7 @@ class TasksLoadBoundary extends Component<{
 }
 
 /** A failed task screen must leave navigation and existing chats available. */
-export function DeferredTasksPage({ active }: { active: boolean }) {
+export function DeferredTasksPage({ active, showWorkspaceHeader }: { active: boolean; showWorkspaceHeader: boolean }) {
   const [attempt, setAttempt] = useState(0);
   useLayoutEffect(() => active ? startTasksPageTiming() : undefined, [active, attempt]);
   const setCurrentView = usePageStore(state => state.setCurrentView);
@@ -66,7 +66,7 @@ export function DeferredTasksPage({ active }: { active: boolean }) {
         setCurrentView('new-chat');
       }}>
       <Suspense fallback={<StartupPhaseStatus label="Opening tasks" />}>
-        <TasksPage active={active} />
+        <TasksPage active={active} showWorkspaceHeader={showWorkspaceHeader} />
       </Suspense>
     </TasksLoadBoundary>
   );

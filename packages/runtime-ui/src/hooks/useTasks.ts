@@ -27,7 +27,6 @@ import {
   getTaskRunSessionIdFromRunResponse,
 } from '../utils/taskRunSession';
 import { announceTaskCompletion } from '../components/tasks/TaskCompletionIndicator';
-import { readHumanTaskCompletion } from '../utils/persistedTaskTitle';
 import { normalizeTaskChatTarget } from '../utils/taskChatTarget';
 import { startOperationsTiming } from '../utils/operationsTiming';
 import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
@@ -1059,9 +1058,8 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true, directoryEr
     onError: (_error, _request, timing) => { timing?.finish('unhealthy'); },
     onSuccess: (task, { updates }, timing) => {
       timing?.finish(task.status === 'completed' || task.status === 'cancelled' ? 'healthy' : 'unhealthy');
-      const completedAt = readHumanTaskCompletion(task);
-      if (updates.status !== undefined || updates.resolution !== undefined) {
-        announceTaskCompletion({ taskId: task.id, completedAt, animate: Boolean(completedAt && completedAt === task.updatedAt) });
+      if (task.kind !== 'chat' && (updates.status !== undefined || updates.resolution !== undefined)) {
+        announceTaskCompletion({ taskId: task.id, status: task.status, resolution: task.resolution });
       }
       syncTaskListCaches(queryClient, task);
       void queryClient.invalidateQueries({ queryKey: ['tasks', 'display-title', task.id] }, { cancelRefetch: false });

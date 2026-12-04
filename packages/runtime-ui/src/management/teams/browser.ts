@@ -5,6 +5,9 @@ import { trackTopLoading } from '../../components/ui/top-loading-bar';
 import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
+import { isPrivateNativeRuntimeView } from '../../api/private-native-runtime';
+import { buildCanonicalRemoteDevicePath } from '../../config/api';
+import { isElectronDesktopContext } from '../../config/electron-desktop-context';
 
 type TeamMount = (host: HTMLElement, team: components['schemas']['TeamManagementTeam'], signal: AbortSignal) => void;
 type Team = components['schemas']['TeamManagementTeam'];
@@ -495,6 +498,20 @@ export async function teamManagementBrowser(management: typeof managementCompone
         const status = el('p');
         status.setAttribute('role', 'status');
         append(host, el('h3', 'Squads'), contents, status);
+        if (squadTeam.kind === 'managed' && squadTeam.agents.length &&
+            !isElectronDesktopContext() && !isPrivateNativeRuntimeView()) {
+          const chats = el('ul');
+          for (const computer of squadTeam.agents) {
+            const row = el('li');
+            const link = el('a', 'Start team chat on ' + computer.name);
+            const route = new URL(buildCanonicalRemoteDevicePath(computer.deviceId), window.location.origin);
+            route.searchParams.set('squadTeamId', squadTeam.teamId);
+            link.href = `${route.pathname}${route.search}`;
+            append(row, link);
+            append(chats, row);
+          }
+          append(host, chats);
+        }
         const run = async (operation: object) => {
           status.textContent = 'Loading squads…';
           contents.inert = true;

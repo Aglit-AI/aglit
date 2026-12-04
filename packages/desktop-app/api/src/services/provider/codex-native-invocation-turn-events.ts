@@ -32,7 +32,7 @@ export type NativeTurnEventMethodsContext = {
   completingTurn: CodexNativeConversation['completingTurn'];
   confirmUserItem: CodexNativeConversation['confirmUserItem'];
   connectorAdmissions: CodexNativeConversation['connectorAdmissions'];
-  connectorToolPolicies: CodexNativeConversation['connectorToolPolicies'];
+  getConnectorToolPolicy: CodexNativeConversation['getConnectorToolPolicy'];
   developmentAccountId: CodexNativeConversation['developmentAccountId'];
   drainLifecycleHooks: CodexNativeConversation['drainLifecycleHooks'];
   emit: CodexNativeConversation['emit'];
@@ -391,9 +391,11 @@ export const nativeTurnEventMethods = {
           const pendingId = `connector-admission:${hook.tool_use_id}`;
           const threadId = this.threadId!, turnId = this.turnId!;
           this.pendingMcpCalls.add(pendingId);
-          const policy = this.connectorToolPolicies.get(hook.tool_name) ?? { readOnly: false, destructive: false };
-          void admitCodexConnectorCall({ employeeId: this.options.employeeId,
-            sessionId: this.options.sessionId, hook, ...policy, signal: this.toolsAbort.signal,
+          void this.getConnectorToolPolicy(threadId, hook.tool_name).then(policy => {
+            if (this.stopped || this.threadId !== threadId || this.turnId !== turnId) return false;
+            return admitCodexConnectorCall({ employeeId: this.options.employeeId,
+              sessionId: this.options.sessionId, hook, ...policy, signal: this.toolsAbort.signal,
+            });
           }).catch(() => false).then(allow => {
             const decision = { allow: allow && !this.stopped && this.threadId === threadId && this.turnId === turnId,
               toolUseId: hook.tool_use_id, threadId, turnId };

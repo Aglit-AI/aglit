@@ -63,6 +63,7 @@ import { scheduleForegroundResume } from '../utils/foregroundResume';
 import {
   type PersistedTaskPresentationMetadata,
   readPersistedTaskPresentationMetadata,
+  readTaskCompletionStatus,
   resolveSessionTaskId,
 } from '../utils/persistedTaskTitle';
 import { projectCanonicalSessionMetadata } from '../utils/sessionMetadataProjection';
@@ -1289,12 +1290,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     taskPresentationCandidates,
     taskFilterScope,
   ]);
-  React.useEffect(() => subscribeTaskCompletion(({ taskId, completedAt }) => {
+  React.useEffect(() => subscribeTaskCompletion(({ taskId, status, resolution }) => {
     for (const [key, read] of taskPresentationReads.current) {
       if (JSON.parse(key)[4] !== taskId) continue;
       taskPresentationReads.current.set(key, read.then(result => result && ({
         ...result,
-        metadata: { ...result.metadata, humanCompletedAt: completedAt },
+        metadata: { ...result.metadata, status, resolution },
       })));
     }
     setTaskPresentationBySessionId(previous => {
@@ -1303,7 +1304,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         if (next[candidate.id] && resolveSessionTaskId({
           id: candidate.id, sessionContext: candidate.sessionContext as SessionConversation['sessionContext'],
         }) === taskId) {
-          next[candidate.id] = { ...next[candidate.id], humanCompletedAt: completedAt };
+          next[candidate.id] = { ...next[candidate.id], status, resolution };
         }
       }
       return next;
@@ -3185,10 +3186,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 const taskPresentation = taskPresentationBySessionId[summary.id];
                 const taskId = resolveSessionTaskId(summary);
                 const todoProgress = taskId ? getTaskTodoProgress(summary, conversations[summary.id]) : null;
-                const humanCompletedAt = taskPresentation?.humanCompletedAt;
+                const taskCompletionStatus = readTaskCompletionStatus(taskPresentation);
                 const status = chatStatusFromLabel(attentionLabel) ?? (pickerLayout ? (
                   taskPresentation?.status === 'ready_for_review' ? 'review' :
-                  isActive ? 'running' : humanCompletedAt ? 'completed' : null
+                  isActive ? 'running' : taskCompletionStatus === 'completed' ? 'completed' : null
                 ) : null);
                 const taskLabel =
                   taskPresentation?.ticketLabel?.trim() ||
@@ -3251,8 +3252,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                                   {displayTitle}
                                 </div>
                               ) : null}
-                              {!pickerLayout && taskId && (todoProgress || humanCompletedAt) ? (
-                                <TaskCompletionIndicator taskId={taskId} humanCompletedAt={humanCompletedAt}
+                              {!pickerLayout && taskId && (todoProgress || taskCompletionStatus) ? (
+                                <TaskCompletionIndicator taskId={taskId} taskCompletionStatus={taskCompletionStatus}
                                   progress={todoProgress ? todoProgress.completed / todoProgress.total : 0} sizeClass="h-4 w-4" iconSize={11} />
                               ) : null}
                               {!pickerLayout && isActive ? <ActiveChatIndicator compact /> : null}

@@ -1,6 +1,8 @@
+import type { Context } from 'hono';
 import { enrolledComputerIdentity, type ComputerIdentityEnv } from '../computer-identity';
-import { teamsForDevice, teamsForEmail, type TeamDefinition } from '../team-access-catalog';
+import { teamDefinition, teamsForDevice, teamsForEmail, type TeamDefinition } from '../team-access-catalog';
 import { requestTeamPolicy, type TeamAccessEnv } from '../team-access-state';
+import { getAuthorizedRemoteContext, hasAuthorizedRemoteContext } from './authorized-context';
 
 type Env = TeamAccessEnv & ComputerIdentityEnv;
 type OwnedEndpoint = { deviceId: string; ownerUserId: string };
@@ -36,6 +38,23 @@ export async function authorizedDevicesInTeam(env: Env, team: TeamDefinition, de
     }
   }
   return allowed;
+}
+
+export async function resolveSquadCreationScope(context: Context, env: Env, selectedTeamId: string) {
+  if (!selectedTeamId || context.req.method !== 'POST' || !hasAuthorizedRemoteContext(context)) return;
+  const { principal, selectedDevice, allowedDeviceIds } = getAuthorizedRemoteContext(context);
+  if (principal.kind !== 'human' || principal.mechanism === 'impersonation' || !principal.csrfValidated ||
+      !selectedDevice || !allowedDeviceIds.includes(selectedDevice.deviceId)) return;
+
+  const team = await teamDefinition(env, selectedTeamId);
+  if (team?.kind !== 'managed' || team.teamId !== selectedTeamId || !team.companyId) return;
+
+  const deviceId = selectedDevice.deviceId;
+  const ownerEmail = principal.actor.email.trim().toLowerCase();
+  const ownerUserId = principal.actor.id;
+  if (!ownerEmail || !ownerUserId || !(await authorizedDevicesInTeam(env, team, [deviceId], ownerEmail)).has(deviceId)) return;
+
+  return { companyId: team.companyId, teamId: team.teamId, deviceId, ownerUserId, ownerEmail };
 }
 
 /** Current accepted team membership and enrolled device ownership both apply. */

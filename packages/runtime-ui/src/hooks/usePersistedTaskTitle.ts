@@ -162,7 +162,6 @@ const usePersistedTaskPresentationQuery = ({
       ...current,
       status: task.status,
       resolution: task.resolution,
-      humanCompletedAt: task.humanCompletedAt,
     } : task);
   };
   return { ...query, applyTaskState };

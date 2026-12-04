@@ -1,6 +1,7 @@
 import { executeToolCall } from '@aglit-ai/runtime-api/provider/tools';
 import { manualTodoActor } from '../chat/todo-manual-completion';
 import { explicitTaskCancel } from '../tool/first-party-providers/system/tools/task-action-authorization';
+import { explicitDashboardRefresh } from '../provider/project-dashboard';
 import { readTodoEditFollowUp } from '../chat/todo-edit-follow-up';
 import { resolveAuthenticatedMessageAuthor } from '../chat/authenticated-message-author';
 import { isEmployeeDelegationId } from '@aglit-ai/types/employee-task-delegation';
@@ -468,6 +469,10 @@ export async function dispatchEmployeeTool(
       (args.action === 'add' ||
         (args.action === 'mark_done' && typeof args.cancelledType === 'string'));
     const executionContext = {
+      [explicitDashboardRefresh]: toolName === 'p1_system' && args.action === 'refresh_project_dashboard' &&
+        args.__userInitiated === true && _meta.source === 'user' &&
+        (isDesktopRendererRequest(req) || (!isAuthenticatedLocalSdkRequest(req) &&
+          (getAuthenticatedRemoteChannel(req)?.kind === 'viewer' || Boolean(customerGuestConsoleReceipt(req))))),
       [explicitTaskCancel]: toolName === 'p1_task' && args.action === 'cancel' &&
         args.__userInitiated === true && _meta.source === 'user' &&
         (isDesktopRendererRequest(req) || (!isAuthenticatedLocalSdkRequest(req) &&
@@ -519,11 +524,6 @@ export async function dispatchEmployeeTool(
           args.__userInitiated === true && _meta.source === 'user' &&
           Boolean((req as any).remoteSession) && !isAuthenticatedLocalSdkRequest(req)
             ? authenticatedSenderEmail || undefined : undefined,
-        explicitTaskCompletion: toolName === 'p1_task' && args.action === 'update' &&
-          args.__userInitiated === true && _meta.source === 'user' &&
-          (isDesktopRendererRequest(req) ||
-            (!isAuthenticatedLocalSdkRequest(req) &&
-              (getAuthenticatedRemoteChannel(req)?.kind === 'viewer' || Boolean(customerGuestConsoleReceipt(req))))),
         userInitiated,
       },
       source: typeof _meta?.source === 'string' ? _meta.source : undefined,

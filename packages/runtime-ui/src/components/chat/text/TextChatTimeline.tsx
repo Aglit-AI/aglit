@@ -4082,6 +4082,20 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       let previousScrollTop = node.scrollTop;
       const updateScrollState = () => {
         const currentScrollTop = node.scrollTop;
+        const restoreState = olderHistoryRestoreRef.current;
+        if (restoreState?.pending && currentScrollTop !== restoreState.previousScrollTop) {
+          const top = node.getBoundingClientRect().top;
+          const rows = Array.from(node.querySelectorAll<HTMLElement>('[data-timeline-entry-key]'));
+          if ((rows[0]?.dataset.timelineEntryKey ?? null) === restoreState.firstEntryKey) {
+            const row = rows.find(entry => entry.getBoundingClientRect().bottom > top);
+            const key = row?.dataset.timelineEntryKey;
+            const receipts = node.querySelector('[data-employee-task-receipts]');
+            restoreState.anchor = row && key ? { key, offset: row.getBoundingClientRect().top - top } : null;
+            restoreState.preserveReceiptPosition = Boolean(receipts && receipts.getBoundingClientRect().bottom > top);
+            restoreState.previousScrollTop = currentScrollTop;
+            restoreState.previousScrollHeight = node.scrollHeight;
+          }
+        }
         const scrollTowardOlder =
           initialViewportReadyRef.current &&
           currentScrollTop < previousScrollTop &&

@@ -8392,7 +8392,10 @@ export class TaskExecutionService {
     const sessionId = coerceOptionalString(run.chatSessionId);
     const employeeId = getTaskDefinitionEmployeeId(task);
     if (sessionId && employeeId) {
-      await this.taskService.reconcileChatSessionTaskTodos(sessionId, employeeId);
+      await this.taskService.reconcileChatSessionTaskTodos(sessionId, employeeId, {
+        taskId: task.id,
+        finalReply: terminalReason.type === 'final_message',
+      });
     }
     task = (await this.taskService.getTaskForLifecycle(task.id)) ?? task;
     const reconciledRun = this.reconcileLateChatHandoff(
@@ -8416,20 +8419,6 @@ export class TaskExecutionService {
           status: 'paused',
         });
         return 'paused';
-      }
-      // A delegated employee task that ends its turn with a final reply and no open
-      // todos is done: the checklist cannot complete it, so it used to stay "running"
-      // forever and the manager never saw it finish (EFTO-422 case 1, EFTO-439).
-      // Hand it to the manager for review instead.
-      if (
-        terminalReason.type === 'final_message' &&
-        task.delegatedExecution?.role === 'employee' &&
-        task.status !== 'ready_for_review' && task.status !== 'completed' &&
-        sessionId && employeeId &&
-        !(await this.sessionTodoService.getSummary(employeeId, sessionId)).unresolvedItems
-          .some(item => item.type !== 'message')
-      ) {
-        task = await this.taskService.updateTask(task.id, { status: 'ready_for_review' });
       }
       const timeTrigger = getTimeTrigger(task.trigger);
       const recurringReportHandoff =
@@ -8490,8 +8479,9 @@ export class TaskExecutionService {
       const next = recurring ? computeNextRunAt(timeTrigger, now) : null;
       await this.taskService.updateTask(task.id, {
         nextRunAt: next?.toISOString() ?? null,
-        status: task.status === 'completed' || task.status === 'ready_for_review' ? task.status :
-          recurring || retainsEmailTrigger ? 'active' : task.status,
+        ...(task.status !== 'completed' && task.status !== 'ready_for_review' && (recurring || retainsEmailTrigger)
+          ? { status: 'active' as const }
+          : {}),
       });
       return 'completed';
     } finally {

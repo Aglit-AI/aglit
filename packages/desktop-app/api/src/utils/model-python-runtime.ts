@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { PathManager } from './path-manager';
 import { getVenvPythonPath } from './python-env';
+import { prepareLiteLLMAccountWorker } from '@aglit-ai/runtime-api/node/providers/litellm-account-transport';
 
 // Official python-build-standalone archives. These pins are independent of the
 // machine building the app; no developer environment or credentials are shipped.
@@ -51,6 +52,17 @@ async function run(executable: string, args: string[], signal: AbortSignal): Pro
   });
 }
 
+async function verifyInstalledRuntime(venv: string, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  if (process.platform === 'win32') {
+    // Importing LiteLLM in a disposable interpreter made the first worker import it again.
+    await prepareLiteLLMAccountWorker(venv);
+    signal.throwIfAborted();
+    return;
+  }
+  await run(venv, ['-I', '-c', 'import litellm'], signal);
+}
+
 async function provision(venv: string): Promise<string> {
   const pin = pythonArchives[`${process.platform}-${process.arch}`];
   const signal = AbortSignal.timeout(5 * 60 * 1000);
@@ -77,7 +89,7 @@ async function provision(venv: string): Promise<string> {
   const receipt = path.join(venvRoot, '.aglit-model-runtime.json');
   try {
     if (fs.existsSync(venv) && JSON.parse(fs.readFileSync(receipt, 'utf8')).fingerprint === fingerprint) {
-      await run(venv, ['-I', '-c', 'import litellm'], signal);
+      await verifyInstalledRuntime(venv, signal);
       return venv;
     }
   } catch { /* Repair an absent or interrupted preparation below. */ }
@@ -114,7 +126,7 @@ async function provision(venv: string): Promise<string> {
   await run(python, ['-I', '-m', 'venv', '--clear', venvRoot], signal);
   await run(venv, ['-I', '-m', 'pip', '--isolated', 'install', '--quiet', '--disable-pip-version-check',
     '--no-cache-dir', '--only-binary=:all:', '--require-hashes', '-r', requirementsPath], signal);
-  await run(venv, ['-I', '-c', 'import litellm'], signal);
+  await verifyInstalledRuntime(venv, signal);
   fs.writeFileSync(receipt, JSON.stringify({ fingerprint }) + '\n', { mode: 0o600 });
   return venv;
 }

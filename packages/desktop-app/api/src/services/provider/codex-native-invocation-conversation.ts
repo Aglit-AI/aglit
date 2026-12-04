@@ -104,7 +104,7 @@ export class CodexNativeConversation {
   private readonly toolsAbort = new AbortController();
   private pendingMcpCalls = new Set<string>();
   private readonly nativeQuestions = new Map<string, { itemId: string; turnId: string; pendingId: string; controller: AbortController; resolved: boolean }>();
-  private readonly connectorToolPolicies = new Map<string, { readOnly: boolean; destructive: boolean }>();
+  private connectorToolPolicies?: Promise<Map<string, { readOnly: boolean; destructive: boolean }>>;
   private readonly connectorAdmissions = new Map<string, { threadId: string; turnId: string; name: string; args: unknown }>();
   private readonly nativeVoiceListeners = new Set<(message: RpcMessage) => void>();
   private voice: ReturnType<typeof createCodexVoiceGateway> | undefined;
@@ -235,7 +235,9 @@ export class CodexNativeConversation {
       releaseCodexHistoryHomeLaunch(this.options.codexHome);
       this.pendingMcpGeneration?.bindThread(this.threadId!);
       this.rolloutPath = response.thread.path ?? null;
+      const historyBindingStarted = performance.now();
       await this.options.onHistoryBinding?.(this.threadId!, this.rolloutPath ?? undefined);
+      this.reportProtocolTiming('native-history-binding', Math.round(performance.now() - historyBindingStarted));
       this.emit({ type: 'thread.started', thread_id: this.threadId });
       if (this.rolloutPath) this.emit({ type: 'native.history_binding', threadId: this.threadId, rolloutPath: this.rolloutPath, originalCodexHome: this.options.historyHome });
       this.options.mailbox.registerNativeUserDelivery?.(this.options.sessionId);
@@ -262,26 +264,38 @@ export class CodexNativeConversation {
           !tool?.inputSchema || typeof tool.inputSchema !== 'object' || Array.isArray(tool.inputSchema)))
           throw new Error('Aglit MCP attachment failed: ' + JSON.stringify({ statusKeys: Object.keys(status ?? {}), serverKeys: Object.keys(server ?? {}), runtimeStatus: server?.runtimeStatus, toolCount: tools.length, error: server?.error, toolsError: server?.toolsError }));
       }
-      // Read annotations from the actual native server, never from a tool caller.
-      // A missing catalogue retains the shared policy's approval-required fallback.
-      try {
-        const status = await this.request('mcpServerStatus/list', { threadId: this.threadId, serverName: 'codex_apps' }, 10_000);
-        const server = status?.data?.find((entry: any) => entry?.name === 'codex_apps');
-        for (const [key, tool] of Object.entries(server?.tools ?? {}) as Array<[string, any]>) {
-          const name = typeof tool?.name === 'string' ? tool.name : key;
-          const fullName = name.startsWith('mcp__codex_apps__') ? name : `mcp__codex_apps__${name}`;
-          this.connectorToolPolicies.set(fullName, {
-            readOnly: tool?.annotations?.readOnlyHint === true,
-            destructive: tool?.annotations?.destructiveHint === true,
-          });
-        }
-      } catch { /* Unknown connector tools require runtime approval. */ }
       const goalState = await initialGoal;
       if (this.goalSnapshot === undefined) this.goalSnapshot = readCodexGoalSnapshot(goalState?.goal, threadId);
       await this.startInputTurn(resumed, Boolean(this.options.nativeAccount));
     } catch (error) {
       this.fail(error);
     }
+  }
+
+  private async getConnectorToolPolicy(threadId: string, name: string): Promise<{ readOnly: boolean; destructive: boolean }> {
+    // The permission hook waits for the native catalogue before admitting a connector call.
+    // Text replies and other tools can start without it.
+    const policies = await (this.connectorToolPolicies ??= this.loadConnectorToolPolicies(threadId));
+    return policies.get(name) ?? { readOnly: false, destructive: false };
+  }
+
+  private async loadConnectorToolPolicies(threadId: string): Promise<Map<string, { readOnly: boolean; destructive: boolean }>> {
+    const policies = new Map<string, { readOnly: boolean; destructive: boolean }>();
+    const started = performance.now();
+    try {
+      const status = await this.request('mcpServerStatus/list', { threadId, serverName: 'codex_apps' }, 10_000);
+      const server = status?.data?.find((entry: any) => entry?.name === 'codex_apps');
+      for (const [key, tool] of Object.entries(server?.tools ?? {}) as Array<[string, any]>) {
+        const name = typeof tool?.name === 'string' ? tool.name : key;
+        const fullName = name.startsWith('mcp__codex_apps__') ? name : 'mcp__codex_apps__' + name;
+        policies.set(fullName, {
+          readOnly: tool?.annotations?.readOnlyHint === true,
+          destructive: tool?.annotations?.destructiveHint === true,
+        });
+      }
+    } catch { /* Unknown connector tools require runtime approval. */ }
+    finally { this.reportProtocolTiming('connector-catalogue', Math.round(performance.now() - started)); }
+    return policies;
   }
 
   retainsNativeProcess(): boolean { return this.options.resident === true; }
@@ -696,7 +710,9 @@ export class CodexNativeConversation {
   async bindNativeChild(childPid: number, command: string, originalChildIsLive: () => boolean): Promise<void> {
     if (this.pendingMcpGeneration || this.nativeChild) throw new Error('Native child already bound');
     if (!originalChildIsLive()) return;
+    const started = performance.now();
     const binding = await captureNativeMcpChildBinding(childPid, command);
+    this.reportProtocolTiming('native-child-binding', Math.round(performance.now() - started));
     // The original ChildProcess object is stronger provenance than ps lstart.
     // Exit can precede close while inherited stdio stays open; never bind a reused PID.
     if (originalChildIsLive()) { this.nativeChild = binding; this.nativeChildIsLive = originalChildIsLive; }

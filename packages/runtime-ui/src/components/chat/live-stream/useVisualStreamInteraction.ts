@@ -479,9 +479,9 @@ export function useVisualStreamInteraction({
   const sendDirectInput = useCallback(
     (
       payload: Record<string, unknown>,
-      options: { transport?: 'reliable' | 'volatile' } = {}
+      options: { transport?: 'reliable' | 'volatile'; directOnly?: boolean } = {}
     ): boolean => {
-      if (!supportsInput(payload.type) || preferFallbackInputTransport) {
+      if (!supportsInput(payload.type) || (preferFallbackInputTransport && !options.directOnly)) {
         return false;
       }
       if (!directInputTransport?.isReady(options.transport)) {
@@ -937,7 +937,7 @@ export function useVisualStreamInteraction({
           type: 'type',
           text,
           ...(sensitive ? { sensitive: true } : {}),
-        })
+        }, { directOnly })
       ) {
         logDirectInputDispatch('type', {
           streamType: effectiveDirectInputStreamType,

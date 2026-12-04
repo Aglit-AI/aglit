@@ -62,10 +62,10 @@ const taskTitle = (task: RecordValue): string =>
   'Task details';
 
 function taskSummary(task: RecordValue): string {
-  const execution = record(task.latestRunExecution);
   const detail = record(task.task_details);
+  const execution = record(task.latestRunExecution) ?? record(detail?.latestRunExecution);
   const parts = [
-    text(task.employee_name),
+    text(task.employee_name) ? `Owner: ${text(task.employee_name)}` : null,
     `Task: ${text(task.status) ?? text(detail?.status) ?? 'unknown'}`,
     `Run: ${text(execution?.state) ?? text(task.run_state) ?? 'unknown'}`,
     text(task.device_name) ?? text(record(task.device)?.displayName),
@@ -199,7 +199,8 @@ export function EmployeeActionPreview({
     ...(data?.status === 'available' && record(data?.device) ? [{ capacity: data }] : []),
   ];
   const summary = chats.length ? null : readableToolSummary(data) ?? readableToolSummary(result);
-  const paged = data?.has_more === true || data?.hasMore === true;
+  const paged = data?.has_more === true || data?.hasMore === true ||
+    !!text(data?.next_cursor) || !!text(data?.nextCursor);
   const partial = data?.partial === true;
   const chatResultsIncomplete = data?.paginationConsistent === false || records(data?.incomplete).length > 0;
   const empty = Array.isArray(data?.tasks)

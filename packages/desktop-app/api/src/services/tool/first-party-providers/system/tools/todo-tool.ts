@@ -440,9 +440,8 @@ export class TodoTool extends BaseTool {
         );
       }
 
-      // Finishing the last open to-do marks the task complete and sends it to a person for
-      // review, so that completion must carry proof they can check without reading logs
-      // (Allen, 2026-11-24). An automatic proof or a bare tool execution ID is refused with a hint.
+      // The last todo needs proof a person can check during review.
+      // Automatic proof and bare tool execution IDs are insufficient for this step.
       if (!hasCancellation && !manualCompletion && (!existingTodo.type || existingTodo.type === 'todo')) {
         const openOthers = (await this.todoService.list(employeeId, sessionId)).filter(item =>
           item.id !== existingTodo.id && (!item.type || item.type === 'todo') &&

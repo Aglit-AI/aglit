@@ -524,6 +524,8 @@ export class SystemToolsProvider {
           }
           case 'review_dev_swarm':
           case 'read_project_wiki':
+          case 'read_project_dashboards':
+          case 'refresh_project_dashboard':
           case 'record_dev_swarm_publication':
           case 'prepare_dev_swarm_feedback':
           case 'inspect_dev_swarm_checkout':

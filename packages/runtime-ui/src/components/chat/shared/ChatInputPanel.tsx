@@ -26,6 +26,7 @@ import { useSessionConversationStore } from '../../../stores/sessionConversation
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useVoiceSession, useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { ENABLE_QUEUE_BUTTON_DEBUG_LOGS } from '../../../utils/debugFlags';
+import { reportSavedChatComposerMounted } from '../../../utils/startupTiming';
 import { PastedContentInput } from '../PastedContentInput';
 import { SKETCH_APP_ID } from '../sketch/sketchConstants';
 import { VoiceWaveButton } from '../voice/VoiceWaveButton';
@@ -34,6 +35,7 @@ import { type AttachmentProps, ChatAttachmentControls } from './ChatAttachmentCo
 import { ChatModelPicker, type ChatModelPickerProps } from './ChatModelPicker';
 import { ProviderSelectorChips, type ProviderSelectorOption } from './ProviderSelectorChips';
 import type { TodoListDialogProps } from './TodoListDialog';
+import type { TaskCompletionStatus } from '../../../utils/persistedTaskTitle';
 import { TodoChecklistButton } from './TodoChecklistButton';
 import {
   buildAttachmentFromFile,
@@ -72,8 +74,7 @@ export interface TodoProps {
   queueing?: boolean;
   queuedMessages?: SessionTodoItem[];
   taskId?: string;
-  humanCompletedAt?: string;
-  taskCancelled?: boolean;
+  taskCompletionStatus?: TaskCompletionStatus;
   completionPending?: boolean;
   dialogProps?: Omit<TodoListDialogProps, 'isOpen' | 'onClose' | 'todos'>;
 }
@@ -175,6 +176,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const isVoiceMode = voiceModeActiveOverride ?? voiceState.isVoiceMode;
   const defaultInputRef = useRef<HTMLDivElement>(null);
   const composerRef = inputRef ?? defaultInputRef;
+  useEffect(() => {
+    if (composerRef.current) reportSavedChatComposerMounted(sessionId);
+  }, [composerRef, sessionId]);
   const suggestionsRef = useRef<HTMLDivElement>(null);
   const [submissionVersion, setSubmissionVersion] = useState(0);
   // "Not sent" line below the input. A submitted draft either leaves the input because the
@@ -841,8 +845,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               <TodoChecklistButton
                 todos={todo.queuedMessages}
                 taskId={todo.taskId}
-                humanCompletedAt={todo.humanCompletedAt}
-                taskCancelled={todo.taskCancelled}
+                taskCompletionStatus={todo.taskCompletionStatus}
                 completionPending={todo.completionPending}
                 expanded={queueDialogOpen}
                 sizeClass={actionButtonSizeClass}

@@ -19,7 +19,7 @@ import type { SystemSettingsService } from '../system-settings-service';
 import type { TaskService } from '../task/task-service';
 import type { PendingUserMessageService } from './pending-user-message-service';
 import { persistSessionAgentSnapshot } from './session-agent-snapshot';
-import { getLocalSessionDeviceId, writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { getLocalSessionDeviceId, writeSessionConfigFile, type StoredSquadCreationScope } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { ensureSessionTimeline } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { perfLog } from '../../utils/perf-log';
@@ -40,6 +40,8 @@ export interface InitSessionDeps {
   taskService?: TaskService;
 }
 
+export type VerifiedSquadCreationScope = StoredSquadCreationScope;
+
 export interface InitSessionParams {
   employeeId: string;
   /** Trusted backend purpose; never accepted from public request bodies. */
@@ -53,6 +55,7 @@ export interface InitSessionParams {
   remotelyInitiated?: boolean;
   autoApproveTools?: boolean;
   remoteAuth?: SessionContext['remoteAuth'];
+  squadCreationScope?: VerifiedSquadCreationScope;
 }
 
 export interface InitSessionResult {
@@ -232,6 +235,9 @@ export async function initializeAgentSession(
     deps;
 
   try {
+    if (params.squadCreationScope && (pinnedSessionId !== undefined || params.projectOncallId !== undefined)) {
+      return { status: 400, body: { error: 'Squad scope requires a fresh chat' } };
+    }
     if (params.projectOncallId !== undefined) return await initializeProjectOncall(params, deps);
     let sessionContext: string | null = null;
     if (context !== undefined && context !== null) {
@@ -406,13 +412,20 @@ export async function initializeAgentSession(
         return { status: 400, body: { error: error instanceof Error ? error.message : 'Project folder unavailable' } };
       }
     }
-    const sessionId = pinnedSessionId ?? crypto.randomUUID();
+    const sessionId = params.squadCreationScope?.sessionId ?? pinnedSessionId ?? crypto.randomUUID();
     // A session has one durable owner from creation onward. Provider execution, scoped history,
     // approvals, and native resume all resolve this same agent-owned path.
     const sessionPath = getAgentSessionPath(storageManager, employeeId, sessionId, {
       ensureParent: true,
     });
-    await fs.mkdir(sessionPath, { recursive: true });
+    try {
+      await fs.mkdir(sessionPath, { recursive: !params.squadCreationScope });
+    } catch (error) {
+      if (params.squadCreationScope && (error as NodeJS.ErrnoException)?.code === 'EEXIST') {
+        return { status: 409, body: { error: 'Squad chat already initialized' } };
+      }
+      throw error;
+    }
 
     ensureSessionTimeline(sessionPath);
     const agentFilePath = resolvedAgentConfig
@@ -457,7 +470,7 @@ export async function initializeAgentSession(
         : {}),
     };
 
-    await writeSessionConfigFile(sessionConfigPath, sessionConfig);
+    await writeSessionConfigFile(sessionConfigPath, sessionConfig, params.squadCreationScope);
 
     perfLog(`[PERF] Session init total (cold): ${(performance.now() - initStart).toFixed(1)}ms`);
     return {

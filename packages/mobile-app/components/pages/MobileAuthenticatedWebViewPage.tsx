@@ -23,7 +23,7 @@ import { buildMobileAppearanceBootstrap, buildMobileAppearanceSync } from '../..
 
 import { buildMobileWebViewDocumentBridge } from '../../utils/mobileWebViewDocumentBridge';
 import { MOBILE_WEB_SURFACE_CSS } from '../../utils/mobileWebSurface';
-import { markMobileStartup, mobileStartupTraceScript, receiveMobileStartupMark } from '../../utils/mobileStartupTrace';
+import { markMobileStartup, mobileStartupTraceEnabled, mobileStartupTraceScript, receiveMobileStartupMark } from '../../utils/mobileStartupTrace';
 import { createMobileWebViewLivenessRecovery } from '../../utils/mobileWebViewLivenessRecovery';
 import { isSessionHandoffDocument } from '../../utils/mobileNotificationChatTarget';
 import {
@@ -179,7 +179,7 @@ export function MobileAuthenticatedWebViewPage({
     const reportDevFailure = Platform.OS === 'ios' && MOBILE_PINNED_APP_ORIGIN && activeRef.current &&
       remainingDevFailureReports > 0 &&
       ['document-timeout', 'document-error', 'document-http-error', 'replacement-navigation-timeout', 'recovery-exhausted'].includes(stage);
-    if (!__DEV__ && !reportDevFailure) return;
+    if (!__DEV__ && !reportDevFailure && !mobileStartupTraceEnabled) return;
     const { generation, phase, startedAt } = renderer.current;
     const data = {
       generation,

@@ -3,7 +3,7 @@ import { container } from 'tsyringe';
 import { EmployeeManagementService } from '../services/agent/employee-management-service';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
 import { initializeAgentSession } from '../services/chat/session-init-service';
-import { readAuthenticatedInitRemoteAuth } from './session-init-auth';
+import { readAuthenticatedInitRemoteAuth, readVerifiedSquadCreationScope } from './session-init-auth';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { DesktopService } from '../services/core/desktop-automation-service';
 import { SystemSettingsService } from '../services/system-settings-service';
@@ -60,6 +60,11 @@ export function createSessionsRouter(deps: SessionsRouterDependencies, config: B
       const focus = typeof requestBody.focus === 'boolean' ? requestBody.focus : undefined;
       const focusRequested = parseSessionFocusFlag(focus);
       const authenticatedRemoteAuth = readAuthenticatedInitRemoteAuth(req);
+      const squadCreationScope = readVerifiedSquadCreationScope(req);
+      if (squadCreationScope === null) {
+        res.status(403).json({ success: false, error: 'Squad creation scope was not verified.' } as any);
+        return;
+      }
       const result = await initializeAgentSession(
         {
           employeeId,
@@ -71,6 +76,7 @@ export function createSessionsRouter(deps: SessionsRouterDependencies, config: B
           autoApproveTools,
           workingDirectory: requestBody.workingDirectory as string | undefined,
           remoteAuth: authenticatedRemoteAuth,
+          squadCreationScope,
         },
         {
           employeeManagementService,

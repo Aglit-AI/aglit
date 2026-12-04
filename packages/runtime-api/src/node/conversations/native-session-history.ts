@@ -647,23 +647,23 @@ async function persistNativeSessionHistory(storage: FileStorageManager, scope: N
     }
   }
   const sourceFile = path.join(scope.sessionPath, 'session-config.json');
-  await ensureSessionConfigFile(sourceFile, {
-    employeeId: scope.employeeId, deviceId: scope.originalDeviceId, sessionId: scope.sourceSessionId,
-  }, current => {
+  const owner = { employeeId: scope.employeeId, deviceId: scope.originalDeviceId, nativeHistoryAccountNamespace: scope.accountNamespace };
+  const history = selected
+    ? { nativeCodexHistory: verified, ...(scope.nativeExecution ? { nativeHistoryExecutionStarted: true } : {}) }
+    : {};
+  // Publish the source owner and selected thread together under the existing write fence.
+  await ensureSessionConfigFile(sourceFile, { sessionId: scope.sourceSessionId, ...owner, ...history }, current => {
     if (current.employeeId && current.employeeId !== scope.employeeId ||
         current.deviceId && current.deviceId !== scope.originalDeviceId ||
         current.nativeHistoryAccountNamespace && current.nativeHistoryAccountNamespace !== scope.accountNamespace)
       throw scopeDenied('Original native metadata owner changed');
-    return { employeeId: scope.employeeId, deviceId: scope.originalDeviceId, nativeHistoryAccountNamespace: scope.accountNamespace };
-  });
-  if (selected) await patchSessionConfigFile(sourceFile, current => {
-    if (current.employeeId !== scope.employeeId || current.deviceId !== scope.originalDeviceId) throw Error('Native source chat owner changed');
+    if (!selected) return owner;
     const previous = current.nativeCodexHistory;
     if (previous && (typeof previous !== 'object' || Array.isArray(previous) ||
         !('threadId' in previous) || previous.threadId !== verified.threadId))
       throw scopeDenied('Another native thread owns this delivery alias');
-    return sameBinding(current.nativeCodexHistory, verified) && (!scope.nativeExecution || current.nativeHistoryExecutionStarted === true)
-      ? null : { nativeCodexHistory: verified, ...(scope.nativeExecution ? { nativeHistoryExecutionStarted: true } : {}) };
+    return sameBinding(previous, verified) && (!scope.nativeExecution || current.nativeHistoryExecutionStarted === true)
+      ? owner : { ...owner, ...history };
   });
   await scope.assertCurrent();
   if (verified.threadId === scope.sourceSessionId) return;
