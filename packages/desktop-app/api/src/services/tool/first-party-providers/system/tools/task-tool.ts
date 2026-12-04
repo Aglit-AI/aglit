@@ -90,6 +90,7 @@ import { BaseTool } from '../../base-tool';
 import {
   authorizeTaskAction,
   explicitTaskCancel,
+  explicitTaskCompletion,
   taskActionIdentifier,
 } from './task-action-authorization';
 
@@ -710,7 +711,10 @@ function agentTerminationRefusal(task: Task, employeeId: string | undefined,
   return undefined;
 }
 
-type ExplicitTaskCancelContext = ToolExecutionContext & { [explicitTaskCancel]?: boolean };
+type AuthorizedTaskActionContext = ToolExecutionContext & {
+  [explicitTaskCancel]?: boolean;
+  [explicitTaskCompletion]?: boolean;
+};
 export class TaskTool extends BaseTool {
   constructor(
     private readonly taskService: TaskService,
@@ -853,7 +857,7 @@ export class TaskTool extends BaseTool {
         callerEmployeeId: context?.employeeId, callerSessionId: context?.sessionId,
         employeeIdProvided: args.employee_id !== undefined });
       if (!authorization.allowed) return this.createErrorResult(authorization.reason);
-      const operatorCancel = action === 'cancel' && (context as ExplicitTaskCancelContext | undefined)?.[explicitTaskCancel] === true;
+      const operatorCancel = action === 'cancel' && (context as AuthorizedTaskActionContext | undefined)?.[explicitTaskCancel] === true;
       if (operatorCancel && requestedTask?.isSystemTask)
         return this.createErrorResult('System tasks cannot be cancelled.');
       if (requestedTask?.chatSessionId && !['get', 'get_run', 'list_runs'].includes(action)) {
@@ -1859,7 +1863,7 @@ this.notifyTaskCreated(
     }
 
     const task = materializeTaskForOutput(await this.taskService.updateTask(existingTask.id, updateRequest, undefined, {
-      explicitCompletion: context?.metadata?.explicitTaskCompletion === true,
+      explicitCompletion: (context as AuthorizedTaskActionContext | undefined)?.[explicitTaskCompletion] === true,
     }));
     if (task.priority && updateRequest.priority !== undefined) {
       const durableRuntime = container.resolve(DurableTaskRuntimeStore);
