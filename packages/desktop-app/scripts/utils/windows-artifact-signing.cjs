@@ -78,7 +78,10 @@ function run(mode, files, value) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-artifact-signing-'));
   const catalog = path.join(directory, 'files.txt');
   try {
-    fs.writeFileSync(catalog, files.join('\r\n') + '\r\n', {mode: 0o600, flag: 'wx'});
+    // SignTool requires extended-length paths past Windows MAX_PATH. Inspection
+    // keeps the original paths so its results can still be compared exactly.
+    const catalogPaths = mode === 'Sign' ? files.map(file => file.length >= 260 ? path.toNamespacedPath(file) : file) : files;
+    fs.writeFileSync(catalog, catalogPaths.join('\r\n') + '\r\n', {mode: 0o600, flag: 'wx'});
     const args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-Mode', mode, '-Catalog', catalog];
     if (mode === 'Sign') {
       args.push('-Endpoint', value.endpoint, '-Account', value.accountName, '-CertificateProfile', value.certificateProfileName);
