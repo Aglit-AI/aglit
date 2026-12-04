@@ -206,8 +206,9 @@ drawn by the app. Keep the window visible so the host can verify where input wil
 
 1. On the original computer, open the device's control window and run
    `aglit devices interfaces --json`. Copy its exact `app_id` and `window_id`
-   from the result. On macOS, allow screen capture and Accessibility for Aglit
-   Computer Use when prompted.
+   from the result. The result also includes a suggested `control_interface`.
+   Use it to see which inputs Aglit can forward. On macOS, allow screen capture
+   and Accessibility for Aglit Computer Use when prompted.
 2. Save a descriptor like the one below as `device.json`. Keep `device_key`
    stable for that device on this computer. Use `printer` or `peripheral` for
    `kind`. Replace the example window ID with the observed window ID.
@@ -233,12 +234,12 @@ drawn by the app. Keep the window visible so the host can verify where input wil
 4. If the app relaunches with a different window ID, run `devices interfaces`
    again and register the new window ID with the same `device_key`.
 
-| Declare | Aglit forwards |
-| --- | --- |
-| `click`, `drag`, `scroll` | Clicks, completed drags, and scrolling in the control window |
-| `mouseDown`, `mouseDrag`, `mouseUp` | A held-pointer sequence for adapters that need individual pointer events. Declare all three. |
-| `focus`, `move` | Focus and pointer tracking where supported by the control surface |
-| `type`, `key`, `clipboard` | Text entry, key presses, and clipboard updates |
+- `click`, `drag` and `scroll` forward clicks, completed drags and scrolling.
+- `mouseDown`, `mouseDrag` and `mouseUp` forward a held-pointer sequence.
+  Declare all three to receive individual pointer events.
+- `focus` and `move` forward focus and pointer tracking where supported.
+- `type`, `key` and `clipboard` forward text entry, key presses and
+  clipboard updates.
 
 Declare only inputs the window handles. When a registered app declares both
 `click` and `drag`, the viewer uses completed gestures. For an adapter that
