@@ -1508,7 +1508,8 @@ const dispatchWebRtcInputOnceForTarget = async (
   if (
     (message.target.streamType === 'desktop' ||
       (process.platform === 'darwin' && message.target.streamType === 'app' &&
-        message.target.registeredDeviceId && message.type === 'click')) &&
+        message.target.registeredDeviceId &&
+        (message.type === 'click' || message.type === 'drag' || message.type === 'scroll'))) &&
     GLOBAL_POINTER_ACTIONS.has(message.type as GlobalPointerAction)
   ) {
     return withGlobalPointerLease(message.target, message.type as GlobalPointerAction, () =>
@@ -2011,6 +2012,9 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
     message.target.resolvedWindowId = target.windowId;
     message.target.resolvedProcessId = target.processId;
     const coordinateSystem = 'coordinateSystem' in message ? message.coordinateSystem : undefined;
+    const registeredWindow = message.target.registeredDeviceId
+      ? { appId: target.appId, windowNumber: target.windowId }
+      : undefined;
     const pointFor = async (point: { x: number; y: number }) =>
       toScreenPoint(message.target, point, coordinateSystem);
 
@@ -2033,7 +2037,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
           clickType: message.clickType ?? 'left',
           pid: target.processId,
           windowNumber: target.windowId,
-          ...(message.target.registeredDeviceId ? { appId: target.appId } : {}),
+          ...registeredWindow,
         });
         return true;
       }
@@ -2069,6 +2073,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
           toX: end.x,
           toY: end.y,
           pid: target.processId,
+          ...registeredWindow,
         });
         return true;
       }
@@ -2084,9 +2089,10 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
             deltaY: message.deltaY ?? 0,
             ...(point ? { x: point.x, y: point.y } : {}),
             pid: target.processId,
+            ...registeredWindow,
           },
           undefined,
-          { waitForResponse: false }
+          { waitForResponse: Boolean(registeredWindow) }
         );
         return true;
       }

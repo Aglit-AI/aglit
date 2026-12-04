@@ -928,11 +928,8 @@ private func clickMouse(
         }
         down.setIntegerValueField(.mouseEventClickState, value: Int64(index + 1))
         up.setIntegerValueField(.mouseEventClickState, value: Int64(index + 1))
-        if let pid, let windowNumber, registeredApp != nil {
-            guard pointBelongsToFocusedWindow(point, pid: pid, windowNumber: windowNumber),
-                  accessibilityHitIsInWindow(point, pid: pid, windowNumber: windowNumber) else {
-                throw HelperError.inputFailed("The registered app window is covered at the click position")
-            }
+        if let registeredApp {
+            try requireRegisteredPointerHit(point, command: registeredApp)
         }
         // The HID fallback uses the verified on-screen hit, including apps
         // that do not respond to an event posted directly to their process.
@@ -965,9 +962,24 @@ private func accessibilityHitIsInWindow(_ point: CGPoint, pid: pid_t, windowNumb
         } == true
 }
 
-private func dragMouse(from start: CGPoint, to end: CGPoint, pid: Int32? = nil) throws {
+private func requireRegisteredPointerHit(_ point: CGPoint, command: InputCommand) throws {
+    guard let pid = command.pid, let windowNumber = command.windowNumber,
+          pointBelongsToFocusedWindow(point, pid: pid, windowNumber: windowNumber),
+          accessibilityHitIsInWindow(point, pid: pid, windowNumber: windowNumber) else {
+        throw HelperError.inputFailed("The registered app window no longer owns the pointer position")
+    }
+}
+
+private func dragMouse(from start: CGPoint, to end: CGPoint, command: InputCommand) throws {
     let source = try inputEventSource()
-    if let pid = pid, pid > 0 {
+    let registered = command.appId != nil
+    let pid = registered ? nil : command.pid
+    if registered {
+        try focusExactAppWindow(command)
+        try requireRegisteredPointerHit(end, command: command)
+        try requireRegisteredPointerHit(start, command: command)
+    }
+    if let pid, pid > 0 {
         try postMouseMove(start, source, pid: pid)
     } else {
         try moveMouse(start, source)
@@ -977,8 +989,15 @@ private func dragMouse(from start: CGPoint, to end: CGPoint, pid: Int32? = nil) 
           let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: end, mouseButton: .left) else {
         throw HelperError.inputFailed("Failed to create drag event")
     }
+    if registered { try requireRegisteredPointerHit(start, command: command) }
     down.setIntegerValueField(.mouseEventClickState, value: 1)
+    up.setIntegerValueField(.mouseEventClickState, value: 1)
+    var lastPoint = start
     postMouseEvent(down, pid: pid)
+    defer {
+        up.location = lastPoint
+        postMouseEvent(up, pid: pid)
+    }
     usleep(35_000)
 
     let distance = hypot(end.x - start.x, end.y - start.y)
@@ -992,13 +1011,12 @@ private func dragMouse(from start: CGPoint, to end: CGPoint, pid: Int32? = nil) 
         guard let drag = CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged, mouseCursorPosition: point, mouseButton: .left) else {
             throw HelperError.inputFailed("Failed to create drag event")
         }
+        if registered { try requireRegisteredPointerHit(point, command: command) }
         drag.setIntegerValueField(.mouseEventClickState, value: 1)
         postMouseEvent(drag, pid: pid)
+        lastPoint = point
         usleep(12_000)
     }
-
-    up.setIntegerValueField(.mouseEventClickState, value: 1)
-    postMouseEvent(up, pid: pid)
 }
 
 private func postMouseButton(
@@ -2137,7 +2155,14 @@ private func sendKeyCommand(_ command: InputCommand) throws {
 
 private func scrollInput(_ command: InputCommand) throws {
     let source = try inputEventSource()
-    if command.pid == nil, let x = command.x, let y = command.y {
+    let registered = command.appId != nil
+    if registered {
+        let point = try requiredInputPoint(command.x, command.y)
+        try focusExactAppWindow(command)
+        try requireRegisteredPointerHit(point, command: command)
+        try moveMouse(point, source)
+        try requireRegisteredPointerHit(point, command: command)
+    } else if command.pid == nil, let x = command.x, let y = command.y {
         try moveMouse(CGPoint(x: x, y: y), source)
     }
     let vertical = Int32(max(-2000, min(2000, -(command.deltaY ?? 0))))
@@ -2148,7 +2173,7 @@ private func scrollInput(_ command: InputCommand) throws {
     if let x = command.x, let y = command.y {
         event.location = CGPoint(x: x, y: y)
     }
-    postMouseEvent(event, pid: command.pid)
+    postMouseEvent(event, pid: registered ? nil : command.pid)
 }
 
 private func touchpadExpandInput(_ command: InputCommand) throws {
@@ -2275,7 +2300,7 @@ private func dispatchInput(_ command: InputCommand) throws {
         )
     case "drag":
         try releasePointerButtonLatchIfNeeded()
-        try dragMouse(from: requiredInputPoint(command.fromX, command.fromY), to: requiredInputPoint(command.toX, command.toY), pid: command.pid)
+        try dragMouse(from: requiredInputPoint(command.fromX, command.fromY), to: requiredInputPoint(command.toX, command.toY), command: command)
     case "scroll":
         try scrollInput(command)
     case "gesture":
