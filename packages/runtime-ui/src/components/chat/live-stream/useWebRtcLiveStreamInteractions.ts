@@ -825,7 +825,10 @@ export const useWebRtcLiveStreamInteractions = ({
         if (registeredNativeDevice && ['click', 'drag', 'type', 'key'].includes(String(payload.type)) &&
             Date.now() - lastDeviceInputErrorAtRef.current > 4000) {
           lastDeviceInputErrorAtRef.current = Date.now();
-          showInputError('Device input failed. Check the phone connection and control setup on its host.');
+          const message = error instanceof Error ? error.message : '';
+          showInputError(/UI Automation was not authorized|WebDriverAgent startup is still in progress/i.test(message)
+            ? 'Complete the XCTest prompt on the iPhone if shown, then try a new input.'
+            : 'Device input failed. Check the phone connection and control setup on its host.');
         }
         throw error;
       }

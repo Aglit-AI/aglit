@@ -3540,6 +3540,10 @@ paths:
           in: query
           schema: { type: string, enum: [roster, enrollment] }
           description: Return authorized employee routing and team labels without live presence. The enrollment view also includes verified computer ownership and public keys.
+        - name: includePeerRoutes
+          in: query
+          schema: { type: boolean, default: false }
+          description: In the enrollment view, request fresh proof-registered HTTPS routes for authorized devices on a configured private Tailscale network. Requires the caller's own verified account.
       responses:
         '200':
           description: Success
@@ -7658,6 +7662,10 @@ components:
           type: string
           pattern: '^[a-f0-9]{64}$'
           description: SHA-256 fingerprint of the current enabled computer registration.
+        privateTailscaleOrigin:
+          type: string
+          format: uri
+          description: Proof-registered private HTTPS origin for this enrolled device, present only on opted-in Tailscale responses with a matching live identity. Connecting peers still authenticate the device and request.
         deviceName:
           type: string
         employeeId:
@@ -7749,6 +7757,10 @@ components:
             $ref: '#/components/schemas/PublicApiRemoteDesktopDevice'
         totalDevices:
           type: number
+        privatePeerRoutes:
+          type: boolean
+          const: true
+          description: This verified enrollment request supports direct private Tailscale routing, even if no device currently has a registered route.
     PublicApiToolExecutionRequest:
       type: object
       required:

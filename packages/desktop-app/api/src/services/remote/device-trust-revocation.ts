@@ -1,6 +1,6 @@
 import { createHash, createPublicKey } from 'node:crypto';
 import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
-import { getPublicApiBaseUrl } from '../../config/remote-config';
+import { teamPeerOrigins } from './team-peer-transport';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { RemoteSessionService } from './remote-session-service';
 import { readRemoteDeviceIdentity } from './remote-device-identity';
@@ -65,10 +65,11 @@ async function deliver(storage: FileStorageManager, deviceId: string, pending: P
     throw Error('Revocation source identity changed');
   const remaining = item.peers.filter(peer => !item.acknowledged.includes(peer.deviceId));
   const attempted = remaining.slice(0, 4);
+  const originForPeer = team && attempted.length ? await teamPeerOrigins(storage, team.teamId) : undefined;
   await Promise.all(attempted.map(async peer => {
-    if (!team?.computers.some(current => current.deviceId === peer.deviceId && current.publicKey === peer.publicKey)) return;
+    if (!originForPeer || !team?.computers.some(current => current.deviceId === peer.deviceId && current.publicKey === peer.publicKey)) return;
     try {
-      const reply = await signedManagedDeviceRequest({ baseUrl: getPublicApiBaseUrl(),
+      const reply = await signedManagedDeviceRequest({ baseUrl: originForPeer(peer),
         path: teamEnrollmentBroadcastPath(team.teamId), method: 'POST',
         deviceId, privateKey: identity.key.export({ type: 'pkcs8', format: 'pem' }).toString(),
         targetDeviceId: peer.deviceId, targetPublicKey: peer.publicKey,

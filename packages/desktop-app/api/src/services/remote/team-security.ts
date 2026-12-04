@@ -2,7 +2,7 @@ import { createHash, createPublicKey, sign, verify } from 'node:crypto';
 import { container } from 'tsyringe';
 import { enrollmentData, verifyClientEnrollment, teamEnrollmentHash, type RemoteClientEnrollment, type TeamEnrollmentProposal } from '@aglit-ai/crypto/remote-client-enrollment';
 import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
-import { getPublicApiBaseUrl } from '../../config/remote-config';
+import { teamPeerOrigins, type TeamPeerOrigin } from './team-peer-transport';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { publishDeviceChange } from '../core/device-change-bus';
 import { currentEnrollmentTeam } from './team-enrollment-trust';
@@ -111,14 +111,17 @@ async function commit(storage: FileStorageManager, deviceId: string, certificate
     requireTwoFactor: certificate.security.requireTwoFactor, certificate, acknowledgements } satisfies State);
   await storage.delete(database, 'prepared');
 }
-async function send(storage: FileStorageManager, deviceId: string, certificate: Certificate, peerId: string, phase: 'forward' | 'prepare' | 'commit' | 'status' | 'recover', acknowledgements?: Ack[]) {
+async function send(storage: FileStorageManager, deviceId: string, certificate: Certificate, peerId: string,
+  phase: 'forward' | 'prepare' | 'commit' | 'status' | 'recover', originForPeer: TeamPeerOrigin, acknowledgements?: Ack[]) {
   const identity = await readRemoteDeviceIdentity(storage.userDataPath);
   const peer = certificate.computers.find(peer => peer.deviceId === peerId);
   if (!peer) throw Error('Security peer unavailable');
-  return signedManagedDeviceRequest({ baseUrl: getPublicApiBaseUrl(),
+  const publicKey = createPublicKey({ key: Buffer.from(peer.publicKey, 'base64'), type: 'spki', format: 'der' })
+    .export({ type: 'spki', format: 'pem' }).toString();
+  return signedManagedDeviceRequest({ baseUrl: originForPeer({ deviceId: peerId, publicKey }),
     path: teamEnrollmentBroadcastPath(certificate.teamId), method: 'POST',
     deviceId, privateKey: identity.key.export({type:'pkcs8',format:'pem'}).toString(), targetDeviceId: peerId,
-    targetPublicKey: createPublicKey({key:Buffer.from(peer.publicKey,'base64'),type:'spki',format:'der'}).export({type:'spki',format:'pem'}).toString(),
+    targetPublicKey: publicKey,
     body: { type: 'team_security', phase, certificate, ...(acknowledgements ? { acknowledgements } : {}) }, timeoutMs: 10000 });
 }
 async function enqueue(storage: FileStorageManager, deviceId: string, certificate: Certificate) {
@@ -173,10 +176,13 @@ async function deliver(storage: FileStorageManager, deviceId: string) {
   if (!pending) return;
   const certificate = pending.certificate;
   await verifyTeamSecurityAuthorization(storage, deviceId, certificate,pending.phase==='commit');
+  // Resolve one proof-bound route set for all deliveries in this pass.
+  let origins: Promise<TeamPeerOrigin> | undefined;
+  const peerOrigins = () => origins ??= teamPeerOrigins(storage, certificate.teamId);
   if (pending.role === 'forward') {
     const state = await stateFor(storage, certificate.teamId, certificate.computers);
     if (state && same(state.certificate, certificate)) { await storage.delete(database,'pending'); return; }
-    const reply = await send(storage, deviceId, certificate, coordinator(certificate), pending.forwarded?'status':'forward');
+    const reply = await send(storage, deviceId, certificate, coordinator(certificate), pending.forwarded?'status':'forward', await peerOrigins());
     if(reply.accepted===true)pending.forwarded=true;
     const status=reply.status as {pending?:{acknowledged?:unknown}}|undefined;
     const count=Number(status?.pending?.acknowledged);
@@ -190,7 +196,7 @@ async function deliver(storage: FileStorageManager, deviceId: string) {
     const batch=Array.from({length:Math.min(4,peers.length)},(_,index)=>peers[((pending.cursor??0)+index)%peers.length]);
     pending.cursor=((pending.cursor??0)+batch.length)%Math.max(1,peers.length);
     await Promise.all(batch.map(async peer => {
-      try { const reply = await send(storage,deviceId,certificate,peer.deviceId,'prepare');
+      try { const reply = await send(storage,deviceId,certificate,peer.deviceId,'prepare',await peerOrigins());
         const ack=reply.acknowledgement as Ack|undefined;
         if (reply.accepted===true&&ack?.deviceId===peer.deviceId&&typeof ack.signature==='string'&&ack.signature.length<=16384&&
           verify('RSA-SHA256',Buffer.from(ackData(certificate,peer.deviceId)),createPublicKey({key:Buffer.from(peer.publicKey,'base64'),type:'spki',format:'der'}),Buffer.from(ack.signature,'base64'))) pending.acknowledgements.push(ack);
@@ -207,7 +213,7 @@ async function deliver(storage: FileStorageManager, deviceId: string) {
   const batch=Array.from({length:Math.min(4,remaining.length)},(_,index)=>remaining[((pending.cursor??0)+index)%remaining.length]);
   pending.cursor=((pending.cursor??0)+batch.length)%Math.max(1,remaining.length);
   await Promise.all(batch.map(async peer => {
-    try { if ((await send(storage,deviceId,certificate,peer.deviceId,'commit',pending.acknowledgements)).accepted === true) pending.delivered.push(peer.deviceId); }
+    try { if ((await send(storage,deviceId,certificate,peer.deviceId,'commit',await peerOrigins(),pending.acknowledgements)).accepted === true) pending.delivered.push(peer.deviceId); }
     catch { /* Replay the same complete quorum after reconnect; do not mint another request. */ }
   }));
   if (pending.delivered.length === certificate.computers.length) await storage.delete(database,'pending');
@@ -231,7 +237,7 @@ async function recoverPreparedSecurity(storage: FileStorageManager, deviceId: st
   recoveryCursor.set(storage, { signature: cert.signature, next: attempt.next + 1, retryAt: Date.now() + 30000 });
   const team = await currentEnrollmentTeam(storage, deviceId, 'required');
   if (!team || team.teamId !== cert.teamId || roster(team.computers) !== roster(cert.computers)) return;
-  const result = await send(storage, deviceId, cert, peer.deviceId, 'recover');
+  const result = await send(storage, deviceId, cert, peer.deviceId, 'recover', await teamPeerOrigins(storage, cert.teamId));
   if (result.accepted === true && Array.isArray(result.acknowledgements)) {
     await serialized(storage, () => commit(storage, deviceId, cert, result.acknowledgements as Ack[]));
   }

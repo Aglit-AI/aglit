@@ -644,7 +644,8 @@ const routeSpecOverrides: RouteSpecOverrides = {
   },
   '/users/me/devices': {
     buildQuery: input => 'view' in input && (input.view === 'roster' || input.view === 'enrollment')
-      ? { view: input.view } : undefined,
+      ? { view: input.view, ...(input.view === 'enrollment' && input.includePeerRoutes === true ? { includePeerRoutes: true } : {}) }
+      : undefined,
     buildJsonBody: input => {
       const typedInput = input as PublicApiRemoteDeviceRegistrationInput;
       return 'deviceId' in typedInput

@@ -8,6 +8,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 async function authorizeXCTest(udid, credentialBytes) {
   let submitted = false;
   let inputStarted = false;
+  let credentialEntryStarted = false;
   let credential = '';
   const bootstrapController = new AbortController();
   try {
@@ -112,6 +113,7 @@ async function authorizeXCTest(udid, credentialBytes) {
     if (!await inspect()) throw Error('Protected screen changed while clearing; no passcode submitted');
     // Fixed numeric passcodes submit themselves. Never send Return into the app
     // that may become foreground immediately after successful authorization.
+    credentialEntryStarted = true;
     for (const digit of credential) send(digit === '0' ? '0x27' : `0x${(Number(digit) - 1 + 0x1e).toString(16)}`);
     submitted = true;
     credential = '';
@@ -123,7 +125,7 @@ async function authorizeXCTest(udid, credentialBytes) {
     // No raw native stdout/stderr, OCR, image, credential or per-key diagnostics.
     const allowed = ['An exact iPhone UDID', 'Supply one four-', 'Original ', 'Exact trusted ', 'Native ', 'Fresh native ', 'XCTest passcode ', 'Protected screen '];
     const message = String(error.message || '');
-    return { ok: false, verified: false, credentialSubmitted: submitted, inputStarted,
+    return { ok: false, verified: false, credentialSubmitted: submitted, inputStarted, credentialEntryStarted,
       error: allowed.some(prefix => message.startsWith(prefix)) ? message : 'Protected iPhone authorization failed; inspect the device before any new attempt' };
   } finally {
     bootstrapController.abort();
