@@ -111,7 +111,9 @@ const signedHere = new Set();
 function signFiles(files, value) {
   const pending = [...new Set(files.map(file => path.resolve(file)))].filter(file => {
     if (!pe.isPeFile(file)) fail('not a PE image: ' + file);
-    return pe.signatureSize(fs.readFileSync(file)) === 0;
+    const bytes = fs.readFileSync(file);
+    if (pe.clearMissingCertificateTable(bytes)) fs.writeFileSync(file, bytes);
+    return pe.signatureSize(bytes) === 0;
   });
   if (!pending.length) return [];
   run('Sign', pending, value);
