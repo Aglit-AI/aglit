@@ -15,6 +15,13 @@ const teamRoleLabel: Record<TeamRole, string> = {
   team_admin: 'Admin', operator: 'Operator', delegator: 'Delegator', viewer: 'Viewer',
 };
 
+const teamRoleDescription: Record<TeamRole, string> = {
+  team_admin: 'Control computers and manage the team',
+  operator: 'Control team computers',
+  delegator: 'View desktops and chats. Start new chats.',
+  viewer: 'Read chats and watch desktops',
+};
+
 type TeamMount = (host: HTMLElement, team: components['schemas']['TeamManagementTeam'], signal: AbortSignal) => void;
 type Team = components['schemas']['TeamManagementTeam'];
 type Squad = { id: string; name: string; memberEmails: string[] };
@@ -882,21 +889,27 @@ export async function teamManagementBrowser(management: typeof managementCompone
         if (team.canManage && !member.isSelf && member.status !== 'revoked') {
           const role = el('select');
           role.setAttribute('aria-label', 'Role for ' + member.email);
+          const roleLabel = el('span', teamRoleLabel[member.role]);
+          roleLabel.setAttribute('aria-hidden', 'true');
           for (const value of TEAM_ROLES) {
-            const option = el('option', teamRoleLabel[value]);
+            const option = el('option', teamRoleLabel[value] + ' — ' + teamRoleDescription[value]);
             option.value = value;
             role.append(option);
           }
           role.value = member.role;
           role.onchange = async () => {
+            roleLabel.textContent = teamRoleLabel[role.value as TeamRole];
             role.disabled = true;
             try { await finish(await write({ action: 'set_role', email: member.email, role: role.value })); }
             catch (error) {
               role.value = member.role;
+              roleLabel.textContent = teamRoleLabel[member.role];
               if (current()) message.textContent = error instanceof Error ? error.message : 'Unable to change role.';
             } finally { role.disabled = false; }
           };
-          append(controls, role);
+          const roleSelect = el('span', undefined, 'team-role-select');
+          append(roleSelect, roleLabel, role);
+          append(controls, roleSelect);
         }
         if (team.canManage && team.emailDeliveryAvailable && member.status === 'pending') append(controls, action('Resend', async () => {
           await sendInvitation(member.email, 'resend_invitation');

@@ -1,3 +1,5 @@
+import { getRestrictedTeamRole } from './remote-worker-api-gate';
+import { remoteClientRequestContext } from '../services/remote/remote-client-request-context';
 import { resolveAuthenticatedMessageAuthor } from '../services/chat/authenticated-message-author';
 import { createSshTunnelRouter } from './ssh-tunnel-router';
 import { createRemoteSystemSettingsRouter } from './remote-system-settings-router';
@@ -774,6 +776,10 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
     typeof body.displayId === 'number' && Number.isFinite(body.displayId) ? body.displayId : 1;
   const streamTransport =
     body.streamTransport === 'frames' || body.streamTransport === 'frame' ? 'frames' : 'webrtc';
+  const watchOnly = Boolean(getRestrictedTeamRole(req));
+  if (watchOnly && (streamTransport !== 'webrtc' || !remoteClientRequestContext.getStore())) {
+    return res.status(403).json({ error: 'team_role_forbidden' });
+  }
   const streamId = `display-${displayId}`;
   const label = `Desktop #${displayId}`;
   const captureTarget = { type: 'display' as const, displayId };
@@ -790,6 +796,20 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
           displayId,
         })
     );
+    if (watchOnly) {
+      // The authenticated watch-only WebRTC peer owns capture. Preparing the
+      // Console only needs display metadata and must not start an interactive stream.
+      const displayBounds = await displayBoundsPromise;
+      return res.json({
+        success: true,
+        streamId,
+        displayId,
+        ...(displayBounds ? { displayBounds } : {}),
+        streamTransport,
+        pending: true,
+        seededFirstFrame: false,
+      });
+    }
     let ensureDesktopStreamMs = 0;
     if (streamTransport !== 'webrtc') {
       await displayBoundsPromise;

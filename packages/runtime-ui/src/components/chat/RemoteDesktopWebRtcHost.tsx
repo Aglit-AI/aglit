@@ -3286,7 +3286,8 @@ export function RemoteDesktopWebRtcHostProvider({
             totalDispatchMs: 0,
           },
         };
-        if (!normalizedRequest.streamType || normalizedRequest.streamType === 'desktop') {
+        const watchOnly = request.webrtcSessionId.startsWith('rdw-watch-');
+        if (!watchOnly && (!normalizedRequest.streamType || normalizedRequest.streamType === 'desktop')) {
           try {
             const cursorChannel = peer.createDataChannel(WEBRTC_HOST_CURSOR_CHANNEL_LABEL, {
               ordered: false,
@@ -3851,6 +3852,10 @@ export function RemoteDesktopWebRtcHostProvider({
 
         peer.ondatachannel = event => {
           const channel = event.channel;
+          if (watchOnly) {
+            channel.close();
+            return;
+          }
           if (channel.label === DIRECT_DESKTOP_STANDBY_CHANNEL) {
             attachStandbyChannel(channel);
             return;
@@ -4151,7 +4156,7 @@ export function RemoteDesktopWebRtcHostProvider({
         };
 
         peer.ontrack = event => {
-          if (!isCurrentHost()) {
+          if (watchOnly || !isCurrentHost()) {
             return;
           }
           if (event.track.kind !== 'audio') {

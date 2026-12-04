@@ -617,6 +617,9 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   const [webRtcInputReady, setWebRtcInputReady] = useState(false);
   const [webRtcInputSessionBinding, setWebRtcInputSessionBinding] =
     useState<WebRtcInputSessionBinding | null>(null);
+  const watchOnly = webRtcInputSessionBinding && webRtcInputSessionBinding.viewerStateKey === webRtcStateKey &&
+    webRtcInputSessionBinding.webrtcSessionId === webRtcSessionIdRef.current &&
+    webRtcInputSessionBinding.webrtcSessionId.startsWith('rdw-watch-');
   // Native presentation IDs are not the server-owned chat lease used for input.
   // A changed target or peer must wait for its own resolved binding.
   const inputSessionId =
@@ -779,6 +782,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     isRegisteredPeripheral: selectedPeripheral,
   });
   const isRtcInteractive =
+    !watchOnly &&
     shouldAttachOwnedDedicatedWebRtc &&
     (!deviceDesktop || Boolean(employeeId)) &&
     !interactionBlocked &&
@@ -1426,7 +1430,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         handleReturnKeySubmit={handleReturnKeySubmit}
         handleSearchShortcut={handleSearchShortcut}
         handleTypeSubmit={handleTypeSubmit}
-        onFillPassword={streamType === 'desktop' ? handlePasswordSubmit : undefined}
+        onFillPassword={!watchOnly && streamType === 'desktop' ? handlePasswordSubmit : undefined}
         passwordScopeKey={JSON.stringify([deviceId, registeredDeviceId, sessionId, streamId, webRtcSessionId ?? webRtcSessionIdRef.current])}
         framesVisible={framesVisible}
         isInteractive={isRtcInteractive}
@@ -1444,11 +1448,11 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
             : undefined
         }
         onOpenComputer={onOpenComputer}
-        onOpenTerminal={selectedPeripheral ? undefined : onOpenTerminal}
+        onOpenTerminal={watchOnly || selectedPeripheral ? undefined : onOpenTerminal}
         onToggleFullscreen={onToggleFullscreen || isNativePlayerFullscreen ? toggleDesktopFullscreen : undefined}
         onToggleStreamRotation={() => setStreamRotationEnabled(value => !value)}
         onToggleMicrophone={
-          selectedPeripheral || !supportsAudio ? undefined : handleToggleViewerMicrophone
+          watchOnly || selectedPeripheral || !supportsAudio ? undefined : handleToggleViewerMicrophone
         }
         onToggleSpeaker={selectedPeripheral || !supportsAudio ? undefined : handleToggleSpeakerAudio}
         onToggleFramesVisible={
@@ -1469,7 +1473,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         portalInlineKeyboardPanel={showInlineMobileDesktopActions}
         showDesktopActionControls={showDesktopActionControls || selectedPeripheral || showInlineMobileDesktopActions}
         phoneControls={selectedPhone}
-        showAppPickerControl={showAppPickerControl && !selectedPeripheral}
+        showAppPickerControl={!watchOnly && showAppPickerControl && !selectedPeripheral}
         hidePointerMode={selectedPhone}
         deviceHardwareButtons={phoneHardwareButtons}
         onDeviceHardwareButton={handlePhoneHardwareButton}
@@ -1483,6 +1487,11 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         onToggleAnnotation={collaboration.state ? () => collaboration.setDrawing(value => !value) : undefined}
         onClearAnnotations={collaboration.state ? () => collaboration.send({ type: 'streamClear' }) : undefined}
       />
+      {watchOnly && webRtcConnected && (
+        <span className="shrink-0 whitespace-nowrap rounded bg-black/50 px-1.5 py-0.5 text-[10px] text-white/80">
+          View only
+        </span>
+      )}
       {streamType === 'desktop' && webRtcConnected && isRelayedConnection && (
         <span className="shrink-0 whitespace-nowrap rounded bg-black/50 px-1.5 py-0.5 text-[10px] text-white/80">
           Relayed connection
