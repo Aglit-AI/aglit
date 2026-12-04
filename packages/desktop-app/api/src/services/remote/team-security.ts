@@ -224,7 +224,7 @@ const recoveryCursor = new WeakMap<FileStorageManager, { signature: string; next
 
 // Every committed change contains this device's acknowledgement. A returning
 // participant can obtain the complete proof from any current peer holding it.
-async function recoverPreparedSecurity(storage: FileStorageManager, deviceId: string) {
+async function recoverPreparedSecurity(storage: FileStorageManager, deviceId: string, privateOnly: boolean) {
   const prepared = await storage.get<{ certificate: Certificate }>(database, 'prepared');
   if (!prepared) {
     recoveryCursor.delete(storage);
@@ -244,6 +244,7 @@ async function recoverPreparedSecurity(storage: FileStorageManager, deviceId: st
   const team = await currentEnrollmentTeam(storage, deviceId, 'required');
   if (!team || team.teamId !== cert.teamId || roster(team.computers) !== roster(cert.computers)) return;
   const originForPeer = await teamPeerOrigins(storage, cert.teamId);
+  if (privateOnly && !originForPeer.privateRoutes) return;
   // Reuse one discovery on the private network. Keep the hosted relay's
   // existing rate and stop on the first peer with an admissible quorum.
   const limit = originForPeer.privateRoutes ? Math.min(4, peers.length) : 1;
@@ -266,10 +267,23 @@ async function recoverPreparedSecurity(storage: FileStorageManager, deviceId: st
   }
 }
 
+const activeRecoveries = new WeakMap<FileStorageManager, Promise<void>>();
+
+export function recoverTeamSecurity(storage: FileStorageManager, deviceId: string, reconnected = false) {
+  const active = activeRecoveries.get(storage);
+  if (active) return active;
+  if (reconnected) recoveryCursor.delete(storage);
+  const operation = recoverPreparedSecurity(storage, deviceId, reconnected).finally(() => {
+    activeRecoveries.delete(storage);
+  });
+  activeRecoveries.set(storage, operation);
+  return operation;
+}
+
 export async function retryTeamSecurity(storage: FileStorageManager, deviceId: string) {
   await Promise.allSettled([
     serialized(storage, () => deliver(storage, deviceId)),
-    recoverPreparedSecurity(storage, deviceId),
+    recoverTeamSecurity(storage, deviceId),
   ]);
 }
 export function applyTeamSecurity(storage: FileStorageManager, deviceId: string, certificate: Certificate) {
