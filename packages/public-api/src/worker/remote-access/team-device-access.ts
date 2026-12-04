@@ -49,7 +49,8 @@ export async function authorizedDevicesInTeam(env: Env, team: TeamDefinition, de
 export async function resolveSquadCreationScope(context: Context, env: Env, selectedTeamId: string) {
   if (!selectedTeamId || context.req.method !== 'POST' || !hasAuthorizedRemoteContext(context)) return;
   const { principal, selectedDevice, allowedDeviceIds } = getAuthorizedRemoteContext(context);
-  if (principal.kind !== 'human' || principal.mechanism === 'impersonation' || !principal.csrfValidated ||
+  if (principal.kind !== 'human' || principal.sessionComputerId || principal.mechanism === 'impersonation' ||
+      !principal.csrfValidated ||
       !selectedDevice || !allowedDeviceIds.includes(selectedDevice.deviceId)) return;
 
   const team = await teamDefinition(env, selectedTeamId);

@@ -1232,7 +1232,8 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       }
       return { ...empty, deviceId, workspaceId: workspaceIds[0] || null, allowedDeviceIds: [deviceId] };
     }
-    const viewer = principal.user, userId = viewer.registeredUserId || viewer.id;
+    const { user: viewer, sessionComputerId } = principal;
+    const userId = viewer.registeredUserId || viewer.id;
     if (!userId) return c.json({ error: 'auth_required' }, 401);
     try {
       let ownership: Promise<TunnelRegistration | null> | undefined;
@@ -1250,13 +1251,14 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       const authorizeDevice = async (
         deviceId: string, registeredDevice?: ScopedRemoteDeviceRecord
       ): Promise<boolean> => {
+        if (sessionComputerId && !remoteDeviceIdsMatch(deviceId, sessionComputerId)) return false;
         if (decisions.has(deviceId)) return decisions.get(deviceId)!;
         const [owned, identity] = await Promise.all([
           loadOwned(), enrolledComputerIdentity(env, deviceId),
         ]);
         const ownedDevice = identity?.ownerUserId === userId ? owned?.devices?.find(device =>
           remoteDeviceIdsMatch(device.deviceId, deviceId) && device.enabled !== false) : undefined;
-        const shared = !ownerOnlySsh && !ownedDevice && (catalogPolicy ? catalogPolicy.has(deviceId) :
+        const shared = !sessionComputerId && !ownerOnlySsh && !ownedDevice && (catalogPolicy ? catalogPolicy.has(deviceId) :
           (await teamAccess.devices([deviceId])).has(deviceId));
         if (!ownedDevice && !shared) { decisions.set(deviceId, false); return false; }
         const record = registeredDevice ??
@@ -1271,12 +1273,15 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         }
         return allowed;
       };
-      let deviceId = inputs.target.deviceId;
+      const cookieDevice = sessionComputerId && inputs.target.deviceSource === 'cookie' ? inputs.target.deviceId : null;
+      const requestedDevices = cookieDevice
+        ? suppliedDevices.filter(id => id !== cookieDevice) : suppliedDevices;
+      let deviceId = cookieDevice ? null : inputs.target.deviceId;
       const sealedAuthPost = inputs.isAuth && c.req.method === 'POST' &&
         c.req.header('x-aglit-bootstrap-version') === '2';
-      for (const id of suppliedDevices) if (!await authorizeDevice(id)) return c.json({ error: 'device_forbidden' }, 403);
-      // All aliases/headers are scope claims. Contradictions never choose a target.
-      if (suppliedDevices.some(id => deviceId && !remoteDeviceIdsMatch(id, deviceId))) return c.json({ error: 'invalid_device_scope' }, 400);
+      for (const id of requestedDevices) if (!await authorizeDevice(id)) return c.json({ error: 'device_forbidden' }, 403);
+      // All explicit aliases and headers are scope claims. Contradictions never choose a target.
+      if (requestedDevices.some(id => deviceId && !remoteDeviceIdsMatch(id, deviceId))) return c.json({ error: 'invalid_device_scope' }, 400);
       if (principal.transport === 'cookie' && inputs.credentials.isWebSocket && inputs.credentials.origin !== inputs.origin) return c.json({ error: 'origin_not_allowed' }, 403);
       if (workspaceIds.some(id => id !== workspaceId)) return c.json({ error: 'invalid_workspace_scope' }, 400);
       // Only bootstrap/auth responses consume the full picker. Device-scoped
@@ -1294,17 +1299,21 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       let visible: DeviceRegistration[] = [];
       if (needsDeviceCatalog) {
         const owned = await loadOwned();
-        const teams = await teamAccess.teams();
+        const ownedDevices = owned?.devices ?? [];
+        const selectableOwned = sessionComputerId
+          ? ownedDevices.filter(device => remoteDeviceIdsMatch(device.deviceId, sessionComputerId))
+          : ownedDevices;
+        const teams = sessionComputerId ? [] : await teamAccess.teams();
         const teamIds = [...new Set(teams.flatMap(team => team.deviceIds))];
         const sharedRecords: ScopedRemoteDeviceRecord[] = [];
         for (let offset = 0; offset < teamIds.length; offset += 20) {
           const batch = await Promise.all(teamIds.slice(offset, offset + 20).map(id => loadGlobalDeviceRegistrationByDeviceId(env, id)));
           for (const record of batch) if (record) sharedRecords.push(record);
         }
-        const candidates = mergeUniqueDevicesById([...(owned?.devices ?? []),
+        const candidates = mergeUniqueDevicesById([...selectableOwned,
           ...sharedRecords.map(scopedRemoteDeviceToDeviceRegistration)
             .filter((candidate): candidate is DeviceRegistration => Boolean(candidate))]);
-        await prepareCatalogPolicy(candidates.map(candidate => candidate.deviceId));
+        if (!sessionComputerId) await prepareCatalogPolicy(candidates.map(candidate => candidate.deviceId));
         const sharedById = new Map(sharedRecords.map(record => [record.deviceId, record]));
         // A page bootstrap checks the full roster. Overlap independent KV reads
         // within bounded batches while retaining the original candidate order.
@@ -3968,6 +3977,8 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
       return c.json({ error: 'Human authentication required' }, 403);
     const devDeviceId = env.DEV_REMOTE_ACCESS_DEVICE_ID?.trim();
     if (!devDeviceId) return c.json({ error: 'Vite dev device not configured' }, 404);
+    if (principal.sessionComputerId && !remoteDeviceIdsMatch(devDeviceId, principal.sessionComputerId))
+      return c.json({ error: 'Dev device access denied' }, 403);
     let identity;
     try {
       identity = await enrolledComputerIdentity(env, devDeviceId, { requireEnabled: true });
