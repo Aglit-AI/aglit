@@ -22,7 +22,7 @@ function parseCommandLine() {
     transport: { type: 'boolean' }, 'codes-file': { type: 'string' }, 'allow-ssh': { type: 'string' }, command: { type: 'string' }, 'smb-port': { type: 'string' }, 'smb-share': { type: 'string' }, 'smb-project': { type: 'string' }, 'smb-user': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
     harness: { type: 'boolean' }, 'accept-unsigned-windows': {type: 'boolean'}, 'migrate-existing-profile': {type:'boolean'}, application: {type: 'string'}, build: {type: 'string'},
     device: { type: 'string' }, fingerprint: { type: 'string' }, challenge: { type: 'string' }, code: { type: 'string' }, connection: { type: 'string' }, model: { type: 'string' }, name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
-    website: { type: 'string' }, tab: { type: 'string' }, selector: { type: 'string' }, origin: { type: 'string' }, app: { type: 'string' }, window: { type: 'string' }, query: { type: 'string' }, prompt: { type: 'boolean' },
+    website: { type: 'string' }, tab: { type: 'string' }, selector: { type: 'string' }, origin: { type: 'string' }, app: { type: 'string' }, window: { type: 'string' }, key: { type: 'string' }, kind: { type: 'string' }, query: { type: 'string' }, prompt: { type: 'boolean' },
     home: { type: 'string' }, repo: { type: 'string' }, branch: { type: 'string' }, team: { type: 'string' }, check: { type: 'boolean' }, channel: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   }, allowPositionals: true, strict: true });
   if (result.values.employee && !result.values.any) {
@@ -76,7 +76,9 @@ async function main() {
   }
   const [requestedCommand = 'init', email, connectionId] = require('../src/command-groups.cjs').commandGroups(positionals);
   const command = requestedCommand === 'ui' ? 'console' : requestedCommand;
-  if (installation.miniComputer && !['install','status','update','updates','init','access-status',
+  const { deviceCommand, isDeviceCommand } = require('../src/devices.cjs');
+  const deviceManagement = isDeviceCommand(command);
+  if (installation.miniComputer && !deviceManagement && !['install','status','update','updates','init','access-status',
     'access-enable','access-disable','access-codes','teams','team','team-assign','team-enroll','invite','team-transfer-request','team-transfer-approve','team-transfer-finish'].includes(command))
     throw Error('This command is not available on a VM computer');
   if (installation.miniComputer && command === 'init' &&
@@ -86,7 +88,7 @@ async function main() {
     ...require('../src/management.cjs').options,
     'team-transfer-request': ['source-team','team','json'], 'team-transfer-approve': ['device','to','fingerprint','leave-source-without-manager','json'], 'team-transfer-finish': ['team','json'],
     'devices-discover': ['json'], 'devices-attached': ['json'], 'devices-interfaces': ['json'],
-    'devices-attach': ['json'], 'devices-detach': ['json'], 'devices-register': ['file','json'],
+    'devices-attach': ['json'], 'devices-detach': ['json'], 'devices-register': ['file','app','window','key','name','kind','json'],
     'devices-verify': ['challenge','code','json'],
     codex: [],
     'desktop-capture': [],
@@ -103,7 +105,7 @@ async function main() {
   if (values['allow-ssh'] !== undefined) throw Error('SSH follows Anywhere Access. Remove --allow-ssh and change Anywhere Access in local user settings.');
   if (command === 'ssh' && ['on','off'].includes(email)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
   if (command === 'ssh' && (!email || (['on','off','status','list'].includes(email) ? values.fingerprint || values.command || ['smb-port','smb-share','smb-user','smb-project'].some(key => values[key] !== undefined) : !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) || values.json))) throw Error('Use aglit ssh status|list or aglit ssh DEVICE_ID [--command COMMAND].');
-  if (installation.development && !management && !['devices-verify','devices-discover','devices-attached','devices-interfaces','devices-attach','devices-detach','devices-register','desktop-capture','desktop-status','desktop-setup','codex','projects-mount','projects-list','projects-register','projects-rename','projects-remove','account-server','ssh','devices-list','models','status','init','models-accounts','ui','browser','teams','team','team-assign','team-enroll','invite','team-transfer-request','team-transfer-approve','team-transfer-finish','console','pipelines','pipelines-list','pipelines-init','access-codes'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
+  if (installation.development && !management && !deviceManagement && !['devices-verify','desktop-capture','desktop-status','desktop-setup','codex','projects-mount','projects-list','projects-register','projects-rename','projects-remove','account-server','ssh','devices-list','models','status','init','models-accounts','ui','browser','teams','team','team-assign','team-enroll','invite','team-transfer-request','team-transfer-approve','team-transfer-finish','console','pipelines','pipelines-list','pipelines-init','access-codes'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
   if (command === 'projects-rename' && !values.name) throw Error('Provide --name for the project');
   if (command === 'browser' && !['setup','status'].includes(email)) throw Error('Use aglit browser setup|status');
   if (command === 'updates' && email !== 'status') throw Error('Use aglit updates status');
@@ -339,8 +341,8 @@ async function main() {
     ui.result(await control('devices-verify', { device_id: email, ...(values.challenge ? { challenge_id: values.challenge, code: values.code } : {}) }));
     ui.finish('Device verification'); return;
   }
-  if (['devices-discover','devices-attached','devices-interfaces','devices-attach','devices-detach','devices-register'].includes(command)) {
-    ui.result(await require('../src/devices.cjs').deviceCommand(control,command,email,values));
+  if (deviceManagement) {
+    ui.result(await deviceCommand(control, command, email, values));
     ui.finish('Employee devices'); return;
   }
   if (command === 'console') {

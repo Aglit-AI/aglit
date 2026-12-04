@@ -65,11 +65,34 @@ to view and control an enrolled computer.
 
 ## Phones and connected equipment
 
-### Control an iPhone or Android phone
+### Register a device in production
 
-Connect the phone to the computer that will host its stream. Run Aglit Computer
-Use on that computer and sign in to the same Aglit team as the viewer. The host
-needs to stay signed in, awake, and connected while you use the phone.
+1. Set up Aglit Computer Use on the computer that will own the device. Run
+   `aglit init`, sign in to the hosted Aglit service and enable **Anywhere
+   Access** if the device will be controlled from another computer. Approve
+   the local access request and any device verification prompt.
+2. In [Teams](https://console.aglit.ai/?settings=teams), verify the computer belongs to
+   the intended production team. If it appears under Personal Team, a team
+   administrator can move it from Teams. Already enrolled computers can keep
+   their current setup. Inside a VM, use the CLI for the same enrollment shown
+   in the Console. Check the computer and team with `aglit status --json`
+   before attaching anything.
+3. Connect the phone, start the simulator, or open the equipment's control
+   app. For simulators running on the physical host of a VM, configure the
+   host-to-guest connection before discovery. The owning computer must stay
+   awake and connected while viewers use the device.
+4. Attach the device using the production `aglit` CLI on the owning computer.
+   For a phone or simulator, use [discovery and registration](#register-and-verify-either-phone).
+   For a printer or other control app, use the [Device SPI](#device-spi).
+   In the [production Console](https://console.aglit.ai/), open a chat with
+   that employee, select the device, and verify video and input.
+
+Use `aglit-staging` for Staging and `aglit-dev` for Dev. Each CLI uses its own
+enrollment and attached devices. A managed guest's own CLI can register devices
+when both it and its running Computer Use runtime support the device commands;
+use the Console device settings if the installed guest CLI is older.
+
+### Control an iPhone or Android phone
 
 #### iPhone and iPad
 
@@ -141,8 +164,10 @@ automation session.
 
 #### Register and verify either phone
 
-Run these commands on the phone's host, using the CLI for the Aglit environment
-that owns the device.
+Run these commands on the Aglit computer that owns the device. For a
+VM-backed employee using a configured physical-host connection, run them
+inside the enrolled VM. In the Console you can also open **Employee Settings →
+Devices**, choose **Phone or existing simulator**, and select **Add device**.
 
 ```sh
 aglit devices discover --json
@@ -150,9 +175,11 @@ aglit devices register DEVICE_ID --json
 aglit devices attached --json
 ```
 
-Use the Aglit `deviceId` from discovery. In the Console, select the same
-employee and phone in the chat viewer's **Device** menu. Open the stream full
-screen if you need more room. If prompted, select **Take control**. Verify one
+Use the candidate's Aglit `deviceId` from `inventory.available` in
+discovery. The `connections` entries report setup issues for each platform.
+If a platform is `unconfigured`, complete its bridge or ADB setup and run
+discovery again. In the Console, select that employee and device in the chat
+viewer's **Device** menu. Open the stream full screen if you need more room. If prompted, select **Take control**. Verify one
 tap, type a few characters in an empty field without submitting them, and drag
 on a scrollable screen. The phone should visibly respond to each action. The
 viewer toolbar shows the device buttons your phone supports. To remove the
@@ -208,37 +235,50 @@ drawn by the app. Keep the window visible so the host can verify where input wil
    `aglit devices interfaces --json`. Copy its exact `app_id` and `window_id`
    from the result. On macOS, allow screen capture and Accessibility for Aglit
    Computer Use when prompted.
-2. Save a descriptor like the one below as `device.json`. Keep `device_key`
-   stable for that device on this computer. Use `printer` or `peripheral` for
-   `kind`. Replace the example window ID with the observed window ID.
+2. Register the exact window with the suggested control interface. Keep `--key`
+   stable so re-registering a relaunched window updates the same device.
 
-   ```json
-   {
-     "device_key": "bambu-studio",
-     "display_name": "Bambu Studio",
-     "kind": "printer",
-     "app_id": "com.bambulab.bambu-studio",
-     "window_id": "12345",
-     "control_interface": {
-       "inputs": ["click", "drag", "scroll", "type", "key"],
-       "actions": []
-     }
-   }
+   ```sh
+   aglit devices register --app com.bambulab.bambu-studio --window WINDOW_ID \
+     --key bambu-studio --name "Bambu Studio" --kind printer --json
    ```
 
-3. Run `aglit devices register --file device.json --json` and confirm the
-   device in `aglit devices attached --json`. Select it from the viewer's
-   **Device** menu. Verify its picture and each declared input on a harmless
-   control. For a printer, use a status view or an empty workspace.
-4. If the app relaunches with a different window ID, run `devices interfaces`
-   again and register the new window ID with the same `device_key`.
+   The CLI uses the pointer and keyboard controls suggested by `devices interfaces`. `--kind` defaults to `peripheral`. Use the JSON form below to
+   narrow the supported inputs or define custom toolbar actions.
+3. Run `aglit devices attached --json` and select the device from the viewer's
+   **Device** menu. Verify the picture and input on a harmless control, such
+   as a printer's status view or an empty workspace.
 
-| Declare | Aglit forwards |
-| --- | --- |
-| `click`, `drag`, `scroll` | Clicks, completed drags, and scrolling in the control window |
-| `mouseDown`, `mouseDrag`, `mouseUp` | A held-pointer sequence for adapters that need individual pointer events. Declare all three. |
-| `focus`, `move` | Focus and pointer tracking where supported by the control surface |
-| `type`, `key`, `clipboard` | Text entry, key presses, and clipboard updates |
+#### Customize a Device SPI registration
+
+Save a descriptor like the one below as `device.json`, then run
+`aglit devices register --file device.json --json`. Keep `device_key`
+stable for that device on this computer. Use `printer` or `peripheral` for
+`kind`. Replace the example window ID with the observed window ID.
+
+```json
+{
+  "device_key": "bambu-studio",
+  "display_name": "Bambu Studio",
+  "kind": "printer",
+  "app_id": "com.bambulab.bambu-studio",
+  "window_id": "12345",
+  "control_interface": {
+    "inputs": ["click", "drag", "scroll", "type", "key"],
+    "actions": []
+  }
+}
+```
+
+If the app relaunches with a different window ID, run `devices interfaces`
+again and register the new window ID with the same `device_key`.
+
+- `click`, `drag` and `scroll` forward clicks, completed drags and scrolling.
+- `mouseDown`, `mouseDrag` and `mouseUp` forward a held-pointer sequence.
+  Declare all three to receive individual pointer events.
+- `focus` and `move` forward focus and pointer tracking where supported.
+- `type`, `key` and `clipboard` forward text entry, key presses and clipboard
+  updates.
 
 Declare only inputs the window handles. When a registered app declares both
 `click` and `drag`, the viewer uses completed gestures. For an adapter that
@@ -582,8 +622,9 @@ aglit devices verify DEVICE_ID --challenge CHALLENGE_ID --code CODE
 aglit devices discover
 aglit devices attached
 aglit devices interfaces
-aglit devices register --file device.json
 aglit devices register DEVICE_ID
+aglit devices register --app APP_ID --window WINDOW_ID --key DEVICE_KEY --name NAME
+aglit devices register --file device.json
 aglit devices attach DEVICE_ID
 aglit devices detach DEVICE_ID
 ```
@@ -596,8 +637,13 @@ signed device connections and reports unavailable devices without dropping them.
 Use it when that computer revoked this computer's earlier access: the first run
 shows the code on the target computer, and the second run with `--challenge`
 and `--code` pairs a fresh connection key that later sessions reuse.
-`devices discover` finds local phones and virtual devices. Register from a
-device descriptor or attach an existing device by its ID.
+`devices discover` lists available phones and simulators on the owning
+computer. `devices register DEVICE_ID` and `devices attach DEVICE_ID` attach
+the exact Aglit ID from discovery to that computer's employee. `devices
+attached` lists saved assignments. `devices detach DEVICE_ID` removes the
+assignment. `devices interfaces` lists live app windows for [Device SPI
+registration](#device-spi). See [production setup](#register-a-device-in-production)
+for team enrollment and viewer verification.
 
 ### Teams
 
