@@ -102,8 +102,10 @@ The `artifactSigning` input also accepts these optional fields.
   Azure PowerShell context. Set it to `<tenant-id>/<application-id>`, with the
   service principal signed in through the non-exportable certificate in that
   user's Windows certificate store. Grant the signer role on the exact certificate
-  profile. The signing process verifies the active context and selects Azure
-  PowerShell as its only Azure credential.
+  profile. Install PowerShell 7 and Az.Accounts for the runner. The signing
+  process uses either the standard PowerShell 7 installation or the runner's
+  `%LOCALAPPDATA%\Aglit\ArtifactSigning\PowerShell` copy. It verifies the
+  active context and selects Azure PowerShell as its only Azure credential.
 - `credentialTarget` selects Windows Credential Manager and defaults to
   `Aglit/AzureArtifactSigning` when Azure PowerShell authentication is absent.
 
