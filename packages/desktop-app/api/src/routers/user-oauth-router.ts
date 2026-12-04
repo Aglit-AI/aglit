@@ -1,5 +1,5 @@
 import {selectedAccountServerOrigin} from '../services/user/account-server-state';
-import {accountServerController, currentApplicationAuthorization} from '../services/user/account-server-service';
+import {accountLoginComputerId, accountServerController, applicationSessionCredential, currentApplicationAuthorization} from '../services/user/account-server-service';
 import {requireLocalSdkHttpAuthorization} from '../middleware/local-sdk-http-authorization';
 /**
  * User OAuth Router - OAuth authentication for user management.
@@ -672,6 +672,7 @@ export class UserOAuthRouter {
         .filter(
           session =>
             normalizePublicApiRefreshProvider(session.user.provider) === 'google' &&
+            !session.tokens.accessToken.startsWith('aglit-session-v1.') &&
             (session.session.isActive ||
               (activeGoogleEmails.has(normalizeGoogleSessionEmail(session.user.email)) &&
                 Boolean(session.tokens.refreshToken))) &&
@@ -725,13 +726,14 @@ export class UserOAuthRouter {
     scopes?: unknown;
     requestedScopes?: string[];
     publicApiSession?: {
+      expiresAt?: string;
       sessionId?: string;
       csrfToken?: string;
     };
   }): UserOAuthSession {
     const sessionId = randomBytes(32).toString('base64url');
     const now = new Date();
-    const sessionExpiry = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+    const sessionExpiry = new Date(params.publicApiSession?.expiresAt ?? now.getTime() + 24 * 60 * 60 * 1000);
     const tokenExpiresIn =
       typeof params.expiresIn === 'number' && params.expiresIn > 0 ? params.expiresIn : 3600;
     const tokenExpiry = new Date(now.getTime() + tokenExpiresIn * 1000);
@@ -1340,6 +1342,17 @@ export class UserOAuthRouter {
   /**
    * Handle Google OAuth callback
    */
+  private computerLoginToken(data: PublicOAuthResponse): string {
+    if (typeof data.sessionId !== 'string' || !data.sessionId ||
+        typeof data.csrfToken !== 'string' || !data.csrfToken ||
+        typeof data.sessionExpiresAt !== 'string' || !(Date.parse(data.sessionExpiresAt) > Date.now())) {
+      throw Error('The account server did not issue a computer session.');
+    }
+    return applicationSessionCredential(new URL(getPublicApiBaseUrl()).origin, {
+      sessionId: data.sessionId, csrfToken: data.csrfToken, expiresAt: data.sessionExpiresAt,
+    });
+  }
+
   private async handleGoogleCallback(req: Request, res: Response) {
     try {
       const { code, state, error } = req.query;
@@ -1374,8 +1387,12 @@ export class UserOAuthRouter {
         return res.status(400).json({ error: 'Unexpected OAuth issuer' });
       }
 
+      const requestedScopes = session.requestedScopes ?? GOOGLE_LOGIN_SCOPES;
+      const connectGoogleWorkspace = !scopesMatchExactly(requestedScopes, GOOGLE_LOGIN_SCOPES);
       const requestPayload = {
         provider: 'google',
+        computerId: await accountLoginComputerId(),
+        connectGoogleWorkspace,
         authorizationCode: code as string,
         redirectUri: session.oauthRedirectUri,
         oauthClientId: googleClientConfig.clientId,
@@ -1421,12 +1438,14 @@ export class UserOAuthRouter {
           firstName: user.firstName,
           lastName: user.lastName,
         },
-        accessToken: workerData.accessToken || '',
-        refreshToken: workerData.refreshToken,
+        accessToken: connectGoogleWorkspace && workerData.accessToken
+          ? workerData.accessToken : this.computerLoginToken(workerData),
+        refreshToken: connectGoogleWorkspace ? workerData.refreshToken : undefined,
         expiresIn: workerData.expiresIn,
         scopes: workerData.scopes,
         requestedScopes: session.requestedScopes,
         publicApiSession: {
+          expiresAt: workerData.sessionExpiresAt,
           sessionId: workerData.sessionId,
           csrfToken: workerData.csrfToken,
         },
@@ -1505,6 +1524,7 @@ export class UserOAuthRouter {
 
       const requestPayload = {
         provider: 'facebook',
+        computerId: await accountLoginComputerId(),
         authorizationCode: code as string,
         redirectUri: UserOAuthRouter.FACEBOOK_REDIRECT_URI,
       };
@@ -1545,8 +1565,7 @@ export class UserOAuthRouter {
           providerId: user.id,
         },
         tokens: {
-          accessToken: workerData.accessToken || '',
-          refreshToken: workerData.refreshToken,
+          accessToken: this.computerLoginToken(workerData),
           tokenType: 'Bearer',
           expiresAt: tokenExpiry.toISOString(),
           scopes: normalizeScopeList(workerData.scopes, FACEBOOK_LOGIN_SCOPES),
@@ -1564,7 +1583,7 @@ export class UserOAuthRouter {
         session: {
           createdAt: now.toISOString(),
           lastActivity: now.toISOString(),
-          expiresAt: sessionExpiry.toISOString(),
+          expiresAt: workerData.sessionExpiresAt ?? sessionExpiry.toISOString(),
           isActive: true,
         },
       };
@@ -1693,6 +1712,7 @@ export class UserOAuthRouter {
         '/users/create-with-oauth',
         {
           provider: 'microsoft',
+          computerId: await accountLoginComputerId(),
           authorizationCode: code as string,
           redirectUri: UserOAuthRouter.MICROSOFT_REDIRECT_URI,
           codeVerifier: session.codeVerifier,
@@ -1730,8 +1750,7 @@ export class UserOAuthRouter {
           providerId: user.id,
         },
         tokens: {
-          accessToken: workerData.accessToken || '',
-          refreshToken: workerData.refreshToken,
+          accessToken: this.computerLoginToken(workerData),
           tokenType: 'Bearer',
           expiresAt: tokenExpiry.toISOString(),
           scopes: normalizeScopeList(workerData.scopes, MICROSOFT_LOGIN_SCOPES),
@@ -1749,7 +1768,7 @@ export class UserOAuthRouter {
         session: {
           createdAt: now.toISOString(),
           lastActivity: now.toISOString(),
-          expiresAt: sessionExpiry.toISOString(),
+          expiresAt: workerData.sessionExpiresAt ?? sessionExpiry.toISOString(),
           isActive: true,
         },
       };
@@ -1861,6 +1880,7 @@ export class UserOAuthRouter {
         '/users/create-with-oauth',
         {
           provider: 'x',
+          computerId: await accountLoginComputerId(),
           oauthToken: oauthToken as string,
           oauthVerifier: oauthVerifier as string,
           oauthTokenSecret: session.oauthTokenSecret,
@@ -1901,8 +1921,7 @@ export class UserOAuthRouter {
           providerId: user.id,
         },
         tokens: {
-          accessToken: workerData.accessToken || '',
-          refreshToken: workerData.refreshToken,
+          accessToken: this.computerLoginToken(workerData),
           tokenType: 'Bearer',
           expiresAt: tokenExpiry.toISOString(),
           scopes: normalizeScopeList(workerData.scopes, X_LOGIN_SCOPES),
@@ -1920,7 +1939,7 @@ export class UserOAuthRouter {
         session: {
           createdAt: now.toISOString(),
           lastActivity: now.toISOString(),
-          expiresAt: sessionExpiry.toISOString(),
+          expiresAt: workerData.sessionExpiresAt ?? sessionExpiry.toISOString(),
           isActive: true,
         },
       };
@@ -2045,6 +2064,7 @@ export class UserOAuthRouter {
       // Call the Cloudflare Worker API to validate the token and get/create the user
       const response = await createDesktopPublicApiClient().request('/users/create-with-oauth', {
         provider: 'apple',
+        computerId: await accountLoginComputerId(),
         identityToken: idToken,
         authorizationCode: authorizationCode || undefined,
         redirectUri: APPLE_OAUTH_REDIRECT_URI,
@@ -2082,12 +2102,11 @@ export class UserOAuthRouter {
         session: {
           isActive: true,
           createdAt: new Date().toISOString(),
-          expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(), // 30 days
+          expiresAt: data.sessionExpiresAt ?? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(), // 30 days
           lastActivity: new Date().toISOString(),
         },
         tokens: {
-          accessToken: data.accessToken || 'apple-oauth-token',
-          refreshToken: data.refreshToken,
+          accessToken: this.computerLoginToken(data),
           tokenType: 'Bearer',
           expiresAt: data.accessTokenExpiresAt || new Date(Date.now() + 3600 * 1000).toISOString(),
           scopes: ['email', 'name'],
@@ -3147,12 +3166,9 @@ export class UserOAuthRouter {
       }
 
       const accessToken = session.tokens.accessToken;
-      // Company application sessions are origin-bound credentials, never Google tokens.
-      if (session.user.provider === 'oidc') {
-        const origin = selectedAccountServerOrigin();
-        const expiresAt = Math.min(Date.parse(session.tokens.expiresAt), Date.parse(session.session.expiresAt));
-        return origin && session.publicApiSession?.origin === origin && session.session.isActive &&
-          Number.isFinite(expiresAt) && expiresAt > Date.now() ? accessToken : null;
+      if (accessToken.startsWith('aglit-session-v1.')) {
+        const application = await currentApplicationAuthorization(storageManager);
+        return application?.token ?? null;
       }
       const provider = normalizePublicApiRefreshProvider(session.user.provider) || 'google';
 
@@ -3271,7 +3287,8 @@ export class UserOAuthRouter {
 
       const googleSessions = Object.values(unifiedStorage.userSessions)
         .filter(session => {
-          if (normalizePublicApiRefreshProvider(session.user.provider) !== 'google') {
+          if (normalizePublicApiRefreshProvider(session.user.provider) !== 'google' ||
+              session.tokens.accessToken.startsWith('aglit-session-v1.')) {
             return false;
           }
           if (session.session.isActive) {
@@ -3416,7 +3433,8 @@ export class UserOAuthRouter {
 
       const normalizedEmail = normalizeGoogleSessionEmail(onlyEmail);
       const candidates = Object.values(unifiedStorage.userSessions)
-        .filter(session => normalizePublicApiRefreshProvider(session.user.provider) === 'google')
+        .filter(session => normalizePublicApiRefreshProvider(session.user.provider) === 'google' &&
+          !session.tokens.accessToken.startsWith('aglit-session-v1.'))
         .filter(session => onlyEmail === undefined ||
           Boolean(normalizedEmail) && normalizeGoogleSessionEmail(session.user.email) === normalizedEmail &&
           hasAllScopes(session.tokens.scopes, normalizedRequiredScopes))

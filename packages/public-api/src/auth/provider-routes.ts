@@ -4,7 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { EncryptJWT, jwtDecrypt, type JWTPayload } from 'jose';
 import { Hono } from 'hono';
 import { getCookie, setCookie } from 'hono/cookie';
-import { createAuthorizationService } from '../services/authorization-service';
+import { createAuthorizationService, isComputerId, type SessionPrincipal } from '../services/authorization-service';
 import { hasGmailSendCredentials } from '../worker/gmail-send-service';
 import { deploymentPolicy, isAccountBrowserOrigin, secureAuthUrl } from './deployment';
 import { accountAuthProviders, AuthProviderError } from './provider-spi';
@@ -56,7 +56,7 @@ function signInFailurePage(loginUrl: string, taggedDevice = false) {
   return '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign-in could not complete | Aglit</title><style>body{font:16px/1.6 system-ui,sans-serif;margin:0;padding:48px 24px;color:#171717;background:#fafafa}main{max-width:400px;margin:8vh auto;padding:28px;background:white;border:1px solid #e5e5e5;border-radius:16px}h1{font-size:24px;line-height:1.25}a{display:block;margin-top:24px;padding:12px 16px;border-radius:8px;background:#171717;color:white;text-align:center;text-decoration:none}</style></head><body><main><h1>Sign-in could not complete</h1><p>' + message + '</p><a href="' + loginUrl.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;') + '">Back to sign-in</a></main></body></html>';
 }
 type AccountRouteEnv = {Bindings: FederatedLoginEnv & PrivateDeviceTransportEnv; Variables: {
-  authenticatedUser?: {id:string; email:string}; authContext?: {source:string; isImpersonating:boolean}; sessionCsrfToken?:string|null;
+  authenticatedUser?: {id:string; email:string}; authContext?: {source:string; isImpersonating:boolean; principal?:SessionPrincipal}; sessionCsrfToken?:string|null;
 }};
 type AccountContext = Context<AccountRouteEnv>;
 type LinkTransaction = {identity:AccountAuthIdentity; returnTo:string; nativeRequest?:string};
@@ -209,7 +209,7 @@ const BROWSER_COOKIE_AGE_SECONDS = 400 * 24 * 60 * 60;
 
 
 
-type NativeLogin={providerId:string;challenge:string;expiresAt:number;persistentSession?:boolean;browserOrigin?:string;failed?:'additional_verification_required'|'identity_provider_denied';approved?:{sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string}};
+type NativeLogin={providerId:string;challenge:string;expiresAt:number;persistentSession?:boolean;browserOrigin?:string;computerId?:string;failed?:'additional_verification_required'|'identity_provider_denied';approved?:{sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string}};
 const nativeKey=(id:string)=>'native-login:'+createHash('sha256').update(id).digest('hex');
 export function createNativeAccountAuthRoutes(){
  const app=new Hono<{Bindings:FederatedLoginEnv}>({strict:false});
@@ -226,7 +226,12 @@ export function createNativeAccountAuthRoutes(){
  app.post('/start',async c=>{
   if(!c.env.AGLIT_ARTIFACTS) return c.json({error:'native_login_unavailable'},503);
   const raw=await c.req.text();if(raw.length>2048)return c.json({error:'invalid_request'},400);
-  const body=JSON.parse(raw);if(!body||Object.keys(body).sort().join(',')!==(body.browserSession === true ? 'browserSession,codeChallenge,providerId' : 'codeChallenge,providerId')||typeof body.codeChallenge!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(body.codeChallenge)||typeof body.providerId!=='string')return c.json({error:'invalid_request'},400);
+  const body=JSON.parse(raw);
+  if(!body||Array.isArray(body)||Object.keys(body).some(key=>!['browserSession','computerId','codeChallenge','providerId'].includes(key))||
+    (body.browserSession!==undefined&&body.browserSession!==true)||
+    (body.computerId!==undefined&&(!isComputerId(body.computerId)||body.browserSession===true))||
+    typeof body.codeChallenge!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(body.codeChallenge)||typeof body.providerId!=='string')
+    return c.json({error:'invalid_request'},400);
   const provider=accountAuthProviders(c.env).get(body.providerId);if(provider.protocol!=='oidc'&&!(provider.protocol==='native'&&['google','apple'].includes(provider.id)))return c.json({error:'unsupported_provider'},400);
   const requestId=random(),expiresAt=Date.now()+300000;
   const caller = c.req.header('Origin');
@@ -234,7 +239,7 @@ export function createNativeAccountAuthRoutes(){
   if (body.browserSession === true && !isAccountBrowserOrigin(installation(c.env).origin, caller))
     return c.json({error:'invalid_origin'},403);
   await c.env.USER_SESSIONS.put(nativeKey(requestId),JSON.stringify({providerId:provider.id,
-    challenge:body.codeChallenge,expiresAt,browserOrigin,
+    challenge:body.codeChallenge,expiresAt,browserOrigin,computerId:body.computerId,
     persistentSession:Boolean(browserOrigin)||c.req.header('X-Aglit-Native-Session')==='persistent-v1'}),{expirationTtl:600});
   const url=new URL('/auth/providers/'+provider.id+'/start',installation(c.env));url.searchParams.set('native_request',requestId);
   return c.json({requestId,authorizationUrl:url.href,expiresAt:new Date(expiresAt).toISOString()});
@@ -358,7 +363,7 @@ export async function handleBuiltinNativeCallback(request: Request, env: Federat
     }
     let googleFailure: import('./native-builtin-context').NativeGoogleFailure | undefined;
     let captured: {sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string}|null=null;
-    const context:NativeBuiltinContext={provider,persistentSession:pending.persistentSession===true,nonce:payload.nonce,...(provider==='google'?{codeVerifier:payload.verifier,reportGoogleFailure:(failure: import('./native-builtin-context').NativeGoogleFailure)=>{googleFailure=failure;}}:{}),capture:async session=>{
+    const context:NativeBuiltinContext={provider,persistentSession:pending.persistentSession===true,browserSession:Boolean(pending.browserOrigin),computerId:pending.computerId,nonce:payload.nonce,...(provider==='google'?{codeVerifier:payload.verifier,reportGoogleFailure:(failure: import('./native-builtin-context').NativeGoogleFailure)=>{googleFailure=failure;}}:{}),capture:async session=>{
       if(!session.sessionId||!session.csrfToken||typeof session.user.email!=='string'||!Number.isFinite(Date.parse(session.expiresAt))||Date.parse(session.expiresAt)<=Date.now())throw new AuthProviderError('invalid_native_login');
       captured=session;
 
@@ -395,7 +400,7 @@ async function readLinkTransaction(c:AccountContext):Promise<LinkTransaction> {
   const origin=installation(c.env),provider=accountAuthProviders(c.env).get(providerId);
   const actor=c.get('authContext'),user=c.get('authenticatedUser');
   if(!deploymentPolicy(c.env).selfHosted || provider.protocol!=='oidc' || new URL(c.req.url).origin!==origin.origin ||
-      !user || actor?.source!=='session' || actor.isImpersonating || !c.get('sessionCsrfToken'))
+      !user || actor?.source!=='session' || actor.principal!=='human' || actor.isImpersonating || !c.get('sessionCsrfToken'))
     throw new AuthProviderError('account_sign_in_required',401);
   const cookie=getCookie(c,linkCookie(origin,provider.id));
   if(!cookie || cookie.length>8192)throw new AuthProviderError('account_link_expired',401);
@@ -421,7 +426,9 @@ async function finishFederatedLogin(c:AccountContext,providerId:string,transacti
     pending=await c.env.USER_SESSIONS.get<NativeLogin>(nativeKey(transaction.nativeRequest),'json');
     if(!pending||pending.providerId!==providerId||pending.expiresAt<=Date.now()||pending.approved)throw new AuthProviderError('invalid_native_login');
   }
-  const {auth,session,cookieValue,maxAge}=await completeFederatedLogin(c.env,identity,pending?.persistentSession===true);
+  const principal = !pending || pending.browserOrigin ? 'human' :
+    pending.computerId ? { computerId: pending.computerId } : null;
+  const {auth,session,cookieValue,maxAge}=await completeFederatedLogin(c.env,identity,pending?.persistentSession===true,principal);
   if(pending&&transaction.nativeRequest){
     pending.approved={sessionId:cookieValue,csrfToken:session.csrfToken,user:{id:session.userId,email:session.email,firstName:identity.firstName??'',lastName:identity.lastName??'',provider:'oidc'},expiresAt:session.expiresAt};
     await c.env.USER_SESSIONS.put(nativeKey(transaction.nativeRequest),JSON.stringify(pending),{expirationTtl:600});

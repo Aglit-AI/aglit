@@ -82,6 +82,7 @@ paths:
                 providerId: {type: string}
                 codeChallenge: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
                 browserSession: {type: boolean}
+                computerId: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,127}$'}
       responses:
         '200':
           description: Open authorizationUrl in the system browser; poll exchange privately
@@ -6760,8 +6761,9 @@ components:
     TeamManagementSnapshot:
       type: object
       additionalProperties: false
-      required: [teams, partial, coverage]
+      required: [teams, partial, coverage, humanSession]
       properties:
+        humanSession: { type: boolean, description: Whether the current session may request team-management changes. Team permissions still apply. }
         coverage: { type: string, const: account_teams }
         teams: { type: array, maxItems: 100, description: Teams owned by or shared with the authenticated account., items: { $ref: '#/components/schemas/TeamManagementTeam' } }
         partial: { type: boolean }
@@ -7877,6 +7879,10 @@ components:
       required:
         - email
       properties:
+        computerId:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9-]{0,127}$'
+          description: Request a computer account session for this installation.
         email:
           type: string
           format: email
@@ -8035,6 +8041,10 @@ components:
       required:
         - provider
       properties:
+        computerId:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9-]{0,127}$'
+          description: Request a computer account session bound to this installation. Computer sessions lack human team-management authority.
         provider:
           type: string
           enum:
@@ -8061,6 +8071,10 @@ components:
         - provider
         - identityToken
       properties:
+        computerId:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9-]{0,127}$'
+          description: Request a computer account session bound to this installation. Computer sessions lack human team-management authority.
         provider:
           type: string
           enum:
@@ -8082,6 +8096,10 @@ components:
         - authorizationCode
         - redirectUri
       properties:
+        computerId:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9-]{0,127}$'
+          description: Request a computer account session bound to this installation. Computer sessions lack human team-management authority.
         provider:
           type: string
           enum:
@@ -8098,6 +8116,10 @@ components:
         - oauthVerifier
         - oauthTokenSecret
       properties:
+        computerId:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9-]{0,127}$'
+          description: Request a computer account session bound to this installation. Computer sessions lack human team-management authority.
         provider:
           type: string
           enum:
@@ -8116,6 +8138,10 @@ components:
         - redirectUri
         - codeVerifier
       properties:
+        computerId:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9-]{0,127}$'
+          description: Request a computer account session bound to this installation. Computer sessions lack human team-management authority.
         provider:
           type: string
           enum:
@@ -8133,6 +8159,13 @@ components:
         - authorizationCode
         - redirectUri
       properties:
+        computerId:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9-]{0,127}$'
+          description: Request a computer account session bound to this installation. Computer sessions lack human team-management authority.
+        connectGoogleWorkspace:
+          type: boolean
+          description: Return the OAuth grant for a separately connected Google Workspace integration.
         provider:
           type: string
           enum:
@@ -8163,6 +8196,9 @@ components:
         sessionId:
           type: string
           description: HMAC-signed session cookie value (`s1.`). Use this for cookie writes and `/auth/session/sync`. Opaque inner session UUIDs cannot be validated without KV.
+        sessionExpiresAt:
+          type: string
+          format: date-time
         message:
           type: string
         accessToken:

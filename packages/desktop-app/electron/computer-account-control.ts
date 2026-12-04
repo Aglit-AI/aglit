@@ -252,15 +252,18 @@ export function createComputerAccountControl(deps: {
         if (actor.email !== input.accountEmail || config.remoteAccessDeviceId !== input.deviceId || !config.enableAnywhereAccess)
           throw Error('The setup account or computer changed. Rerun aglit init to choose its team.');
         const client = teams(actor.userId);
-        const { teams: list, partial } = await client.list();
+        const { teams: list, partial, humanSession } = await client.list();
         const assigned = list.filter(team => team.agents.some(agent => agent.deviceId === input.deviceId));
         const [source] = assigned;
         const target = list.find(team => input.teamId === 'personal'
-          ? team.canManageDevices && isPersonalTeam(team)
+          ? isPersonalTeam(team) && (team.canManageDevices || team.teamId === source?.teamId)
           : team.teamId === input.teamId);
-        if (partial || assigned.length !== 1 || !source?.canManageDevices || !target?.canManageDevices)
-          throw Error('Could not verify team registration and current device administration. Rerun aglit init to retry.');
+        if (partial || assigned.length !== 1 || !source || !target)
+          throw Error('Could not verify the computer’s current team. Rerun aglit init to retry.');
         if (source.teamId !== target.teamId) {
+          if (!humanSession) throw Error('Sign in on your own device and move this computer in Teams.');
+          if (!source.canManageDevices || !target.canManageDevices)
+            throw Error('Current team administrator access is required to move this computer.');
           if (input.sourceTeamId ? source.teamId !== input.sourceTeamId : !isPersonalTeam(source))
             throw Error('The computer changed teams during setup. Rerun aglit init to review its registration.');
           const moved = await client.update({ action: 'move_device', sourceTeamId: source.teamId, teamId: target.teamId, deviceId: input.deviceId });

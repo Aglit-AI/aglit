@@ -603,20 +603,14 @@ device descriptor or attach an existing device by its ID.
 
 ```sh
 aglit teams list
-aglit teams init --name "Operations"
-aglit teams assign TEAM_ID
-aglit teams invite EMAIL --team TEAM_ID
 aglit teams enroll --team TEAM_ID
 aglit teams enroll --team TEAM_ID --codes-file team-codes.json
 ```
 
-`aglit teams list` shows the signed-in account's memberships. During interactive
-`aglit init` with Anywhere Access connected, choose from the teams where you can
-register computers, including Personal Team. Choosing a team changes this
-computer's registration, not your other team memberships.
-
-`aglit teams init --name "Operations"` creates a team and registers the
-computer running the command. Run it only from the computer you want to register.
+`aglit teams list` shows the account's memberships. At initial registration,
+a new computer joins Personal Team. Create teams, move computers, and invite
+members from Teams after signing in to Aglit on your own device. Sign out of
+Google and any other accounts you want to keep private on shared computers.
 
 For enrollment, request a security code, then save the selected computer ID
 and its code in a private JSON file.
@@ -625,22 +619,25 @@ and its code in a private JSON file.
 
 Use the original computer and the current owners of both teams. Sign the
 source owner out on that computer to revoke its old access, then sign in as the
-destination owner. Run these commands in order.
+destination owner. Request the transfer from that computer.
 
 ```sh
-# On the computer being transferred, signed in as the destination owner
 aglit teams transfer request --source-team SOURCE_TEAM_ID --team DESTINATION_TEAM_ID
+```
 
-# On a computer signed in as the source owner
-aglit teams transfer approve REQUEST_ID --device DEVICE_ID --to OWNER_EMAIL --fingerprint FINGERPRINT
+The source owner signs in to Aglit in their personal browser and chooses
+**Teams → Approve a computer transfer**. Use the request ID, computer ID,
+destination owner email, and fingerprint from the CLI receipt. Confirm the
+computer ID and fingerprint with the original computer before approving. If it
+manages the source team, choose whether to leave that team without a manager.
 
-# On the computer being transferred
+Then finish from the original computer.
+
+```sh
 aglit teams transfer finish --team DESTINATION_TEAM_ID
 ```
 
-Confirm the device ID and fingerprint shown on the original computer before
-approving. Use `--leave-source-without-manager` for the approval if this computer manages
-the source team and you want to keep that team without a manager. The transfer
+The transfer
 keeps the original computer ID and leaves each team's membership and history in
 its original team. The request is valid for 30 minutes. Finish reports whether
 the computer's remote connection is available.
