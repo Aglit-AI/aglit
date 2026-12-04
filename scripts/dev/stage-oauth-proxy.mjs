@@ -17,6 +17,72 @@ function canUseAlternateDownload(error) {
   return error?.name === 'TimeoutError' ||
     (error instanceof TypeError && temporaryConnectionErrors.has(error.cause?.code));
 }
+const maximumArchiveBytes = 268435456;
+
+async function readVendorArchive(response) {
+  if (!response.ok || Number(response.headers.get('content-length') ?? 0) > maximumArchiveBytes)
+    throw new Error('Vendor archive unavailable');
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('Vendor archive unavailable');
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      size += next.value.byteLength;
+      if (size > maximumArchiveBytes) throw new Error('Vendor archive exceeds bound');
+      chunks.push(next.value);
+    }
+    return Buffer.concat(chunks);
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+}
+
+async function downloadVendorArchive(release) {
+  const releaseUrl = 'https://api.github.com/repos/router-for-me/CLIProxyAPI/releases';
+  const downloadUrl = `https://github.com/router-for-me/CLIProxyAPI/releases/download/v${oauthProxyLibraryRelease.version}/${release.name}`;
+  try {
+    const response = await fetch(downloadUrl, { signal: AbortSignal.timeout(60000) });
+    if (!fallbackStatuses.has(response.status)) return await readVendorArchive(response);
+    await response.body?.cancel();
+  } catch (error) {
+    if (!canUseAlternateDownload(error)) throw error;
+  }
+
+  try {
+    // The release router and asset API must produce the same pinned archive.
+    const metadata = await fetch(`${releaseUrl}/tags/v${oauthProxyLibraryRelease.version}`,
+      { signal: AbortSignal.timeout(30000), headers: { Accept: 'application/vnd.github+json' } });
+    if (!metadata.ok) throw new Error('Vendor archive unavailable');
+    const text = await metadata.text();
+    if (Buffer.byteLength(text) > 1048576) throw new Error('Bounded vendor release metadata required');
+    const assets = JSON.parse(text).assets;
+    const matches = Array.isArray(assets) ? assets.filter(asset => asset.name === release.name) : [];
+    if (matches.length !== 1 || !Number.isSafeInteger(matches[0].id) || matches[0].id <= 0 ||
+        matches[0].browser_download_url !== downloadUrl || !Number.isSafeInteger(matches[0].size) ||
+        matches[0].size <= 0 || matches[0].size > maximumArchiveBytes) throw new Error('Pinned vendor asset required');
+    const response = await fetch(`${releaseUrl}/assets/${matches[0].id}`,
+      { signal: AbortSignal.timeout(60000), headers: { Accept: 'application/octet-stream' } });
+    const finalUrl = new URL(response.url);
+    if (finalUrl.protocol !== 'https:' || finalUrl.username || finalUrl.password ||
+        !['api.github.com', 'release-assets.githubusercontent.com'].includes(finalUrl.hostname))
+      throw new Error('Official vendor asset transport required');
+    return await readVendorArchive(response);
+  } catch (error) {
+    if (process.platform !== 'darwin' || !canUseAlternateDownload(error)) throw error;
+    // macOS Pipeline runners can reach the official asset via system curl when
+    // Node times out. The caller still verifies the exact vendor archive hash.
+    const { stdout } = await promisify(execFile)('/usr/bin/curl', [
+      '--disable', '--fail', '--silent', '--show-error', '--location', '--proto', '=https',
+      '--proto-redir', '=https', '--max-redirs', '5', '--connect-timeout', '10', '--max-time', '45',
+      '--max-filesize', String(maximumArchiveBytes), downloadUrl,
+    ], { encoding: 'buffer', timeout: 50000, maxBuffer: maximumArchiveBytes });
+    return stdout;
+  }
+}
+
 /** Dependency staging only. No build, signing, app launch, account or deployment. */
 export async function stageOAuthProxy(directory, archiveFile) {
   const release = oauthProxyLibraryRelease.archive[`${process.platform}-${process.arch}`];
@@ -30,45 +96,10 @@ export async function stageOAuthProxy(directory, archiveFile) {
     if (archiveFile) {
       if (!path.isAbsolute(archiveFile)) throw new Error('Absolute cached vendor archive required');
       const stat = fs.lstatSync(archiveFile);
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 268435456) throw new Error('Bounded vendor archive required');
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > maximumArchiveBytes) throw new Error('Bounded vendor archive required');
       archive = fs.readFileSync(archiveFile);
     } else {
-      const downloadUrl = `https://github.com/router-for-me/CLIProxyAPI/releases/download/v${oauthProxyLibraryRelease.version}/${release.name}`;
-      let response;
-      try {
-        response = await fetch(downloadUrl, { signal: AbortSignal.timeout(60000) });
-      } catch (error) {
-        if (!canUseAlternateDownload(error)) throw error;
-      }
-      // GitHub's release download router can fail while its official asset API
-      // remains available. Both transports must produce the same pinned archive.
-      if (!response || fallbackStatuses.has(response.status)) {
-        await response?.body?.cancel();
-        const metadata = await fetch(`https://api.github.com/repos/router-for-me/CLIProxyAPI/releases/tags/v${oauthProxyLibraryRelease.version}`,
-          { signal: AbortSignal.timeout(30000), headers: { Accept: 'application/vnd.github+json' } });
-        if (!metadata.ok) throw new Error('Vendor archive unavailable');
-        const text = await metadata.text();
-        if (Buffer.byteLength(text) > 1048576) throw new Error('Bounded vendor release metadata required');
-        const assets = JSON.parse(text).assets;
-        const matches = Array.isArray(assets) ? assets.filter(asset => asset.name === release.name) : [];
-        if (matches.length !== 1 || !Number.isSafeInteger(matches[0].id) || matches[0].id <= 0 ||
-            matches[0].browser_download_url !== downloadUrl || !Number.isSafeInteger(matches[0].size) ||
-            matches[0].size <= 0 || matches[0].size > 268435456) throw new Error('Pinned vendor asset required');
-        response = await fetch(`https://api.github.com/repos/router-for-me/CLIProxyAPI/releases/assets/${matches[0].id}`,
-          { signal: AbortSignal.timeout(60000), headers: { Accept: 'application/octet-stream' } });
-        const finalUrl = new URL(response.url);
-        if (finalUrl.protocol !== 'https:' || finalUrl.username || finalUrl.password ||
-            !['api.github.com', 'release-assets.githubusercontent.com'].includes(finalUrl.hostname))
-          throw new Error('Official vendor asset transport required');
-      }
-      if (!response.ok || Number(response.headers.get('content-length') ?? 0) > 268435456) throw new Error('Vendor archive unavailable');
-      const reader = response.body?.getReader(); if (!reader) throw new Error('Vendor archive unavailable');
-      const chunks = []; let size = 0;
-      try {
-        for (;;) { const next = await reader.read(); if (next.done) break;
-          size += next.value.byteLength; if (size > 268435456) throw new Error('Vendor archive exceeds bound'); chunks.push(next.value); }
-        archive = Buffer.concat(chunks);
-      } finally { await reader.cancel().catch(() => undefined); }
+      archive = await downloadVendorArchive(release);
     }
     if (hash(archive) !== release.sha256) throw new Error('Pinned vendor archive differs');
     const windows=process.platform==='win32',executableName=windows?'cli-proxy-api.exe':'cli-proxy-api';
