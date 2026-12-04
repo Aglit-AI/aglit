@@ -195,8 +195,12 @@ aglit devices register DEVICE_ID --json
 aglit devices attached --json
 ```
 
-In the Console, open a chat with the owning employee and select the device
-from the viewer's **Device** menu. Select **Take control** if prompted.
+In the Console, sign in with the Aglit account that owns the enrolled
+computer. Open a chat with the owning employee, choose the attached device
+from the viewer's **Device** menu, and select **Take control** if prompted.
+On releases with owner-only access for attached devices, other team members
+can see the computer but receive **Registered device access denied** when
+opening its attached device. A second registration does not change access.
 Confirm a live picture, tap a control, type in an empty field, and drag on a
 scrollable screen. Each action should visibly affect the phone or simulator.
 Use `aglit devices detach DEVICE_ID` to remove the assignment.
