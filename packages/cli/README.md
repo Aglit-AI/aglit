@@ -293,6 +293,10 @@ drawn by the app. Keep the window visible so the host can verify where input wil
 3. Run `aglit devices attached --json` and select the device from the viewer's
    **Device** menu. Verify the picture and input on a harmless control, such
    as a printer's status view or an empty workspace.
+4. Verify that the control app can still reach the hardware. For a Bambu printer,
+   check that Bambu Studio shows the paired printer online and displays its live
+   status. If Studio reports a connection error, restore the connection between
+   Studio and the printer on the original host before testing hardware controls.
 
 #### Customize a Device SPI registration
 
