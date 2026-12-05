@@ -81,6 +81,27 @@ function iconPins(productName) {
   const branding = packet.branding;
   return [branding.channelIcons[channel], {bytes: branding.iconBytes, sha256: branding.iconSha256}];
 }
+// This compares only the deterministic image. The containing native scanner
+// must verify Authenticode and inspect the checksum, directory entry and trailer.
+function matchesSignedImage(candidate, generated) {
+  const header = generated.readUInt32LE(0x3c);
+  const optional = header + 24;
+  const checksum = optional + 64;
+  const security = optional + 112 + 32;
+  need(generated.readUInt32LE(header) === 0x00004550 &&
+    generated.readUInt16LE(optional) === 0x20b &&
+    generated.readUInt32LE(security) === 0 && generated.readUInt32LE(security + 4) === 0);
+  if (candidate.length < security + 8) return false;
+  const start = candidate.readUInt32LE(security);
+  const size = candidate.readUInt32LE(security + 4);
+  const aligned = Math.ceil(generated.length / 8) * 8;
+  return start === aligned && size > 8 && start + size === candidate.length &&
+    candidate.subarray(generated.length, start).every(byte => byte === 0) &&
+    candidate.subarray(0, checksum).equals(generated.subarray(0, checksum)) &&
+    candidate.subarray(checksum + 4, security).equals(generated.subarray(checksum + 4, security)) &&
+    candidate.subarray(security + 8, generated.length).equals(generated.subarray(security + 8));
+}
+
 async function proveWindowsElectronInternal(input) {
   closed(input, ['candidate', 'asarHeader', 'officialExe', 'sourceLock', 'builderPatch', 'moduleSources', 'sourceCommit', 'brandingIcon', ...(input.expectedProductName===undefined?[]:['expectedProductName'])]);
   need(input.expectedProductName===undefined||['Aglit Computer Use (Dev)','Aglit Computer Use (Staging)'].includes(input.expectedProductName));
@@ -166,7 +187,7 @@ async function proveWindowsElectronInternal(input) {
     // Select only a reviewed public product identity and release number; generate
     // every resource again from official bytes, the pinned editor and source icon.
     const resedit = load('resedit/dist/index.js');
-    const candidateResources = resedit.NtExecutableResource.from(resedit.NtExecutable.from(input.candidate));
+    const candidateResources = resedit.NtExecutableResource.from(resedit.NtExecutable.from(input.candidate, {ignoreCert: true}));
     const versions = resedit.Resource.VersionInfo.fromEntries(candidateResources.entries);
     need(versions.length === 1);
     const values = versions[0].getStringValues({ lang: 1033, codepage: 1200 });
@@ -184,10 +205,10 @@ async function proveWindowsElectronInternal(input) {
       fileVersion: release, productVersion: release, iconPath: 'aglit-fixed-public-icon.ico' });
     need(reads === 2 && writes === 2 && iconReads === 1);
   }
-  need(generated.length === input.candidate.length && generated.equals(input.candidate));
+  need(generated.equals(input.candidate) || matchesSignedImage(input.candidate, generated));
   return Object.freeze({
     version: 2, kind: 'aglit-public-windows-electron-byte-proof-v2', sourceCommit: input.sourceCommit,
-    candidateBytes: generated.length, candidateSha256: sha(generated), asarHeaderBytes: input.asarHeader.length,
+    candidateBytes: input.candidate.length, candidateSha256: sha(input.candidate), asarHeaderBytes: input.asarHeader.length,
     asarHeaderSha256: headerSha256, officialMemberSha256: packet.electron.memberSha256,
     officialArchiveSha256: packet.electron.archiveSha256, sourcePacketSha256: PACKET_SHA256,
     sourceLockSha256: sha(input.sourceLock), builderPatchSha256: sha(input.builderPatch), brandingIconSha256: sha(input.brandingIcon),

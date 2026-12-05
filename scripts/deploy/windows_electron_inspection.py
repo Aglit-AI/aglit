@@ -178,12 +178,18 @@ class Container:
     def __init__(self, scanner):
         self.scanner = scanner
         self.candidate, self.asar = None, None
+        self.signature_directory = None
 
     @observed_failure('candidate-capture')
     def capture(self, stream, length):
         s = self.scanner
         s['need'](self.candidate is None and sources.packet()['electron']['memberBytes'] <= length <= sources.packet()['branding']['maximumCandidateBytes'], 'windows-electron-provenance-unavailable')
-        saved = tempfile.TemporaryFile()
+        if s['WINDOWS_DESKTOP_SIGNED']:
+            self.signature_directory = tempfile.TemporaryDirectory(prefix='aglit-release-electron-')
+            file = Path(self.signature_directory.name, 'desktop.exe')
+            saved = file.open('x+b')
+        else:
+            file, saved = None, tempfile.TemporaryFile()
         class Recorded:
             def read(self, size):
                 body = stream.read(size)
@@ -192,7 +198,7 @@ class Container:
         try:
             digest = s['scan_stream'](Recorded(), length, public_prefix=length)
             saved.flush()
-            self.candidate = (saved, length, digest)
+            self.candidate = (saved, length, digest, file)
             return digest
         except Exception:
             saved.close()
@@ -223,7 +229,7 @@ class Container:
             return
         s = self.scanner
         s['need'](self.asar is not None, 'windows-electron-provenance-unavailable')
-        candidate, length, digest = self.candidate
+        candidate, length, digest, file = self.candidate
         retained, asar_length, _asar_digest = self.asar
         before = os.fstat(candidate.fileno())
         frames, context = sources.prepare_request(candidate, length, io.BytesIO(retained), asar_length,
@@ -232,6 +238,7 @@ class Container:
         if s['WINDOWS_ELECTRON_CHANNEL'] is None:
             s['WINDOWS_ELECTRON_CHANNEL'] = Channel(s['SOURCE_COMMIT'], s['need'])
         s['WINDOWS_ELECTRON_CHANNEL'].prove(frames, context, digest)
+        s['inspect_windows_electron_signature'](candidate, length, file)
         after = os.fstat(candidate.fileno())
         s['need']((before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) ==
                (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns), 'windows-electron-provenance-unavailable')
@@ -239,3 +246,5 @@ class Container:
     def close(self):
         if self.candidate is not None:
             self.candidate[0].close()
+        if self.signature_directory is not None:
+            self.signature_directory.cleanup()
