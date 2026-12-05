@@ -22,7 +22,13 @@ export class HostedRelayState {
     }
     if (probe || path === '/connect') {
       const nonce = request.headers.get('x-aglit-relay-nonce');
-      if (!nonce || !/^[A-Za-z0-9_-]{32}$/.test(nonce)) return new Response(null, { status: 400 });
+      // Installed Desktop probes use the managed-device UUID nonce. The WebSocket
+      // connector still uses a 24-byte base64url nonce.
+      const legacyProbeNonce = probe && nonce !== null &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(nonce);
+      if (!nonce || (!/^[A-Za-z0-9_-]{32}$/.test(nonce) && !legacyProbeNonce)) {
+        return new Response(null, { status: 400 });
+      }
       return this.state.blockConcurrencyWhile(async () => {
         if (!await this.hasEnrollment(ownerUserId, fingerprint)) return new Response(null, { status: 428 });
         const [desktop] = this.state.getWebSockets('desktop');
