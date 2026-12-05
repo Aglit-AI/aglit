@@ -93,7 +93,12 @@ function compactNativeApprovalPayload(
   return compact;
 }
 
-function compactSignedNativePayload(input: Record<string, unknown>, bodyBudget = 512, nameBudget = 192): Record<string, unknown> {
+function compactSignedNativePayload(
+  input: Record<string, unknown>,
+  bodyBudget = 512,
+  nameBudget = 192,
+  keepTodoProof = true
+): Record<string, unknown> {
   const compact = { ...input };
   for (const key of ['body', 'title', 'taskName', 'toolName', 'displayName', 'actionLabel']) {
     const value = compact[key];
@@ -110,10 +115,17 @@ function compactSignedNativePayload(input: Record<string, unknown>, bodyBudget =
   delete compact.toolReason;
   delete compact.approvalRequest;
   if (typeof compact.imageUrl === 'string') {
-    // Keep one encrypted image capability. Full audit links remain in the chat.
     delete compact.approvalImage;
-    delete compact.proofImageUrl;
     delete compact.thumbnailUrl;
+    // The capability is temporary. A verified todo tap can load the saved
+    // proof through the original chat even if iOS skipped the attachment.
+    const employeeId = readNotificationString(compact.employeeId);
+    const sessionId = readNotificationString(compact.sessionId);
+    const todoProof = keepTodoProof && compact.type === 'todo_completed' && employeeId && sessionId
+      ? notificationProofAssetUri(compact.proofImageUrl, { employeeId, sessionId })
+      : undefined;
+    if (todoProof) compact.proofImageUrl = todoProof;
+    else delete compact.proofImageUrl;
   }
   return compact;
 }
@@ -1674,8 +1686,8 @@ export class PushNotificationService {
               // Leave headroom for provider-specific APS/FCM framing, including RSA proof.
               if (Buffer.byteLength(JSON.stringify(nativePayload), 'utf8') > 3800) {
                 const encryptionPublicKey = device.encryptionPublicKey;
-                const encryptSmaller = (bodyBudget: number, keepSpec: boolean) => {
-                  const smaller = compactSignedNativePayload(deviceSensitivePayload, bodyBudget, 64);
+                const encryptSmaller = (bodyBudget: number, keepSpec: boolean, keepTodoProof = true) => {
+                  const smaller = compactSignedNativePayload(deviceSensitivePayload, bodyBudget, 64, keepTodoProof);
                   for (const key of ['taskName', 'displayName', 'actionLabel', 'agentName', 'taskTicketId', 'toolReason', 'approvalRequest']) delete smaller[key];
                   if (!keepSpec) delete smaller.notificationSpec;
                   return {
@@ -1696,6 +1708,12 @@ export class PushNotificationService {
                     nativePayload = encryptSmaller(bodyBudget, keepSpec);
                     if (Buffer.byteLength(JSON.stringify(nativePayload), 'utf8') <= 3800) break fit;
                   }
+                }
+                if (payload.type === 'todo_completed' &&
+                    Buffer.byteLength(JSON.stringify(nativePayload), 'utf8') > 3800) {
+                  // Keep the encrypted attachment and chat route when the
+                  // additional saved proof reference will not fit.
+                  nativePayload = encryptSmaller(128, false, false);
                 }
               }
               if (Buffer.byteLength(JSON.stringify(nativePayload), 'utf8') > 3800) {

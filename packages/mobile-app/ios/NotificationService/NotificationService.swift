@@ -115,6 +115,9 @@ class NotificationService: UNNotificationServiceExtension {
             handler(unavailableContent())
             return
         }
+        if notificationImageUrl(from: presented.userInfo) != nil {
+            recordStage(presented.attachments.isEmpty ? "proof_image_missing" : "proof_image_attached")
+        }
         recordStage("delivered_content")
         handler(presented)
     }
