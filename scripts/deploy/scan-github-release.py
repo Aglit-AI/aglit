@@ -1472,14 +1472,15 @@ def scan_windows_desktop_pe(stream, length, public_prefix, public_ranges, *, pro
     # copy, and bind any redaction to the actual native signer's certificate.
     with tempfile.TemporaryDirectory(prefix='aglit-release-pe-') as temporary:
         file = pathlib.Path(temporary, 'member.exe')
-        with file.open('x+b') as held:
+        with file.open('xb') as held:
             copied = 0
             while chunk := stream.read(1024 * 1024):
                 copied += len(chunk)
                 need(copied <= length, 'entry-size')
                 held.write(chunk)
             need(copied == length, 'entry-size')
-            held.flush()
+        # WinVerifyTrust requires the writer to be closed even when flushed.
+        with file.open('rb') as held:
             table = pe_certificate_table(held, length)
             if proven_copy:
                 need(table is not None and public_prefix == table[0], 'windows-publisher')
