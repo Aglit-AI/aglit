@@ -1,5 +1,4 @@
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import net from 'node:net';
 import path from 'node:path';
@@ -10,10 +9,7 @@ import { privateStreamFrames } from '../remote/private-stream-frames';
 export async function mapWindowsProject(stream: Duplex, share: string, user: string, password: string) {
   if (!/^[a-f0-9-]{36}$/.test(share) || user !== 'projectmember' || !/^[a-f0-9]{64}$/.test(password)) throw Error('Invalid project session');
   if (process.platform !== 'win32') throw Error('Windows SMB mapping required');
-  // Windows keys SMB sessions by server address, even on different TCP ports.
-  // Give each tunnel its own loopback server so project credentials stay separate.
-  const [a, b, c] = randomBytes(3);
-  const host = `127.${1 + a % 254}.${b}.${1 + c % 254}`;
+  const host = '127.0.0.1';
   let connection: net.Socket | undefined;
   const server = net.createServer(socket => {
     if (connection) { socket.destroy(); return; }
