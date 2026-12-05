@@ -93,17 +93,71 @@ export function resolveReviewFeedbackLine(files: readonly { path: string; patch?
   return match;
 }
 
-async function github<T>(endpoint: string): Promise<T> {
-  const { stdout } = await run('gh', ['api', '--hostname', 'github.com', endpoint], {
-    ...options, cwd: homedir(), env: { ...process.env, GH_PROMPT_DISABLED: '1' },
+class PublicGitHubResponseError extends Error {
+  constructor(readonly status: number) {
+    super(status === 404
+      ? 'GitHub could not find the public repository or review data. Sign in to GitHub CLI to review private repositories.'
+      : 'GitHub returned HTTP ' + status + ' while reading public review data.');
+  }
+}
+
+async function readPublicGitHub<T>(endpoint: string): Promise<T> {
+  const base = 'https://api.github.com';
+  const url = new URL(endpoint, base);
+  if (url.origin !== base || !url.pathname.startsWith('/repos/')) {
+    throw Error('A GitHub repository endpoint is required.');
+  }
+
+  const response = await fetch(url, {
+    headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Aglit' },
+    redirect: 'error',
+    signal: AbortSignal.timeout(options.timeout),
   });
-  return JSON.parse(stdout) as T;
+  if (!response.ok || !response.body) {
+    await response.body?.cancel();
+    throw new PublicGitHubResponseError(response.status);
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > options.maxBuffer) throw Error('GitHub review response exceeded the size limit.');
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  return JSON.parse(Buffer.concat(chunks, size).toString('utf8')) as T;
+}
+
+async function github<T>(endpoint: string): Promise<T> {
+  try {
+    const { stdout } = await run('gh', ['api', '--hostname', 'github.com', endpoint], {
+      ...options, cwd: homedir(), env: { ...process.env, GH_PROMPT_DISABLED: '1' },
+    });
+    return JSON.parse(stdout) as T;
+  } catch (error) {
+    const cliError = error as { code?: unknown; stderr?: unknown };
+    // If the CLI could not make a request, GitHub can still serve public data.
+    if (cliError.code === 'ENOENT' ||
+      typeof cliError.stderr === 'string' && /^To get started with GitHub CLI, please run:\s+gh auth login\b/m.test(cliError.stderr)) {
+      return readPublicGitHub<T>(endpoint);
+    }
+    throw error;
+  }
 }
 
 async function readGitHubBranch(root: string, branch: string) {
   const result = await github<{ name: string; commit: { sha: string } }>(`${root}/branches/${encodeURIComponent(branch)}`)
     .catch(error => {
-      if (typeof error?.stderr === 'string' && /HTTP 404\b/.test(error.stderr)) return;
+      if (error instanceof PublicGitHubResponseError && error.status === 404 ||
+          typeof error?.stderr === 'string' && /HTTP 404\b/.test(error.stderr)) return;
       throw error;
     });
   return result?.name === branch ? result.commit : undefined;
