@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { createHash, randomUUID } from 'crypto';
 import { execFile } from 'child_process';
+import { resolveWindowsProcessHelper } from '@aglit-ai/runtime-api/node/approvals/native-mcp-durable-json';
 import { PathManager } from '../../utils/path-manager';
 
 export interface NativeMcpOwner {
@@ -62,11 +63,8 @@ type MeasuredWindowsImage = WindowsImage & { sha256: string; magic: string };
 async function windowsChildFacts(pid: number, measure: true): Promise<MeasuredWindowsImage>;
 async function windowsChildFacts(pid: number): Promise<WindowsImage>;
 async function windowsChildFacts(pid: number, measure = false): Promise<WindowsImage | MeasuredWindowsImage> {
-  const helper = PathManager.getRuntimePath(
-    'dist-electron', 'desktop-app', 'electron', 'pipeline-resources', 'WindowsProcessHelper.exe'
-  );
-  const stat = await fs.promises.lstat(helper);
-  if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Bundled Windows process helper required');
+  const helper = resolveWindowsProcessHelper(PathManager.getCanonicalRuntimeRootOrThrow());
+  if (!helper) throw new Error('Bundled Windows process helper required');
   const text = await processQuery(helper, [measure ? 'measure-image' : 'image', String(pid)],
     { SystemRoot: process.env.SystemRoot }, measure ? 15_000 : 3_000);
   const facts: unknown = JSON.parse(text);

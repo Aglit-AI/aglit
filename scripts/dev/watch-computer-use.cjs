@@ -86,6 +86,10 @@ if(values['inspect-profile']){
 }else startWatcher();
 function startWatcher(){
 const {readDevelopmentInputs}=require(path.join(source,'scripts/dev/development-source-inputs.cjs'));
+const {developmentSourceRevisionFile,publishDevelopmentSourceRevision}=require('./publish-development-source-revision.cjs');
+const gitDirectory=path.join(source,'.git');
+const ownsGitCheckout=fs.lstatSync(gitDirectory,{throwIfNoEntry:false})?.isDirectory()===true;
+const sourceRevisionPath=path.join(source,developmentSourceRevisionFile);
 let pending=true,running=false,closing=false,timer,launcher;
 let lastVerifiedWindowMode=null;
 // Local Dev always follows source changes: each change builds a candidate
@@ -174,6 +178,7 @@ function inputHashes(inputs,base=source){
  // Compiler scripts and schemas are control inputs, although esbuild does not
  // list its own configuration in the application import graph.
  for(const relative of ['packages/desktop-app/scripts','packages/desktop-app/shared','packages/desktop-app/api/src','packages/pipeline-app/src','packages/pipeline-app/scripts','packages/types/schema'])scan(path.join(base,relative));
+ if(!ownsGitCheckout)files.add(path.join(base,developmentSourceRevisionFile));
  files.add(__filename);files.add(path.join(base,'scripts/dev/computer-use-generation-slots.cjs'));files.add(path.join(base,'scripts/dev/run-computer-use.cjs'));files.add(path.join(base,'scripts/dev/native-source-module-loader.cjs'));files.add(path.join(base,'scripts/dev/shared-stack-prerequisites.cjs'));
  return Object.fromEntries([...files].sort().map(file=>[file,fileHash(file)]));
 }
@@ -220,6 +225,7 @@ const runtimeLoadedPackage=file=>{
 };
 function affectsGeneration(file){
  if(workingTreeFailed)return true;
+ if(!ownsGitCheckout&&path.normalize(file)===sourceRevisionPath)return true;
  if(!servingInputs&&!buildingInputs)return true;
  const normalized=path.normalize(file);
  if(servingInputs?.has(normalized)||buildingInputs?.has(normalized))return true;
@@ -638,10 +644,23 @@ async function rebuild(){
 }
 // Renderer changes remain on Vite Fast Refresh; server/native changes compile before normal reload.
 const roots=[...prerequisiteRoots,'packages/pipeline-app/src','scripts/dev','packages/desktop-app/api','packages/desktop-app/electron','packages/desktop-app/shared','packages/desktop-app/scripts','packages/runtime-api','packages/crypto/src','packages/types/src','packages/types/schema','packages/public-api-client/src','packages/sdk/src','packages/host-setup-shared/src'];
-const watcher=require('chokidar').watch(roots.map(p=>path.join(source,p)),{ignoreInitial:true,ignored:p=>/(?:^|[/\\])(?:node_modules|dist|generated|\.git)(?:[/\\]|$)/.test(p)});
+const chokidar=require('chokidar');
+const watchedPaths=roots.map(p=>path.join(source,p));
+if(!ownsGitCheckout)watchedPaths.push(sourceRevisionPath);
+const watcher=chokidar.watch(watchedPaths,{ignoreInitial:true,ignored:p=>/(?:^|[/\\])(?:node_modules|dist|generated|\.git)(?:[/\\]|$)/.test(p)});
+const publishSourceRevision=()=>{
+ try{publishDevelopmentSourceRevision(source);}
+ catch(error){log('Unable to share Dev source revision: '+error.message);}
+};
+const gitWatcher=ownsGitCheckout&&!values.once
+ ? chokidar.watch(['HEAD','refs/heads','packed-refs'].map(p=>path.join(gitDirectory,p)),{ignoreInitial:true,ignored:p=>p.endsWith('.lock')})
+ : undefined;
+gitWatcher?.on('all',publishSourceRevision);
+gitWatcher?.on('error',error=>log('Source revision watcher error: '+error.message));
+if(ownsGitCheckout)publishSourceRevision();
 watcher.on('all',(event,file)=>{if(!['add','change','unlink'].includes(event))return;if(running){changedDuringBuild.add(file);return;}if(!affectsGeneration(file)){if(isPrerequisiteOnly(file))return;log('Unused source; keeping running app: '+path.relative(source,file));return;}if(!workingTreeFailed&&unchanged(file))return;if(!nativeReloadRequested){log('Explicit native reload required; running app preserved: '+path.relative(source,file));return;}log(event+' '+path.relative(source,file));pendingFiles.add(file);pending=true;scheduleRebuild();});
 watcher.on('error',e=>log('Watch error: '+e.message));
-async function stopObserving(){closing=true;clearTimeout(timer);await watcher.close();launcher?.unref();log('Watcher stopped; running app preserved');}
+async function stopObserving(){closing=true;clearTimeout(timer);await Promise.all([watcher.close(),gitWatcher?.close()]);launcher?.unref();log('Watcher stopped; running app preserved');}
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,stopObserving);
 // The project page's "Rebuild Dev" asks for a fresh attempt of both trees.
 if(!values.once)process.on('SIGUSR2',()=>{if(closing)return;failedCommittedSource=null;nativeReloadRequested=true;pending=true;manualRebuildPending=true;log('Rebuild requested');if(!running)scheduleRebuild();});
