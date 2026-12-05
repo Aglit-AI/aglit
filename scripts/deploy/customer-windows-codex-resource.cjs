@@ -41,7 +41,20 @@ function admit({root,source,file}){
  const verify=target=>{const proof=custody.admitWindowsArtifactFiles([target])[0];if(proof.bytes!==expected.bytes||proof.sha256!==expected.sha256)fail();return proof;};
  const before=verify(file);
  const env={...process.env};for(const name of Object.keys(env))if(name.toLowerCase()==='psmodulepath')delete env[name];
- const result=execFileSync(path.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',inspect],{input:JSON.stringify({file,version:expected.version}),encoding:'utf8',windowsHide:true,timeout:180000,maxBuffer:4096,env});
+ const inspectInstaller=()=>execFileSync(path.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',inspect],{input:JSON.stringify({file,version:expected.version}),encoding:'utf8',windowsHide:true,timeout:180000,maxBuffer:4096,env});
+ let result;
+ try { result=inspectInstaller(); }
+ catch(error){
+  if(error.code!=='ETIMEDOUT')throw error;
+  // A Windows trust lookup can time out under runner load. Retry the same
+  // read-only inspection only while the pinned installer is still the same file.
+  if(verify(file).identity!==before.identity)fail();
+  try { result=inspectInstaller(); }
+  catch(retryError){
+   if(retryError.code!=='ETIMEDOUT')throw retryError;
+   throw Error('Timed out checking the pinned Windows Codex installer signature and manifest twice',{cause:retryError});
+  }
+ }
  const after=verify(file);if(result!=='reviewed'||before.identity!==after.identity)fail();
  return Object.freeze({file,resourceName,bytes:expected.bytes,sha256:expected.sha256,verify(target=file){return verify(target);}});
 }
