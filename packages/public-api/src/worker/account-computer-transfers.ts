@@ -128,13 +128,19 @@ export class AccountComputerTransfers {
       sql.exec('UPDATE account_teams SET definition=? WHERE team_id=?', JSON.stringify(source), sourceTeamId);
       sql.exec('UPDATE account_teams SET definition=? WHERE team_id=?', JSON.stringify(target), targetTeamId);
       sql.exec('UPDATE account_team_devices SET team_id=? WHERE team_id=? AND device_id=?', targetTeamId, sourceTeamId, deviceId);
-      sql.exec('INSERT INTO account_computer_transfer_owners(device_id,owner_id,fingerprint) VALUES (?,?,?) ON CONFLICT(device_id) DO UPDATE SET owner_id=excluded.owner_id,fingerprint=excluded.fingerprint',
-        deviceId, targetOwnerId, fingerprint);
+      this.assignEnrollmentOwner(deviceId, targetOwnerId, fingerprint);
       record.status = 'approved';
       sql.exec('UPDATE account_computer_transfer_requests SET record=?,expires_at=? WHERE request_id=?',
         JSON.stringify(record), now + RECEIPT_MS, input.requestId);
       return receipt(record);
     });
+  }
+
+  /** Called in the caller's directory transaction, after checking the original enrollment. */
+  assignEnrollmentOwner(deviceId: string, ownerId: string, fingerprint: string) {
+    this.database().exec(
+      'INSERT INTO account_computer_transfer_owners(device_id,owner_id,fingerprint) VALUES (?,?,?) ON CONFLICT(device_id) DO UPDATE SET owner_id=excluded.owner_id,fingerprint=excluded.fingerprint',
+      deviceId, ownerId, fingerprint);
   }
 
   mayUseIdentity(deviceId: string, ownerId: string, fingerprint?: string): boolean {

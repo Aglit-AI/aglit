@@ -9,6 +9,7 @@ import type { TeamDefinition } from './team-access-catalog';
 import type { TeamAccessDurableObject } from './team-access-durable-object';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { accountTeamDirectory, teamDefinition } from './team-access-catalog';
+import { applyTeamOwnershipOperation, requireNoOwnershipCommit, syncTeamOwner, type TeamOwnershipInput } from './team-ownership-policy';
 import {
   GENERATED_EMPLOYEE_NAMES,
   OPENAI_CODEX_REALTIME_VOICES,
@@ -144,6 +145,7 @@ export type TeamPolicy = {
   invitationRequests?: TeamInvitationRequest[];
   accessRevision?: number;
   roleVersion?: 1;
+  ownershipVersion?: number;
   inviteLink?: TeamInviteLinkPolicy;
   /** Retired persisted fields, removed on the next policy operation. */
   accessMigration?: { completedAt: string; completedBy: string };
@@ -180,6 +182,7 @@ export type TeamOperation = {
     | 'request_invite_link'
     | 'apply_invite_link'
     | 'retire'
+    | 'ownership_transfer'
     | 'leave'
     | 'decline'
     | 'invite'
@@ -197,6 +200,7 @@ export type TeamOperation = {
   reason?: string;
   requestId?: string;
   inviteLink?: TeamInviteLinkUpdate;
+  ownership?: TeamOwnershipInput;
   allowInviteLink?: boolean;
   actorUserId?: string;
   deviceId?: string;
@@ -235,7 +239,7 @@ function migrateTeamRoles(policy: TeamPolicy): boolean {
   return changed;
 }
 
-const hasAcceptedTeamAccess = (member: TeamMember | undefined): boolean =>
+export const hasAcceptedTeamAccess = (member: TeamMember | undefined): boolean =>
   member?.status === 'accepted' && !Object.hasOwn(member, 'legacyAccess');
 
 function normalizeInviteLinkPatterns(values: unknown): string[] {
@@ -325,6 +329,7 @@ export function initialTeamPolicy(team: TeamDefinition): TeamPolicy {
     members: team.initialAdmins.map(email => ({ email, role: 'team_admin', status: 'accepted' })),
     accessRevision: 0,
     roleVersion: 1,
+    ...(team.ownership ? { ownershipVersion: team.ownership.version } : {}),
   };
 }
 export function applyTeamOperation(
@@ -342,6 +347,8 @@ export function applyTeamOperation(
     ...((op.action === 'preview_invitation' || op.action === 'accept') ? {
       administratorEmail: policy.members.find(entry => entry.email === member?.invitedBy &&
         hasAcceptedTeamAccess(entry) && entry.role === 'team_admin')?.email ??
+        policy.members.find(entry => entry.email === team.ownership?.ownerEmail &&
+          hasAcceptedTeamAccess(entry) && entry.role === 'team_admin')?.email ??
         policy.members.find(entry => hasAcceptedTeamAccess(entry) && entry.role === 'team_admin')?.email,
     } : {}),
     teamId: team.teamId,
@@ -642,6 +649,7 @@ export function applyTeamOperation(
     return policy;
   }
   if (op.action === 'revoke') {
+    if (team.initialAdmins.includes(value)) throw new TeamPolicyError('The team owner must remain an administrator', 409);
     if (value === email) throw new TeamPolicyError('Team administrators cannot leave their team');
     if (
       target?.role === 'team_admin' &&
@@ -1020,9 +1028,26 @@ export class TeamAccessState {
             previousPolicy: JSON.parse(previousPolicy), nextPolicy: structuredClone(policy),
           });
         }
+        if (!policy.retiredBy && syncTeamOwner(policy, body.team)) {
+          assertTeamScope(policy, body.team);
+          await transaction.put('policy', policy);
+          await transaction.put(`access-audit:v1:${crypto.randomUUID()}`, {
+            action: 'transfer_ownership', actor: body.team.ownership!.ownerEmail, at: new Date().toISOString(),
+            previousPolicy: previousPolicy ? JSON.parse(previousPolicy) : null, nextPolicy: structuredClone(policy),
+          });
+        }
+        if (body.operation.action === 'ownership_transfer') {
+          assertTeamScope(policy, body.team);
+          if (!body.operation.ownership || body.operation.email !== body.operation.ownership.actor.email)
+            throw new TeamPolicyError('Authenticated account required');
+          return Response.json(await applyTeamOwnershipOperation(transaction, policy, body.team, body.operation.ownership));
+        }
+        await requireNoOwnershipCommit(transaction, body.team, body.operation.action, normalizedEmail(body.operation.email),
+          body.operation.value === undefined ? undefined : normalizedEmail(body.operation.value));
         if (body.operation.action === 'retire') {
           const email = normalizedEmail(body.operation.email);
-          if (!body.operation.actorUserId) throw new TeamPolicyError('Authenticated administrator required');
+          if (!body.operation.actorUserId || body.operation.actorUserId !== body.team.ownerUserId)
+            throw new TeamPolicyError('Only the team owner can delete it');
           if (policy.retiredBy === email) return Response.json({ retired: true });
           const view = applyTeamOperation(policy, body.team, { action: 'view', email }) as TeamPolicyView;
           if (!view.canManage) throw new TeamPolicyError('Accepted team administrator required');

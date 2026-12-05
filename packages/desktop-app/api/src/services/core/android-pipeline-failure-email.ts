@@ -57,6 +57,7 @@ export async function sendAndroidPipelineFailureEmail(
     'Open the Pipeline to inspect the failed attempt and any retries.',
     link.href,
   ].join('\r\n');
+  const { postGmailMessage } = await import('../chat/invitation-email-sender');
   // Only claim once ready to dispatch. A missing grant must not consume the alert.
   await mkdir(directory, { recursive: true, mode: 0o700 });
   try {
@@ -67,13 +68,7 @@ export async function sendAndroidPipelineFailureEmail(
   }
 
   // Hold the receipt when Gmail's response is lost. A retry must never duplicate an accepted send.
-  const response = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
-    method: 'POST',
-    redirect: 'error',
-    headers: { Authorization: 'Bearer ' + sender.accessToken, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ raw: Buffer.from(message, 'utf8').toString('base64url') }),
-    signal: AbortSignal.timeout(15000),
-  }).catch(async () => {
+  const response = await postGmailMessage(sender.accessToken, message, 15_000).catch(async () => {
     await writeFile(receipt, JSON.stringify({ ...record, status: 'unconfirmed' }));
     throw new Error('Gmail did not confirm the Pipeline alert.');
   });

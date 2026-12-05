@@ -6,6 +6,7 @@ import { matchManagedDeviceRealtimeAuthRoute } from "./realtime-handlers";
 import type { RemoteRouteInputs } from "./request-scope";
 import type { RemotePrincipal } from "./authorized-context";
 import type { AuthenticatedUser } from "./contracts";
+import type { SessionPrincipal } from "../../services/authorization-service";
 
 /** Machine credentials are terminal and retain the exact capability they verified. */
 export const authenticateRemotePublisher = async (
@@ -111,6 +112,7 @@ export const authenticateRemotePrincipal = async (
   const auth = c.get("authContext") as
     | {
         source?: string;
+        principal?: SessionPrincipal;
         isImpersonating?: boolean;
         actor?: { id: string; email: string };
         subject?: { id: string; email: string };
@@ -176,5 +178,7 @@ export const authenticateRemotePrincipal = async (
         : "session",
     transport,
     csrfValidated,
+    ...(auth.source === "session" && typeof auth.principal === "object"
+      ? { sessionComputerId: auth.principal.computerId } : {}),
   };
 };

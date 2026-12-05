@@ -1,5 +1,6 @@
 'use strict';
 const contract = require('./npm-runtime-contract.cjs');
+const qualificationUnavailable = contract.diagnosticCode('QUALIFICATION_UNAVAILABLE');
 const need = (value, message) => { if (!value) throw Object.assign(Error(message), {code:message}); };
 const registry = 'https://registry.npmjs.org/';
 // Registry transport can fail briefly while a qualified immutable release remains valid.
@@ -52,24 +53,24 @@ async function qualifiedVersion(platform, selector, {requireArchives = false} = 
   const selected = await manifest(selector);
   need(selected, 'NPM_RUNTIME_CHANNEL_UNAVAILABLE');
   const attestation = await manifest(selected.version + '.qualification');
-  need(attestation, 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE');
-  need(attestation.os?.length === 1 && attestation.os[0] === (platform === 'mac' ? 'darwin' : 'win32') && attestation.cpu?.length === 1 && attestation.cpu[0] === (platform === 'mac' ? 'arm64' : 'x64'), 'NPM_RUNTIME_QUALIFICATION_PLATFORM');
+  need(attestation, qualificationUnavailable);
+  need(attestation.os?.length === 1 && attestation.os[0] === (platform === 'mac' ? 'darwin' : 'win32') && attestation.cpu?.length === 1 && attestation.cpu[0] === (platform === 'mac' ? 'arm64' : 'x64'), contract.diagnosticCode('QUALIFICATION_PLATFORM'));
   const proof = contract.qualification(attestation.aglitRuntimeQualification);
   need(proof.platform === platform && proof.runtimeVersion === selected.version && proof.packages.at(-1).integrity === selected.dist.integrity, 'NPM_RUNTIME_QUALIFICATION_DIFFERS');
-  need(contract.environmentName(selected.aglitDesktopEnvironment) === contract.environmentName(proof.aglitDesktopEnvironment), 'NPM_RUNTIME_QUALIFICATION_ENVIRONMENT');
+  need(contract.environmentName(selected.aglitDesktopEnvironment) === contract.environmentName(proof.aglitDesktopEnvironment), contract.diagnosticCode('QUALIFICATION_ENVIRONMENT'));
   const name = '@aglit-ai/desktop-runtime-' + contract.platformKey(platform);
   need(selected.os?.length === 1 && selected.os[0] === (platform === 'mac' ? 'darwin' : 'win32') && selected.cpu?.length === 1 && selected.cpu[0] === (platform === 'mac' ? 'arm64' : 'x64') && selected.dependencies && Object.keys(selected.dependencies).length === proof.packages.length - 1, 'NPM_RUNTIME_PLATFORM_GRAPH');
   const parts = await Promise.allSettled(proof.packages.slice(0, -1).map(item => manifest(item.version)));
   for (const [index, result] of parts.entries()) {
     if (contract.isStagingBuildCustody(proof.inspection.kind) && result.status === 'fulfilled' && result.value === null)
-      need(false, 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE');
+      need(false, qualificationUnavailable);
     need(result.status === 'fulfilled' && result.value && result.value.version === proof.packages[index].version && result.value.dist.integrity === proof.packages[index].integrity && !Object.keys(result.value.dependencies || {}).length, 'NPM_RUNTIME_PART_UNAVAILABLE');
     need(result.value.os?.length === 1 && result.value.os[0] === selected.os[0] && result.value.cpu?.length === 1 && result.value.cpu[0] === selected.cpu[0], 'NPM_RUNTIME_PART_PLATFORM');
     need(selected.dependencies[name + '-part-' + String(index).padStart(2, '0')] === 'npm:@aglit-ai/cli@' + result.value.version, 'NPM_RUNTIME_PART_ALIAS');
   }
   if (requireArchives) {
     const availability = await Promise.all([selected, attestation, ...parts.map(result => result.value)].map(value => archiveAvailable(value)));
-    need(availability.every(Boolean), 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE');
+    need(availability.every(Boolean), qualificationUnavailable);
   }
   return {platform, ...(proof.aglitDesktopEnvironment ? {aglitDesktopEnvironment:proof.aglitDesktopEnvironment} : {}), version: proof.inspection.version, sourceCommit: proof.sourceCommit, runtimeVersion: selected.version, archiveSha256: proof.archive.sha256, qualificationIntegrity: attestation.dist.integrity,
     ...(contract.isStagingBuildCustody(proof.inspection.kind) ? {stagingBuildCustody: true} : {})};
@@ -78,7 +79,7 @@ async function ready(platform, channel, identity) {
   const value = await qualifiedVersion(platform, contract.runtimeTag(platform, channel, identity));
   need(!value.stagingBuildCustody, 'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
   need(contract.environmentName(value.aglitDesktopEnvironment) === contract.environmentName(identity), 'NPM_RUNTIME_CHANNEL_ENVIRONMENT');
-  need(!/\.staging\.[a-f0-9]{12}$/.test(value.runtimeVersion), 'NPM_RUNTIME_PRODUCTION_DISTRIBUTION_REQUIRED');
+  need(!/\.staging\.[a-f0-9]{12}$/.test(value.runtimeVersion), contract.diagnosticCode('PRODUCTION_DISTRIBUTION_REQUIRED'));
   return {...value,channel};
 }
 async function publishedInspection(platform, channel) {
@@ -110,7 +111,7 @@ async function waitForReady(read, {timeoutMs = 0, intervalMs = 15000, onWaiting}
     catch (error) {
       const missing = error?.code === 'RELEASE_RUNTIME_LATEST_NOT_QUALIFIED' &&
         Array.isArray(error.runtimeFailures) && error.runtimeFailures.length > 0 &&
-        error.runtimeFailures.every(failure => ['NPM_RUNTIME_CHANNEL_UNAVAILABLE', 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE'].includes(failure.reason));
+        error.runtimeFailures.every(failure => ['NPM_RUNTIME_CHANNEL_UNAVAILABLE', qualificationUnavailable].includes(failure.reason));
       if (!missing || Date.now() >= deadline) throw error;
       if (!reported) { onWaiting?.(error.runtimeFailures); reported = true; }
       await new Promise(resolve => setTimeout(resolve, Math.min(intervalMs, Math.max(1, deadline - Date.now()))));

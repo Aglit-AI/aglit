@@ -21,7 +21,17 @@ export type TeamDirectoryOperation =
   | { action: 'email'; email: string }
   | { action: 'save'; actor: TeamDirectoryActor; requestId: string; team: TeamDefinition; requirePersonal?: boolean }
   | { action: 'move_device'; actor: TeamDirectoryActor; sourceTeamId: string; teamId: string; deviceId: string; employeeId?: string }
-  | { action: 'index_members'; teamId: string; emails: string[]; revision: number };
+  | { action: 'index_members'; teamId: string; emails: string[]; revision: number }
+  | { action: 'transfer_ownership'; input: TeamOwnershipCommit };
+
+export type TeamOwnershipCommit = {
+  teamId: string;
+  requestId: string;
+  owner: TeamDirectoryActor;
+  recipient: TeamDirectoryActor;
+  deadline: number;
+  enrollments: { deviceId: string; fingerprint: string }[];
+};
 
 /** A discovery directory. Every device or policy read still authorizes current membership. */
 export class AccountTeamDirectory {
@@ -84,6 +94,7 @@ export class AccountTeamDirectory {
       login_personal: ['actor'], migrate_personal: ['actor', 'devices'], register_personal: ['actor', 'device'], retire: ['teamId', 'actor'], get: ['teamId'], device: ['deviceId'], email: ['email'], list: ['actor'],
       save: ['actor', 'requestId', 'team', 'requirePersonal'], move_device: ['actor', 'sourceTeamId', 'teamId', 'deviceId', 'employeeId'],
       invitation: ['invitationId'], index_members: ['teamId', 'emails', 'revision'], rename: ['actor', 'teamId', 'teamName', 'expectedTeamName'],
+      transfer_ownership: ['input'],
     };
     if (!operation || typeof operation !== 'object' || !Object.hasOwn(fields, operation.action) ||
         Object.keys(operation).some(key => key !== 'action' && !fields[operation.action].includes(key)))
@@ -147,7 +158,7 @@ export class AccountTeamDirectory {
         this.ctx.storage.transactionSync(() => {
           const existing = read('SELECT definition FROM account_teams WHERE team_id = ?', teamId)[0];
           if (!existing) return;
-          if (!existing.ownerUserId) throw Error('Registered team owner required');
+          if (!existing.ownerUserId || existing.ownerUserId !== actor.userId) throw Error('Registered team owner required');
           sql.exec('INSERT INTO account_retired_team_owners(team_id,owner_id) VALUES (?,?)', teamId, existing.ownerUserId);
           sql.exec('INSERT INTO account_team_retirements(team_id,removed_by,retired_at) VALUES (?,?,?)', teamId, actor.userId, Date.now());
           sql.exec('INSERT INTO account_retired_devices(device_id,team_id) SELECT device_id,team_id FROM account_team_devices WHERE team_id = ?', teamId);
@@ -157,6 +168,41 @@ export class AccountTeamDirectory {
           sql.exec('DELETE FROM account_teams WHERE team_id = ?', teamId);
         });
         return [];
+      }
+      case 'transfer_ownership': {
+        const { teamId, requestId, owner, recipient, deadline, enrollments } = operation.input;
+        return this.ctx.storage.transactionSync(() => {
+          const source = read('SELECT definition FROM account_teams WHERE team_id = ?', teamId)[0];
+          if (source?.kind !== 'managed') return [];
+          if (source.ownerUserId === recipient.userId && source.ownership?.requestId === requestId &&
+              source.ownership.ownerEmail === recipient.email) return [source];
+          if (source.ownerUserId !== owner.userId || owner.userId === recipient.userId ||
+              !Number.isSafeInteger(deadline) || Date.now() >= deadline ||
+              enrollments.length !== source.deviceIds.length || enrollments.length > 50) return [];
+          const selected = new Map(enrollments.map(row => [row.deviceId, row.fingerprint]));
+          if (selected.size !== source.deviceIds.length || source.deviceIds.some(deviceId => !selected.has(deviceId))) return [];
+          for (const [deviceId, fingerprint] of selected) {
+            const assignment = [...sql.exec<{ team_id: string }>('SELECT team_id FROM account_team_devices WHERE device_id = ?', deviceId)];
+            if (assignment.length !== 1 || assignment[0].team_id !== teamId || !/^[a-f0-9]{64}$/.test(fingerprint) ||
+                !this.transfers.mayUseIdentity(deviceId, owner.userId, fingerprint)) return [];
+          }
+          const owned = read('SELECT definition FROM account_teams WHERE owner_user_id = ? LIMIT 101', recipient.userId);
+          if (owned.length >= 100 || owned.some(team => team.teamName.trim().toLowerCase() === source.teamName.trim().toLowerCase()))
+            return [];
+          const next: TeamDefinition = {
+            ...source,
+            ownerUserId: recipient.userId,
+            initialAdmins: [recipient.email],
+            ownership: { version: (source.ownership?.version ?? 0) + 1, requestId, ownerEmail: recipient.email },
+          };
+          // Switch the directory and reject each old enrollment in one transaction.
+          // The recipient can re-enroll each original device using its existing key.
+          for (const [deviceId, fingerprint] of selected) this.transfers.assignEnrollmentOwner(deviceId, recipient.userId, fingerprint);
+          sql.exec('UPDATE account_teams SET owner_user_id = ?, definition = ? WHERE team_id = ?',
+            recipient.userId, JSON.stringify(next), teamId);
+          sql.exec('INSERT OR IGNORE INTO account_team_people(team_id,email) VALUES (?,?)', teamId, recipient.email);
+          return [next];
+        });
       }
       case 'get': return read('SELECT definition FROM account_teams WHERE team_id = ?', operation.teamId);
       case 'invitation':
@@ -256,6 +302,9 @@ export class AccountTeamDirectory {
           const existing = [...sql.exec<{ owner_user_id: string; request_id: string; definition: string }>(
             'SELECT owner_user_id, request_id, definition FROM account_teams WHERE team_id = ?', team.teamId)][0];
           if (existing && existing.owner_user_id !== actor.userId) throw Error('Team account owner differs');
+          const registered = existing ? JSON.parse(existing.definition) as TeamDefinition : undefined;
+          if (registered?.ownership?.requestId !== team.ownership?.requestId)
+            throw Error('Team ownership changed');
           if (existing?.request_id === requestId) {
             if (existing.definition !== definition) throw Error('Team setup request identity conflict');
             return [JSON.parse(existing.definition) as TeamDefinition];

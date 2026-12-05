@@ -523,10 +523,10 @@ connected by `aglit browser setup`. An agent's terminal uses the automation
 profile, so tabs the agent opens afterwards are already signed in. Set
 `AGLIT_CONSOLE_BROWSER=automation` or `default` to choose.
 
-With no flags it opens this computer. Use `--device` for an enrolled computer,
-`--employee` for an employee’s default device view, or both flags for a
-specific device assigned to that employee. The usual device access checks
-apply to the selected target.
+With no flags it opens this computer. Use `--employee` to open an employee on
+the enrolled computer. When Desktop signs in with a computer credential,
+`--device` must match that computer. Sign in to the Console on your own device
+to switch between computers you can access.
 
 ### Access
 

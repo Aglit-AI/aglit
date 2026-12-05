@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { matchRoute, RuntimeApiEndpoint, type RuntimeApiEndpointType } from '@aglit-ai/types';
 import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registration';
-import { getVerifiedRemoteWorkerEmail } from '../routers/remote-worker-api-gate';
+import { getRestrictedTeamRole, getVerifiedRemoteWorkerEmail } from '../routers/remote-worker-api-gate';
 import { getAuthenticatedRemoteChannel } from './remote-channel-principal';
 import type { RemoteAccessRequest } from './remote-api-access-security-middleware';
 
@@ -46,9 +46,9 @@ export function sharedSimulatorDeviceIds(profile: string): ReadonlySet<string> {
   return configured;
 }
 
-export function isAuthenticatedDesktopViewer(req: RemoteAccessRequest): boolean {
+export function isAuthorizedSimulatorViewer(req: RemoteAccessRequest): boolean {
   const workerEmail = getVerifiedRemoteWorkerEmail(req);
-  return workerEmail !== null &&
+  return !getRestrictedTeamRole(req) && workerEmail !== null &&
     workerEmail === req.remoteUser?.email?.trim().toLowerCase() &&
     getAuthenticatedRemoteChannel(req)?.kind === 'viewer';
 }

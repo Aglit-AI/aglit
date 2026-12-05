@@ -35,6 +35,7 @@ x-aglit-public-api-client:
     - /_sites/context
     - /api/team/access
     - /api/team/computer-transfer
+    - /api/team/ownership-transfer
     - /api/team/retire
     - /api/team/retirement
     - /api/team/membership
@@ -919,6 +920,60 @@ paths:
         '401': { description: Human authentication required }
         '403': { description: Only a non-admin can end their own membership }
         '409': { description: Refresh the changed invitation or membership }
+  /api/team/ownership-transfer:
+    get:
+      operationId: get_team_ownership_transfer
+      summary: Read a team ownership offer as its current owner or recipient
+      parameters:
+        - name: teamId
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        '200':
+          description: The current offer visible to this account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TeamOwnershipTransferResponse' }
+        '400': { description: Invalid team selector }
+        '401': { description: Sign-in required }
+        '403': { description: A human account with access to this team is required }
+    post:
+      operationId: manage_team_ownership_transfer
+      summary: Offer, accept, decline or cancel a team ownership transfer
+      description: The current owner may offer ownership to an accepted member. The recipient must accept from their own human session. Registered computers must enroll under the new owner after acceptance.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [action, teamId, recipientEmail, expectedRevision]
+                  properties:
+                    action: { type: string, const: offer }
+                    teamId: { type: string, minLength: 1, maxLength: 128 }
+                    recipientEmail: { type: string, format: email, maxLength: 254 }
+                    expectedRevision: { type: integer, minimum: 0 }
+                - type: object
+                  additionalProperties: false
+                  required: [action, teamId, requestId]
+                  properties:
+                    action: { type: string, enum: [accept, decline, cancel] }
+                    teamId: { type: string, minLength: 1, maxLength: 128 }
+                    requestId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The current ownership transfer status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TeamOwnershipTransferResponse' }
+        '400': { description: Invalid transfer details }
+        '401': { description: Sign-in required }
+        '403': { description: Only the verified owner or named recipient can perform this action }
+        '409': { description: Membership, ownership or enrolled computers changed, or the recipient has a conflicting team name }
+        '503': { description: Transfer state is temporarily unavailable }
   /api/team/computer-transfer:
     post:
       operationId: transfer_team_computer
@@ -6877,6 +6932,27 @@ components:
       required: [requestId]
       properties:
         requestId: { type: string, format: uuid }
+    TeamOwnershipTransferResponse:
+      type: object
+      additionalProperties: false
+      required: [transfer]
+      properties:
+        transfer:
+          oneOf:
+            - { $ref: '#/components/schemas/TeamOwnershipTransfer' }
+            - { type: 'null' }
+    TeamOwnershipTransfer:
+      type: object
+      additionalProperties: false
+      required: [requestId, ownerEmail, recipientEmail, expiresAt, status, canAccept, canCancel]
+      properties:
+        requestId: { type: string, format: uuid }
+        ownerEmail: { type: string, format: email }
+        recipientEmail: { type: string, format: email }
+        expiresAt: { type: string, format: date-time }
+        status: { type: string, enum: [pending, completed] }
+        canAccept: { type: boolean }
+        canCancel: { type: boolean }
     TeamManagementTeam:
       type: object
       additionalProperties: false
@@ -6925,6 +7001,7 @@ components:
               role: { $ref: '#/components/schemas/TeamRole' }
               status: { type: string, enum: [pending, accepted, revoked] }
               isSelf: { type: boolean, description: This row belongs to the signed-in account. }
+              isOwner: { type: boolean, description: This row belongs to the registered team owner. }
               scope: { type: string, const: team, description: Access is granted only by accepted team membership. }
               invitedBy: { type: string }
               acceptedAt: { type: string }

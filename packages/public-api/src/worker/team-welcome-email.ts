@@ -1,7 +1,9 @@
+import { getAppBaseUrl } from './remote-access/http-security';
 import type { TeamDefinition } from './team-access-catalog';
 import type { TeamMember } from './team-access-state';
 import {
   renderAglitTaskEmail,
+  type AglitTaskEmailTemplateOptions,
   markdownToAglitEmailText,
 } from '@aglit-ai/types/task-email-template';
 const safeName = (name: string) => name.replace(/[\r\n]/g, ' ').slice(0, 120);
@@ -30,7 +32,8 @@ export function buildTeamWelcomeEmail(
     'The first time you connect to a team computer, ask a team member for the one-time code shown on that computer.',
   ].join('\n\n');
   const subject = headline;
-  const html = renderAglitTaskEmail(markdown, {
+  const footer = allowReplies ? `Reply to: ${team.managerEmail}` : 'This mailbox does not accept replies.';
+  return formatTeamWelcomeEmail(team, member.email, senderEmail, markdown, `\n\n${footer}`, {
     kind: 'invitation',
     agentName: 'Aglit',
     subject,
@@ -40,13 +43,46 @@ export function buildTeamWelcomeEmail(
     replyToEmail: allowReplies ? team.managerEmail : undefined,
     allowReplies,
   });
-  const footer = allowReplies ? `Reply to: ${team.managerEmail}` : 'This mailbox does not accept replies.';
-  const text = `${markdownToAglitEmailText(markdown)}\n\n${action}: ${acceptUrl}\n\n${footer}`;
+}
+
+/** Existing signed desktop delivery requests contain the original welcome text. */
+export function buildLegacyTeamWelcomeEmail(
+  team: TeamDefinition,
+  member: Pick<TeamMember, 'email' | 'inviterName' | 'invitedBy'>,
+  environment?: string
+) {
+  const inviter = escapeMarkdown(safeName(member.inviterName || member.invitedBy || 'A team administrator'));
+  const teamName = escapeMarkdown(team.teamName);
+  const appOrigin = getAppBaseUrl({ ENVIRONMENT: environment?.trim().toLowerCase() });
+  const acceptUrl = new URL('/invitations/' + encodeURIComponent(team.teamId), appOrigin).href;
+  const markdown = `${inviter} invited you to join **${teamName}** on Aglit.\n\nSelect **Accept invitation**, then sign in with the email address that received this invitation. You can review the team before accepting. No work starts on a team computer until you accept.\n\nTo access the team, you’ll also need a one-time access code. Ask a team member who has access to one of the team’s devices to share the code displayed there.\n\nQuestions about this invitation? Reply to this email.\n\nGet the Aglit app: [iPhone](https://apps.apple.com/us/app/aglit-ai/id6754395814) or [Android](https://play.google.com/store/apps/details?id=ai.aglit.mobile).`;
+  return formatTeamWelcomeEmail(team, member.email, team.managerEmail, markdown, `\nReply to: ${team.managerEmail}`, {
+    agentName: team.teamName,
+    subject: `You’re invited to join ${safeName(team.teamName)} on Aglit`,
+    headline: `Join ${team.teamName} on Aglit`,
+    auditUrl: acceptUrl,
+    auditLabel: 'Accept invitation',
+    replyToEmail: team.managerEmail,
+    allowReplies: true,
+  });
+}
+
+function formatTeamWelcomeEmail(
+  team: TeamDefinition,
+  recipientEmail: string,
+  senderEmail: string,
+  markdown: string,
+  plainFooter: string,
+  options: AglitTaskEmailTemplateOptions & { subject: string; auditUrl: string; auditLabel: string },
+) {
+  const { subject, auditLabel, auditUrl, agentName = 'Aglit', allowReplies } = options;
+  const html = renderAglitTaskEmail(markdown, options);
+  const text = `${markdownToAglitEmailText(markdown)}\n\n${auditLabel}: ${auditUrl}${plainFooter}`;
   const boundary = `aglit-invite-${crypto.randomUUID()}`;
   const raw = [
-    `From: =?UTF-8?B?${base64('Aglit')}?= <${senderEmail}>`,
+    `From: =?UTF-8?B?${base64(agentName)}?= <${senderEmail}>`,
     ...(allowReplies ? [`Reply-To: ${team.managerEmail}`] : []),
-    `To: ${member.email}`,
+    `To: ${recipientEmail}`,
     `Subject: =?UTF-8?B?${base64(subject)}?=`,
     'MIME-Version: 1.0',
     `Content-Type: multipart/alternative; boundary="${boundary}"`,

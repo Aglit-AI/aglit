@@ -4,7 +4,7 @@ import { isNativeHistoryIpcRequest } from './native-history-routing';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import { getAuthenticatedRemoteChannel } from './remote-channel-principal';
-import { isAuthenticatedDesktopViewer, isDesktopWebRtcRequest, isSharedSimulator, sharedSimulatorDeviceIds } from './shared-simulator-viewer';
+import { isAuthorizedSimulatorViewer, isDesktopWebRtcRequest, isSharedSimulator, sharedSimulatorDeviceIds } from './shared-simulator-viewer';
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { admitRemoteTerminalOperation, getTerminalOperation } from './terminal-operation-admission';
 import { authenticateManagedDeviceChannel, requireAuthenticatedRemoteChannel } from './remote-channel-admission';
@@ -773,7 +773,7 @@ export async function registeredDeviceScopeMiddleware(
       }
       if (!owner) {
         const registered = local.registry.devices.find(entry => entry.descriptor.deviceId === selectedDeviceId);
-        if (!personal || !registered || !isDesktopWebRtcRequest(req) || !isAuthenticatedDesktopViewer(req) ||
+        if (!personal || !registered || !isDesktopWebRtcRequest(req) || !isAuthorizedSimulatorViewer(req) ||
             !isSharedSimulator(registered.descriptor, requestedDeviceId, sharedSimulatorDeviceIds(storage.userDataPath))) {
           throw new Error('Original authenticated device owner required');
         }

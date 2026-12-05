@@ -21,9 +21,9 @@ import {
 } from '@aglit-ai/types';
 import { create } from 'zustand';
 
-import { rawApiCall } from '@/api/desktop-api';
-import { isBrowserHostedAppContext, isRemoteBrowserContext, isElectronDesktopContext } from '@/config/app-execution-context';
-import { useRemoteScopeStore } from '@/stores/remoteScopeStore';
+import { rawApiCall } from '../api/desktop-api';
+import { isBrowserHostedAppContext, isRemoteBrowserContext, isElectronDesktopContext } from '../config/app-execution-context';
+import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 
 import { useSubscriptionClear } from './useUser';
 import { createAuthObserver } from './auth-observer';

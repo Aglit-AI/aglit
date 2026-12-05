@@ -528,6 +528,21 @@ export interface GeneratedPublicApiRoutes {
   "status": string;
 };
   };
+  '/team/ownership-transfer': {
+    input: {
+  "teamId": string;
+} | {
+  "action": string;
+  "teamId": string;
+  "recipientEmail": string;
+  "expectedRevision": number;
+} | {
+  "action": "accept" | "decline" | "cancel";
+  "teamId": string;
+  "requestId": string;
+};
+    output: components['schemas']['TeamOwnershipTransferResponse'];
+  };
   '/team/retire': {
     input: {
   "teamId": string;
@@ -1863,6 +1878,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: ["action","teamId","expectedRevision"],
+  },
+  '/team/ownership-transfer': {
+    pathTemplate: '/team/ownership-transfer',
+    method: 'GET',
+    methods: ["GET","POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
   },
   '/team/retire': {
     pathTemplate: '/team/retire',

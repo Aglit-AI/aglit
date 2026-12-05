@@ -3,6 +3,9 @@ const requestId = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4
 const conflict = message => Object.assign(Error(message), {code:'PIPELINE_CONFLICT'});
 const {promotionNodes,isRunPromoted,assertPromotionEligible}=require('./pipeline-promotion.cjs');
 const {openRunIds,isOpenRun,openRun,closeRun}=require('./pipeline-open-runs.cjs');
+const unavailableRuntimeReasons = new Set(
+  ['CHANNEL_UNAVAILABLE', 'QUALIFICATION_UNAVAILABLE'].map(reason => `NPM_RUNTIME_${reason}`)
+);
 
 function isClosedStagingReadiness(run, node, command) {
   const platform = node.key === 'staging-mac/ready' ? 'mac' : node.key === 'staging-windows/ready' ? 'win' : null;
@@ -14,7 +17,7 @@ function isClosedStagingReadiness(run, node, command) {
   return barrier?.kind === 'aglit-staging-runtime-barrier-v1' && barrier.sourceCommit === run.sourceCommit &&
     Array.isArray(failures) && failures.length === 1 && failures[0]?.platform === platform &&
     failures[0].environment === 'staging' &&
-    ['NPM_RUNTIME_CHANNEL_UNAVAILABLE', 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE'].includes(failures[0].reason);
+    unavailableRuntimeReasons.has(failures[0].reason);
 }
 
 // Unavailable, never-admitted branches must not hold completed branches forever.
