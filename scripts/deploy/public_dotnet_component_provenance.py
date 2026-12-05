@@ -155,7 +155,7 @@ class _Reader:
         return self.at(offset, size).decode('utf-8'), offset + size
 
 
-def _pe(reader, outer=False):
+def _pe(reader, outer=False, certificate_size=None):
     _need(reader.at(0, 2) == b'MZ')
     pe, = reader.unpack('<I', 0x3c)
     _need(64 <= pe <= 1024**2 and reader.at(pe, 4) == b'PE\0\0')
@@ -184,8 +184,9 @@ def _pe(reader, outer=False):
     virtual = sorted((r[2], r[2] + r[1] - r[0]) for r in ranges)
     _need(all(a[1] <= b[0] for a, b in zip(virtual, virtual[1:])))
     if outer:
+        security = (reader.length, certificate_size) if certificate_size is not None else (0, 0)
         _need((machine, magic) == (0x8664, 0x20b) and not characteristics & 0x2000 and
-              reader.unpack('<II', optional + base + 4 * 8) == (0, 0))
+              reader.unpack('<II', optional + base + 4 * 8) == security)
     return optional + base, ordered
 
 
@@ -196,8 +197,8 @@ def _raw_rva(ranges, rva, size):
     return matches[0]
 
 
-def _bundle(reader):
-    _, native = _pe(reader, outer=True)
+def _bundle(reader, certificate_size=None):
+    _, native = _pe(reader, outer=True, certificate_size=certificate_size)
     found, tail, offset = [], b'', 0
     while offset < reader.length:
         block = reader.at(offset, min(1024**2, reader.length - offset))
@@ -233,7 +234,11 @@ def _bundle(reader):
               0 < size <= 64 * 1024**2 and offset + size <= header)
         entries[name] = (offset, size, kind)
     intervals = sorted((at, at + size) for at, size, _ in entries.values())
-    _need(position == reader.length and all(a[1] <= b[0] for a, b in zip(intervals, intervals[1:])) and
+    padding = reader.length - position
+    # SignTool aligns the certificate table to an eight-byte file offset.
+    _need(padding == 0 or (certificate_size is not None and
+                          0 < padding <= 7 and not any(reader.at(position, padding))))
+    _need(all(a[1] <= b[0] for a, b in zip(intervals, intervals[1:])) and
           entries.get('WindowsAudioCaptureHelper.deps.json') == (deps, deps_size, 3) and
           entries.get('WindowsAudioCaptureHelper.runtimeconfig.json') == (config, config_size, 4))
     return entries
@@ -289,12 +294,13 @@ def _profile(component, row):
     return cv['profileOffset'], cv['profileOffset'] + cv['profileBytes']
 
 
-def proved_ranges(name, stream, length, source_commit, source_project_blobs, platform):
+def proved_ranges(name, stream, length, source_commit, source_project_blobs, platform, *, certificate_start=None):
     """Return six public profile spans in the held candidate; restore its cursor.
 
     The source blobs must already be admitted from exactly source_commit by the
     caller's existing Git/source-envelope boundary. This function has no Git,
     process, network, installation, or independent release-admission authority.
+    For signed helpers the caller verifies and scans the original signature.
     """
     position = None
     try:
@@ -303,8 +309,11 @@ def proved_ranges(name, stream, length, source_commit, source_project_blobs, pla
         packet = _packet()
         position = stream.tell()
         _need(_integer(position, 0, length))
-        reader = _Reader(stream, length)
-        entries = _bundle(reader)
+        if certificate_start is not None:
+            _need(_integer(certificate_start, 1, length - 9) and certificate_start % 8 == 0)
+        reader = _Reader(stream, length if certificate_start is None else certificate_start)
+        certificate_size = None if certificate_start is None else length - certificate_start
+        entries = _bundle(reader, certificate_size)
         _dependencies(reader, entries, packet['components'])
         result = []
         for row in packet['components']:
