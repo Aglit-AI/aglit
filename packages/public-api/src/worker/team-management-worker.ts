@@ -30,10 +30,36 @@ function trustedTeamOrigin(request: Request): boolean {
 }
 
 type AccessTeam = components['schemas']['TeamManagementTeam'];
-async function inspect(env: TeamAccessEnv & GmailSendEnv & Parameters<typeof registeredTeamInvitationUrl>[0], team: TeamDefinition, email: string, userId: string): Promise<AccessTeam> {
+type TeamViewEnv = TeamAccessEnv & GmailSendEnv & Parameters<typeof registeredTeamInvitationUrl>[0] & {
+  USER_TUNNELS?: KVNamespace;
+};
+type DeviceNameReads = Map<string, Promise<Map<string, string>>>;
+
+function readTeamDeviceNames(env: TeamViewEnv, ownerUserId: string | undefined, reads: DeviceNameReads) {
+  if (!env.USER_TUNNELS || !ownerUserId) return Promise.resolve(new Map<string, string>());
+  const existing = reads.get(ownerUserId);
+  if (existing) return existing;
+  const pending = env.USER_TUNNELS.get<{ devices?: Array<{ deviceId: string; deviceName?: string; enabled?: boolean }> }>(
+    ownerUserId, 'json',
+  ).then(registration => {
+    const names = new Map<string, string>();
+    for (const device of registration?.devices ?? []) {
+      if (device?.enabled !== false && typeof device?.deviceName === 'string' && device.deviceName.trim())
+        names.set(device.deviceId, device.deviceName);
+    }
+    return names;
+  }).catch(() => new Map<string, string>());
+  reads.set(ownerUserId, pending);
+  return pending;
+}
+
+async function inspect(env: TeamViewEnv, team: TeamDefinition, email: string, userId: string, deviceNameReads: DeviceNameReads = new Map()): Promise<AccessTeam> {
   // The canonical view filters member details and derives current administration.
   const policy = await requestTeamPolicy<TeamPolicyView>(env, team, { action: 'view', email });
-  const taskIds = await requestTeamTaskIds(env, team, { action: 'read', email });
+  const [taskIds, currentDeviceNames] = await Promise.all([
+    requestTeamTaskIds(env, team, { action: 'read', email }),
+    readTeamDeviceNames(env, team.ownerUserId, deviceNameReads),
+  ]);
   const inviteLinkUrl = policy.inviteLinkEnabled ? await registeredTeamInvitationUrl(env, team.teamId) : undefined;
   return {
     companyId: team.companyId, kind: team.kind ?? 'managed', canManage: policy.canManage,
@@ -46,7 +72,7 @@ async function inspect(env: TeamAccessEnv & GmailSendEnv & Parameters<typeof reg
     ...(policy.canManage ? { inviteLink: policy.inviteLink ?? defaultTeamInviteLinkPolicy } : {}),
     ...(inviteLinkUrl ? { inviteLinkUrl } : {}),
     agents: team.deviceIds.filter(deviceId => !isProjectPhoneDeviceId(deviceId)).map(deviceId => ({ deviceId,
-      name: team.deviceNames?.[deviceId] ?? deviceId })),
+      name: currentDeviceNames.get(deviceId) ?? team.deviceNames?.[deviceId] ?? deviceId })),
     members: policy.members.map(member => ({ scope: 'team', isSelf: member.email === email,
       isOwner: member.email === (team.ownership?.ownerEmail ?? team.initialAdmins[0]),
       email: member.email, role: member.role, status: member.status,
@@ -145,10 +171,11 @@ teamManagementApp.get('/api/team/access', async c => {
   const catalog = await accountTeams(c.env, actor);
   if (catalog.length > 100) return c.json({ error: 'Team catalog exceeds access-page limit' }, 503);
   const teams: AccessTeam[] = []; let partial = false;
+  const deviceNameReads: DeviceNameReads = new Map();
   // Three bounded team reads at a time, independently authorized; no permission cache.
   for (let start = 0; start < catalog.length; start += 3) {
     const batch = catalog.slice(start, start + 3);
-    const results = await Promise.allSettled(batch.map(team => inspect(c.env, team, actor.email, actor.userId)));
+    const results = await Promise.allSettled(batch.map(team => inspect(c.env, team, actor.email, actor.userId, deviceNameReads)));
     results.forEach(result => {
       if (result.status === 'fulfilled') teams.push(result.value);
       else if (!(result.reason instanceof TeamPolicyError && result.reason.status === 403)) partial = true;
