@@ -161,7 +161,14 @@ async function main() {
       ui.finish('Application update complete'); return;
     }
     if (values.build && (values.check || values.channel)) throw Error('--build cannot be combined with --check or --channel');
-    ui.result(await ui.step(values.build ? 'Activate signed local build' : values.check ? 'Check npm updates' : 'Update Aglit from npm', () => values.build ? updates.updateFromBuild(values.build) : updates.update({check: Boolean(values.check), channel: values.channel})));
+    const result = await ui.step(values.build ? 'Activate signed local build' : values.check ? 'Check npm updates' : 'Update Aglit from npm', () => values.build ? updates.updateFromBuild(values.build) : updates.update({check: Boolean(values.check), channel: values.channel}));
+    if (!installation.development && !values.check && !values.build && !result.updating) {
+      try {
+        const runtime = await control('status');
+        if (runtime?.running && Number.isSafeInteger(runtime.pid) && runtime.pid > 0) updates.ensureWorker(runtime.pid);
+      } catch { /* A worker restart must not change the outcome of the installed update. */ }
+    }
+    ui.result(result);
     ui.finish('Update check complete'); return;
   }
   if (command === 'updates') {

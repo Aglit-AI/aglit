@@ -3,6 +3,12 @@ const fs = require('node:fs'), path = require('node:path');
 const updates = require('./updates.cjs'), installation = require('./installation.cjs');
 const {control} = require('./control.cjs');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+function errorReason(error) {
+  return String(error?.message || error || 'unknown').replace(/\s+/g, ' ').slice(0, 300);
+}
+function reportDeferred(error) {
+  process.stderr.write('Aglit automatic update deferred (' + errorReason(error) + '); current runtime and profile preserved.\n');
+}
 const config = path.join(installation.profile, 'ipc/sdk-ipc.json');
 const checkInterval = (installation.environment.name === 'staging' ? 1 : 15) * 60000;
 // Written by the runtime (computer-use-update.ts) just before it quits for an update.
@@ -87,10 +93,21 @@ async function main() {
   try {
     let nextCheck = 0, unreachableSince = null, nextRelaunch = 0;
     for (;;) {
-      if (fs.existsSync(path.join(installation.root, 'uninstalling.json')) || fs.existsSync(path.join(installation.root, 'updater-stop.json')) || !updates.state().automatic) return;
-      const originalLives = updates.live(expectedPid);
+      let originalLives;
+      try {
+        if (fs.existsSync(path.join(installation.root, 'uninstalling.json')) || fs.existsSync(path.join(installation.root, 'updater-stop.json')) || !updates.state().automatic) return;
+        originalLives = updates.live(expectedPid);
+      } catch (error) {
+        // A concurrent CLI activation can briefly make the updater records unreadable.
+        reportDeferred(error);
+        await delay(30000);
+        continue;
+      }
       let runtime;
-      try { runtime = await control(config, 'status'); }
+      try {
+        runtime = await control(config, 'status');
+        if (!runtime?.running) throw Error('Desktop status is not ready');
+      }
       catch {
         // Retry a transient socket failure while the original process lives. Once it has exited,
         // wait a bounded time for a relaunched runtime before ending automatic updates.
@@ -124,14 +141,18 @@ async function main() {
         continue;
       }
       unreachableSince = null;
-      if (!runtime?.running) return;
       // A record left by an earlier runtime is settled once another one answers.
       clearUpdateRestart(runtime.pid);
       // A relaunch outside the CLI (crash recovery, a manual or scheduled start) replaces the
       // runtime without telling this worker. This installation's authenticated control socket
       // names the new runtime, so hand automatic updates to it instead of ending them.
       if (runtime.pid !== expectedPid) { if (Number.isSafeInteger(runtime.pid) && runtime.pid > 0 && updates.live(runtime.pid)) replacement = runtime.pid; return; }
-      updates.rememberStatus(runtime);
+      try { updates.rememberStatus(runtime); }
+      catch (error) {
+        reportDeferred(error);
+        await delay(30000);
+        continue;
+      }
       if (Date.now() >= nextCheck) {
         nextCheck = Date.now() + checkInterval;
         try {
@@ -140,9 +161,7 @@ async function main() {
           if (result.updated) { replacement = expectedPid; return; }
           if (result.deferred) nextCheck = Date.now() + 60000;
         } catch (error) {
-          // Name the reason; a bare "deferred" hid a signed-out runtime for weeks.
-          const reason = String(error?.message || error || 'unknown').replace(/\s+/g, ' ').slice(0, 300);
-          process.stderr.write('Aglit automatic update deferred (' + reason + '); current runtime and profile preserved.\n');
+          reportDeferred(error);
         }
       }
       for (let i = 0; i < 30 && !fs.existsSync(path.join(installation.root, 'updater-stop.json')); i++) await delay(1000);
@@ -151,4 +170,7 @@ async function main() {
     unlock(); if (replacement && !fs.existsSync(path.join(installation.root, 'updater-stop.json'))) updates.ensureWorker(replacement);
   }
 }
-main().catch(() => { process.stderr.write('Aglit updater stopped; run aglit update to inspect or retry.\n'); process.exitCode = 1; });
+main().catch(error => {
+  process.stderr.write('Aglit updater stopped (' + errorReason(error) + '); run aglit update to inspect or retry.\n');
+  process.exitCode = 1;
+});
