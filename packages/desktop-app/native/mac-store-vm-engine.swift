@@ -529,7 +529,12 @@ func importVendorImage(_ request: [String:String], streamed: Bool) throws {
     guard let hardware else { throw EngineFailure.configuration }
     var random = [UInt8](repeating:0,count:5); try require(SecRandomCopyBytes(kSecRandomDefault,random.count,&random) == errSecSuccess,.configuration)
     let mac = ([UInt8(2)] + random).map { String(format:"%02x",$0) }.joined(separator:":")
-    let configuration: [String:Any] = ["kind":"aglit-mac-store-vm-configuration-v2","imageDigest":image.digest,"vmId":vmId,"hardwareModel":hardware,"machineIdentifier":VZMacMachineIdentifier().dataRepresentation.base64EncodedString(),"macAddress":mac,"cpuCount":cpuCount,"memoryBytes":memoryBytes,"displayWidth":1024,"displayHeight":768,"bootstrapArchiveSha256":request["bootstrapArchiveSha256"]!]
+#if AGLIT_DIRECT_DESKTOP_VM
+    let displayWidth = 1920, displayHeight = 1080
+#else
+    let displayWidth = 1024, displayHeight = 768
+#endif
+    let configuration: [String:Any] = ["kind":"aglit-mac-store-vm-configuration-v2","imageDigest":image.digest,"vmId":vmId,"hardwareModel":hardware,"machineIdentifier":VZMacMachineIdentifier().dataRepresentation.base64EncodedString(),"macAddress":mac,"cpuCount":cpuCount,"memoryBytes":memoryBytes,"displayWidth":displayWidth,"displayHeight":displayHeight,"bootstrapArchiveSha256":request["bootstrapArchiveSha256"]!]
     try writeNew("configuration.json",JSONSerialization.data(withJSONObject:configuration,options:[.sortedKeys,.withoutEscapingSlashes]))
     emit("image-ready")
 }
