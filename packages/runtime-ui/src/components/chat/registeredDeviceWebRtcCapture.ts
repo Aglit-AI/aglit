@@ -2,6 +2,7 @@ import { RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
 import { registeredDeviceRuntime } from './registeredDeviceRuntime';
 import { createRegisteredFrameVideo } from './registeredDeviceFrameVideo';
 import { createRegisteredNativeVideo } from './registeredDeviceNativeVideo';
+import { REGISTERED_DEVICE_NATIVE_VIDEO_STARTUP_MS } from './live-stream/webRtcLiveStreamState';
 
 export interface RegisteredDeviceCaptureTarget {
   registeredDeviceId: string;
@@ -33,7 +34,9 @@ export async function createRegisteredDeviceWebRtcCapture(target: RegisteredDevi
   // Give native H.264 its bounded startup window. Racing a cached screenshot
   // against it aborted healthy USB capture before the first decoded frame.
   const nativeCapture = (async () => {
-    const startupTimer = setTimeout(() => nativeController.abort(), 30_000);
+    const startupTimer = setTimeout(
+      () => nativeController.abort(), REGISTERED_DEVICE_NATIVE_VIDEO_STARTUP_MS
+    );
     try {
       const response = await registeredDeviceRuntime().fetchRaw(
         prepared.method,

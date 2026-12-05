@@ -4,6 +4,10 @@ export const WEBRTC_STREAM_ATTEMPT_COOLDOWN_MS = 2500;
 // A 1.8s timeout causes premature fallback to stale-frame mode even though
 // the session often connects successfully moments later.
 export const WEBRTC_HANDSHAKE_TIMEOUT_MS = 20000;
+export const REGISTERED_DEVICE_NATIVE_VIDEO_STARTUP_MS = 30_000;
+export const REGISTERED_DEVICE_FRAME_STARTUP_MS = 18_000;
+export const REGISTERED_DEVICE_HANDSHAKE_TIMEOUT_MS =
+  REGISTERED_DEVICE_NATIVE_VIDEO_STARTUP_MS + REGISTERED_DEVICE_FRAME_STARTUP_MS + 10_000;
 export const WEBRTC_POLL_FAILURE_LIMIT = 3;
 
 export const WEBRTC_RETRY_EVENT = 'aglit:retry-webrtc-stream';

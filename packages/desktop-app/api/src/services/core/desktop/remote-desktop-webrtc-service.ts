@@ -1240,6 +1240,11 @@ export class RemoteDesktopWebRtcService {
     this.syncSessions();
     const session = this.sessions.get(sessionId) ?? null;
     if (!session) return null;
+    // A temporary gateway failure can hide a successful append. Repeating the
+    // identical candidate on the same session must not emit another event.
+    const candidates = from === 'host' ? session.hostCandidates : session.viewerCandidates;
+    const serializedCandidate = JSON.stringify(candidate);
+    if (candidates.some(existing => JSON.stringify(existing) === serializedCandidate)) return session;
     const eventTimestamp = this.nextSignalEventTimestamp(session);
     if (from === 'host') {
       const candidateUfrag = parseIceUfragFromCandidate(candidate);
