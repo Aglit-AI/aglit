@@ -778,11 +778,26 @@ def inspect_oauth_proxy_entry(name, stream, length):
          'inspection-budget')
     body = stream.read(length + 1)
     need(type(body) is bytes and len(body) == length, 'entry-size')
+    module = oauth_proxy()
     try:
-        prefix = oauth_proxy().admitted_prefix(name, body, SOURCE_COMMIT,
-                                               OAUTH_PROXY_SOURCE_BLOBS, TARGET_PLATFORM)
-    except Exception:
-        raise Rejected('public-oauth-proxy-proof-unavailable') from None
+        prefix = module.admitted_prefix(name, body, SOURCE_COMMIT,
+                                        OAUTH_PROXY_SOURCE_BLOBS, TARGET_PLATFORM)
+    except module.ProofUnavailable:
+        held = io.BytesIO(body)
+        table = proven_windows_copy(held, length, lambda size, digest:
+            size == 73961472 and digest == module.WINDOWS_EXECUTABLE_SHA256)
+        if table is None or name != module.WINDOWS_ROOT + 'cli-proxy-api.exe':
+            raise Rejected('public-oauth-proxy-proof-unavailable') from None
+        start, _, _, checksum, security = table
+        original = bytearray(body[:73961472])
+        original[checksum:checksum + 4] = b'\0' * 4
+        original[security:security + 8] = b'\0' * 8
+        try:
+            module.admitted_prefix(name, bytes(original), SOURCE_COMMIT, OAUTH_PROXY_SOURCE_BLOBS, TARGET_PLATFORM)
+        except module.ProofUnavailable:
+            raise Rejected('public-oauth-proxy-proof-unavailable') from None
+        held.seek(0)
+        return scan_windows_desktop_pe(held, length, start, (), proven_copy=True)
     # Only independently pinned public code/license bytes are classified public.
     # Every changed Apple signature byte still passes all normal private rules.
     digest = scan_stream(io.BytesIO(body), length, public_prefix=prefix)
@@ -820,9 +835,11 @@ def inspect_dotnet_entry(name, stream, length):
 
 
 def inspect_npm_entry(name, stream, length, force_public=False):
-    # A signed Mac member needs held bytes for exact public native-code
-    # comparison. Other platforms retain their ordinary full-member proof.
-    with (tempfile.TemporaryFile() if TARGET_PLATFORM == 'mac' else contextlib.nullcontext()) as saved:
+    # Keep potential signed package members for an exact immutable origin
+    # comparison if ordinary byte inspection rejects a private pattern.
+    retain = TARGET_PLATFORM == 'mac' or (WINDOWS_DESKTOP_SIGNED and
+        name.lower().endswith(('.exe', '.dll', '.node', '.pyd', '.sys')))
+    with (tempfile.TemporaryFile() if retain else contextlib.nullcontext()) as saved:
         class Recorded:
             def __init__(self):
                 self.seen, self.digest = 0, hashlib.sha256()
@@ -831,7 +848,7 @@ def inspect_npm_entry(name, stream, length, force_public=False):
                 self.seen += len(chunk)
                 need(self.seen <= length, 'entry-size')
                 self.digest.update(chunk)
-                if TARGET_PLATFORM == 'mac':
+                if retain:
                     saved.write(chunk)
                 return chunk
         held = Recorded()
@@ -883,12 +900,19 @@ def inspect_npm_entry(name, stream, length, force_public=False):
                 need(result == digest, 'entry-size')
                 PUBLIC_BYTE_RANGES[(name, length, result)] = ranges
                 return result
+        if WINDOWS_DESKTOP_SIGNED and saved is not None and not public_name_reason(name):
+            table = proven_windows_copy(saved, length, lambda size, sha: prove_exact_public_file(name, size, sha))
+            if table is not None:
+                saved.seek(0)
+                result = scan_windows_desktop_pe(saved, length, table[0], (), proven_copy=True)
+                need(result == digest, 'entry-size')
+                return result
         require_exact_public_file(name, length, digest, reason)
         # scan_stream already counted the full logical entry against both budgets.
         return digest
 
 
-def require_exact_public_file(name, length, digest, reason):
+def prove_exact_public_file(name, length, digest):
     try:
         proof = NPM_PROVENANCE.prove(name, length, digest)
     except public_npm.ProofUnavailable:
@@ -909,7 +933,11 @@ def require_exact_public_file(name, length, digest, reason):
             proof = CODEX_WINDOWS_PROVENANCE.prove(name, length, digest, TARGET_PLATFORM)
         except Exception:
             raise Rejected('public-codex-windows-proof-unavailable') from None
-    need(proof is not None, reason)
+    return proof
+
+
+def require_exact_public_file(name, length, digest, reason):
+    need(prove_exact_public_file(name, length, digest) is not None, reason)
     PUBLIC_BYTE_PREFIXES[(name, length, digest)] = length
 
 
@@ -1170,7 +1198,7 @@ def approved_leaf_subject_ranges(cert, subject, *, exact=False):
 
 
 def approved_cms_subject_ranges(cms, leaf_sha256=DEVELOPER_ID_LEAF_SHA256,
-                                subject=DEVELOPER_ID_PUBLIC_SUBJECT, *, exact=False):
+                                subject=DEVELOPER_ID_PUBLIC_SUBJECT, *, exact=False, maximum_leaf_copies=1):
     try:
         cursor, end, after = asn1_element(cms, 0, len(cms), 0x30)
         if after != len(cms):
@@ -1187,15 +1215,16 @@ def approved_cms_subject_ranges(cms, leaf_sha256=DEVELOPER_ID_LEAF_SHA256,
         for tag in (0x02, 0x31, 0x30):
             _, _, cursor = asn1_element(cms, cursor, end, tag)
         cursor, end, _ = asn1_element(cms, cursor, end, 0xa0)
-        approved = []
+        approved, leaves = [], 0
         while cursor < end:
             _, _, next_cert = asn1_element(cms, cursor, end, 0x30)
             cert = cms[cursor:next_cert]
             if hashlib.sha256(cert).hexdigest() == leaf_sha256:
-                if approved:
+                leaves += 1
+                ranges = approved_leaf_subject_ranges(cert, subject, exact=exact)
+                if leaves > maximum_leaf_copies or not ranges:
                     return []
-                approved = [(cursor + first, cursor + last)
-                            for first, last in approved_leaf_subject_ranges(cert, subject, exact=exact)]
+                approved.extend((cursor + first, cursor + last) for first, last in ranges)
             cursor = next_cert
         return approved
     except ValueError:
@@ -1389,12 +1418,56 @@ def windows_public_subject_ranges(table, proof):
     if not proof or not proof['temporary']:
         return []
     start, record, end, _, _ = table
+    # SignTool emits two byte-identical copies of the selected signing leaf.
+    # Each copy must match the native fingerprint and the closed subject.
     ranges = approved_cms_subject_ranges(record[8:end], proof['leafSha256'],
-                                         WINDOWS_DESKTOP_PUBLIC_SUBJECT, exact=True) or []
+                                         WINDOWS_DESKTOP_PUBLIC_SUBJECT, exact=True,
+                                         maximum_leaf_copies=2) or []
     return [(start + 8 + first, start + 8 + last) for first, last in ranges]
 
 
-def scan_windows_desktop_pe(stream, length, public_prefix, public_ranges):
+def windows_unsigned_digests(stream, length, table):
+    """Reconstruct the reviewed unsigned PE from the minimal signing transform.
+
+    Only the zero original checksum, zero original security directory and
+    bounded alignment padding are considered. The caller must independently
+    prove the exact original member length and SHA-256 from immutable source.
+    """
+    start, _, _, checksum, security = table
+    stream.seek(0)
+    header = bytearray(stream.read(security + 8))
+    need(len(header) == security + 8 and len(header) <= start, 'entry-size')
+    header[checksum:checksum + 4] = b'\0' * 4
+    header[security:security + 8] = b'\0' * 8
+    digest = hashlib.sha256(header)
+    tail_size = min(7, start - len(header))
+    remaining = start - len(header) - tail_size
+    while remaining:
+        chunk = stream.read(min(1024 * 1024, remaining))
+        need(bool(chunk), 'entry-size')
+        digest.update(chunk)
+        remaining -= len(chunk)
+    tail = stream.read(tail_size)
+    need(len(tail) == tail_size and stream.tell() == start <= length, 'entry-size')
+    first = len(tail.rstrip(b'\0'))
+    for used in range(first, tail_size + 1):
+        result = digest.copy()
+        result.update(tail[:used])
+        yield start - tail_size + used, result.hexdigest()
+
+
+def proven_windows_copy(stream, length, prove_unsigned):
+    if not WINDOWS_DESKTOP_SIGNED:
+        return None
+    table = pe_certificate_table(stream, length)
+    if table is None:
+        return None
+    if any(prove_unsigned(size, digest) for size, digest in windows_unsigned_digests(stream, length, table)):
+        return table
+    return None
+
+
+def scan_windows_desktop_pe(stream, length, public_prefix, public_ranges, *, proven_copy=False):
     # The archive stream is not seekable. Verify and scan the same private
     # copy, and bind any redaction to the actual native signer's certificate.
     with tempfile.TemporaryDirectory(prefix='aglit-release-pe-') as temporary:
@@ -1408,9 +1481,12 @@ def scan_windows_desktop_pe(stream, length, public_prefix, public_ranges):
             need(copied == length, 'entry-size')
             held.flush()
             table = pe_certificate_table(held, length)
+            if proven_copy:
+                need(table is not None and public_prefix == table[0], 'windows-publisher')
+                scan_windows_signing_header(held, table)
             ranges = []
-            if table is not None and b'Allen Wang' in table[1]:
-                proof = windows_desktop_authenticode(file, required=False)
+            if table is not None and (proven_copy or b'Allen Wang' in table[1]):
+                proof = windows_desktop_authenticode(file, required=proven_copy)
                 ranges = windows_public_subject_ranges(table, proof)
             held.seek(0)
             return scan_checked_bytes(held, length, public_prefix, public_ranges, ranges)
@@ -1426,6 +1502,10 @@ def inspect_windows_electron_signature(stream, length, file):
     need(WINDOWS_DESKTOP_SIGNED and file is not None, 'windows-publisher')
     proof = windows_desktop_authenticode(file, required=True)
     scan_windows_certificate(table, proof)
+    scan_windows_signing_header(stream, table)
+
+
+def scan_windows_signing_header(stream, table):
     for start, size in ((table[3], 4), (table[4], 8)):
         stream.seek(start)
         scan_checked_bytes(io.BytesIO(stream.read(size)), size)
@@ -1741,6 +1821,15 @@ def _inspect_entry(name, stream, length, depth, asar_context=None):
             try:
                 prefix = public_vendor.admitted_prefix(name, saved, length, digest.hexdigest(), TARGET_PLATFORM)
             except public_vendor.VendorChanged as error:
+                if WINDOWS_DESKTOP_SIGNED and not public_name_reason(name):
+                    row = public_vendor.records(TARGET_PLATFORM)[name]
+                    table = proven_windows_copy(saved, length, lambda size, sha:
+                        (size, sha) == (row['originalBytes'], row['originalSha256']))
+                    if table is not None:
+                        saved.seek(0)
+                        result = scan_windows_desktop_pe(saved, length, table[0], (), proven_copy=True)
+                        need(result == digest.hexdigest(), 'entry-size')
+                        return result
                 reason = str(error)
                 raise Rejected(reason if reason in ('public-vendor-content-changed', 'public-vendor-proof-unavailable') else 'public-vendor-content-changed')
             saved.seek(0)
