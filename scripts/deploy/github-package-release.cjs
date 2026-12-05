@@ -347,7 +347,7 @@ function latestSourceAdmission(packageName,platform,source,admission){
   }
   throw Error('release-head-changed');
 }
-function sourceInspectionInput(source,platform,environment) {
+function sourceInspectionInput(source,platform,environment,signedWindowsDesktop) {
   failurePhase='inspection-source';
   need(environment===undefined||fields(environment,require('./desktop-release-environment.schema.json')),'exact-desktop-environment-required');
   const paths=[
@@ -405,8 +405,19 @@ function sourceInspectionInput(source,platform,environment) {
     if (icon) owned[name] = icon.toString('base64');
   }
   const builderPatch=platform==='win'?sourceBlob(source,'patches/app-builder-lib@26.15.3.patch',65536).toString('base64'):null;
+  let windowsDesktopCliMembers;
+  if (signedWindowsDesktop) {
+    const opensshPath = 'packages/desktop-app/scripts/windows-openvmm-pins.cjs';
+    const opensshPins = optionalSourceBlob(source, opensshPath, 65536);
+    if (opensshPins) {
+      owned[opensshPath] = opensshPins.toString('base64');
+      const cliPins = 'scripts/deploy/customer-cli-bootstrap-vendors.json';
+      owned[cliPins] = sourceBlob(source, cliPins, 65536).toString('base64');
+      windowsDesktopCliMembers = require('./npm-package-release.cjs').sourceFiles(source, true).sort();
+    }
+  }
   const privacy=require('./release-privacy-policy.cjs').readPolicy();
-  const input=JSON.stringify({kind:'aglit-release-inspection-sources-v3',sourceCommit:source,lock:sourceLock(source).toString('base64'),builderPatch,owned,privacy,...(environment?{aglitDesktopEnvironment:environment}:{})});
+  const input=JSON.stringify({kind:'aglit-release-inspection-sources-v3',sourceCommit:source,lock:sourceLock(source).toString('base64'),builderPatch,owned,privacy,...(environment?{aglitDesktopEnvironment:environment}:{}),...(windowsDesktopCliMembers?{windowsDesktopCliMembers}:{})});
   need(Buffer.byteLength(input)<=16*1024**2,'source-lock-proof');
   return input;
 }
@@ -417,7 +428,7 @@ function inspectOriginal(directory, packageName, platform, version, source, poli
   const python = process.platform === 'win32' ? 'python' : 'python3';
   let output;
   try {
-    const args=[directory,packageName,platform,version,source,...(unsigned?['--allow-unsigned-windows']:[])], input=sourceInspectionInput(source,platform,environment);
+    const args=[directory,packageName,platform,version,source,...(unsigned?['--allow-unsigned-windows']:[])], input=sourceInspectionInput(source,platform,environment,platform==='win' && packageName==='desktop-app' && !unsigned);
     failurePhase='inspection';
     output = platform==='win' ? require('./windows-release-inspector.cjs').inspectSync('scan-github-release.py',args,{env,input}) :
       command(python,[path.join(__dirname,'scan-github-release.py'),...args],{env:{...env,AGLIT_MAC_INSPECTION_TIMING_FD:'3'},input,stdio:['pipe','pipe','pipe','pipe'],timeout:1800000,macInspectionTimings:true});
