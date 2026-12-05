@@ -6,7 +6,8 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { requestPrivateDevice } from '../provider/remote-model-connection-client';
 import { privateAccountDeviceChannel } from '../remote/private-account-device-channel';
-import { readEnrolledAccountDevices, personalDeviceEnrollmentTeam, type EnrolledAccountDevice } from '../remote/personal-device-enrollment';
+import { readEnrolledAccountDevices, type EnrolledAccountDevice } from '../remote/personal-device-enrollment';
+import { currentEnrollmentTeam } from '../remote/team-enrollment-trust';
 import type { EnrollmentTeam } from '../remote/remote-client-enrollment';
 import { omitToolExecutionEnvelope } from '../tool/tool-input-schema-validation';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
@@ -22,6 +23,30 @@ export type PrivateEmployee = {
 };
 type Device = EnrolledAccountDevice;
 export const privateEmployeeDevices = readEnrolledAccountDevices;
+
+function employeeDeviceFingerprint(publicKey: string): string {
+  const key = createPublicKey(publicKey).export({ type: 'spki', format: 'der' });
+  return createHash('sha256').update(key).digest('hex');
+}
+
+function privateEmployeeChannel(
+  storage: FileStorageManager, device: Device,
+  employeeId?: string, team?: EnrollmentTeam | null
+) {
+  const endpoint = { device_id: device.deviceId, identity_fingerprint: device.publicKeyFingerprint };
+  return privateAccountDeviceChannel(storage, endpoint, employeeId ? { employeeId } : undefined, async () => {
+    // A managed roster is approved locally and reconciled by the existing signed membership read.
+    // The account device inventory can route a request but cannot replace the approved peer key.
+    const approvedTeam = team === undefined
+      ? await currentEnrollmentTeam(storage, getLocalSessionDeviceId(), 'required')
+      : team;
+    const peer = approvedTeam?.computers.find(computer => computer.deviceId === device.deviceId);
+    if (peer && employeeDeviceFingerprint(peer.publicKey) !== device.publicKeyFingerprint) {
+      throw Error('The approved employee computer identity changed');
+    }
+    return approvedTeam;
+  }, team ? [device] : undefined);
+}
 /** A refused request keeps the receiving computer's own reason and a stable code in
  * square brackets, so the person sees why instead of a bare HTTP status. The reply
  * was already authenticated and decrypted; only its bounded error text is kept. */
@@ -46,9 +71,7 @@ async function request(storage: FileStorageManager, device: Device, employeeId: 
   receiver?: string) {
   if (typeof device.publicKeyFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(device.publicKeyFingerprint))
     throw Error('Registered device identity fingerprint is unavailable');
-  const endpoint = { device_id: device.deviceId, identity_fingerprint: device.publicKeyFingerprint };
-  const channel = privateAccountDeviceChannel(storage, endpoint, employeeId ? { employeeId } : undefined,
-    team === undefined ? undefined : async () => team, team ? [device] : undefined);
+  const channel = privateEmployeeChannel(storage, device, employeeId, team);
   const response = await requestPrivateDevice(channel, operation, body, signal);
   if (!response.ok) throw await refusal(response, receiver);
   const value: unknown = await response.json();
@@ -68,10 +91,9 @@ export async function privateEmployeeRoster(storage: FileStorageManager, context
   let team: EnrollmentTeam | null;
   try {
     const enrolled = enrolledTeam ? enrolledTeam.computers.map(peer => ({
-      deviceId: peer.deviceId, publicKeyFingerprint: createHash('sha256')
-        .update(createPublicKey(peer.publicKey).export({type:'spki',format:'der'})).digest('hex'),
+      deviceId: peer.deviceId, publicKeyFingerprint: employeeDeviceFingerprint(peer.publicKey),
     })) : await privateEmployeeDevices(storage);
-    team = enrolledTeam ?? await personalDeviceEnrollmentTeam(storage, ownDevice, enrolled);
+    team = enrolledTeam ?? await currentEnrollmentTeam(storage, ownDevice);
     devices = enrolled.filter(d => d.deviceId !== ownDevice && (!sourceDeviceId || d.deviceId === sourceDeviceId));
   }
   catch (error) {
@@ -126,8 +148,9 @@ export async function openPrivateEmployeeTaskRunWatch(storage: FileStorageManage
   taskId: string, runId: string, signal: AbortSignal): Promise<Response> {
   if (employee.local || !employee.fingerprint || !/^[a-f0-9]{64}$/.test(employee.fingerprint))
     throw new EmployeeTaskRunWatchRefused('A registered remote employee is required');
-  const endpoint = { device_id: employee.deviceId, identity_fingerprint: employee.fingerprint };
-  const channel = privateAccountDeviceChannel(storage, endpoint, { employeeId: employee.employeeId });
+  const channel = privateEmployeeChannel(storage, {
+    deviceId: employee.deviceId, publicKeyFingerprint: employee.fingerprint,
+  }, employee.employeeId);
   const body = {
     jsonrpc: '2.0', id: randomUUID(), method: 'tools/call', _meta: { privateEmployeeTaskRunWatch: 1 },
     params: { name: 'p1_task', arguments: { action: 'get_run', taskId, runId,
