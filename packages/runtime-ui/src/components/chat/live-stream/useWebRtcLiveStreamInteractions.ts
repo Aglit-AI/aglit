@@ -1,5 +1,5 @@
 import { useToast } from '../../../hooks/useToast';
-import { WEBRTC_NORMALIZED_WINDOW_UNITS, type DeviceControlEvent, type RegisteredDeviceInputWarning, type WebRtcInputCoordinateSystem } from '@aglit-ai/types/device-control';
+import { WEBRTC_NORMALIZED_WINDOW_UNITS, type DeviceControlEvent, type RegisteredDeviceInputWarning, type WebRtcInputCoordinateSystem, type WebRtcInputTarget } from '@aglit-ai/types/device-control';
 import { mobileNativeRuntimeBridge } from '../../../api/private-native-runtime';
 import { recordNativeInputStage } from './nativeInputDiagnostics';
 /* eslint-disable max-lines */
@@ -18,7 +18,7 @@ import { runtimeAPI } from '../../../api/runtime-api';
 import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { type LiveStreamInteractionMode } from './live-stream-props';
-import { isTransientWebRtcFailure } from './webRtcLiveStreamShared';
+import { getWebRtcErrorMessage, isTransientWebRtcFailure } from './webRtcLiveStreamShared';
 import type { RemoteDesktopInputTransport } from './cloudflareRealtimeProtocol';
 import { getVisualStreamType, supportsDeviceControlInput, useVisualStreamInteraction } from './useVisualStreamInteraction';
 import {
@@ -58,6 +58,7 @@ type UseWebRtcLiveStreamInteractionsOptions = {
   lastViewerInputAtRef?: React.MutableRefObject<number>;
   webRtcInputVolatileChannelRef: React.MutableRefObject<RemoteDesktopInputTransport | null>;
   webRtcInputReady?: boolean;
+  recoverInputBindingRef?: React.RefObject<((rejectedSessionId: string) => boolean) | null>;
   webRtcVideoRef: React.MutableRefObject<HTMLVideoElement | null>;
 };
 
@@ -462,6 +463,7 @@ export const useWebRtcLiveStreamInteractions = ({
   lastViewerInputAtRef,
   webRtcInputVolatileChannelRef,
   webRtcInputReady = true,
+  recoverInputBindingRef,
   webRtcVideoRef,
 }: UseWebRtcLiveStreamInteractionsOptions) => {
   const { error: showInputError } = useToast();
@@ -840,9 +842,17 @@ export const useWebRtcLiveStreamInteractions = ({
         });
       } catch (error) {
         if (registeredInput) {
-          const needsApproval = error instanceof Error &&
-            /UI Automation was not authorized|WebDriverAgent startup is still in progress/i.test(error.message);
-          if (needsApproval || isTransientWebRtcFailure(error)) {
+          const message = getWebRtcErrorMessage(error);
+          const rejectedSessionId = (payload.target as WebRtcInputTarget | undefined)?.webrtcSessionId;
+          const bindingRejected = (error as { status?: number } | null)?.status === 409 &&
+            message === 'WebRTC input target does not match the requested chat and stream session';
+          if (bindingRejected && rejectedSessionId && recoverInputBindingRef?.current?.(rejectedSessionId)) {
+            lastDeviceInputErrorAtRef.current = Date.now();
+            showInputError('Reconnecting device controls. Try a new input once the stream reconnects.');
+            throw error;
+          }
+          const needsApproval = /UI Automation was not authorized|WebDriverAgent startup is still in progress/i.test(message);
+          if (bindingRejected || needsApproval || isTransientWebRtcFailure(error)) {
             notifyDeviceInputWarning(needsApproval ? 'iphone-approval-required' : 'unconfirmed');
           } else if (Date.now() - lastDeviceInputErrorAtRef.current >= 4000) {
             lastDeviceInputErrorAtRef.current = Date.now();

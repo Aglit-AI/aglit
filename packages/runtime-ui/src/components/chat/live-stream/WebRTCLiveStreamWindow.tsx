@@ -615,6 +615,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   }, [documentVisible, mediaScopeKey]);
   const [webRtcViewerClaimed, setWebRtcViewerClaimed] = useState(false);
   const [webRtcInputReady, setWebRtcInputReady] = useState(false);
+  const recoverInputBindingRef = useRef<((rejectedSessionId: string) => boolean) | null>(null);
   const [webRtcInputSessionBinding, setWebRtcInputSessionBinding] =
     useState<WebRtcInputSessionBinding | null>(null);
   const watchOnly = webRtcInputSessionBinding && webRtcInputSessionBinding.viewerStateKey === webRtcStateKey &&
@@ -870,6 +871,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     // selects DataChannel vs authenticated HTTP fallback; it must not disable input.
     isInteractive: isRtcInteractive && Boolean(inputSessionId),
     remotePlatform: event.desktopPlatform ?? null,
+    recoverInputBindingRef,
     sessionId: inputSessionId,
     streamId: webrtcStreamId,
     // Every input packet must bind to the live peer lease, including the
@@ -958,6 +960,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     setWebRtcConnected,
     setWebRtcInputReady,
     onInputSessionBinding: setWebRtcInputSessionBinding,
+    recoverInputBindingRef,
     setDesktopInputControl,
     takeDesktopInputControlRef,
     onHostDisplayBounds: handleHostDisplayBounds,

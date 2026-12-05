@@ -699,6 +699,7 @@ export const useWebRtcLiveStreamViewer = ({
   setWebRtcConnected,
   setWebRtcInputReady,
   onInputSessionBinding,
+  recoverInputBindingRef,
   setDesktopInputControl,
   takeDesktopInputControlRef,
   setRemoteCursorOverlay,
@@ -1163,6 +1164,23 @@ export const useWebRtcLiveStreamViewer = ({
       streamType,
     ]
   );
+
+  useEffect(() => {
+    if (!registeredDeviceId || !recoverInputBindingRef) return;
+    recoverInputBindingRef.current = rejectedSessionId => {
+      if (rejectedSessionId !== webRtcSessionIdRef.current ||
+          !requestRateLimitedWebRtcReconnect('registered-input-binding-lost', { clearUnavailable: true })) {
+        return false;
+      }
+      // Re-admit the same target through normal signaling. Input on the
+      // rejected lease must never be forwarded to the replacement peer.
+      stopWebRtcViewer({ reason: 'registered-input-binding-lost', terminateRemoteSession: false, preserveRemoteStream: true });
+      setWebRtcBootstrapping(true);
+      return true;
+    };
+    return () => { recoverInputBindingRef.current = null; };
+  }, [recoverInputBindingRef, registeredDeviceId, requestRateLimitedWebRtcReconnect,
+    setWebRtcBootstrapping, stopWebRtcViewer, webRtcSessionIdRef]);
 
   const isCurrentWebRtcInstance = useCallback(
     (instanceToken: number, peer?: RTCPeerConnection | null): boolean => {
