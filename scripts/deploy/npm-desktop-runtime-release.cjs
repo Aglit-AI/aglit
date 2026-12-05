@@ -542,9 +542,10 @@ function startPartReadbacks(context) {
       const read = (async () => {
         try {
           if (!context.staging) context.assert();
-          if (await checkPublishedPackage(entry.item, entry.manifest, context, controller.signal)) {
-            pending.set(version, {...entry, due: Date.now() + 15000});
-          } else if (!controller.signal.aborted) verified.add(version);
+          const waiting = await checkPublishedPackage(entry.item, entry.manifest, context, controller.signal);
+          if (controller.signal.aborted) return;
+          if (waiting) pending.set(version, {...entry, due: Date.now() + 15000});
+          else verified.add(version);
         } catch (error) {
           if (controller.signal.aborted) return;
           if (error.code === 'NPM_RUNTIME_REGISTRY_UNAVAILABLE') pending.set(version, {...entry, due: Date.now() + 15000});
@@ -558,12 +559,13 @@ function startPartReadbacks(context) {
   }
   return {
     add(item, manifest) { pending.set(item.version, {item, manifest, due: Date.now()}); pump(); },
-    async stop(useResults = false) {
+    stop(useResults = false) {
       clearTimeout(timer);
       controller.abort();
-      await Promise.all(active);
       if (useResults && failure) throw failure;
-      return verified;
+      // Speculative readbacks only supply completed proofs. The required
+      // readback below checks every unfinished request again and owns its timeout.
+      return new Set(verified);
     },
   };
 }
@@ -824,7 +826,7 @@ async function publishOriginal(context, channel) {
   await acquireRegistryWrites();
   const earlyReadbacks = startPartReadbacks(context);
   try { return await publishPrepared(context, channel, prepared, token, earlyReadbacks); }
-  finally { await earlyReadbacks.stop(); }
+  finally { earlyReadbacks.stop(); }
 }
 async function publishParts(plan, context, token, earlyReadbacks) {
   const published = [];
@@ -877,7 +879,7 @@ async function publishPrepared(context, channel, prepared, token, earlyReadbacks
   };
   // Staging can upload its qualification after the immutable uploads close.
   // Public readiness still requires the qualification and every original part.
-  if (!context.staging) await waitPublishedPackages(published, context, plan.packages.map(item => item.manifest), recoverLost, await earlyReadbacks.stop(true));
+  if (!context.staging) await waitPublishedPackages(published, context, plan.packages.map(item => item.manifest), recoverLost, earlyReadbacks.stop(true));
   const qualification = runtimeQualification(plan, published);
   const qdir = path.join(plan.directory, 'qualification');
   let qpackage;
@@ -909,7 +911,7 @@ async function publishPrepared(context, channel, prepared, token, earlyReadbacks
   }
   // Staging's common readback also covers the qualification upload.
   byVersion.set(qpackage.manifest.version, qpackage);
-  if (context.staging) await waitPublishedPackages([...published, qualificationPackage], context, [...plan.packages, qpackage].map(item => item.manifest), recoverLost, await earlyReadbacks.stop(true));
+  if (context.staging) await waitPublishedPackages([...published, qualificationPackage], context, [...plan.packages, qpackage].map(item => item.manifest), recoverLost, earlyReadbacks.stop(true));
   context.assert(); files.unchanged(prepared.file, prepared.original);
   const result = channel === 'staging' ? {...await registry.qualifiedVersion(context.built.platform, qualification.runtimeVersion), channel} : await promote(context, channel, qualification.runtimeVersion);
   recordPublished(context, channel, result);

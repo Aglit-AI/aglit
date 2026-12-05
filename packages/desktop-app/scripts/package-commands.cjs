@@ -438,6 +438,15 @@ async function main() {
   // deletes the staging identity in runStaging; canary still precedes stable.
   if (channel === 'stable') deletePublishedPayload(built, {channel});
 }
+// An unresolved Promise does not keep Node alive. A Desktop command only
+// succeeds after its native build or publication path actually settles.
+let settled = false;
+process.once('beforeExit', () => {
+  if (settled || process.exitCode) return;
+  console.error('Desktop package command ended before the operation completed.');
+  process.exitCode = 1;
+});
+
 // Exit 75 forwards the heavy lease's terminal waiting frame unchanged (see
 // scripts/deploy/package-build-dependencies.cjs) so the Pipeline waits for disk.
 main().catch(error => { if (error?.exitCode === 75) { process.exitCode = 75; return; }
@@ -445,4 +454,4 @@ main().catch(error => { if (error?.exitCode === 75) { process.exitCode = 75; ret
   const payload = error?.code === 'ENOENT' && typeof error.path === 'string' ? /^(.*[\\/]native-packages[\\/]github-build-[^\\/]+)(?:[\\/]|$)/.exec(error.path)?.[1] : undefined;
   if (payload) console.error('Package payload retired; rebuild this commit before promoting it (' + (require('node:fs').existsSync(require('node:path').join(payload, 'artifacts', 'payload-retired.json')) ? 'removed by the storage budget: ' : 'no longer on this computer: ') + payload + ').');
   if (typeof error?.custodyDetail === 'string') console.error(error.custodyDetail);
-  console.error(error.message); if(error.code==='ETIMEDOUT'&&error.path==='git')console.error('Native build Git admission timed out: '+JSON.stringify(error.spawnargs)); process.exitCode = 1; });
+  console.error(error.message); if(error.code==='ETIMEDOUT'&&error.path==='git')console.error('Native build Git admission timed out: '+JSON.stringify(error.spawnargs)); process.exitCode = 1; }).finally(() => { settled = true; });
