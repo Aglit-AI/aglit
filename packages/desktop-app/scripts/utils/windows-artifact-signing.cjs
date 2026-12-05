@@ -98,9 +98,10 @@ function run(mode, files, value) {
     if (result.error) throw result.error;
     if (result.status !== 0) {
       const error = new Error('Windows Artifact Signing exited with ' + (result.signal || result.status));
-      error.azurePowerShellAuthenticationTimedOut = /Azure PowerShell authentication timed out/i.test(
-        (result.stdout || '') + '\n' + (result.stderr || '')
-      );
+      const output = (result.stdout || '') + '\n' + (result.stderr || '');
+      error.azurePowerShellAuthenticationTimedOut = /Azure PowerShell authentication timed out/i.test(output);
+      error.signerReportedCompletion = !result.signal && Number.isInteger(result.status) &&
+        /^Trusted Signing completed successfully\r?$/m.test(output);
       throw error;
     }
   } finally { fs.rmSync(directory, {recursive: true, force: true}); }
@@ -135,6 +136,12 @@ function signFiles(files, value) {
       run('Sign', unsigned, value);
       break;
     } catch (error) {
+      // The wrapper can exit after SignTool writes its signature. Only the
+      // complete catalog's native publisher and timestamp proof can recover it.
+      if (error.signerReportedCompletion && inspect(unsigned).every(row => row.timestamped && matchesPublisher(row, value))) {
+        console.warn('[windows-artifact-signing] Verified the complete signed catalog after the signer exited.');
+        break;
+      }
       if (!value.azurePowerShellPrincipal || !error.azurePowerShellAuthenticationTimedOut || attempt >= 3) throw error;
       // TrustedSigning signs a catalog in order. Keep signatures already
       // written and check every original file against the publisher below.
