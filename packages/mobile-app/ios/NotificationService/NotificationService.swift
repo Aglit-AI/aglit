@@ -116,7 +116,7 @@ class NotificationService: UNNotificationServiceExtension {
             return
         }
         if notificationImageUrl(from: presented.userInfo) != nil {
-            recordStage(presented.attachments.isEmpty ? "proof_image_missing" : "proof_image_attached")
+            recordStage(presented.attachments.isEmpty ? "proof_image_missing" : "proof_image_handed_off")
         }
         recordStage("delivered_content")
         handler(presented)
@@ -761,24 +761,54 @@ class NotificationService: UNNotificationServiceExtension {
             os_log("Image cannot be converted to a supported notification attachment", log: logger, type: .error)
             return nil
         }
-        let normalizedExt = image.fileExtension
-        let tempDir = FileManager.default.temporaryDirectory
+        let fileManager = FileManager.default
+        guard let container = fileManager.containerURL(
+            forSecurityApplicationGroupIdentifier: "group.ai.aglit.mobile.shared"),
+              let bundleIdentifier = Bundle.main.bundleIdentifier else {
+            os_log("Shared notification attachment container is unavailable", log: logger, type: .error)
+            return nil
+        }
+        // SpringBoard stages the attachment on behalf of the app. Its validation
+        // can reject a file inside the extension's private PlugInKit container.
+        let directory = container
+            .appendingPathComponent("Library/Caches/NotificationAttachments", isDirectory: true)
+            .appendingPathComponent(bundleIdentifier, isDirectory: true)
         let uniqueId = UUID().uuidString
-        let destinationUrl = tempDir.appendingPathComponent("\(uniqueId).\(normalizedExt)")
+        let destinationUrl = directory.appendingPathComponent("\(uniqueId).\(image.fileExtension)")
 
         do {
-            try? FileManager.default.removeItem(at: destinationUrl)
-            try image.data.write(to: destinationUrl, options: .atomic)
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+            removeExpiredAttachmentFiles(in: directory)
+            try image.data.write(to: destinationUrl, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             return try UNNotificationAttachment(
                 identifier: uniqueId,
                 url: destinationUrl,
                 options: [
-                    UNNotificationAttachmentOptionsTypeHintKey: self.uniformTypeIdentifier(for: normalizedExt)
+                    UNNotificationAttachmentOptionsTypeHintKey: self.uniformTypeIdentifier(for: image.fileExtension)
                 ]
             )
         } catch {
+            try? fileManager.removeItem(at: destinationUrl)
             NSLog("[NotificationService] Failed to create attachment from data: %@", error.localizedDescription)
             return nil
+        }
+    }
+
+    private func removeExpiredAttachmentFiles(in directory: URL) {
+        // iOS normally moves the file into its attachment store. Clean up files
+        // left by an interrupted handoff without touching another active request.
+        let fileManager = FileManager.default
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey]
+        let cutoff = Date().addingTimeInterval(-3600)
+        guard let files = try? fileManager.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles
+        ) else { return }
+        for file in files {
+            guard let values = try? file.resourceValues(forKeys: keys),
+                  values.isRegularFile == true,
+                  let modified = values.contentModificationDate,
+                  modified < cutoff else { continue }
+            try? fileManager.removeItem(at: file)
         }
     }
 
