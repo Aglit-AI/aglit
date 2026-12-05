@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
 import { once } from 'node:events';
 import net from 'node:net';
 import path from 'node:path';
@@ -9,7 +11,14 @@ import { privateStreamFrames } from '../remote/private-stream-frames';
 export async function mapWindowsProject(stream: Duplex, share: string, user: string, password: string) {
   if (!/^[a-f0-9-]{36}$/.test(share) || user !== 'projectmember' || !/^[a-f0-9]{64}$/.test(password)) throw Error('Invalid project session');
   if (process.platform !== 'win32') throw Error('Windows SMB mapping required');
+  // Windows caches SMB credentials by server name across ports. Use a fresh
+  // local name for each tunnel, because the project password changes on reconnect.
   const host = '127.0.0.1';
+  const serverName = 'aglit-project-' + randomBytes(8).toString('hex') + '.localhost';
+  const addresses = await lookup(serverName, { all: true });
+  if (!addresses.some(address => address.address === host) ||
+      addresses.some(address => address.address !== host && address.address !== '::1'))
+    throw Error('Windows project hostname did not resolve to the local computer');
   let connection: net.Socket | undefined;
   const server = net.createServer(socket => {
     if (connection) { socket.destroy(); return; }
@@ -53,7 +62,7 @@ export async function mapWindowsProject(stream: Duplex, share: string, user: str
     try {
       if (stream.destroyed) throw Error('Project stream disconnected');
       const ready = once(reader,'line');
-      const directory = '\\\\' + host + '\\' + share;
+      const directory = '\\\\' + serverName + '\\' + share;
       child.stdin.write(JSON.stringify({directory,port:address.port,user,password})+'\n');
       const line = await Promise.race([ready.then(([line]) => line), closed.then(() => undefined), deadline]);
       if (line === 'PORT_UNSUPPORTED') throw Error('Opening this project requires the Windows SMB client with alternate TCP port support (Windows 11 24H2 or later).');

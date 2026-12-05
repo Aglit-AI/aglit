@@ -10,7 +10,7 @@ const { pipeline } = require('node:stream/promises');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const execute = promisify(execFile);
-const shareName = /^\\\\127\.0\.0\.1\\([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\\?$/i;
+const shareName = /^\\\\(?:127\.0\.0\.1|aglit-project-[0-9a-f]{16}\.localhost)\\([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\\?$/i;
 const required = ['package.json', 'pnpm-lock.yaml', 'scripts/dev/dev.js', 'packages/desktop-app/package.json'];
 const ignoredDirectories = new Set(['.git', '.dev']);
 const windowsEpoch = 621355968000000000n;
