@@ -127,7 +127,11 @@ internal static class DurableJson
         RejectReparsePoint(source);
         if (File.Exists(target)) RejectReparsePoint(target);
 
-        using (var handle = CreateFileW(source, 0x40000000, 1, IntPtr.Zero, 3, 0x80000000, IntPtr.Zero))
+        // FileStream stages long paths, but the Win32 calls need an extended path.
+        // Resolve it only after checking the original, local NTFS paths.
+        var nativeSource = @"\\?\" + Path.GetFullPath(source);
+        var nativeTarget = @"\\?\" + Path.GetFullPath(target);
+        using (var handle = CreateFileW(nativeSource, 0x40000000, 1, IntPtr.Zero, 3, 0x80000000, IntPtr.Zero))
         {
             if (handle.IsInvalid || !FlushFileBuffers(handle))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -137,7 +141,7 @@ internal static class DurableJson
         ValidateDirectoryChain(target);
         RejectReparsePoint(source);
         if (File.Exists(target)) RejectReparsePoint(target);
-        if (!MoveFileExW(source, target, MoveReplaceExisting | MoveWriteThrough))
+        if (!MoveFileExW(nativeSource, nativeTarget, MoveReplaceExisting | MoveWriteThrough))
             throw new Win32Exception(Marshal.GetLastWin32Error());
     }
 
