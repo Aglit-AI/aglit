@@ -2,6 +2,7 @@
 
 const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
+const { isIPv4 } = require('node:net');
 const { cpus, homedir } = require('node:os');
 const path = require('node:path');
 const { spawn, execFile, execFileSync } = require('node:child_process');
@@ -10,14 +11,19 @@ const { pipeline } = require('node:stream/promises');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const execute = promisify(execFile);
-const shareName = /^\\\\127\.0\.0\.1\\([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\\?$/i;
+const shareName = /^\\\\(127\.[\d.]+)\\([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\\?$/i;
 const required = ['package.json', 'pnpm-lock.yaml', 'scripts/dev/dev.js', 'packages/desktop-app/package.json'];
 const ignoredDirectories = new Set(['.git', '.dev']);
 const windowsEpoch = 621355968000000000n;
 
+function registeredShareId(source) {
+  const match = shareName.exec(source);
+  return match && isIPv4(match[1]) ? match[2].toLowerCase() : null;
+}
+
 function identifyProject(source) {
   const drive = /^[a-z]:\\$/i.test(source);
-  if (process.platform !== 'win32' || !(drive || shareName.test(source))) return null;
+  if (process.platform !== 'win32' || !(drive || registeredShareId(source))) return null;
   let resolved;
   try {
     resolved = fs.realpathSync.native(source);
@@ -33,9 +39,9 @@ function identifyProject(source) {
       cwd: homedir(), env: { ...process.env, AGLIT_DEV_PROJECT_DRIVE: source.slice(0, 2) },
       encoding: 'utf8', timeout: 15_000, windowsHide: true,
     }).trim();
-    if (!shareName.test(resolved)) throw error;
+    if (!registeredShareId(resolved)) throw error;
   }
-  return shareName.exec(resolved)?.[1].toLowerCase() ?? null;
+  return registeredShareId(resolved);
 }
 
 function ensureLocalDirectory(directory) {
