@@ -941,6 +941,16 @@ export class RemoteSessionService {
     return { session: this.toClientSession(matched) };
   }
 
+  async hasActiveClientSessions(otherThan?: string): Promise<boolean> {
+    await this.ensureInitialized();
+    const now = Date.now();
+    for (const session of this.sessions.values()) {
+      if (session.userEmail !== otherThan && session.status === 'active' &&
+          (!session.expiresAt || !(Date.parse(session.expiresAt) <= now))) return true;
+    }
+    return false;
+  }
+
   async findActiveSessionsForDevice(context: DeviceSessionContext): Promise<RemoteClientSession[]> {
     await this.ensureInitialized();
     await this.cleanupExpiredEntries();
@@ -1469,7 +1479,7 @@ export class RemoteSessionService {
     recordClientKeyAudit(this.storageManager.userDataPath, { event: 'account_revoked', email, by,
       cutoff: new Date(cutoffMs).toISOString(), sessions: keys.size + minted.length });
     // Worker-verified responses carry no device session, so they are ended by account.
-    closeRemoteResponses(email);
+    closeRemoteResponses(email, cutoffMs);
     for (const handler of this.accountRevocationHandlers) {
       try { await handler(email, cutoffMs); } catch (error) {
         console.warn('[RemoteSessionService] Account revocation handler failed', (error as Error)?.message);

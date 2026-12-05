@@ -374,7 +374,7 @@ export function applyTeamOperation(
   }
   if (op.action === 'removed_members') {
     // Device-signed read for the device owner's own team; it only ever narrows access.
-    return { removedMembers: policy.members.filter(entry => entry.status === 'revoked')
+    return { removedMembers: policy.members.filter(entry => entry.status === 'revoked' || entry.revokedAt !== undefined)
       .slice(0, 250).map(entry => ({ email: entry.email, revokedAt: entry.revokedAt ?? null })) };
   }
   const inviteLink = policy.inviteLink ?? defaultTeamInviteLinkPolicy;
@@ -636,7 +636,7 @@ export function applyTeamOperation(
         invitationId: crypto.randomUUID(),
         conversation: undefined,
         acceptedAt: undefined,
-        revokedAt: undefined,
+        // Keep the previous removal cutoff when this address is invited again.
         deliveryAttempt: undefined,
         deliveryStartedAt: undefined,
       });

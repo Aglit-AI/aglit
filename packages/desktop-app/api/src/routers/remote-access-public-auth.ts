@@ -1,11 +1,11 @@
 import { devicePairingConfirmation, type DevicePairingRequest } from '@aglit-ai/crypto/remote-device-pairing';
 import { teamEnrollmentHash, type TeamEnrollmentProposal, type RemoteClientEnrollment,
   type RemoteClientEnrollmentRequest } from '@aglit-ai/crypto/remote-client-enrollment';
-import { rememberTeamApproval, verifyTeamActivation, activateEnrollmentTeam } from '../services/remote/team-enrollment-state';
+import { approvedEnrollmentTeam, rememberTeamApproval, verifyTeamActivation, activateEnrollmentTeam } from '../services/remote/team-enrollment-state';
 import { rememberNativeMemoryClientEnrollment, recordNativeMemoryEnrollmentRefresh } from '../services/remote/native-memory-client-enrollment';
 import { issueClientEnrollment, refreshClientEnrollmentRoster, verifyEnrollmentRequest, type EnrollmentTeam } from '../services/remote/remote-client-enrollment';
 import { currentEnrollmentTeam } from '../services/remote/team-enrollment-trust';
-import { enrollmentPredatesRemoval } from '../services/remote/team-member-removal';
+import { enrollmentPredatesRemoval, reconcileRemovedTeamMembers } from '../services/remote/team-member-removal';
 import { broadcastClientKeyRevocation } from '../services/remote/device-trust-revocation';
 import { Response } from 'express';
 import { createHash } from 'node:crypto';
@@ -978,6 +978,14 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       if (!(await isCurrentEmailAllowed(req, trustedOAuthEmail, normalizeAllowedEmailPatterns({
         allowedEmailPatterns: [],
       })))) throw new Error('Session resume account denied');
+      const storage = getStorageManager();
+      const approvedTeam = await approvedEnrollmentTeam(storage);
+      if (approvedTeam?.account && approvedTeam.account.trim().toLowerCase() !== trustedOAuthEmail) {
+        stage = 'team_removal';
+        await reconcileRemovedTeamMembers(storage, deviceId, service, approvedTeam);
+        if (await enrollmentPredatesRemoval(storage, approvedTeam.teamId, trustedOAuthEmail, Date.parse(session.createdAt)))
+          throw new Error('Session predates team removal');
+      }
       stage = 'context';
       // Refresh the client-carried certificate only after the original grant,
       // exact keys, fresh possession proof and current account ACL pass.
@@ -988,7 +996,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
             service.computeDeviceFingerprint(trustedOAuthEmail, session.userAgent, clientInstanceId) !== session.deviceFingerprint)
           throw Error('Original paired client instance required');
         enrollmentStage='team';
-        const storage = getStorageManager(), team = await currentEnrollmentTeam(storage, deviceId, true);
+        const team = await currentEnrollmentTeam(storage, deviceId, true);
         enrollmentStage='certificate';
         // This account passed isCurrentEmailAllowed above.
         const certificate = await issueClientEnrollment({ profile: storage.userDataPath, deviceId,
@@ -1075,6 +1083,10 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       unavailableOnError = true;
       const accountAllowed = team?.account === trustedOAuthEmail || await isCurrentEmailAllowed(req, trustedOAuthEmail,
         normalizeAllowedEmailPatterns({ allowedEmailPatterns: [] }));
+      if (accountAllowed && !body.teamEnrollment && team?.account && team.account !== trustedOAuthEmail) {
+        stage = 'team_removal';
+        await reconcileRemovedTeamMembers(getStorageManager(), deviceId, getRemoteSessionService(), team);
+      }
       const removedSinceApproval = team !== null && team.account !== trustedOAuthEmail &&
         await enrollmentPredatesRemoval(getStorageManager(), team.teamId, trustedOAuthEmail, certificate.issuedAt);
       unavailableOnError = false;
