@@ -2231,6 +2231,20 @@ export class TaskExecutionService {
     }
   }
 
+  private getRecoveredProviderRetry(runId: string, now: number) {
+    const recentRestarts = (this.recoveryRestartHistory.get(runId) ?? []).filter(
+      at => at <= now && now - at < this.recoveryRestartHistoryWindowMs
+    );
+    const lastRestartAt = recentRestarts.at(-1);
+    const retryAt = lastRestartAt === undefined
+      ? 0
+      : lastRestartAt + Math.min(
+          this.recoveryRestartMaxBackoffMs,
+          this.recoveryRestartBaseBackoffMs * 2 ** (recentRestarts.length - 1)
+        );
+    return { recentRestarts, retryAt };
+  }
+
   private async restartRecoveredTaskProvider(
     task: Task,
     run: DurableTaskRun
@@ -2264,25 +2278,16 @@ export class TaskExecutionService {
     // re-prompts the same session back to back and the agent answers "nothing changed" in a loop.
     // Space consecutive restarts of one run: 1, 2, 4, 8... minutes, capped at 30.
     const now = Date.now();
-    const recentRestarts = (this.recoveryRestartHistory.get(run.id) ?? []).filter(
-      at => at <= now && now - at < this.recoveryRestartHistoryWindowMs
-    );
-    if (recentRestarts.length) {
-      const backoffMs = Math.min(
-        this.recoveryRestartMaxBackoffMs,
-        this.recoveryRestartBaseBackoffMs * 2 ** (recentRestarts.length - 1)
-      );
-      const sinceLast = now - recentRestarts[recentRestarts.length - 1];
-      if (sinceLast < backoffMs) {
-        appendTaskSchedulerDebugLog('durable_runtime.provider_restart_backoff', {
-          taskId: run.taskId,
-          runId: run.id,
-          sessionId: run.sessionId,
-          recentRestarts: recentRestarts.length,
-          retryInMs: backoffMs - sinceLast,
-        });
-        return { providerPid: null, dispatched: false };
-      }
+    const { recentRestarts, retryAt } = this.getRecoveredProviderRetry(run.id, now);
+    if (retryAt > now) {
+      appendTaskSchedulerDebugLog('durable_runtime.provider_restart_backoff', {
+        taskId: run.taskId,
+        runId: run.id,
+        sessionId: run.sessionId,
+        recentRestarts: recentRestarts.length,
+        retryInMs: retryAt - now,
+      });
+      return { providerPid: null, dispatched: false };
     }
 
     const eventKey = this.getRecoveredTaskProviderRestartEventKey(task, run);
@@ -3188,8 +3193,12 @@ export class TaskExecutionService {
           // claiming/requeueing it on every scheduler tick.
           continue;
         }
-        // Re-read after awaited recovery checks; adopting a live owner needs no new start.
-        if (!recoveredProviderPid && (await readTaskProviderLimitCooldown()).active) continue;
+        // A live owner can be adopted during backoff. Only delay starting a replacement.
+        if (!recoveredProviderPid) {
+          const now = Date.now();
+          if (this.getRecoveredProviderRetry(run.id, now).retryAt > now) continue;
+          if ((await readTaskProviderLimitCooldown()).active) continue;
+        }
         const recoveryAdmission = recoveredProviderPid
           ? null
           : reserveAutomaticProviderStart({
@@ -3357,9 +3366,14 @@ export class TaskExecutionService {
     );
     this.durableRecoveryTaskIds = new Set(liveRuns.map(run => run.taskId));
     const priorityRank: Record<DurableTaskPriority, number> = { p0: 0, p1: 1, p2: 2 };
+    const now = Date.now();
     this.durableRecoveryPriorityBarrier =
       liveRuns
-        .filter(run => run.state === 'waiting' && !this.dependencyBlockedDurableRunIds.has(run.id))
+        .filter(run =>
+          run.state === 'waiting' &&
+          !this.dependencyBlockedDurableRunIds.has(run.id) &&
+          this.getRecoveredProviderRetry(run.id, now).retryAt <= now
+        )
         .map(run => run.priority)
         .sort((left, right) => priorityRank[left] - priorityRank[right])[0] ?? null;
   }
