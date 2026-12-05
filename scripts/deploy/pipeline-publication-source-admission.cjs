@@ -271,8 +271,10 @@ async function readNativePublication(){
    const uncertain=error?.message==='Controller operation could not be confirmed; inspect saved execution evidence'||error?.message===originDraining||
      error?.message==='Controller IPC unavailable or busy';
    // The Desktop updater can temporarily remove this profile's SDK socket.
-   const missingSocket = error?.code === 'ENOENT' &&
-    ['lstat', 'connect'].includes(error.syscall) && error.path === JSON.parse(held.bytes).endpoint;
+   const endpoint = JSON.parse(held.bytes).endpoint;
+   const missingSocket = typeof endpoint === 'string' && error?.code === 'ENOENT' &&
+    ['lstat', 'connect'].includes(error.syscall) &&
+    (error.path === endpoint || (error.syscall === 'connect' && error.address === endpoint));
    const unavailable=missingSocket || publicationTransportUnavailable(error);
    if(!uncertain&&!unavailable)throw controlRejected(error);
    if(Date.now()+delay>lastReadAt)throw unavailable?Error('transport-unavailable'):Object.assign(Error('origin-busy'),{detail:controlRejected(error).detail});
