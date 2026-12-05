@@ -1429,34 +1429,64 @@ def windows_public_subject_ranges(table, proof):
     return [(start + 8 + first, start + 8 + last) for first, last in ranges]
 
 
-def windows_unsigned_digests(stream, length, table):
-    """Reconstruct the reviewed unsigned PE from the minimal signing transform.
+def windows_image_digest(stream, end, header):
+    digest = hashlib.sha256(header)
+    stream.seek(len(header))
+    while stream.tell() < end:
+        amount = min(1024 * 1024, end - stream.tell())
+        chunk = stream.read(amount)
+        need(len(chunk) == amount, 'entry-size')
+        digest.update(chunk)
+    return digest
 
-    Only the zero original checksum, zero original security directory and
-    bounded alignment padding are considered. The caller must independently
-    prove the exact original member length and SHA-256 from immutable source.
+
+def windows_image_checksum(stream, end, header):
+    # Authenticode overwrote the COFF optional-header checksum. Recompute the
+    # original folded sum over little-endian words on the native Windows host.
+    # Padding bytes are all zero and contribute only to the file length.
+    stream.seek(0)
+    total = 0
+    while stream.tell() < end:
+        first = stream.tell() == 0
+        amount = min(2 * 1024 * 1024, end - stream.tell())
+        chunk = stream.read(amount)
+        need(len(chunk) == amount and amount % 2 == 0, 'entry-size')
+        if first:
+            chunk = header + chunk[len(header):]
+        total += sum(memoryview(chunk).cast('H'))
+    while total > 0xffff:
+        total = (total & 0xffff) + (total >> 16)
+    return total
+
+
+def windows_unsigned_digests(stream, length, table):
+    """Reconstruct the original PE with a zero or valid image checksum.
+
+    Only the checksum, security directory and bounded zero alignment change.
+    The caller must independently prove the original length and full digest
+    from immutable source before any of the original bytes are classified.
     """
     start, _, _, checksum, security = table
     stream.seek(0)
     header = bytearray(stream.read(security + 8))
-    need(len(header) == security + 8 and len(header) <= start, 'entry-size')
+    need(len(header) == security + 8 and len(header) <= start <= length, 'entry-size')
     header[checksum:checksum + 4] = b'\0' * 4
     header[security:security + 8] = b'\0' * 8
-    digest = hashlib.sha256(header)
     tail_size = min(7, start - len(header))
-    remaining = start - len(header) - tail_size
-    while remaining:
-        chunk = stream.read(min(1024 * 1024, remaining))
-        need(bool(chunk), 'entry-size')
-        digest.update(chunk)
-        remaining -= len(chunk)
+    common = start - tail_size
+    digest = windows_image_digest(stream, common, header)
     tail = stream.read(tail_size)
-    need(len(tail) == tail_size and stream.tell() == start <= length, 'entry-size')
+    need(len(tail) == tail_size, 'entry-size')
     first = len(tail.rstrip(b'\0'))
-    for used in range(first, tail_size + 1):
+    for used in range(tail_size, first - 1, -1):
         result = digest.copy()
         result.update(tail[:used])
-        yield start - tail_size + used, result.hexdigest()
+        yield common + used, result.hexdigest()
+    image_sum = windows_image_checksum(stream, start, header)
+    for used in range(tail_size, first - 1, -1):
+        size = common + used
+        struct.pack_into('<I', header, checksum, image_sum + size)
+        yield size, windows_image_digest(stream, size, header).hexdigest()
 
 
 def proven_windows_copy(stream, length, prove_unsigned):
