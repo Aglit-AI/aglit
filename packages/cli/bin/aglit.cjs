@@ -161,7 +161,15 @@ async function main() {
       ui.finish('Application update complete'); return;
     }
     if (values.build && (values.check || values.channel)) throw Error('--build cannot be combined with --check or --channel');
-    const result = await ui.step(values.build ? 'Activate signed local build' : values.check ? 'Check npm updates' : 'Update Aglit from npm', () => values.build ? updates.updateFromBuild(values.build) : updates.update({check: Boolean(values.check), channel: values.channel}));
+    // Verify a new Windows runtime with its own CLI's signing policy.
+    const cliFirst = process.platform === 'win32' && !installation.development && !values.check && !values.build;
+    const result = await ui.step(values.build ? 'Activate signed local build' : values.check ? 'Check npm updates' : 'Update Aglit from npm', () => values.build ? updates.updateFromBuild(values.build) : updates.update({check: Boolean(values.check), channel: values.channel, cliFirst}));
+    if (cliFirst && result.updated && result.runtimeUpdated === false && !result.runtimeStaged) {
+      const delegated = updates.delegate(__filename);
+      if (delegated === null) throw Error('The updated CLI could not take over the Windows runtime update');
+      process.exitCode = delegated;
+      return;
+    }
     if (!installation.development && !values.check && !values.build && !result.updating) {
       try {
         const runtime = await control('status');
