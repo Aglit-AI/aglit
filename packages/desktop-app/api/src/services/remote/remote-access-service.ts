@@ -79,7 +79,8 @@ export class TunnelError extends Error {
 export class RegistrationError extends Error {
   constructor(
     message: string,
-    public isTemporary = false
+    public isTemporary = false,
+    public httpStatus?: number
   ) {
     super(message);
     this.name = 'RegistrationError';
@@ -279,6 +280,7 @@ const USER_REMOTE_ACCESS_PRESENCE_REFRESH_MS = 60_000;
 const USER_REMOTE_ACCESS_UNCHANGED_TELEMETRY_MS = 5 * 60_000;
 const USER_REMOTE_ACCESS_REGISTRATION_RETRY_BASE_MS = 15_000;
 const USER_REMOTE_ACCESS_REGISTRATION_RETRY_MAX_MS = 60 * 60 * 1000;
+const USER_REMOTE_ACCESS_REGISTRATION_CONFLICT_BACKOFF_MS = 5 * 60_000;
 const USER_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS_ENABLED =
   process.env.AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS === '1' ||
   process.env.AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS === 'true';
@@ -627,6 +629,7 @@ export class RemoteAccessService extends EventEmitter {
   private userRemoteAccessRegistrationSignature: string | null = null;
   private userRemoteAccessTelemetry: { digest: string; at: number } | null = null;
   private userRemoteAccessRegistrationRetryAt: number | null = null;
+  private userRemoteAccessRegistrationConflict: { scope: string; retryAt: number } | null = null;
   private userRemoteAccessRegistrationFailureCount = 0;
   // Successful registration receipts only: access decisions remain on each request.
   // Registrations expire after seven days; hourly renewal leaves ample recovery margin.
@@ -4936,7 +4939,8 @@ export class RemoteAccessService extends EventEmitter {
 
       throw new RegistrationError(
         `Verification service error (${response.status}): ${errorText}`,
-        false
+        false,
+        response.status
       );
     }
 
@@ -8023,6 +8027,12 @@ export class RemoteAccessService extends EventEmitter {
       (process.env.AGLIT_APP_VERSION || process.env.npm_package_version || '').trim() || undefined;
 
     const appKey = await this.getOrGenerateAppRSAKeypair();
+    const managedRuntime = this.isManagedRemoteAccessRuntime();
+    const registrationScope = JSON.stringify([this.managementServiceUrl, userId, deviceId, appKey.fingerprint]);
+    const conflict = this.userRemoteAccessRegistrationConflict;
+    // Startup and private-route recovery can call this method outside the presence timer.
+    if (!managedRuntime && conflict?.scope === registrationScope && Date.now() < conflict.retryAt) return;
+
     const { readDeviceDirectoryInventory } = await import('../devices/device-directory-publication');
     // Unavailable owner admission must not erase the last published inventory.
     const attachedDevices = await readDeviceDirectoryInventory(deviceId).catch(() => undefined);
@@ -8039,7 +8049,6 @@ export class RemoteAccessService extends EventEmitter {
       enabled: true,
     };
 
-    const managedRuntime = this.isManagedRemoteAccessRuntime();
     const signature = JSON.stringify([userId, appKey.fingerprint, remoteDeviceRegistrationSignature(registrationPayload)]);
     const needsRegistration = !managedRuntime && this.userRemoteAccessRegistrationSignature !== signature;
     if (needsRegistration) {
@@ -8091,6 +8100,7 @@ export class RemoteAccessService extends EventEmitter {
       if (response.success) {
         if (needsRegistration) {
           this.userRemoteAccessRegistrationSignature = signature;
+          this.userRemoteAccessRegistrationConflict = null;
           this.log('✅ Successfully registered device with public API');
         }
         this.userRemoteAccessRegistrationAt = Date.now();
@@ -8099,6 +8109,14 @@ export class RemoteAccessService extends EventEmitter {
         this.userRemoteAccessRegistrationFailureCount = 0;
       }
     } catch (error) {
+      if (needsRegistration && error instanceof RegistrationError && error.httpStatus === 409) {
+        this.userRemoteAccessRegistrationConflict = {
+          scope: registrationScope,
+          retryAt: Date.now() + USER_REMOTE_ACCESS_REGISTRATION_CONFLICT_BACKOFF_MS,
+        };
+        this.log('Device registration conflicts with the current account enrollment. Backing off registration retries.');
+        return;
+      }
       if (this.privateRoutePolicy?.provider === 'tailscale')
         console.error('[RemoteAccess] Private device registration refresh failed', {phase: 'device-registration'});
       if (

@@ -209,8 +209,10 @@ policy separately.
 Confirm a live picture, tap a control, type in an empty field, and drag on a
 scrollable screen. Each action should visibly affect the phone or simulator.
 If an input times out, check the live screen before sending it again. A delayed
-action may still take effect. If iOS requests XCTest approval, complete the
-prompt on the original iPhone, then try a new action.
+action may still take effect. If device controls reconnect, wait for the live
+viewer and try a new action. The Console does not replay the rejected input. If
+iOS requests XCTest approval, complete the prompt on the original iPhone,
+then try a new action.
 Use `aglit devices detach DEVICE_ID` to remove the assignment.
 
 #### iOS Simulator and Android Emulator
@@ -291,6 +293,10 @@ drawn by the app. Keep the window visible so the host can verify where input wil
 3. Run `aglit devices attached --json` and select the device from the viewer's
    **Device** menu. Verify the picture and input on a harmless control, such
    as a printer's status view or an empty workspace.
+4. Verify that the control app can still reach the hardware. For a Bambu printer,
+   check that Bambu Studio shows the paired printer online and displays its live
+   status. If Studio reports a connection error, restore the connection between
+   Studio and the printer on the original host before testing hardware controls.
 
 #### Customize a Device SPI registration
 

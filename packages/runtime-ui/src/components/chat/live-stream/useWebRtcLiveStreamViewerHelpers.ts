@@ -70,6 +70,7 @@ export type UseWebRtcLiveStreamViewerOptions = {
   setWebRtcConnected: React.Dispatch<React.SetStateAction<boolean>>;
   setWebRtcInputReady: React.Dispatch<React.SetStateAction<boolean>>;
   onInputSessionBinding?: (binding: WebRtcInputSessionBinding | null) => void;
+  recoverInputBindingRef?: React.MutableRefObject<((rejectedSessionId: string) => boolean) | null>;
   setDesktopInputControl?: React.Dispatch<React.SetStateAction<RemoteDesktopInputControlUiState>>;
   takeDesktopInputControlRef?: React.MutableRefObject<(() => void) | null>;
   setRemoteCursorOverlay?: React.Dispatch<React.SetStateAction<LocalCursorOverlayState>>;

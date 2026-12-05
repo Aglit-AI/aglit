@@ -6745,9 +6745,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       privateKey: keypair.privateKey,
       timeoutMs: 30_000,
     }).catch((error: unknown) => {
-      // An unmet private route prerequisite needs a configuration change.
-      // Recheck for that change without registering on every monitor tick.
-      if (error instanceof Error && 'status' in error && error.status === 409)
+      // A disabled endpoint or an unmet private route prerequisite needs a
+      // server or configuration change. Recheck without retrying every monitor tick.
+      if (error instanceof Error && 'status' in error && (error.status === 405 || error.status === 409))
         this.cloudflareTunnelRegistrationRetryAt = performance.now() + CLOUDFLARE_TUNNEL_REGISTRATION_RETRY_MS;
       throw error;
     })) as DeviceTunnelTokenApiResponse;
