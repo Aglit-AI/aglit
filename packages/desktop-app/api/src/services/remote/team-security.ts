@@ -176,6 +176,12 @@ async function deliver(storage: FileStorageManager, deviceId: string) {
   const pending = await storage.get<Pending>(database, 'pending');
   if (!pending) return;
   const certificate = pending.certificate;
+  // An expired proposal cannot be prepared again.
+  // Keep prepared acknowledgements and committed deliveries for reconnect recovery.
+  if (pending.phase === 'prepare' && certificate.expiresAt <= Date.now()) {
+    await storage.delete(database, 'pending');
+    return;
+  }
   await verifyTeamSecurityAuthorization(storage, deviceId, certificate,pending.phase==='commit');
   // Resolve one proof-bound route set for all deliveries in this pass.
   let origins: Promise<TeamPeerOrigin> | undefined;
