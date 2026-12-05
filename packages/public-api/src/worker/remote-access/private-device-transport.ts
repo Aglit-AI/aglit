@@ -169,6 +169,19 @@ async function fetchSelfHostedWebSocket(request: Request): Promise<Response> {
   return new Response(null, {status: 101, webSocket: client, headers: responseHeaders} as ResponseInit);
 }
 
+// Both private transports forward the same signed request to their selected origin.
+function buildPrivateDeviceRequest(origin: string, request: Request, options?: RequestInit): Request {
+  const original = new URL(request.url);
+  const destination = new URL(origin);
+  destination.pathname = original.pathname;
+  destination.search = original.search;
+
+  const upstream = new Request(destination, new Request(request, options));
+  const headers = new Headers(upstream.headers);
+  headers.delete('host');
+  return new Request(upstream, { headers, redirect: 'manual' });
+}
+
 type DeviceRequestObservation = { originLookupMs?: number; route?: 'shared-relay' | 'reverse-relay' |
   'local' | 'tailscale' | 'direct-http' | 'private-tunnel' };
 
@@ -206,14 +219,8 @@ export const fetchDeviceRequest = async (
   if (timing) timing.originLookupMs = Date.now() - lookupStartedAt;
   if (developmentOrigin) {
     if (timing) timing.route = 'tailscale';
-    const original = new URL(request.url);
-    const destination = new URL(developmentOrigin);
-    destination.pathname = original.pathname;
-    destination.search = original.search;
-    const upstream = new Request(destination, new Request(request, options));
-    const headers = new Headers(upstream.headers); headers.delete('host');
-    const proxied = new Request(upstream, { headers, redirect: 'manual' });
-    if (env.AGLIT_DEPLOYMENT_MODE === 'self-hosted' && headers.get('upgrade')?.toLowerCase() === 'websocket')
+    const proxied = buildPrivateDeviceRequest(developmentOrigin, request, options);
+    if (env.AGLIT_DEPLOYMENT_MODE === 'self-hosted' && proxied.headers.get('upgrade')?.toLowerCase() === 'websocket')
       return fetchSelfHostedWebSocket(proxied);
     return fetch(proxied);
   }
@@ -226,16 +233,6 @@ export const fetchDeviceRequest = async (
   const bindings = env as PrivateDeviceTransportEnv & Record<string, unknown>;
   const binding = bindings[bindingName] as { fetch?: typeof fetch } | undefined;
   const port = privateDevicePort(env, deviceId);
-  const destination = new URL(request.url);
-  destination.protocol = 'http:';
-  destination.hostname = '127.0.0.1';
-  destination.port = String(port);
-  destination.username = '';
-  destination.password = '';
-  // Preserve the signed path, body, upgrade headers and cancellation signal.
-  const upstream = new Request(destination, new Request(request, options));
-  const headers = new Headers(upstream.headers);
-  headers.delete('host');
   if (timing) timing.route = 'private-tunnel';
-  return binding!.fetch!(new Request(upstream, { headers, redirect: 'manual' }));
+  return binding!.fetch!(buildPrivateDeviceRequest(`http://127.0.0.1:${port}`, request, options));
 };

@@ -237,6 +237,7 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
           presentation: content.body === 'Open Aglit to view this notification.'
             ? 'outer_fallback' : content.body?.trim() ? 'content' : 'empty',
           extensionMarker: typeof content.data._aglitVerifiedAccountHash === 'string',
+          proofExpected: typeof content.data.imageUrl === 'string',
         });
       }
     });
@@ -258,7 +259,7 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
       try {
         const stages = await native?.readNotificationServiceStages();
         const safe = stages?.filter(stage =>
-          /^\d{13}:(started|verified|verification_or_decryption_failed|account_changed|mutable_copy_failed|delivered_unavailable|delivered_content|expired|trust_disabled|proof_structure_invalid|private_key_unavailable|proof_time_invalid|recipient_key_mismatch|trust_record_unavailable|account_mismatch|source_anchor_missing|source_anchor_invalid|signature_invalid|replay_store_failed|replay_store_invalid|replay_duplicate|payload_structure_invalid|decrypt_failed|decrypted_json_invalid|avatar_image_ready|avatar_image_failed|avatar_image_missing|avatar_image_unreadable|avatar_donation_failed|avatar_fallback|avatar_applied)$/.test(stage)
+          /^\d{13}:(started|verified|verification_or_decryption_failed|account_changed|mutable_copy_failed|delivered_unavailable|delivered_content|proof_image_missing|proof_image_handed_off|expired|trust_disabled|proof_structure_invalid|private_key_unavailable|proof_time_invalid|recipient_key_mismatch|trust_record_unavailable|account_mismatch|source_anchor_missing|source_anchor_invalid|signature_invalid|replay_store_failed|replay_store_invalid|replay_duplicate|payload_structure_invalid|decrypt_failed|decrypted_json_invalid|avatar_image_ready|avatar_image_failed|avatar_image_missing|avatar_image_unreadable|avatar_donation_failed|avatar_fallback|avatar_applied)$/.test(stage)
         ).slice(-64);
         if (safe?.length) {
           const delivered = await logPushDiagnostic({ apiBaseUrl, appVersion }, 'notification_service_outcomes',

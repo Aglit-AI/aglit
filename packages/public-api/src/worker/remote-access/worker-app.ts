@@ -68,6 +68,7 @@ import type { AuthenticatedEmployeeRequest } from './employee-task-delegation-au
 import {
   REMOTE_ACCESS_REQUEST_HEADER,
   delay,
+  remoteProxyFailureCode,
 } from './proxy-transport';
 import {
   buildDeterministicDeviceApiOrigin,
@@ -3352,6 +3353,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       : resolveUpstreamForwardedPath(forwardedPath);
     const target = new URL(`${proxyAgentOrigin}${upstreamForwardedPath}${forwardedSearch}`);
     const targetUrl = target.toString();
+    let fetchFailure: { error: unknown; code: string; durationMs: number } | undefined;
     if (!localDevRemoteProxyBaseUrl)
       infoLog('[RemoteChatProxy] Forwarding to agent URL', {
         targetUrl: urlForLog(targetUrl),
@@ -3394,6 +3396,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       // the caller's wait and the load on the computer that is already behind.
       let upstreamDeadlineExceeded = false;
       const executeFetch = async (overrideTargetUrl?: string): Promise<Response> => {
+        fetchFailure = undefined;
         probeCallerSignal?.throwIfAborted();
         const requestBuildStartedAt = Date.now();
         const request =
@@ -3464,6 +3467,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         } catch (error) {
           if (probeCallerSignal?.aborted) throw error;
           if (abortController.signal.aborted) upstreamDeadlineExceeded = true;
+          fetchFailure = {
+            error,
+            code: upstreamDeadlineExceeded ? 'worker_upstream_deadline' : remoteProxyFailureCode(error),
+            durationMs: elapsedMs(fetchStartedAt),
+          };
           if (localDevRemoteProxyBaseUrl) {
             const code = (error as { cause?: { code?: unknown }; code?: unknown } | null)?.cause?.code ?? (error as { code?: unknown } | null)?.code;
             console.warn('[RemoteChatProxy] Local upstream transport failure', {
@@ -3852,10 +3860,15 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         }
       }
 
-      // Wrangler source-maps logged Error objects synchronously, blocking local requests.
-      const disconnect = error instanceof Error && (error.message === 'Network connection lost.' || isRetryableRemoteProxyFetchError(error));
-      const detail = env.ENVIRONMENT === 'development' && disconnect ? error.message : error;
-      console.error('[RemoteChatProxy] Proxy error:', detail);
+      // Log the failure code explicitly. Worker logs can retain an Error stack without its message.
+      const failedFetch = fetchFailure && fetchFailure.error === error ? fetchFailure : undefined;
+      console.error('[RemoteChatProxy] Proxy error:', {
+        method,
+        route: remoteRouteTemplate(forwardedPath),
+        stage: failedFetch ? 'device_fetch' : 'proxy_handler',
+        code: failedFetch?.code ?? remoteProxyFailureCode(error),
+        ...(failedFetch ? { durationMs: failedFetch.durationMs } : {}),
+      });
       return respondWithError(
         c,
         {
