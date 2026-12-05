@@ -13,6 +13,9 @@ release-test*/
 /agle2028-task-chat-proof.png
 /.swift-cache/
 /QA_OK_*/
+# Source checkout identity for Git-free synchronized Dev folders.
+/.aglit-dev-follow.json
+/.aglit-dev-follow.json.*.tmp
 # Native compiler caches and development bundles are regenerated locally.
 packages/desktop-app/.build/customer-restore/
 /packages/desktop-app/.build/customer-controller-*/
