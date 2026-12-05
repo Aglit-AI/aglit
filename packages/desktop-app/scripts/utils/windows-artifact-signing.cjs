@@ -14,7 +14,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {execFileSync} = require('node:child_process');
+const {execFileSync, spawnSync} = require('node:child_process');
 const pe = require('./pe-authenticode.cjs');
 
 const NAMES = Object.freeze({
@@ -88,8 +88,21 @@ function run(mode, files, value) {
       if (value.azurePowerShellPrincipal !== undefined) args.push('-AzurePowerShellPrincipal', value.azurePowerShellPrincipal);
       else args.push('-CredentialTarget', value.credentialTarget);
     }
-    return execFileSync(powershell(), args, {encoding: 'utf8', stdio: ['ignore', mode === 'Sign' ? 'inherit' : 'pipe', 'inherit'], windowsHide: true,
-      maxBuffer: 64 * 1024 * 1024, timeout: Math.max(10 * 60 * 1000, files.length * 60 * 1000)});
+    const options = {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true,
+      maxBuffer: 64 * 1024 * 1024, timeout: Math.max(10 * 60 * 1000, files.length * 60 * 1000)};
+    if (mode === 'Inspect') return execFileSync(powershell(), args, options);
+    options.stdio[2] = 'pipe';
+    const result = spawnSync(powershell(), args, options);
+    if (result.stdout) process.stdout.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
+    if (result.error) throw result.error;
+    if (result.status !== 0) {
+      const error = new Error('Windows Artifact Signing exited with ' + (result.signal || result.status));
+      error.azurePowerShellAuthenticationTimedOut = /Azure PowerShell authentication timed out/i.test(
+        (result.stdout || '') + '\n' + (result.stderr || '')
+      );
+      throw error;
+    }
   } finally { fs.rmSync(directory, {recursive: true, force: true}); }
 }
 function inspect(files) {
@@ -116,7 +129,22 @@ function signFiles(files, value) {
     return pe.signatureSize(bytes) === 0;
   });
   if (!pending.length) return [];
-  run('Sign', pending, value);
+  let unsigned = pending;
+  for (let attempt = 1; unsigned.length > 0; attempt++) {
+    try {
+      run('Sign', unsigned, value);
+      break;
+    } catch (error) {
+      if (!value.azurePowerShellPrincipal || !error.azurePowerShellAuthenticationTimedOut || attempt >= 3) throw error;
+      // TrustedSigning signs a catalog in order. Keep signatures already
+      // written and check every original file against the publisher below.
+      unsigned = unsigned.filter(file => pe.signatureSize(fs.readFileSync(file)) === 0);
+      if (unsigned.length) {
+        console.warn('[windows-artifact-signing] Azure PowerShell authentication timed out. Retrying ' + unsigned.length + ' unsigned file(s).');
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2500 * attempt);
+      }
+    }
+  }
   const rows = inspect(pending);
   const wrong = rows.filter(row => !matchesPublisher(row, value));
   if (wrong.length) fail('unexpected signature after signing:\n' + wrong.map(row => `  ${row.status} ${row.subject || '-'} ${row.path}`).join('\n'));
