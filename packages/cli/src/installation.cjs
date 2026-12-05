@@ -70,6 +70,46 @@ if(!$acl.AreAccessRulesProtected){throw 'Protected installation ACL required'}
       AGLIT_CREATE_PRIVATE_ROOT: create ? '1' : '0', AGLIT_PROTECT_INHERITED_ACL: protectInherited ? '1' : '0' },
   });
 }
+function protectWindowsSourceStartupRecord(file) {
+  const startupName = /^cli-startup\.json(?:\.[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})?$/;
+  if (process.platform !== 'win32' || !development || !same(path.dirname(file), root) || !startupName.test(path.basename(file)))
+    throw Error('Original Windows source startup record required');
+  canonical(file);
+  const record = fs.lstatSync(file);
+  if (!record.isFile() || record.nlink !== 1) throw Error('Original Windows source startup file required');
+
+  const script = String.raw`
+$ErrorActionPreference='Stop'
+$file=$env:AGLIT_PRIVATE_STARTUP_FILE
+$sidType=[Security.Principal.SecurityIdentifier]
+$owner=[Security.Principal.WindowsIdentity]::GetCurrent().User
+$approved=@($owner.Value,'S-1-5-18')
+function Assert-StartupRules($acl){
+  $rules=@($acl.GetAccessRules($true,$true,$sidType))
+  $allowed=@($rules | Where-Object {
+    $_.AccessControlType -eq 'Allow' -and $_.FileSystemRights -eq 'FullControl' -and $_.IdentityReference.Value -in $approved
+  })
+  if($rules.Count -ne 2 -or $allowed.Count -ne 2 -or @($allowed.IdentityReference.Value | Sort-Object -Unique).Count -ne 2){
+    throw 'Private startup ACL required'
+  }
+}
+$acl=Get-Acl -LiteralPath $file
+Assert-StartupRules $acl
+$originalOwner=$acl.GetOwner($sidType).Value
+if($originalOwner -notin @($owner.Value,'S-1-5-32-544')){throw 'Private startup owner required'}
+if(!$acl.AreAccessRulesProtected -or $originalOwner -ne $owner.Value){
+  $acl.SetAccessRuleProtection($true,$true)
+  $acl.SetOwner($owner)
+  Set-Acl -LiteralPath $file -AclObject $acl
+  $acl=Get-Acl -LiteralPath $file
+  Assert-StartupRules $acl
+}
+if(!$acl.AreAccessRulesProtected -or $acl.GetOwner($sidType).Value -ne $owner.Value){throw 'Protected startup custody required'}
+`;
+  run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], {
+    env: { ...process.env, PSModulePath: path.join(path.dirname(powershell), 'Modules'), AGLIT_PRIVATE_STARTUP_FILE: file },
+  });
+}
 function readInstallation(allowPartialCleanup = false) {
   privateRoot();
   canonical(receiptPath);
@@ -621,4 +661,4 @@ function readUninstall() {
       !Number.isSafeInteger(receipt.pid) || receipt.pid <= 0) throw Error('Invalid uninstall receipt');
   return receipt;
 }
-module.exports = { environment, runtimeTreeHash, runtimePorts, development, miniComputer, root, profile, readInstallation, install, start, purge, purgeIncomplete, readUninstall, privateRoot, canonical, verifyPublisher, embeddedRelease, copyArchive, stageRuntime, verifyRuntime };
+module.exports = { environment, runtimeTreeHash, runtimePorts, development, miniComputer, root, profile, readInstallation, install, start, purge, purgeIncomplete, readUninstall, privateRoot, protectWindowsSourceStartupRecord, canonical, verifyPublisher, embeddedRelease, copyArchive, stageRuntime, verifyRuntime };

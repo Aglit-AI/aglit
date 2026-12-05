@@ -42,10 +42,13 @@ function privateJson(file) {
     (process.platform === 'win32' || stat.uid === process.getuid() && !(stat.mode & 0o077)), 'Private updater record required');
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
-function writeJson(file, value) {
+function writeJson(file, value, prepareStage) {
   const stage = file + '.' + crypto.randomUUID();
   fs.writeFileSync(stage, JSON.stringify(value) + '\n', {flag: 'wx', mode: 0o600});
-  try { fs.renameSync(stage, file); } finally { if (fs.existsSync(stage)) fs.unlinkSync(stage); }
+  try {
+    prepareStage?.(stage);
+    fs.renameSync(stage, file);
+  } finally { if (fs.existsSync(stage)) fs.unlinkSync(stage); }
 }
 function packageDirectory(prefix) { return path.join(prefix, 'node_modules', '@aglit-ai', 'cli'); }
 function pointer(prefix, manifest, integrity = null) {
@@ -167,7 +170,13 @@ function writeStartup() {
   let nodeExecutable=fs.realpathSync(process.execPath);
   try{const recorded=privateJson(startupFile).nodeExecutable;if(typeof recorded==='string'&&path.isAbsolute(recorded)&&fs.lstatSync(recorded).isFile()&&fs.realpathSync(recorded)===recorded)nodeExecutable=recorded;}catch{/* Missing or unreadable: record this Node. */}
   const startup={kind:'aglit-computer-use-cli-startup-v1',nodeExecutable,launcher};
-  if(!fs.existsSync(startupFile)||JSON.stringify(privateJson(startupFile))!==JSON.stringify(startup))writeJson(startupFile,startup);
+  const protectStartup = process.platform === 'win32' && installation.development
+    ? installation.protectWindowsSourceStartupRecord : undefined;
+  if (!fs.existsSync(startupFile) || JSON.stringify(privateJson(startupFile)) !== JSON.stringify(startup)) {
+    writeJson(startupFile, startup, protectStartup);
+  } else {
+    protectStartup?.(startupFile);
+  }
   if(installation.development)writeSourceCommand();
   if (!installation.development && !installation.miniComputer) require('./startup.cjs').setStartup({root:installation.root,profile:installation.profile,environment:installation.environment.name,executable:installation.readInstallation().executable},true,{refreshOnly:true});
 }
