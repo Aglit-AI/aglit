@@ -797,7 +797,7 @@ def inspect_oauth_proxy_entry(name, stream, length):
         except module.ProofUnavailable:
             raise Rejected('public-oauth-proxy-proof-unavailable') from None
         held.seek(0)
-        return scan_windows_desktop_pe(held, length, start, (), proven_copy=True)
+        return scan_windows_desktop_pe(held, length, start, (), require_signature=True)
     # Only independently pinned public code/license bytes are classified public.
     # Every changed Apple signature byte still passes all normal private rules.
     digest = scan_stream(io.BytesIO(body), length, public_prefix=prefix)
@@ -820,15 +820,18 @@ def inspect_dotnet_entry(name, stream, length):
             saved.write(chunk)
             held_digest.update(chunk)
         need(copied == length, 'entry-size')
+        table = pe_certificate_table(saved, length, require_well_formed=True) if WINDOWS_DESKTOP_SIGNED else None
         saved.seek(0)
         try:
             ranges = public_dotnet.proved_ranges(name, saved, length, SOURCE_COMMIT,
-                                                  DOTNET_SOURCE_BLOBS, TARGET_PLATFORM)
+                                                  DOTNET_SOURCE_BLOBS, TARGET_PLATFORM,
+                                                  certificate_start=table[0] if table is not None else None)
         except public_dotnet.ProofUnavailable:
             raise Rejected('public-dotnet-component-proof-unavailable') from None
         need(type(ranges) in (tuple, list) and len(ranges) == 6, 'public-source-ranges')
         saved.seek(0)
-        digest = scan_stream(saved, length, public_ranges=ranges)
+        digest = (scan_windows_desktop_pe(saved, length, 0, ranges, require_signature=True)
+                  if table is not None else scan_stream(saved, length, public_ranges=ranges))
         need(digest == held_digest.hexdigest(), 'entry-size')
         PUBLIC_BYTE_RANGES[(name, length, digest)] = ranges
         return digest
@@ -904,7 +907,7 @@ def inspect_npm_entry(name, stream, length, force_public=False):
             table = proven_windows_copy(saved, length, lambda size, sha: prove_exact_public_file(name, size, sha))
             if table is not None:
                 saved.seek(0)
-                result = scan_windows_desktop_pe(saved, length, table[0], (), proven_copy=True)
+                result = scan_windows_desktop_pe(saved, length, table[0], (), require_signature=True)
                 need(result == digest, 'entry-size')
                 return result
         require_exact_public_file(name, length, digest, reason)
@@ -1467,7 +1470,7 @@ def proven_windows_copy(stream, length, prove_unsigned):
     return None
 
 
-def scan_windows_desktop_pe(stream, length, public_prefix, public_ranges, *, proven_copy=False):
+def scan_windows_desktop_pe(stream, length, public_prefix, public_ranges, *, require_signature=False):
     # The archive stream is not seekable. Verify and scan the same private
     # copy, and bind any redaction to the actual native signer's certificate.
     with tempfile.TemporaryDirectory(prefix='aglit-release-pe-') as temporary:
@@ -1482,12 +1485,13 @@ def scan_windows_desktop_pe(stream, length, public_prefix, public_ranges, *, pro
         # WinVerifyTrust requires the writer to be closed even when flushed.
         with file.open('rb') as held:
             table = pe_certificate_table(held, length)
-            if proven_copy:
-                need(table is not None and public_prefix == table[0], 'windows-publisher')
-                scan_windows_signing_header(held, table)
+            if require_signature:
+                need(table is not None and (not public_prefix or public_prefix == table[0]), 'windows-publisher')
+                if public_prefix:
+                    scan_windows_signing_header(held, table)
             ranges = []
-            if table is not None and (proven_copy or b'Allen Wang' in table[1]):
-                proof = windows_desktop_authenticode(file, required=proven_copy)
+            if table is not None and (require_signature or b'Allen Wang' in table[1]):
+                proof = windows_desktop_authenticode(file, required=require_signature)
                 ranges = windows_public_subject_ranges(table, proof)
             held.seek(0)
             return scan_checked_bytes(held, length, public_prefix, public_ranges, ranges)
@@ -1828,7 +1832,7 @@ def _inspect_entry(name, stream, length, depth, asar_context=None):
                         (size, sha) == (row['originalBytes'], row['originalSha256']))
                     if table is not None:
                         saved.seek(0)
-                        result = scan_windows_desktop_pe(saved, length, table[0], (), proven_copy=True)
+                        result = scan_windows_desktop_pe(saved, length, table[0], (), require_signature=True)
                         need(result == digest.hexdigest(), 'entry-size')
                         return result
                 reason = str(error)
