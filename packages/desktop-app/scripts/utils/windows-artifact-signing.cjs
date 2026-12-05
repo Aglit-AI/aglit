@@ -14,8 +14,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {execFileSync} = require('node:child_process');
-const {createHash} = require('node:crypto');
+const {execFileSync, spawnSync} = require('node:child_process');
 const pe = require('./pe-authenticode.cjs');
 
 const NAMES = Object.freeze({
@@ -39,7 +38,6 @@ const TEMPORARY_DESKTOP_PROFILE_EKU = '1.3.6.1.4.1.311.97.671679781.663151708.52
 const ARTIFACT_SIGNING_PUBLIC_TRUST_EKU = '1.3.6.1.4.1.311.97.1.0';
 const ARTIFACT_SIGNING_PROFILE_EKU = /^1\.3\.6\.1\.4\.1\.311\.97(?:\.(?:0|[1-9][0-9]{0,9})){4}$/;
 const SCRIPT = path.join(__dirname, 'windows-artifact-signing.ps1');
-const AZURE_POWERSHELL_TIMEOUT = /^Azure\.Identity\.(?:CredentialUnavailableException|AuthenticationFailedException): (?:AzurePowerShellCredential authentication failed: )?Azure PowerShell authentication timed out\.\r?$/m;
 const fail = message => { throw Error('Windows Artifact Signing: ' + message); };
 
 /** Validate the non-secret Artifact Signing selection (also used by the native input contract). */
@@ -90,18 +88,20 @@ function run(mode, files, value) {
       if (value.azurePowerShellPrincipal !== undefined) args.push('-AzurePowerShellPrincipal', value.azurePowerShellPrincipal);
       else args.push('-CredentialTarget', value.credentialTarget);
     }
-    const options = {encoding: 'utf8', stdio: ['ignore', 'pipe', mode === 'Sign' ? 'pipe' : 'inherit'], windowsHide: true,
+    const options = {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true,
       maxBuffer: 64 * 1024 * 1024, timeout: Math.max(10 * 60 * 1000, files.length * 60 * 1000)};
-    try {
-      const output = execFileSync(powershell(), args, options);
-      if (mode === 'Sign' && output) process.stdout.write(output);
-      return output;
-    } catch (error) {
-      if (mode === 'Sign') {
-        if (error.stdout) process.stdout.write(error.stdout);
-        if (error.stderr) process.stderr.write(error.stderr);
-        if (Number.isInteger(error.status)) console.error('[windows-artifact-signing] Signer exited with code ' + error.status + '.');
-      }
+    if (mode === 'Inspect') return execFileSync(powershell(), args, options);
+    options.stdio[2] = 'pipe';
+    const result = spawnSync(powershell(), args, options);
+    if (result.stdout) process.stdout.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
+    if (result.error) throw result.error;
+    if (result.status !== 0) {
+      const error = new Error('Windows Artifact Signing exited with ' + (result.signal || result.status));
+      const output = (result.stdout || '') + '\n' + (result.stderr || '');
+      error.azurePowerShellAuthenticationTimedOut = /Azure PowerShell authentication timed out/i.test(output);
+      error.signerReportedCompletion = !result.signal && Number.isInteger(result.status) &&
+        /^Trusted Signing completed successfully\r?$/m.test(output);
       throw error;
     }
   } finally { fs.rmSync(directory, {recursive: true, force: true}); }
@@ -122,45 +122,33 @@ function matchesPublisher(row, value) {
 }
 
 const signedHere = new Set();
-const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 function signFiles(files, value) {
-  const unsigned = new Map();
-  for (const file of new Set(files.map(file => path.resolve(file)))) {
+  const pending = [...new Set(files.map(file => path.resolve(file)))].filter(file => {
     if (!pe.isPeFile(file)) fail('not a PE image: ' + file);
     const bytes = fs.readFileSync(file);
     if (pe.clearMissingCertificateTable(bytes)) fs.writeFileSync(file, bytes);
-    if (pe.signatureSize(bytes) === 0) unsigned.set(file, digest(bytes));
-  }
-  const pending = [...unsigned.keys()];
+    return pe.signatureSize(bytes) === 0;
+  });
   if (!pending.length) return [];
-  let remaining = pending;
-  for (let retry = 0; remaining.length; retry++) {
+  let unsigned = pending;
+  for (let attempt = 1; unsigned.length > 0; attempt++) {
     try {
-      run('Sign', remaining, value);
+      run('Sign', unsigned, value);
       break;
     } catch (error) {
-      if (!Number.isInteger(error.status) || error.signal) throw error;
-      const output = (error.stdout || '') + '\n' + (error.stderr || '');
-      const retryable = retry < 2 && value.azurePowerShellPrincipal && error.status === 1 &&
-        AZURE_POWERSHELL_TIMEOUT.test(output);
-      if (!retryable && !/^Trusted Signing completed successfully\r?$/m.test(output)) throw error;
-      // SignTool can finish before its wrapper exits or a later token request
-      // fails. Validate each completed signature independently. Retry only
-      // the original byte-identical inputs still reported as unsigned.
-      remaining = inspect(remaining).filter(row => {
-        if (row.status === 'NotSigned') {
-          if (digest(fs.readFileSync(row.path)) !== unsigned.get(row.path)) fail('unsigned file changed after an Azure token timeout');
-          return true;
-        }
-        if (!row.timestamped || !matchesPublisher(row, value)) fail('invalid signature after a signer exit');
-        return false;
-      }).map(row => row.path);
-      if (remaining.length) {
-        if (!retryable) throw error;
-        console.log('[windows-artifact-signing] Azure PowerShell token timeout. Retrying ' + remaining.length + ' unsigned files.');
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000 * (retry + 1));
-      } else {
-        console.log('[windows-artifact-signing] Verified the complete signed catalog after the signer exited.');
+      // The wrapper can exit after SignTool writes its signature. Only the
+      // complete catalog's native publisher and timestamp proof can recover it.
+      if (error.signerReportedCompletion && inspect(unsigned).every(row => row.timestamped && matchesPublisher(row, value))) {
+        console.warn('[windows-artifact-signing] Verified the complete signed catalog after the signer exited.');
+        break;
+      }
+      if (!value.azurePowerShellPrincipal || !error.azurePowerShellAuthenticationTimedOut || attempt >= 3) throw error;
+      // TrustedSigning signs a catalog in order. Keep signatures already
+      // written and check every original file against the publisher below.
+      unsigned = unsigned.filter(file => pe.signatureSize(fs.readFileSync(file)) === 0);
+      if (unsigned.length) {
+        console.warn('[windows-artifact-signing] Azure PowerShell authentication timed out. Retrying ' + unsigned.length + ' unsigned file(s).');
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2500 * attempt);
       }
     }
   }
