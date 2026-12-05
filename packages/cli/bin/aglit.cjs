@@ -79,14 +79,14 @@ async function main() {
   const { deviceCommand, isDeviceCommand } = require('../src/devices.cjs');
   const deviceManagement = isDeviceCommand(command);
   if (installation.miniComputer && !deviceManagement && !['install','status','update','updates','init','access-status',
-    'access-enable','access-disable','access-codes','teams','team','team-assign','team-enroll','invite','team-transfer-request','team-transfer-approve','team-transfer-finish'].includes(command))
+    'access-enable','access-disable','access-codes','teams','team-enroll','team-transfer-request','team-transfer-finish'].includes(command))
     throw Error('This command is not available on a VM computer');
   if (installation.miniComputer && command === 'init' &&
       Object.keys(values).some(key => !['account','server','auth-provider','anywhere-access','keep-team','json','environment'].includes(key)))
     throw Error('VM setup accepts account and Anywhere Access options. Use aglit vm VM_ID init on the host for guest installation and permissions.');
   const options = {
     ...require('../src/management.cjs').options,
-    'team-transfer-request': ['source-team','team','json'], 'team-transfer-approve': ['device','to','fingerprint','leave-source-without-manager','json'], 'team-transfer-finish': ['team','json'],
+    'team-transfer-request': ['source-team','team','json'], 'team-transfer-finish': ['team','json'],
     'devices-discover': ['json'], 'devices-attached': ['json'], 'devices-interfaces': ['json'],
     'devices-attach': ['json'], 'devices-detach': ['json'], 'devices-register': ['file','app','window','key','name','kind','json'],
     'devices-verify': ['challenge','code','json'],
@@ -97,15 +97,15 @@ async function main() {
     'projects-mount': ['smb-port'], 'projects-list': ['team','json'], 'projects-register': ['team','name','json'], 'projects-rename': ['team','name','json'], 'projects-remove': ['team','json'],
     models: ['home','device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
     install: ['json', 'channel', 'accept-unsigned-windows', 'migrate-existing-profile', 'build'], init: ['repair', 'name', 'provider', 'account', 'server', 'auth-provider', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh', 'anywhere-access', 'keep-team'],
-    ssh: ['command', 'smb-port', 'smb-share', 'smb-user', 'smb-project', 'json'], ui: ['json', 'channel'], status: ['json', 'transport'], update: ['check', 'channel', 'json', 'application', 'build'], updates: ['json'], rename: ['name', 'json'], console: ['device', 'employee', 'json'], teams: ['json'], 'team-assign': ['json'], 'team-enroll': ['team','codes-file','json'], team: ['name', 'team', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team', 'json'], uninstall: [], 'account-reset': ['json'],
+    ssh: ['command', 'smb-port', 'smb-share', 'smb-user', 'smb-project', 'json'], ui: ['json', 'channel'], status: ['json', 'transport'], update: ['check', 'channel', 'json', 'application', 'build'], updates: ['json'], rename: ['name', 'json'], console: ['device', 'employee', 'json'], teams: ['json'], 'team-enroll': ['team','codes-file','json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','json'], 'models-accounts': ['json'], browser: ['json'], uninstall: [], 'account-reset': ['json'],
   };
-  if (!Object.hasOwn(options, command) || Object.keys(values).some(key => key !== 'environment' && !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['approvals-approve','approvals-reject','pipelines-promote','pipelines-candidates','pipelines-deploy','pipelines-cancel','pipelines-retry','tasks-get','tasks-send','chats-get','chats-wait', 'invite', 'team-assign', 'team-transfer-approve', 'updates', 'browser', 'ssh', 'projects-mount', 'projects-register', 'projects-rename', 'projects-remove', 'devices-attach', 'devices-detach', 'devices-verify'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
+  if (!Object.hasOwn(options, command) || Object.keys(values).some(key => key !== 'environment' && !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['approvals-approve','approvals-reject','pipelines-promote','pipelines-candidates','pipelines-deploy','pipelines-cancel','pipelines-retry','tasks-get','tasks-send','chats-get','chats-wait', 'updates', 'browser', 'ssh', 'projects-mount', 'projects-register', 'projects-rename', 'projects-remove', 'devices-attach', 'devices-detach', 'devices-verify'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
   const management = Object.hasOwn(require('../src/management.cjs').options,command);
   if (management) require('../src/management.cjs').validate(command,email,values);
   if (values['allow-ssh'] !== undefined) throw Error('SSH follows Anywhere Access. Remove --allow-ssh and change Anywhere Access in local user settings.');
   if (command === 'ssh' && ['on','off'].includes(email)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
   if (command === 'ssh' && (!email || (['on','off','status','list'].includes(email) ? values.fingerprint || values.command || ['smb-port','smb-share','smb-user','smb-project'].some(key => values[key] !== undefined) : !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) || values.json))) throw Error('Use aglit ssh status|list or aglit ssh DEVICE_ID [--command COMMAND].');
-  if (installation.development && !management && !deviceManagement && !['devices-verify','desktop-capture','desktop-status','desktop-setup','codex','projects-mount','projects-list','projects-register','projects-rename','projects-remove','account-server','ssh','devices-list','models','status','init','models-accounts','ui','browser','teams','team','team-assign','team-enroll','invite','team-transfer-request','team-transfer-approve','team-transfer-finish','console','pipelines','pipelines-list','pipelines-init','access-codes'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
+  if (installation.development && !management && !deviceManagement && !['devices-verify','desktop-capture','desktop-status','desktop-setup','codex','projects-mount','projects-list','projects-register','projects-rename','projects-remove','account-server','ssh','devices-list','models','status','init','models-accounts','ui','browser','teams','team-enroll','team-transfer-request','team-transfer-finish','console','pipelines','pipelines-list','pipelines-init','access-codes'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
   if (command === 'projects-rename' && !values.name) throw Error('Provide --name for the project');
   if (command === 'browser' && !['setup','status'].includes(email)) throw Error('Use aglit browser setup|status');
   if (command === 'updates' && email !== 'status') throw Error('Use aglit updates status');
@@ -114,8 +114,6 @@ async function main() {
   if (values.provider && !/^[a-z0-9._-]{1,64}$/.test(values.provider)) throw Error('Invalid provider');
   if (command === 'models') require('../src/model-connections.cjs').validateModelCommand(email,connectionId,values);
   const validEmail = value => value.length <= 254 && /^[^\s@*]+@[^\s@*]+\.[^\s@*]+$/.test(value);
-  const recipient = command === 'invite' ? email : undefined;
-  if (recipient && !validEmail(recipient)) throw Error('An individual invitation email address is required');
   if (values.account !== undefined && !validEmail(values.account)) throw Error('An individual account email address is required');
   if (command === 'console') {
     for (const field of ['employee', 'device']) {
@@ -127,7 +125,6 @@ async function main() {
     throw Error('Provide an account server HTTPS origin or use --server default.');
   if (command === 'init' && values['auth-provider'] !== undefined && !/^[a-z][a-z0-9-]{0,47}$/.test(values['auth-provider']))
     throw Error('Provide an exact --auth-provider ID.');
-  if (command === 'invite' && (!recipient || !values.team)) throw Error('Invitations require an email address and --team TEAM_ID');
   if (values.name !== undefined && (!values.name.trim() || values.name.length > 100 || /[\x00-\x1f\x7f-\x9f]/.test(values.name))) throw Error((command.startsWith('projects-') ? 'Repository' : command === 'tasks-create' ? 'Task' : 'Computer') + ' name must contain 1–100 printable characters');
   if (command === 'codex') { await require('../src/native-codex.cjs').runCodex(installation, parsedArguments.nativeCodexArguments ?? []); return; }
   const ui = await createUi(interactive && (!management || command === 'access-enable') && !(command === 'ssh' && !['on','off','status','list'].includes(email)));
@@ -384,37 +381,9 @@ async function main() {
     if (!values.name) throw Error('Provide --name to rename this computer');
     ui.result(await control('configure', { name: values.name })); ui.finish('Computer renamed'); return;
   }
-  if (command === 'team-assign') {
-    if (!/^[A-Za-z0-9._:-]{1,128}$/.test(email || '')) throw Error('Provide an exact team ID.');
-    if (!state.email || !state.deviceId || state.connected !== true)
-      throw Error('Connect Anywhere Access on this computer before assigning it to a team.');
-    const catalog = await control('teams');
-    if (catalog.partial || !Array.isArray(catalog.teams)) throw Error('Team catalog unavailable.');
-    const current = catalog.teams.filter(team => team.agents.some(computer => computer.deviceId === state.deviceId));
-    const target = catalog.teams.find(team => team.teamId === email);
-    if (current.length !== 1 || !current[0].canManageDevices || !target?.canManageDevices)
-      throw Error('The signed-in account cannot verify this computer and administer the requested team.');
-    const assigned = await control('register-team', { teamId: target.teamId, sourceTeamId: current[0].teamId,
-      deviceId: state.deviceId, accountEmail: state.email });
-    ui.result(assigned); ui.finish('Computer assigned to ' + assigned.teamName); return;
-  }
   if (command.startsWith('team-transfer-')) {
-    await require('../src/setup-team.cjs').transferComputer(command, email, values, control, ui);
+    await require('../src/setup-team.cjs').transferComputer(command, values, control, ui);
     return;
-  }
-  if (command === 'team-assign') {
-    if (!/^[A-Za-z0-9._:-]{1,128}$/.test(email || '')) throw Error('Provide an exact team ID.');
-    if (!state.email || !state.deviceId || state.connected !== true)
-      throw Error('Connect Anywhere Access on this computer before assigning it to a team.');
-    const catalog = await control('teams');
-    if (catalog.partial || !Array.isArray(catalog.teams)) throw Error('Team catalog unavailable.');
-    const current = catalog.teams.filter(team => team.agents.some(computer => computer.deviceId === state.deviceId));
-    const target = catalog.teams.find(team => team.teamId === email);
-    if (current.length !== 1 || !current[0].canManageDevices || !target?.canManageDevices)
-      throw Error('The signed-in account cannot verify this computer and administer the requested team.');
-    const assigned = await control('register-team', { teamId: target.teamId, sourceTeamId: current[0].teamId,
-      deviceId: state.deviceId, accountEmail: state.email });
-    ui.result(assigned); ui.finish('Computer assigned to ' + assigned.teamName); return;
   }
   if (command === 'team-enroll') {
     if (!values.team) throw Error('Provide --team TEAM_ID. Run once to request one code, then provide --codes-file with one computer ID and its code.');
@@ -430,13 +399,6 @@ async function main() {
     ui.result(result);
     ui.finish(result.complete ? 'This client is enrolled in the team.' : 'Approve sign-in on a notified computer, then provide its device ID and code with --codes-file.');
     return;
-  }
-  if (command === 'team') {
-    if (!values.name) throw Error('Provide --name for the team');
-    ui.result(await ui.step('Set up your team', () => control('setup-team', {
-      name: values.name, ...(values.team ? { teamId: values.team } : {}),
-    })));
-    ui.finish('Team configured. Use aglit teams invite EMAIL --team TEAM_ID to invite a member.'); return;
   }
   if (command === 'pipelines-list' || command === 'pipelines-init') {
     let fields = {};
@@ -486,9 +448,8 @@ async function main() {
       state = await require('../src/setup-readiness.cjs').completeAnywhereAccess(control, ui, state, {interactive});
     if (installation.miniComputer) {
       const connected = Boolean(state.email && state.enabled === true && state.connected === true && state.deviceId);
-      const { chooseSetupTeam, registerSetupTeam } = require('../src/setup-team.cjs');
-      const team = connected && !values['keep-team'] ? await chooseSetupTeam(control, ui, state, interactive) : undefined;
-      const registrationTeam = await registerSetupTeam(control, ui, state, team);
+      const registrationTeam = connected && !values['keep-team']
+        ? await require('../src/setup-team.cjs').confirmSetupTeam(control, ui, state, interactive) : undefined;
       const accessPending = requestedAnywhereAccess && !connected;
       ui.result({ ...state, ...(registrationTeam ? { registrationTeam } : {}), setup: {
         ...(accessPending ? state.setup : { complete: true, scope: connected ? 'anywhere-access' : 'local' }),
@@ -503,8 +464,6 @@ async function main() {
     const accessPending = requestedAnywhereAccess && !useAnywhereAccess;
     const pendingAccess = accessPending ? { requiresLocalApproval: state.requiresLocalApproval === true,
       setup: state.setup } : undefined;
-    const teamSelection = useAnywhereAccess && !values['keep-team']
-      ? await require('../src/setup-team.cjs').chooseSetupTeam(control, ui, state, interactive) : undefined;
     if (!values.name && interactive) name = await ui.name(state.name || os.hostname());
     name ||= state.name;
     if (!name) throw Error('Provide --name for unattended setup');
@@ -522,12 +481,8 @@ async function main() {
     state = await control('status');
     if (!installation.development) updates.rememberStatus(state);
     if (useAnywhereAccess && (typeof state.deviceId !== 'string' || !state.deviceId)) throw Error('Registration returned no device ID. Check aglit status before retrying.');
-    let registrationTeam;
-    if (useAnywhereAccess && teamSelection) {
-      registrationTeam = await require('../src/setup-team.cjs').registerSetupTeam(control, ui, state, teamSelection);
-    } else if (teamSelection && !teamSelection.personal) {
-      ui.info('Enable Anywhere Access to register this computer with the selected team.');
-    }
+    const registrationTeam = useAnywhereAccess && !values['keep-team']
+      ? await require('../src/setup-team.cjs').confirmSetupTeam(control, ui, state, interactive) : undefined;
     const ssh = useAnywhereAccess ? await require('../src/ssh.cjs').setupSsh(control, ui) : undefined;
     const browser = await require('../src/browser-setup.cjs').setupOptionalBrowser(control, ui, interactive, {environment: installation.development ? 'dev' : installation.environment.name});
     state = await require('../src/setup-readiness.cjs').verifySetup(setupControl, {
@@ -570,7 +525,6 @@ async function main() {
     if (result?.reset !== true) throw Error('Account reset was not confirmed');
     ui.result(result); ui.finish('Account reset. Run aglit init to sign in again.'); return;
   }
-  if (command === 'invite') { const result = await control('invite', { teamId: values.team, email }); ui.result(result); ui.finish(result?.invitationWarning || 'Invitation sent'); return; }
   if (command === 'uninstall') {
     const unlock = await updates.prepareUninstall();
     try {

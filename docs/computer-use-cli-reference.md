@@ -13,9 +13,9 @@ accounts remain owned by the user; uninstall does not delete their original logi
 Setup saves the computer name and AI provider, requests the required OS
 permissions, and offers the Aglit AI Chrome extension. It reuses a valid saved
 Aglit account. If you choose Anywhere Access, approve it in local user settings
-with Touch ID or Windows Hello. You can also enable it later from those settings. Team selection and
-pipeline discovery are separate from setup.
-Use `aglit teams init --name "My team"` to associate this computer with a team on your account. The CLI derives its installed workspace; no server-side workspace record or private-key provisioning is required. Manage invitations in Console → User Settings → Teams.
+with Touch ID or Windows Hello. You can also enable it later from those settings.
+Setup keeps the computer's existing team assignment. New computers start in Personal Team.
+To create a team, move a computer, or invite someone, sign in on your own device and open Teams in the web or mobile app.
 Use `aglit teams list` to inspect memberships and `aglit pipelines list` to inspect the
 encrypted pipeline viewer. A listed device does not prove its pipelines are connected.
 
@@ -157,7 +157,7 @@ Run `aglit init` again to edit setup with the saved account, computer name, and 
 
 Repository registration starts eligible Pipeline stages as soon as the native controller admits them. Stage gates and required approvals still apply. Source development supports Console and Pipeline discovery and registration in its isolated profile.
 
-Manage repositories with `aglit pipelines init --repo GIT_URL --branch master`, inspect local definitions with `aglit pipelines list`, and list accessible computers with `aglit pipelines devices`. Teams use `aglit teams list`, `aglit teams init`, and `aglit teams invite`. These commands do not open browser pages.
+Manage repositories with `aglit pipelines init --repo GIT_URL --branch master`, inspect local definitions with `aglit pipelines list`, and list accessible computers with `aglit pipelines devices`. Use `aglit teams list` to inspect memberships.
 
 Use `aglit models setup` to choose a provider account and model for the root assistant. `aglit models accounts` lists connected local accounts. Detected accounts are automatically available for proxying through authorized Anywhere Access.
 

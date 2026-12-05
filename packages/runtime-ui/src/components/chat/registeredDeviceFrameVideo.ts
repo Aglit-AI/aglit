@@ -1,6 +1,7 @@
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import { registeredDeviceRuntime } from './registeredDeviceRuntime';
+import { REGISTERED_DEVICE_FRAME_STARTUP_MS } from './live-stream/webRtcLiveStreamState';
 
 import type { RegisteredDeviceCaptureTarget } from './registeredDeviceWebRtcCapture';
 
@@ -81,7 +82,26 @@ export async function createRegisteredFrameVideo(
   controller: AbortController
 ): Promise<{ mediaStream: MediaStream; cleanup: () => void }> {
   console.info('[RegisteredDeviceCapture] Starting authenticated frame fallback');
-  const firstFrame = await fetchRegisteredFrame(target, controller.signal);
+  const startupSignal = AbortSignal.any([
+    controller.signal,
+    AbortSignal.timeout(REGISTERED_DEVICE_FRAME_STARTUP_MS),
+  ]);
+  let firstFrame: ImageBitmap;
+  try {
+    firstFrame = await fetchRegisteredFrame(target, startupSignal);
+  } catch (error) {
+    // One fresh read can recover temporary native capture unavailability.
+    // Authentication, assignment and target errors must reach the caller.
+    const unavailable = (error as { status?: number } | null)?.status === 503 ||
+      (error instanceof Error && /(?:^|: )HTTP 503: Registered screen capture unavailable$/.test(error.message));
+    if (startupSignal.aborted || !unavailable) throw error;
+    await wait(FRAME_RETRY_DELAY_MS, startupSignal);
+    firstFrame = await fetchRegisteredFrame(target, startupSignal);
+  }
+  if (startupSignal.aborted) {
+    firstFrame.close();
+    throw startupSignal.reason;
+  }
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, firstFrame.width);
   canvas.height = Math.max(1, firstFrame.height);

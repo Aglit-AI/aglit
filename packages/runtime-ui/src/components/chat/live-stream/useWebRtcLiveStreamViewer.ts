@@ -11,6 +11,7 @@ import { getRemoteDeviceId, isRemoteUserChat } from '../../../config/api';
 import { isRemoteBrowserContext } from '../../../config/app-execution-context';
 import { readDocumentVisibility, subscribeToDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import {
+  REGISTERED_DEVICE_HANDSHAKE_TIMEOUT_MS,
   WEBRTC_HANDSHAKE_TIMEOUT_MS,
   WEBRTC_POLL_FAILURE_LIMIT,
   clearWebRtcAttemptForStream,
@@ -85,6 +86,8 @@ import {
   summarizeWebRtcIceServers,
   summarizeWebRtcSelectedCandidatePairs,
   waitForIceGatheringComplete,
+  WEBRTC_SOFT_RETRY_DELAY_MS,
+  WEBRTC_SOFT_RETRY_LIMIT,
   WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL,
   WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
   WEBRTC_HOST_CURSOR_CHANNEL_LABEL,
@@ -379,11 +382,12 @@ const logWebRtcViewerDebug = (message: string, payload?: unknown): void => {
   console.log(message, payload);
 };
 
-const getWebRtcHandshakeTimeoutMs = (): number => {
+const getWebRtcHandshakeTimeoutMs = (registeredDevice: boolean): number => {
   if (isMobileWebRtcClient()) {
     return MOBILE_WEBRTC_HANDSHAKE_TIMEOUT_MS;
   }
-  return WEBRTC_HANDSHAKE_TIMEOUT_MS;
+  // Let the publisher try native video and its frame fallback on the same peer.
+  return registeredDevice ? REGISTERED_DEVICE_HANDSHAKE_TIMEOUT_MS : WEBRTC_HANDSHAKE_TIMEOUT_MS;
 };
 
 
@@ -682,6 +686,7 @@ export const useWebRtcLiveStreamViewer = ({
   captureSpeakerAudio = true,
   viewerMicrophoneEnabled = false,
   onAudioWarning,
+  onDeviceInputWarning,
   onViewerMicrophoneCaptureFailed,
   webAuthnEnabled = false,
   webAuthnGeneration = 0,
@@ -1934,29 +1939,42 @@ export const useWebRtcLiveStreamViewer = ({
       const pendingViewerIceCandidates: RTCIceCandidateInit[] = [];
       let offeredIceByMedia: { mid?: string; candidates: Set<string> }[] = [];
 
-      const submitViewerIceCandidate = (candidate: RTCIceCandidateInit): void => {
+      const submitViewerIceCandidate = async (candidate: RTCIceCandidateInit): Promise<void> => {
         const offeredMedia = candidate.sdpMid != null
           ? offeredIceByMedia.find(media => media.mid === candidate.sdpMid)
           : offeredIceByMedia[candidate.sdpMLineIndex ?? -1];
         if (candidate.candidate && offeredMedia?.candidates.has(candidate.candidate)) return;
 
-        void getRuntimeAPI()
-          .requestEndpoint(RuntimeApiEndpoint.ADD_REMOTE_DESKTOP_WEB_RTC_ICE_CANDIDATE, {
-            input: {
-              sessionId: resolvedWebRtcChatSessionId,
-              webrtcSessionId,
-              employeeId: resolvedWebRtcEmployeeId,
-              from: 'viewer',
-              candidate,
-            },
-            query: signalingQuery,
-          })
-          .catch(error => {
-            if (!isCurrentWebRtcInstance(instanceToken, peer)) {
+        for (let attempt = 0; attempt < WEBRTC_SOFT_RETRY_LIMIT; attempt += 1) {
+          if (!isCurrentWebRtcInstance(instanceToken, peer)) return;
+          try {
+            await withWebRtcTimeout(
+              signal => getRuntimeAPI().requestEndpoint(
+                RuntimeApiEndpoint.ADD_REMOTE_DESKTOP_WEB_RTC_ICE_CANDIDATE, {
+                  input: {
+                    sessionId: resolvedWebRtcChatSessionId,
+                    webrtcSessionId,
+                    employeeId: resolvedWebRtcEmployeeId,
+                    from: 'viewer',
+                    candidate,
+                  },
+                  query: signalingQuery,
+                  signal,
+                }
+              ),
+              5_000
+            );
+            return;
+          } catch (error) {
+            if (!isCurrentWebRtcInstance(instanceToken, peer) || peer.connectionState === 'connected') return;
+            if (attempt + 1 === WEBRTC_SOFT_RETRY_LIMIT ||
+                !(isTransientWebRtcFailure(error) || isWebRtcRequestTimeoutError(error))) {
+              console.warn('[WebRTCLiveStreamWindow] Failed to submit viewer ICE candidate:', error);
               return;
             }
-            console.warn('[WebRTCLiveStreamWindow] Failed to submit viewer ICE candidate:', error);
-          });
+            await new Promise(resolve => window.setTimeout(resolve, WEBRTC_SOFT_RETRY_DELAY_MS * (attempt + 1)));
+          }
+        }
       };
 
       const hasOpenInputChannel = (): boolean =>
@@ -2658,7 +2676,7 @@ export const useWebRtcLiveStreamViewer = ({
           pendingViewerIceCandidates.push(candidate);
           return;
         }
-        submitViewerIceCandidate(candidate);
+        void submitViewerIceCandidate(candidate);
       };
 
       let offerSdp: string | null = null;
@@ -2753,7 +2771,7 @@ export const useWebRtcLiveStreamViewer = ({
       const flushPendingViewerIceCandidates = () => {
         if (offerSubmitted || !isCurrentWebRtcInstance(instanceToken, peer)) return;
         offerSubmitted = true;
-        pendingViewerIceCandidates.splice(0).forEach(submitViewerIceCandidate);
+        pendingViewerIceCandidates.splice(0).forEach(candidate => void submitViewerIceCandidate(candidate));
       };
 
       const submitOffer = async () => {
@@ -2880,6 +2898,13 @@ export const useWebRtcLiveStreamViewer = ({
                   ? (signalEvent as any).timestamp
                   : webRtcSinceRef.current;
               webRtcSinceRef.current = Math.max(webRtcSinceRef.current, ts);
+
+              if (signalEvent.type === 'input-warning') {
+                if (signalEvent.payload === 'unconfirmed' || signalEvent.payload === 'iphone-approval-required') {
+                  onDeviceInputWarning?.(signalEvent.payload);
+                }
+                continue;
+              }
 
               if (
                 (signalEvent as any)?.type === 'answer' &&
@@ -3174,7 +3199,9 @@ export const useWebRtcLiveStreamViewer = ({
       void listenForEvents();
       await offerSubmission;
       if (!isCurrentWebRtcInstance(instanceToken, peer) || webRtcConnectedRef.current) return;
-      const handshakeTimeoutMs = getWebRtcHandshakeTimeoutMs();
+      const handshakeTimeoutMs = getWebRtcHandshakeTimeoutMs(
+        Boolean(registeredDeviceId && registeredDeviceId !== deviceId)
+      );
       webRtcConnectTimeoutRef.current = window.setTimeout(() => {
         if (instanceToken !== webRtcInstanceTokenRef.current) {
           return;
@@ -3291,6 +3318,7 @@ export const useWebRtcLiveStreamViewer = ({
     captureSpeakerAudio,
     viewerMicrophoneEnabled,
     onAudioWarning,
+    onDeviceInputWarning,
     onViewerMicrophoneCaptureFailed,
     isCurrentWebRtcInstance,
     isTerminalWebRtcHostError,

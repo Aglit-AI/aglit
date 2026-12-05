@@ -208,6 +208,9 @@ Registration saves the assignment. The viewer enforces the computer's access
 policy separately.
 Confirm a live picture, tap a control, type in an empty field, and drag on a
 scrollable screen. Each action should visibly affect the phone or simulator.
+If an input times out, check the live screen before sending it again. A delayed
+action may still take effect. If iOS requests XCTest approval, complete the
+prompt on the original iPhone, then try a new action.
 Use `aglit devices detach DEVICE_ID` to remove the assignment.
 
 #### iOS Simulator and Android Emulator
@@ -272,8 +275,9 @@ drawn by the app. Keep the window visible so the host can verify where input wil
 
 1. On the original computer, open the device's control window and run
    `aglit devices interfaces --json`. Copy its exact `app_id` and `window_id`
-   from the result. On macOS, allow screen capture and Accessibility for Aglit
-   Computer Use when prompted.
+   from the result. The result also includes a suggested `control_interface`
+   that lists the inputs Aglit can forward. On macOS, allow screen capture and
+   Accessibility for Aglit Computer Use when prompted.
 2. Register the exact window with the suggested control interface. Keep `--key`
    stable so re-registering a relaunched window updates the same device.
 
@@ -312,12 +316,12 @@ stable for that device on this computer. Use `printer` or `peripheral` for
 If the app relaunches with a different window ID, run `devices interfaces`
 again and register the new window ID with the same `device_key`.
 
-| Declare | Aglit forwards |
-| --- | --- |
-| `click`, `drag`, `scroll` | Clicks, completed drags, and scrolling in the control window |
-| `mouseDown`, `mouseDrag`, `mouseUp` | A held-pointer sequence for adapters that need individual pointer events. Declare all three. |
-| `focus`, `move` | Focus and pointer tracking where supported by the control surface |
-| `type`, `key`, `clipboard` | Text entry, key presses, and clipboard updates |
+- `click`, `drag` and `scroll` forward clicks, completed drags and scrolling.
+- `mouseDown`, `mouseDrag` and `mouseUp` forward a held-pointer sequence.
+  Declare all three to receive individual pointer events.
+- `focus` and `move` forward focus and pointer tracking where supported.
+- `type`, `key` and `clipboard` forward text entry, key presses and
+  clipboard updates.
 
 Declare only inputs the window handles. When a registered app declares both
 `click` and `drag`, the viewer uses completed gestures. For an adapter that

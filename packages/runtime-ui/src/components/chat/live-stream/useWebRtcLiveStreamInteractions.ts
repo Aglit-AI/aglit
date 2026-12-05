@@ -1,5 +1,5 @@
 import { useToast } from '../../../hooks/useToast';
-import { WEBRTC_NORMALIZED_WINDOW_UNITS, type DeviceControlEvent, type WebRtcInputCoordinateSystem } from '@aglit-ai/types/device-control';
+import { WEBRTC_NORMALIZED_WINDOW_UNITS, type DeviceControlEvent, type RegisteredDeviceInputWarning, type WebRtcInputCoordinateSystem } from '@aglit-ai/types/device-control';
 import { mobileNativeRuntimeBridge } from '../../../api/private-native-runtime';
 import { recordNativeInputStage } from './nativeInputDiagnostics';
 /* eslint-disable max-lines */
@@ -18,6 +18,7 @@ import { runtimeAPI } from '../../../api/runtime-api';
 import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { type LiveStreamInteractionMode } from './live-stream-props';
+import { isTransientWebRtcFailure } from './webRtcLiveStreamShared';
 import type { RemoteDesktopInputTransport } from './cloudflareRealtimeProtocol';
 import { getVisualStreamType, supportsDeviceControlInput, useVisualStreamInteraction } from './useVisualStreamInteraction';
 import {
@@ -465,6 +466,13 @@ export const useWebRtcLiveStreamInteractions = ({
 }: UseWebRtcLiveStreamInteractionsOptions) => {
   const { error: showInputError } = useToast();
   const lastDeviceInputErrorAtRef = useRef(0);
+  const notifyDeviceInputWarning = useCallback((warning: RegisteredDeviceInputWarning) => {
+    if (Date.now() - lastDeviceInputErrorAtRef.current < 4000) return;
+    lastDeviceInputErrorAtRef.current = Date.now();
+    showInputError(warning === 'iphone-approval-required'
+      ? 'Complete the XCTest prompt on the iPhone if shown, then try a new input.'
+      : 'The last input could not be confirmed. Check the live screen before trying it again.');
+  }, [showInputError]);
   const supportedInputsRef = useRef(supportedInputs);
   supportedInputsRef.current = supportedInputs;
   const supportsInput = useCallback(
@@ -812,6 +820,8 @@ export const useWebRtcLiveStreamInteractions = ({
         throw new Error('Remote desktop input fallback requires a chat session and agent');
       }
       if (lastViewerInputAtRef) lastViewerInputAtRef.current = Date.now();
+      const registeredInput = (registeredNativeDevice || registeredAppDevice) &&
+        ['click', 'drag', 'type', 'key'].includes(String(payload.type));
       try {
         await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
           input: {
@@ -824,20 +834,22 @@ export const useWebRtcLiveStreamInteractions = ({
           query: {
             employeeId: resolvedEmployeeId,
             ...(deviceId ? { deviceId } : {}),
+            ...(registeredInput ? { inputAck: 'queued' } : {}),
           },
           transport: 'http',
         });
       } catch (error) {
-        if ((registeredNativeDevice || registeredAppDevice) &&
-            ['click', 'drag', 'type', 'key'].includes(String(payload.type)) &&
-            Date.now() - lastDeviceInputErrorAtRef.current > 4000) {
-          lastDeviceInputErrorAtRef.current = Date.now();
-          const message = error instanceof Error ? error.message : '';
-          showInputError(/UI Automation was not authorized|WebDriverAgent startup is still in progress/i.test(message)
-            ? 'Complete the XCTest prompt on the iPhone if shown, then try a new input.'
-            : registeredAppDevice
-              ? 'Device input failed. Reopen the registered app window and reconnect the stream.'
+        if (registeredInput) {
+          const needsApproval = error instanceof Error &&
+            /UI Automation was not authorized|WebDriverAgent startup is still in progress/i.test(error.message);
+          if (needsApproval || isTransientWebRtcFailure(error)) {
+            notifyDeviceInputWarning(needsApproval ? 'iphone-approval-required' : 'unconfirmed');
+          } else if (Date.now() - lastDeviceInputErrorAtRef.current >= 4000) {
+            lastDeviceInputErrorAtRef.current = Date.now();
+            showInputError(registeredAppDevice
+              ? 'Device input failed. Check the registered app window and reconnect the stream.'
               : 'Device input failed. Check the phone connection and control setup on its host.');
+          }
         }
         throw error;
       }
@@ -5757,6 +5769,7 @@ export const useWebRtcLiveStreamInteractions = ({
 
   return {
     handlePasswordSubmit,
+    notifyDeviceInputWarning,
     handleClick,
     handleContextMenu,
     handleDoubleClick,

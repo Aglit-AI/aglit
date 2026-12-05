@@ -38,8 +38,8 @@ export function TeamApprovalRecovery({ account, teamId, onDeleted }: {
     } finally { setBusy(false); }
   };
   return <section className="space-y-2 text-sm">
-    <p>{cli ? <>On a new computer, run <code>{cli} init</code>, then <code>{cli} teams init --name "New team"</code>.</>
-      : 'Register a new computer using the CLI for this environment, then create a team.'}</p>
+    <p>{cli ? <>On a new computer, run <code>{cli} init</code>.</>
+      : 'Register a new computer using the CLI for this environment.'} Then sign in on your own device and open Teams in the web or mobile app to create a team.</p>
     {selected ? <>
       <p>Delete <strong>{selected.teamName}</strong> and end access for everyone? Returning computers will offer to erase their local Drive, keys and sessions.</p>
       <button type="button" disabled={busy} onClick={() => void retire(selected)}>Confirm deletion</button>

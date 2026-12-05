@@ -225,3 +225,6 @@ export function parseDeviceControlInterface(value: unknown): {inputs: DeviceCont
   if (actions.length && !(source.inputs as string[]).includes('key')) fail();
   return {inputs:[...source.inputs as DeviceControlEvent['type'][]], actions};
 }
+
+/** Host signaling reports the outcome of registered input without echoing it. */
+export type RegisteredDeviceInputWarning = 'unconfirmed' | 'iphone-approval-required';

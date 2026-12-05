@@ -1,3 +1,4 @@
+import type { RegisteredDeviceInputWarning } from '@aglit-ai/types/device-control';
 import { isRemoteClientLeaseRevoked } from '../../remote/remote-client-revocation-lease';
 import { remoteClientRequestContext } from '../../remote/remote-client-request-context';
 import { RemoteSessionService } from '../../remote/remote-session-service';
@@ -53,7 +54,7 @@ export interface RemoteDesktopWebRtcSessionTarget {
 }
 
 export interface RemoteDesktopWebRtcSignalEvent {
-  type: 'offer' | 'answer' | 'ice' | 'created' | 'error';
+  type: 'offer' | 'answer' | 'ice' | 'created' | 'error' | 'input-warning';
   from: WebRtcRole;
   payload: unknown;
   timestamp: number;
@@ -1240,6 +1241,11 @@ export class RemoteDesktopWebRtcService {
     this.syncSessions();
     const session = this.sessions.get(sessionId) ?? null;
     if (!session) return null;
+    // A temporary gateway failure can hide a successful append. Repeating the
+    // identical candidate on the same session must not emit another event.
+    const candidates = from === 'host' ? session.hostCandidates : session.viewerCandidates;
+    const serializedCandidate = JSON.stringify(candidate);
+    if (candidates.some(existing => JSON.stringify(existing) === serializedCandidate)) return session;
     const eventTimestamp = this.nextSignalEventTimestamp(session);
     if (from === 'host') {
       const candidateUfrag = parseIceUfragFromCandidate(candidate);
@@ -1310,6 +1316,22 @@ export class RemoteDesktopWebRtcService {
     });
     this.persistSessionsToDisk();
     return session;
+  }
+
+  reportRegisteredInputWarning(
+    sessionId: string,
+    viewerSessionId: string,
+    warning: RegisteredDeviceInputWarning
+  ): void {
+    const session = this.getSession(sessionId);
+    if (!session?.target?.registeredDeviceId || session.remoteClientSessionId !== viewerSessionId) return;
+    const lastEvent = session.events[session.events.length - 1];
+    if (lastEvent?.type === 'input-warning' && lastEvent.payload === warning &&
+        Date.now() - lastEvent.timestamp < 4_000) return;
+    const timestamp = this.nextSignalEventTimestamp(session);
+    session.events.push({ type: 'input-warning', from: 'host', payload: warning, timestamp });
+    session.updatedAt = timestamp;
+    this.persistSessionsToDisk();
   }
 
   private readonly changeListeners = new Set<() => void>();

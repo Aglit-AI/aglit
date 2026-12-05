@@ -83,6 +83,8 @@ const WEBRTC_HOST_READY_TIMEOUT_MS = 30_000;
 const WEBRTC_HOST_READY_FAST_ACK_TIMEOUT_MS = 500;
 const DIRECT_DESKTOP_HOST_READY_HINT_MS = 75;
 const ROOT_EMPLOYEE_ID = 'root-agent';
+const MAX_REGISTERED_INPUTS_ACKNOWLEDGED_EARLY = 4;
+const registeredInputsInFlight = new Map<string, number>();
 
 type RemoteDesktopMediaFanout = {
   transport: 'cloudflare-stream-whep';
@@ -1304,11 +1306,38 @@ export function addRemoteDesktopWebRtcRoutes(
         ) {
           console.info('[RemoteDesktopWebRTC] Authorized iPhone proxy tap', { inputDebugId: inputMessage.inputDebugId });
         }
-        // A registered adapter can reject input after signaling has succeeded.
-        // Return that rejection to the viewer without replaying the operation.
         if (webrtcSession?.target?.registeredDeviceId &&
             ['click', 'drag', 'type', 'key'].includes(inputMessage.type)) {
-          await dispatchWebRtcInput(requestEmployeeId, chatSessionId, inputMessage);
+          const viewerSessionId = remoteClientRequestContext.getStore();
+          const signalingSessionId = webrtcSession.sessionId;
+          const inFlight = registeredInputsInFlight.get(signalingSessionId) ?? 0;
+          const dispatch = dispatchWebRtcInput(requestEmployeeId, chatSessionId, inputMessage);
+          if (req.query.inputAck === 'queued' && viewerSessionId &&
+              webrtcSession.remoteClientSessionId === viewerSessionId && webrtcSession.answerSdp &&
+              inFlight < MAX_REGISTERED_INPUTS_ACKNOWLEDGED_EARLY) {
+            // The dispatcher still executes input once and in order. A bounded
+            // number of outstanding acknowledgments keeps the browser responsive
+            // without allowing an unresponsive device to build up a long queue.
+            registeredInputsInFlight.set(signalingSessionId, inFlight + 1);
+            void dispatch.catch(error => {
+              const needsApproval = error instanceof Error &&
+                /UI Automation was not authorized|WebDriverAgent startup is still in progress/i.test(error.message);
+              const warning = needsApproval ? 'iphone-approval-required' : 'unconfirmed';
+              console.warn('[RemoteDesktopWebRTC] Registered input outcome:', warning);
+              getRemoteDesktopWebRtcService().reportRegisteredInputWarning(
+                signalingSessionId, viewerSessionId, warning
+              );
+            }).catch(() => {
+              console.warn('[RemoteDesktopWebRTC] Could not publish the registered input warning');
+            }).finally(() => {
+              const remaining = (registeredInputsInFlight.get(signalingSessionId) ?? 1) - 1;
+              if (remaining > 0) registeredInputsInFlight.set(signalingSessionId, remaining);
+              else registeredInputsInFlight.delete(signalingSessionId);
+            });
+          } else {
+            // Preserve backpressure and the native result for older clients.
+            await dispatch;
+          }
           return res.json({ success: true, accepted: true });
         }
         // Authorization and queue admission are the HTTP contract. Input execution can involve

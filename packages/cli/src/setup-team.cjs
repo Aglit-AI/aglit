@@ -1,51 +1,20 @@
 'use strict';
 
-// Older servers identify the personal team through its legacy ID.
-const isPersonal = team => team.kind === 'personal' || (team.kind === undefined && team.teamId.startsWith('personal:'));
-
-async function chooseSetupTeam(control, ui, state, interactive) {
+async function confirmSetupTeam(control, ui, state, interactive) {
   if (!interactive || !state.email || state.teamRegistrationVersion !== 1) return;
-  let teams;
+  let assigned;
   try {
     const catalog = await ui.step('Load teams for this account', () => control('teams'));
     if (catalog.partial || !Array.isArray(catalog.teams)) throw Error('Team catalog unavailable');
-    teams = catalog.teams;
+    assigned = catalog.teams.filter(team => team.agents.some(agent => agent.deviceId === state.deviceId));
   } catch {
-    ui.info('Teams could not be loaded. Setup will keep the current registration or use Personal Team for a new computer.');
+    ui.info('Teams could not be loaded. Setup will keep the current registration.');
     return;
   }
-
-  const current = teams.find(team => team.agents.some(agent => agent.deviceId === state.deviceId));
-  if (current && !current.canManageDevices) {
-    ui.selection('Current team', current.teamName);
-    return;
-  }
-
-  const eligible = teams.filter(team => team.canManage && team.canManageDevices);
-  const defaultTeam = eligible.find(isPersonal);
-  const ordered = defaultTeam ? [defaultTeam, ...eligible.filter(team => team !== defaultTeam)] : eligible;
-  if (!ordered.length) {
-    ui.info('Sign in again to provision your default team before registering a computer.');
-    return;
-  }
-  const options = ordered.map(team => ({
-    id: team.teamId,
-    label: team.teamName,
-    ...(team.teamId !== current?.teamId && team.members?.filter(member => member.status === 'accepted').length > 1
-      ? { hint: 'Everyone on this team will have access to this computer.' }
-      : {}),
-  }));
-  const teamId = await ui.registrationTeam(options, current?.teamId || options[0].id);
-  return { teamId, personal: teamId === defaultTeam?.teamId, sourceTeamId: current?.teamId, accountEmail: state.email, deviceId: state.deviceId };
-}
-
-async function registerSetupTeam(control, ui, state, selection) {
-  if (!selection) return;
-  if (selection.accountEmail !== state.email || selection.deviceId && selection.deviceId !== state.deviceId)
-    throw Error('The setup account or computer changed. Rerun aglit init to choose its team.');
-  const { teamId, sourceTeamId, accountEmail } = selection;
-  return ui.step('Verify computer team registration', () => control('register-team', {
-    teamId, deviceId: state.deviceId, accountEmail, ...(sourceTeamId ? { sourceTeamId } : {}),
+  if (assigned.length !== 1) return;
+  const [{ teamId }] = assigned;
+  return ui.step('Verify current computer team', () => control('register-team', {
+    teamId, sourceTeamId: teamId, deviceId: state.deviceId, accountEmail: state.email,
   }));
 }
 
@@ -89,29 +58,13 @@ async function verifySetupTeamEnrollment(control, ui, state, readStatus) {
 
 const teamId = value => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(value);
 const deviceId = value => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,127}$/.test(value);
-const requestId = value => typeof value === 'string' &&
-  /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
-const email = value => typeof value === 'string' && value.length <= 254 && /^[^\s@*]+@[^\s@*]+\.[^\s@*]+$/.test(value);
-
-async function transferComputer(command, argument, values, control, ui) {
+async function transferComputer(command, values, control, ui) {
   if (command === 'team-transfer-request') {
     if (!teamId(values['source-team']) || !teamId(values.team) || values['source-team'] === values.team)
       throw Error('Use aglit teams transfer request --source-team SOURCE_TEAM_ID --team DESTINATION_TEAM_ID.');
     const result = await control(command, { sourceTeamId: values['source-team'], targetTeamId: values.team });
     ui.result(result);
     ui.finish('Give the receipt to the source team owner. They approve it in Teams from their personal browser.');
-    return;
-  }
-  if (command === 'team-transfer-approve') {
-    if (!requestId(argument) || !deviceId(values.device) || !email(values.to) ||
-        typeof values.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(values.fingerprint))
-      throw Error('Use aglit teams transfer approve REQUEST_ID --device DEVICE_ID --to OWNER_EMAIL --fingerprint FINGERPRINT.');
-    const result = await control(command, {
-      requestId: argument, deviceId: values.device, recipientEmail: values.to, fingerprint: values.fingerprint,
-      leaveSourceWithoutManager: String(values['leave-source-without-manager'] === true),
-    });
-    ui.result(result);
-    ui.finish('Transfer approved. Finish enrollment on the original computer');
     return;
   }
   if (!teamId(values.team)) throw Error('Use aglit teams transfer finish --team DESTINATION_TEAM_ID.');
@@ -131,4 +84,4 @@ async function transferComputer(command, argument, values, control, ui) {
   ui.finish(status.connected ? 'Computer transfer complete' : 'Computer transferred. Its remote connection is unavailable');
 }
 
-module.exports = { transferComputer, chooseSetupTeam, registerSetupTeam, verifySetupTeamEnrollment };
+module.exports = { transferComputer, confirmSetupTeam, verifySetupTeamEnrollment };

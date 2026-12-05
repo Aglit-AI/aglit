@@ -5401,6 +5401,16 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/SessionId'
+        - name: inputAck
+          in: query
+          required: false
+          description: >
+            On an established registered-device viewer session, acknowledge queued input
+            before native execution finishes. Unconfirmed outcomes arrive as input-warning
+            events on that session's signaling stream.
+          schema:
+            type: string
+            enum: [queued]
       requestBody:
         required: true
         content:

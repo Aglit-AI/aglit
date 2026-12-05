@@ -33,20 +33,20 @@ function commandGroups(positionals) {
     throw Error('Use aglit devices list [--employee EMPLOYEE_ID], devices health [--json], devices discover|attached|interfaces, devices register DEVICE_ID, devices register --file JSON_FILE, devices register --app APP_ID --window WINDOW_ID --key DEVICE_KEY --name NAME, devices detach DEVICE_ID, or devices verify DEVICE_ID [--challenge ID --code CODE].');
   }
   if (group === 'web') throw Error('Use aglit console.');
-  if (['start','providers','team','invite'].includes(group)) throw Error('Use aglit ui, aglit models, or aglit teams. Run aglit --help.');
+  const teamManagementMessage = 'Sign in to Aglit on your own device and open Teams in the web or mobile app.';
+  if (['team', 'invite'].includes(group)) throw Error(teamManagementMessage);
+  if (['start', 'providers'].includes(group)) throw Error('Use aglit ui, aglit models, or aglit teams. Run aglit --help.');
   if (group === 'teams') {
+    if (['init', 'assign', 'invite'].includes(action)) throw Error(teamManagementMessage);
     if (action === 'transfer') {
-      const [,, step, request] = positionals;
+      const step = argument;
+      if (step === 'approve') throw Error(teamManagementMessage);
       if (positionals.length === 3 && ['request', 'finish'].includes(step)) return ['team-transfer-' + step];
-      if (positionals.length === 4 && step === 'approve' && request) return ['team-transfer-approve', request];
-      throw Error('Use aglit teams transfer request, approve REQUEST_ID, or finish.');
+      throw Error('Use aglit teams transfer request or finish.');
     }
     if (action === 'list' && positionals.length === 2) return ['teams'];
     if (action === 'enroll' && positionals.length === 2) return ['team-enroll'];
-    if (action === 'init' && positionals.length === 2) return ['team'];
-    if (action === 'invite' && argument && positionals.length === 3) return ['invite',argument];
-    if (action === 'assign' && argument && positionals.length === 3) return ['team-assign',argument];
-    throw Error('Use aglit teams list, teams init, teams assign TEAM_ID, teams enroll, or teams invite EMAIL.');
+    throw Error('Use aglit teams list, teams enroll, or teams transfer request|finish.');
   }
   if (group === 'repos') {
     if (action === 'list' && positionals.length === 2) return ['projects-list'];

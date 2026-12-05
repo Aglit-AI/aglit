@@ -38,17 +38,24 @@ async function recoverCommandLostToRestart({run,input,attemptDirectory,read,atom
  need(!run.imported&&!run.historicalOnly&&node&&!node.agent&&['running','interrupted'].includes(command?.status)&&attempt?.kind==='command'&&attempt.id===input.attemptId&&attempt.closureConfirmed!==true,'Original unclosed local command required');
  const directory=attemptDirectory(run,attempt),launchPath=path.join(directory,'launch.json'),receiptPath=path.join(directory,'receipt.json');
  const launch=read(launchPath,null),receipt=read(receiptPath,null),identity=receipt?.supervisorIdentity;
+ const interruptedAt=receipt?.status==='interrupted'&&typeof receipt.completedAt==='string'?Date.parse(receipt.completedAt):NaN;
+ const running=receipt?.status==='running'&&receipt.closureConfirmed!==true&&receipt.completedAt===undefined;
+ // A supervisor may have recorded an interruption before it could prove that its child exited.
+ const interrupted=receipt?.status==='interrupted'&&receipt.closureConfirmed===false&&Number.isFinite(interruptedAt);
  // Shell stages launch as script 'exec', so the launch is bound by token, run and commit.
  need(launch&&receipt&&launch.runId===run.id&&launch.sourceCommit===run.sourceCommit&&launch.token===attempt.token&&receipt.token===attempt.token&&
-  receipt.status==='running'&&receipt.closureConfirmed!==true&&receipt.completedAt===undefined&&identity&&identity.pid===receipt.supervisorPid,'Original running command launch and supervisor receipt required');
+  (running||interrupted)&&identity&&identity.pid===receipt.supervisorPid,'Original unclosed command launch and supervisor receipt required');
  const binding={launch:hash(launch),receipt:hash(receipt)};
  const proof=lost(identity);
- need(proof&&typeof proof.bootTime==='string'&&Number.isFinite(Date.parse(proof.bootTime)),'Supervisor was not provably lost to a restart');
+ const bootTime=typeof proof?.bootTime==='string'?Date.parse(proof.bootTime):NaN;
+ need(Number.isFinite(bootTime)&&(!interrupted||interruptedAt<bootTime),'Supervisor was not provably lost to a restart');
  need(hash(read(launchPath,null))===binding.launch&&hash(read(receiptPath,null))===binding.receipt,'Original command changed during restart inspection');
  const record={version:1,kind:'command-lost-to-restart-native-closure',pipelineId:run.pipelineId,runId:run.id,attemptId:attempt.id,sourceCommit:run.sourceCommit,binding,supervisor:{pid:identity.pid,birth:identity.birth},bootTime:proof.bootTime,observedAt:now()};
  atomic(path.join(directory,'native-restart-closure.json'),record);
  command.status=attempt.status='interrupted';attempt.closureConfirmed=true;attempt.nativeClosureProofSha256=hash(record);attempt.nativeClosedAt=now();attempt.completedAt??=now();
- attempt.error='This computer restarted at '+proof.bootTime+' while the command was running; the original outcome is unknown and it was not replayed';
+ attempt.error=interrupted
+  ?'This computer restarted at '+proof.bootTime+' after the command was interrupted. Native closure was verified. The original outcome remains unknown.'
+  :'This computer restarted at '+proof.bootTime+' while the command was running; the original outcome is unknown and it was not replayed';
  return run;
 }
 module.exports={recoverInterruptedBuild,recoverCommandLostToRestart,BUILD_COMMANDS};
