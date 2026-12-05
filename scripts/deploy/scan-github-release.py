@@ -88,6 +88,7 @@ PRIVATE_STATE_NAMES = {
 count = 0
 total = 0
 TARGET_PLATFORM = None
+WINDOWS_DESKTOP_SIGNED = False
 PRIVATE_LITERALS = ()
 # Memoize pure privacy checks only within one admitted native inspection.
 PRIVATE_WINDOW_LIMIT = 16_384
@@ -1090,6 +1091,14 @@ DEVELOPER_ID_PUBLIC_SUBJECT = {
     b'\x55\x04\x03': b'Developer ID Application: Allen Wang (JXF6MR68Q8)',  # commonName
     b'\x55\x04\x0a': b'Allen Wang',  # organizationName
 }
+# The temporary Desktop profile publishes exactly these subject fields.
+WINDOWS_DESKTOP_PUBLIC_SUBJECT = {
+    b'\x55\x04\x03': b'Allen Wang',  # commonName
+    b'\x55\x04\x0a': b'Allen Wang',  # organizationName
+    b'\x55\x04\x07': b'Glendale',    # localityName
+    b'\x55\x04\x08': b'ca',          # stateOrProvinceName
+    b'\x55\x04\x06': b'US',          # countryName
+}
 CMS_SIGNED_DATA_OID = b'\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02'
 MACH_O_64 = b'\xcf\xfa\xed\xfe'
 FAT_MACH_O = {b'\xca\xfe\xba\xbe': '>IIIII', b'\xca\xfe\xba\xbf': '>IIQQII'}
@@ -1132,7 +1141,7 @@ def asn1_element(data, start, limit, expected=None, depth=0):
     return cursor, end, end
 
 
-def approved_leaf_subject_ranges(cert):
+def approved_leaf_subject_ranges(cert, subject, *, exact=False):
     cursor, end, _ = asn1_element(cert, 0, len(cert), 0x30)
     cursor, end, _ = asn1_element(cert, cursor, end, 0x30)
     if cert[cursor] == 0xa0:  # optional X.509 version
@@ -1146,18 +1155,22 @@ def approved_leaf_subject_ranges(cert):
         while entry < entry_end:
             attribute, attribute_end, entry = asn1_element(cert, entry, entry_end, 0x30)
             oid, oid_end, attribute = asn1_element(cert, attribute, attribute_end, 0x06)
-            expected = DEVELOPER_ID_PUBLIC_SUBJECT.get(cert[oid:oid_end])
+            key = cert[oid:oid_end]
+            expected = subject.get(key)
             if expected is None:
+                if exact:
+                    return []
                 continue
             first, last, after = asn1_element(cert, attribute, attribute_end)
             if (cert[attribute] not in (0x0c, 0x13) or after != attribute_end or
-                    cert[first:last] != expected or expected in ranges):
+                    cert[first:last] != expected or key in ranges):
                 return []
-            ranges[expected] = (first, last)
-    return list(ranges.values()) if len(ranges) == len(DEVELOPER_ID_PUBLIC_SUBJECT) else []
+            ranges[key] = (first, last)
+    return list(ranges.values()) if len(ranges) == len(subject) else []
 
 
-def approved_cms_subject_ranges(cms):
+def approved_cms_subject_ranges(cms, leaf_sha256=DEVELOPER_ID_LEAF_SHA256,
+                                subject=DEVELOPER_ID_PUBLIC_SUBJECT, *, exact=False):
     try:
         cursor, end, after = asn1_element(cms, 0, len(cms), 0x30)
         if after != len(cms):
@@ -1178,11 +1191,11 @@ def approved_cms_subject_ranges(cms):
         while cursor < end:
             _, _, next_cert = asn1_element(cms, cursor, end, 0x30)
             cert = cms[cursor:next_cert]
-            if hashlib.sha256(cert).hexdigest() == DEVELOPER_ID_LEAF_SHA256:
+            if hashlib.sha256(cert).hexdigest() == leaf_sha256:
                 if approved:
                     return []
                 approved = [(cursor + first, cursor + last)
-                            for first, last in approved_leaf_subject_ranges(cert)]
+                            for first, last in approved_leaf_subject_ranges(cert, subject, exact=exact)]
             cursor = next_cert
         return approved
     except ValueError:
@@ -1271,8 +1284,170 @@ def signed_subject_ranges(stream, length, magic):
             for subject in macho_signature_subject(stream, start, end - start) or []]
 
 
+WINDOWS_DESKTOP_AUTHENTICODE_SCRIPT = r'''$ErrorActionPreference='Stop'
+# Temporary Azure Public Trust profile used during the Desktop publisher transition.
+function Test-TemporaryArtifactPublisher($signature) {
+  $leaf = $signature.SignerCertificate
+  if (!$leaf -or !$signature.TimeStamperCertificate) { return $false }
+  $extension = $leaf.Extensions['2.5.29.37']
+  if (!$extension) { return $false }
+  $usage = [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($extension, $extension.Critical)
+  $ekus = @($usage.EnhancedKeyUsages | ForEach-Object { $_.Value })
+  if ($ekus -notcontains '1.3.6.1.4.1.311.97.1.0' -or
+      $ekus -notcontains '1.3.6.1.4.1.311.97.671679781.663151708.525747025.49833456') { return $false }
+  $chain = [System.Security.Cryptography.X509Certificates.X509Chain]::new()
+  try {
+    # Authenticode already validated the timestamp and signature. Use the leaf's
+    # issuance time for this separate check of the issuing hierarchy.
+    $chain.ChainPolicy.VerificationTime = $leaf.NotBefore.AddSeconds(1)
+    $chain.ChainPolicy.RevocationMode = 'NoCheck'
+    if (!$chain.Build($leaf)) { return $false }
+    $root = $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+      return [BitConverter]::ToString($sha256.ComputeHash($root.RawData)).Replace('-', '') -ceq '5367F20C7ADE0E2BCA790915056D086B720C33C1FA2A2661ACF787E3292E1270'
+    } finally { $sha256.Dispose() }
+  } finally { $chain.Dispose() }
+}
+$p=[Console]::In.ReadToEnd()
+$s=Get-AuthenticodeSignature -LiteralPath $p
+if ($s.Status -ne 'Valid' -or $s.SignatureType -ne 'Authenticode' -or !$s.SignerCertificate) { exit 1 }
+$temporary = Test-TemporaryArtifactPublisher $s
+if (!$temporary -and $s.SignerCertificate.Subject -notmatch '(?:^|,\s*)CN="?Aglit AI(?:[,"]|$)') { exit 1 }
+$sha256 = [System.Security.Cryptography.SHA256]::Create()
+try {
+  $fingerprint = [BitConverter]::ToString($sha256.ComputeHash($s.SignerCertificate.RawData)).Replace('-', '').ToLowerInvariant()
+  [Console]::Out.Write((@{subject=$s.SignerCertificate.Subject;certificateThumbprint=$s.SignerCertificate.Thumbprint.ToUpperInvariant();temporary=$temporary;leafSha256=$fingerprint}|ConvertTo-Json -Compress))
+} finally { $sha256.Dispose() }
+'''
+
+
+def windows_desktop_authenticode(file, *, required):
+    powershell = pathlib.Path(os.environ.get('SystemRoot', r'C:\Windows'),
+                              'System32/WindowsPowerShell/v1.0/powershell.exe')
+    result = subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive',
+                             '-Command', WINDOWS_DESKTOP_AUTHENTICODE_SCRIPT],
+                            input=str(file).encode('utf8'), stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, timeout=120)
+    need(result.returncode == 0 or not required, 'windows-publisher')
+    if result.returncode != 0:
+        return None
+    proof = json.loads(result.stdout)
+    need(type(proof) is dict and set(proof) == {'subject', 'certificateThumbprint', 'temporary', 'leafSha256'}
+         and type(proof['temporary']) is bool and re.fullmatch('[a-f0-9]{64}', proof['leafSha256']),
+         'windows-publisher')
+    return proof
+
+
+def pe_certificate_table(stream, length, *, require_well_formed=False):
+    """Return the single terminal Authenticode certificate and changed header offsets."""
+    stream.seek(0)
+    dos = stream.read(64)
+    if len(dos) != 64 or dos[:2] != b'MZ':
+        return None
+    offset = struct.unpack_from('<I', dos, 60)[0]
+    if not 64 <= offset <= min(length - 24, 1024**2):
+        return None
+    stream.seek(offset)
+    header = stream.read(24)
+    if header[:4] != b'PE\0\0':
+        return None
+    optional_size = struct.unpack_from('<H', header, 20)[0]
+    if not 136 <= optional_size <= 4096:
+        return None
+    optional = stream.read(optional_size)
+    directory = {b'\x0b\x01': 96, b'\x0b\x02': 112}.get(optional[:2])
+    if directory is None or len(optional) < directory + 40:
+        return None
+    if struct.unpack_from('<I', optional, directory - 4)[0] < 5:
+        return None
+    security = directory + 32
+    start, size = struct.unpack_from('<II', optional, security)
+    if not start and not size:
+        return None
+    if not (offset + 24 + optional_size <= start and start % 8 == 0 and start + size == length
+            and 8 < size <= MAX_CODE_SIGNATURE_BYTES):
+        need(not require_well_formed, 'windows-publisher')
+        return None
+    stream.seek(start)
+    record = stream.read(size)
+    if len(record) != size or struct.unpack_from('<IHH', record) != (size, 0x0200, 2):
+        need(not require_well_formed, 'windows-publisher')
+        return None
+    try:
+        _, _, end = asn1_element(record, 8, len(record), 0x30)
+    except ValueError:
+        need(not require_well_formed, 'windows-publisher')
+        return None
+    if len(record) - end > 7 or any(record[end:]):
+        need(not require_well_formed, 'windows-publisher')
+        return None
+    return start, record, end, offset + 24 + 64, offset + 24 + security
+
+
+def windows_public_subject_ranges(table, proof):
+    if not proof or not proof['temporary']:
+        return []
+    start, record, end, _, _ = table
+    ranges = approved_cms_subject_ranges(record[8:end], proof['leafSha256'],
+                                         WINDOWS_DESKTOP_PUBLIC_SUBJECT, exact=True) or []
+    return [(start + 8 + first, start + 8 + last) for first, last in ranges]
+
+
+def scan_windows_desktop_pe(stream, length, public_prefix, public_ranges):
+    # The archive stream is not seekable. Verify and scan the same private
+    # copy, and bind any redaction to the actual native signer's certificate.
+    with tempfile.TemporaryDirectory(prefix='aglit-release-pe-') as temporary:
+        file = pathlib.Path(temporary, 'member.exe')
+        with file.open('x+b') as held:
+            copied = 0
+            while chunk := stream.read(1024 * 1024):
+                copied += len(chunk)
+                need(copied <= length, 'entry-size')
+                held.write(chunk)
+            need(copied == length, 'entry-size')
+            held.flush()
+            table = pe_certificate_table(held, length)
+            ranges = []
+            if table is not None and b'Allen Wang' in table[1]:
+                proof = windows_desktop_authenticode(file, required=False)
+                ranges = windows_public_subject_ranges(table, proof)
+            held.seek(0)
+            return scan_checked_bytes(held, length, public_prefix, public_ranges, ranges)
+
+
+def inspect_windows_electron_signature(stream, length, file):
+    # The closed Electron replay proves the generated unsigned image. Admit
+    # and scan every byte the signing transform adds or modifies separately.
+    table = pe_certificate_table(stream, length, require_well_formed=True)
+    if table is None:
+        need(not WINDOWS_DESKTOP_SIGNED, 'windows-publisher')
+        return
+    need(WINDOWS_DESKTOP_SIGNED and file is not None, 'windows-publisher')
+    proof = windows_desktop_authenticode(file, required=True)
+    scan_windows_certificate(table, proof)
+    for start, size in ((table[3], 4), (table[4], 8)):
+        stream.seek(start)
+        scan_checked_bytes(io.BytesIO(stream.read(size)), size)
+
+
+def scan_windows_certificate(table, proof):
+    start, record, _, _, _ = table
+    ranges = [(first - start, last - start) for first, last in windows_public_subject_ranges(table, proof)]
+    scan_checked_bytes(io.BytesIO(record), len(record), identity_ranges=ranges)
+
+
 def scan_stream(stream, length, public_prefix=0, public_ranges=()):
-    if TARGET_PLATFORM != 'mac' or not PRIVATE_LITERALS or public_prefix == length:
+    if public_prefix == length or not PRIVATE_LITERALS:
+        return scan_checked_bytes(stream, length, public_prefix, public_ranges)
+    if WINDOWS_DESKTOP_SIGNED:
+        magic = stream.read(4)
+        stream = PrefixedReader(magic, stream)
+        if magic.startswith(b'MZ'):
+            need(0 <= length <= MAX_FILE, 'inspection-budget')
+            return scan_windows_desktop_pe(stream, length, public_prefix, public_ranges)
+        return scan_checked_bytes(stream, length, public_prefix, public_ranges)
+    if TARGET_PLATFORM != 'mac':
         return scan_checked_bytes(stream, length, public_prefix, public_ranges)
     magic = stream.read(4)
     if magic != MACH_O_64 and magic not in FAT_MACH_O:
@@ -1975,42 +2150,22 @@ def inspect_windows(installer, zipped, allow_unsigned=False, allow_desktop_profi
     if allow_unsigned:
         script = "$ErrorActionPreference='Stop';$p=[Console]::In.ReadToEnd();$s=Get-AuthenticodeSignature -LiteralPath $p;if($s.Status -ne 'NotSigned'){exit 1};[Console]::Out.Write('null')"
     if allow_desktop_profile and not allow_unsigned:
-        script = r'''$ErrorActionPreference='Stop'
-# Temporary Azure Public Trust profile used during the Desktop publisher transition.
-function Test-TemporaryArtifactPublisher($signature) {
-  $leaf = $signature.SignerCertificate
-  if (!$leaf -or !$signature.TimeStamperCertificate) { return $false }
-  $extension = $leaf.Extensions['2.5.29.37']
-  if (!$extension) { return $false }
-  $usage = [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($extension, $extension.Critical)
-  $ekus = @($usage.EnhancedKeyUsages | ForEach-Object { $_.Value })
-  if ($ekus -notcontains '1.3.6.1.4.1.311.97.1.0' -or
-      $ekus -notcontains '1.3.6.1.4.1.311.97.671679781.663151708.525747025.49833456') { return $false }
-  $chain = [System.Security.Cryptography.X509Certificates.X509Chain]::new()
-  try {
-    # Authenticode already validated the timestamp and signature. Use the leaf's
-    # issuance time for this separate check of the issuing hierarchy.
-    $chain.ChainPolicy.VerificationTime = $leaf.NotBefore.AddSeconds(1)
-    $chain.ChainPolicy.RevocationMode = 'NoCheck'
-    if (!$chain.Build($leaf)) { return $false }
-    $root = $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate
-    $sha256 = [System.Security.Cryptography.SHA256]::Create()
-    try {
-      return [BitConverter]::ToString($sha256.ComputeHash($root.RawData)).Replace('-', '') -ceq '5367F20C7ADE0E2BCA790915056D086B720C33C1FA2A2661ACF787E3292E1270'
-    } finally { $sha256.Dispose() }
-  } finally { $chain.Dispose() }
-}
-$p=[Console]::In.ReadToEnd()
-$s=Get-AuthenticodeSignature -LiteralPath $p
-if ($s.Status -ne 'Valid' -or !$s.SignerCertificate -or
-    ($s.SignerCertificate.Subject -notmatch '(?:^|,\s*)CN="?Aglit AI(?:[,"]|$)' -and
-     !(Test-TemporaryArtifactPublisher $s))) { exit 1 }
-[Console]::Out.Write((@{subject=$s.SignerCertificate.Subject;certificateThumbprint=$s.SignerCertificate.Thumbprint.ToUpperInvariant()}|ConvertTo-Json -Compress))
-'''
-    publisher = json.loads(run(['powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], input_bytes=str(installer).encode('utf8')))
+        proof = windows_desktop_authenticode(installer, required=True)
+        with installer.open('rb') as held:
+            table = pe_certificate_table(held, os.fstat(held.fileno()).st_size)
+            need(table is not None, 'windows-publisher')
+            scan_windows_certificate(table, proof)
+        publisher = {key: proof[key] for key in ('subject', 'certificateThumbprint')}
+    else:
+        publisher = json.loads(run(['powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], input_bytes=str(installer).encode('utf8')))
     need(publisher is None if allow_unsigned else isinstance(publisher, dict) and set(publisher) == {'subject', 'certificateThumbprint'} and isinstance(publisher['subject'], str) and 0 < len(publisher['subject']) <= 1024 and not re.search(r'[\r\n\x00]', publisher['subject']) and re.fullmatch('[A-F0-9]{40}', publisher['certificateThumbprint']), 'windows-publisher')
     encoded_publisher = json.dumps(publisher, separators=(',', ':')).encode()
-    scan_stream(io.BytesIO(encoded_publisher), len(encoded_publisher))
+    # The Desktop subject comes from the same verified certificate above, and
+    # is omitted from its public receipt. Keep scanning unclassified metadata.
+    if not (allow_desktop_profile and not allow_unsigned and proof['temporary']
+            and windows_public_subject_ranges(table, proof) and
+            publisher['subject'] == 'CN=Allen Wang, O=Allen Wang, L=Glendale, S=ca, C=US'):
+        scan_stream(io.BytesIO(encoded_publisher), len(encoded_publisher))
     program = shutil.which('7z') or str(pathlib.Path(os.environ.get('ProgramFiles', r'C:\Program Files'), '7-Zip/7z.exe'))
     need(pathlib.Path(program).is_file(), 'native-7zip-required')
     with tempfile.TemporaryDirectory(prefix='aglit-release-nsis-') as temporary:
@@ -2036,13 +2191,14 @@ def asset_names(version, platform, package):
     return [stem + '.exe', stem + '.exe.blockmap', stem + '.zip']
 
 def main():
-    global TARGET_PLATFORM, NATIVE_ELICITATION_CONTRACT, INSPECTION_PHASE
+    global TARGET_PLATFORM, WINDOWS_DESKTOP_SIGNED, NATIVE_ELICITATION_CONTRACT, INSPECTION_PHASE
     need(len(sys.argv) in (6, 7), 'arguments')
     directory, package, platform, version, source = sys.argv[1:6]
     allow_unsigned = len(sys.argv) == 7
     need(not allow_unsigned or sys.argv[6] == '--allow-unsigned-windows' and platform == 'win', 'unsigned-windows-policy')
     need(package in ('desktop-app', 'host-app') and platform in ('mac', 'win') and re.fullmatch(r'\d+\.\d+\.\d+', version) and re.fullmatch('[a-f0-9]{40}', source), 'arguments')
     TARGET_PLATFORM = platform
+    WINDOWS_DESKTOP_SIGNED = platform == 'win' and package == 'desktop-app' and not allow_unsigned
     INSPECTION_PHASE = 'source-configuration'
     NATIVE_ELICITATION_CONTRACT = native_elicitation.ArtifactContract(package, platform, source, need)
     source_input = sys.stdin.buffer.read(16 * 1024**2 + 1)

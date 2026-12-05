@@ -3,8 +3,13 @@
 This content proof reproduces the existing Electron-builder Windows resource
 edits, including its canonical unsigned Aglit icon and version resources. It does not normalize a candidate PE or admit an arbitrary candidate hash.
 Its scope is unsigned Electron **43.4.1 win32-x64**, app-builder-lib **26.15.3**
-with the source-pinned patch, resedit **1.7.2**, and pe-library **0.4.1**. Another
-version, extra edit, signature, fuse change, or resource layout fails closed.
+with the source-pinned patch, resedit **1.7.2**, and pe-library **0.4.1**. A different
+version, extra edit, fuse change, or resource layout fails closed. Signed
+Desktop publication compares the same generated image byte for byte, apart
+from the PE checksum, security directory and aligned certificate trailer.
+The native scanner verifies the embedded signature and inspects those bytes.
+For the temporary Microsoft Artifact Signing profile it classifies only
+the exact approved public attributes in the validated signing leaf.
 
 The fixed JSON packet pins the official Electron ZIP and unique `electron.exe`
 member by full size/SHA-256. It also pins all three npm tarballs by full
@@ -25,7 +30,7 @@ contained that identity while the proof template still regenerated only the
 historical name. The packet now retains both identities; the engine reads no
 arbitrary branding from source paths, environment or caller fields. Every PE
 resource is still regenerated from the pinned official bytes/editor/icon before
-the complete generated executable must equal the candidate byte for byte.
+the generated image must equal the candidate outside the bounded signing fields.
 
 ## Integration ownership and required joins
 
