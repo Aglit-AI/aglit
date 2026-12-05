@@ -167,17 +167,24 @@ async function stageAsync(file: string, value: Buffer): Promise<void> {
   const handle = await fs.promises.open(file, 'wx', 0o600);
   try { await handle.writeFile(value); await handle.sync(); } finally { await handle.close(); }
 }
+export function resolveWindowsProcessHelper(runtimeRoot = process.env.AGLIT_RUNTIME_ROOT): string | undefined {
+  // Source launches already select a compiled generation. Use it directly
+  // instead of invoking the helper through the emulated ASAR junction.
+  const devDist = process.env.NODE_ENV === 'development' ? process.env.AGLIT_ELECTRON_DIST_DIR : undefined;
+  const dist = devDist ?? (runtimeRoot && path.isAbsolute(runtimeRoot) ? path.join(runtimeRoot, 'dist-electron') : undefined);
+  if (!dist) return undefined;
+  if (!path.isAbsolute(dist)) throw new Error('Absolute Windows helper build directory required');
+  const helper = path.join(dist, 'desktop-app', 'electron', 'pipeline-resources', 'WindowsProcessHelper.exe');
+  const stat = fs.lstatSync(helper, { throwIfNoEntry: false });
+  if (!stat && !devDist) return undefined;
+  if (!stat?.isFile() || stat.isSymbolicLink()) throw new Error('Bundled Windows process helper required');
+  return helper;
+}
+
 function windowsInvocation(p: Plan) {
   const input = JSON.stringify({ source:p.source,target:p.target,beforeSource:p.beforeSource,beforeTarget:p.beforeTarget,nonce:p.nonce,payload:p.payload,priorHash:p.priorHash });
-  const runtimeRoot = process.env.AGLIT_RUNTIME_ROOT;
-  if (runtimeRoot && path.isAbsolute(runtimeRoot)) {
-    const helper = path.join(runtimeRoot, 'dist-electron', 'desktop-app', 'electron', 'pipeline-resources', 'WindowsProcessHelper.exe');
-    const stat = fs.lstatSync(helper, { throwIfNoEntry: false });
-    if (stat) {
-      if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Bundled Windows replacement helper required');
-      return { command: helper, args: ['replace-json'], input };
-    }
-  }
+  const helper = resolveWindowsProcessHelper();
+  if (helper) return { command: helper, args: ['replace-json'], input };
   // Standalone callers outside a Desktop runtime keep the same durable bridge.
   const systemRoot = process.env.SystemRoot;
   if (!systemRoot || !path.isAbsolute(systemRoot)) throw new Error('Windows system bridge unavailable');
