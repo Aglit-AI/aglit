@@ -81,25 +81,45 @@ function iconPins(productName) {
   const branding = packet.branding;
   return [branding.channelIcons[channel], {bytes: branding.iconBytes, sha256: branding.iconSha256}];
 }
-// This compares only the deterministic image. The containing native scanner
-// must verify Authenticode and inspect the checksum, directory entry and trailer.
-function matchesSignedImage(candidate, generated) {
-  const header = generated.readUInt32LE(0x3c);
+function windowsX64SigningFields(bytes) {
+  need(bytes.length >= 64 && bytes.readUInt16LE(0) === 0x5a4d);
+  const header = bytes.readUInt32LE(0x3c);
   const optional = header + 24;
   const checksum = optional + 64;
   const security = optional + 112 + 32;
-  need(generated.readUInt32LE(header) === 0x00004550 &&
-    generated.readUInt16LE(optional) === 0x20b &&
-    generated.readUInt32LE(security) === 0 && generated.readUInt32LE(security + 4) === 0);
-  if (candidate.length < security + 8) return false;
-  const start = candidate.readUInt32LE(security);
-  const size = candidate.readUInt32LE(security + 4);
+  need(security + 8 <= bytes.length && bytes.readUInt32LE(header) === 0x00004550 &&
+    bytes.readUInt16LE(optional) === 0x20b && bytes.readUInt32LE(optional + 108) >= 5);
+  return {checksum, security, start: bytes.readUInt32LE(security), size: bytes.readUInt32LE(security + 4)};
+}
+
+// The containing scanner verifies the original embedded signature and inspects
+// each of the checksum, directory entry and trailer as unproved bytes.
+function matchesSignedImage(candidate, generated) {
+  const {checksum, security, start, size} = windowsX64SigningFields(generated);
+  need(start === 0 && size === 0);
+  const signed = windowsX64SigningFields(candidate);
   const aligned = Math.ceil(generated.length / 8) * 8;
-  return start === aligned && size > 8 && start + size === candidate.length &&
-    candidate.subarray(generated.length, start).every(byte => byte === 0) &&
+  return signed.checksum === checksum && signed.security === security &&
+    signed.start === aligned && signed.size > 8 && signed.start + signed.size === candidate.length &&
+    candidate.subarray(generated.length, signed.start).every(byte => byte === 0) &&
     candidate.subarray(0, checksum).equals(generated.subarray(0, checksum)) &&
     candidate.subarray(checksum + 4, security).equals(generated.subarray(checksum + 4, security)) &&
     candidate.subarray(security + 8, generated.length).equals(generated.subarray(security + 8));
+}
+
+function enableSignedDesktopFuses(executable) {
+  // @electron/fuses wire v1, as configured by the signed Desktop build.
+  const sentinel = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX', 'ascii');
+  const first = executable.indexOf(sentinel);
+  const wire = first + sentinel.length;
+  need(first >= 0 && first === executable.lastIndexOf(sentinel) && wire + 11 <= executable.length &&
+    executable[wire] === 1 && executable[wire + 1] === 9);
+  // Embedded ASAR integrity validation and loading only from the ASAR.
+  for (const index of [4, 5]) {
+    const offset = wire + 2 + index;
+    need(executable[offset] === 0x30);
+    executable[offset] = 0x31;
+  }
 }
 
 async function proveWindowsElectronInternal(input) {
@@ -183,6 +203,7 @@ async function proveWindowsElectronInternal(input) {
   need(Object.keys(builder).join(',') === 'addWinAsarIntegrity' && typeof builder.addWinAsarIntegrity === 'function');
   await builder.addWinAsarIntegrity(sentinel, integrity);
   need(reads === 1 && writes === 1 && Buffer.isBuffer(generated));
+  const signedImage = windowsX64SigningFields(input.candidate).size !== 0;
   if (input.expectedProductName!==undefined || !generated.equals(input.candidate)) {
     // Select only a reviewed public product identity and release number; generate
     // every resource again from official bytes, the pinned editor and source icon.
@@ -200,12 +221,30 @@ async function proveWindowsElectronInternal(input) {
     need(numbers[0] === packet.branding.major && numbers[1] === packet.branding.minor && numbers.every(n => n <= 65535));
     const editor = load(editorId);
     need(Object.keys(editor).join(',') === 'editWindowsResources' && typeof editor.editWindowsResources === 'function');
+    let versionStrings = {ProductName: productName, FileDescription: productName};
+    if (signedImage) {
+      // Electron-builder uses its full signed resource editor. Reproduce only
+      // the reviewed product identity and the builder's four-digit copyright year.
+      const copyright = values.LegalCopyright;
+      need(typeof copyright === 'string' && new RegExp('^Copyright \u00a9 20[0-9]{2} ' + escape(productName) + '$').test(copyright));
+      versionStrings = {
+        FileDescription: productName,
+        ProductName: productName,
+        LegalCopyright: copyright,
+        InternalName: input.expectedProductName ?? 'Aglit AI',
+        OriginalFilename: '',
+      };
+    }
     await editor.editWindowsResources({ file: sentinel,
-      versionStrings: { ProductName: productName, FileDescription: productName },
-      fileVersion: release, productVersion: release, iconPath: 'aglit-fixed-public-icon.ico' });
+      versionStrings, fileVersion: release, productVersion: release, iconPath: 'aglit-fixed-public-icon.ico' });
     need(reads === 2 && writes === 2 && iconReads === 1);
   }
-  need(generated.equals(input.candidate) || matchesSignedImage(input.candidate, generated));
+  if (signedImage) {
+    enableSignedDesktopFuses(generated);
+    need(matchesSignedImage(input.candidate, generated));
+  } else {
+    need(generated.equals(input.candidate));
+  }
   return Object.freeze({
     version: 2, kind: 'aglit-public-windows-electron-byte-proof-v2', sourceCommit: input.sourceCommit,
     candidateBytes: input.candidate.length, candidateSha256: sha(input.candidate), asarHeaderBytes: input.asarHeader.length,

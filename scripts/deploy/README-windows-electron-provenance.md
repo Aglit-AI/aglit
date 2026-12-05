@@ -7,7 +7,10 @@ with the source-pinned patch, resedit **1.7.2**, and pe-library **0.4.1**. A dif
 version, extra edit, fuse change, or resource layout fails closed. Signed
 Desktop publication compares the same generated image byte for byte, apart
 from the PE checksum, security directory and aligned certificate trailer.
-The native scanner verifies the embedded signature and inspects those bytes.
+The signed build uses Electron-builder's full fixed branding and enables its
+embedded ASAR integrity and load-only-from-ASAR fuses. The replay regenerates
+those exact resources and two fuse states before comparing the image. The
+native scanner verifies the embedded signature and inspects the signing bytes.
 For the temporary Microsoft Artifact Signing profile it classifies only
 the exact approved public attributes in the validated signing leaf.
 
@@ -119,8 +122,8 @@ The exact upstream `integrity.js` hashes the retained header. The exact upstream
 `electronWin.js` appends `INTEGRITY/ELECTRONASAR` using the verified resedit and
 pe-library closure. Its read/write capabilities point only to memory buffers;
 its log capability is silent. The candidate is never written, executed, stripped
-or repaired. The generated buffer must equal **every candidate byte**, including
-all headers, sections, resources and trailing bytes. A one-byte mismatch fails.
+or repaired. The generated buffer must equal every candidate byte outside the
+explicitly verified Authenticode fields. A mismatch in any image byte fails.
 
 For the branding profile, only a strict `5.0.<patch>` release number with 16-bit
 components is read from the candidate. The verifier replays the exact upstream

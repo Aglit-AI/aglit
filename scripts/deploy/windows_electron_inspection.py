@@ -198,6 +198,9 @@ class Container:
         try:
             digest = s['scan_stream'](Recorded(), length, public_prefix=length)
             saved.flush()
+            if file is not None:
+                saved.close()
+                saved = file.open('rb')
             self.candidate = (saved, length, digest, file)
             return digest
         except Exception:
