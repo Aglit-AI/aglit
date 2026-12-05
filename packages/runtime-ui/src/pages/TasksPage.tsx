@@ -3168,7 +3168,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
   const handleMoveTask = React.useCallback(
     async (summary: P1ChatConversationSummary, source: TaskStatusBucket, destination: TaskStatusBucket) => {
       const taskId = getSummaryTaskId(summary);
-      if (!taskId || source === destination || source === 'cancelled') return;
+      if (!taskId || source === destination) return;
       const taskRecord = getTaskSettingsRecord(summary);
       const deviceId = readTrimmedString(getSummaryContext(summary)?.deviceId);
       const employeeId = readTrimmedString(taskRecord.__remoteEmployeeId) ?? summary.employeeId;
@@ -3177,7 +3177,10 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
         updates: destination === 'cancelled'
           ? { status: 'completed', resolution: 'cancelled', resolutionNote: 'Cancelled from the Tasks board.' }
           : destination === 'completed' && getTaskStatusBucket(summary) === 'ready_for_review'
-            ? taskReviewCompletion : { status: destination },
+            ? taskReviewCompletion
+            : destination === 'completed' && source === 'cancelled'
+              ? { status: 'completed', resolution: 'completed', resolutionNote: 'Completed from the Tasks board.' }
+              : { status: destination },
         sessionId: getSummaryChatSessionId(summary),
         ...(deviceId ? { deviceId } : {}),
         ...(employeeId ? { employeeId } : {}),
@@ -3387,11 +3390,17 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
   const taskListScrollRef = React.useRef<HTMLDivElement>(null);
   const taskListEndRef = React.useRef<HTMLDivElement>(null);
   const taskBoardScrollRef = React.useRef<HTMLDivElement>(null);
-  const taskBoardEndRef = React.useRef<HTMLDivElement>(null);
-  // List and board load the next page as their end scrolls into view (no Load more button).
   React.useEffect(() => {
-    const root = tasksView === 'list' ? taskListScrollRef.current : tasksView === 'board' ? taskBoardScrollRef.current : null;
-    const end = tasksView === 'list' ? taskListEndRef.current : tasksView === 'board' ? taskBoardEndRef.current : null;
+    if (active && currentView === 'tasks' && tasksView === 'board' &&
+        hasNextPage && !isFetching && !isFetchingNextPage && !nextPageError && !tasksQuery.error) {
+      void fetchNextPage();
+    }
+  }, [active, currentView, tasksView, fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, nextPageError,
+    tasksQuery.error]);
+  // The list loads the next page as its end scrolls into view (no Load more button).
+  React.useEffect(() => {
+    const root = tasksView === 'list' ? taskListScrollRef.current : null;
+    const end = tasksView === 'list' ? taskListEndRef.current : null;
     if (!active || currentView !== 'tasks' || !root || !end ||
         !hasNextPage || isFetching || isFetchingNextPage || nextPageError || !rangeNeedsOlderTasks ||
         typeof IntersectionObserver === 'undefined') return;
@@ -3693,6 +3702,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
                   runningTaskId={runningTaskId}
                   summaries={statusFilteredTaskSummaries}
                   dependencySummaries={combinedTaskSummaries}
+                  showColumnTotals={tasksQuery.allScopesLoaded && !hasNextPage && !isFetching && !isFetchingNextPage && !nextPageError}
                   hydrateConversations={false}
                   visibleColumnIds={visibleTaskColumnIds}
                   loading={tasksLoading}
@@ -3705,7 +3715,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
                   boardSort={boardSort}
                   onBoardSortChange={setBoardSort}
                 />
-                {hasNextPage ? <div ref={taskBoardEndRef} className="h-px" aria-hidden="true" /> : null}
                 {isFetchingNextPage ? <p role="status" className="py-3 text-center text-xs font-medium text-neutral-500">Loading more tasks…</p> : null}
               </div>
             ) : tasksView === 'list' ? (

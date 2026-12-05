@@ -10,7 +10,7 @@ import { HorizontalScrollbar } from '../shared/HorizontalScrollbar';
 import { TaskChecklistProgress } from './TaskChecklistProgress';
 import { getTaskDisplayCategories } from './taskDisplayCategories';
 import { getTaskPriority } from './taskMetadata';
-import { getTaskExecutionLabel } from './taskStatus';
+import { getTaskExecution, getTaskExecutionLabel } from './taskStatus';
 
 export type ParentTaskLabel = { name: string; color?: string };
 
@@ -65,12 +65,21 @@ function TaskTagRow({ children }: { children: ReactNode }) {
     </div>
   );
 }
-const formatDuration = (value: unknown) => {
+export const formatTaskDuration = (value: unknown) => {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '—';
   const seconds = Math.floor(value / 1000);
   const parts = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
   return parts.map((part, index) => part ? `${part}${['h', 'm', 's'][index]}` : '').filter(Boolean).join(' ') || '0s';
 };
+
+function LiveRunDuration({ startedAt, recordedMs }: { startedAt: number; recordedMs: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <>{formatTaskDuration(recordedMs + Math.max(0, now - startedAt))}</>;
+}
 
 export function TaskMetadataPill({
   children,
@@ -179,6 +188,13 @@ export function TaskCompactMetadata({
   const estimatedCost = usage?.estimatedCostUsd;
 
   if (boardTags) {
+    const recordedMs = task?.runDurationMs;
+    const recordedDuration = formatTaskDuration(recordedMs);
+    const execution = getTaskExecution(summary);
+    const latestRunStartedAt = task?.latestRunStartedAt;
+    const startedAt = typeof latestRunStartedAt === 'string' ? Date.parse(latestRunStartedAt) : latestRunStartedAt;
+    const showLiveDuration = status === 'In Progress' && execution?.state === 'running' &&
+      typeof startedAt === 'number' && Number.isFinite(startedAt) && startedAt > 0;
     const tags = [...new Set([...categories, ...boardTags])];
     const severities = Array.isArray(task?.incidentSeverities) ? task.incidentSeverities : [];
     const rating = task?.reviewRating;
@@ -218,7 +234,10 @@ export function TaskCompactMetadata({
           </div>
         ) : null}
         <div className="flex min-w-0 items-center overflow-x-auto whitespace-nowrap border-y border-neutral-200 py-2 tabular-nums dark:border-neutral-700 [scrollbar-width:none]">
-          <span className={metric} title="Recorded task run duration"><Clock3 className={icon} aria-hidden="true" />{formatDuration(task?.runDurationMs)}</span>
+          <span className={metric} title={showLiveDuration ? 'Run duration including current elapsed time' : recordedDuration === '—' ? 'No recorded run duration' : 'Recorded task run duration'}>
+            <Clock3 className={icon} aria-hidden="true" />
+            {showLiveDuration ? <LiveRunDuration key={startedAt} startedAt={startedAt} recordedMs={typeof recordedMs === 'number' && recordedDuration !== '—' ? recordedMs : 0} /> : recordedDuration}
+          </span>
           {typeof estimatedCost === 'number' && Number.isFinite(estimatedCost) ? <span className={`${metric} border-l border-neutral-200 dark:border-neutral-700`} title="Estimated model cost (USD)"><Database className={icon} aria-hidden="true" />{formatUsageCost(estimatedCost)}</span> : null}
           <span className={`${metric} border-l border-neutral-200 dark:border-neutral-700`} title="Input and output tokens"><FileText className={icon} aria-hidden="true" />{usage ? `↓ ${tokenCount.format(usage.inputTokens)} ↑ ${tokenCount.format(usage.outputTokens)}` : '—'}</span>
         </div>
