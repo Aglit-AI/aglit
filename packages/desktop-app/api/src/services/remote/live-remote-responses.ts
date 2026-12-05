@@ -23,6 +23,13 @@ export function trackRemoteResponse(email: string, res: Response): void {
   res.once('finish', remove);
 }
 
+export function hasLiveRemoteResponses(otherThan?: string): boolean {
+  for (const [account, entries] of live) {
+    if (account !== otherThan && entries.size) return true;
+  }
+  return false;
+}
+
 /** Ends every open response of that account that started at or before the cutoff. */
 export function closeRemoteResponses(email: string, cutoffMs = Date.now()): number {
   const set = live.get(email.trim().toLowerCase());

@@ -4,6 +4,9 @@ import { getPublicApiBaseUrl } from '../../config/remote-config';
 import { readRemoteDeviceIdentity } from './remote-device-identity';
 import { approvedEnrollmentTeam, pruneEnrollmentTeam, type ApprovedEnrollmentTeam } from './team-enrollment-state';
 
+// This signed read includes the gateway's live team and device authorization.
+const TEAM_MEMBERSHIP_REQUEST_TIMEOUT_MS = 5_000;
+
 const reads = new WeakMap<FileStorageManager, { requestId: string; at: number; pending: Promise<ApprovedEnrollmentTeam | undefined> }>();
 /** Piggyback on actual use/reconnect, never poll. Server membership can only remove
  * keys approved locally; it cannot introduce keys, replace them, or erase client pins.
@@ -21,7 +24,7 @@ export function reconcileTeamMembership(storage: FileStorageManager, deviceId: s
       if (!team.computers.some(computer => computer.deviceId === deviceId && computer.publicKey === identity.publicKey)) return;
       const result = await signedManagedDeviceRequest({ baseUrl: getPublicApiBaseUrl(),
         path: `/remote-access/api/teams/${encodeURIComponent(team.teamId)}/membership`, method: 'GET',
-        deviceId, privateKey: identity.key.export({ type: 'pkcs8', format: 'pem' }).toString(), timeoutMs: 1500 });
+        deviceId, privateKey: identity.key.export({ type: 'pkcs8', format: 'pem' }).toString(), timeoutMs: TEAM_MEMBERSHIP_REQUEST_TIMEOUT_MS });
       if (Object.keys(result).join(',') !== 'deviceIds' || !Array.isArray(result.deviceIds) || result.deviceIds.length > 50 ||
         result.deviceIds.some(id => typeof id !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(id)) ||
         new Set(result.deviceIds).size !== result.deviceIds.length) {

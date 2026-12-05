@@ -17,6 +17,7 @@ import {
 let authFingerprint: string | null = null;
 let authEpoch = 0;
 let deviceListRevision: number | undefined;
+const revisionListeners = new Set<() => void>();
 const getInventoryScope = (): string => {
   const headers = Object.entries(getRemotePublicApiAuthHeaders()).sort(
     ([a], [b]) => a.localeCompare(b)
@@ -47,9 +48,15 @@ export const invalidateRemoteDeviceInventory = () => {
 };
 /** Reconnect replays the published revision; changed notices invalidate the snapshot. */
 export const noteDeviceInventoryRevision = (revision: number) => {
+  getInventoryScope();
   if (revision === deviceListRevision) return;
   deviceListRevision = revision;
   invalidateRemoteDeviceInventory();
+  revisionListeners.forEach(listener => listener());
+};
+export const subscribeToDeviceInventoryRevision = (listener: () => void): (() => void) => {
+  revisionListeners.add(listener);
+  return () => { revisionListeners.delete(listener); };
 };
 const forgetDeviceInventoryRevision = () => {
   deviceListRevision = undefined;

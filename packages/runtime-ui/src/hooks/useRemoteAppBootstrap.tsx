@@ -29,10 +29,7 @@ import {
   isBrowserHostedAppHostname,
   isCloudflareTunnelTransportText,
 } from '@aglit-ai/types';
-import {
-  areDeviceTelemetryEqual,
-  createDeviceMetadataRefresher,
-} from '@aglit-ai/types/device-metadata-refresh';
+import { areDeviceTelemetryEqual } from '@aglit-ai/types/device-metadata-refresh';
 import { Smartphone } from 'lucide-react';
 
 import analyticsService from '../analytics';
@@ -40,6 +37,7 @@ import {
   invalidateRemoteDeviceInventory,
   loadRemoteDeviceInventory,
   peekRemoteDeviceInventory,
+  subscribeToDeviceInventoryRevision,
 } from '../stores/remoteDeviceInventory';
 import { runtimeAPI } from '../api/runtime-api';
 import { localDeviceId } from '../api/local-device-transport';
@@ -3222,13 +3220,19 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
   useEffect(() => {
     if (!accountScopeEmail) return;
-    const refresher = createDeviceMetadataRefresher(refreshRemoteHeaderDevices);
-    const updateVisibility = () => refresher.setActive(document.visibilityState === 'visible');
-    document.addEventListener('visibilitychange', updateVisibility);
-    updateVisibility();
+    // The existing account stream replays its latest roster revision on reconnect.
+    // A visible tab can sit idle indefinitely without polling account inventory.
+    const refreshVisibleDevices = () => {
+      if (document.visibilityState === 'visible') void refreshRemoteHeaderDevices();
+    };
+    const unsubscribeRevision = subscribeToDeviceInventoryRevision(refreshVisibleDevices);
+    document.addEventListener('visibilitychange', refreshVisibleDevices);
+    window.addEventListener('online', refreshVisibleDevices);
+    refreshVisibleDevices();
     return () => {
-      document.removeEventListener('visibilitychange', updateVisibility);
-      refresher.stop();
+      unsubscribeRevision();
+      document.removeEventListener('visibilitychange', refreshVisibleDevices);
+      window.removeEventListener('online', refreshVisibleDevices);
     };
   }, [accountScopeEmail, refreshRemoteHeaderDevices]);
 
