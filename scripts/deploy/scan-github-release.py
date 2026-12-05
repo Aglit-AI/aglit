@@ -97,6 +97,26 @@ WINDOWS_OPENSSH_PINS_PATH = 'packages/desktop-app/scripts/windows-openvmm-pins.c
 WINDOWS_CLI_PINS_PATH = 'scripts/deploy/customer-cli-bootstrap-vendors.json'
 WINDOWS_CLI_ARCHIVE = 'resources/customer-cli-bootstrap.zip'
 WINDOWS_OPENSSH_ARCHIVE = 'resources/windows-openvmm/OpenSSH-Win64.zip'
+# Exact packaged paths and entire public file hashes. Firmware comes from the
+# v26.0.42 x64 VS2022 Release archive. OpenSSH entries come from Microsoft's
+# v10.4.0.0p1 Preview archive. The notices match the build's approved license
+# aggregation, including the public OpenSSH license and notice suffix.
+WINDOWS_VM_PUBLIC_FILES = {
+    'resources/windows-openvmm/MSVM.fd':
+        (6291456, '8d6848e704274f6f7258428d341dc7c9087fc793ea3dee9962ada91598b65228'),
+    'resources/windows-openvmm/NOTICE.txt':
+        (61489, '10a6c0a46779bf0b8c48e69fea5b16d0e0543e6d6799d8e02844d51ecf9509aa'),
+    'resources/windows-openvmm/openssh/ssh.exe':
+        (1500960, 'ee115a1b833261034dcb2e5b862e6571f6dcedc084c555ea0df45ae7fd42c5e0'),
+    'resources/windows-openvmm/openssh/sftp.exe':
+        (462640, '726cafe6c451cd725b7e7c3bf0ffbe08197e27d9482af6302999d60537b29f67'),
+    'resources/windows-openvmm/openssh/ssh-keygen.exe':
+        (990000, 'a7370caccfe212af57f10f0b87e366a8977139dc08146106d2b80d1433b85b38'),
+    'resources/windows-openvmm/openssh/libcrypto.dll':
+        (1801032, 'b4cbfd202d52ec0f094bfa328414c74b05b51234df95d2eb42e5fdb47160c9b5'),
+}
+WINDOWS_VM_TRANSPORT_NODE = 'resources/windows-host-transport/node.exe'
+WINDOWS_PACKAGED_NODE = 'resources/app.asar.unpacked/dist-electron/runtime/node.exe'
 PRIVATE_LITERALS = ()
 # Memoize pure privacy checks only within one admitted native inspection.
 PRIVATE_WINDOW_LIMIT = 16_384
@@ -1898,9 +1918,20 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
 
 def _inspect_entry(name, stream, length, depth, asar_context=None):
     public_path(name)
-    if WINDOWS_DESKTOP_SIGNED and WINDOWS_OPENSSH_ARCHIVE_SHA is not None and depth == 0 and name in (
-            WINDOWS_CLI_ARCHIVE, WINDOWS_OPENSSH_ARCHIVE):
-        return inspect_windows_desktop_archive(name, stream, length)
+    if WINDOWS_DESKTOP_SIGNED and WINDOWS_OPENSSH_ARCHIVE_SHA is not None and depth == 0:
+        if name in (WINDOWS_CLI_ARCHIVE, WINDOWS_OPENSSH_ARCHIVE):
+            return inspect_windows_desktop_archive(name, stream, length)
+        expected = WINDOWS_VM_PUBLIC_FILES.get(name)
+        if name == WINDOWS_VM_TRANSPORT_NODE:
+            # Both roles carry the same original Node.js distribution bytes.
+            original = public_vendor.records('win')[WINDOWS_PACKAGED_NODE]
+            expected = original['originalBytes'], original['originalSha256']
+        if expected is not None:
+            reason = 'windows-desktop-vm-resource-proof-unavailable'
+            need(length == expected[0], reason)
+            digest = scan_stream(stream, length, public_prefix=length)
+            need(digest == expected[1], reason)
+            return digest
     if name in ('dist/models/aglit-original.vrm', 'dist/models/lucas-transparent-v2.png') and TECHNICAL_LITERAL_PROVENANCE is not None:
         need(0 < length <= 32 * 1024**2, 'source-vrm-proof')
         body = stream.read(length + 1)
