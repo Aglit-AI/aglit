@@ -89,6 +89,14 @@ count = 0
 total = 0
 TARGET_PLATFORM = None
 WINDOWS_DESKTOP_SIGNED = False
+WINDOWS_CLI_MEMBERS = frozenset()
+WINDOWS_CLI_VENDOR_PINS = {}
+WINDOWS_OPENSSH_ARCHIVE_SHA = None
+WINDOWS_VERIFIED_CLI_ARCHIVES = set()
+WINDOWS_OPENSSH_PINS_PATH = 'packages/desktop-app/scripts/windows-openvmm-pins.cjs'
+WINDOWS_CLI_PINS_PATH = 'scripts/deploy/customer-cli-bootstrap-vendors.json'
+WINDOWS_CLI_ARCHIVE = 'resources/customer-cli-bootstrap.zip'
+WINDOWS_OPENSSH_ARCHIVE = 'resources/windows-openvmm/OpenSSH-Win64.zip'
 PRIVATE_LITERALS = ()
 # Memoize pure privacy checks only within one admitted native inspection.
 PRIVATE_WINDOW_LIMIT = 16_384
@@ -350,6 +358,37 @@ def configure_desktop_environment(value, blobs, package):
          'desktop-environment-source-binding')
     DESKTOP_ENVIRONMENT = candidates[0]
 
+def configure_windows_archive_proofs(value, owned):
+    global WINDOWS_CLI_MEMBERS, WINDOWS_CLI_VENDOR_PINS, WINDOWS_OPENSSH_ARCHIVE_SHA
+    WINDOWS_CLI_MEMBERS, WINDOWS_CLI_VENDOR_PINS, WINDOWS_OPENSSH_ARCHIVE_SHA = frozenset(), {}, None
+    WINDOWS_VERIFIED_CLI_ARCHIVES.clear()
+    members = value.get('windowsDesktopCliMembers')
+    if members is None:
+        need('windowsDesktopCliMembers' not in value and WINDOWS_OPENSSH_PINS_PATH not in owned and
+             WINDOWS_CLI_PINS_PATH not in owned, 'source-blob-proof')
+        return
+    need(WINDOWS_DESKTOP_SIGNED and type(members) is list and 1 <= len(members) <= 256 and
+         all(type(name) is str and 0 < len(name) <= 256 and
+             re.fullmatch(r'(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+', name) for name in members) and
+         members == sorted(set(members)) and 'package.json' in members, 'source-blob-proof')
+    pins = json.loads(owned[WINDOWS_CLI_PINS_PATH])
+    need(type(pins) is dict and set(pins) == {'kind', 'packages'} and
+         pins['kind'] == 'aglit-cli-bootstrap-vendors-v1' and type(pins['packages']) is dict and
+         1 <= len(pins['packages']) <= 64 and 'npm' in pins['packages'], 'source-blob-proof')
+    for package, row in pins['packages'].items():
+        need(re.fullmatch(public_npm.PACKAGE, package) and type(row) is dict and
+             set(row) == {'version', 'integrity'} and
+             type(row['version']) is str and re.fullmatch(public_npm.VERSION, row['version']) and
+             type(row['integrity']) is str and re.fullmatch(r'sha512-[A-Za-z0-9+/]{86}==', row['integrity']),
+             'source-blob-proof')
+    openssh = re.findall(rb"sshArchive:\{name:'OpenSSH-Win64\.zip',sha256:'([a-f0-9]{64})'\}",
+                         owned[WINDOWS_OPENSSH_PINS_PATH])
+    need(len(openssh) == 1, 'source-blob-proof')
+    WINDOWS_CLI_MEMBERS = frozenset(members)
+    WINDOWS_CLI_VENDOR_PINS = pins['packages']
+    WINDOWS_OPENSSH_ARCHIVE_SHA = openssh[0].decode('ascii')
+
+
 def read_source_input(raw, source):
     """Only the trusted parent supplies these exact-source blobs; no credentials."""
     need(type(raw) is bytes and 0 < len(raw) <= 16 * 1024**2, 'source-blob-proof')
@@ -371,7 +410,11 @@ def read_source_input(raw, source):
             optional.add(public_cua.SOURCE_PATH)
         if TARGET_PLATFORM in ('mac', 'win'):
             optional.update(oauth_proxy().SOURCE_PATHS)
-        need(type(value) is dict and set(value) in ({'kind', 'sourceCommit', 'lock', 'builderPatch', 'owned', 'privacy'}, {'kind', 'sourceCommit', 'lock', 'builderPatch', 'owned', 'privacy', 'aglitDesktopEnvironment'}) and
+        if WINDOWS_DESKTOP_SIGNED:
+            optional.update((WINDOWS_CLI_PINS_PATH, WINDOWS_OPENSSH_PINS_PATH))
+        base_fields = {'kind', 'sourceCommit', 'lock', 'builderPatch', 'owned', 'privacy'}
+        need(type(value) is dict and base_fields <= set(value) <=
+             base_fields | {'aglitDesktopEnvironment', 'windowsDesktopCliMembers'} and
              value['kind'] == 'aglit-release-inspection-sources-v3' and value['sourceCommit'] == source and
              type(value['owned']) is dict and expected <= set(value['owned']) <= expected | optional, 'source-blob-proof')
         configure_privacy(value['privacy'])
@@ -380,8 +423,9 @@ def read_source_input(raw, source):
             data = base64.b64decode(text, validate=True)
             need(0 < len(data) <= maximum and base64.b64encode(data).decode() == text, 'source-blob-proof')
             return data
-        return decode(value['lock'], 4 * 1024**2), (decode(value['builderPatch'], 65536) if value['builderPatch'] is not None else None), {
-            name: decode(text, 2 * 1024**2) for name, text in value['owned'].items()}
+        owned = {name: decode(text, 2 * 1024**2) for name, text in value['owned'].items()}
+        configure_windows_archive_proofs(value, owned)
+        return decode(value['lock'], 4 * 1024**2), (decode(value['builderPatch'], 65536) if value['builderPatch'] is not None else None), owned
     except Exception:
         raise Rejected('source-blob-proof') from None
 
@@ -1769,6 +1813,81 @@ def cli_public_contact_ranges(member, body):
     return []
 
 
+def inspect_windows_cli_archive(body):
+    # The bootstrap writer emits a deterministic, sorted, single-disk ZIP.
+    # Regenerating it from the proved contents also checks deflate padding,
+    # hidden/archive metadata, and any trailing or unreferenced bytes.
+    reason = 'windows-cli-bootstrap-proof-unavailable'
+    owned, seen, expanded = set(), set(), 0
+    rebuilt = io.BytesIO()
+    need(NPM_PROVENANCE is not None, reason)
+    with zipfile.ZipFile(io.BytesIO(body)) as archive, zipfile.ZipFile(
+            rebuilt, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as canonical:
+        rows = archive.infolist()
+        need(0 < len(rows) <= 15000 and [entry.filename for entry in rows] ==
+             sorted(entry.filename for entry in rows), reason)
+        for entry in rows:
+            name = entry.filename
+            shared_zip.windows_path(name)
+            need(not entry.is_dir() and name.casefold() not in seen and
+                 entry.external_attr >> 16 in (0o100666, 0o100777) and
+                 0 <= entry.file_size <= 16 * 1024**2, reason)
+            seen.add(name.casefold())
+            expanded += entry.file_size
+            need(expanded <= 128 * 1024**2, reason)
+            payload = archive.read(entry)
+            need(len(payload) == entry.file_size, reason)
+            if name.startswith('node_modules/npm/'):
+                package, relative = 'npm', name.removeprefix('node_modules/npm/')
+            elif name.startswith('mini-computer-cli/node_modules/'):
+                member = public_npm.package_member(name)
+                parents = name.removeprefix('mini-computer-cli/node_modules/').split('/node_modules/')[:-1]
+                need(member is not None and member[0] != 'npm' and
+                     all(parent != 'npm' and parent in WINDOWS_CLI_VENDOR_PINS for parent in parents), reason)
+                package, relative = member
+            else:
+                relative = name.removeprefix('mini-computer-cli/')
+                need(relative != name and relative in WINDOWS_CLI_MEMBERS and
+                     0 < len(payload) <= 1024**2, reason)
+                public_path(name)
+                text = payload.decode('utf8', 'strict')
+                need(not any(ord(c) < 32 and c not in '\n\r\t' for c in text), reason)
+                scan_stream(io.BytesIO(payload), len(payload),
+                            public_ranges=cli_public_contact_ranges(relative, payload))
+                owned.add(relative)
+                package = None
+            if package is not None:
+                pin = WINDOWS_CLI_VENDOR_PINS.get(package)
+                need(pin is not None and NPM_PROVENANCE.prove_locked_member(
+                    package, pin['version'], pin['integrity'], relative, len(payload),
+                    hashlib.sha256(payload).hexdigest()), reason)
+            record = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+            record.create_system = 3
+            record.external_attr = entry.external_attr & 0xffff0000
+            record.compress_type = zipfile.ZIP_DEFLATED
+            canonical.writestr(record, payload)
+    need(owned == WINDOWS_CLI_MEMBERS and rebuilt.getbuffer() == body, reason)
+
+
+def inspect_windows_desktop_archive(name, stream, length):
+    reason = 'windows-desktop-archive-proof-unavailable'
+    need(0 < length <= 64 * 1024**2, reason)
+    body = stream.read(length + 1)
+    need(len(body) == length, 'entry-size')
+    digest = hashlib.sha256(body).hexdigest()
+    if name == WINDOWS_OPENSSH_ARCHIVE:
+        need(digest == WINDOWS_OPENSSH_ARCHIVE_SHA, reason)
+    elif digest not in WINDOWS_VERIFIED_CLI_ARCHIVES:
+        try:
+            inspect_windows_cli_archive(body)
+        except public_npm.ProofUnavailable:
+            raise Rejected('public-npm-proof-unavailable') from None
+        except (OSError, ValueError, RuntimeError, zipfile.BadZipFile):
+            raise Rejected('windows-cli-bootstrap-proof-unavailable') from None
+        WINDOWS_VERIFIED_CLI_ARCHIVES.add(digest)
+    return scan_stream(io.BytesIO(body), length, public_prefix=length)
+
+
 def inspect_entry(name, stream, length, depth, asar_context=None):
     try:
         return _inspect_entry(name, stream, length, depth, asar_context)
@@ -1779,6 +1898,9 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
 
 def _inspect_entry(name, stream, length, depth, asar_context=None):
     public_path(name)
+    if WINDOWS_DESKTOP_SIGNED and WINDOWS_OPENSSH_ARCHIVE_SHA is not None and depth == 0 and name in (
+            WINDOWS_CLI_ARCHIVE, WINDOWS_OPENSSH_ARCHIVE):
+        return inspect_windows_desktop_archive(name, stream, length)
     if name in ('dist/models/aglit-original.vrm', 'dist/models/lucas-transparent-v2.png') and TECHNICAL_LITERAL_PROVENANCE is not None:
         need(0 < length <= 32 * 1024**2, 'source-vrm-proof')
         body = stream.read(length + 1)

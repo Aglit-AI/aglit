@@ -420,6 +420,15 @@ class Provenance:
             return None
         return None
 
+    def prove_locked_member(self, package, version, integrity, relative, size, digest):
+        """Exact member of a separately pinned archive in the release lock."""
+        require(self.sources.get((package, version)) == integrity)
+        try:
+            source = self._inventory(package, version)
+            return source['archiveRoot'] == 'package' and source['files'].get(relative) == (size, digest)
+        except Exception:
+            raise ProofUnavailable('public-npm-proof-unavailable') from None
+
     def prove(self, name, length, sha256):
         """Return an exact public-origin record or None, never inferred publicity."""
         require(type(length) is int and 0 <= length <= self.MAX_MEMBER and
