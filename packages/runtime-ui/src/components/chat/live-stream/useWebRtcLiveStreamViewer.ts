@@ -686,6 +686,7 @@ export const useWebRtcLiveStreamViewer = ({
   captureSpeakerAudio = true,
   viewerMicrophoneEnabled = false,
   onAudioWarning,
+  onDeviceInputWarning,
   onViewerMicrophoneCaptureFailed,
   webAuthnEnabled = false,
   webAuthnGeneration = 0,
@@ -2898,6 +2899,13 @@ export const useWebRtcLiveStreamViewer = ({
                   : webRtcSinceRef.current;
               webRtcSinceRef.current = Math.max(webRtcSinceRef.current, ts);
 
+              if (signalEvent.type === 'input-warning') {
+                if (signalEvent.payload === 'unconfirmed' || signalEvent.payload === 'iphone-approval-required') {
+                  onDeviceInputWarning?.(signalEvent.payload);
+                }
+                continue;
+              }
+
               if (
                 (signalEvent as any)?.type === 'answer' &&
                 (signalEvent as any)?.payload?.sdp &&
@@ -3310,6 +3318,7 @@ export const useWebRtcLiveStreamViewer = ({
     captureSpeakerAudio,
     viewerMicrophoneEnabled,
     onAudioWarning,
+    onDeviceInputWarning,
     onViewerMicrophoneCaptureFailed,
     isCurrentWebRtcInstance,
     isTerminalWebRtcHostError,

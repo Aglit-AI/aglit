@@ -1,3 +1,4 @@
+import type { RegisteredDeviceInputWarning } from '@aglit-ai/types/device-control';
 import { isProviderMediaFanoutEnabled } from '../../../../../desktop-app/shared/remote-media/remote-media-transport-policy';
 import { isDeviceScopedRemoteDesktopStream } from '../remoteDesktopSessionIds';
 import type { VisualStreamType } from './useVisualStreamInteraction';
@@ -56,6 +57,7 @@ export type UseWebRtcLiveStreamViewerOptions = {
   captureSpeakerAudio?: boolean;
   viewerMicrophoneEnabled?: boolean;
   onAudioWarning?: (kind: WebRtcAudioWarningKind, message: string | null) => void;
+  onDeviceInputWarning?: (warning: RegisteredDeviceInputWarning) => void;
   onViewerMicrophoneCaptureFailed?: () => void;
   webAuthnEnabled?: boolean;
   webAuthnGeneration?: number;
