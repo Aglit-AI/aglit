@@ -17,7 +17,9 @@ Each selected computer has a `DEVICE_VPC_<UPPERCASE_DEVICE_ID>` network binding
 to its original named tunnel UUID (hyphens become underscores), plus an entry in
 the deployment-owned `AGLIT_PRIVATE_DEVICE_PORTS` JSON map. Private forwarding
 always targets `127.0.0.1` at that configured port through that binding. The
-original signed path, encrypted body, streaming and WebSocket headers survive.
+VPC and Tailscale adapters use the same request builder. It preserves the
+signed method, path and query, encrypted body, streaming and WebSocket headers,
+and cancellation signal. Each adapter supplies the destination and transport.
 Missing bindings, invalid ports, failures and redirects never cause public fetch
 fallback. Binding configuration is not application authorization.
 
