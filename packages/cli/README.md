@@ -564,6 +564,9 @@ Check or grant screen-control permissions with `status` and `setup`.
 
 Use the Aglit CLI on the physical computer with Aglit Desktop installed.
 VM commands use the local Desktop profile selected by your CLI environment.
+`aglit vm list` is not a team device list and does not include VMs still
+managed by Aglit Host. Do not run `init` to recover a missing Host VM: it may
+create another VM instead of using the original disk and identity.
 Apple silicon uses macOS Virtualization. Windows 11 x64 uses Windows Hypervisor
 Platform and OpenVMM. Windows may ask you to confirm its license terms,
 approve automatic sign-in in the VM, or select the verified Windows ISO.
@@ -595,6 +598,10 @@ aglit vm stop VM_ID
   guest setup. It uses the existing guest installation, enrollment and
   supported permissions. If setup needs attention, open the VM console and
   retry using the same ID. The VM can sign in to Aglit from inside the guest.
+  If the Mac host cannot reach a booted VM over SSH, check Aglit under
+  System Settings > Privacy & Security > Local Network on the host, then
+  retry setup with the same VM ID. A successful `init` does not enroll the VM
+  in a team or verify remote access.
 - `aglit vm view [VM_ID]` opens the running VM's virtual monitor on the
   physical host. You can open it during first boot, before guest enrollment
   or Aglit setup. Wait for the hypervisor to start the display if the VM is

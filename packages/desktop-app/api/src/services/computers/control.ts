@@ -151,8 +151,13 @@ export async function executeVmCliControl(input: Record<string, string>, scope: 
     }
     if (initializing || input.action === 'vm-start') {
       const observed = await vm.inspect(computer);
-      if (!observed.ok) return observed;
-      if (observed.value !== 'running') {
+      if (!observed.ok) return { ...observed, id };
+      if (initializing && observed.value === 'setup-running' && computer.state.status === 'setting-up') {
+        await scope.assertCurrent();
+        const resumed = await vm.provision(computer);
+        if (!resumed.ok) return { ...resumed, id };
+        store.recordVmState(id, 'running');
+      } else if (observed.value !== 'running') {
         const started = await mutateComputerCatalog({ action: 'computers-start', id }, profile, store, scope) as VmResult;
         if (!started.ok) return { ...started, id };
       } else {
