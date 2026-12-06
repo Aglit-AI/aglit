@@ -6,6 +6,8 @@ const WEBRTC_TERMINATING_STOP_REASONS = new Set([
   'poll-failure',
   'startup-error',
   'viewer-disabled',
+  // Another viewer took control: the booted viewer leaves the desktop instead of parking.
+  'control-taken-over',
   // Hidden documents must release their exact per-viewer signaling session. This does
   // not stop the shared source publisher, and visible windows retain independent peers.
   'viewer-inactive',

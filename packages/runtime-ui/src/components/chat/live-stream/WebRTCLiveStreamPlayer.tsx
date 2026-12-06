@@ -86,6 +86,10 @@ type WebRTCLiveStreamPlayerProps = {
   mediaScopeKey?: string | null;
   deviceFrameKey?: string | null;
   onRetryConnection?: () => void;
+  /** Replaces the Retry label, for example Reconnect after another viewer took control. */
+  retryConnectionLabel?: string;
+  /** Center the status notice over a preserved frame instead of tucking it at the bottom edge. */
+  centerConnectionNotice?: boolean;
   nativeDesktopPreviewKey?: string | null;
   floatingRightContent?: ReactNode;
   webAuthnPanel?: ReactNode;
@@ -308,6 +312,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   mediaScopeKey,
   deviceFrameKey,
   onRetryConnection,
+  retryConnectionLabel,
+  centerConnectionNotice = false,
   nativeDesktopPreviewKey,
   floatingRightContent,
   webAuthnPanel,
@@ -1603,7 +1609,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             onRetryConnection();
           }}
         >
-          {t('common.action.retry')}
+          {retryConnectionLabel ?? t('common.action.retry')}
         </button>
       ) : null}
     </div>
@@ -2495,7 +2501,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           </div>
           {statusOverlay ? (
             <div className={`pointer-events-none absolute inset-0 z-20 flex justify-center text-white ${
-              showPreservedDecodedFrame ? 'items-end pb-3' : 'items-center bg-black'
+              showPreservedDecodedFrame
+                ? centerConnectionNotice ? 'items-center' : 'items-end pb-3'
+                : 'items-center bg-black'
             }`}>
               {statusOverlay}
             </div>

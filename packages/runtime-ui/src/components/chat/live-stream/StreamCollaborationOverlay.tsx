@@ -1,12 +1,13 @@
 import { StreamParticipantCursor } from './StreamParticipantCursor';
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
-import type { StreamCollaborationState, StreamPoint } from '../../../../../desktop-app/shared/remote-media/streamCollaboration';
+import type { StreamCollaborationState, StreamControlRevoked, StreamPoint } from '../../../../../desktop-app/shared/remote-media/streamCollaboration';
 import type { RemoteDesktopInputControlUiState } from './remoteDesktopInputControl';
 import { getContainedMediaContentRect } from './mediaContentRect';
 import type { RemoteDesktopInputTransport } from './cloudflareRealtimeProtocol';
 
 export function useStreamCollaboration(channel: RemoteDesktopInputTransport | null, connected: boolean,
-  onControl: (state: RemoteDesktopInputControlUiState) => void) {
+  onControl: (state: RemoteDesktopInputControlUiState) => void,
+  onControlRevoked?: (takenByEmail: string | null) => void) {
   const [state, setState] = useState<StreamCollaborationState | null>(null);
   const [drawing, setDrawing] = useState(false);
   useEffect(() => {
@@ -17,6 +18,14 @@ export function useStreamCollaboration(channel: RemoteDesktopInputTransport | nu
     const message = (event: MessageEvent) => {
       let next: StreamCollaborationState;
       try { next = JSON.parse(String(event.data)); } catch { return; }
+      const notice = next as unknown as StreamControlRevoked;
+      if (notice?.type === 'inputControlRevoked') {
+        // The host booted this viewer because another viewer took control.
+        setState(null);
+        onControl({ connectedEmails: [], hasControl: false, ownerEmail: null });
+        onControlRevoked?.(typeof notice.takenByEmail === 'string' ? notice.takenByEmail : null);
+        return;
+      }
       if (next?.type !== 'streamCollaboration' || !Array.isArray(next.viewers) || !Array.isArray(next.strokes)) return;
       setState(next);
       onControl({ connectedEmails: [...new Set(next.viewers.map(viewer => viewer.email).filter((email): email is string => Boolean(email)))],
@@ -27,7 +36,7 @@ export function useStreamCollaboration(channel: RemoteDesktopInputTransport | nu
     nativeChannel.addEventListener('open', ping);
     ping();
     return () => { nativeChannel.removeEventListener('message', message); nativeChannel.removeEventListener('open', ping); };
-  }, [channel, connected, onControl]);
+  }, [channel, connected, onControl, onControlRevoked]);
   const send = useCallback((packet: Record<string, unknown>) => {
     if (channel?.readyState === 'open' && channel.bufferedAmount < 64 * 1024) channel.send(JSON.stringify(packet));
   }, [channel]);

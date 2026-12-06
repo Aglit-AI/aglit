@@ -1,4 +1,12 @@
-import { useContext, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+} from 'react';
 
 import {
   BROWSER_AUTOMATION_ACTIVITY_EVENT,
@@ -50,6 +58,12 @@ export const useWebRtcViewerState = ({
     return surfaceVisible && readDocumentVisibility();
   });
   const [restartNonce, setRestartNonce] = useState(0);
+  // Set when another viewer pressed Take control and the host booted this one. The viewer
+  // stays disconnected until the user reconnects, which takes control back.
+  const [desktopControlTakenOver, setDesktopControlTakenOver] = useState<{
+    takenByEmail: string | null;
+  } | null>(null);
+  const takeDesktopControlOnConnectRef = useRef(false);
 
   const webRtcPeerRef = useRef<RTCPeerConnection | null>(null);
   const webRtcInputReliableChannelRef = useRef<RemoteDesktopInputTransport | null>(null);
@@ -100,6 +114,23 @@ export const useWebRtcViewerState = ({
     webRtcHasConnectedRef.current = false;
     webRtcSessionIdRef.current = null;
   }, [webRtcSessionIdRef, webRtcStateKey]);
+
+  useEffect(() => {
+    setDesktopControlTakenOver(null);
+    takeDesktopControlOnConnectRef.current = false;
+  }, [webRtcStateKey]);
+
+  const markDesktopControlTakenOver = useCallback((takenByEmail: string | null) => {
+    takeDesktopControlOnConnectRef.current = false;
+    setDesktopControlTakenOver({ takenByEmail });
+  }, []);
+
+  const reconnectAfterDesktopControlTakeover = useCallback(() => {
+    takeDesktopControlOnConnectRef.current = true;
+    webRtcSoftRetryCountRef.current = 0;
+    setWebRtcUnavailableMessage(null);
+    setDesktopControlTakenOver(null);
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -250,6 +281,10 @@ export const useWebRtcViewerState = ({
   ]);
 
   return {
+    desktopControlTakenOver,
+    markDesktopControlTakenOver,
+    reconnectAfterDesktopControlTakeover,
+    takeDesktopControlOnConnectRef,
     restartNonce,
     setRestartNonce,
     setWebRtcBootstrapping,
@@ -257,7 +292,8 @@ export const useWebRtcViewerState = ({
     setWebRtcRemoteStream,
     setWebRtcUnavailableMessage,
     webRtcBootstrapping,
-    webRtcClientActive,
+    // A booted viewer is inactive: every reconnect path is gated on this flag.
+    webRtcClientActive: webRtcClientActive && !desktopControlTakenOver,
     webRtcConnectTimeoutRef,
     webRtcConnected,
     webRtcConnectedRef,

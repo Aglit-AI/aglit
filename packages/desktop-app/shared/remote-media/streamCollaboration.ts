@@ -5,7 +5,11 @@ export type StreamCollaborationState = {
   type: 'streamCollaboration'; selfId: string; ownerId: string | null;
   viewers: StreamViewer[]; strokes: StreamStroke[];
 };
-type Member = StreamViewer & { send(value: StreamCollaborationState): void; seenAt: number };
+/** Sent to the viewer that held control when another viewer takes it; that viewer disconnects. */
+export type StreamControlRevoked = {
+  type: 'inputControlRevoked'; protocolVersion: 2; viewerSessionId: string; takenByEmail?: string; sentAt: number;
+};
+type Member = StreamViewer & { send(value: StreamCollaborationState | StreamControlRevoked): void; seenAt: number };
 const point = (value: unknown): value is StreamPoint => Boolean(value && typeof value === 'object' &&
   ['x', 'y'].every(key => { const n = (value as Record<string, unknown>)[key];
     return typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1; }));
@@ -40,7 +44,12 @@ export class StreamCollaborationRoom {
     if (!member) return true;
     if (!['streamPresence', 'streamAnnotate', 'streamClear', 'takeControl'].includes(String(packet.type))) return false;
     member.seenAt = Date.now();
-    if (packet.type === 'takeControl') this.ownerId = id;
+    if (packet.type === 'takeControl') {
+      const previous = this.ownerId;
+      this.ownerId = id;
+      // Take control boots the previous holder instead of leaving it watching with a stale banner.
+      if (previous && previous !== id) this.boot(previous, member.email);
+    }
     if (packet.type === 'streamClear') this.strokes = this.strokes.filter(stroke => stroke.viewerId !== id);
     if (packet.type === 'streamPresence') {
       if (packet.point !== null && !point(packet.point)) return true;
@@ -58,6 +67,16 @@ export class StreamCollaborationRoom {
     }
     this.broadcast();
     return true;
+  }
+  private boot(id: string, takenByEmail: string | null) {
+    const booted = this.members.get(id);
+    if (!booted) return;
+    this.members.delete(id);
+    this.strokes = this.strokes.filter(stroke => stroke.viewerId !== id);
+    try {
+      booted.send({ type: 'inputControlRevoked', protocolVersion: 2, viewerSessionId: id, sentAt: Date.now(),
+        ...(takenByEmail ? { takenByEmail } : {}) });
+    } catch { /* Its peer is closing anyway. */ }
   }
   private broadcast() {
     const viewers = [...this.members.values()].map(({ id, email, point, seenAt }) =>
