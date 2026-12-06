@@ -177,6 +177,12 @@ async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths
     if(!file.startsWith(directory+path.sep)||fs.realpathSync(file)!==file||!stat.isFile()||stat.nlink!==1n||typeof process.getuid==='function'&&stat.uid!==BigInt(process.getuid()))throw Error('Reusable Pipeline source has authored edits; preserved');
     const mode=stat.mode&0o111n?'100755':'100644',entries=(await git(['--literal-pathspecs','ls-tree','-z',sourceCommit,'--',name])).split('\0').filter(Boolean);
     const blob=await git([...longpaths,'hash-object','--',name],directory);
+    // Package installs mark bin targets executable (pnpm chmods packages/cli/bin/aglit.cjs).
+    // Content still equal to HEAD is not an authored edit: restore the tracked mode.
+    const tracked=(await git(['--literal-pathspecs','ls-tree','-z','HEAD','--',name],directory)).split('\0').filter(Boolean);
+    if(tracked.length===1&&/^100(644|755)$/.test(tracked[0].slice(0,6))&&tracked[0]===tracked[0].slice(0,6)+' blob '+blob+'\t'+name){
+     fs.chmodSync(file,tracked[0].startsWith('100755')?0o755:0o644);continue;
+    }
     if(entries.length!==1||entries[0]!==mode+' blob '+blob+'\t'+name)throw Error('Reusable Pipeline source has authored edits; preserved');
     integrated.push({name,blob,stamp:[stat.dev,stat.ino,stat.mode,stat.uid,stat.nlink,stat.size,stat.mtimeNs,stat.ctimeNs].map(String).join(':')});
    }
