@@ -16,7 +16,7 @@ export function parseOpenedChats(value: unknown): Chat[] | null {
   const chats: Chat[] = [];
   for (const raw of record.chats) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-    const { workspaceId: _legacyWorkspaceId, ...chat } = raw as Record<string, unknown>;
+    const chat = raw as Record<string, unknown>;
     if (
       Object.keys(chat).some(
         key =>
