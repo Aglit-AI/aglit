@@ -22,7 +22,6 @@ import {
   type RemoteDesktopInputHeartbeatReply,
   type RemoteDesktopInputControlHello,
   type RemoteDesktopInputControlState,
-  type RemoteDesktopInputControlRevoked,
   type RemoteDesktopInputTakeControl,
 } from './cloudflareRealtimeProtocol';
 import { buildRemoteDesktopSendEncodings } from './remoteDesktopMediaProfile';
@@ -57,11 +56,6 @@ export class CloudflareRealtimePublisher {
   private viewerEmails = new Map<string, string>();
   private inputOwnerViewerSessionId: string | null = null;
   private inputOwnerEmail: string | null = null;
-  // Viewers booted by Take control. Their session stays revoked: a reconnect is a new session.
-  private revokedViewerSessionIds = new Map<
-    string,
-    { takenByEmail: string | null; lastNoticeAt: number }
-  >();
   private lastNotControllerLogAt = new Map<string, number>();
   private controlPlanePromise: Promise<void> | null = null;
   private connectPromise: Promise<CloudflareRealtimeSource> | null = null;
@@ -317,16 +311,6 @@ export class CloudflareRealtimePublisher {
           return;
         }
         const packet = JSON.parse(raw) as RemoteDesktopInputPacket;
-        const claimedViewerSession = (packet as { viewerSessionId?: unknown }).viewerSessionId;
-        const claimedViewerSessionId =
-          boundViewerSessionId ??
-          (typeof claimedViewerSession === 'string' ? claimedViewerSession.trim() : '');
-        if (claimedViewerSessionId && this.revokedViewerSessionIds.has(claimedViewerSessionId)) {
-          // A booted viewer must not reappear in the connected list or regain input.
-          // Repeat the notice in case its first copy was lost while it was hidden.
-          this.sendInputControlRevoked(claimedViewerSessionId);
-          return;
-        }
         const viewerSessionId = resolveViewerSessionId(
           packet as { email?: string; viewerSessionId?: string }
         );
@@ -345,15 +329,11 @@ export class CloudflareRealtimePublisher {
         }
         if (packet.type === 'takeControl') {
           const takeover = packet as RemoteDesktopInputTakeControl;
-          const bootedViewerSessionIds = this.controlHoldersExcept(viewerSessionId);
           this.assignInputOwner(
             viewerSessionId,
             takeover.email ?? this.viewerEmails.get(viewerSessionId),
             { reason: 'take-control', requestSentAt: takeover.sentAt }
           );
-          for (const booted of bootedViewerSessionIds) {
-            this.revokeViewerInput(booted, viewerSessionId);
-          }
           return;
         }
         if (
@@ -493,7 +473,7 @@ export class CloudflareRealtimePublisher {
   async attachViewerInput(viewerSessionId: string, _sourceDataChannelId?: number): Promise<void> {
     await this.ensureControlPlane();
     const normalized = viewerSessionId.trim();
-    if (!normalized || this.closed || this.revokedViewerSessionIds.has(normalized)) return;
+    if (!normalized || this.closed) return;
     const existingChannel = this.viewerInputChannels.get(normalized);
     if (
       existingChannel &&
@@ -775,62 +755,6 @@ export class CloudflareRealtimePublisher {
       this.assignInputOwner(viewerSessionId, email, { reason });
     } else {
       this.broadcastInputControlState();
-    }
-  }
-
-  /**
-   * The viewers that hold control right now, other than the requester: the owner session,
-   * or, while the seat is reserved for an account after a remount, that account's viewers.
-   */
-  private controlHoldersExcept(requesterViewerSessionId: string): string[] {
-    const owner = this.inputOwnerViewerSessionId;
-    if (owner) return owner === requesterViewerSessionId ? [] : [owner];
-    const ownerEmail = this.inputOwnerEmail?.toLowerCase();
-    if (!ownerEmail) return [];
-    return [...this.attachedViewers].filter(
-      id =>
-        id !== requesterViewerSessionId &&
-        this.viewerEmails.get(id)?.toLowerCase() === ownerEmail
-    );
-  }
-
-  /** Take control boots the previous holder: it is told to disconnect and loses its seat. */
-  private revokeViewerInput(viewerSessionId: string, takenByViewerSessionId: string): void {
-    this.revokedViewerSessionIds.set(viewerSessionId, {
-      takenByEmail: this.viewerEmails.get(takenByViewerSessionId) ?? this.inputOwnerEmail,
-      lastNoticeAt: 0,
-    });
-    while (this.revokedViewerSessionIds.size > 64) {
-      const oldest = this.revokedViewerSessionIds.keys().next().value;
-      if (oldest === undefined) break;
-      this.revokedViewerSessionIds.delete(oldest);
-    }
-    publisherSupport.logInputDiagnostic('info', 'Viewer booted by take control', {
-      ...this.inputControlSnapshot(takenByViewerSessionId),
-      bootedViewerSessionId: viewerSessionId,
-    });
-    this.sendInputControlRevoked(viewerSessionId);
-    this.disposeViewerInput(viewerSessionId);
-  }
-
-  private sendInputControlRevoked(viewerSessionId: string): void {
-    const revoked = this.revokedViewerSessionIds.get(viewerSessionId);
-    const channel = this.inputChannel;
-    if (!revoked || !channel || channel.readyState !== 'open') return;
-    const now = Date.now();
-    if (now - revoked.lastNoticeAt < 1_000) return;
-    revoked.lastNoticeAt = now;
-    const notice: RemoteDesktopInputControlRevoked = {
-      type: 'inputControlRevoked',
-      protocolVersion: 2,
-      viewerSessionId,
-      sentAt: now,
-      ...(revoked.takenByEmail ? { takenByEmail: revoked.takenByEmail } : {}),
-    };
-    try {
-      channel.send(JSON.stringify(notice));
-    } catch {
-      // The next packet from the booted viewer repeats the notice.
     }
   }
 

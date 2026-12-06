@@ -984,8 +984,6 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     recoverInputBindingRef,
     setDesktopInputControl,
     takeDesktopInputControlRef,
-    onDesktopControlRevoked: markDesktopControlTakenOver,
-    takeDesktopControlOnConnectRef,
     desktopControlTakenOver: desktopControlTakenOver !== null,
     onHostDisplayBounds: handleHostDisplayBounds,
     setRemoteCursorOverlay,
