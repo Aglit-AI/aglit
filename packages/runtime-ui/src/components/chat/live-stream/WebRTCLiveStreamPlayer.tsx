@@ -1591,6 +1591,14 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     (mobileClient && hasRenderableVideo && Boolean(fallbackFramePath || webRtcRemoteStream));
   const showStatusOverlay =
     !effectiveSuppressStatusOverlay && !isPreview && !shouldRevealVideoSurface;
+  // Touch, pen, mouse and trackpad each fire several events per press; run Retry or Reconnect once.
+  const retryActivatedAtRef = useRef(0);
+  const activateRetryConnection = () => {
+    const now = Date.now();
+    if (now - retryActivatedAtRef.current < 800) return;
+    retryActivatedAtRef.current = now;
+    onRetryConnection?.();
+  };
   const connectingStatusText =
     streamType === 'desktop'
       ? 'Connecting to interactive desktop...'
@@ -1605,17 +1613,32 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         <button
           type="button"
           data-dock-action="true"
-          className="pointer-events-auto rounded border border-white/50 px-2 py-1 text-xs text-white"
+          className="pointer-events-auto min-h-8 touch-manipulation rounded border border-white/50 px-3 py-1.5 text-xs text-white"
           onClick={event => {
+            event.preventDefault();
             event.stopPropagation();
-            onRetryConnection();
+            const nativeEvent = event.nativeEvent as globalThis.MouseEvent & { pointerType?: string };
+            if (shouldRequestDesktopControlForActivation({ phase: 'click', pointerType: nativeEvent.pointerType })) {
+              activateRetryConnection();
+            }
           }}
-          // The full-screen input surface captures the pointer on pointerdown, which
-          // swallowed this click. Keep the press on the button, as Take control does.
-          onPointerDown={event => event.stopPropagation()}
+          // The full-screen input surface captures the pointer and handles touches, which
+          // swallowed this press. Keep it on the button and act on touch-down, as Take control does.
+          onPointerDown={event => {
+            event.stopPropagation();
+            if (shouldRequestDesktopControlForActivation({ phase: 'pointer-down', pointerType: event.pointerType })) {
+              event.preventDefault();
+              activateRetryConnection();
+            }
+          }}
           onPointerUp={event => event.stopPropagation()}
           onMouseDown={event => event.stopPropagation()}
           onMouseUp={event => event.stopPropagation()}
+          onTouchStart={event => {
+            event.stopPropagation();
+            activateRetryConnection();
+          }}
+          onTouchEnd={event => event.stopPropagation()}
         >
           {retryConnectionLabel ?? t('common.action.retry')}
         </button>

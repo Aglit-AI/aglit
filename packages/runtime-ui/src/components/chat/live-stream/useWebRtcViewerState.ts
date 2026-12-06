@@ -14,6 +14,7 @@ import {
   subscribeToDocumentVisibility,
 } from '../../../hooks/useDocumentVisibility';
 import { isRemoteBrowserContext } from '../../../config/app-execution-context';
+import { isMobileAppBackgrounded } from '../../../utils/mobileAppLifecycle';
 
 import { LiveStreamSurfaceActivity } from './liveStreamSurfaceActivity';
 
@@ -130,6 +131,9 @@ export const useWebRtcViewerState = ({
     webRtcSoftRetryCountRef.current = 0;
     setWebRtcUnavailableMessage(null);
     setDesktopControlTakenOver(null);
+    // Start a fresh session now and show Connecting, instead of waiting on the retry backoff.
+    setWebRtcBootstrapping(true);
+    setRestartNonce(version => version + 1);
   }, []);
 
   useEffect(() => {
@@ -159,9 +163,16 @@ export const useWebRtcViewerState = ({
     const isConsole = !isNativeMobileViewer() && isRemoteBrowserContext();
     const hiddenGrace = isConsole ? HIDDEN_CONSOLE_VIEWER_GRACE_MS : HIDDEN_VIEWER_GRACE_MS;
     let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
+    // In the native app only `background` releases the stream. iOS reports `inactive` for
+    // Face ID and passkey sheets, Control Center and the app switcher while the stream is
+    // still on screen; treating that as hidden dropped and restarted the phone's stream.
+    const readViewerVisibility = () =>
+      typeof (window as any).__AGLIT_MOBILE_APP_STATE__ === 'string'
+        ? !isMobileAppBackgrounded()
+        : readDocumentVisibility();
     const updateActiveState = () => {
       const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
-      const visible = readDocumentVisibility();
+      const visible = readViewerVisibility();
       if (
         surfaceVisible && (typeof mobileState === 'string' || visible)
       ) {
@@ -171,7 +182,7 @@ export const useWebRtcViewerState = ({
       } else if (hiddenTimer === undefined) {
         hiddenTimer = setTimeout(() => {
           hiddenTimer = undefined;
-          if (!surfaceVisible || !readDocumentVisibility()) setWebRtcClientActive(false);
+          if (!surfaceVisible || !readViewerVisibility()) setWebRtcClientActive(false);
         }, surfaceVisible ? hiddenGrace : CONCEALED_SURFACE_GRACE_MS);
       }
     };
