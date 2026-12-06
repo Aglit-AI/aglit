@@ -446,6 +446,13 @@ function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFa
 }
 
 export function RemoteTwoFactorPage(props: RemoteTwoFactorPageProps) {
+  // While this phone waits for a code it must not reveal sign-in codes itself.
+  useEffect(() => {
+    const post = (active: boolean) => postToMobile({ type: 'deviceVerificationActive', active });
+    post(true);
+    const renew = setInterval(() => post(true), 60_000);
+    return () => { clearInterval(renew); post(false); };
+  }, []);
   // Older installed WebViews can finish their original selected-device pairing.
   return !isNativeRemoteSessionContext() || (window as any).__AGLIT_NATIVE_TEAM_APPROVAL_VERSION__ === 1
     ? <AccountTeamVerification {...props} />

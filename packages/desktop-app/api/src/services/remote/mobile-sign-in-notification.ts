@@ -6,7 +6,7 @@ import { resolveSignInDeviceLabel } from './sign-in-device-label';
 export function subscribeMobileSignInNotifications(
   sessions: { subscribe(listener: (summary: RemoteSessionSummary) => void): () => void },
   send: (payload: PushNotificationPayload, sensitive: Record<string, unknown>,
-    options: { recipientEmails: string[]; shouldDeliver(): boolean }) => Promise<unknown>
+    options: { recipientEmails: string[]; shouldDeliver(): boolean; excludeDeviceFingerprint?: string }) => Promise<unknown>
 ): () => void {
   const sent = new Set<string>();
   let pending = new Set<string>();
@@ -42,6 +42,8 @@ export function subscribeMobileSignInNotifications(
         },
       }, {
         recipientEmails: [challenge.userEmail],
+        // The requesting device must not receive its own code.
+        excludeDeviceFingerprint: challenge.deviceFingerprint,
         shouldDeliver: () => pending.has(challenge.challengeId) &&
           Date.parse(challenge.expiresAt) > Date.now(),
       }).catch(() => {
