@@ -166,10 +166,9 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   ensureCoreDependencies();
 
   const app = express();
+  // Keep the signed bytes even when empty: a JSON-typed bodiless DELETE parses to `{}`.
   const captureRawBody = (req: express.Request, _res: express.Response, buf: Buffer): void => {
-    if (buf.length > 0) {
-      (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
-    }
+    (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
   };
 
   app.use(express.json({ limit: '50mb', verify: captureRawBody }));

@@ -568,10 +568,11 @@ export async function createApp(
     })
   );
 
+  // Keep the exact bytes the Worker signed, including an empty body. A JSON-typed DELETE
+  // with no content parses to `{}`, and hashing that instead of the empty bytes rejected
+  // every email-mode viewer teardown in worker-identity verification.
   const captureRawBody = (req: express.Request, _res: express.Response, buf: Buffer): void => {
-    if (buf.length > 0) {
-      (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
-    }
+    (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
   };
 
   app.use(express.json({ limit: '50mb', verify: captureRawBody }));

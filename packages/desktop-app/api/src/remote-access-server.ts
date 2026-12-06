@@ -508,10 +508,9 @@ export interface RemoteAccessServerConfig {
  */
 export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {}): Application {
   const app = express();
+  // Keep the signed bytes even when empty: a JSON-typed bodiless DELETE parses to `{}`.
   const captureRawBody = (req: express.Request, _res: express.Response, buf: Buffer): void => {
-    if (buf.length > 0) {
-      (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
-    }
+    (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
   };
 
   // Basic middleware
