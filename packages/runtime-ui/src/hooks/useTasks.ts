@@ -408,6 +408,7 @@ function combineTaskQueries(
       rows.every(tasks => tasks === undefined) &&
       results.some(result => result.isLoading),
     isFetching: results.some(result => result.isFetching),
+    allScopesLoaded: results.length > 0 && results.every(result => result.isSuccess && !result.isPlaceholderData),
     error: results.find(result => result.error)?.error ?? null,
     errors: results.flatMap((result, scopeIndex) =>
       result.error
@@ -746,7 +747,7 @@ export function useTasks(options?: {
               seenCursors.add(nextCursor);
               cursor = nextCursor;
             }
-          } while (cursor && (!options?.paginate || loadedTasks.length < (loadWholeRange ? 1000 : refreshCount)));
+          } while (cursor && (!options?.paginate || loadedTasks.length < (loadWholeRange ? Math.max(1000, refreshCount) : refreshCount)));
           if (options?.paginate) {
             const cursorKey = [...queryKey, 'next-page'];
             if (!search) queryClient.setQueryDefaults(cursorKey, { gcTime: Infinity });

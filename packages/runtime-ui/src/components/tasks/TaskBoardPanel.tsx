@@ -21,6 +21,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock3,
+  Database,
   CircleCheck,
   Filter,
   Grid3X3,
@@ -42,12 +43,14 @@ import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { approvePendingToolRequest } from '../../utils/chatApprovalRequests';
 import { resolveToolReason } from '../chat/utils/toolReason';
 import { HoverScrollTitle } from '../chat/shared/HoverScrollTitle';
+import { formatUsageCost } from '../chat/shared/UsageSummary';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
 import { VirtualList } from '../shared/VirtualList';
 import { TaskChecklistProgress } from './TaskChecklistProgress';
 import {
   type ParentTaskLabel,
   TaskCompactMetadata,
+  formatTaskDuration,
   getTaskAssigneeName,
 } from './TaskCompactMetadata';
 import { isTaskSummaryFocused } from './taskFocus';
@@ -90,6 +93,7 @@ type TaskBoardPanelProps = {
   dependencySummaries?: P1ChatConversationSummary[];
   issueKeyBySummaryId?: Map<string, string>;
   visibleColumnIds?: TaskStatusBucket[];
+  showColumnTotals?: boolean;
   compactCards?: boolean;
   parentTaskLabels?: Map<string, ParentTaskLabel>;
   assigneeNames?: Map<string, string>;
@@ -698,6 +702,48 @@ const formatTaskReferences = (
   issueKeyBySummaryId: Map<string, string>
 ): string[] => taskIds.map(taskId => issueKeyBySummaryId.get(taskId) ?? taskId);
 
+function TaskColumnTotals({ items }: { items: P1ChatConversationSummary[] }) {
+  let estimatedCost = 0;
+  let recordedDuration = 0;
+  let hasCost = false;
+  let hasDuration = false;
+  let costComplete = true;
+  for (const item of items) {
+    const task = asRecord(getSummaryContext(item)?.task);
+    const usage = asRecord(task?.usage);
+    const cost = usage?.estimatedCostUsd;
+    if (typeof cost === 'number' && Number.isFinite(cost) && cost >= 0) {
+      estimatedCost += cost;
+      hasCost = true;
+    } else if (usage) {
+      costComplete = false;
+    }
+    const duration = task?.runDurationMs;
+    if (typeof duration === 'number' && Number.isFinite(duration) && duration >= 0) {
+      recordedDuration += duration;
+      hasDuration = true;
+    }
+  }
+  const showCost = hasCost && costComplete;
+  if (!showCost && !hasDuration) return null;
+  return (
+    <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs font-normal tabular-nums text-neutral-500">
+      {showCost ? (
+        <span className="inline-flex items-center gap-1" title="Estimated model cost (USD)">
+          <Database className="size-3" aria-hidden="true" />
+          <span className="sr-only">Estimated model cost: </span>{formatUsageCost(estimatedCost)}
+        </span>
+      ) : null}
+      {hasDuration ? (
+        <span className="inline-flex items-center gap-1" title="Total recorded run time">
+          <Clock3 className="size-3" aria-hidden="true" />
+          <span className="sr-only">Recorded run time: </span>{formatTaskDuration(recordedDuration)}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 const buildColumns = (
   summaries: P1ChatConversationSummary[],
   issueKeyBySummaryId: Map<string, string>,
@@ -826,6 +872,7 @@ export function TaskBoardPanel({
   dependencySummaries: dependencySummariesOverride,
   issueKeyBySummaryId: providedIssueKeyBySummaryId,
   visibleColumnIds,
+  showColumnTotals = false,
   compactCards = false,
   parentTaskLabels,
   assigneeNames,
@@ -1166,9 +1213,12 @@ export function TaskBoardPanel({
             data-drop-target={dropTarget === column.id ? 'true' : undefined}
             className={`flex min-h-0 ${isPhone ? 'w-full' : 'w-[min(20rem,85vw)]'} shrink-0 flex-col rounded-lg border ${dropTarget === column.id ? 'border-neutral-500 bg-neutral-100 ring-1 ring-neutral-400' : 'border-neutral-200 bg-white/82'} shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)]`}
           >
-            <div className="relative flex h-14 shrink-0 items-center gap-2 border-b border-neutral-100 px-4 text-sm font-semibold text-neutral-900">
+            <div className="relative flex min-h-14 shrink-0 items-center gap-2 border-b border-neutral-100 px-4 py-2 text-sm font-semibold text-neutral-900">
               <span className="text-neutral-500">{column.icon}</span>
-              <span className="min-w-0 truncate">{column.title}</span>
+              <div className="min-w-0">
+                <div className="truncate">{column.title}</div>
+                {showColumnTotals ? <TaskColumnTotals items={column.items} /> : null}
+              </div>
               <span className="ml-auto rounded-full bg-white px-2 py-0.5 text-xs text-neutral-500 ring-1 ring-neutral-200">
                 {column.items.length}
               </span>
@@ -1240,7 +1290,7 @@ export function TaskBoardPanel({
                       'No agent update'
                     );
                     const canRunTask = Boolean(onRunTask && taskActionId && column.id === 'draft');
-                    const canMoveTask = Boolean(showActions && onMoveTask && taskActionId && column.id !== 'cancelled');
+                    const canMoveTask = Boolean(showActions && onMoveTask && taskActionId);
                     const isRunningTask =
                       isTaskRunActive(summary) ||
                       Boolean(taskActionId && runningTaskId === taskActionId);
