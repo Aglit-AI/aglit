@@ -55,6 +55,59 @@ export function recordRuntimeLiveness(root: string, pid: number, state: 'running
   }
 }
 
+const UPDATER_WATCHDOG_FIRST_MS = 2 * 60_000, UPDATER_WATCHDOG_INTERVAL_MS = 15 * 60_000;
+function liveProcess(pid: unknown): boolean {
+  if (!Number.isSafeInteger(pid) || (pid as number) <= 0) return false;
+  try { process.kill(pid as number, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
+}
+function readSmallJson(file: string): any {
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536) throw Error('Unexpected updater record');
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+// The CLI's update worker is the only thing that installs Desktop updates. It
+// ends for good when the Desktop is unreachable for 10 minutes or after repeated
+// crashes, and only a CLI command starts it again, so a Desktop that keeps
+// running would stay on its build. While this runtime lives, check the worker
+// and, when it is gone, run the installation's own CLI launcher with `status`,
+// which starts it again (aglit.cjs ensureWorker). A deliberate stop or an
+// uninstall in progress is left alone.
+export function startUpdaterWatchdog(root: string): () => void {
+  let running = false;
+  const check = () => {
+    if (running) return;
+    try {
+      if (['uninstalling.json', 'updater-stop.json'].some(name => fs.existsSync(path.join(root, name)))) return;
+      const workerFile = path.join(root, 'updater-worker.json');
+      if (fs.existsSync(workerFile) && liveProcess(readSmallJson(workerFile)?.pid)) return;
+      const startupFile = path.join(root, 'cli-startup.json');
+      if (!fs.existsSync(startupFile)) return;
+      const startup = readSmallJson(startupFile);
+      if (startup?.kind !== 'aglit-computer-use-cli-startup-v1' || typeof startup.nodeExecutable !== 'string' ||
+          startup.launcher !== path.join(root, 'cli-launcher.cjs') || !path.isAbsolute(startup.nodeExecutable) ||
+          !fs.existsSync(startup.nodeExecutable) || !fs.existsSync(startup.launcher)) return;
+      const env = { ...process.env };
+      for (const key of Object.keys(env)) if (/^AGLIT_|^VITE_|^NODE_OPTIONS$|^NODE_PATH$|^ELECTRON_RUN_AS_NODE$/.test(key)) delete env[key];
+      running = true;
+      process.stderr.write('[ComputerUseUpdate] Update worker is not running; asking the installed CLI to start it\n');
+      const { spawn } = require('node:child_process') as typeof import('node:child_process');
+      const child = spawn(startup.nodeExecutable, [startup.launcher, 'status', '--json'],
+        { detached: true, windowsHide: true, stdio: 'ignore', env, cwd: root });
+      const done = () => { running = false; };
+      child.once('error', error => { done(); console.warn('[ComputerUseUpdate] Could not start the update worker', error); });
+      child.once('exit', done);
+      child.unref();
+    } catch (error) {
+      running = false;
+      console.warn('[ComputerUseUpdate] Update worker check failed', error);
+    }
+  };
+  const first = setTimeout(check, UPDATER_WATCHDOG_FIRST_MS);
+  const interval = setInterval(check, UPDATER_WATCHDOG_INTERVAL_MS);
+  first.unref?.(); interval.unref?.();
+  return () => { clearTimeout(first); clearInterval(interval); };
+}
+
 // Invoked only through the authenticated native control dispatcher. Keep the
 // updater's continuity receipt bound to this exact executable and occurrence.
 export function createComputerUseUpdateControl(deps: {

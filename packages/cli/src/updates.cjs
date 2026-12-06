@@ -425,6 +425,36 @@ async function status() {
     updateAvailable: compareVersions(latest.cli.version, version) > 0 || installedRuntimeVersion !== null && compareVersions(runtimeVersion(latest.runtime), installedRuntimeVersion) > 0,
     ...stagedUpdateStatus()};
 }
+// How long this computer has had a newer Desktop staged that the running one
+// could not restart for. Keyed to the running build, so a new release offered
+// meanwhile does not restart the clock; activation changes the build and resets it.
+const OVERDUE_IDLE_RESTART_MS = 6 * 60 * 60000, OVERDUE_UNKNOWN_ACTIVITY_MS = 24 * 60 * 60000;
+function stagedSince(installed) {
+  const file = path.join(installation.root, 'update-staged-since.json');
+  try {
+    const value = privateJson(file);
+    if (value?.kind === 'aglit-cli-update-staged-since-v1' && value.previousArchive === installed.sha256 &&
+        Number.isFinite(Date.parse(value.since))) return Date.parse(value.since);
+  } catch { /* First staging for this build, or an unreadable record. */ }
+  const since = new Date().toISOString();
+  try {
+    if (fs.existsSync(file)) fs.unlinkSync(file);
+    writeJson(file, {kind: 'aglit-cli-update-staged-since-v1', previousArchive: installed.sha256, since});
+  } catch { /* The clock restarts next check. */ }
+  return Date.parse(since);
+}
+// Restart without the Desktop's cooperation only when the update is overdue and
+// nothing is running on it: no stream, no provider turn, no folder transfer. A
+// build too old to report its activity gets a longer bound instead.
+function overdueIdleRestart(installed, ready, original) {
+  if (installation.development || !Number.isSafeInteger(original.pid) || original.pid <= 0) return false;
+  if (ready && ready.pid !== original.pid) return false;
+  const age = Date.now() - stagedSince(installed);
+  const reported = ready && Number.isFinite(ready.activeWebRtcSessions) && Number.isFinite(ready.activeProviderInvocations);
+  if (!reported) return age >= OVERDUE_UNKNOWN_ACTIVITY_MS;
+  return age >= OVERDUE_IDLE_RESTART_MS && ready.activeWebRtcSessions === 0 &&
+    ready.activeProviderInvocations === 0 && !(ready.activeFolderSyncTransfers > 0);
+}
 // A restart refused by the running Desktop stays staged and is retried every
 // check. Past this bound a pipeline-owner wait is reported as blocked; the CLI
 // still never forces the restart.
@@ -796,20 +826,29 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
       if (!runtimeStopped(installed)) {
         need(Number.isSafeInteger(original.pid) && original.pid > 0 && original.version === installed.version,
           'Authenticated installed runtime identity required before restart');
-        const ready = await control(config, 'update-status');
+        // Builds older than the update handoff do not answer update-status.
+        const ready = await control(config, 'update-status').catch(() => null);
         if (ready?.restartOnUpdate !== true || ready.pid !== original.pid) {
-          return stageForNextLaunch();
+          // A Desktop that cannot restart for updates would otherwise keep an
+          // old build for as long as it runs. Once the update is overdue and the
+          // Desktop is idle, stop it here and activate the staged generation.
+          if (!overdueIdleRestart(installed, ready, original)) return stageForNextLaunch();
+          writeJson(transaction, {...before, retirementRequested: true, forcedRetirement: true});
+          process.stderr.write('Aglit update overdue since ' + new Date(stagedSince(installed)).toISOString() +
+            '; Desktop ' + original.pid + ' is idle and cannot restart itself, stopping it to apply Desktop ' + runtime.version + '.\n');
+          try { process.kill(original.pid, 'SIGTERM'); } catch { /* Already gone. */ }
+        } else {
+          writeJson(transaction, {...before, retirementRequested: true});
+          const closing = await control(config, 'update-prepare');
+          // A genuine same-occurrence busy denial stages the existing candidate;
+          // it never acknowledges a quit or retires the running Desktop.
+          if (closing?.busy === true) {
+            need(closing.pid === original.pid && closing.quitting === false,
+              'The original Desktop did not confirm a deferred restart');
+            return stageForNextLaunch(closing);
+          }
+          need(closing?.quitting === true && closing.pid === original.pid, 'The original Desktop did not accept the restart');
         }
-        writeJson(transaction, {...before, retirementRequested: true});
-        const closing = await control(config, 'update-prepare');
-        // A genuine same-occurrence busy denial stages the existing candidate;
-        // it never acknowledges a quit or retires the running Desktop.
-        if (closing?.busy === true) {
-          need(closing.pid === original.pid && closing.quitting === false,
-            'The original Desktop did not confirm a deferred restart');
-          return stageForNextLaunch(closing);
-        }
-        need(closing?.quitting === true && closing.pid === original.pid, 'The original Desktop did not accept the restart');
         // The API and its native controller can continue closing after the
         // app acknowledges the restart. Keep waiting for the original process.
         const deadline = Date.now() + 45_000;
