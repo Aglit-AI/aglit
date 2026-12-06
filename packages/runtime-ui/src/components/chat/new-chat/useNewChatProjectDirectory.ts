@@ -8,18 +8,40 @@ import { useWebChatDockStore } from '../../../stores/webChatDockStore';
 
 const key = (scope: string) => `aglit.new-chat.project:${scope}`;
 const lastUsedProjectKey = (account: string) => `aglit.last-used-project:${account}`;
-export function readLastUsedProject(account: string | null | undefined) {
-  if (!account) return;
+const RESTORE_ATTEMPTS = 3, RESTORE_RETRY_MS = 6000;
+type LastUsedChoice = { deviceId?: unknown; path?: unknown; byDevice?: Record<string, { path?: unknown; projectId?: unknown }> };
+const readLastUsedChoice = (account: string): LastUsedChoice | null => {
   try {
-    const choice = JSON.parse(localStorage.getItem(lastUsedProjectKey(account)) ?? 'null') as { deviceId?: unknown; path?: unknown } | null;
-    if (typeof choice?.deviceId === 'string' && typeof choice?.path === 'string' && isVisibleProjectDirectory(choice.path))
-      return { deviceId: choice.deviceId, path: choice.path };
-  } catch { return; }
+    const choice: unknown = JSON.parse(localStorage.getItem(lastUsedProjectKey(account)) ?? 'null');
+    return choice && typeof choice === 'object' ? choice as LastUsedChoice : null;
+  } catch { return null; }
+};
+/** The account's most recent project. With a device, that device's own last project:
+ * synced (mounted) projects are matched by `projectId`, since their mount folder changes. */
+export function readLastUsedProject(account: string | null | undefined, deviceId?: string | null): { deviceId: string; path: string; projectId?: string } | undefined {
+  if (!account) return;
+  const choice = readLastUsedChoice(account);
+  if (deviceId) {
+    const entry = choice?.byDevice?.[deviceId];
+    const projectId = typeof entry?.projectId === 'string' ? entry.projectId : undefined;
+    if (typeof entry?.path === 'string' && (projectId || isVisibleProjectDirectory(entry.path)))
+      return { deviceId, path: entry.path, ...(projectId ? { projectId } : {}) };
+    // Choices saved before per-device memory.
+    if (choice?.deviceId !== deviceId) return;
+  }
+  if (typeof choice?.deviceId === 'string' && typeof choice?.path === 'string' && isVisibleProjectDirectory(choice.path))
+    return { deviceId: choice.deviceId, path: choice.path };
 }
-export function rememberLastUsedProject(account: string | null | undefined, deviceId: string, path: string) {
-  if (!account || !isVisibleProjectDirectory(path)) return;
-  try { localStorage.setItem(lastUsedProjectKey(account), JSON.stringify({ deviceId, path })); }
-  catch { return; }
+export function rememberLastUsedProject(account: string | null | undefined, deviceId: string, path: string, projectId?: string) {
+  if (!account || !projectId && !isVisibleProjectDirectory(path)) return;
+  try {
+    const previous = readLastUsedChoice(account);
+    const byDevice = previous?.byDevice && typeof previous.byDevice === 'object' ? previous.byDevice : {};
+    // The top-level choice stays a visible path for callers that list folders (Deploys).
+    const latest = isVisibleProjectDirectory(path) ? { deviceId, path } : { deviceId: previous?.deviceId, path: previous?.path };
+    localStorage.setItem(lastUsedProjectKey(account), JSON.stringify({ ...latest,
+      byDevice: { ...byDevice, [deviceId]: { path, ...(projectId ? { projectId } : {}) } } }));
+  } catch { return; }
 }
 const readValue = (scope: string, suffix = ''): string | null => {
   try { return localStorage.getItem(key(scope) + suffix); } catch { return null; }
@@ -142,8 +164,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
       const request = ++latestLoad;
       const version = revision.current;
       try {
-        const lastUsed = readLastUsedProject(account);
-        const preferenceDevice = deviceId ?? (lastUsed ? readNativeLocalDeviceId() : null);
+        const preferenceDevice = deviceId ?? (readLastUsedProject(account) ? readNativeLocalDeviceId() : null);
         const result = await p1_systemTools.system({action: 'get_team_projects', employee_id: employeeId, ...(teamId ? {team_id: teamId} : {})}, 'Load synced projects from Console',
           {employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false});
         if (!current || request !== latestLoad || version !== revision.current || activeIdentity.current !== identity) return;
@@ -168,8 +189,11 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         const local = saved.path, rememberedId = saved.id;
         const remembered = shared.find(project => project.enabled && (rememberedId ? project.id === rememberedId : !!local &&
           (pathKey(project.path) === pathKey(local) || project.mountedPath === local)));
-        const preferred = !remembered && lastUsed && lastUsed.deviceId === (await preferenceDevice) ? shared.find(project => project.enabled &&
-          (pathKey(project.path) === pathKey(lastUsed.path) || project.mountedPath === lastUsed.path)) : undefined;
+        const preferenceDeviceId = await preferenceDevice;
+        const lastUsed = !remembered && preferenceDeviceId ? readLastUsedProject(account, preferenceDeviceId) : undefined;
+        const preferred = lastUsed ? shared.find(project => project.enabled && isVisibleRegisteredProject(project) &&
+          (lastUsed.projectId ? project.id === lastUsed.projectId
+            : pathKey(project.path) === pathKey(lastUsed.path) || project.mountedPath === lastUsed.path)) : undefined;
         if (!current || request !== latestLoad || version !== revision.current || activeIdentity.current !== identity) return;
         const selected = (remembered ?? preferred)?.path ?? defaultProject(shared, readProjects(scope))?.path ?? null;
         const project = shared.find(item => item.enabled && item.path === selected);
@@ -179,12 +203,24 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
             setSelection({scope, path:null, projects:shared.map(item => item.path)});
             return;
           }
-          try { await openShared(project, version); }
-          catch (error) {
+          // Show the project while its share opens instead of "Select project".
+          setSelection(previous => previous.scope === scope && previous.path ? previous
+            : {scope, path:null, label:project.name, projects:recentProjects(null, shared, readProjects(scope), true)});
+          const live = () => current && version === revision.current && activeIdentity.current === identity;
+          // A busy source computer can fail one open; try again before giving up. The runtime
+          // repeats a failure for 5 s, so wait longer than that between attempts.
+          let failure: unknown;
+          for (let attempt = 0; attempt < RESTORE_ATTEMPTS; attempt++) {
+            if (attempt) await new Promise(resolve => setTimeout(resolve, RESTORE_RETRY_MS * attempt));
+            if (!live()) return;
+            try { await openShared(project, version); failure = undefined; break; }
+            catch (error) { failure = error; }
+          }
+          if (failure) {
             refusedRestores.current.add(restoreKey);
-            if (current && version === revision.current && activeIdentity.current === identity) {
+            if (live()) {
               setSelection({scope, path:null, projects:shared.map(item => item.path)});
-              setFailure({scope, error:error instanceof Error ? error.message : 'The synced project is unavailable. Check that its source computer is online, then select it again.'});
+              setFailure({scope, error:failure instanceof Error ? failure.message : 'The synced project is unavailable. Check that its source computer is online, then select it again.'});
             }
           }
         } else {
@@ -256,7 +292,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
       if (!account) return;
       const preferenceDevice = deviceId ?? await readNativeLocalDeviceId();
       if (preferenceDevice && activeIdentity.current === identity && revision.current === version)
-        rememberLastUsedProject(account, preferenceDevice, next);
+        rememberLastUsedProject(account, preferenceDevice, next, project?.id);
     };
     pending.current = null;
     if (!reviewOnly && project?.requires_mount) {
