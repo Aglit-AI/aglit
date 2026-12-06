@@ -14,7 +14,7 @@ type Observation={kind:'customer-mac-store-enrollment-observation-v1';guestUuid:
 const unavailable=()=>Error('Original mini computer enrollment is unavailable; existing guest data is preserved');
 const probeStages={40:'guest request or user check',41:'guest hardware identity check',42:'guest profile directory check',43:'guest owner record check',44:'guest response write'} as const;
 type ProbeStage=typeof probeStages[keyof typeof probeStages]|'local SSH options check'|'SSH launch or I/O'|'SSH timeout or cancellation'|
- 'macOS Local Network access denied (allow Aglit in System Settings > Privacy & Security > Local Network)'|
+ 'no route to the guest over SSH'|
  'SSH connection, host identity or authentication'|'guest observation command'|'guest response size'|'guest response validation';
 export class CustomerMacStoreEnrollmentProbeError extends Error{
  constructor(readonly stage:ProbeStage){super(unavailable().message);}
@@ -96,7 +96,7 @@ export async function readCustomerMacStoreEnrollment(deps:{options:Readonly<Loca
   child.once('close',code=>{
    if(kill)clearTimeout(kill);signal.removeEventListener('abort',abort);
    if(!failure&&!signal.aborted&&code===0){resolve(output);return;}
-   const stage=code===255?(/No route to host/i.test(diagnostic)?'macOS Local Network access denied (allow Aglit in System Settings > Privacy & Security > Local Network)':'SSH connection, host identity or authentication'):probeStages[code as keyof typeof probeStages];
+   const stage=code===255?(/No route to host/i.test(diagnostic)?'no route to the guest over SSH':'SSH connection, host identity or authentication'):probeStages[code as keyof typeof probeStages];
    reject(new CustomerMacStoreEnrollmentProbeError(failure??stage??'guest observation command'));
   });
   child.stdin.end(JSON.stringify({installationId:deps.installationId,hostBinding:deps.hostBinding,vmId:deps.options.vmId,guestUuid:deps.guestUuid}));

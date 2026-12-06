@@ -5,6 +5,7 @@ import { unavailableVm, type VmModule, type VmResult, type VmObservation } from 
 import { createCustomerControllerStorage } from './customer-controller-storage';
 import { NativeCustomerMacGuestAuthority } from './customer-mac-guest-authority';
 import { createCustomerLocalOsOwner } from './customer-local-os-owner';
+import { CustomerMacStoreEnrollmentProbeError } from './customer-mac-store-enrollment';
 import { LocalMacGuestController } from './local-mac-guest';
 import { CustomerMacStoreCustody } from './customer-mac-store-custody';
 import { admitDesktopMacVmRuntime } from './customer-mac-store-runtime';
@@ -82,7 +83,7 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
       const state=await context.custody.inspectDesktop();
       if(state==='unallocated'||state==='unresolved')return success(state);
       if(state==='setup-stopped')return success(state);
-      return success(await context.ready()?state:state==='stopped'?'setup-stopped':'unresolved');
+      return success(await context.ready()?state:state==='stopped'?'setup-stopped':'setup-running');
     }catch(error){
       console.warn(`[Desktop macOS VM] Inspect failed: ${describeVmErrorChain(error)}`);
       return success('unresolved');
@@ -102,10 +103,11 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
       if (provision) {
         step('reconcile setup');
         const original = await context.custody.current();
-        if (original.state === 'new' || (original.state === 'setup' && await context.custody.inspectDesktop() === 'setup-stopped')) {
+        const state = original.state === 'new' ? 'unallocated' : await context.custody.inspectDesktop();
+        if (original.state === 'new' || (original.state === 'setup' && state === 'setup-stopped')) {
           step('prepare native VM and enroll guest');
           await context.custody.create(computer.resources);
-        } else if (original.state !== 'enrolled' || await context.custody.inspectDesktop() !== 'stopped')
+        } else if (original.state !== 'enrolled' || (state !== 'stopped' && state !== 'running'))
           return failed('The original macOS VM could not confirm it was safe to resume setup.');
       } else if(!await context.ready())return failed('Finish setup for the original macOS VM before restarting it.');
       step('load enrolled guest options');
@@ -125,6 +127,10 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
       return success(undefined);
     }catch(error){
       console.error(`[Desktop macOS VM] Startup failed: ${stage} after ${elapsed()}: ${describeVmErrorChain(error)}`);
+      if (error instanceof CustomerMacStoreEnrollmentProbeError && error.stage === 'no route to the guest over SSH') {
+        const retry = provision ? `aglit vm ${computer.id} init` : `aglit vm start ${computer.id}`;
+        return failed(`The Mac host could not reach the VM over SSH. On the host, check Aglit in System Settings > Privacy & Security > Local Network and confirm the guest is running before retrying with ${retry}. The original files were preserved.`);
+      }
       const detail=userFacingVmMessage(error);
       return failed(detail?`${detail} The original files were preserved.`
         :`The macOS VM or its guest runtime could not finish starting (${stage}). The original files were preserved.`);
