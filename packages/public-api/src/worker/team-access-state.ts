@@ -528,6 +528,14 @@ export function applyTeamOperation(
   if (op.expectedRevision !== undefined && !administrator)
     throw new TeamPolicyError('Accepted team administrator required');
   const value = normalizedEmail(op.value ?? '');
+  // A team that turned on its allowed emails and domains admits only those
+  // people, whether they join through the link or are invited directly.
+  if (op.action === 'invite' && inviteLink.enabled && inviteLink.patterns.length > 0 &&
+      singleEmail(value) && !inviteLink.patterns.includes(value) &&
+      !inviteLink.patterns.includes(value.slice(value.lastIndexOf('@'))))
+    throw new TeamPolicyError(
+      `${value} isn’t on this team’s allowed emails and domains. Add it in Teams → Security first.`
+    );
   if (op.action === 'invite' && !administrator) {
     if (isRestrictedTeamRole(member.role)) throw new TeamPolicyError('Invitation permission required');
     if (!singleEmail(value)) throw new TeamPolicyError('A single email address is required', 400);

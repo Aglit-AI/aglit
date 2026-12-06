@@ -101,7 +101,7 @@ export function mountTeamInviteLink(host: HTMLElement, team: Team, signal: Abort
       }
     };
     append(form, enabled, patternLabel,
-      el('p', 'Enter one address or @domain per line. People with a matching verified email can join as members.', 'muted'), save);
+      el('p', 'Enter one address or @domain per line. People with a matching verified email can join as members. While the link is on, invitations go only to these addresses.', 'muted'), save);
     append(host, form);
   }
   append(host, share, message);
