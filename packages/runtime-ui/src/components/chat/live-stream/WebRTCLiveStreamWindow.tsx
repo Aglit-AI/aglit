@@ -564,6 +564,10 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     visualFrames.length,
   ]);
   const {
+    desktopControlTakenOver,
+    markDesktopControlTakenOver,
+    reconnectAfterDesktopControlTakeover,
+    takeDesktopControlOnConnectRef,
     restartNonce,
     setRestartNonce,
     setWebRtcBootstrapping,
@@ -707,7 +711,21 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     ownerEmail: null,
   });
   const takeDesktopInputControlRef = useRef<(() => void) | null>(null);
-  const collaboration = useStreamCollaboration(webRtcInputReliableChannelRef.current, webRtcConnected, setDesktopInputControl);
+  const collaboration = useStreamCollaboration(webRtcInputReliableChannelRef.current, webRtcConnected, setDesktopInputControl,
+    markDesktopControlTakenOver);
+  const collaborationConnected = Boolean(collaboration.state);
+  const sendCollaborationPacket = collaboration.send;
+  useEffect(() => {
+    // Reconnect after a takeover on the direct host path takes control back once the room answers.
+    if (!collaborationConnected || !takeDesktopControlOnConnectRef.current) return;
+    takeDesktopControlOnConnectRef.current = false;
+    sendCollaborationPacket({ type: 'takeControl' });
+  }, [collaborationConnected, sendCollaborationPacket, takeDesktopControlOnConnectRef]);
+  const desktopControlTakenOverMessage = desktopControlTakenOver
+    ? `Someone else took control${
+        desktopControlTakenOver.takenByEmail ? ` (${desktopControlTakenOver.takenByEmail})` : ''
+      }. Reconnect to take it back.`
+    : null;
   const handleToggleSpeakerAudio = useCallback(() => {
     const nextValue = !speakerAudioEnabled;
     setWebRtcAudioWarnings(previous => ({ ...previous, speaker: undefined }));
@@ -963,6 +981,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     recoverInputBindingRef,
     setDesktopInputControl,
     takeDesktopInputControlRef,
+    onDesktopControlRevoked: markDesktopControlTakenOver,
+    takeDesktopControlOnConnectRef,
     onHostDisplayBounds: handleHostDisplayBounds,
     setRemoteCursorOverlay,
     setWebRtcRemoteStream,
@@ -1583,7 +1603,10 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         mediaScopeKey={remoteRuntimeAuthReady
           ? JSON.stringify([remoteCacheEpoch, remoteAccountEmail, mediaScopeKey])
           : null}
-        onRetryConnection={handleRetryWebRtcConnection}
+        onRetryConnection={
+          desktopControlTakenOver ? reconnectAfterDesktopControlTakeover : handleRetryWebRtcConnection
+        }
+        retryConnectionLabel={desktopControlTakenOver ? 'Reconnect' : undefined}
         nativeDesktopPreviewKey={streamType === 'desktop' && webRtcConnected && inputSessionId && webRtcRemoteStream
           ? nativeDesktopPreviewKey : null}
         deviceSelector={deviceSelector}
@@ -1680,7 +1703,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
             : [webRtcAudioWarnings.microphone].filter((message): message is string => Boolean(message))
         }
         webRtcBootstrapping={webRtcBootstrapping}
-        webRtcUnavailableMessage={webRtcUnavailableMessage}
+        webRtcUnavailableMessage={desktopControlTakenOverMessage ?? webRtcUnavailableMessage}
         webRtcVideoRef={webRtcVideoRef}
         onLoadedMetadata={handleVideoLoadedMetadata}
         onRenderableVideo={handleRenderableWebRtcVideo}

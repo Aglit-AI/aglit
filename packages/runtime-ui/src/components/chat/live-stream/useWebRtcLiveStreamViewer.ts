@@ -703,6 +703,8 @@ export const useWebRtcLiveStreamViewer = ({
   recoverInputBindingRef,
   setDesktopInputControl,
   takeDesktopInputControlRef,
+  onDesktopControlRevoked,
+  takeDesktopControlOnConnectRef,
   setRemoteCursorOverlay,
   onHostDisplayBounds,
   setWebRtcRemoteStream,
@@ -1457,6 +1459,22 @@ export const useWebRtcLiveStreamViewer = ({
               setWebRtcInputReady(ready);
             }
           },
+          onInputControlRevoked: notice => {
+            if (instanceToken !== webRtcInstanceTokenRef.current) {
+              return;
+            }
+            recordViewerDebugStep('cloudflare-realtime-control-taken-over', {
+              takenByEmail: notice.takenByEmail ?? null,
+            });
+            // Do not restore a phone's control lease on the next foreground: the user
+            // must choose to reconnect, which takes control back explicitly.
+            clearMobileRemoteDesktopControlLease({
+              key: mobileControlLeaseKey,
+              storage: mobileControlLeaseStorage,
+            });
+            setDesktopInputControl?.({ connectedEmails: [], hasControl: false, ownerEmail: null });
+            onDesktopControlRevoked?.(notice.takenByEmail ?? null);
+          },
           onInputControlState: state => {
             if (instanceToken !== webRtcInstanceTokenRef.current) {
               return;
@@ -1618,7 +1636,12 @@ export const useWebRtcLiveStreamViewer = ({
         } else {
           await viewer.connect();
         }
-        if (
+        if (isCurrentViewerStart() && takeDesktopControlOnConnectRef?.current) {
+          // Reconnect after being booted is the user's explicit Take control.
+          takeDesktopControlOnConnectRef.current = false;
+          takeControlRequestedAtRef.current = Date.now();
+          viewer.takeControl();
+        } else if (
           isCurrentViewerStart() &&
           typeof document !== 'undefined' &&
           document.visibilityState === 'visible' &&
@@ -3361,6 +3384,7 @@ export const useWebRtcLiveStreamViewer = ({
     setRestartNonce,
     onHostDisplayBounds,
     onInputSessionBinding,
+    onDesktopControlRevoked,
     setRemoteCursorOverlay,
     setWebRtcBootstrapping,
     setWebRtcConnected,

@@ -86,6 +86,8 @@ type WebRTCLiveStreamPlayerProps = {
   mediaScopeKey?: string | null;
   deviceFrameKey?: string | null;
   onRetryConnection?: () => void;
+  /** Replaces the Retry label, for example Reconnect after another viewer took control. */
+  retryConnectionLabel?: string;
   nativeDesktopPreviewKey?: string | null;
   floatingRightContent?: ReactNode;
   webAuthnPanel?: ReactNode;
@@ -308,6 +310,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   mediaScopeKey,
   deviceFrameKey,
   onRetryConnection,
+  retryConnectionLabel,
   nativeDesktopPreviewKey,
   floatingRightContent,
   webAuthnPanel,
@@ -1603,7 +1606,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             onRetryConnection();
           }}
         >
-          {t('common.action.retry')}
+          {retryConnectionLabel ?? t('common.action.retry')}
         </button>
       ) : null}
     </div>

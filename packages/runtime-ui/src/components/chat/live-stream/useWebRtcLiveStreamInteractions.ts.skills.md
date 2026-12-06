@@ -43,7 +43,20 @@ sequenceDiagram
   Host-->>Other: inputControlState(hasControl=false)
   Other->>Host: takeControl
   Host-->>Other: inputControlState(hasControl=true)
+  Host-->>Tab: inputControlRevoked(viewerSessionId=Tab)
+  Tab->>Tab: Close stream, show "Someone else took control" + Reconnect
+  Tab->>Host: Reconnect = new viewer session + takeControl
 ```
+
+### Take control boots the previous holder
+
+Take control is not only an input hand-off. The host sends `inputControlRevoked` naming the viewer
+session that held control (or, while the seat is reserved for an account, that account's viewers),
+drops it from the connected list and ignores its later packets. That viewer closes its stream session
+and stays disconnected, even when it is the same account in another tab or on the phone, so no old
+viewer keeps watching under a stale "<email> is controlling this desktop" banner. Its Reconnect
+button opens a new viewer session that takes control back. The direct WebRTC host's collaboration
+room sends the same notice.
 
 ## Ordering invariants
 - Reliable click, type, clipboard, and key actions remain serialized for one explicit stream target across the viewer fallback, host connection, and runtime dispatch layers.

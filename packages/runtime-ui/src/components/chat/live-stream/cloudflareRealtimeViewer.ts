@@ -19,6 +19,7 @@ import {
   type RemoteDesktopInputAck,
   type RemoteDesktopInputControlHello,
   type RemoteDesktopInputControlState,
+  type RemoteDesktopInputControlRevoked,
   type RemoteDesktopInputTakeControl,
 } from './cloudflareRealtimeProtocol';
 import {
@@ -115,6 +116,8 @@ export type CloudflareRealtimeViewerOptions = {
   onDisconnectDiagnostic?: (diagnostic: CloudflareRealtimeDisconnectDiagnostic) => void;
   onInputStateChange?: (ready: boolean) => void;
   onInputControlState?: (state: RemoteDesktopInputControlState) => void;
+  /** Another viewer took control and the host booted this one. Stop the stream. */
+  onInputControlRevoked?: (notice: RemoteDesktopInputControlRevoked) => void;
   onPeer?: (peer: RTCPeerConnection | null) => void;
   onSession?: (sessionId: string) => void;
   onStateChange?: (state: CloudflareRealtimeState) => void;
@@ -128,6 +131,7 @@ export type CloudflareRealtimeViewerEventHandlers = Pick<
   | 'onDisconnectDiagnostic'
   | 'onInputStateChange'
   | 'onInputControlState'
+  | 'onInputControlRevoked'
   | 'onPeer'
   | 'onSession'
   | 'onStateChange'
@@ -375,6 +379,7 @@ export class CloudflareRealtimeViewer {
     this.options.onDisconnectDiagnostic = handlers.onDisconnectDiagnostic;
     this.options.onInputStateChange = handlers.onInputStateChange;
     this.options.onInputControlState = handlers.onInputControlState;
+    this.options.onInputControlRevoked = handlers.onInputControlRevoked;
     this.options.onPeer = handlers.onPeer;
     this.options.onSession = handlers.onSession;
     this.options.onStateChange = handlers.onStateChange;
@@ -407,6 +412,7 @@ export class CloudflareRealtimeViewer {
     this.options.onDisconnectDiagnostic = undefined;
     this.options.onInputStateChange = undefined;
     this.options.onInputControlState = undefined;
+    this.options.onInputControlRevoked = undefined;
     this.options.onPeer = undefined;
     this.options.onSession = undefined;
     this.options.onStateChange = undefined;
@@ -1109,6 +1115,29 @@ export class CloudflareRealtimeViewer {
       this.pendingInputHeartbeat = null;
       this.inputDeliveryReady = true;
       this.options.onInputStateChange?.(true);
+      return;
+    }
+    if (message.type === 'inputControlRevoked') {
+      const notice = message as RemoteDesktopInputControlRevoked;
+      // The input channel is shared by every viewer; only the named session was booted.
+      if (!this.sessionId || notice.viewerSessionId !== this.sessionId) {
+        return;
+      }
+      console.info('[CloudflareRealtimeViewer] Booted: another viewer took control', {
+        correlationId: this.options.correlationId,
+        sessionId: this.sessionId,
+        takenByEmail: notice.takenByEmail ?? null,
+      });
+      this.pendingTakeControl = false;
+      this.clearTakeControlRetry();
+      this.lastControlState = null;
+      const onRevoked = this.options.onInputControlRevoked;
+      if (onRevoked) {
+        onRevoked(notice);
+      } else {
+        // A parked viewer has no UI to tell; it must still leave the desktop.
+        void this.close();
+      }
       return;
     }
     if (message.type === 'inputControlState') {
