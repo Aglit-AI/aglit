@@ -449,7 +449,15 @@ process.once('beforeExit', () => {
 
 // Exit 75 forwards the heavy lease's terminal waiting frame unchanged (see
 // scripts/deploy/package-build-dependencies.cjs) so the Pipeline waits for disk.
-main().catch(error => { if (error?.exitCode === 75) { process.exitCode = 75; return; }
+main().catch(error => {
+  // A disk refusal inside this process (npm runtime publication) prints the
+  // lease's terminal waiting frame, so Pipelines waits instead of failing. A
+  // child package command that already printed its frame exits 75 too: pass
+  // that through (execFileSync reports it as status) rather than turning it into 1.
+  if (error?.exitCode === 75 || error?.status === 75) {
+    if (error.capacityReason) console.error(JSON.stringify(require('../../../scripts/deploy/heavy-deploy-lease-disk-admission.cjs').frame(error)));
+    process.exitCode = 75; return;
+  }
   // The storage budget retires old package payloads and leaves payload-retired.json in their place.
   const payload = error?.code === 'ENOENT' && typeof error.path === 'string' ? /^(.*[\\/]native-packages[\\/]github-build-[^\\/]+)(?:[\\/]|$)/.exec(error.path)?.[1] : undefined;
   if (payload) console.error('Package payload retired; rebuild this commit before promoting it (' + (require('node:fs').existsSync(require('node:path').join(payload, 'artifacts', 'payload-retired.json')) ? 'removed by the storage budget: ' : 'no longer on this computer: ') + payload + ').');
