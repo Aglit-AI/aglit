@@ -459,7 +459,8 @@ async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWi
     // separate sibling and is never moved, purged or registered again.
     fs.renameSync(root,root+'.incomplete-'+crypto.randomUUID());
   }
-  if (fs.existsSync(root)) throw Error(`Existing unowned installation directory preserved: ${root}`);
+  const sharedIdentityRoot = fs.existsSync(root) && adoptableSharedIdentityRoot();
+  if (fs.existsSync(root) && !sharedIdentityRoot) throw Error(`Existing unowned installation directory preserved: ${root}`);
   const platform = process.platform === 'darwin' ? 'mac' : 'win';
   let bundled = buildReceipt !== undefined ? await require('./updates.cjs').localBuildBundle(buildReceipt) : miniComputer ? null : embeddedRelease(platform), bootstrap;
   if (!bundled) {
@@ -471,7 +472,12 @@ async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWi
     acceptUnsignedWindows = await confirmUnsignedWindows({version: bundled.release.version}) === true;
   if (bundled.release.windowsSigningPolicy && !acceptUnsignedWindows) throw Error('This verified Windows release is unsigned. Rerun with --accept-unsigned-windows to accept company-published unsigned Windows releases.');
   canonical(path.dirname(root));
-  fs.mkdirSync(root, { mode: 0o700 }); privateRoot(true);
+  // The shared enrollment folder is kept in place; only its mode is made private.
+  if (sharedIdentityRoot) {
+    fs.chmodSync(root, 0o700);
+    if (process.platform !== 'win32' && fs.existsSync(profile)) fs.chmodSync(profile, 0o700);
+  } else fs.mkdirSync(root, { mode: 0o700 });
+  privateRoot(true);
   fs.writeFileSync(path.join(root, 'installation-attempt.json'), JSON.stringify({ kind: 'aglit-computer-use-attempt-v1', root, environment: environment.name,
     ...(miniComputer ? {miniComputerOwnerSha256:miniComputer.ownerSha256} : {}) }) + '\n', { flag: 'wx', mode: 0o600 });
   const staged = await stageRuntime(bundled, path.join(root, 'runtime'), acceptUnsignedWindows);
@@ -594,9 +600,32 @@ function start() {
   if (!Number.isSafeInteger(child.pid)) throw Error('Desktop process did not start');
   return { pid: child.pid };
 }
+// `Aglit Computer Use/native-devices` holds every environment's native
+// enrollment (installation.cjs readEnrollment, desktop-environment.ts). On a Mac
+// that folder is also the Production installation root, so Staging or Dev on
+// the same computer creates it before Production is ever installed.
 function isSharedNativeIdentity(name) {
-  return !miniComputer && !development && process.platform === 'win32' && environment.name === 'production' &&
-    same(root, path.join(base, environment.rootName)) && name.toLowerCase() === 'native-devices';
+  return !miniComputer && !development && environment.name === 'production' &&
+    same(root, path.join(base, 'Aglit Computer Use')) && name.toLowerCase() === 'native-devices';
+}
+// An existing Production root that only holds the shared enrollments (and the
+// empty log folder an SDK extension may have opened in its profile) is not
+// another installation: install into it and keep the enrollments.
+function adoptableSharedIdentityRoot() {
+  if (miniComputer || development || environment.name !== 'production' || !same(root, path.join(base, 'Aglit Computer Use'))) return false;
+  const rootStat = fs.lstatSync(root);
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink() || fs.realpathSync(root) !== root ||
+      process.platform !== 'win32' && rootStat.uid !== process.getuid()) return false;
+  const onlyFiles = (directory, pattern) => fs.readdirSync(directory, {withFileTypes: true})
+    .every(entry => entry.isFile() && pattern.test(entry.name));
+  return fs.readdirSync(root, {withFileTypes: true}).every(entry => {
+    if (!entry.isDirectory()) return false;
+    const directory = path.join(root, entry.name);
+    if (isSharedNativeIdentity(entry.name)) return onlyFiles(directory, /^[a-f0-9]{64}\.json(?:\.[a-f0-9-]{36})?$/);
+    if (entry.name !== 'profile') return false;
+    return fs.readdirSync(directory, {withFileTypes: true}).every(child => child.isDirectory() && child.name === 'logs' &&
+      onlyFiles(path.join(directory, 'logs'), /^[A-Za-z0-9._-]+\.log$/));
+  });
 }
 function removeInstallationContents(retained) {
   for (const name of fs.readdirSync(root)) {
