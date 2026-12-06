@@ -1,9 +1,13 @@
+import { sha256 } from '@noble/hashes/sha256';
+
 export type MobileSignInChallenge = {
   challengeId: string;
   userEmail: string;
   deviceLabel: string;
   code: string;
   expiresAt: string;
+  /** SHA-256 hex of the requesting client's instance ID, when the computer knows it. */
+  requesterClientHash?: string;
 };
 
 /** Input must already have passed the current-account notification signature
@@ -20,7 +24,9 @@ export function readMobileSignInChallenge(
       typeof value.expiresAt !== 'string' || !Number.isFinite(Date.parse(value.expiresAt)) ||
       Date.parse(value.expiresAt) <= Date.now() || Date.parse(value.expiresAt) > Date.now() + 300_000 ||
       typeof value.deviceLabel !== 'string' || !value.deviceLabel.trim() ||
-      value.deviceLabel.length > 512) return null;
+      value.deviceLabel.length > 512 ||
+      (value.requesterClientHash !== undefined &&
+        (typeof value.requesterClientHash !== 'string' || !/^[0-9a-f]{64}$/.test(value.requesterClientHash)))) return null;
   return value as MobileSignInChallenge;
 }
 
@@ -38,4 +44,13 @@ export const isOwnDeviceVerificationActive = (): boolean => Date.now() < ownVeri
 export function onOwnDeviceVerificationActive(listener: (active: boolean) => void): () => void {
   ownVerificationListeners.add(listener);
   return () => { ownVerificationListeners.delete(listener); };
+}
+
+/** True when this phone's own client asked for the code, for example its embedded
+ * Console verifying a computer. Such a code belongs only on the computer itself. */
+export function isOwnSignInRequest(challenge: MobileSignInChallenge, clientInstanceId: string | null): boolean {
+  const own = clientInstanceId?.trim();
+  if (!challenge.requesterClientHash || !own) return false;
+  const hash = Array.from(sha256(own), byte => byte.toString(16).padStart(2, '0')).join('');
+  return hash === challenge.requesterClientHash;
 }

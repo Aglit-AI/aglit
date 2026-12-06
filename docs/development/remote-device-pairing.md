@@ -6,7 +6,17 @@ The code stays on the target and in the requesting client's memory, with an encr
 
 ## Mobile sign-in code delivery
 
-New pending challenges also emit `sign_in_requested` through the existing signed, encrypted push transport. Only the challenge account's mobile installations with an active, endpoint-enrolled notification key and a previously verified session on the destination computer can receive it. A new phone cannot receive its own initial pairing code. Delivery uses the existing approval notification preference and requires notifications to be enabled; desktop approval remains available independently.
+New pending challenges also emit `sign_in_requested` through the existing signed, encrypted push transport. Only the challenge account's mobile installations with an active, endpoint-enrolled notification key and a previously verified session on the destination computer can receive it. A new phone cannot receive its own initial pairing code. A phone that is not paired with the computer gets nothing: only the desktop shows the approval and code.
+
+A device is never shown the code for its own sign-in request. The requester can be another client on an enrolled phone, such as the app's embedded Console on the **Verify this device** page. That page shares the native app's client instance ID but sends a different user agent. So the computer skips a recipient when any of these holds:
+
+- its bound session has the challenge's device fingerprint;
+- its bound session's fingerprint recomputes from the challenge's client instance ID;
+- its session and the challenge share a Tailscale address (TAILNET_IP/10 or `fd7a:115c:a1e0::/48`). Public addresses are never compared, because NAT shares them.
+
+The phone checks again on its side. The sealed challenge carries `requesterClientHash`, the SHA-256 of the requester's client instance ID. The app drops a code whose hash matches its own ID. It also shows no code while its WebView reports that the verification page is open (`deviceVerificationActive`, renewed every minute with a 90-second expiry).
+
+Delivery uses the existing approval notification preference and requires notifications to be enabled; desktop approval remains available independently.
 
 The banner asks the user to open Aglit. The challenge is encrypted separately inside the signed notification so native notification extensions cannot copy the plaintext code into OS notification history. The app verifies the current account and pinned sender, decrypts the challenge in memory, and requires **Approve sign-in** before revealing selectable code text. Switching accounts clears the dialog; backgrounding hides it and requires approval again. The original five-minute expiry applies, and the destination remains authoritative for verification, cancellation, reset and one-time consumption. Closing the phone dialog only dismisses it; it does not revoke the destination's pending challenge. A notification already delivered before cancellation/reset may remain visible, but its old code cannot verify.
 

@@ -1,12 +1,14 @@
+import { createHash } from 'crypto';
 import type { PushNotificationPayload, RemoteSessionSummary } from '@aglit-ai/types';
 import { resolveSignInDeviceLabel } from './sign-in-device-label';
+import type { SignInRequester } from './trusted-notification-recipient';
 
 /** Subscribe once per runtime. The push service encrypts only to mobile keys
  * enrolled through an existing verified session on this destination computer. */
 export function subscribeMobileSignInNotifications(
   sessions: { subscribe(listener: (summary: RemoteSessionSummary) => void): () => void },
   send: (payload: PushNotificationPayload, sensitive: Record<string, unknown>,
-    options: { recipientEmails: string[]; shouldDeliver(): boolean; excludeDeviceFingerprint?: string }) => Promise<unknown>
+    options: { recipientEmails: string[]; shouldDeliver(): boolean; excludeRequester: SignInRequester }) => Promise<unknown>
 ): () => void {
   const sent = new Set<string>();
   let pending = new Set<string>();
@@ -18,6 +20,10 @@ export function subscribeMobileSignInNotifications(
     for (const challenge of challenges) {
       if (sent.has(challenge.challengeId)) continue;
       sent.add(challenge.challengeId);
+      // Stored challenges keep the requesting client's instance ID; the public type omits it.
+      const clientInstanceId = (challenge as { clientInstanceId?: unknown }).clientInstanceId;
+      const requesterClientId = typeof clientInstanceId === 'string' && clientInstanceId.trim()
+        ? clientInstanceId.trim() : null;
       const label = resolveSignInDeviceLabel(challenge);
       const deviceLabel = label ? Array.from(label).slice(0, 96).join('') : null;
       // Approximate place, only in the encrypted body, like the desktop prompt.
@@ -39,11 +45,17 @@ export function subscribeMobileSignInNotifications(
           challengeId: challenge.challengeId, userEmail: challenge.userEmail,
           deviceLabel: deviceLabel ?? 'New device',
           code: challenge.code, expiresAt: challenge.expiresAt,
+          // Lets a phone recognize its own request without learning the raw client ID.
+          ...(requesterClientId
+            ? { requesterClientHash: createHash('sha256').update(requesterClientId).digest('hex') } : {}),
         },
       }, {
         recipientEmails: [challenge.userEmail],
         // The requesting device must not receive its own code.
-        excludeDeviceFingerprint: challenge.deviceFingerprint,
+        excludeRequester: {
+          deviceFingerprint: challenge.deviceFingerprint, clientInstanceId: requesterClientId,
+          ipAddress: challenge.ipAddress, tailnetAddress: challenge.location?.tailnetAddress,
+        },
         shouldDeliver: () => pending.has(challenge.challengeId) &&
           Date.parse(challenge.expiresAt) > Date.now(),
       }).catch(() => {
