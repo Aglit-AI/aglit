@@ -18,7 +18,7 @@ stages:
       - label: Staging Console
         url: https://console.staging.aglit.ai
     employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
-  - id: default
+  - id: production
     enabledByDefault: true
     manualApproval: true
     name: Production

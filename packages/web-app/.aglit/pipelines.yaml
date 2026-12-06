@@ -6,7 +6,7 @@ stages:
     command: pnpm run build
     # Built on Mike (moved off memory-constrained Agle 2026-11-24).
     employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
-  - id: default
+  - id: production
     manualApproval: true
     name: Production
     # Production uses this computer's protected Cloudflare configuration and local output.

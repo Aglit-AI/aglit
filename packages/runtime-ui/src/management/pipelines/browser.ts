@@ -129,7 +129,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   }
   function stepName(step: Pick<Step, 'id' | 'name'>) {
     if (page()?.name !== 'public-api' || step.name && step.name !== step.id) return step.name || step.id;
-    return ({ build: 'Build', default: 'Production', 'verify-production': 'Production verification' } as Record<string, string>)[step.id] || step.id.replace(/[-_]+/g, ' ').replace(/^./, value => value.toUpperCase());
+    return ({ build: 'Build', production: 'Production', default: 'Production', 'verify-production': 'Production verification' } as Record<string, string>)[step.id] || step.id.replace(/[-_]+/g, ' ').replace(/^./, value => value.toUpperCase());
   }
   const latestAttempt = (view: View, stepId: string) => view.attempts.filter(attempt => attempt.runId === view.run?.id && attempt.stepId === stepId).sort((a, b) => b.attempt - a.attempt)[0];
   function attemptStatus(attempt?: Attempt) {
