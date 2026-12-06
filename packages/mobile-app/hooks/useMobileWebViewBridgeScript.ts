@@ -1415,7 +1415,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           if (!force && stateKey === lastDesktopStreamStateKey) {
             return;
           }
-          lastDesktopStreamStateKey = stateKey;
           if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
             window.ReactNativeWebView.postMessage(JSON.stringify({
               type: 'mobileDesktopStreamState',
@@ -1423,6 +1422,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
               fullscreen: fullscreen,
               href: window.location && window.location.href ? window.location.href : null
             }));
+            lastDesktopStreamStateKey = stateKey;
           }
         } catch (desktopStreamStateError) {}
       };
@@ -1453,10 +1453,9 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       setTimeout(function () { reportDesktopStreamState(true); }, 0);
       setTimeout(function () { reportDesktopStreamState(true); }, 500);
       setTimeout(function () { reportDesktopStreamState(true); }, 1500);
-      // Each tick crosses the native bridge; a backgrounded app has no stream to lay out.
       window.setInterval(function () {
         if (window.__AGLIT_MOBILE_APP_STATE__ === 'background') return;
-        reportDesktopStreamState(true);
+        reportDesktopStreamState(false);
       }, 2500);
     }
   }
