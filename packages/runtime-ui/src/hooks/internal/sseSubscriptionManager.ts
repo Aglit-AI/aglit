@@ -1,5 +1,6 @@
 import { deviceFetch } from '../../api/device-channel';
 import { mobileNativeRuntimeBridge } from '../../api/private-native-runtime';
+import { isMobileAppBackgrounded } from '../../utils/mobileAppLifecycle';
 import {isCustomerHostGuestView} from '../../api/customer-host-transport';
 /* eslint-disable max-lines */
 import {
@@ -263,13 +264,10 @@ class SSESubscriptionManager {
   }
 
   private computeIsClientActive(): boolean {
-    if (typeof window !== 'undefined') {
-      const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
-      if (typeof mobileState === 'string' && mobileState !== 'active') {
-        return false;
-      }
-    }
-    return true;
+    // Only `background` releases the stream. iOS reports `inactive` for Face ID and passkey
+    // sheets, Control Center and the app switcher while chat is still on screen; dropping
+    // the stream then lost updates and forced a reconnect on every return.
+    return !isMobileAppBackgrounded();
   }
 
   private isClientActive(): boolean {
