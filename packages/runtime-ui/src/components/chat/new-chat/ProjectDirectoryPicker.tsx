@@ -10,7 +10,7 @@ import { browseProject, directoryCompletionQuery, isVisibleProjectDirectory, isV
 
 const primaryButtonStyle = { backgroundColor: 'var(--aglit-color-raised)', color: 'var(--aglit-color-text)' };
 const button = 'min-h-11 rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] text-[var(--aglit-color-text)] px-3 py-2 text-xs disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-neutral-500';
-type Props = { employeeId: string; teamId?: string; value: string | null; projects: string[]; preferenceError?: string; supported: boolean; onSelect(path: string): void; onClose(): void; onAddProject?(): void; embedded?: boolean; initiallyCreating?: boolean };
+type Props = { employeeId: string; teamId?: string; value: string | null; projects: string[]; preferenceError?: string; supported: boolean | null; onSelect(path: string): void; onClose(): void; onAddProject?(): void; embedded?: boolean; initiallyCreating?: boolean };
 
 export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, preferenceError, supported, onSelect, onClose, onAddProject, embedded = false, initiallyCreating = false }: Props) {
   const [teamProjects, setTeamProjects] = useState<SharedProject[]>([]);
@@ -120,12 +120,15 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
   if (!onAddProject) shared.sort((a, b) =>
     (recentOrder.get(a.path) ?? projects.length) - (recentOrder.get(b.path) ?? projects.length));
   const sharedLabel = onAddProject ? 'Synced projects' : 'Team projects';
-  const projectRow = ({ path, name, enabled }: SharedProject) => <button key={path} type="button" title={path}
-    aria-pressed={path === value} disabled={saving || (!enabled && !supported)} onClick={() => void choose(path)}
+  // A synced follower's catalog path is a private placeholder until the share opens; never show it.
+  const projectLocation = (path: string, mountedPath?: string) =>
+    mountedPath ?? (isVisibleProjectDirectory(path) ? path : 'Synced from its source computer');
+  const projectRow = ({ path, name, enabled, mountedPath }: SharedProject) => <button key={path} type="button" title={projectLocation(path, mountedPath)}
+    aria-pressed={path === value || mountedPath === value} disabled={saving || (!enabled && !supported)} onClick={() => void choose(path)}
     className="flex min-h-14 w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-[var(--aglit-color-raised)] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500">
     <Folder className="h-4 w-4 shrink-0 text-[var(--aglit-color-secondary)]" />
-    <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{name}{enabled ? '' : ' (paused)'}</span><MiddleEllipsis text={path} className="block text-xs text-[var(--aglit-color-secondary)]" /></span>
-    {path === value && <Check className="h-4 w-4 shrink-0" aria-label="Current project" />}
+    <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{name}{enabled ? '' : ' (paused)'}</span><MiddleEllipsis text={projectLocation(path, mountedPath)} className="block text-xs text-[var(--aglit-color-secondary)]" /></span>
+    {(path === value || mountedPath === value) && <Check className="h-4 w-4 shrink-0" aria-label="Current project" />}
   </button>;
   const content = <div className="space-y-4 text-[var(--aglit-color-text)]">
       {!creating && <label className="flex items-center gap-2 rounded-lg border border-[var(--aglit-color-border)] px-3 focus-within:ring-2 focus-within:ring-neutral-400"><Search size={16} className="shrink-0 text-[var(--aglit-color-secondary)]" /><input aria-label="Search projects" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search projects…" className="min-h-11 min-w-0 flex-1 bg-transparent text-base outline-none" /></label>}
@@ -134,7 +137,7 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
       {!creating && !loadingTeamProjects && !shared.length && !teamError && <p className="text-sm text-[var(--aglit-color-secondary)]">{search ? 'No matching projects.' : onAddProject ? 'No synced projects yet.' : 'Add a project to start chats there.'}</p>}
       {preferenceError && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">{preferenceError}</p>}
       {teamError && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">{teamError}</p>}
-      {!creating && !supported && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">Connect to a computer that supports folder browsing to add an existing folder.</p>}
+      {!creating && supported === false && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">Connect to a computer that supports folder browsing to add an existing folder.</p>}
       {!creating && saving && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">Opening project…</p>}
       {!creating && error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
       {!creating && !embedded && <>
@@ -156,7 +159,7 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
             }
           }} className="w-full rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] px-3 py-2.5 text-base text-[var(--aglit-color-text)] focus:outline-none focus:ring-2 focus:ring-neutral-400" />
         <p className="text-xs text-[var(--aglit-color-secondary)]">Type to find folders. Use ↑ ↓ and Tab to complete a path, or tap a folder.</p>
-        {!supported && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">Connect to a computer that supports folder browsing to add a project.</p>}
+        {supported === false && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">Connect to a computer that supports folder browsing to add a project.</p>}
         {error && <p role="alert" className="break-words text-xs text-[var(--aglit-color-danger)]">{error}</p>}
         {directory && <button type="button" className={`${button} inline-flex items-center gap-2`} disabled={saving || directory.parent === directory.path} onClick={() => complete(directory.parent)}><ArrowUp className="h-3 w-3" />Parent folder</button>}
         <ul id={listId} role="listbox" aria-label="Folder suggestions" aria-busy={loading} className="max-h-56 overflow-y-auto rounded-lg border border-[var(--aglit-color-border)]">
