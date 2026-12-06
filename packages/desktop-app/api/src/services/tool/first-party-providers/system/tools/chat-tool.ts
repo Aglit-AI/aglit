@@ -324,6 +324,10 @@ const getTaskDispatchOriginMetadata = (
     : {};
 };
 
+/** How long a background send waits for the chat's running turn to end before giving up. */
+const BACKGROUND_SEND_BUSY_WAIT_MS = 30 * 60_000;
+const BACKGROUND_SEND_BUSY_POLL_MS = 5_000;
+
 /**
  * Unified tool for chat management
  * Actions: send_message, view, list, get, search, rename, delete, delete_all, refresh, errors
@@ -4173,7 +4177,7 @@ export class ChatTool extends ChatInvocationTool {
   }): void {
     void (async () => {
       try {
-        const success = await invokeSession({
+        const invoke = () => invokeSession({
           employeeId: params.employeeId,
           sessionId: params.sessionId,
           query: params.prompt,
@@ -4191,6 +4195,18 @@ export class ChatTool extends ChatInvocationTool {
           taskRunIdentity:
             params.taskRunIdentity ?? this.resolveTaskRuntimeIdentity(params.context) ?? undefined,
         });
+        // A launch is refused while the chat's current turn still owns the session (a wake,
+        // hint or resume sent mid-turn). Deliver it after that turn ends instead of dropping it.
+        let success = await invoke();
+        const deadline = Date.now() + BACKGROUND_SEND_BUSY_WAIT_MS;
+        while (!success && hasProviderInvocationOwnerForSession(params.sessionId) && Date.now() < deadline) {
+          while (hasProviderInvocationOwnerForSession(params.sessionId) && Date.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, BACKGROUND_SEND_BUSY_POLL_MS));
+          }
+          if (hasProviderInvocationOwnerForSession(params.sessionId)) break;
+          console.log(`[ChatTool] Session ${params.sessionId} finished its turn; delivering the queued message`);
+          success = await invoke();
+        }
         if (!success) {
           throw new Error('invokeSession returned false');
         }

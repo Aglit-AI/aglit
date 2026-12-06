@@ -167,6 +167,28 @@ export interface ClaudeCodeInvocationOptions {
   autoCompactTokens?: number | null;
 }
 
+const PROJECT_INSTRUCTION_FILES = ['CLAUDE.md', 'AGENTS.md'];
+const PROJECT_INSTRUCTIONS_MAX_BYTES = 32 * 1024;
+
+/**
+ * `--setting-sources ''` keeps user and project settings out of the run, which also drops the
+ * project's CLAUDE.md. Codex reads AGENTS.md itself; give Claude the same standing policies.
+ */
+function readProjectInstructions(workingDirectory: string | undefined): string {
+  if (!workingDirectory) return '';
+  for (const name of PROJECT_INSTRUCTION_FILES) {
+    try {
+      const file = path.join(workingDirectory, name);
+      if (!fs.statSync(file).isFile()) continue;
+      const text = fs.readFileSync(file, 'utf8').slice(0, PROJECT_INSTRUCTIONS_MAX_BYTES).trim();
+      if (text) return `PROJECT INSTRUCTIONS (${name} in the working directory ${workingDirectory}; relative links resolve there):\n\n${text}`;
+    } catch {
+      // No readable instructions file under this name.
+    }
+  }
+  return '';
+}
+
 export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOptions): Promise<ProviderInvocationHandle> {
   if (stoppingForUpdate) throw new Error('Desktop update is closing provider processes');
   // Anthropic requires Claude Code 2.1.280 or later for Opus 5.5, including through the proxy.
@@ -187,10 +209,11 @@ export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOpt
     args.push('--mcp-config', mcpConfig, '--allowedTools', 'mcp__aglit__*');
   }
   if (options.model && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(options.model)) args.push('--model', options.model);
-  if (options.appendSystemPrompt?.trim()) {
+  const systemPrompt = [options.appendSystemPrompt?.trim(), readProjectInstructions(options.workingDirectory)].filter(Boolean).join('\n\n');
+  if (systemPrompt) {
     // A file keeps long instructions out of the argument list.
     const promptFile = path.join(options.sessionPath, 'claude-code-system-prompt.md');
-    fs.writeFileSync(promptFile, options.appendSystemPrompt, { mode: 0o600 });
+    fs.writeFileSync(promptFile, systemPrompt, { mode: 0o600 });
     args.push('--append-system-prompt-file', promptFile);
   }
   const env = claudeCodeEnvironment(options.env);
