@@ -168,6 +168,13 @@ function createExternalNodeService(deps,options){
     // Keep the original native receipt/exit. The origin separately admits a fresh retry.
     row.result={message:JSON.stringify(outcome),truncated:false};row.reason=outcome.summary;saveRow(row);return false;
   }
+  // A launch writes launch.json within moments of creating its attempt directory.
+  const neverLaunchedGraceMs=5*60*1000;
+  function neverLaunched(row){
+    if(deps.read(path.join(row.attemptDirectory,'launch.json'),null))return false;
+    let created;try{created=fs.statSync(row.attemptDirectory).mtimeMs;}catch{created=Date.parse(row.startedAt);}
+    return Number.isFinite(created)&&Date.now()-created>neverLaunchedGraceMs;
+  }
   async function observe(row){
     // Older runners recorded this joined source-preparation check as uncertain.
     // It precedes creation of the command attempt and any native execution.
@@ -222,6 +229,18 @@ function createExternalNodeService(deps,options){
     // for it until its supervisor writes the first durable receipt.
     if (!receipt && commandsAwaitingReceipt.has(row.attemptDirectory)) return;
     commandsAwaitingReceipt.delete(row.attemptDirectory);
+    if(!receipt&&row.kind==='command'&&neverLaunched(row)){
+      // launch.json is written before the supervisor is spawned, and the supervisor cannot run
+      // without it. An attempt with neither file never executed (an app restart or capacity
+      // wait cut it off), so close it and release its package custody instead of holding the
+      // shared checkout forever.
+      row.status='failed';row.executionStarted=false;row.closureConfirmed=true;row.completedAt=instant();
+      row.reason='Native command attempt was never launched; closed and released its package custody';
+      if(row.parentCustodyReference)row.custodyReleasePending=true;
+      saveRow(row);
+      if(await releaseParentCustody(row)){index.active=index.active.filter(id=>id!==row.id);save();}
+      return;
+    }
     if(!receipt){row.status='interrupted';row.reason='Native command receipt is unavailable; original command closure remains unconfirmed';saveRow(row);return;}
     if(receipt.token!==row.token){row.status='interrupted';row.reason='Native receipt ownership differs';saveRow(row);return;}
     retainResult(row,receipt);
