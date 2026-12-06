@@ -31,7 +31,7 @@ import { setComputerUseStartup } from './computer-use-startup';
 import { configureBundledComputerUseHelper } from './computer-use-bundled-helper';
 import { setupComputerUseBrowser, getComputerUseBrowserStatus, refreshComputerUseBrowserRegistration, refreshManagedComputerUseExtension } from './computer-use-browser-setup';
 import type { ComputerUseTrayState } from './computer-use-tray';
-import { createComputerUseUpdateControl, recordRuntimeLiveness } from './computer-use-update';
+import { createComputerUseUpdateControl, recordRuntimeLiveness, startUpdaterWatchdog } from './computer-use-update';
 import { createComputerUseUpdateChatRecovery, readInterruptedComputerUseInvocations } from './computer-use-update-chats';
 import { miniComputerCliRuntime } from './mini-computer-environment';
 import { getComputerUsePermissionStatus } from './computer-use-permissions';
@@ -341,6 +341,11 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
     activation.cancelApplicationActivation(profile);
     applicationRestartPending = false;
   };
+  // Installed runtimes only: a source profile has no CLI update worker.
+  if (app.isPackaged && !development) {
+    const stopWatchdog = startUpdaterWatchdog(root);
+    app.once('will-quit', stopWatchdog);
+  }
   const updateControl = createComputerUseUpdateControl({
     root, profile, installation, pid: process.pid, status,
     drain: () => getRuntimeDrainStatus(process.env.NODE_ENV !== 'development' || !installation.sourceRoot),
