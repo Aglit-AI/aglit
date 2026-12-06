@@ -47,6 +47,30 @@ export function parseOpenedChats(value: unknown): Chat[] | null {
   return chats;
 }
 
+/**
+ * A saved layout is only a preference, so one entry an older or newer client
+ * wrote in another shape must not lock the user out of every chat (it used to
+ * answer 503 "Invalid saved layout" on each load). Keep the valid entries; the
+ * next save rewrites the layout in the current shape.
+ */
+export function salvageOpenedChats(saved: unknown): Chat[] {
+  const raw = saved && typeof saved === 'object' && !Array.isArray(saved)
+    ? (saved as { chats?: unknown }).chats : undefined;
+  if (!Array.isArray(raw)) return [];
+  const keys = new Set<string>();
+  const chats: Chat[] = [];
+  for (const entry of raw) {
+    if (chats.length >= 200) break;
+    const [chat] = parseOpenedChats({ chats: [entry] }) ?? [];
+    if (!chat) continue;
+    const key = JSON.stringify([chat.deviceId, chat.employeeId, chat.sessionId]);
+    if (keys.has(key)) continue;
+    keys.add(key);
+    chats.push(chat);
+  }
+  return chats;
+}
+
 /** Layout is a private preference, never an authorization grant or a notification receipt. */
 export function createOpenedChatWorker(requireAuth: MiddlewareHandler) {
   const app = new Hono<WorkerEnvironment>();
@@ -57,16 +81,7 @@ export function createOpenedChatWorker(requireAuth: MiddlewareHandler) {
     if (!c.env.USER_OPENED_CHATS) return c.json({ error: 'Layout storage unavailable' }, 503);
     try {
       const saved = await c.env.USER_OPENED_CHATS.get('layout:v1:' + user.id, 'json');
-      const legacy = saved as { chats?: unknown[] } | null;
-      const normalized = legacy && Array.isArray(legacy.chats)
-        ? { ...legacy, chats: legacy.chats.map(raw => {
-            if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
-            const { workspaceId: _legacyWorkspaceId, ...chat } = raw as Record<string, unknown>;
-            return chat;
-          }) }
-        : saved;
-      const chats = saved === null ? null : parseOpenedChats(normalized);
-      if (saved !== null && chats === null) return c.json({ error: 'Invalid saved layout' }, 503);
+      const chats = saved === null ? null : salvageOpenedChats(saved);
       c.header('Cache-Control', 'private, no-store');
       return c.json({ chats });
     } catch {

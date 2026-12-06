@@ -335,7 +335,12 @@ export async function teamManagementBrowser(management: typeof managementCompone
         const next = await navigation.securityStatus(team);
         if (visible()) show(next);
       } catch (error) {
-        if (visible()) feedback.textContent = error instanceof Error ? error.message : 'Connect a team device to read its security.';
+        // Device routes answer machine codes such as device_forbidden; never show those raw.
+        const text = error instanceof Error ? error.message : '';
+        if (visible()) feedback.textContent = text && !/^[a-z0-9_]+$/.test(text) ? text
+          : text === 'device_forbidden'
+            ? 'This team’s managing computer isn’t available to you right now. Open it, then reopen Security.'
+            : 'Connect a team device to read its security.';
       } finally { loading = false; }
     };
     toggle.onchange = async () => {
