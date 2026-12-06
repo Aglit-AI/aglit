@@ -6,6 +6,7 @@ import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-author
 import { getAuthenticatedRemoteChannel } from './remote-channel-principal';
 import { isAuthorizedSimulatorViewer, isDesktopWebRtcRequest, isSharedSimulator, sharedSimulatorDeviceIds } from './shared-simulator-viewer';
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
+import { isMemberTeamProjectDirectory } from '../services/devices/team-project-chat-access';
 import { admitRemoteTerminalOperation, getTerminalOperation } from './terminal-operation-admission';
 import { authenticateManagedDeviceChannel, requireAuthenticatedRemoteChannel } from './remote-channel-admission';
 import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
@@ -1529,7 +1530,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         );
         const isSuggestionAcknowledgement = req.method === 'POST' &&
           /^\/chats\/[^/]+\/follow-up-suggestions\/displayed\/?$/.test(normalizedSecurityPath);
-        const isAgentSettingsOwnerRequest = (req.method === 'POST' && /^\/(?:chats|sessions)\/init\/?$/.test(normalizedSecurityPath) && Object.prototype.hasOwnProperty.call(req.body ?? {}, 'workingDirectory')) || (/^\/agents\/[^/]+\/folder-sync(?:\/(?:run|exchange))?\/?$/.test(normalizedSecurityPath) && ['GET', 'PUT', 'POST'].includes(req.method)) || (req.method === 'PUT' && /^\/agents\/[^/]+\/(?:model-catalog|approval-settings|name|system-prompt|skills(?:\/[^/]+)?|codex-memories)\/?$/.test(normalizedSecurityPath)) ||
+        const isProjectChatInit = req.method === 'POST' && /^\/(?:chats|sessions)\/init\/?$/.test(normalizedSecurityPath) && Object.prototype.hasOwnProperty.call(req.body ?? {}, 'workingDirectory');
+        const isAgentSettingsOwnerRequest = isProjectChatInit || (/^\/agents\/[^/]+\/folder-sync(?:\/(?:run|exchange))?\/?$/.test(normalizedSecurityPath) && ['GET', 'PUT', 'POST'].includes(req.method)) || (req.method === 'PUT' && /^\/agents\/[^/]+\/(?:model-catalog|approval-settings|name|system-prompt|skills(?:\/[^/]+)?|codex-memories)\/?$/.test(normalizedSecurityPath)) ||
           (req.method === 'GET' && /^\/agents\/[^/]+\/model-catalog\/?$/.test(normalizedSecurityPath));
         const isPasswordSettingsRequest = /^\/agents\/[^/]+\/passwords\/?$/.test(normalizedSecurityPath) &&
           ['GET', 'POST'].includes(req.method);
@@ -1556,16 +1558,25 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           if (!owner || mode !== 'remote' || !actorEmail || actorEmail === WORKER_API_KEY_IDENTITY_EMAIL ||
               getAuthenticatedRemoteChannel(req)?.kind !== 'viewer' ||
               actorEmail !== owner.email.trim().toLowerCase() || requestedDeviceId !== originalDeviceId) {
-            res.status(403).json({ error: 'The original employee device owner is required.' });
-            return;
+            // A team member starts a chat in a synced team project of this employee; any other
+            // folder, and every other owner-only route, still needs the device owner.
+            const memberTeamProject = isProjectChatInit && mode === 'remote' && Boolean(actorEmail) &&
+              actorEmail !== WORKER_API_KEY_IDENTITY_EMAIL && getAuthenticatedRemoteChannel(req)?.kind === 'viewer' &&
+              requestedDeviceId === originalDeviceId && Boolean(employeeId) &&
+              await isMemberTeamProjectDirectory(attentionStorage, employeeId!, (req.body as { workingDirectory?: unknown }).workingDirectory);
+            if (!memberTeamProject) {
+              res.status(403).json({ error: 'The original employee device owner is required.' });
+              return;
+            }
+          } else {
+            const binding = JSON.stringify(owner);
+            req.authorizedAgentSettingsScope = Object.freeze({ employeeId: owner.employeeId,
+              primaryLaptopDeviceId: originalDeviceId, assertCurrent: async () => {
+                if (getLocalSessionDeviceId() !== originalDeviceId || JSON.stringify(await readOwner()) !== binding)
+                  throw Error('Employee device ownership changed.');
+              },
+            });
           }
-          const binding = JSON.stringify(owner);
-          req.authorizedAgentSettingsScope = Object.freeze({ employeeId: owner.employeeId,
-            primaryLaptopDeviceId: originalDeviceId, assertCurrent: async () => {
-              if (getLocalSessionDeviceId() !== originalDeviceId || JSON.stringify(await readOwner()) !== binding)
-                throw Error('Employee device ownership changed.');
-            },
-          });
         }
 
         if (viewedUpdateMatch) {
