@@ -108,7 +108,6 @@ import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { PersistentLiveStreamSurface } from '../live-stream/PersistentLiveStreamSurface';
 import { canRenderInLiveStreamSurface } from '../live-stream/liveStreamSurfaceEligibility';
 import {
-  ensurePersistentMiniStreamDestination,
   resolvePersistentLiveStreamSelection,
 } from '../live-stream/persistentLiveStreamSelection';
 import { useAssignedStreamDevices } from '../live-stream/useAssignedStreamDevices';
@@ -226,8 +225,6 @@ import { useDialogState } from './useDialogState';
 import { useLiveStreamEnvelopeEvents } from './useLiveStreamEnvelopeEvents';
 import { useLiveStreamUI } from './useLiveStreamUI';
 import {
-  getCompactPublicCollapsedStreams,
-  getSessionFileActivityCollapsedStreams,
   getVisibleCollapsedStreams,
   isFreshPublicVisualStream,
   resolveCollapsedPreviewClickAction,
@@ -7247,62 +7244,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [orderedStreams]
   );
   const showTodoReassign = !!(chatModelPicker && canUseSessionActions && employeeId && settingsSessionId);
-  const visibleCollapsedStreams = useMemo(() => {
-    if (isVoiceMode) {
-      // Voice/avatars retain stream navigation without mounting extra live viewers.
-      return getVisibleCollapsedStreams({
-        orderedStreams,
-        isPublicLayout: false,
-        shouldRenderPublicSplitLayout: false,
-        livePublicPaneStream: null,
-        includeDesktopStream: !props.additionalStreamPreview,
-      });
-    }
-    const fileActivityStreams = getSessionFileActivityCollapsedStreams(orderedStreams, {
-      hidden: isVoiceMode,
-    });
-    if (!isExistingRouteChatSession) {
-      // Compact chats retain navigation thumbnails beside the single desktop viewer.
-      if (isCompactPublicViewport && !isMiniChatDialog) {
-        return getCompactPublicCollapsedStreams(orderedStreams, fileActivityStreams, {
-          includeDesktop: !props.additionalStreamPreview,
-        });
-      }
-      return fileActivityStreams;
-    }
-    const collapsedStreams = getVisibleCollapsedStreams({
+  const visibleCollapsedStreams = useMemo(
+    () => getVisibleCollapsedStreams({
       orderedStreams,
-      isPublicLayout,
-      suppressPublicStreamPane: suppressPublicStreamPaneResolved,
-      shouldRenderPublicSplitLayout,
-      livePublicPaneStream,
-      intendedPublicPaneStream: publicPaneStream,
       includeDesktopStream: !props.additionalStreamPreview,
-    });
-    // The persistent viewer needs a compact destination. Desktop streams are normally filtered
-    // from mini-chat thumbnails, so add only the selected stream instead of exposing every
-    // desktop capture owned by the session.
-    return ensurePersistentMiniStreamDestination({
-      streams: collapsedStreams,
-      selectedStream: livePublicPaneStream,
-      // The web SPA owns one persistent workspace/device stream stage outside
-      // compact chat cards. A dock card with an explicitly suppressed stream pane
-      // must not create a second viewer or steal the connected media during minimize.
-      enabled: isMiniChatDialog && !suppressPublicStreamPaneResolved,
-    });
-  }, [
-    isCompactPublicViewport,
-    props.additionalStreamPreview,
-    isExistingRouteChatSession,
-    isMiniChatDialog,
-    isPublicLayout,
-    isVoiceMode,
-    livePublicPaneStream,
-    orderedStreams,
-    publicPaneStream,
-    suppressPublicStreamPaneResolved,
-    shouldRenderPublicSplitLayout,
-  ]);
+    }),
+    [orderedStreams, props.additionalStreamPreview]
+  );
 
   const isPersistentLiveStreamExpanded = Boolean(
     !avatarMonitorActive && livePublicPaneStream &&
