@@ -127,6 +127,9 @@ export function useHandoffHistory(session: SessionConversation, pageSize: number
       skippedHandoffIds: [...current.skippedHandoffIds, move.id], version: current.version + 1 });
   };
 
+  useEffect(() => {
+    if (move && current.version === 0 && !current.loading && !current.failed) void retry();
+  }, [move, current.version, current.loading, current.failed, retry]);
   const pages = useMemo(() => {
     const messages = new Map<string, SessionConversation['messages'][number]>();
     const tools = new Map<string, SessionConversation['toolExecutions'][number]>();
