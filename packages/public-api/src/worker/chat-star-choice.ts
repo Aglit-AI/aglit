@@ -18,7 +18,7 @@ export function parseChatStarChoice(value: unknown): PublicApiChatStarChoice | n
       typeof item !== 'string' ||
       !item.trim() ||
       item.length > 200 ||
-      /[\x00-\x1f/\\]/.test(item)
+      /[\x00-\x1f/\\\uD800-\uDFFF]/u.test(item)
     )
       return null;
   }
