@@ -174,6 +174,6 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
         <div className="flex justify-end gap-2"><button type="button" className={button} disabled={saving} onClick={() => embedded ? onClose() : setCreating(false)}>Back</button><button type="submit" className={button} style={primaryButtonStyle} disabled={saving || !supported || !input.trim()}>{saving ? 'Adding…' : 'Add project'}</button></div>
       </form>}
     </div>;
-  return embedded ? content : <Dialog isOpen onClose={() => { if (!saving) onClose(); }} title={creating ? 'Add project' : 'Choose a project'} maxWidth="lg"
+  return embedded ? content : <Dialog isOpen onClose={() => { if (!saving) onClose(); }} title={creating ? 'Add project' : 'Choose a project'} maxWidth="lg" showHeaderIcon={false}
     description={creating ? 'Choose a folder for the project.' : onAddProject ? 'Choose a synced project or add one from a computer.' : 'Choose a synced project or add a folder from this computer.'}>{content}</Dialog>;
 }

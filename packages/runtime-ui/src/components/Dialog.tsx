@@ -254,10 +254,9 @@ export const Dialog = memo(function Dialog({
     <button
       type="button"
       onClick={onClose}
-      className={`inline-flex items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-600 transition hover:bg-neutral-50 hover:text-neutral-950 pointer-events-auto ${
-        mobileSheet ? 'h-10 w-10' : 'h-8 w-8'
-      }`}
+      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] text-[var(--aglit-color-text)] transition hover:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 pointer-events-auto"
       aria-label={t('dialogs.closeDialog')}
+      title={t('dialogs.closeDialog')}
     >
       <X className={mobileSheet ? 'h-[18px] w-[18px]' : 'h-4 w-4'} />
     </button>
@@ -286,7 +285,7 @@ export const Dialog = memo(function Dialog({
     >
       <div className="flex min-w-0 items-center gap-3">
         {onHeaderBack ? (
-          <button type="button" onClick={onHeaderBack} aria-label={headerBackLabel ?? 'Back'}
+          <button type="button" onClick={onHeaderBack} aria-label={headerBackLabel ?? 'Back'} title={headerBackLabel ?? 'Back'}
             className="inline-flex h-10 w-10 flex-none items-center justify-center rounded-xl border border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100">
             <ArrowLeft className="h-[18px] w-[18px]" aria-hidden="true" />
           </button>
