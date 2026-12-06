@@ -10,6 +10,7 @@ import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/ses
 import { FileStorageManager } from '../core/file-storage-manager';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import { TaskService } from '../task/task-service';
+import { describeReassignmentFailure } from './task-reassignment-receiver';
 import { TaskExecutionService } from '../task/task-execution-service';
 import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
 import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
@@ -157,6 +158,13 @@ async function adoptChatForReassignment(sessionId: string, context: ToolExecutio
   chatAdoptions.set(key, adopt);
   return adopt;
 }
+const returnedRequestsDirectory = (root: string) => path.join(root, 'task-reassignments', 'returned');
+const returnedRequestPath = (root: string, requestId: string) => {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(requestId)) throw Error('Invalid reassignment identity');
+  return path.join(returnedRequestsDirectory(root), requestId);
+};
+/** The UI matches this text to start the next attempt under a new request id. */
+export const RETURNED_REQUEST_MESSAGE = 'This reassignment returned to the original chat. Reassign again to start a new transfer.';
 export async function reassignEmployeeTask(args: Record<string, unknown>, context?: ToolExecutionContext) {
   if (!context?.employeeId || !context.sessionId || context.employeeTaskDelegation)
     throw Error('An original employee session is required for task reassignment');
@@ -192,6 +200,8 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
       void advanceTaskReassignment(storage, previous).catch(() => undefined);
       return receipt(previous);
     }
+    if (fs.existsSync(returnedRequestPath(storage.userDataPath, args.request_id as string)))
+      throw Error(RETURNED_REQUEST_MESSAGE);
     if (task.kind === 'project' || task.status === 'completed' || task.isSystemTask ||
         task.sequence?.tool?.config?.toolId !== 'p1_chat')
       throw Error('Only unfinished employee chat tasks can be reassigned');
@@ -287,8 +297,16 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
           // Recover a crash between the durable fence and the initial release.
           // Deferred release lets an in-flight native tool response finish safely.
           await container.resolve(TaskExecutionService).pauseTaskRunForProviderRelease(current.sourceSessionId, 'Task reassignment recovery');
+          // A deferred release waits for the native turn to exit. A warm Codex parked
+          // between turns (awaiting a user message, no approval) never exits by itself,
+          // so the transfer stayed "waiting for the running turn" forever. Nothing is in
+          // flight there: stop it now, as the return path retires the same idle owner.
+          const residents = getResidentProviderInvocations().filter(invocation =>
+            invocation.sessionId === current!.sourceSessionId);
+          const idle = residents.length > 0 && residents.every(invocation => invocation.provider === 'codex' &&
+            invocation.awaitingUserMessage === true && !invocation.hasPendingApproval);
           await releaseProviderInvocationsForSession(current.sourceSessionId, {
-            reason: 'Task reassignment recovery', pausedByUser: false,
+            reason: 'Task reassignment recovery', pausedByUser: false, stopNow: idle,
           });
           // Say why nothing moved yet instead of staying silently pending.
           if (!current.error) {
@@ -329,8 +347,11 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
           employeeId: current.sourceEmployeeId, deviceId: current.sourceDeviceId,
           sessionId: current.sourceSessionId, name: current.sourceName,
         }, task.createdAt);
+        // A chat waiting for review is handed over to continue its work: the receiver accepts
+        // only draft, active or paused and starts a run only for active, so it refused these.
+        const handedStatus = current.originalStatus === 'ready_for_review' ? 'active' : current.originalStatus;
         bytes = gzipSync(Buffer.from(JSON.stringify({ version: 1, requestId: current.requestId,
-          task: { ...task, status: current.originalStatus }, sourceEmployeeId: current.sourceEmployeeId,
+          task: { ...task, status: handedStatus }, sourceEmployeeId: current.sourceEmployeeId,
           sourceSessionId: current.sourceSessionId, reason: current.reason, history, todos,
           ...(current.project ? { project: current.project } : {}),
           reassignmentHistory: [...earlierHandoffs, taskReassignmentActivity(current, Date.now())],
@@ -392,6 +413,8 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
     } catch (error) {
       // Re-read the durable state. A write may have succeeded before its projection failed.
       const saved: TrackedReassignment | null = readTaskReassignment(storage.userDataPath, value.taskId, true);
+      // The record (and its error) is deleted once a failed transfer returns: keep the reason in the log.
+      console.warn('[TaskReassignment] Transfer attempt failed for', value.requestId + ':', describeReassignmentFailure(error));
       if (!saved || saved.status === 'completed') throw error;
       const failures = (saved.failures ?? 0) + 1;
       const failed: TrackedReassignment = {
@@ -682,6 +705,10 @@ async function returnTaskReassignmentToSource(storage: FileStorageManager, value
 
   await notifyTaskHandoff(storage, value, 'returned');
   const file = taskReassignmentPath(storage.userDataPath, value.taskId);
+  // The receiver may still hold this request's staged copy or native fork (its abandon can be
+  // lost while it restarts). Retire the id so a retry starts a new transfer instead of reusing it.
+  fs.mkdirSync(returnedRequestsDirectory(storage.userDataPath), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(returnedRequestPath(storage.userDataPath, value.requestId), '', { mode: 0o600 });
   fs.rmSync(file + '.snapshot.gz', { force: true });
   fs.rmSync(file, { force: true });
   return true;

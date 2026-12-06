@@ -187,6 +187,10 @@ export function TaskReassignForm({ scope, taskId, currentEmployeeName, disabled 
         onCompleted?.();
       }
     } catch (failure) {
+      // A returned transfer's id is retired on the source: the next click starts a new one.
+      if (failure instanceof Error && failure.message.includes('returned to the original chat')) {
+        transfer.current = null; setPending(false); onPendingChange?.(false);
+      }
       show(failedOutcome('reassign', 'Reassign failed', failure));
     } finally {
       transferBusy.current = false;

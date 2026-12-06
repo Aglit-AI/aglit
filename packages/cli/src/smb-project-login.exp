@@ -6,11 +6,16 @@ if {[gets stdin password] != 64} { exit 1 }
 spawn -noecho /sbin/mount_smbfs -s -o sessionencrypt,soft,nosuid,nodev [lindex $argv 0] [lindex $argv 1]
 expect {
     -nocase -re {password[^:]*:} { send -- "$password\r" }
-    timeout { exit 1 }
-    eof { exit 1 }
+    timeout { puts stderr "mount_smbfs asked for no password"; exit 1 }
+    eof { puts stderr [string trim $expect_out(buffer)]; exit 1 }
 }
 unset password
 expect {
-    eof { exit [lindex [wait] 3] }
-    timeout { exit 1 }
+    eof {
+        # Hand mount_smbfs's own reason (it never echoes the password) to the caller.
+        set status [lindex [wait] 3]
+        if {$status != 0} { puts stderr [string trim $expect_out(buffer)] }
+        exit $status
+    }
+    timeout { puts stderr "mount_smbfs timed out"; exit 1 }
 }

@@ -8,7 +8,7 @@ export function reportUnexpectedDelegatedProjectError(projectId: string, error: 
   if (error instanceof ReassignmentProjectAccessError) {
     const cause = error.cause instanceof Error ? error.cause.message : undefined;
     const stage = cause === 'SSH tunnel request failed (HTTP 403)' ? 'ssh-open'
-      : cause === 'macOS could not mount the encrypted SMB share' ? 'encrypted-smb-mount'
+      : cause?.startsWith('macOS could not mount the encrypted SMB share') ? 'encrypted-smb-mount'
       : cause === 'Enter the Remote Access code in project Sync settings.' ? 'remote-access-verification'
       : 'project-access';
     console.error('[TaskTool] Delegated project verification failed', { projectId, stage, error });
