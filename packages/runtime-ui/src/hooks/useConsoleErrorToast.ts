@@ -85,6 +85,10 @@ export const useConsoleErrorToast = () => {
 
     // Also capture unhandled promise rejections
     const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
+      // A cancelled request (unmount, navigation, superseded stream) rejects with
+      // AbortError. That is expected teardown, not a failure worth a toast.
+      const reason = event.reason as { name?: unknown } | null | undefined;
+      if (reason && typeof reason === 'object' && reason.name === 'AbortError') return;
       const message = event.reason instanceof Error ? event.reason.message : String(event.reason);
 
       // Skip if already handled by console.error
