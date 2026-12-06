@@ -37,9 +37,10 @@ const uuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4
 const fail = (message: string, reason: 'state' | 'capacity' | 'task_identity' = 'state') =>
   Object.assign(Error(message), { status: 409, code: 'TASK_REASSIGNMENT_CONFLICT', reason });
 /** One bounded line with local paths removed: safe to keep in the receipt and logs. */
+const describeError = (error: Error) => (error.name && error.name !== 'Error' ? error.name + ': ' : '') + error.message.split('\n')[0];
+// Name the first cause too: a wrapped mount or SSH failure is otherwise only "Could not open ...".
 export const describeReassignmentFailure = (error: unknown) =>
-  (error instanceof Error ? (error.name && error.name !== 'Error' ? error.name + ': ' : '') + error.message : 'Unknown failure')
-    .split('\n')[0].replace(/(?:[A-Za-z]:\\|\/)(?:Users|home|private|var|tmp|Volumes)[^'"\n]*/g, '<path>').slice(0, 240);
+  (error instanceof Error ? describeError(error) + (error.cause instanceof Error ? ' (' + describeError(error.cause) + ')' : '') : 'Unknown failure').replace(/(?:[A-Za-z]:\\|\/)(?:Users|home|private|var|tmp|Volumes)[^'"\n]*/g, '<path>').slice(0, 240);
 async function noteIncomingFailure(file: string, operation: string, error: unknown) {
   try {
     const saved = readIncoming(file);
