@@ -289,7 +289,7 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
         const historySnapshot = snapshot.history;
         const binding = await withColdCodexHistoryHome(scope.originalCodexHome, async () => {
           const fork = await importCodexHistory(scope, historySnapshot, forkId(body.request_id));
-          const reader = createNativeImportReader(nativeHistoryExecutable(), scope.originalCodexHome);
+          const reader = createNativeImportReader(nativeHistoryExecutable(), scope.originalCodexHome, { handoff: true });
           try {
             await reader.initialize?.();
             await scope.assertCurrent();

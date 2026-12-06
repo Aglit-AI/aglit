@@ -14,7 +14,7 @@ export type NativeImportReader = {
   close(): Promise<void>;
 };
 /** Standalone original-device operator adapter; native composition can supply its retained owner instead. */
-export function createNativeImportReader(codex: string, home: string): NativeImportReader;
+export function createNativeImportReader(codex: string, home: string, options?: { handoff?: boolean }): NativeImportReader;
 /** Internal owner operation. A browser plan is never an authorization capability. */
 export function installOwnerPlan(options: {
   planPath: string;

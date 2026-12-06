@@ -59,7 +59,7 @@ function sourceHash(entry, root) {
   return digest.digest('hex');
 }
 
-function nativeReader(executable, home) {
+function nativeReader(executable, home, options = {}) {
   // The admitted owner supplies its existing executable/home. No credentials are copied.
   if (!path.isAbsolute(executable) || !fs.statSync(executable).isFile()) throw Error('Explicit native Codex executable required');
   const child = spawn(executable, ['app-server'], {
@@ -126,7 +126,8 @@ function nativeReader(executable, home) {
       if (closed || !['initialize', 'thread/list', 'thread/read', 'thread/resume', 'thread/items/list', 'thread/turns/list', 'thread/timeline/list'].includes(method)) throw Error('Unsupported native import operation');
       const id = ++sequence;
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { pending.delete(id); reject(Error('Native import verification timed out')); }, 15000);
+        const timeoutMs = method === 'thread/resume' && options.handoff === true ? 90_000 : 15_000;
+        const timer = setTimeout(() => { pending.delete(id); reject(Error(`Native import verification timed out (${method})`)); }, timeoutMs);
         pending.set(id, { resolve, reject, timer });
         child.stdin.write(JSON.stringify({ id, method, params }) + '\n');
       });
