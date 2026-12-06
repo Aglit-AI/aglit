@@ -44,9 +44,13 @@ export function startCustomerGuestMediaRelay(input: {
 }): {close(): Promise<void>} {
   if (net.isIP(input.guestIp) !== 4) throw Error('Private guest IPv4 address required');
   const sockets = new Set<net.Socket>();
-  let closed = false, port = 0, written = '', writtenAt = 0, writing: Promise<void> | undefined;
+  // One listener per advertised address: never a wildcard bind, so a public
+  // interface on the host never exposes the guest's TURN listener.
+  const listeners = new Map<string, {server: net.Server; port: number}>();
+  let closed = false, written = '', writtenAt = 0, writing: Promise<void> | undefined;
   let timer: NodeJS.Timeout | undefined;
-  const server = net.createServer(client => {
+
+  const forward = (client: net.Socket) => {
     if (closed || sockets.size >= MAX_CONNECTIONS * 2) { client.destroy(); return; }
     const guest = net.connect({host: input.guestIp, port: GUEST_TURN_PORT});
     for (const socket of [client, guest]) {
@@ -57,31 +61,49 @@ export function startCustomerGuestMediaRelay(input: {
     }
     client.pipe(guest);
     guest.pipe(client);
+  };
+
+  const listen = (address: string) => new Promise<void>(resolve => {
+    const server = net.createServer(forward);
+    server.once('error', () => { server.close(); resolve(); });
+    server.listen({port: 0, host: address, exclusive: true}, () => {
+      const bound = server.address();
+      if (closed || typeof bound !== 'object' || !bound) { server.close(); resolve(); return; }
+      server.removeAllListeners('error');
+      server.on('error', () => { /* Dropped on the next reconcile. */ });
+      listeners.set(address, {server, port: bound.port});
+      resolve();
+    });
   });
-  server.on('error', () => { /* Advertisement stops with the listener; streams keep their other routes. */ });
 
   const advertise = async () => {
-    if (closed || !port || writing) return;
-    const addresses = hostMediaRelayAddresses(input.guestIp);
-    const key = JSON.stringify({port, addresses});
+    const endpoints = [...listeners].map(([address, {port}]) => ({address, port}));
+    const key = JSON.stringify(endpoints);
     if (key === written && Date.now() - writtenAt < REWRITE_MS) return;
-    const record = Buffer.from(JSON.stringify({version: 1, port, addresses, expiresAt: Date.now() + VALIDITY_MS})).toString('base64');
+    const record = Buffer.from(JSON.stringify({version: 1, endpoints, expiresAt: Date.now() + VALIDITY_MS})).toString('base64');
     const command = `umask 077; mkdir -p "$HOME/.aglit-ai" && printf %s '${record}' | /usr/bin/base64 -D > "$HOME/.aglit-ai/host-media-relay.json.tmp" && mv -f "$HOME/.aglit-ai/host-media-relay.json.tmp" "$HOME/.aglit-ai/host-media-relay.json"`;
-    writing = runCustomerGuestCommand('ssh', [...input.ssh, input.destination, command], input.assertLive, input.signal, 30_000)
+    await runCustomerGuestCommand('ssh', [...input.ssh, input.destination, command], input.assertLive, input.signal, 30_000)
       .then(() => { written = key; writtenAt = Date.now(); })
-      .catch(() => { /* Retried on the next refresh. */ })
-      .finally(() => { writing = undefined; });
+      .catch(() => { /* Retried on the next refresh. */ });
+  };
+
+  // Re-bind when the host's LAN or tailnet addresses change, then re-advertise.
+  const reconcile = async () => {
+    if (closed || writing) return;
+    writing = (async () => {
+      const wanted = new Set(hostMediaRelayAddresses(input.guestIp));
+      for (const [address, {server}] of listeners) {
+        if (!wanted.has(address) || !server.listening) { listeners.delete(address); server.close(); }
+      }
+      for (const address of wanted) if (!listeners.has(address)) await listen(address);
+      if (!closed) await advertise();
+    })().finally(() => { writing = undefined; });
     await writing;
   };
 
-  server.listen({port: 0, host: '0.0.0.0'}, () => {
-    if (closed) return;
-    const address = server.address();
-    port = typeof address === 'object' && address ? address.port : 0;
-    void advertise();
-    timer = setInterval(() => void advertise(), REFRESH_MS);
-    timer.unref?.();
-  });
+  void reconcile();
+  timer = setInterval(() => void reconcile(), REFRESH_MS);
+  timer.unref?.();
   const onAbort = () => void close();
   input.signal.addEventListener('abort', onAbort, {once: true});
 
@@ -92,7 +114,9 @@ export function startCustomerGuestMediaRelay(input: {
     if (timer) clearInterval(timer);
     for (const socket of sockets) socket.destroy();
     sockets.clear();
-    await new Promise<void>(resolve => server.close(() => resolve()));
+    const servers = [...listeners.values()].map(({server}) => server);
+    listeners.clear();
+    await Promise.all(servers.map(server => new Promise<void>(resolve => server.close(() => resolve()))));
   };
   return Object.freeze({close});
 }
