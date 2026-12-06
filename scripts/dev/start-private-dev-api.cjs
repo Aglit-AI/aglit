@@ -377,6 +377,9 @@ async function start() {
   };
   // Set while no backend serves and the last replacement failed; shown in the 503.
   let lastFailure;
+  // Retries of a failed replacement while the previous backend keeps serving.
+  const STALE_RETRY_DELAYS_MS = [60_000, 180_000, 600_000];
+  let staleRetries = 0, staleRetryTimer;
   // One replacement at a time; edits during a replacement coalesce into one more.
   const requestReplace = reason => {
     pending = reason;
@@ -433,12 +436,27 @@ async function start() {
         // Keep the previous backend serving; a corrective edit retries. With no
         // backend at all, retry with backoff instead of leaving the port dark.
         if (!current) { pending ??= reason; await delay(Math.min(30_000, 2000 * 2 ** failures++)); }
+        // A failure that is not the source (the engine registry timing out under
+        // load) would otherwise leave Dev on old code until someone edits the API
+        // again. Retry a few times, spaced out, while the old backend serves.
+        else if (!pending && staleRetries < STALE_RETRY_DELAYS_MS.length) {
+          const retryReason = reason;
+          clearTimeout(staleRetryTimer);
+          staleRetryTimer = setTimeout(() => {
+            staleRetryTimer = undefined;
+            requestReplace(retryReason);
+          }, STALE_RETRY_DELAYS_MS[staleRetries++]);
+          staleRetryTimer.unref();
+        }
         continue;
       }
       if (shuttingDown) { stopBackend(next, stopReason); return; }
       current = next;
       next.ready = true;
       failures = 0;
+      staleRetries = 0;
+      clearTimeout(staleRetryTimer);
+      staleRetryTimer = undefined;
       lastFailure = undefined;
       for (const wake of waiters) wake();
       waiters = [];
@@ -587,6 +605,7 @@ async function start() {
     path.join(packageRoot, 'wrangler.toml'), path.join(packageRoot, 'wrangler.public-api.dev.toml')],
     {ignoreInitial: true, ignored: (p) => /\.(test|spec)\.[cm]?[jt]sx?$|[\\/]__tests__[\\/]/.test(p)});
   watcher.on('all', () => {
+    staleRetries = 0;
     lastSourceChangeAt = performance.now();
     sourceStaleSince ??= lastSourceChangeAt;
     if (!sourceTimer) scheduleSourceReplace();
