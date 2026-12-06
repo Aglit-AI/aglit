@@ -237,6 +237,8 @@ const isAssistantThoughtMessage = (message: SessionMessage | null | undefined): 
 
 const EXAMPLE_CAROUSEL_AUTO_SWIPE_INTERVAL_MS = 4200;
 const TIMELINE_OLDER_HISTORY_TRIGGER_PX = 72;
+// Idle time after a chat settles before fetching the next older page ahead of the reader.
+const TIMELINE_OLDER_HISTORY_PREFETCH_DELAY_MS = 900;
 // Mount only the newest rows. Older loaded rows are rebuilt synchronously, with
 // the reading position restored before paint, once the reader scrolls within
 // TIMELINE_ROW_REVEAL_TRIGGER_PX of the top, so there is no loading state or
@@ -4049,6 +4051,30 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   }, [effectiveHasOlderHistory, displayItems.length, session.id, rowWindowStart,
     session.sessionContext?.nextMessageCursor, session.sessionContext?.nextMessageOffset,
     session.sessionContext?.nextToolExecutionOffset, olderHistoryVersion]);
+  // Fetch the next older page in the background while loaded rows remain above
+  // the window, so scrolling up reveals rows that are already here instead of
+  // stopping at a loading row. Fetched pages prepend above the window's start
+  // key, so nothing visible moves. Mount-all mode (a restored mid-history
+  // position) keeps the anchored on-demand load instead.
+  useEffect(() => {
+    if (!effectiveHasOlderHistory || effectiveLoadingOlderHistory || olderHistoryLoadFailed ||
+        !canRequestOlderHistory || !displayItems.length || rowWindowStart >= TIMELINE_ROW_WINDOW) return;
+    const timer = window.setTimeout(() => {
+      if (document.visibilityState === 'hidden' || !initialViewportReadyRef.current ||
+          rowWindowRef.current.mountAll || olderHistoryLoadPendingRef.current ||
+          olderHistoryRestoreRef.current?.pending || !scrollContainerRef.current?.clientHeight) return;
+      if (!onLoadOlderHistory) {
+        requestTextTimelineLoadOlderHistory(sessionId);
+        return;
+      }
+      olderHistoryLoadPendingRef.current = true;
+      void Promise.resolve(onLoadOlderHistory()).catch(() => undefined).finally(() => {
+        olderHistoryLoadPendingRef.current = false;
+      });
+    }, TIMELINE_OLDER_HISTORY_PREFETCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [effectiveHasOlderHistory, effectiveLoadingOlderHistory, olderHistoryLoadFailed, canRequestOlderHistory,
+    displayItems.length, rowWindowStart, onLoadOlderHistory, requestTextTimelineLoadOlderHistory, sessionId]);
 
   const handleStreamPreviewOpen = useCallback(
     (streamId: string, frameTimestamp?: number | null) => {
@@ -4693,6 +4719,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           type="button"
           aria-label={t('chat.timeline.jumpToLatest')}
           title={t('chat.timeline.jumpToLatest')}
+          onMouseDown={event => event.preventDefault()}
           onClick={event => {
             const container = scrollContainerRef.current;
             if (!container) return;
@@ -4703,7 +4730,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             scrollToTimelineEnd('auto');
             updateJumpToLatestVisibility(container);
           }}
-          className="absolute bottom-0.5 left-1/2 z-20 inline-flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-slate-300/70 bg-white/90 text-slate-600 shadow-sm after:absolute after:-inset-1 after:rounded-full hover:bg-white hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 dark:border-slate-600/70 dark:bg-slate-900/90 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+          className="absolute inset-x-0 bottom-0.5 z-20 mx-auto inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-300/70 bg-white/90 text-slate-600 shadow-sm after:absolute after:-inset-1 after:rounded-full hover:bg-white hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 dark:border-slate-600/70 dark:bg-slate-900/90 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
         >
           <ArrowDown className="h-4 w-4" aria-hidden="true" />
         </button>

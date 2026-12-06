@@ -591,10 +591,12 @@ export function MobileAuthenticatedWebViewPage({
       min-width: 44px !important;
       min-height: 44px !important;
     }
+    /* The scale property composes with an element's own transform; a transform
+       here would drop centering translates and make tapped controls jump. */
     button:active, a:active, [role='button']:active {
       opacity: 0.82;
-      transform: scale(0.97);
-      transition: opacity 60ms linear, transform 60ms ease-out !important;
+      scale: 0.97;
+      transition: opacity 60ms linear, scale 60ms ease-out !important;
     }
   `;
   const startupTraceScript = mobileStartupTraceScript ? `${mobileStartupTraceScript}\n` : '';
