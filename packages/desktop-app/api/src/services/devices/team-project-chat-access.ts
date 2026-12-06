@@ -5,14 +5,15 @@ import { currentEnrollmentTeam } from '../remote/team-enrollment-trust';
 import { findSyncedProjectForDirectory } from './task-reassignment-project';
 
 /** A team member who is not the computer owner may start a chat only inside an enabled
- * synced project of this employee that belongs to the team this computer is enrolled in:
- * the same rule as the member project listing (get_team_projects). Personal projects and
- * any other folder stay owner-only. */
+ * synced project of this employee tagged with the team this computer is enrolled in (its
+ * personal team included): exactly the projects the member listing shows (get_team_projects
+ * lists folder.team_id === the enrolled team). Untagged projects and any other folder stay
+ * owner-only. */
 export async function isMemberTeamProjectDirectory(storage: FileStorageManager, employeeId: string, workingDirectory: unknown) {
   const directory = await resolveProjectDirectory(workingDirectory).catch(() => null);
   if (!directory) return false;
   const project = await findSyncedProjectForDirectory(storage, employeeId, directory).catch(() => undefined);
-  if (!project?.teamId || project.teamId.startsWith('personal:')) return false;
+  if (!project?.teamId) return false;
   const team = await currentEnrollmentTeam(storage, getLocalSessionDeviceId(), 'required').catch(() => null);
   return team?.teamId === project.teamId;
 }
