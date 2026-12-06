@@ -185,10 +185,16 @@ async function readOriginalAsk(scope: AskScope, signal: AbortSignal) {
 export function useNotificationOriginalAsk(scope: AskScope) {
   const { deviceId, employeeId, sessionId, taskId } = scope;
   const identity = useTaskQueryIdentity(deviceId);
-  return useQuery({
+  return useQuery<Awaited<ReturnType<typeof readOriginalAsk>>>({
     queryKey: ['notification-original-message', identity.key, deviceId, employeeId, sessionId, taskId],
     enabled: identity.ready && Boolean(deviceId && employeeId && sessionId),
-    staleTime: 60_000, retry: false, refetchOnWindowFocus: false,
+    // Cross-device reads can time out while a peer or relay is cold. Keep an
+    // unavailable result as data (agentName is still useful), but treat it as
+    // stale and read again shortly instead of caching the failure for a minute.
+    staleTime: query => query.state.data?.unavailable ? 0 : 60_000,
+    refetchInterval: query => query.state.data?.unavailable && !query.state.data.message &&
+      query.state.dataUpdateCount < 3 ? 2_000 * query.state.dataUpdateCount : false,
+    retry: false, refetchOnWindowFocus: false,
     queryFn: ({ signal }) => readOriginalAsk(scope, signal),
   });
 }
