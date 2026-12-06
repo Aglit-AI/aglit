@@ -1,5 +1,5 @@
 import type { DurableObjectState } from '@cloudflare/workers-types';
-import { TRANSFERRED_COMPUTER_ENROLLMENT, type TeamDefinition } from './team-access-catalog-shared';
+import { TRANSFERRED_COMPUTER_ENROLLMENT, type EnrollmentRetirementLookup, type TeamDefinition } from './team-access-catalog-shared';
 import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
 import { createHash } from 'node:crypto';
 import { isTeamInvitationUuid } from '@aglit-ai/types';
@@ -89,6 +89,28 @@ export class AccountTeamDirectory {
     return fingerprint !== undefined && !this.transfers.mayUseIdentity(deviceId, ownerId, fingerprint)
       ? TRANSFERRED_COMPUTER_ENROLLMENT : null;
   }
+
+  retiredEnrollments(identities: readonly EnrollmentRetirementLookup[]): (string | null)[] {
+    if (!identities.length) return [];
+    this.initialize();
+    const deviceIds = [...new Set(identities.map(identity => identity.deviceId))];
+    const rows = this.ctx.storage.sql.exec<{ device_id: string; team_id: string; owner_id: string }>(
+      `SELECT d.device_id,d.team_id,t.owner_id FROM account_retired_devices d JOIN account_retired_team_owners t ON t.team_id=d.team_id WHERE d.device_id IN (${deviceIds.map(() => '?').join(',')})`,
+      ...deviceIds);
+    const retired = new Map([...rows].map(row => [row.device_id, row]));
+    const pending: { identity: EnrollmentRetirementLookup; index: number }[] = [];
+    const retirements = identities.map((identity, index) => {
+      const row = retired.get(identity.deviceId);
+      if (row?.owner_id === identity.ownerUserId && row.team_id) return row.team_id;
+      pending.push({ identity, index });
+      return null;
+    });
+    this.transfers.mayUseIdentities(pending.map(entry => entry.identity)).forEach((allowed, index) => {
+      if (!allowed) retirements[pending[index].index] = TRANSFERRED_COMPUTER_ENROLLMENT;
+    });
+    return retirements;
+  }
+
   async run(operation: TeamDirectoryOperation): Promise<TeamDefinition[]> {
     const fields: Record<TeamDirectoryOperation['action'], string[]> = {
       login_personal: ['actor'], migrate_personal: ['actor', 'devices'], register_personal: ['actor', 'device'], retire: ['teamId', 'actor'], get: ['teamId'], device: ['deviceId'], email: ['email'], list: ['actor'],

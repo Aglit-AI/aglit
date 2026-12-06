@@ -1,5 +1,5 @@
 import type { DurableObjectState } from '@cloudflare/workers-types';
-import type { TeamDefinition } from './team-access-catalog-shared';
+import type { EnrollmentRetirementLookup, TeamDefinition } from './team-access-catalog-shared';
 import type { TeamDirectoryActor } from './account-team-directory';
 
 export type TransferReceipt = {
@@ -26,6 +26,9 @@ export type TransferDirectoryResult = { receipt: TransferReceipt | null } | { tr
 
 const PENDING_MS = 30 * 60 * 1000;
 const RECEIPT_MS = 24 * 60 * 60 * 1000;
+type EnrollmentOwner = { owner_id: string; fingerprint: string };
+const matchesEnrollmentOwner = (bound: EnrollmentOwner | undefined, ownerId: string, fingerprint?: string) =>
+  !bound || bound.owner_id === ownerId && (fingerprint === undefined || bound.fingerprint === fingerprint);
 const receipt = ({ requestId, deviceId, targetTeamId, recipientEmail, fingerprint, status }: Transfer): TransferReceipt =>
   ({ requestId, deviceId, targetTeamId, recipientEmail, fingerprint, status });
 
@@ -144,9 +147,20 @@ export class AccountComputerTransfers {
   }
 
   mayUseIdentity(deviceId: string, ownerId: string, fingerprint?: string): boolean {
-    const [bound] = [...this.database().exec<{ owner_id: string; fingerprint: string }>(
+    const [bound] = [...this.database().exec<EnrollmentOwner>(
       'SELECT owner_id,fingerprint FROM account_computer_transfer_owners WHERE device_id=?', deviceId)];
-    return !bound || bound.owner_id === ownerId && (fingerprint === undefined || bound.fingerprint === fingerprint);
+    return matchesEnrollmentOwner(bound, ownerId, fingerprint);
+  }
+
+  mayUseIdentities(identities: readonly EnrollmentRetirementLookup[]): boolean[] {
+    if (!identities.length) return [];
+    const deviceIds = [...new Set(identities.map(identity => identity.deviceId))];
+    const rows = this.database().exec<EnrollmentOwner & { device_id: string }>(
+      `SELECT device_id,owner_id,fingerprint FROM account_computer_transfer_owners WHERE device_id IN (${deviceIds.map(() => '?').join(',')})`,
+      ...deviceIds);
+    const owners = new Map([...rows].map(row => [row.device_id, row]));
+    return identities.map(({ deviceId, ownerUserId, publicKeyFingerprint }) =>
+      matchesEnrollmentOwner(owners.get(deviceId), ownerUserId, publicKeyFingerprint));
   }
 
   mayRegister(deviceId: string, ownerId: string, fingerprint?: string): boolean {
