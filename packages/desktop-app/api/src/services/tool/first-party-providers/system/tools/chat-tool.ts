@@ -35,6 +35,7 @@ import {
   hasSessionTimelineEntries,
   readRecentSessionTimelineEntries, subscribeToSessionTimelineChanges } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { resolveAgentProviderSettings } from '../../../../agent/agent-provider-settings';
+import { isStagedHandoffSession } from '../../../../devices/staged-handoff-session';
 import { TaskEmailRelayService } from '../../../../task/task-email-relay-service';
 import { clearSessionTerminalState } from '../../../../../runtime/desktop-conversation-lifecycle';
 import { randomUUID } from 'crypto';
@@ -4595,6 +4596,7 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   private sessionExists(sessionPath: string): boolean {
-    return fs.existsSync(sessionPath) && hasSessionTimelineEntries(sessionPath);
+    if (!fs.existsSync(sessionPath)) return false;
+    return hasSessionTimelineEntries(sessionPath) || isStagedHandoffSession(sessionPath);
   }
 }
