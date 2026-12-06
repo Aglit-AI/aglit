@@ -1333,7 +1333,7 @@ export class PushNotificationService {
     accessToken: string | null,
     payload: PushNotificationPayload,
     sensitivePayload?: Record<string, unknown>,
-    options?: { recipientEmails?: string[]; shouldDeliver?: () => boolean }
+    options?: { recipientEmails?: string[]; shouldDeliver?: () => boolean; excludeDeviceFingerprint?: string }
   ): Promise<PushNotificationDeliveryResult[]> {
     if (options?.shouldDeliver && !options.shouldDeliver()) return [];
     // This is the last shared boundary before simulator, web push, APNs and audit delivery.
@@ -1557,7 +1557,8 @@ export class PushNotificationService {
         for (const relayDevice of devices.filter(device => device.status === 'active')) {
           try {
             const trusted = await resolveTrustedNotificationRecipient(
-              this.storageManager, this.remoteSessionService, relayDevice, recipientEmails
+              this.storageManager, this.remoteSessionService, relayDevice, recipientEmails,
+              options?.excludeDeviceFingerprint
             );
             if (trusted) trustedDevices.push(trusted);
             else results.push({ deviceId: relayDevice.deviceId, success: false,

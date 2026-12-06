@@ -28,6 +28,7 @@ import { upsertMobileCachedConversation } from '../stores/mobile-home-resource-s
 import { reconcileNotificationChatTargetForSession } from '../utils/mobileNotificationChatTarget';
 import { shouldIgnoreRemoteSessionAuthEventForChat } from '../utils/mobileRemoteSessionAuthEvents';
 import { resolveTargetDeviceId } from '../utils/mobileRemoteSessionTarget';
+import { setOwnDeviceVerificationActive } from '../notifications/mobileSignInChallenge';
 import { deliverMobileEmployeeRouteTarget } from '../utils/mobileRemoteRouteChange';
 import {
   applyMobileWebViewRuntimeFailureRecovery,
@@ -1121,6 +1122,11 @@ export function useMobileChatWebViewBridge(props: any) {
         if (typeof onMobileSessionReplyResult === 'function') {
           onMobileSessionReplyResult(parsed);
         }
+        return;
+      }
+
+      if (parsed.type === 'deviceVerificationActive') {
+        setOwnDeviceVerificationActive(parsed.active === true);
         return;
       }
 

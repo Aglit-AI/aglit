@@ -64,7 +64,8 @@ export async function resolveTrustedNotificationRecipient(
   storage: FileStorageManager,
   remoteSessions: RemoteSessionService,
   relayDevice: RegisteredPushDevice,
-  allowedEmails: readonly string[]
+  allowedEmails: readonly string[],
+  excludeDeviceFingerprint?: string
 ): Promise<RegisteredPushDevice | null> {
   const userEmail = relayDevice.userEmail?.trim().toLowerCase();
   if (!userEmail || !allowedEmails.some(email => email.trim().toLowerCase() === userEmail)) {
@@ -84,5 +85,8 @@ export async function resolveTrustedNotificationRecipient(
       !session.encryptionPublicKey || session.userEmail.trim().toLowerCase() !== userEmail ||
       (session.expiresAt && (!Number.isFinite(Date.parse(session.expiresAt)) ||
         Date.parse(session.expiresAt) <= Date.now()))) return null;
+  // A sign-in code never goes to the device that is asking for it.
+  if (excludeDeviceFingerprint && (session.deviceFingerprint === excludeDeviceFingerprint ||
+      relayDevice.deviceFingerprint === excludeDeviceFingerprint)) return null;
   return { ...relayDevice, encryptionPublicKey: trusted.encryptionPublicKey };
 }

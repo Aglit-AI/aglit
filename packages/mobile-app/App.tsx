@@ -77,7 +77,7 @@ import { MobileAuthenticatedWebViewPage } from './components/pages/MobileAuthent
 import { MobileAdaptiveViewport } from './components/common/MobileAdaptiveViewport';
 import { MobileAppModal } from './components/common/MobileAppModal';
 import { MobileSignInCodeDialog } from './components/dialogs/MobileSignInCodeDialog';
-import { readMobileSignInChallenge, type MobileSignInChallenge } from './notifications/mobileSignInChallenge';
+import { readMobileSignInChallenge, isOwnDeviceVerificationActive, onOwnDeviceVerificationActive, type MobileSignInChallenge } from './notifications/mobileSignInChallenge';
 import { MobileLoginPage } from './components/pages/MobileLoginPage';
 import { MobileTeamInvitationPage } from './components/pages/MobileTeamInvitationPage';
 import { usePendingTeamInvitation } from './hooks/usePendingTeamInvitation';
@@ -508,7 +508,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   }, []);
   const showMobileSignInChallenge = useCallback((data: Record<string, unknown>, openedNotification = false) => {
     const challenge = readMobileSignInChallenge(data, nativeSessionScopeRef.current.accountId);
-    if (!challenge) return;
+    // This phone is the one asking to sign in: its own code belongs on another device.
+    if (!challenge || isOwnDeviceVerificationActive()) return;
     setMobileSignInChallenge(current => {
       if (current?.userEmail === challenge.userEmail && Date.parse(current.expiresAt) > Date.now()) {
         if (!openedNotification || current.challengeId === challenge.challengeId) return current;
@@ -516,6 +517,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       return challenge;
     });
   }, []);
+  useEffect(() => onOwnDeviceVerificationActive(active => {
+    if (active) setMobileSignInChallenge(null);
+  }), []);
   const notificationResponsesInFlightRef = useRef(new Set<string>());
   const activeRemoteDeviceId = useMobileRemoteSelectionStore(state => state.selectedDeviceId);
   const setActiveRemoteDeviceId = useMobileRemoteSelectionStore(state => state.setSelectedDeviceId);
