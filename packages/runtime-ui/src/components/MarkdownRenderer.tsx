@@ -1,6 +1,7 @@
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
 import {
+  Children,
   type CSSProperties,
   type ReactNode,
   memo,
@@ -38,7 +39,7 @@ import { FilePreviewSurface } from './chat/shared/FilePreviewSurface';
 import { navigateEmployeeChatLink } from './employeeChatLinkNavigation';
 import { LocalFileLink, parseLocalFileLink } from './LocalFileLink';
 import { cn } from './layouts/typography';
-import { getSessionMediaIdentity, getSessionMediaLinkKind } from './markdownMediaIdentity';
+import { getSessionMediaIdentity, getSessionMediaLinkKind, isSessionImageLink } from './markdownMediaIdentity';
 import { ExpandableSecureImage, ExpandableSecureVideo } from './shared/ExpandableSecureMedia';
 import { isAnySessionAssetUri, SecureAudio } from './shared/SecureMedia';
 
@@ -863,6 +864,28 @@ const MarkdownRendererInner = ({
             <SessionMediaLink href={href} kind={sessionMediaKind} className={className}>
               {children}
             </SessionMediaLink>
+          );
+        }
+        const inlineImageSrc = href && isSessionImageLink(href) &&
+          !excludedInlineMedia.has(getSessionMediaIdentity(href))
+          ? resolveImageSrc(href) : undefined;
+        if (inlineImageSrc) {
+          const label = Children.toArray(children)
+            .filter((child): child is string | number => typeof child === 'string' || typeof child === 'number')
+            .join('').trim() || undefined;
+          // Keep the link text so a sentence still reads, then show the image.
+          return (
+            <>
+              {children}
+              <ExpandableSecureImage
+                src={inlineImageSrc}
+                alt={label}
+                dialogTitle={label || 'Image'}
+                title={label}
+                className={cn('block max-w-full h-auto rounded-lg my-2', className)}
+                loading="lazy"
+              />
+            </>
           );
         }
         if (href && isSessionAssetLink(href)) {

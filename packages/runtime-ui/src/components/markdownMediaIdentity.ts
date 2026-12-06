@@ -2,6 +2,14 @@
 const SESSION_ASSET_SCHEME_PATTERN = /^aglit-ai(?:-[a-z]+)?:\/\/session\//i;
 const SESSION_VIDEO_LINK_PATTERN = /\.(?:m4v|mov|mp4|ogv|webm)(?:[?#]|$)/i;
 const SESSION_AUDIO_LINK_PATTERN = /\.(?:aac|flac|m4a|mp3|oga|ogg|wav)(?:[?#]|$)/i;
+const SESSION_IMAGE_LINK_PATTERN = /\.(?:avif|gif|jpe?g|png|webp)(?:[?#]|$)/i;
+
+// A link to a session image asset renders as the image itself, so agents'
+// "[Screenshot](/session-assets/...png)" links show what they saw.
+export const isSessionImageLink = (href: string | undefined): boolean =>
+  Boolean(href) &&
+  (SESSION_ASSET_SCHEME_PATTERN.test(href!) || href!.includes('/session-assets/')) &&
+  SESSION_IMAGE_LINK_PATTERN.test(href!);
 
 export const getSessionMediaIdentity = (href: string): string => {
   const trimmed = href.trim();
@@ -39,8 +47,9 @@ export const getSessionMediaIdentitiesFromMarkdown = (content: string): Set<stri
   const markdownTargetPattern = /(!?)\[[^\]\n]*\]\(\s*<?([^\s)>]+)>?(?:\s+["'][^"']*["'])?\s*\)/g;
   for (const match of renderedContent.matchAll(markdownTargetPattern)) {
     const href = match[2]?.trim();
-    // Images render inline regardless of extension; ordinary image links do not.
-    if (href && (match[1] === '!' || getSessionMediaLinkKind(href))) {
+    // Images render inline regardless of extension; links render inline when
+    // they point at session video, audio or image assets.
+    if (href && (match[1] === '!' || getSessionMediaLinkKind(href) || isSessionImageLink(href))) {
       identities.add(getSessionMediaIdentity(href));
     }
   }

@@ -35,7 +35,7 @@ export interface OpenAppInfo {
 
 // Native final answers prepare the result for review.
 const FINALIZE_MESSAGE_DESCRIPTION =
-  'Before a native final answer, check saved todos. Continue unfinished work; keep blocked work open. If a concrete user answer or user-only action is required, call native request_user_input and await it before finalizing; a final message saying blocked does not create Needs input. Continue independent work. Unblock yourself first; for blockers that clear on their own, call p1_system action="wait" with until instead of re-checking. Never cancel work merely to reply. Attach useful evidence. Shape the final answer for a reviewer who decides from a phone whether the work is right: start with one line saying the outcome (done, partly done, or blocked), then a short "Check:" list of what the reviewer should look at, matching each completed todo, and name anything left open or unverified. Keep it brief; do not repeat tool output. Proof belongs on each todo: mark it done with the screenshot, screen recording or audio that shows the real result (the review screen shows it next to that todo).';
+  'Before a native final answer, check saved todos. Continue unfinished work; keep blocked work open. If a concrete user answer or user-only action is required, call native request_user_input and await it before finalizing; a final message saying blocked does not create Needs input. Continue independent work. Unblock yourself first; for blockers that clear on their own, call p1_system action="wait" with until instead of re-checking. Never cancel work merely to reply. Attach useful evidence. Shape the final answer for a reviewer who decides from a phone whether the work is right: start with one line saying the outcome (done, partly done, or blocked), then a short "Check:" list of what the reviewer should look at, matching each completed todo, and name anything left open or unverified. Show the key result inline as an image (![caption](<returned session asset>)) so the reviewer sees it without opening anything. Keep it brief; do not repeat tool output. Proof belongs on each todo: mark it done with the screenshot, screen recording or audio that shows the real result (the review screen shows it next to that todo).';
 const FINALIZE_MESSAGE_DESCRIPTION_COMPACT = FINALIZE_MESSAGE_DESCRIPTION;
 
 // Shared memory guideline description
@@ -64,7 +64,14 @@ export const BROWSER_SESSION_CLEANUP_GUIDANCE =
   'BROWSER SESSION HOUSEKEEPING: Periodically during long browser tasks, at phase transitions and before finishing, use the documented native browser inventory to review how many tabs this session created and which remain needed. Reuse existing session tabs. Close exact handles only for temporary tabs this session created that are no longer needed; verify closure in a fresh inventory. A tab being visible, grouped, or claimed is not proof this session created it. Preserve user/pre-existing tabs, other sessions, unsaved work, pending approvals or sign-ins, active transfers, and explicit handoffs/deliverables. Use the native harness inventory and close APIs; never kill Chrome or bypass ownership through shell/CDP. No fixed tab quota or timer is required; if ownership is uncertain, leave the tab open.';
 
 const ARTIFACT_HANDOFF_GUIDANCE =
-  'Include a useful preview or link to the verified deliverable when available.';
+  'SHOW, DON\'T TELL: The user follows your work by looking at it, often on a phone. Be as visual as possible. ' +
+  'Whenever an image matters (a screenshot you captured or inspected, a stream frame, an image you generated or edited, ' +
+  'a chart, a page or app you changed, or an attached image you are acting on), put it in your chat messages inline with ' +
+  'Markdown image syntax: ![short caption](<sessionAssetUri or /session-assets/ path a tool returned>). Never show it as a ' +
+  'plain link or a computer path. Do this in progress updates while you work, not only in the final answer: show what you ' +
+  'are looking at when it drives a decision, and before and after for every visual change. Pick the few images that tell ' +
+  'the story rather than every capture. Use only asset URIs that tools returned; never invent or guess one. In spoken ' +
+  'replies, describe the image instead. Include a useful preview or link to the verified deliverable when available.';
 
 export const resolveOsLabel = (platform: NodeJS.Platform = process.platform): string => {
   switch (platform) {
