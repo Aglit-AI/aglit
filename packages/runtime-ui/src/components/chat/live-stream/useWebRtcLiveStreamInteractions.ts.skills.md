@@ -50,13 +50,12 @@ sequenceDiagram
 
 ### Take control boots the previous holder
 
-Take control is not only an input hand-off. The host sends `inputControlRevoked` naming the viewer
-session that held control (or, while the seat is reserved for an account, that account's viewers),
-drops it from the connected list and ignores its later packets. That viewer closes its stream session
-and stays disconnected, even when it is the same account in another tab or on the phone, so no old
-viewer keeps watching under a stale "<email> is controlling this desktop" banner. Its Reconnect
-button opens a new viewer session that takes control back. The direct WebRTC host's collaboration
-room sends the same notice.
+Take control is not only an input hand-off. The direct WebRTC host's collaboration room sends
+`inputControlRevoked` to the viewer that held control, drops it from the room and ignores its later
+packets. That viewer ends its stream session (it is never parked for reuse) and stays disconnected,
+even when it is the same account in another tab or on the phone, so no old viewer keeps watching
+under a stale "<email> is controlling this desktop" banner. Its Reconnect button opens a new viewer
+session that takes control back. Cloudflare Realtime is not used in Dev or Staging and has no boot.
 
 ## Ordering invariants
 - Reliable click, type, clipboard, and key actions remain serialized for one explicit stream target across the viewer fallback, host connection, and runtime dispatch layers.

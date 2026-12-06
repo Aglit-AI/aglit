@@ -167,19 +167,6 @@ export type RemoteDesktopInputControlState = {
   ownerViewerSessionId: string | null;
 };
 
-/**
- * Sent on the shared input channel when another viewer takes control. The viewer named
- * by viewerSessionId was booted: it must close its stream session, not keep watching.
- * Reconnecting creates a new viewer session, which may take control back.
- */
-export type RemoteDesktopInputControlRevoked = {
-  type: 'inputControlRevoked';
-  protocolVersion: 2;
-  viewerSessionId: string;
-  takenByEmail?: string;
-  sentAt: number;
-};
-
 export type RemoteDesktopInputControlReady = {
   type: 'inputControlReady';
   protocolVersion: 2;
