@@ -36,7 +36,7 @@
     "@aglit-ai/sdk": "workspace:*",
     "@aglit-ai/shared-ui": "workspace:*",
     "@aglit-ai/types": "workspace:*",
-    "@anthropic-ai/claude-code": "^2.1.241",
+    "@anthropic-ai/claude-code": "^2.1.332",
     "@cartesia/cartesia-js": "^3.0.0",
     "@electron/asar": "^4.3.0",
     "@excalidraw/excalidraw": "^0.18.0",
