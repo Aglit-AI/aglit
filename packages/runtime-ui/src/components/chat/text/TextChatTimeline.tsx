@@ -3915,6 +3915,22 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       getChatCardKind(messageData) === 'thought' && followingItem
         ? Math.max(0, followingItem.timestamp.getTime() - item.timestamp.getTime())
         : null;
+    // Tools used in this activity segment: the chain's own tools, or the
+    // session's tool executions inside the segment when the chain has none.
+    let compactReasoningToolCount: number | null = null;
+    if (compactReasoningDurationMs !== null && followingItem) {
+      const chain = messageData.__assistantChain?.length ? messageData.__assistantChain : [messageData];
+      const chainTools = chain.reduce(
+        (total, entry) => total + (Array.isArray(entry?.tools) ? entry.tools.length : 0), 0);
+      const start = item.timestamp.getTime();
+      const end = followingItem.timestamp.getTime();
+      const segmentTools = chainTools > 0 ? 0 : stableToolExecutions.filter(tool => {
+        if (isUserTimelineExecution(tool)) return false;
+        const timestamp = resolveToolTimelineTimestamp(tool);
+        return Number.isFinite(timestamp) && timestamp >= start && timestamp < end;
+      }).length;
+      compactReasoningToolCount = Math.max(chainTools, segmentTools);
+    }
 
     return (
       <>
@@ -3936,6 +3952,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           wasSessionManuallyStopped={wasSessionManuallyStopped}
           truncateToOneLine={shouldTruncate}
           compactReasoningDurationMs={compactReasoningDurationMs}
+          compactReasoningToolCount={compactReasoningToolCount}
           agentName={itemAgentName}
           pendingToolApproval={pendingToolApproval}
           approvingToolId={approvingToolId}

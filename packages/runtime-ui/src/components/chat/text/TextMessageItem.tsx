@@ -18,8 +18,10 @@ import type {
 import {
   Box,
   CalendarClock,
+  ChevronRight,
   CircleAlert,
   CheckCircle2,
+  ListChecks,
   FileText,
   ImageIcon,
   Music,
@@ -584,6 +586,8 @@ interface MessageItemProps {
   wasSessionManuallyStopped: boolean;
   truncateToOneLine?: boolean;
   compactReasoningDurationMs?: number | null;
+  /** Tools used during the compact activity segment, shown beside its duration. */
+  compactReasoningToolCount?: number | null;
   agentName?: string | null;
   pendingToolApproval?: SessionPausedAction | null;
   approvingToolId?: string | null;
@@ -907,6 +911,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
   wasSessionManuallyStopped,
   truncateToOneLine = false,
   compactReasoningDurationMs = null,
+  compactReasoningToolCount = null,
   agentName,
   pendingToolApproval,
   approvingToolId,
@@ -1275,13 +1280,23 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
         >
           <button
             type="button"
-            title="Duration of this activity segment; starting the assistant and waiting for a response can take additional time."
-            className="text-[11px] leading-4 text-neutral-500 underline decoration-neutral-400 underline-offset-2 transition-colors hover:text-neutral-700"
+            title="Open this activity. The duration covers this segment; starting the assistant and waiting for a response can take additional time."
+            className="group/worked -ml-1.5 inline-flex max-w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs leading-4 text-neutral-500 transition-colors hover:bg-neutral-500/10 hover:text-neutral-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-500 dark:text-neutral-400 dark:hover:text-neutral-100"
             onClick={() =>
               onAssistantCardClick(assistantMessageKey, message as AssistantChainMessage)
             }
           >
-            Worked for {formatWorkedDuration(compactReasoningDurationMs)}
+            <ListChecks className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">
+              Worked for {formatWorkedDuration(compactReasoningDurationMs)}
+              {compactReasoningToolCount
+                ? ` · used ${compactReasoningToolCount} ${compactReasoningToolCount === 1 ? 'tool' : 'tools'}`
+                : ''}
+            </span>
+            <ChevronRight
+              className="h-3.5 w-3.5 shrink-0 opacity-70 transition-transform group-hover/worked:translate-x-0.5"
+              aria-hidden="true"
+            />
           </button>
         </div>
       </div>
