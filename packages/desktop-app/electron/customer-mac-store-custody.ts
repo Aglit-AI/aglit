@@ -27,6 +27,7 @@ import {customerCliBootstrapResource} from './customer-cli-bootstrap';
 import {parseCustomerCliBootstrap,type CustomerCliBootstrap} from '../../host-setup-shared/src/contracts/customer-cli-bootstrap.cjs';
 import type {OriginalDesktopSourceGuest} from '../controller-support/customer-desktop-source-receiver';
 import {VmUserFacingError} from './vm-error-chain';
+import {startCustomerGuestMediaRelay} from '../controller-support/customer-guest-media-relay';
 const denied=()=>Error('Original sandboxed mini computer custody required');
 /** App Store custody owns an actual container VM and the original enrolled SSH
  * transport. It does not adapt Developer ID host/launchd or update capabilities. */
@@ -36,6 +37,8 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   private issued?:{record:Readonly<MacStoreGuestRecord>;enrollment:Readonly<NativeCustomerGuestEnrollment>};
   private readonly subscriptions=new Set<{enrollment:Readonly<NativeCustomerGuestEnrollment>;revoke:()=>void}>();
   private readonly transports=new Map<string,{close():Promise<void>}>();
+  // Viewers cannot reach the NAT'd guest's TURN listener; forward to it from this host.
+  private readonly mediaRelays=new Map<string,{close():Promise<void>}>();
   private readonly configurations=new Map<string,{state:'installed'|'bootstrapping'|'waiting-for-login'|'ready'|'error';employeeId?:string}>();
   private progress?:{vmId:string;phase:string;downloadedBytes?:number};private creating=false;
   private issuing?:Promise<Readonly<NativeCustomerGuestEnrollment>>;
@@ -321,6 +324,7 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
       if(!await this.deps.configurationComplete(enrollment))await installCustomerGuestApp(enrollment.options.vmId,enrollment.artifact,enrollment.publisherTeamId,ssh,destination,()=>this.assertLive(enrollment),signal,enrollment.options.guestApiPort);
       else await resumeCustomerGuestApp(enrollment.options.vmId,enrollment.artifact,enrollment.publisherTeamId,ssh,destination,()=>this.assertLive(enrollment),signal,enrollment.options.guestApiPort);
     }
+    await this.startMediaRelay(enrollment,ssh,destination,signal);
     // Direct Desktop VMs finish their account and provider setup in the guest.
     if(this.admission.mode==='desktop')return;
     if(!this.deps.startLocalBootstrap)throw Error('Native model bootstrap is unavailable');
@@ -333,8 +337,13 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
       }).catch(error=>{if(this.transports.get(enrollment.revision)===transport)this.configurations.set(enrollment.revision,{state:'error'});throw error});
     }catch(error){await transport.close();throw error}
   }
+  private async startMediaRelay(enrollment:Readonly<NativeCustomerGuestEnrollment>,ssh:readonly string[],destination:string,signal:AbortSignal){
+    await this.mediaRelays.get(enrollment.revision)?.close();this.mediaRelays.delete(enrollment.revision);
+    try{this.mediaRelays.set(enrollment.revision,startCustomerGuestMediaRelay({guestIp:destination.slice(destination.indexOf('@')+1),ssh,destination,assertLive:()=>this.assertLive(enrollment),signal}))}
+    catch{/* Streams keep their other ICE routes. */}
+  }
   async stop(enrollment:Readonly<NativeCustomerGuestEnrollment>,_ssh:readonly string[],_destination:string){
-    const held=this.issued;if(!held||JSON.stringify(held.enrollment)!==JSON.stringify(enrollment))throw denied();const transport=this.transports.get(enrollment.revision);await transport?.close();this.transports.delete(enrollment.revision);if(this.developmentGuest?.enrollment.revision===enrollment.revision)this.developmentGuest=undefined;
+    const held=this.issued;if(!held||JSON.stringify(held.enrollment)!==JSON.stringify(enrollment))throw denied();await this.mediaRelays.get(enrollment.revision)?.close();this.mediaRelays.delete(enrollment.revision);const transport=this.transports.get(enrollment.revision);await transport?.close();this.transports.delete(enrollment.revision);if(this.developmentGuest?.enrollment.revision===enrollment.revision)this.developmentGuest=undefined;
   }
   async desktopSsh() {
     if (this.admission.mode !== 'desktop' || !this.issued) throw denied();
@@ -403,11 +412,13 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
     await this.cancelFactorySetup();
     for(const item of this.subscriptions)item.revoke();this.subscriptions.clear();
     for(const transport of this.transports.values())await transport.close();this.transports.clear();
+    for(const relay of this.mediaRelays.values())await relay.close();this.mediaRelays.clear();
     await this.consumer.deleteComputer();
     this.issued=undefined;this.developmentGuest=undefined;this.configurations.clear();this.artifactStamp=undefined;this.artifactReference=undefined;
     await this.deps.storage.put('customer-mac-store-guest-v1','guest-artifact',null);
   }
   async dispose(){if(this.closed)return;this.closed=true;this.developmentGuest=undefined;this.cancellation.abort();for(const item of this.subscriptions)item.revoke();this.subscriptions.clear();
     await this.issuing?.catch(()=>undefined);
-    for(const transport of this.transports.values())await transport.close();this.transports.clear();await this.consumer.dispose()}
+    for(const transport of this.transports.values())await transport.close();this.transports.clear();
+    for(const relay of this.mediaRelays.values())await relay.close();this.mediaRelays.clear();await this.consumer.dispose()}
 }

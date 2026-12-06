@@ -3,6 +3,7 @@ import { readInstalledEmployeeIdentity } from '@aglit-ai/runtime-api/node/identi
 import { startClientKeyRevocationRetries } from './device-trust-revocation';
 import { RemoteSessionService } from './remote-session-service';
 import { startRemoteDesktopTurnProcess } from './remote-desktop-turn-process';
+import { readHostMediaRelayTurnUrls } from './host-media-relay';
 import { remoteDeviceRegistrationSignature } from '@aglit-ai/types/device-registration';
 import { GENERATED_PUBLIC_API_ROUTE_SPECS } from '@aglit-ai/public-api-client/generated-routes';
 import { resolveDevelopmentSquadRoutingDeviceId } from './development-squad-routing-identity';
@@ -7682,7 +7683,12 @@ export class RemoteAccessService extends EventEmitter {
       if (this.remoteDesktopTurnSessions.get(sessionId) === expiresAt) this.remoteDesktopTurnSessions.delete(sessionId);
       return null;
     }
-    return { urls: [`turn:${endpoint}?transport=udp`, `turn:${endpoint}?transport=tcp`], ...credentials };
+    // A NAT'd VM guest's own address is unreachable for viewers; Aglit Host's forwarder
+    // reaches the same TURN server from the physical host's LAN and tailnet addresses.
+    return {
+      urls: [`turn:${endpoint}?transport=udp`, `turn:${endpoint}?transport=tcp`, ...readHostMediaRelayTurnUrls()],
+      ...credentials,
+    };
   }
 
   public async permitRemoteDesktopTurnHostCandidate(sessionId: string, candidate: string): Promise<void> {
