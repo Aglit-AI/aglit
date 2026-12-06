@@ -3070,10 +3070,18 @@ this.notifyTaskCreated(
       receiverProblem = text.replace(/\s+/g, ' ').trim().slice(0, 300) || 'refused';
     }
     // A task that already ended on the receiving computer keeps that result here too.
-    const remote = (receiverProblem ? undefined : forwarded?._meta as { result?: { alreadyClosed?: unknown;
-      task?: { resolution?: unknown; resolutionNote?: unknown } } } | undefined)?.result;
-    const adopted = remote?.alreadyClosed === true && typeof remote.task?.resolution === 'string' &&
-      remote.task.resolution !== 'cancelled' ? remote.task : undefined;
+    const remote = (receiverProblem ? undefined : forwarded?._meta as { result?: { success?: unknown; action?: unknown;
+      taskId?: unknown; alreadyClosed?: unknown; resolvedOriginalRecord?: unknown;
+      task?: { id?: unknown; status?: unknown; resolution?: unknown; resolutionNote?: unknown } } } | undefined)?.result;
+    const ownerTask = remote?.success === true && remote.action === 'update' && remote.task?.id === task.id &&
+      (remote.task.status === 'completed' || remote.task.status === 'cancelled') ? remote.task : undefined;
+    const ownerTaskMissing = remote?.success === true && remote.action === 'update' && remote.taskId === task.id &&
+      remote.resolvedOriginalRecord === true;
+    if (!receiverProblem && !ownerTask && !ownerTaskMissing) {
+      receiverProblem = 'the receiving computer did not return a terminal receipt for this task';
+    }
+    const adopted = remote?.alreadyClosed === true && typeof ownerTask?.resolution === 'string' &&
+      ownerTask.resolution !== 'cancelled' ? ownerTask : undefined;
     const source = await this.taskService.getTaskForLifecycle(task.id);
     if (source && source.status !== 'completed' && source.status !== 'cancelled') {
       await this.taskService.updateTask(task.id, { status: 'completed', nextRunAt: null,
@@ -3279,14 +3287,19 @@ this.notifyTaskCreated(
     }
     const { run } = detail;
     const runEmployeeId = extractTaskRunEmployeeId(run) ?? getConfiguredTaskEmployeeId(task);
-    const durable = await container.resolve(DurableTaskRuntimeStore).get(runId);
+    const durableRun = await container.resolve(DurableTaskRuntimeStore).get(runId);
+    const durable = durableRun?.taskId === task.id ? durableRun : undefined;
+    const staleCancellation = durable?.state === 'cancelled' &&
+      (run.status === 'pending' || run.status === 'running');
+    const finishedAt = staleCancellation && durable.finishedAt !== null
+      ? new Date(durable.finishedAt).toISOString() : run.finishedAt;
     const activity = await readTaskRunActivity({
       taskId: task.id,
       employeeId: runEmployeeId,
       sessionId: typeof run.chatSessionId === 'string' ? run.chatSessionId : undefined,
       startedAt: run.startedAt,
-      finishedAt: run.finishedAt,
-      waitReason: durable?.taskId === task.id ? durable.waitReason : undefined,
+      finishedAt,
+      waitReason: durable?.waitReason,
       history: container.resolve(ChatHistoryService),
       hasProviderOwner: hasProviderInvocationOwnerForSession,
     });
@@ -3304,14 +3317,15 @@ this.notifyTaskCreated(
       run: {
         id: run.id,
         taskId: run.taskId,
-        status: run.status,
+        status: staleCancellation ? 'cancelled' : run.status,
         startedAt: run.startedAt,
-        ...(run.finishedAt ? { finishedAt: run.finishedAt } : {}),
+        ...(finishedAt ? { finishedAt } : {}),
         ...(run.chatSessionId ? { chatSessionId: run.chatSessionId } : {}),
-        ...(run.summary ? { summary: run.summary.slice(0, 1200) } : {}),
+        ...(staleCancellation ? { summary: 'Task run was cancelled.' }
+          : run.summary ? { summary: run.summary.slice(0, 1200) } : {}),
         ...(run.errorDetails ? { errorDetails: run.errorDetails.slice(0, 1200) } : {}),
       },
-      ...(durable?.taskId === task.id
+      ...(durable
         ? {
             durable_state: {
               status: durable.state,
