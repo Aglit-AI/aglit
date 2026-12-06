@@ -1247,6 +1247,20 @@ export interface GeneratedPublicApiRoutes {
   "ciphertext": string;
 };
   };
+  '/remote-access/api/webrtc/turn-credentials': {
+    input: {
+  "deviceId": string;
+};
+    output: {
+  "iceServers": {
+  "urls": string[];
+  "username": string;
+  "credential": string;
+}[];
+  "ttlSeconds"?: number;
+  "configured": boolean;
+};
+  };
   '/users/me/remote-pipeline-devices': {
     input: {};
     output: components['schemas']['RemotePipelineCatalog'];
@@ -2665,6 +2679,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
   },
   '/remote-access/api/pipelines': {
     pathTemplate: '/remote-access/api/pipelines',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/remote-access/api/webrtc/turn-credentials': {
+    pathTemplate: '/remote-access/api/webrtc/turn-credentials',
     method: 'GET',
     methods: ["GET"],
     target: 'root',

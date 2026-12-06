@@ -142,6 +142,7 @@ export const PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG = {
     'POST /auth/web-handoff/redeem',
     'GET /health',
     'GET /remote-access/api/pipelines',
+    'GET /remote-access/api/webrtc/turn-credentials',
     // The consolidated remote authorization middleware terminates these signed requests.
     'GET /remote-access/api/teams/:teamId/invite-link',
     'POST /remote-access/api/teams/:teamId/invite-link',
