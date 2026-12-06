@@ -44,8 +44,10 @@ export const describeReassignmentFailure = (error: unknown) =>
 async function noteIncomingFailure(file: string, operation: string, error: unknown) {
   try {
     const saved = readIncoming(file);
-    if (!saved || saved.status === 'activated' || saved.status === 'abandoned') return;
     const lastError = describeReassignmentFailure(error);
+    // A refusal before anything is stored (a first stage) was otherwise silent on this computer.
+    if (!saved) { console.warn('[TaskReassignment] Incoming', operation, 'refused for', path.basename(file, '.json') + ':', lastError); return; }
+    if (saved.status === 'activated' || saved.status === 'abandoned') return;
     await replaceJsonFileDurably(file, JSON.stringify({ ...saved, lastError, lastErrorAt: Date.now(),
       lastErrorOperation: operation, failures: (saved.failures ?? 0) + 1 }));
     console.warn('[TaskReassignment] Incoming', operation, 'failed for', saved.requestId, '(attempt', (saved.failures ?? 0) + 1 + '):', lastError);

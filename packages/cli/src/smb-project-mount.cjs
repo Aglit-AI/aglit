@@ -24,11 +24,12 @@ async function respondingDevice(directory, { list = false } = {}) {
   try { return await Promise.race([check, timeout]); } finally { clearTimeout(timer); }
 }
 
-// `//user@127.0.0.1:PORT/share on /private/var/.../aglit-smb-XXXX (smbfs, ...)`
+// `//user@HOST:PORT/share on /private/var/.../aglit-smb-XXXX (smbfs, ...)`, where HOST is
+// 127.0.0.1 (older mounts) or a per-session aglit-project-<hex>.localhost alias.
 function parseProjectMounts(mountOutput) {
   const mounts = [];
   for (const line of String(mountOutput).split('\n')) {
-    const match = line.match(/^\/\/[^@\s]+@127\.0\.0\.1:(\d+)\/\S* on (\/.*\/aglit-smb-[^/\s]+) \(smbfs\b/);
+    const match = line.match(/^\/\/[^@\s]+@(?:127\.0\.0\.1|aglit-project-[0-9a-f]{16}\.localhost):(\d+)\/\S* on (\/.*\/aglit-smb-[^/\s]+) \(smbfs\b/);
     if (match) mounts.push({ port: Number(match[1]), directory: match[2] });
   }
   return mounts;
@@ -142,23 +143,34 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
       closed.then(() => false),
     ]);
     if (!ready) throw Error('The private SMB forward could not start');
-    const target = '//' + encodeURIComponent(user) + '@127.0.0.1:' + port + '/' + encodeURIComponent(share);
+    // macOS reuses a live SMB session to the same user@host and ignores the port, so a second
+    // mount of this share (Dev beside Staging, or a remount beside a dead session) would log in
+    // to the old server with the new password: "Authentication error". A per-session loopback
+    // name (*.localhost resolves to 127.0.0.1, as on Windows) keeps every mount's session its own.
+    const host = 'aglit-project-' + require('node:crypto').randomBytes(8).toString('hex') + '.localhost';
+    const target = '//' + encodeURIComponent(user) + '@' + host + ':' + port + '/' + encodeURIComponent(share);
     if (secretFile) {
       const password = await fs.readFile(secretFile, 'utf8');
       if (!/^[a-f0-9]{64}$/.test(password)) throw Error('Invalid private project credential');
       await fs.unlink(secretFile);
       mount = spawn('/usr/bin/expect', ['-f', path.join(__dirname, 'smb-project-login.exp'), target, directory],
-        { stdio: ['pipe', 'inherit', 'inherit'] });
+        { stdio: ['pipe', 'inherit', 'pipe'] });
       mount.stdin.on('error', () => {});
       mount.stdin.end(password + '\n');
     } else {
       mount = spawn('/sbin/mount_smbfs', ['-s', '-o', 'sessionencrypt,soft,nosuid,nodev', target, directory],
-        { stdio: 'inherit' });
+        { stdio: ['ignore', 'inherit', 'pipe'] });
     }
+    // Keep mount_smbfs's last words: a bare exit status hides auth, protocol and encryption failures.
+    let mountError = '';
+    mount.stderr.on('data', chunk => { mountError = (mountError + chunk).slice(-400); process.stderr.write(chunk); });
     const mountDone = once(mount, 'close');
     const result = await Promise.race([mountDone, closed.then(() => { mount?.kill(); return mountDone; })]);
     mount = undefined;
-    if (result[0] !== 0) throw Error('macOS could not mount the encrypted SMB share');
+    if (result[0] !== 0) {
+      const detail = mountError.trim().split('\n').pop().replace(/\/\/\S*@\S*/g, '<share>').slice(0, 160);
+      throw Error('macOS could not mount the encrypted SMB share' + (detail ? ': ' + detail : ''));
+    }
     mounted = true;
     const volume = (await fs.stat(directory)).dev;
     if (process.send) process.send({ directory });
