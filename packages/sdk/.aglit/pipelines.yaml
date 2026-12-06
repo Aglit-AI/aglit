@@ -5,7 +5,7 @@ stages:
     name: Build standalone package
     command: pnpm run build
     employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-  - id: default
+  - id: production
     manualApproval: true
     name: Publish npm
     command: pnpm run deploy

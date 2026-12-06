@@ -28,6 +28,22 @@ const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const stepRelease = require('./pipeline-step-release.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
 const {runnerWaitReason}=require('./pipeline-controller-protocol.cjs');
+// Stage IDs renamed in committed pipelines.yaml files (old → new). Production stages were
+// once called `default` (2026-12-06). The new key inherits the old one's gate, last deploy
+// and candidates. The old gate stays too: open runs frozen with the old config keep it.
+const RENAMED_STAGES=Object.freeze({default:'production'});
+const sameStage=(oldKey,newKey,current)=>oldKey===newKey||RENAMED_STAGES[oldKey]===newKey&&!current.nodes.some(node=>node.key===oldKey);
+function carryRenamedStages(previous,current){
+  for(const [oldKey,newKey] of Object.entries(RENAMED_STAGES)){
+    if(!current.nodes.some(node=>node.key===newKey)||current.nodes.some(node=>node.key===oldKey))continue;
+    for(const field of ['gates','stageDeployed','stageCandidates']){
+      const values=previous[field];
+      // A renamed gate starts closed: an approval given under the old name never carries over.
+      if(values&&typeof values==='object'&&Object.hasOwn(values,oldKey)&&!Object.hasOwn(values,newKey))
+        previous[field]={...values,[newKey]:field==='gates'?false:values[oldKey]};
+    }
+  }
+}
 const MAX_REPOSITORIES = 64, MAX_PIPELINES = 512, MAX_HISTORY = 1000;
 const terminal = new Set(['succeeded','failed','interrupted','superseded']);
 const terminalRun = status => status === 'skipped' || terminal.has(status);
@@ -392,6 +408,7 @@ function createDevicePipelineService(options = {}) {
       const previous=state.pipelines[current.id];
       const changed=await affected(record,previous,current);
       if (!previous && Object.keys(state.pipelines).length>=MAX_PIPELINES) throw Error('Device pipeline limit reached');
+      if (previous) carryRenamedStages(previous,current);
       state.pipelines[current.id]={...previous,...current,
         ...(previous?.retiredSourceNamespace || previous?.removedSourceCommit ? {sourceCacheEpoch:crypto.randomUUID()} : {}),
         ...(previous?.activeRunId ? {activeRunId:previous.activeRunId,status:previous.status==='configuration-error'?'running':previous.status} : {}),
@@ -399,8 +416,8 @@ function createDevicePipelineService(options = {}) {
         runIds:previous?.runIds || [],gates:{...Object.fromEntries(current.nodes.filter(node=>node.enabledByDefault===false).map(node=>[node.key,false])),...previous?.gates,
           // Installing an approval boundary revokes an older automatic gate,
           // including for the retained frozen candidate. Later approvals survive refresh.
-          ...Object.fromEntries(current.nodes.filter(node=>node.manualApproval===true&&!previous?.nodes.some(old=>old.key===node.key&&old.manualApproval===true)).map(node=>[node.key,false]))}};
-      if(current.nodes.some(node=>node.manualApproval===true&&!previous?.nodes.some(old=>old.key===node.key&&old.manualApproval===true)))
+          ...Object.fromEntries(current.nodes.filter(node=>node.manualApproval===true&&!previous?.nodes.some(old=>sameStage(old.key,node.key,current)&&old.manualApproval===true)).map(node=>[node.key,false]))}};
+      if(current.nodes.some(node=>node.manualApproval===true&&!previous?.nodes.some(old=>sameStage(old.key,node.key,current)&&old.manualApproval===true)))
         state.pipelines[current.id].gateRevision=(previous?.gateRevision??0)+1;
       delete state.pipelines[current.id].configurationError;
       delete state.pipelines[current.id].removedSourceCommit;
