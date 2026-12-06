@@ -49,6 +49,13 @@ function collectPrivateAssertion(token, file, previous) {
 function read(file, token) {
   return readOriginal(file, token === undefined ? undefined : assertionBatch(token, 'verify'));
 }
+// Inventory read for evidence that will be re-admitted by withPrivateAssertionBatch
+// before anything acts on it. Windows skips the per-file native ACL helper here:
+// one PowerShell launch per receipt took over 30 s for 17 selectors on a loaded
+// runner, while the batch checks the same bytes, owner and ACL in one pass.
+function readForPrivateAssertion(file) {
+  return process.platform === 'win32' ? readOriginal(file, undefined, false, true) : read(file);
+}
 // Fixed operator configurations may have their own protected DACL beneath
 // an existing application directory. Ordinary receipts still require a held
 // private parent in addition to the file's native identity.
@@ -56,19 +63,19 @@ function readProtectedWindowsConfiguration(file) {
   need(process.platform === 'win32', 'Original protected Windows configuration required');
   return readOriginal(file, undefined, true);
 }
-function readOriginal(file, batch, protectedConfiguration = false) {
+function readOriginal(file, batch, protectedConfiguration = false, deferredAssertion = false) {
   if (batch?.phase === 'verify') need(typeof file === 'string' && batch.rows.has(file.toLowerCase()), 'Private package assertion evidence missing');
   canonical(file); let s;
   try { s = fs.lstatSync(file, { bigint: true }); } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
   need(s.isFile() && !s.isSymbolicLink() && s.nlink === 1n && s.size > 0n && s.size <= 1048576n && (typeof process.getuid !== 'function' || s.uid === BigInt(process.getuid())) && (process.platform === 'win32' || !(s.mode & 0o077n)), 'Private original package receipt required');
-  if (batch) need(s.size <= 65536n, 'Private original package receipt required');
+  if (batch || deferredAssertion) need(s.size <= 65536n, 'Private original package receipt required');
   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
   let retained = false;
   try {
     need(stamp(fs.fstatSync(fd, { bigint: true })) === stamp(s), 'Package evidence changed');
     const bytes = protectedConfiguration
       ? require('./customer-controller-windows-custody.cjs').heldProtectedWindowsFileBytes(file, 65536)
-      : process.platform === 'win32' && !batch ? windows().heldPrivateBytes(file, 65536) : fs.readFileSync(fd);
+      : process.platform === 'win32' && !batch && !deferredAssertion ? windows().heldPrivateBytes(file, 65536) : fs.readFileSync(fd);
     need(BigInt(bytes.length) === s.size && stamp(fs.fstatSync(fd, { bigint: true })) === stamp(s) && stamp(fs.lstatSync(file, { bigint: true })) === stamp(s), 'Package evidence changed');
     if (batch) {
       const key = file.toLowerCase(), existing = batch.rows.get(key);
@@ -147,4 +154,4 @@ async function holdAssets(directoryPath, names, maximumBytes) {
     return { assets: rows, assertUnchanged, close };
   } catch (error) { close(); throw error; }
 }
-module.exports = { need, hash, canonical, directory, read, readProtectedWindowsConfiguration, unchanged, syncDirectory, exclusive, replace, privateDirectory, exclusiveDirectory, holdAssets, withPrivateAssertionBatch, collectPrivateAssertion };
+module.exports = { need, hash, canonical, directory, read, readProtectedWindowsConfiguration, unchanged, syncDirectory, exclusive, replace, privateDirectory, exclusiveDirectory, holdAssets, withPrivateAssertionBatch, collectPrivateAssertion, readForPrivateAssertion };

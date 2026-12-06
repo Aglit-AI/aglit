@@ -112,11 +112,12 @@ function pendingSelectorBudget(sourceRoot,platform,environment,options={}) {
   for(const name of entries){
     need(Date.now()<deadline,'Desktop selector inventory deadline reached; preserve pending candidates');
     if(!new RegExp('^desktop-app-[a-f0-9]{40}'+suffix.replaceAll('.','\\.')+'$').test(name))continue;
-    const file=path.join(directory,name),held=files.read(file);need(held,'Original pending Desktop selector required');
+    const file=path.join(directory,name),held=files.readForPrivateAssertion(file);need(held,'Original pending Desktop selector required');
     const built=JSON.parse(held.bytes);validateBuild(built,'desktop-app',platform);
     need(file===stateFileFor(sourceRoot,'desktop-app',built.source,built.aglitDesktopEnvironment) &&
       JSON.stringify(built.aglitDesktopEnvironment)===JSON.stringify(environment),'Pending Desktop selector identity changed');
-    const marker=files.read(path.join(built.directory,'uploaded-artifacts-deleted.json'));
+    // Both reads are re-admitted by verifyOriginal (one native batch on Windows) before use.
+    const marker=files.readForPrivateAssertion(path.join(built.directory,'uploaded-artifacts-deleted.json'));
     const consumed=marker && consumingUpload(built,JSON.parse(marker.bytes),held.sha256) && built.assets.every(a=>{
       const asset=path.join(built.directory,a.name);files.canonical(asset);
       try{fs.lstatSync(asset);return false;}catch(error){if(error.code!=='ENOENT')throw error;return true;}
