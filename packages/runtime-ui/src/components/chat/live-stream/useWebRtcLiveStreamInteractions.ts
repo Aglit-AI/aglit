@@ -1573,6 +1573,16 @@ export const useWebRtcLiveStreamInteractions = ({
         Math.min(Math.max(clientX, mediaRect.left), mediaRect.right) - containerRect.left;
       const nextY =
         Math.min(Math.max(clientY, mediaRect.top), mediaRect.bottom) - containerRect.top;
+      if (
+        registeredNativeDevice && source === 'mouse' &&
+        (clientX < mediaRect.left || clientX > mediaRect.right ||
+          clientY < mediaRect.top || clientY > mediaRect.bottom)
+      ) {
+        setLocalCursorOverlay(prev =>
+          prev.visible || prev.pressed ? { ...prev, visible: false, pressed: false } : prev
+        );
+        return;
+      }
       setLocalCursorOverlay(prev => ({
         visible: options?.visible ?? true,
         x: nextX,
@@ -1583,7 +1593,7 @@ export const useWebRtcLiveStreamInteractions = ({
         source,
       }));
     },
-    [getMediaContentRect, nativeDesktopCursor, webRtcVideoRef]
+    [getMediaContentRect, nativeDesktopCursor, registeredNativeDevice, webRtcVideoRef]
   );
 
   const hideLocalCursorOverlay = useCallback(() => {
@@ -2723,11 +2733,14 @@ export const useWebRtcLiveStreamInteractions = ({
   );
 
   const handlePointerLeave = useCallback(() => {
+    if (registeredNativeDevice) {
+      hideLocalCursorOverlay();
+    }
     if (pointerCaptureRef.current != null) {
       return;
     }
     updateHoverFocus(false);
-  }, [updateHoverFocus]);
+  }, [hideLocalCursorOverlay, registeredNativeDevice, updateHoverFocus]);
 
   const handlePointerDown = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
@@ -3382,6 +3395,9 @@ export const useWebRtcLiveStreamInteractions = ({
       const coords = convertToVideoCoordinates(event.clientX, event.clientY);
       const { target, screen, coordinateSystem } = resolveInteractionPoints(coords);
       if (!target) {
+        if (registeredNativeDevice) {
+          hideLocalCursorOverlay();
+        }
         const clientStart = pointerDragStartClientRef.current;
         if (clientStart?.pointerId === event.pointerId && (event.buttons & 1) !== 0) {
           const deltaX = event.clientX - clientStart.x;
@@ -3407,7 +3423,7 @@ export const useWebRtcLiveStreamInteractions = ({
       };
       updateLocalCursorOverlay(event.clientX, event.clientY, {
         visible: true,
-        pressed: nativeDesktopCursor ? (event.buttons & 1) !== 0 : undefined,
+        pressed: nativeDesktopCursor || registeredNativeDevice ? (event.buttons & 1) !== 0 : undefined,
       });
       if ((event.buttons & 1) === 0 && pointerCaptureRef.current != null) {
         releaseActiveRemoteMouseButton('pointer move after missed release');
@@ -3498,10 +3514,12 @@ export const useWebRtcLiveStreamInteractions = ({
       atomicPointer,
       convertToVideoCoordinates,
       flushPendingPointerMove,
+      hideLocalCursorOverlay,
       interaction,
       isInteractive,
       nativeDesktopCursor,
       queueMouseDrag,
+      registeredNativeDevice,
       releaseActiveRemoteMouseButton,
       resolveInteractionPoints,
       updateLocalCursorOverlay,

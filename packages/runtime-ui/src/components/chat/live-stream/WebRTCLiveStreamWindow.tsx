@@ -984,8 +984,6 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     recoverInputBindingRef,
     setDesktopInputControl,
     takeDesktopInputControlRef,
-    onDesktopControlRevoked: markDesktopControlTakenOver,
-    takeDesktopControlOnConnectRef,
     desktopControlTakenOver: desktopControlTakenOver !== null,
     onHostDisplayBounds: handleHostDisplayBounds,
     setRemoteCursorOverlay,
@@ -1670,6 +1668,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         onClick={canProxyPointerInput ? handleClick : undefined}
         onMouseDown={canProxyPointerInput ? handleMouseDown : undefined}
         onMouseMove={canProxyPointerInput ? handleMouseMove : undefined}
+        onMouseLeave={canProxyPointerInput && streamType === 'desktop' && registeredDeviceId ? handlePointerLeave : undefined}
         onMouseUp={canProxyPointerInput ? handleMouseUp : undefined}
         onPointerDown={canProxyPointerInput ? handlePointerDown : undefined}
         onPointerEnter={canProxyPointerInput ? handlePointerEnter : undefined}
