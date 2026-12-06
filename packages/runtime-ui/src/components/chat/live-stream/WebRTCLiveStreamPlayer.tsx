@@ -118,6 +118,7 @@ type WebRTCLiveStreamPlayerProps = {
   onClick?: (event: MouseEvent<HTMLDivElement>) => void;
   onMouseDown?: (event: MouseEvent<HTMLDivElement>) => void;
   onMouseMove?: (event: MouseEvent<HTMLDivElement>) => void;
+  onMouseLeave?: (event: MouseEvent<HTMLDivElement>) => void;
   onMouseUp?: (event: MouseEvent<HTMLDivElement>) => void;
   onPointerDown?: (event: PointerEvent<HTMLDivElement>) => void;
   onPointerEnter?: (event: PointerEvent<HTMLDivElement>) => void;
@@ -345,6 +346,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   onClick,
   onMouseDown,
   onMouseMove,
+  onMouseLeave,
   onMouseUp,
   onPointerDown,
   onPointerEnter,
@@ -2144,6 +2146,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         onClick={onClick}
         onMouseDown={onMouseDown}
         onMouseMove={onMouseMove}
+        onMouseLeave={onMouseLeave}
         onMouseUp={onMouseUp}
         onPointerDown={onPointerDown}
         onPointerEnter={onPointerEnter}
