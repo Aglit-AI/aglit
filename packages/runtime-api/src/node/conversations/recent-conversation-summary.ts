@@ -84,12 +84,18 @@ export const buildActiveSessionStateMap = (
       hasPendingApproval: session.hasPendingApproval ?? false,
       awaitingUserMessage: session.awaitingUserMessage ?? false,
       ...(blockingReason ? { blockingReason } : {}),
+      // A resident Codex process stays registered as stopped and awaiting a message after
+      // its turn completes; that is a finished turn, not a chat blocked on someone.
+      // A pending question still blocks after the turn ends.
       executionStatus:
-        session.hasPendingApproval === true || session.awaitingUserMessage === true
+        session.hasPendingApproval === true ||
+        (session.awaitingUserMessage === true && action?.status === 'pending')
           ? 'blocked'
           : session.status === 'stopped' || session.status === 'ended'
             ? 'completed'
-            : 'running',
+            : session.awaitingUserMessage === true
+              ? 'blocked'
+              : 'running',
     });
   }
 
