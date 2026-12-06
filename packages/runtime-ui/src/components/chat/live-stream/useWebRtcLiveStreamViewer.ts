@@ -705,6 +705,7 @@ export const useWebRtcLiveStreamViewer = ({
   takeDesktopInputControlRef,
   onDesktopControlRevoked,
   takeDesktopControlOnConnectRef,
+  desktopControlTakenOver = false,
   setRemoteCursorOverlay,
   onHostDisplayBounds,
   setWebRtcRemoteStream,
@@ -3639,7 +3640,12 @@ export const useWebRtcLiveStreamViewer = ({
   useEffect(() => {
     if (!webRtcClientActive) {
       setWebRtcBootstrapping(false);
-      stopWebRtcViewer({ reason: 'viewer-inactive' });
+      // A booted viewer must leave the host now: never park its peer for a later handoff.
+      stopWebRtcViewer(
+        desktopControlTakenOver
+          ? { reason: 'control-taken-over', terminateRemoteSession: true }
+          : { reason: 'viewer-inactive' }
+      );
       return;
     }
     if (!viewerTransportAuthReady) {
@@ -3695,6 +3701,7 @@ export const useWebRtcLiveStreamViewer = ({
     employeeId,
     sessionId,
     webRtcClientActive,
+    desktopControlTakenOver,
     browserInteractionWindowId,
     browserTabId,
     deviceId,

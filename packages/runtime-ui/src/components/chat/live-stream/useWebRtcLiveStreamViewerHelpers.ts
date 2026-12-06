@@ -77,6 +77,8 @@ export type UseWebRtcLiveStreamViewerOptions = {
   onDesktopControlRevoked?: (takenByEmail: string | null) => void;
   /** Set by Reconnect after a takeover: take control as soon as the new viewer connects. */
   takeDesktopControlOnConnectRef?: React.MutableRefObject<boolean>;
+  /** The viewer was booted by Take control; its stop must end the remote session. */
+  desktopControlTakenOver?: boolean;
   setRemoteCursorOverlay?: React.Dispatch<React.SetStateAction<LocalCursorOverlayState>>;
   onHostDisplayBounds?: (bounds: WebRtcHostCursorMessage['displayBounds']) => void;
   webRtcRemoteStream?: MediaStream | null;

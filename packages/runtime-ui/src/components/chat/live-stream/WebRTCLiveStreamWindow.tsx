@@ -754,8 +754,11 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     handleAudioWarning('microphone', null);
     setViewerMicrophoneEnabled(value => !value);
   }, [handleAudioWarning]);
+  // A viewer booted by Take control is inactive but keeps its claim, so the window stays
+  // mounted to show the takeover notice and its Reconnect action.
+  const webRtcViewerClaimActive = webRtcClientActive || desktopControlTakenOver !== null;
   useEffect(() => {
-    if (!webRtcClientActive || !shouldAttachDedicatedWebRtc || !webRtcStateKey) {
+    if (!webRtcViewerClaimActive || !shouldAttachDedicatedWebRtc || !webRtcStateKey) {
       setWebRtcViewerClaimed(false);
       return;
     }
@@ -789,7 +792,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       unsubscribe();
       releaseWebRtcViewerForStream(webRtcStateKey, ownerToken);
     };
-  }, [sessionId, shouldAttachDedicatedWebRtc, streamId, webRtcStateKey, webRtcClientActive]);
+  }, [sessionId, shouldAttachDedicatedWebRtc, streamId, webRtcStateKey, webRtcViewerClaimActive]);
   const shouldAttachOwnedDedicatedWebRtc = shouldAttachDedicatedWebRtc && webRtcViewerClaimed;
   const textInputSupported = !registeredDeviceId ||
     assignedDevices.selected?.capabilities.includes('text_input') === true;
@@ -983,6 +986,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     takeDesktopInputControlRef,
     onDesktopControlRevoked: markDesktopControlTakenOver,
     takeDesktopControlOnConnectRef,
+    desktopControlTakenOver: desktopControlTakenOver !== null,
     onHostDisplayBounds: handleHostDisplayBounds,
     setRemoteCursorOverlay,
     setWebRtcRemoteStream,
@@ -1607,6 +1611,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
           desktopControlTakenOver ? reconnectAfterDesktopControlTakeover : handleRetryWebRtcConnection
         }
         retryConnectionLabel={desktopControlTakenOver ? 'Reconnect' : undefined}
+        centerConnectionNotice={desktopControlTakenOver !== null}
         nativeDesktopPreviewKey={streamType === 'desktop' && webRtcConnected && inputSessionId && webRtcRemoteStream
           ? nativeDesktopPreviewKey : null}
         deviceSelector={deviceSelector}
