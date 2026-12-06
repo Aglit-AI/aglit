@@ -95,6 +95,7 @@ import {
   normalizeRemoteSessionResponseCookies,
 } from './auth-session';
 import { registerRemoteDesktopRealtimeRoutes } from './realtime-handlers';
+import { handleRemoteDesktopTurnCredentials, REMOTE_DESKTOP_TURN_CREDENTIALS_PATH } from './turn-credentials';
 import { isLongLivedRemoteChatProxyRequest, isNativeVoiceOfferProxyRequest } from './long-lived-proxy-request';
 import { createRemoteDesktopRealtimeHandlers } from './realtime-service';
 import {
@@ -3968,6 +3969,7 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
     c.header('Cache-Control', 'private, no-store');
     return c.json({ error: 'encrypted_device_route_required' }, 410);
   });
+  routeApp.get(REMOTE_DESKTOP_TURN_CREDENTIALS_PATH, c => handleRemoteDesktopTurnCredentials(c, getRemoteEnv(c)));
   registerRemoteDesktopRealtimeRoutes(routeApp, remoteDesktopRealtimeHandlers);
   for (const routePattern of REMOTE_ACCESS_PROXY_ROUTE_PATTERNS) {
     routeApp.all(routePattern, handleChatRequest);

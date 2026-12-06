@@ -99,6 +99,7 @@ import { WebRtcViewerReleaseQueue } from './webRtcViewerReleaseQueue';
 import { publishWebRtcQualityDebugState } from './webRtcQualityDebugState';
 import { collectWebRtcAudioQualityStats } from './webRtcAudioQualityStats';
 import { createDefaultCloudflareRealtimeViewerBindings } from './cloudflareRealtimePublicApi';
+import { fetchRemoteDesktopCloudTurnServers } from './remoteDesktopCloudTurn';
 import { getRemoteUserEmail } from '../../../config/api-auth-storage';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { isDeviceScopedRemoteDesktopStream } from '../remoteDesktopSessionIds';
@@ -1683,6 +1684,9 @@ export const useWebRtcLiveStreamViewer = ({
       }
       if (instanceToken !== webRtcInstanceTokenRef.current) return;
       if (!standby) recordViewerDebugStep('before-create-session', { createPath, transport: 'direct-webrtc' });
+      // Fetch relay credentials alongside session setup so direct attempts never wait on them.
+      const cloudTurnServersPromise = normalizedStreamType === 'desktop'
+        ? fetchRemoteDesktopCloudTurnServers(deviceId) : Promise.resolve<RTCIceServer[]>([]);
       const createBody = standby ? {
         sessionId: standby.sessionId,
         chatSessionId: standby.chatSessionId,
@@ -1755,8 +1759,15 @@ export const useWebRtcLiveStreamViewer = ({
       const tailnetOnly = (createBody as { tailnetOnly?: boolean } | null)?.tailnetOnly === true;
       const signaledIceServers = (createBody as { iceServers?: unknown }).iceServers;
       const iceServers = tailnetOnly ? [] : normalizeWebRtcIceServers(signaledIceServers);
+      const cloudTurnServers = !tailnetOnly && normalizedStreamType === 'desktop'
+        ? await cloudTurnServersPromise : [];
+      if (instanceToken !== webRtcInstanceTokenRef.current) {
+        clearStaleStartupLock();
+        return;
+      }
+      // Host relays reach only the host network; account relays reach NAT-isolated hosts too.
       const turnServers = !tailnetOnly && normalizedStreamType === 'desktop'
-        ? normalizeWebRtcViewerTurnServers(signaledIceServers) : [];
+        ? [...normalizeWebRtcViewerTurnServers(signaledIceServers), ...cloudTurnServers] : [];
       const allowedIceAttempts = tailnetOnly ? ['tailnet'] as const : normalizedStreamType === 'desktop'
         ? getWebRtcDesktopIceAttempts(turnServers) : [];
       const iceAttemptKey = JSON.stringify([webRtcStateKey, sessionId, streamId, deviceId, registeredDeviceId, targetEmployeeId]);
