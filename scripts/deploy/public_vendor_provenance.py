@@ -374,7 +374,7 @@ def anthropic_windows_records():
     closed(value['sourceLock'], ('sourceCommit', 'sha256'))
     require(re.fullmatch('[a-f0-9]{40}', value['sourceLock']['sourceCommit']) and
             re.fullmatch('[a-f0-9]{64}', value['sourceLock']['sha256']))
-    version = '2.1.241'
+    version = '2.1.332'
     wrapper, binary = '@anthropic-ai/claude-code', '@anthropic-ai/claude-code-win32-x64'
     require(type(value['sources']) is list and len(value['sources']) == 2)
     # The scanner supplies this exact release's admitted source lock. A sparse
@@ -392,7 +392,7 @@ def anthropic_windows_records():
         closed(source, keys)
         require(name not in sources and source['version'] == version and
                 source['url'] == 'https://registry.npmjs.org/' + name + '/-/' + name.split('/')[1] + '-' + version + '.tgz' and
-                type(source['tarballBytes']) is int and 0 < source['tarballBytes'] <= 128 * 1024**2)
+                type(source['tarballBytes']) is int and 0 < source['tarballBytes'] <= 256 * 1024**2)
         for key in ('tarballSha256', 'packageJsonSha256', *(['installScriptSha256'] if name == wrapper else [])):
             require(type(source[key]) is str and re.fullmatch('[a-f0-9]{64}', source[key]))
         sri = source['integrity']

@@ -2,36 +2,36 @@
   "kind": "aglit-public-anthropic-windows-provenance-v1",
   "platform": "win",
   "sourceLock": {
-    "sourceCommit": "337adb2cc37b00408c9caf58eaa89b3196c5c6ae",
-    "sha256": "0d37f4ee1cfa9194b7a1c1fdd5f7b045d4037b4868e9a037f15c645e894c416f"
+    "sourceCommit": "55a37a45b09abea4c9c47ba7967f2b13fb7bfa26",
+    "sha256": "a31a5cdcea760550eaf60b0ed1cad17eab4bae2c094f0480450011d5e9fbd322"
   },
   "sources": [
     {
       "package": "@anthropic-ai/claude-code",
-      "version": "2.1.241",
-      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-2.1.241.tgz",
-      "tarballBytes": 26357,
-      "tarballSha256": "752252ff9a65431c356ce1ae54b7ded74a138aaa7b93148573d97ff541a2e7e6",
-      "integrity": "sha512-S7DWEmJJAsI5taAUjhKm6soXcFJYIVeTH6Lg9kmp3yntFllCP612hGwZ7thOGh8r7YaRUH9+1jCX5A9QGazsxg==",
-      "packageJsonSha256": "1dc5916ec958f3d363917f2b224bd603f70caa19cda34f042fa27ef230aee89a",
-      "installScriptSha256": "5cbab1670597f492cd4eeb946f3c344ebcb1fbd43c623ba192c9b33744461b85"
+      "version": "2.1.332",
+      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-2.1.332.tgz",
+      "tarballBytes": 32525,
+      "tarballSha256": "8d8ac8379d14f7de86bff9c3a687d70c3f3487f734e7cda66f563da1fd176d36",
+      "integrity": "sha512-tvSh6bLvEbd97APD31AnojOrRC3AmcRj5R8sF8QIQitu3x2ucOb1kKmTkGDw41kjva+CGJfpkt+wYouk6yv56Q==",
+      "packageJsonSha256": "13a9b84d19f7dcdc47445e9baee756d0b647bc732e4ec5066144fe69e3769d18",
+      "installScriptSha256": "49e8406d5d752708458b0a5c39991784102bf9aeb6488782f2b0dffe07f944eb"
     },
     {
       "package": "@anthropic-ai/claude-code-win32-x64",
-      "version": "2.1.241",
-      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-win32-x64/-/claude-code-win32-x64-2.1.241.tgz",
-      "tarballBytes": 104566135,
-      "tarballSha256": "c668c7daa97459984512f970f098670878f0cdf5aa49b45701c4e4555fff319b",
-      "integrity": "sha512-/03kEFXQChkZ4OKU7fas0vByBOFgqUWXvsTNTK19ANS+yGYXVjaH5IYIrQFiXRrvbzVgwgZDwQb93FckZIcPqg==",
-      "packageJsonSha256": "9ccb4e3e4087e73541d672ea9a7e327cae3625b27b36538d885d6887dbc71f90"
+      "version": "2.1.332",
+      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-win32-x64/-/claude-code-win32-x64-2.1.332.tgz",
+      "tarballBytes": 186724863,
+      "tarballSha256": "69362d15b1d9817a1b346b65be57e901ce581a1119a2cf1cf9ca448b62ed1f66",
+      "integrity": "sha512-BqPm3Fqw8LqRooC8QZUVAfaepl+jNb7JV1yp1atCyoU6kpm1CZ7z/6+IUHsrD8ljq/K2yb13obMw0mo3BA5dzw==",
+      "packageJsonSha256": "559b6ceeb7f8986083fc053da87e04ef9de2b8a45fadb7b3c6bdf26a6692e75b"
     }
   ],
   "file": {
     "format": "exact",
     "sourcePackage": "@anthropic-ai/claude-code-win32-x64",
     "sourcePath": "package/claude.exe",
-    "originalBytes": 337745056,
-    "originalSha256": "c49a05922a787c33478067a5164002932235f6611948523b55ae1fbdb303ac1f",
+    "originalBytes": 403083424,
+    "originalSha256": "e6652f9170a07df45f1db3e0520f1df0f7b385181ff74f70f49398a67b5fd320",
     "paths": [
       "resources/app.asar.unpacked/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
       "resources/app.asar.unpacked/node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe"
@@ -42,7 +42,7 @@
     "bin": "bin/claude.exe",
     "postinstall": "node install.cjs",
     "optionalDependency": "@anthropic-ai/claude-code-win32-x64",
-    "version": "2.1.241",
+    "version": "2.1.332",
     "sourcePath": "package/install.cjs"
   }
 }

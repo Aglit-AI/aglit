@@ -175,7 +175,7 @@ on failure. The adapter supports native Windows ZIP inspection too; a separate
 Windows baseline producer/installation still needs its normal admission.
 
 
-Windows Claude2.1.241 uses its own closed Anthropic npm provenance packet,
+Windows Claude 2.1.332 uses its own closed Anthropic npm provenance packet,
 `public-anthropic-windows-provenance.json`. It is not attributed to Electron.
 The two exact physical executable paths are the win32-x64 optional package and
 the official wrapper's postinstall copy. Admission requires the complete actual

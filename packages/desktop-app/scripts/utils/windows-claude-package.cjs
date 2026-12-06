@@ -4,7 +4,7 @@ const { createRequire } = require('node:module');
 
 const WRAPPER = '@anthropic-ai/claude-code', NATIVE = WRAPPER + '-win32-x64';
 const PACKET = path.resolve(__dirname, '../../../../scripts/deploy/public-anthropic-windows-provenance.json');
-const PACKET_SHA256 = 'fbb8b8c8cc16502884fd552bef64a0474f958a576d1b6c18f982b6d12f4ef14a';
+const PACKET_SHA256 = '8d93f66178fa46887616798c86045fc4a3a18fd07604851959a8c3d23e9cf1e9';
 const STUB_BYTES = 500, STUB_SHA256 = '6d7abae055d3b598281300a6c835086dec81bf3048f8a2294c5d3e50c8830d7b';
 const need = value => { if (!value) throw Error('Pinned Windows Claude package preparation required'); };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
