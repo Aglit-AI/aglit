@@ -1610,6 +1610,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             event.stopPropagation();
             onRetryConnection();
           }}
+          // The full-screen input surface captures the pointer on pointerdown, which
+          // swallowed this click. Keep the press on the button, as Take control does.
+          onPointerDown={event => event.stopPropagation()}
+          onPointerUp={event => event.stopPropagation()}
+          onMouseDown={event => event.stopPropagation()}
+          onMouseUp={event => event.stopPropagation()}
         >
           {retryConnectionLabel ?? t('common.action.retry')}
         </button>
