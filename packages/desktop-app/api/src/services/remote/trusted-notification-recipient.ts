@@ -65,7 +65,7 @@ export async function resolveTrustedNotificationRecipient(
   remoteSessions: RemoteSessionService,
   relayDevice: RegisteredPushDevice,
   allowedEmails: readonly string[],
-  excludeDeviceFingerprint?: string
+  excludeRequester?: SignInRequester
 ): Promise<RegisteredPushDevice | null> {
   const userEmail = relayDevice.userEmail?.trim().toLowerCase();
   if (!userEmail || !allowedEmails.some(email => email.trim().toLowerCase() === userEmail)) {
@@ -86,7 +86,42 @@ export async function resolveTrustedNotificationRecipient(
       (session.expiresAt && (!Number.isFinite(Date.parse(session.expiresAt)) ||
         Date.parse(session.expiresAt) <= Date.now()))) return null;
   // A sign-in code never goes to the device that is asking for it.
-  if (excludeDeviceFingerprint && (session.deviceFingerprint === excludeDeviceFingerprint ||
-      relayDevice.deviceFingerprint === excludeDeviceFingerprint)) return null;
+  if (excludeRequester && isSignInRequester(remoteSessions, session, relayDevice, excludeRequester)) return null;
   return { ...relayDevice, encryptionPublicKey: trusted.encryptionPublicKey };
+}
+
+/** The client asking to sign in, as its pending challenge recorded it. */
+export type SignInRequester = {
+  deviceFingerprint: string;
+  clientInstanceId?: string | null;
+  ipAddress?: string | null;
+  tailnetAddress?: string | null;
+};
+
+// Tailscale gives each device its own address, so a match there is the same device.
+// Public addresses are shared behind NAT and are never compared.
+const tailnetAddress = (value?: string | null): string | null => {
+  const address = value?.trim().toLowerCase().replace(/^::ffff:/, '') ?? '';
+  const v4 = /^100\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(address);
+  if (v4 && Number(v4[1]) >= 64 && Number(v4[1]) <= 127) return address;
+  return address.startsWith('fd7a:115c:a1e0:') ? address : null;
+};
+
+/** The requesting device can be another client on the same phone, such as the
+ * app's embedded Console: it shares the app's client instance ID but sends a
+ * different user agent, so its fingerprint alone differs from the app's session. */
+function isSignInRequester(
+  remoteSessions: Pick<RemoteSessionService, 'computeDeviceFingerprint'>,
+  session: { userEmail: string; deviceFingerprint: string; userAgent?: string | null; ipAddress?: string | null },
+  relayDevice: RegisteredPushDevice,
+  requester: SignInRequester
+): boolean {
+  if (session.deviceFingerprint === requester.deviceFingerprint ||
+      relayDevice.deviceFingerprint === requester.deviceFingerprint) return true;
+  const clientInstanceId = requester.clientInstanceId?.trim();
+  if (clientInstanceId && remoteSessions.computeDeviceFingerprint(
+    session.userEmail, session.userAgent, clientInstanceId) === session.deviceFingerprint) return true;
+  const sessionAddress = tailnetAddress(session.ipAddress);
+  return !!sessionAddress && [requester.tailnetAddress, requester.ipAddress]
+    .some(address => tailnetAddress(address) === sessionAddress);
 }

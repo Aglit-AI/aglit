@@ -5,7 +5,7 @@ import { preparePrivatePushPayload } from './private-push-payload';
 import { subscribeMobileSignInNotifications } from './mobile-sign-in-notification';
 import { createClarificationNotificationSpec, createRoutedNotificationSpec, createTaskNotificationSpec } from './notification-spec';
 import { RemoteSessionService } from './remote-session-service';
-import { resolveTrustedNotificationRecipient } from './trusted-notification-recipient';
+import { resolveTrustedNotificationRecipient, type SignInRequester } from './trusted-notification-recipient';
 import type {
   ChatAttentionData,
   DeviceRegistrationRequest,
@@ -1333,7 +1333,7 @@ export class PushNotificationService {
     accessToken: string | null,
     payload: PushNotificationPayload,
     sensitivePayload?: Record<string, unknown>,
-    options?: { recipientEmails?: string[]; shouldDeliver?: () => boolean; excludeDeviceFingerprint?: string }
+    options?: { recipientEmails?: string[]; shouldDeliver?: () => boolean; excludeRequester?: SignInRequester }
   ): Promise<PushNotificationDeliveryResult[]> {
     if (options?.shouldDeliver && !options.shouldDeliver()) return [];
     // This is the last shared boundary before simulator, web push, APNs and audit delivery.
@@ -1558,7 +1558,7 @@ export class PushNotificationService {
           try {
             const trusted = await resolveTrustedNotificationRecipient(
               this.storageManager, this.remoteSessionService, relayDevice, recipientEmails,
-              options?.excludeDeviceFingerprint
+              options?.excludeRequester
             );
             if (trusted) trustedDevices.push(trusted);
             else results.push({ deviceId: relayDevice.deviceId, success: false,
