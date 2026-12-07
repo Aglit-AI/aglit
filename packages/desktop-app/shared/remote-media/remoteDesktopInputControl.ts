@@ -261,6 +261,15 @@ export type RemoteDesktopControlBanner = {
   compactWarning: string | null;
 };
 
+const CONTROL_BANNER_OWNER_MAX_LENGTH = 26;
+
+/** Long emails keep their start and end around an ellipsis so the banner stays short. */
+const shortenControlBannerOwner = (owner: string): string => {
+  if (owner.length <= CONTROL_BANNER_OWNER_MAX_LENGTH) return owner;
+  const keep = CONTROL_BANNER_OWNER_MAX_LENGTH - 1;
+  return `${owner.slice(0, Math.ceil(keep / 2))}…${owner.slice(-Math.floor(keep / 2))}`;
+};
+
 export const formatRemoteDesktopControlBanner = (
   state: RemoteDesktopInputControlUiState
 ): RemoteDesktopControlBanner => {
@@ -281,8 +290,8 @@ export const formatRemoteDesktopControlBanner = (
     if (owner) {
       return {
         showTakeControl: true,
-        warning: `${owner} is controlling this desktop`,
-        compactWarning: `${owner} is in control`,
+        warning: `${shortenControlBannerOwner(owner)} is in control`,
+        compactWarning: `${shortenControlBannerOwner(owner)} is in control`,
       };
     }
     if (connectedViewerCount > 1) {

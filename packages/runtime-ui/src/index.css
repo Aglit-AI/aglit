@@ -2389,6 +2389,80 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
   object-position: 50% 0% !important;
 }
 
+/*
+ * The stream surface is sized to the frame's aspect ratio and centred by its flex
+ * wrappers, so the wrappers also start at the top while windowed chats are open.
+ */
+.aglit-new-chat-stream-stage[data-windowed-chats-open='true']
+  [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+  :is(
+    [data-testid='webrtc-live-stream-interactive-container'],
+    [data-testid='webrtc-live-stream-surface-viewport']
+  ) {
+  align-items: flex-start !important;
+}
+
+/*
+ * Ambient backdrop: the stream's edge pixels extended outwards and softened, so
+ * letterbox space continues the frame instead of showing a flat band.
+ */
+.aglit-stream-ambient-backdrop {
+  /* Larger than its box so the blur never fades in from the clipped outer edges. */
+  inset: -2rem;
+  width: calc(100% + 4rem);
+  height: calc(100% + 4rem);
+  opacity: 0;
+  filter: blur(14px);
+  transition: opacity 400ms ease;
+}
+.aglit-stream-ambient-backdrop[data-ready='true'] {
+  opacity: 1;
+}
+[data-testid='webrtc-live-stream-surface-viewport'] {
+  overflow: hidden;
+}
+/* The surface's own light fill would show as a hairline where the frame rounds short of it. */
+[data-testid='webrtc-live-stream-surface-viewport']:has(> .aglit-stream-ambient-backdrop[data-ready='true'])
+  > [data-testid='webrtc-live-stream-surface'] {
+  background: transparent !important;
+}
+
+/*
+ * A chat expanded beside the stream hides the composer, which holds the device
+ * selector's slot; the selector must not fall back to floating over the stream.
+ */
+.aglit-new-chat-stream-stage.is-chat-open [data-testid='assigned-device-control'] {
+  display: none;
+}
+
+/*
+ * The floating chat actions keep icons only when the stream column (a size container)
+ * is narrow. In a column too narrow to hold them beside the centred "is controlling
+ * this desktop" banner, the banner drops below their row so it is never covered.
+ */
+@container (max-width: 520px) {
+  .aglit-stream-chat-workspace-label {
+    display: none;
+  }
+}
+/* On the desktop layout the stream's expand button matches the chat actions' size. */
+html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage
+  [data-testid='webrtc-live-stream-expand-button'] {
+  width: 2rem;
+  height: 2rem;
+}
+html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage
+  [data-testid='webrtc-live-stream-expand-button'] svg {
+  width: 1rem;
+  height: 1rem;
+}
+@container (max-width: 900px) {
+  .aglit-new-chat-stream-stage:has([data-testid='stream-chat-workspace-actions'])
+    [data-testid='webrtc-live-stream-status-banner'] {
+    top: 3rem;
+  }
+}
+
 .aglit-new-chat-stream-primary [data-aglit-mobile-remote-stream-media='true'],
 .aglit-new-chat-stream-primary [data-aglit-mobile-remote-stream-fallback-media='true'] {
   object-fit: cover !important;

@@ -1,0 +1,75 @@
+import { useEffect, useRef } from 'react';
+
+const AMBIENT_WIDTH = 160;
+const AMBIENT_REDRAW_MS = 700;
+/** Share of the frame, measured from each edge, that is stretched into the space beside it. */
+const EDGE_SAMPLE = 0.012;
+const EDGE_FRINGE = 3;
+
+/**
+ * Fills the letterbox space around a contained stream by extending the stream's own
+ * edge pixels outwards (softened with a blur), so the frame runs into its surroundings
+ * instead of sitting in a flat band. It redraws a small canvas a little more than once
+ * a second, so it costs almost nothing. Place it as the first child of the positioned
+ * element that also contains the stream surface and its <video>.
+ */
+export function StreamAmbientBackdrop() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const host = canvas?.parentElement;
+    const context = canvas?.getContext('2d');
+    if (!canvas || !host || !context) return undefined;
+    const draw = () => {
+      if (document.visibilityState === 'hidden') return;
+      const video = host.querySelector<HTMLVideoElement>('video[data-testid="webrtc-live-stream-video"]');
+      const surface = host.querySelector<HTMLElement>('[data-testid="webrtc-live-stream-surface"]');
+      if (!video || !surface || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+      const area = canvas.getBoundingClientRect();
+      const frame = surface.getBoundingClientRect();
+      if (area.width < 1 || area.height < 1 || frame.width < 1 || frame.height < 1) return;
+      const scale = AMBIENT_WIDTH / area.width;
+      const height = Math.max(1, Math.round(area.height * scale));
+      if (canvas.width !== AMBIENT_WIDTH || canvas.height !== height) {
+        canvas.width = AMBIENT_WIDTH;
+        canvas.height = height;
+      }
+      // The frame's rectangle in canvas pixels.
+      const x = (frame.left - area.left) * scale;
+      const y = (frame.top - area.top) * scale;
+      const w = frame.width * scale;
+      const h = frame.height * scale;
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      const ex = Math.max(1, Math.round(vw * EDGE_SAMPLE));
+      const ey = Math.max(1, Math.round(vh * EDGE_SAMPLE));
+      // Skip the outermost pixels: encoders often leave a bright or dark fringe there.
+      const fx = Math.min(EDGE_FRINGE, Math.max(0, vw - ex - 1));
+      const fy = Math.min(EDGE_FRINGE, Math.max(0, vh - ey - 1));
+      try {
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        // Left and right edge columns run to the sides across the full height…
+        if (x > 0) context.drawImage(video, fx, 0, ex, vh, 0, 0, x + 1, canvas.height);
+        if (x + w < canvas.width) context.drawImage(video, vw - ex - fx, 0, ex, vh, x + w - 1, 0, canvas.width - (x + w) + 1, canvas.height);
+        // …then the top and bottom edge rows run up and down over the frame's width.
+        if (y > 0) context.drawImage(video, 0, fy, vw, ey, x, 0, w, y + 1);
+        if (y + h < canvas.height) context.drawImage(video, 0, vh - ey - fy, vw, ey, x, y + h - 1, w, canvas.height - (y + h) + 1);
+        context.drawImage(video, x, y, w, h);
+        canvas.dataset.ready = 'true';
+      } catch {
+        // A frame that cannot be drawn yet is skipped; the next tick retries.
+      }
+    };
+    draw();
+    const timer = window.setInterval(draw, AMBIENT_REDRAW_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
+      data-testid="stream-ambient-backdrop"
+      className="aglit-stream-ambient-backdrop pointer-events-none absolute z-0"
+    />
+  );
+}

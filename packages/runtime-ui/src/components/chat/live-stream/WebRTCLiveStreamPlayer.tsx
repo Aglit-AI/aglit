@@ -24,6 +24,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { AssignedDeviceSelectorHostContext } from './AssignedDeviceSelectorHostContext';
+import { StreamAmbientBackdrop } from './StreamAmbientBackdrop';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
 import { Ellipsis, GripVertical, Loader2, Maximize, Minimize } from 'lucide-react';
@@ -2355,6 +2356,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         ) : null}
         {showDesktopControlBanner || (interactionBlocked && !suppressInteractionBlockedNotice) ? (
           <div
+            data-testid="webrtc-live-stream-status-banner"
             className={`pointer-events-none absolute z-40 flex flex-col items-center gap-1 ${
               inlineBottomActions && showDesktopControlBanner
                 ? showMinimizedActions ? 'left-2 right-[6.75rem]' : 'left-2 right-14'
@@ -2519,6 +2521,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         ) : null}
         <div
           ref={surfaceViewportRef}
+          data-testid="webrtc-live-stream-surface-viewport"
           className={`relative flex h-full w-full justify-center bg-black ${
             dockMediaAboveMobileKeyboardPanel ? 'items-end' : 'items-center'
           } ${
@@ -2540,6 +2543,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               : undefined
           }
         >
+          {streamType === 'desktop' && !mobileClient && !isPreview ? <StreamAmbientBackdrop /> : null}
           {webRtcAudioWarnings?.length ? (
             <div
               role="status"
