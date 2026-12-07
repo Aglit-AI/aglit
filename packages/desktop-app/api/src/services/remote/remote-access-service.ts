@@ -7712,7 +7712,11 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async ensureRemoteDesktopTurn(userId: string): Promise<void> {
-    if (!process.resourcesPath || (process.platform !== 'darwin' && process.platform !== 'win32')) return;
+    // Mac only. On Windows an inbound LAN listener needs a firewall rule, and
+    // Windows asks for one again for every new runtime path after an update
+    // (or blocks the helper silently when the prompt is dismissed). Streams
+    // keep their direct and relay ICE routes without it.
+    if (!process.resourcesPath || process.platform !== 'darwin') return;
     const generation = this.remoteDesktopTurnGeneration;
     const enabled = await this.getUserRemoteAccessSetting(userId);
     if (generation !== this.remoteDesktopTurnGeneration) return;
@@ -7723,8 +7727,7 @@ export class RemoteAccessService extends EventEmitter {
     if (this.remoteDesktopTurn?.isRunning() || Date.now() < this.remoteDesktopTurnRetryAt) return;
     this.remoteDesktopTurnRetryAt = Date.now() + 60_000;
     try {
-      const name = process.platform === 'win32' ? 'remote-desktop-turn.exe' : 'remote-desktop-turn';
-      const relay = startRemoteDesktopTurnProcess(path.join(process.resourcesPath, 'bin', name));
+      const relay = startRemoteDesktopTurnProcess(path.join(process.resourcesPath, 'bin', 'remote-desktop-turn'));
       this.remoteDesktopTurn = relay;
       const endpoint = await relay.ready;
       if (this.remoteDesktopTurn === relay && !endpoint) {

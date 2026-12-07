@@ -3545,6 +3545,29 @@ const disableElectronHardwareAcceleration = (): void => {
 
 disableElectronHardwareAcceleration();
 
+// Adds Chromium features to --disable-features without dropping ones already
+// set on the command line (for example DirectXCapturer from the guest launcher).
+const disableChromiumFeatures = (...features: string[]): void => {
+  if (!app?.commandLine) return;
+  const disabled = new Set(
+    app.commandLine
+      .getSwitchValue('disable-features')
+      .split(',')
+      .map((feature: string) => feature.trim())
+      .filter(Boolean),
+  );
+  for (const feature of features) disabled.add(feature);
+  app.commandLine.appendSwitch('disable-features', [...disabled].join(','));
+};
+
+if (process.platform === 'win32') {
+  // WebRTC hides local IPs behind mDNS names, which makes the network service
+  // listen on 0.0.0.0:5353. Windows Firewall then asks about every new runtime
+  // path after an update. Streams send real host candidates already, so the
+  // listener is not needed and no inbound rule is asked for.
+  disableChromiumFeatures('WebRtcHideLocalIpsWithMdns');
+}
+
 if (
   app?.commandLine &&
   (parseBoolEnv(process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING, false) ||
@@ -3556,7 +3579,7 @@ if (
   app.commandLine.appendSwitch('disable-renderer-backgrounding');
   app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
   if (process.platform === 'win32') {
-    app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+    disableChromiumFeatures('CalculateNativeWinOcclusion');
   }
   console.log('[Performance] Disabled Chromium renderer backgrounding for hidden/remote runtime');
 }
