@@ -406,6 +406,13 @@ export function buildTimelineItems(
     }
   }
   const sourceMessages = displayMessages;
+  const loadedHistoryStart = hasOlderMessages
+    ? allMessages.reduce((earliest, message) => {
+        if (getChatCardKind(message) === 'todo-completion') return earliest;
+        const timestamp = toTimestampValue(message.timestamp);
+        return timestamp === null ? earliest : Math.min(earliest, timestamp);
+      }, Number.POSITIVE_INFINITY)
+    : Number.NEGATIVE_INFINITY;
   const hasVisibleUserMessage = sourceMessages.some(message => message.role === 'user');
   const hidePrewarmAssistant =
     !includeHiddenMessages &&
@@ -799,6 +806,7 @@ export function buildTimelineItems(
   // Track assistant message content for deduplication
   const seenUserMessageIds = new Set<string>();
   const seenAssistantOutputs = new Set<string>();
+  const representedCompletedTodoIds = new Set<string>();
   const todoCompletionTimes = new Map<string, number>();
   for (const todo of options?.todos ?? []) {
     const timestamp = toTimestampValue(todo.completedAt);
@@ -817,7 +825,7 @@ export function buildTimelineItems(
         ? (message.metadata as Record<string, unknown>)
         : null;
     const todoId = typeof metadata?.todoId === 'string' ? metadata.todoId.trim() : '';
-    if (message.role !== 'assistant' || metadata?.source !== 'todo_completed' || !todoId) {
+    if (!metadata || getChatCardKind(message) !== 'todo-completion' || !todoId) {
       return message;
     }
 
@@ -963,8 +971,7 @@ export function buildTimelineItems(
 
       // A completed native turn can end with empty text after a speech/tool reply.
       // Keep streaming placeholders and entries with attachments or tool activity.
-      const isTodoCompletion = displayMessage.role === 'assistant' &&
-        displayMessage.metadata?.source === 'todo_completed';
+      const isTodoCompletion = getChatCardKind(displayMessage) === 'todo-completion';
       if (displayMessage.role === 'assistant' && displayMessage.finalized === true &&
           !isTodoCompletion &&
           typeof displayMessage.content === 'string' && messageText.length === 0 &&
@@ -1022,10 +1029,13 @@ export function buildTimelineItems(
       // Persisted timeline order is canonical. Provider clocks and delayed flushes can move an
       // event timestamp backwards, but that must never reorder a later assistant event ahead of
       // the user event it answers.
-      const todoId = isTodoCompletion ? displayMessage.metadata?.todoId : undefined;
-      const completedAt = typeof todoId === 'string' ? todoCompletionTimes.get(todoId.trim()) : undefined;
+      const rawTodoId = isTodoCompletion ? displayMessage.metadata?.todoId : undefined;
+      const todoId = typeof rawTodoId === 'string' ? rawTodoId.trim() : '';
+      if (todoId && representedCompletedTodoIds.has(todoId)) return;
+      const completedAt = todoId ? todoCompletionTimes.get(todoId) : undefined;
+      if (isTodoCompletion && completedAt === undefined && !Number.isFinite(rawTimestampMs)) return;
       const timelineTimestamp = isTodoCompletion
-        ? new Date(completedAt ?? (Number.isFinite(rawTimestampMs) ? rawTimestampMs : Date.now()))
+        ? new Date(completedAt ?? rawTimestampMs)
         : Number.isFinite(rawTimestampMs) && rawTimestampMs > previousMessageTimestamp
           ? rawTimestamp
           : new Date(Number.isFinite(previousMessageTimestamp) ? previousMessageTimestamp + 1 : Date.now());
@@ -1035,6 +1045,7 @@ export function buildTimelineItems(
         timestamp: timelineTimestamp,
         data: displayMessage,
       });
+      if (todoId) representedCompletedTodoIds.add(todoId);
     });
   }
 
@@ -1207,26 +1218,17 @@ export function buildTimelineItems(
       });
     });
 
-    const persistedCompletedTodoIds = new Set(
-      allMessages.flatMap(message => {
-        const metadata =
-          message.metadata && typeof message.metadata === 'object'
-            ? (message.metadata as Record<string, unknown>)
-            : null;
-        const todoId = typeof metadata?.todoId === 'string' ? metadata.todoId.trim() : '';
-        return metadata?.source === 'todo_completed' && todoId ? [todoId] : [];
-      })
-    );
     const completedTodoTools = filteredAssistantTextTools.filter(tool => {
       const proofItem = resolveCompletedTodoProofItem(tool);
-      return proofItem !== null && !persistedCompletedTodoIds.has(proofItem.id);
+      return proofItem !== null;
     });
     if (completedTodoTools.length > 0) {
       // Todo completions are timeline events, not final-response decorations. Remove legacy
       // attachments before creating one standalone card at each tool's completion timestamp.
       for (let itemIndex = items.length - 1; itemIndex >= 0; itemIndex -= 1) {
         const item = items[itemIndex];
-        if (item?.type !== 'message' || item.data?.role !== 'assistant') {
+        if (item?.type !== 'message' || item.data?.role !== 'assistant' ||
+            getChatCardKind(item.data) === 'todo-completion') {
           continue;
         }
         const attachedTools = Array.isArray(item.data.tools)
@@ -1261,13 +1263,13 @@ export function buildTimelineItems(
 
       completedTodoTools.forEach(tool => {
         const proofItem = resolveCompletedTodoProofItem(tool);
-        if (!proofItem) {
+        if (!proofItem || representedCompletedTodoIds.has(proofItem.id)) {
           return;
         }
         const completionTimestamp = todoCompletionTimes.get(proofItem.id) ?? resolveTodoCompletionTimestamp(tool);
         if (
-          !includeHiddenMessages &&
-          (firstUserMessageTimestamp === null || completionTimestamp < firstUserMessageTimestamp)
+          !Number.isFinite(completionTimestamp) || completionTimestamp < loadedHistoryStart ||
+          shouldSuppressPrewarmTool(tool)
         ) {
           return;
         }
@@ -1289,6 +1291,7 @@ export function buildTimelineItems(
             },
           },
         });
+        representedCompletedTodoIds.add(proofItem.id);
       });
     }
   }
@@ -1296,7 +1299,6 @@ export function buildTimelineItems(
   // The todo file is the durable source of truth. Tool executions are intentionally bounded and
   // can be absent after refresh, so rebuild missing completion cards directly from completed
   // todo records. Existing persisted/tool cards win to keep exactly one card per todo.
-  const representedCompletedTodoIds = new Set<string>();
   for (const item of items) {
     if (item.type !== 'message') continue;
     const metadata =
@@ -1315,10 +1317,10 @@ export function buildTimelineItems(
   for (const todo of options?.todos ?? []) {
     const proofItem = resolveCompletedTodoProofItemFromTodo(todo);
     if (!proofItem || representedCompletedTodoIds.has(proofItem.id)) continue;
-    const timestampValue = Date.parse(todo.completedAt || todo.updatedAt || todo.createdAt);
-    const messageTimestamp = new Date(
-      Number.isFinite(timestampValue) ? timestampValue : Date.now()
-    );
+    const timestampValue = todoCompletionTimes.get(proofItem.id) ??
+      toTimestampValue(todo.updatedAt) ?? toTimestampValue(todo.createdAt);
+    if (timestampValue === null || timestampValue < loadedHistoryStart || hidePrewarmAssistant) continue;
+    const messageTimestamp = new Date(timestampValue);
     items.push({
       type: 'message',
       timestamp: messageTimestamp,
@@ -1702,7 +1704,15 @@ export function buildTimelineItems(
       if (timeDiff !== 0) {
         return timeDiff;
       }
-      return resolveTiePriority(a.item) - resolveTiePriority(b.item) || a.index - b.index;
+      const priority = resolveTiePriority(a.item);
+      const priorityDiff = priority - resolveTiePriority(b.item);
+      if (priorityDiff !== 0) return priorityDiff;
+      if (priority === 1) {
+        const leftId = String(a.item.data.metadata?.todoId ?? '').trim();
+        const rightId = String(b.item.data.metadata?.todoId ?? '').trim();
+        if (leftId !== rightId) return leftId < rightId ? -1 : 1;
+      }
+      return a.index - b.index;
     })
     .map(entry => entry.item);
 
@@ -2066,6 +2076,8 @@ const fingerprintTimelineContent = (
       message.metadata?.source,
       message.metadata?.sourceDetail,
       message.metadata?.completionProofFollowUp,
+      message.metadata?.todoId,
+      message.metadata?.completedTodoProofItems,
       message.metadata?.timelineSequence,
       message.metadata?.model,
       message.metadata?.chatModel,
