@@ -5133,9 +5133,9 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const showNewChatComposer =
     !isRemoteLaunchedDesktopView &&
     !fullscreenLiveStreamId &&
-    // A chat expanded beside a visible stream replaces the composer with the floating
-    // Ask Oncall / Chat / Collapse Chats buttons next to the stream's expand button.
-    (!rightChatPanelOpen || (!isCompactStreamViewport && !hasVisibleStreamSurface));
+    // An expanded chat replaces the composer; beside a visible stream the floating
+    // Ask Oncall / Chat / Collapse Chats buttons sit next to the stream's expand button.
+    !rightChatPanelOpen;
   const showStreamChatWorkspaceActions =
     rightChatPanelOpen && hasVisibleStreamSurface && !fullscreenLiveStreamId && !isRemoteLaunchedDesktopView;
   React.useEffect(() => {
