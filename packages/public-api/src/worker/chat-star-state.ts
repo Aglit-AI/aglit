@@ -21,7 +21,9 @@ export class UserChatStarState {
         });
         for (const [storageKey, raw] of page) {
           const choice = parsePersistedChatStarChoice(raw);
-          if (!choice) throw new Error('Invalid persisted chat-star choice');
+          // One unreadable saved entry must not hide every other star (it returned 503
+          // on each page load). Skip it; the valid entries are still listed.
+          if (!choice) continue;
           const key = chatStarKey(choice);
           const canonical = storageKey === 'choice:' + key;
           if (canonical || !choices.has(key)) choices.set(key, { choice, canonical });
