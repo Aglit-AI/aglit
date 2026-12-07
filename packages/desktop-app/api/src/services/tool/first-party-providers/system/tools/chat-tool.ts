@@ -5,7 +5,7 @@ import {
   withMessageSenderContext,
   hasUnresolvedSessionTodos,
 } from '../../../../chat/message-sender-context';
-import { resolveAuthenticatedMessageAuthor } from '../../../../chat/authenticated-message-author';
+import { resolveAuthenticatedMessageAuthor, resolveLocalSdkMessageAuthor } from '../../../../chat/authenticated-message-author';
 import { containsReservedAttribution } from '@aglit-ai/runtime-api/provider/prompt';
 import {
   getEmployeeReportAuthor,
@@ -412,6 +412,12 @@ export class ChatTool extends ChatInvocationTool {
         },
       };
     }
+    if (context?.metadata?.localSdkOperator === true) {
+      const sourceSessionId = typeof context.metadata.cliSourceSessionId === 'string' ? context.metadata.cliSourceSessionId : context.sessionId;
+      const origin = await resolveMessageOrigin({ employeeId: context.employeeId, sessionId: sourceSessionId });
+      const author = await resolveLocalSdkMessageAuthor(container.resolve(FileStorageManager), origin, sourceSessionId);
+      return { author: author ?? { kind: 'unknown', id: 'unresolved-cli-sender', displayName: 'Unauthenticated CLI sender' } };
+    }
     const { getNativeToolCaller } = await import('../../../../provider/codex-runtime-tools');
     const native = getNativeToolCaller();
     if (native) {
@@ -430,9 +436,6 @@ export class ChatTool extends ChatInvocationTool {
     }
     // The execution boundary installs these verified principals independently of
     // delivery flags. Signed continuation/employee/reviewer provenance above wins.
-    if (context?.metadata?.localSdkOperator === true) {
-      return { author: { kind: 'agent', id: 'local-sdk-operator', displayName: 'You', role: 'operator' } };
-    }
     const remoteAuth = context?.metadata?.remoteAuth as { userEmail?: unknown } | undefined;
     const authenticatedUserAuthor = await resolveAuthenticatedMessageAuthor(container.resolve(FileStorageManager), remoteAuth?.userEmail);
     if (authenticatedUserAuthor) return { author: authenticatedUserAuthor };

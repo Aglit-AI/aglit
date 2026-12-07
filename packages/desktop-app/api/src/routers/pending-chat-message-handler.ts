@@ -47,7 +47,7 @@ export function createPendingChatMessageHandler(deps: {
     if (!deps.decrypt(req, res)) return;
     const body = req.body;
     if (!body || typeof body !== 'object' || Array.isArray(body) ||
-        Object.keys(body).some(key => !['message','employeeId','clientMessageId','completionMode'].includes(key) &&
+        Object.keys(body).some(key => !['message','employeeId','clientMessageId','completionMode','sourceSessionId'].includes(key) &&
           !(key === 'senderProof' && deps.verifyChatSender) &&
           !(key === 'senderProofMode' && deps.signLocalSender && deps.verifyChatSender)) ||
         Object.prototype.hasOwnProperty.call(body, 'senderProofMode') &&
@@ -57,6 +57,10 @@ export function createPendingChatMessageHandler(deps: {
           !body.clientMessageId.trim() || body.clientMessageId.length > 256 || /[\r\n]/.test(body.clientMessageId)) ||
         body.completionMode !== undefined && !['queued','finalized'].includes(body.completionMode)) {
       return res.status(400).json({ error: 'Closed chat message input required' });
+    }
+    if (body.sourceSessionId !== undefined && (!isAuthenticatedLocalSdkRequest(req) ||
+        typeof body.sourceSessionId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(body.sourceSessionId))) {
+      return res.status(400).json({ error: 'Authenticated CLI source session required' });
     }
     const remoteReq = req as RemoteAccessRequest;
     const sessionId =
@@ -159,8 +163,8 @@ export function createPendingChatMessageHandler(deps: {
           sessionId,
           metadata: {
             userInitiated: true,
-            ...(localScope && isAuthenticatedLocalSdkRequest(req)
-              ? { localSdkOperator: true }
+            ...(isAuthenticatedLocalSdkRequest(req)
+              ? { localSdkOperator: true, ...(body.sourceSessionId ? { cliSourceSessionId: body.sourceSessionId } : {}) }
               : {}),
             ...(userEmail ? { remoteAuth: { userEmail } } : {}),
           },

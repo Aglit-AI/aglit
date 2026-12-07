@@ -33,7 +33,7 @@ export async function resolveTaskContinuationSender(
   }
   const sourceEmployeeId = context?.employeeId?.trim();
   if (!sourceEmployeeId) {
-    return { author: { kind: 'agent', id: 'task-runtime', displayName: 'Task runtime' } };
+    return { author: { kind: 'system', id: 'task-runtime', displayName: 'System' } };
   }
   const profile = await getAgent(sourceEmployeeId);
   const origin = await getOrigin?.(context);

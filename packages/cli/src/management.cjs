@@ -21,7 +21,7 @@ const options = {
   'chats-get':['employee','last','json'],
   'chats-view':['employee','chat','json'],
   'chats-wait':['any','all-employees','employee','timeout','json'],
-  'chats-send':['employee','chat','message','file','request-id','provider','model','reasoning-effort','json'],
+  'chats-send':['employee','chat','message','file','request-id','source-session','provider','model','reasoning-effort','json'],
   'tasks-create':['employee','name','message','file','status','source-session','json'],
   'tasks-send':['employee','message','file','source-session','json'],
   'tasks-list':['employee','search','status','limit','cursor','json'], 'tasks-get':['employee','json'],
@@ -60,8 +60,10 @@ async function readMessage(values, stdinAllowed = false) {
     }
     message = new TextDecoder('utf-8', {fatal:true}).decode(Buffer.concat(chunks));
     if (process.env.AGLIT_CLI_CHAT_LOCAL_ONLY === '1') {
-      try { message = JSON.parse(message); }
-      catch { throw Error('Incomplete forwarded chat message.'); }
+      const forwarded = require('./forwarded-chat-message.cjs').decodeForwardedChatMessage(message);
+      message = forwarded.message;
+      // Display label only; never use the remote source as execution authority.
+      if (forwarded.sourceSessionId) values._forwardedSourceSessionId = forwarded.sourceSessionId;
     }
     if (typeof message !== 'string') throw Error('Invalid forwarded chat message.');
   } else message = values.file === undefined ? values.message : textFile(values.file,20000);
@@ -355,8 +357,10 @@ async function managementCommand(configPath, control, command, argument, values,
 
   if (command.startsWith('chats-')) {
     const sending = command === 'chats-send';
+    if (sending && sessionId) await ensureSourceSession('CLI chat message');
     const message = sending ? await readMessage(values, true) : undefined;
     const messageId = sending ? values['request-id'] || require('node:crypto').randomUUID() : undefined;
+    const sourceSessionLabel = sessionId || values._forwardedSourceSessionId;
     if (target !== employee) {
       if (process.env.AGLIT_CLI_CHAT_LOCAL_ONLY === '1') throw Error('The selected device does not own that employee.');
       const device = await resolveEmployeeDevice(call,configPath,target);
@@ -385,7 +389,7 @@ async function managementCommand(configPath, control, command, argument, values,
         throw Error('Cannot determine the selected computer’s SSH platform. Check aglit ssh list.');
       }
       if (sending) process.stderr.write('Chat request '+messageId+'\n');
-      const forward = () => require('./ssh.cjs').sshCommand(control,device,{command:shell},question,sending ? JSON.stringify(message) : undefined);
+      const forward = () => require('./ssh.cjs').sshCommand(control,device,{command:shell},question,sending ? require('./forwarded-chat-message.cjs').encodeForwardedChatMessage(message,sourceSessionLabel) : undefined);
       // A thrown error means the private connection never opened, so nothing ran on
       // the other computer and nothing was sent. Open it once more; a command that
       // ran and failed reports through its exit code instead and is not repeated.
@@ -535,7 +539,7 @@ async function managementCommand(configPath, control, command, argument, values,
       [provider] = providers;
     }
     const workingDirectory = !values.chat && process.env.AGLIT_CLI_CHAT_LOCAL_ONLY !== '1' ? process.cwd() : undefined;
-    const initializeChat = !values.chat && (configureChat || workingDirectory !== undefined);
+    const initializeChat = !values.chat && (configureChat || workingDirectory !== undefined || Boolean(values._forwardedSourceSessionId));
     const applySettings = values.chat ? configureChat : reasoningEffort !== undefined;
     let chatId = values.chat || messageId;
     if (initializeChat) {
@@ -564,9 +568,9 @@ async function managementCommand(configPath, control, command, argument, values,
       await call('p1_chat',{action:'set_provider_settings',employee_id:employee,session_id:chatId,
         provider_settings:providerSettings},40);
     }
-    if ((values.chat || initializeChat) && !applySettings) {
+    if ((values.chat || initializeChat) && (!applySettings || values._forwardedSourceSessionId)) {
       const reply = await request({method:'POST',path:'/chats/'+chatId+'/pending-message',
-        body:{employeeId:employee,clientMessageId:messageId,message}});
+        body:{employeeId:employee,clientMessageId:messageId,message,...(sourceSessionLabel ? {sourceSessionId:sourceSessionLabel} : {})}});
       if (reply.success && reply.queued) accepted = reply.sessionId;
     } else {
       const destination = values.chat || initializeChat ? {session_id:chatId} : {

@@ -84,7 +84,7 @@ function unwrapAttribution(text) {
       (requirements && requirements !== USER_MESSAGE_REQUIREMENTS && requirements !== RUNTIME_MESSAGE_REQUIREMENTS && requirements !== LEGACY_MESSAGE_REQUIREMENTS)) return text;
   try {
     const context = JSON.parse(lines[0].slice(ATTRIBUTION_PREFIX.length));
-    if (!context || !['user', 'agent', 'unknown'].includes(context.sender?.kind)) return text;
+    if (!context || !['user', 'agent', 'system', 'unknown'].includes(context.sender?.kind)) return text;
     const content = text.slice(end + 2);
     return requirements === LEGACY_MESSAGE_REQUIREMENTS ? content.replace(LEGACY_PREWARM_PREFIX, '') : content;
   } catch { return text; }

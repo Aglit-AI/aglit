@@ -3,6 +3,7 @@ type PersistedSpeaker = {
   id: string;
   displayName: string;
   role?: string;
+  origin?: {kind?: string; title?: string; sessionId?: string; ticketId?: string};
 };
 
 const readPersistedSpeaker = (
@@ -30,6 +31,7 @@ const readPersistedSpeaker = (
       ? 'You'
       : author.displayName,
     role: typeof author.role === 'string' ? author.role : undefined,
+    origin: author.origin && typeof author.origin === 'object' ? author.origin as PersistedSpeaker['origin'] : undefined,
   };
 };
 
@@ -67,6 +69,15 @@ export const resolveMessageSenderLabel = ({
   const speaker = getPersistedMessageSpeaker(message);
   const source = typeof message.metadata?.source === 'string' ? message.metadata.source : '';
   const author = message.metadata?.author as Record<string, unknown> | undefined;
+  const attributedLabel = (name: string) => {
+    const origin = speaker?.origin;
+    if (!origin) return name;
+    if (name.endsWith(' via CLI') && origin.sessionId) return `${name} · ${origin.sessionId}`;
+    if (speaker?.kind === 'agent' && origin.kind === 'task') {
+      return [name, origin.ticketId, origin.title].filter(Boolean).join(' · ');
+    }
+    return name;
+  };
   if (!isAssistantMessage && author?.kind === 'user') {
     const id = typeof author.id === 'string' ? author.id.trim() : '';
     const email = typeof author.email === 'string' ? author.email.trim() : '';
@@ -78,7 +89,7 @@ export const resolveMessageSenderLabel = ({
       (knownUser.email && [id, email].some(value =>
         value && value.toLowerCase() === knownUser.email!.trim().toLowerCase()))
     );
-    if (name && name !== id && name !== email) return name;
+    if (name && name !== id && name !== email) return attributedLabel(name);
     if (matchesKnownUser) {
       const knownName = [knownUser.firstName, knownUser.lastName].filter(Boolean).join(' ').trim();
       if (knownName) return knownName;
@@ -89,7 +100,7 @@ export const resolveMessageSenderLabel = ({
     if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(id)) return id;
   }
   if (speaker?.displayName && speaker.kind !== 'unknown') {
-    return speaker.displayName;
+    return attributedLabel(speaker.displayName);
   }
   if (isAssistantMessage) {
     const name = agentName?.trim();

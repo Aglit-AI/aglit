@@ -53,8 +53,8 @@ export function withMessageSenderContext(
   const context = {
     sender: sender?.displayName
       ? sender.kind === 'user'
-        ? { kind: 'user', name: sender.displayName, email: sender.id }
-        : { kind: sender.kind, name: sender.displayName, ...(sender.kind === 'agent' ? { role: sender.role ?? 'agent' } : {}) }
+        ? { kind: 'user', name: sender.displayName, email: sender.id, ...(sender.role ? { role: sender.role } : {}), ...(sender.origin ? { origin: sender.origin } : {}) }
+        : { kind: sender.kind, name: sender.displayName, ...(sender.kind === 'agent' ? { role: sender.role ?? 'agent' } : {}), ...(sender.origin ? { origin: sender.origin } : {}) }
       : { kind: 'unknown' },
     ...(requestedByEmail ? { originalRequester: { kind: 'user', email: requestedByEmail } } : {}),
     ...(sender?.kind === 'user' && deviceLoad ? { deviceLoad } : {}),

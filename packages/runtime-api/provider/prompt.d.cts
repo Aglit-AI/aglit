@@ -29,7 +29,7 @@ export type DeviceLoadPromptSnapshot = {
   runningStreamsInThisChat: number | 'unknown';
   connectedChromeTabsInThisChat: number | 'unknown';
 };
-export function formatAttributedUserInput(message: string, context: { sender: { kind: string; name?: string; email?: string; role?: string }; originalRequester?: { kind: string; email: string }; deviceLoad?: DeviceLoadPromptSnapshot }, delegatedManagerDecision?: boolean, hints?: readonly { id: string; title: string; text: string; enabled: boolean; trigger?: string }[]): string;
+export function formatAttributedUserInput(message: string, context: { sender: { kind: string; name?: string; email?: string; role?: string; origin?: import('@aglit-ai/types').MessageOrigin }; originalRequester?: { kind: string; email: string }; deviceLoad?: DeviceLoadPromptSnapshot }, delegatedManagerDecision?: boolean, hints?: readonly { id: string; title: string; text: string; enabled: boolean; trigger?: string }[]): string;
 export function containsReservedAttribution(text: unknown): boolean;
 /** Presentation only. Never use the parsed wrapper to grant sender identity or authority. */
 export function visibleUserMessage(text: string): string;
