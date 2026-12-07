@@ -1572,8 +1572,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   });
   const desktopActionOffsetX = savedDesktopActionOffset?.x ?? 0;
   const desktopActionOffsetY = savedDesktopActionOffset?.y ?? 0;
-  const desktopActionsStartTopRight = useDesktopBottomActionRail && streamType === 'desktop' &&
-    !manualLandscapeRotation && !shouldUseTinyLandscapeStreamLayout && !phoneSizedViewer;
+  // Desktop actions always start bottom centre; viewers can drag them elsewhere.
+  const desktopActionsStartTopRight = false as boolean;
   const canMoveDesktopActions = useDesktopBottomActionRail && !mobileClient && !phoneSizedViewer && streamType === 'desktop' &&
     !manualLandscapeRotation && showControls && !isPreview && Boolean(floatingRightContent);
   const desktopActionsMoved = desktopActionOffsetX !== 0 || desktopActionOffsetY !== 0;
@@ -1862,7 +1862,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                   ? hideWindowChrome
                     ? 'top-[calc(0.5rem+max(var(--aglit-native-safe-area-top,0px),env(safe-area-inset-top,0px)))]'
                     : 'top-[8rem]'
-                  : 'bottom-[max(0.25rem,var(--aglit-native-safe-area-bottom,0px),env(safe-area-inset-bottom,0px))]'}`
+                  : 'bottom-[max(0.75rem,var(--aglit-native-safe-area-bottom,0px),env(safe-area-inset-bottom,0px))]'}`
               : `touch-none max-h-[calc(100%-4.5rem)] ${dockPositionClassName}`} ${showDesktopActionGrip
               ? `grid grid-cols-[minmax(0,max-content)_auto] items-center gap-1 ${desktopActionsStartTopRight ? 'justify-end' : 'justify-center'}`
               : ''}`}
@@ -2070,8 +2070,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     (showDemoDeviceBanner && Boolean(desktopControlBanner.demoWarning)) ||
     showDesktopControlCard;
   const phoneBottomBanner = showDesktopControlBanner && (isFullscreenLike ? phoneSizedViewer : inlineBottomActions);
-  // Full screen on a desktop layout: the desktop actions start at the top right and
-  // "… is in control" sits centred just below them, so the dock never covers it.
+  // Full screen on a desktop layout: "… is in control" is centred at the top, clear of
+  // the bottom-centre desktop actions.
   const bannerBelowDock = showDesktopControlBanner && isFullscreenLike && !mobileClient && !phoneBottomBanner;
   const stableDesktopSurfaceStyle = useStableDesktopMediaSurface
     ? mobileClient && isFullscreenLike
@@ -2372,7 +2372,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               phoneBottomBanner
                 ? ''
                 : bannerBelowDock
-                ? 'top-[calc(3.75rem+max(var(--aglit-native-safe-area-top,0px),env(safe-area-inset-top,0px)))]'
+                ? 'top-[max(1rem,var(--aglit-native-safe-area-top,0px),env(safe-area-inset-top,0px))]'
                 : showDesktopControlBanner
                 ? resolveDesktopControlBannerTopClassName(mobileClient, isFullscreenLike)
                 : 'top-4'
