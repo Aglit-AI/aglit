@@ -1561,7 +1561,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const desktopActionBarRef = useRef<HTMLDivElement>(null);
   const desktopActionGripRef = useRef<HTMLButtonElement>(null);
   const desktopActionDragRef = useRef<{ pointerId: number; startX: number; startY: number; offsetX: number; offsetY: number } | null>(null);
-  const desktopActionPositionKey = 'aglit.fullscreenDesktopControls.offset';
+  // v2: offsets are relative to the bottom-centre start (v1 was relative to the top right).
+  const desktopActionPositionKey = 'aglit.fullscreenDesktopControls.offset.v2';
   const [savedDesktopActionOffset, setSavedDesktopActionOffset] = useState<{ x: number; y: number } | null>(() => {
     try {
       const saved = JSON.parse(window.localStorage.getItem(desktopActionPositionKey) ?? 'null');
@@ -1590,6 +1591,18 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     } catch {}
   }, [desktopActionPositionKey, savedDesktopActionOffset]);
 
+  // A saved place that is no longer inside the stream (a smaller window) goes back to the start.
+  useLayoutEffect(() => {
+    if (!savedDesktopActionOffset) return;
+    const rootRect = playerRootRef.current?.getBoundingClientRect();
+    const barRect = desktopActionBarRef.current?.getBoundingClientRect();
+    if (!rootRect || !barRect || rootRect.width === 0 || barRect.width === 0) return;
+    if (barRect.left < rootRect.left - 1 || barRect.right > rootRect.right + 1 ||
+        barRect.top < rootRect.top - 1 || barRect.bottom > rootRect.bottom + 1) {
+      setSavedDesktopActionOffset(null);
+      try { window.localStorage.removeItem(desktopActionPositionKey); } catch { /* storage unavailable */ }
+    }
+  });
   const moveDesktopActions = useCallback((nextX: number, nextY: number) => {
     const rootRect = playerRootRef.current?.getBoundingClientRect();
     const barRect = desktopActionBarRef.current?.getBoundingClientRect();
