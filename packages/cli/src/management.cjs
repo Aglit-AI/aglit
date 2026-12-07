@@ -373,8 +373,17 @@ async function managementCommand(configPath, control, command, argument, values,
       if (values.chat) remote.push('--chat',values.chat);
       if (values.limit) remote.push('--limit',values.limit);
       if (values.json) remote.push('--json');
-      const invocation = 'AGLIT_CLI_CHAT_LOCAL_ONLY=1 '+launcher+' --environment '+name+' '+remote.join(' ');
-      const shell = 'PATH="$HOME/.local/bin:$PATH"; '+invocation;
+      const inventory = await control('ssh-discover');
+      const platform = inventory.devices?.find(row => row.device_id === device)?.platform;
+      const args = ' --environment '+name+' '+remote.join(' ');
+      let shell;
+      if (['win','win32','windows'].includes(platform)) {
+        shell = 'cmd.exe /d /s /c "set AGLIT_CLI_CHAT_LOCAL_ONLY=1&&'+launcher+'.cmd'+args+'"';
+      } else if (['mac','macos','darwin','linux'].includes(platform)) {
+        shell = 'PATH="$HOME/.local/bin:$PATH"; AGLIT_CLI_CHAT_LOCAL_ONLY=1 '+launcher+args;
+      } else {
+        throw Error('Cannot determine the selected computer’s SSH platform. Check aglit ssh list.');
+      }
       if (sending) process.stderr.write('Chat request '+messageId+'\n');
       const forward = () => require('./ssh.cjs').sshCommand(control,device,{command:shell},question,sending ? JSON.stringify(message) : undefined);
       // A thrown error means the private connection never opened, so nothing ran on
