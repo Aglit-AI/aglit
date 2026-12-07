@@ -745,7 +745,10 @@ function format(command,value) {
       : ['Task unavailable.'];
   } else if (command === 'soul-set') lines = ['Saved soul for '+clean(value.employeeId)+' ('+value.characters+' characters).'];
   else if (command === 'tasks-create') lines = ['Task: '+clean(value.task?.ticketId || value.taskId),
-    'Name: '+clean(value.task?.name),'Status: '+clean(value.task?.status)];
+    'Name: '+clean(value.task?.name),'Status: '+clean(value.task?.status),
+    ...(value.task?.status === 'active' && !value.task.chatSessionId
+      ? ['Saved; startup not confirmed. If the task stays idle, open the task in Aglit and choose Run.']
+      : [])];
   else if (command === 'chats-list') lines = ['CHAT ID\tTITLE\tLAST ACTIVE\tMODEL\tLAST ERROR',...(value.summaries || []).map(row =>
     [row.id,row.title,row.lastActivity,row.model,row.lastError].map(clean).join('\t'))];
   else if (command === 'chats-wait') lines = value.kind
