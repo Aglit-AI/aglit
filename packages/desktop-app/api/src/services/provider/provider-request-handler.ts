@@ -6,6 +6,7 @@ import { captureSessionEvent } from '../chat/chat-orchestrator-service';
 import { resolveModelProxyPreference } from '@aglit-ai/runtime-api/provider/account-model';
 import type { CodexAmbientContext } from './codex-native-ambient-context';
 import { hasUserModelConnectionBroker, prepareSelectedUserModelConnection, resolveUserModelConnection } from './model-connection-broker';
+import { waitForModelAccountRoute } from './wait-for-model-account-route';
 import { userModelConnections } from './user-model-connections';
 import { isNativeCodexConnection } from './native-codex-connection';
 import { referenceCodexTranscriptEntry } from '@aglit-ai/runtime-api/node/conversations/codex-transcript-reader';
@@ -2577,7 +2578,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           if (isPlaceholderEntry) {
             const placeholderAgeMs = Date.now() - Number(existingEntry?.startTime ?? Date.now());
             if (placeholderAgeMs > 2 * 60_000) {
-              unregisterProviderInvocation(existing.streamId, { persist: false });
+              unregisterProviderInvocation(existing.streamId);
             } else {
               // The provider process has not attached yet, but this is still a real user turn.
               // Persist it before returning the startup receipt so it is delivered as soon as
@@ -3663,13 +3664,39 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         ? sourceModel : undefined;
       const configuredCodexModel = selectedAccountProvider === 'codex' ? configuredAccountModel : undefined;
       let selectedConnection: Awaited<ReturnType<typeof resolveUserModelConnection>> | undefined;
+      const accountWait = new AbortController();
+      let waitingForAccount = false;
+      const stopAccountWait = () => { accountWait.abort(); };
       try {
         if (hasUserModelConnectionBroker()) {
-          selectedConnection = await resolveUserModelConnection(storageManager, selectedAccountProvider,
-            useModelProxy, useModelProxy ? sessionChatEndpointId ?? connectionSettings?.chatEndpointId : undefined, configuredAccountModel,
-            Boolean(configuredAccountModel && sessionModelConnectionSource === 'device' && sessionConfigProviderSource === 'session'));
+          selectedConnection = await waitForModelAccountRoute(
+            () => resolveUserModelConnection(storageManager, selectedAccountProvider,
+              useModelProxy, useModelProxy ? sessionChatEndpointId ?? connectionSettings?.chatEndpointId : undefined, configuredAccountModel,
+              Boolean(configuredAccountModel && sessionModelConnectionSource === 'device' && sessionConfigProviderSource === 'session')),
+            {
+              signal: accountWait.signal,
+              checkCancelled: () => {
+                if (wasSessionUserCancelled(actualSessionId) || isDesktopAppQuitting()) accountWait.abort();
+              },
+              onWaiting: () => {
+                waitingForAccount = true;
+                registerProviderInvocation(registryStreamId, {
+                  employeeId, sessionId: actualSessionId, sessionPath, startTime,
+                  provider: selectedAccountProvider, model: configuredAccountModel,
+                  status: 'active', writeEvent: safeWrite, terminate: stopAccountWait,
+                  lastActivity: Date.now(),
+                });
+                setProviderStartupStatus(actualSessionId, employeeId,
+                  { code: 'model_retry', text: 'Waiting for a model account' });
+              },
+            });
         }
       } catch (error) {
+        if (accountWait.signal.aborted) {
+          safeWrite({ type: 'session_stop', status: 'stopped', reason: 'user_paused' });
+          if (!res.writableEnded) res.end();
+          return;
+        }
         // Account rotation can temporarily remove the selected connection. Accept the
         // human turn into the existing durable mailbox before ending its send stream.
         // Internal continuations must fail normally so the dispatcher retains the input.
@@ -3695,6 +3722,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         })}\n\n`);
         res.end();
         return;
+      } finally {
+        // Remove only this waiter's ownership, including its durable marker.
+        // Continue and subsequent messages must never reconnect to a dead waiter.
+        if (waitingForAccount && getProviderInvocationEntry(registryStreamId)?.terminate === stopAccountWait) {
+          unregisterProviderInvocation(registryStreamId);
+        }
       }
       const directCodexConnectionId = selectedConnection?.routing_connection_id ?? selectedConnection?.id;
       const localCodexSelection = configuredCodexModel &&
@@ -5657,7 +5690,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               });
 
               void finalizeQueuedMessage('failed').finally(() => {
-                unregisterProviderInvocation(registryStreamId, { persist: false });
+                unregisterProviderInvocation(registryStreamId);
                 if (!res.writableEnded) {
                   res.end();
                 }

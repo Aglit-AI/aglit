@@ -52,6 +52,11 @@ export async function codexAccountQuotaAvailable(
   quota.set(key, entry);
   entry.pending = (async () => {
     let available = false;
+    let transient = false;
+    let authorizationRejected = false;
+    // Availability is telemetry, not account authorization. A failed refresh must
+    // not turn a recently verified account into an exhausted account.
+    const lastVerified = cached?.binding === bindingKey && cached.available ? cached : undefined;
     try {
       const readUsage = (token: string) => fetch('https://chatgpt.com/backend-api/wham/usage', {
         redirect: 'error', signal: AbortSignal.timeout(5000),
@@ -59,13 +64,18 @@ export async function codexAccountQuotaAvailable(
           ...(binding.upstreamAccountId ? { 'ChatGPT-Account-ID': binding.upstreamAccountId } : {}) },
       });
       let response = await readUsage(binding.apiKey);
+      authorizationRejected = response.status === 401 || response.status === 403;
       if (response.status === 401 && refreshRejectedToken) {
         await response.body?.cancel();
         const renewed = await refreshRejectedToken();
         await assertOwner();
         response = await readUsage(renewed);
       }
-      if (!response.ok) { await response.body?.cancel(); return; }
+      if (!response.ok) {
+        transient = response.status >= 500 || response.status === 408;
+        await response.body?.cancel();
+        return;
+      }
       const reader = response.body?.getReader();
       if (!reader) return;
       const chunks: Uint8Array[] = []; let size = 0;
@@ -101,10 +111,17 @@ export async function codexAccountQuotaAvailable(
           ...(resetAt !== undefined && resetAt <= 8640000000000000 ? { resetAt } : {}) });
       }
       if (sample.length) entry.sample = { checkedAt, windows: sample };
-    } catch { /* Unknown quota stays out of rotation; never probe with inference. */ }
+    } catch (error) {
+      transient = error instanceof Error && (error.name === 'TimeoutError' ||
+        error.name === 'AbortError' || error.message === 'fetch failed');
+    }
     finally {
+      if (transient && !authorizationRejected && lastVerified) {
+        available = true;
+        entry.sample = lastVerified.sample;
+      }
       entry.available = available;
-      entry.until = Date.now() + (available ? 30000 : 60000);
+      entry.until = Date.now() + (transient ? 5000 : available ? 30000 : 60000);
       entry.pending = undefined;
     }
   })();

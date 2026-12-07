@@ -117,7 +117,14 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
           })
           .then(view=>{if(catalogs.size>=32)catalogs.delete(catalogs.keys().next().value!);catalogs.set(key,{models:view.models,until:Date.now()+60000});return view.models})
           .finally(()=>{bytes.fill(0);catalogReads.delete(key)});catalogReads.set(key,pending);}
-        models=await pending;
+        try { models = await pending; }
+        catch (error) {
+          await assertOwner();
+          // Catalog metadata does not authorize inference. Keep the last verified
+          // model list through a transport outage; credentials are checked below.
+          if (!cached || error instanceof CodexAccountAuthorizationError) throw error;
+          models = cached.models;
+        }
       }
     }
     finally { credential.fill(0); }

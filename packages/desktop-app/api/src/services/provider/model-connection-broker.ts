@@ -15,6 +15,10 @@ import { codexCompactionEvents, codexCompactionHandoff, codexCompactionSummaryRe
 const state = globalThis as typeof globalThis & { __aglitPrepareUserModelConnections?: () => Promise<void>; __aglitUserModelBrokerPreparationV1?: Promise<void>; __aglitUserModelBrokerV1?: { ownerId: string; sessionId: string; close(): Promise<void> } };
 const isTeamPoolConnectionId = (value: unknown): value is string => typeof value === 'string' && /^local:team-pool:[a-f0-9]{32}$/.test(value);
 const poolRouteUnavailable = (connectionId: string) => `Model Account Pool (${connectionId}) has no verified route for the requested model.`;
+const unavailableAccount = (message: string, connectionId?: string) => Object.assign(
+  Error(message + (isTeamPoolConnectionId(connectionId) ? '\n\n' + poolRouteUnavailable(connectionId) : '')),
+  isTeamPoolConnectionId(connectionId) ? { code: 'model_account_wait' } : {},
+);
 export const hasUserModelConnectionBroker = () => Boolean(state.__aglitUserModelBrokerV1);
 /** Installed by native composition; request headers and environment claims cannot create it. */
 export function registerUserModelConnectionPreparation(prepare: () => Promise<void>) {
@@ -86,14 +90,13 @@ export async function resolveUserModelConnection(storage: FileStorageManager, pr
     model.provider === provider && (!configuredModel || model.id === configuredModel)));
   const preferredId = connectionId ?? snapshot.preferred_connection_id;
   const preferred = candidates.find(value => value.id === preferredId || value.connection_ids?.includes(preferredId ?? ''));
-  if (connectionId && !preferred) throw Error('Selected model account is unavailable' +
-    (isTeamPoolConnectionId(connectionId) ? '\n\n' + poolRouteUnavailable(connectionId) : ''));
+  if (connectionId && !preferred) throw unavailableAccount('Selected model account is unavailable', connectionId);
   // Exact-model discovery may fall back when the saved account cannot serve the model.
   const requiredId = connectionId ?? (preferRequestedModel ? undefined : preferredId);
   const selection = selectModelConnection(candidates, preferred?.id ?? requiredId ?? null, configuredModel);
   const selected = candidates.find(value => value.id === selection.connection_id);
-  if (requiredId && !selected) throw Error((endpointId ? 'Selected model account is unavailable' : 'Preferred model account is unavailable for this provider') +
-    (isTeamPoolConnectionId(requiredId) ? '\n\n' + poolRouteUnavailable(requiredId) : ''));
+  if (requiredId && !selected) throw unavailableAccount(
+    endpointId ? 'Selected model account is unavailable' : 'Preferred model account is unavailable for this provider', requiredId);
   if (!selected) throw Error('Connect a '+provider+' account to use its models');
   return selected;
 }
