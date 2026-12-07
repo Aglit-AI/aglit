@@ -7,9 +7,6 @@ import { TEAM_ROLES, type TeamRole } from '@aglit-ai/types';
 import type { ConfirmTeamOwnership } from '../../components/settings/TeamOwnershipSettings';
 
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
-import { isPrivateNativeRuntimeView } from '../../api/private-native-runtime';
-import { buildCanonicalRemoteDevicePath } from '../../config/api';
-import { isElectronDesktopContext } from '../../config/electron-desktop-context';
 
 const teamRoleLabel: Record<TeamRole, string> = {
   team_admin: 'Admin', operator: 'Operator', delegator: 'Delegator', viewer: 'Viewer',
@@ -593,24 +590,26 @@ export async function teamManagementBrowser(management: typeof managementCompone
         lazyTabs.set(id, () => mountSection(panel, mount));
       };
       addManagedTab('squads', 'Squads', (host, squadTeam, squadSignal) => {
-        const contents = el('div');
-        const status = el('p');
+        // A squad is a named subgroup of the team's people. Computers and chat
+        // starts do not belong here; starting a squad chat lives in New Chat.
+        const section = el('section', undefined, 'team-roster team-humans team-squads');
+        const header = el('div', undefined, 'team-human-header');
+        const tools = el('div', undefined, 'team-human-tools');
+        const contents = el('div', undefined, 'team-squad-list');
+        const status = el('p', undefined, 'muted');
         status.setAttribute('role', 'status');
-        append(host, el('h3', 'Squads'), contents, status);
-        if (snapshot.humanSession && squadTeam.agents.length &&
-            !isElectronDesktopContext() && !isPrivateNativeRuntimeView()) {
-          const chats = el('ul');
-          for (const computer of squadTeam.agents) {
-            const row = el('li');
-            const link = el('a', 'Start team chat on ' + computer.name);
-            const route = new URL(buildCanonicalRemoteDevicePath(computer.deviceId), window.location.origin);
-            route.searchParams.set('squadTeamId', squadTeam.teamId);
-            link.href = `${route.pathname}${route.search}`;
-            append(row, link);
-            append(chats, row);
-          }
-          append(host, chats);
-        }
+        append(header, el('h3', 'Squads'), tools);
+        append(section, header, contents, status);
+        append(host, section);
+        const personRole = (email: string) => {
+          const member = squadTeam.members.find(item => item.email === email);
+          return member ? (member.isOwner ? 'Owner' : teamRoleLabel[member.role] ?? 'Operator') : 'Former member';
+        };
+        const avatarFor = (email: string) => {
+          const avatar = el('span', email.slice(0, 1).toUpperCase(), 'team-human-avatar');
+          avatar.setAttribute('aria-hidden', 'true');
+          return avatar;
+        };
         const run = async (operation: object) => {
           status.textContent = 'Loading squads…';
           contents.inert = true;
@@ -625,53 +624,119 @@ export async function teamManagementBrowser(management: typeof managementCompone
             append(status, action('Refresh', () => run({ action: 'list_squads' })));
           } finally { contents.inert = false; }
         };
-        const renderSquads = (result: SquadSnapshot) => {
-          contents.replaceChildren();
-          const edit = (squad?: Squad) => {
-            const form = el('form', undefined, 'team-roster');
-            const label = el('label', 'Squad name');
-            const name = el('input');
-            name.value = squad?.name ?? '';
-            name.required = true;
-            name.maxLength = 80;
-            append(label, name);
-            const members = el('fieldset');
-            append(members, el('legend', 'Team members'));
-            for (const email of result.eligibleMembers) {
-              const member = el('label');
-              const checkbox = el('input');
-              checkbox.type = 'checkbox';
-              checkbox.name = 'member';
-              checkbox.value = email;
-              checkbox.checked = squad?.memberEmails.includes(email) ?? false;
-              append(member, checkbox, el('span', email));
-              const choice = el('div');
-              append(choice, member);
-              append(members, choice);
-            }
-            const save = el('button', 'Save squad');
-            save.type = 'submit';
-            save.className = 'primary';
-            form.onsubmit = event => {
-              event.preventDefault();
-              void run({ action: 'save_squad', expectedRevision: result.revision, squadId: squad?.id,
-                name: name.value, memberEmails: new FormData(form).getAll('member') });
-            };
-            append(form, label, members, save, action('Cancel', async () => renderSquads(result)));
-            contents.replaceChildren(form);
-            name.focus();
-          };
-          if (result.canManage) append(contents, action('Add squad', async () => edit()));
-          if (!result.squads.length) append(contents, el('p', 'No squads to show.'));
-          for (const squad of result.squads) {
-            const row = el('section', undefined, 'team-roster');
-            append(row, el('h4', squad.name), el('p', squad.memberEmails.join(', ') || 'No members'));
-            if (result.canManage) append(row, action('Edit squad', async () => edit(squad)), action('Delete squad', async () => {
-              if (await confirm('Delete ' + squad.name + '?', el('p', 'This removes the squad, not its team members.'), 'Delete squad'))
-                await run({ action: 'delete_squad', squadId: squad.id, expectedRevision: result.revision });
-            }));
-            append(contents, row);
+        const edit = (result: SquadSnapshot, squad?: Squad) => {
+          const { dialog, content } = dialogFrame(squad ? 'Edit squad' : 'New squad');
+          dialog.classList.add('team-squad-dialog');
+          const form = el('form');
+          const name = el('input');
+          name.value = squad?.name ?? '';
+          name.required = true; name.maxLength = 80; name.placeholder = 'For example, Design';
+          name.autocomplete = 'off';
+          const nameLabel = el('label', 'Squad name'); append(nameLabel, name);
+          const members = el('fieldset', undefined, 'team-squad-members');
+          append(members, el('legend', 'People'));
+          // Only accepted people on the team can join; a stale member stays listed so it can be removed.
+          const choices = [...result.eligibleMembers, ...(squad?.memberEmails ?? []).filter(email => !result.eligibleMembers.includes(email))];
+          if (!choices.length) append(members, el('p', 'No one has accepted an invitation to this team yet.', 'muted'));
+          for (const email of choices) {
+            const choice = el('label', undefined, 'team-squad-choice');
+            const checkbox = el('input');
+            checkbox.type = 'checkbox'; checkbox.name = 'member'; checkbox.value = email;
+            checkbox.checked = squad?.memberEmails.includes(email) ?? false;
+            const text = el('span', undefined, 'team-squad-choice-text');
+            append(text, el('strong', email), el('small', personRole(email)));
+            append(choice, checkbox, avatarFor(email), text);
+            append(members, choice);
           }
+          const error = el('p', undefined, 'dialog-error'); error.setAttribute('role', 'alert');
+          const cancel = el('button', 'Cancel'); cancel.type = 'button'; cancel.onclick = () => dialog.close();
+          const save = el('button', 'Save'); save.type = 'submit'; save.className = 'primary';
+          const buttons: HTMLElement[] = [];
+          let saving = false;
+          const busy = (value: boolean, label?: string) => {
+            saving = value;
+            for (const control of form.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input,button')) control.disabled = value;
+            save.textContent = label && value ? label : 'Save';
+          };
+          const submit = async (operation: object, pending: string) => {
+            if (saving) return;
+            busy(true, pending); error.textContent = '';
+            try {
+              const next = await request({ ...operation, teamId: squadTeam.teamId }, '/api/team/squads') as unknown as SquadSnapshot;
+              if (squadSignal.aborted) return;
+              busy(false); dialog.close(); renderSquads(next);
+            } catch (failure) {
+              busy(false);
+              error.textContent = failure instanceof Error ? failure.message : 'The squad could not be saved. Refresh and try again.';
+            }
+          };
+          if (squad) {
+            const remove = el('button', 'Delete squad', 'team-squad-delete'); remove.type = 'button';
+            remove.onclick = async () => {
+              if (saving) return;
+              const detail = el('p', 'This removes the squad. Its people stay on the team.');
+              if (await confirm('Delete ' + squad.name + '?', detail, 'Delete squad'))
+                await submit({ action: 'delete_squad', squadId: squad.id, expectedRevision: result.revision }, 'Deleting…');
+            };
+            buttons.push(remove);
+          }
+          buttons.push(cancel, save);
+          const footer = dialogActions(...buttons); footer.classList.add('team-squad-footer');
+          append(form, nameLabel, members, error, footer);
+          form.onsubmit = event => {
+            event.preventDefault();
+            const trimmed = name.value.trim();
+            if (!trimmed) { error.textContent = 'Give the squad a name.'; name.focus(); return; }
+            void submit({ action: 'save_squad', expectedRevision: result.revision, squadId: squad?.id,
+              name: trimmed, memberEmails: new FormData(form).getAll('member') }, 'Saving…');
+          };
+          append(content, form);
+          append(scope instanceof Document ? scope.body : scope, dialog);
+          dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
+          const abort = () => dialog.close();
+          squadSignal.addEventListener('abort', abort, { once: true });
+          dialog.addEventListener('close', () => { squadSignal.removeEventListener('abort', abort); dialog.remove(); }, { once: true });
+          dialog.showModal(); name.focus();
+        };
+        const renderSquads = (result: SquadSnapshot) => {
+          tools.replaceChildren();
+          contents.replaceChildren();
+          if (result.canManage) {
+            const create = el('button', 'New squad', 'primary'); create.type = 'button';
+            create.onclick = () => edit(result);
+            append(tools, create);
+          }
+          if (!result.squads.length) {
+            append(contents, el('p', 'No squads yet. A squad is a group of people on this team who share chats and notifications.', 'team-squad-empty'));
+            return;
+          }
+          const list = el('ul', undefined, 'team-squad-rows');
+          list.setAttribute('aria-label', squadTeam.teamName + ' squads');
+          for (const squad of result.squads) {
+            const row = el('li', undefined, 'team-squad-row');
+            const summary = el('div', undefined, 'team-squad-summary');
+            const count = squad.memberEmails.length;
+            append(summary, el('strong', squad.name), el('small', count === 1 ? '1 person' : count + ' people'));
+            const people = el('ul', undefined, 'team-squad-people');
+            people.setAttribute('aria-label', 'People in ' + squad.name);
+            if (!count) append(people, el('li', 'No people yet', 'muted'));
+            for (const email of squad.memberEmails) {
+              const person = el('li', undefined, 'team-human-identity');
+              const text = el('div');
+              append(text, el('strong', email), el('small', personRole(email)));
+              append(person, avatarFor(email), text);
+              append(people, person);
+            }
+            append(row, summary, people);
+            if (result.canManage) {
+              const editButton = el('button', 'Edit', 'team-squad-edit'); editButton.type = 'button';
+              editButton.setAttribute('aria-label', 'Edit ' + squad.name);
+              editButton.onclick = () => edit(result, squad);
+              append(row, editButton);
+            }
+            append(list, row);
+          }
+          append(contents, list);
         };
         void run({ action: 'list_squads' });
       });
