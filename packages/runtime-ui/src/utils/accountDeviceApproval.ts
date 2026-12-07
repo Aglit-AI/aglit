@@ -256,8 +256,7 @@ export async function listAccountApprovalTeams(account: string, destination: str
     const row: AccountApprovalTeam = teams.get(id) ?? { id, teamId, label: teamId && team ? team.name.trim() : device.deviceName,
       deviceIds: [], verified: false };
     if (teamId && !row.ownerEmail) {
-      const ownPersonalTeam = team?.kind === 'personal' && device.registrationType === 'personal';
-      row.ownerEmail = team?.ownerEmail?.trim() || (ownPersonalTeam ? account : undefined);
+      row.ownerEmail = team?.ownerEmail?.trim() || (device.registrationType === 'personal' ? account : undefined);
     }
     if (!row.deviceIds.includes(device.deviceId)) row.deviceIds.push(device.deviceId);
     teams.set(id, row);

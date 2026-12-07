@@ -168,7 +168,9 @@ teamManagementApp.post('/api/team/setup', async c => {
 });
 teamManagementApp.get('/api/team/access', async c => {
   const actor = getTeamManagementActor(c)!;
-  const catalog = await accountTeams(c.env, actor);
+  const [catalog, [defaultTeam]] = await Promise.all([
+    accountTeams(c.env, actor), accountTeamDirectory(c.env, { action: 'get_default', actor }),
+  ]);
   if (catalog.length > 100) return c.json({ error: 'Team catalog exceeds access-page limit' }, 503);
   const teams: AccessTeam[] = []; let partial = false;
   const deviceNameReads: DeviceNameReads = new Map();
@@ -177,7 +179,9 @@ teamManagementApp.get('/api/team/access', async c => {
     const batch = catalog.slice(start, start + 3);
     const results = await Promise.allSettled(batch.map(team => inspect(c.env, team, actor.email, actor.userId, deviceNameReads)));
     results.forEach(result => {
-      if (result.status === 'fulfilled') teams.push(result.value);
+      if (result.status === 'fulfilled') teams.push({ ...result.value,
+        kind: result.value.teamId === defaultTeam?.teamId ? 'personal' : 'managed',
+      });
       else if (!(result.reason instanceof TeamPolicyError && result.reason.status === 403)) partial = true;
     });
   }

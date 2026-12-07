@@ -264,7 +264,7 @@ export function createComputerAccountControl(deps: {
           if (!humanSession) throw Error('Sign in on your own device and move this computer in Teams.');
           if (!source.canManageDevices || !target.canManageDevices)
             throw Error('Current team administrator access is required to move this computer.');
-          if (input.sourceTeamId ? source.teamId !== input.sourceTeamId : !isPersonalTeam(source))
+          if (input.sourceTeamId && source.teamId !== input.sourceTeamId)
             throw Error('The computer changed teams during setup. Rerun aglit init to review its registration.');
           const moved = await client.update({ action: 'move_device', sourceTeamId: source.teamId, teamId: target.teamId, deviceId: input.deviceId });
           if (moved.teamId !== target.teamId || !moved.agents.some(agent => agent.deviceId === input.deviceId))
