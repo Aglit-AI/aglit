@@ -376,6 +376,26 @@ function PublishedGuide({ review, feedback, onDemonstrate, proofIndex, proofDevi
   </div>;
 }
 
+function RecentlyMergedFeatures({ commits, target, repository, open }: {
+  commits: ReviewProofCommit[];
+  target: ReviewTarget;
+  repository?: string;
+  open: boolean;
+}) {
+  const proofIndex = useReviewTaskProofIndex(target, commits, repository);
+  return <details open={open} className="space-y-2">
+    <summary className="cursor-pointer text-sm font-semibold">Recently merged</summary>
+    <p className="text-xs text-[var(--aglit-color-secondary)]">These changes are already on the base branch and are not included in merge actions.</p>
+    <VirtualList items={commits} itemKey={commit => commit.sha} estimatedHeight={100} gap={8}>
+      {commit => <article className="space-y-2 rounded-lg border border-[var(--aglit-color-border)] p-3 text-xs">
+        <h4 className="break-words font-semibold">{commit.title}</h4>
+        <code className="text-[var(--aglit-color-secondary)]">{commit.sha.slice(0, 7)}</code>
+        <ReviewTaskProof commits={[commit]} index={proofIndex} deviceId={target.deviceId} />
+      </article>}
+    </VirtualList>
+  </details>;
+}
+
 export function DevSwarmReview(props: Props) {
   const scope = useProjectReadScope();
   return <ScopedDevSwarmReview key={scope} {...props} authScope={scope} />;
@@ -601,6 +621,10 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
             </article>}
             </VirtualList>
           </details>))}
+          {embedded && current && !!review.recently_merged?.length && <RecentlyMergedFeatures
+            commits={review.recently_merged} target={current.target}
+            repository={review.url.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\//)?.[1]}
+            open={!review.commits.length} />}
         </div>}
       </div>;
   return embedded ? content : <Dialog isOpen onClose={onClose} title="Status" showHeaderIcon={false} maxWidth="3xl"

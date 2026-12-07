@@ -344,6 +344,17 @@ $defs:
                       title: {type: string}
                       url: {type: string}
                       kind: {type: string, enum: [image, video]}
+          recently_merged:
+            type: array
+            items:
+              type: object
+              required: [sha, title, date]
+              properties:
+                sha: {type: string}
+                title: {type: string}
+                date: {type: string}
+                task_id: {type: string}
+                session_id: {type: string}
           files:
             type: array
             items:

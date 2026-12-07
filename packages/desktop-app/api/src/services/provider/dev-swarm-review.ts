@@ -389,14 +389,36 @@ async function readGuide(projectPath: string, root: string, base: string, head: 
   return [...chapters.values()].filter(chapter => chapter.files.length);
 }
 
+async function readRecentlyMergedReview(projectPath: string, repository: string, base: string) {
+  if (!shaPattern.test(base)) return [];
+  const limit = 100;
+  const commits = await run('git', ['-C', projectPath, 'log', '--no-merges', `--max-count=${limit}`,
+    '-z', '--format=%H%x00%cI%x00%B', base, '--'], reviewGitOptions).then(({ stdout }) => {
+    const fields = stdout.split('\0');
+    const entries: Commit[] = [];
+    for (let index = 0; index + 2 < fields.length; index += 3) {
+      const [sha, date, message] = fields.slice(index, index + 3);
+      if (shaPattern.test(sha)) entries.push({ sha, commit: { message, committer: { date } } });
+    }
+    return entries;
+  }, () => []);
+  const history = commits.length ? commits : await github<Commit[]>(
+    `repos/${repository}/commits?sha=${base}&per_page=${limit}`,
+  ).catch(() => []);
+  return formatReview(history.filter(commit => !isMergeCommit(commit)).reverse(), []).commits;
+}
+
 export async function readDevSwarmReview(projectPath: string, commitSha?: string, includeLocalChanges = true) {
   if (commitSha === 'local') {
     if (!includeLocalChanges) throw new DevSwarmReviewError('Local review requires the selected computer’s checkout.');
     const published = await readPublishedReview(projectPath);
     if (!published) return;
     await ensureReviewTrees(projectPath, published.base);
-    const local = await readDevSwarmLocalChanges(projectPath, published.base);
-    return { ...published, number: undefined, guide: [], files: local.files, files_limited: local.files_limited, local_changes: local };
+    const [local, recently_merged] = await Promise.all([
+      readDevSwarmLocalChanges(projectPath, published.base),
+      readRecentlyMergedReview(projectPath, published.repository, published.base),
+    ]);
+    return { ...published, number: undefined, guide: [], files: local.files, files_limited: local.files_limited, local_changes: local, recently_merged };
   }
   const [published, local] = await Promise.all([
     readPublishedReview(projectPath, commitSha),
@@ -404,7 +426,8 @@ export async function readDevSwarmReview(projectPath: string, commitSha?: string
   ]);
   if (!published) return;
   const { repository: _repository, ...review } = published;
-  return { ...review, local_changes: local };
+  const recently_merged = commitSha ? undefined : await readRecentlyMergedReview(projectPath, _repository, review.base);
+  return { ...review, local_changes: local, recently_merged };
 }
 
 export async function resolveReviewFeedbackOrigin(
