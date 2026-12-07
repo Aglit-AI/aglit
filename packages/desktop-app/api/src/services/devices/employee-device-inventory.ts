@@ -36,7 +36,13 @@ export async function listEmployeeDevices(context?: ToolExecutionContext, employ
   const storage = container.resolve(FileStorageManager);
   const roster = await privateEmployeeRoster(storage,context);
   const owners = employeeId ? roster.employees.filter(owner => owner.employeeId === employeeId) : roster.employees;
-  if (employeeId && owners.length !== 1) throw Error('Employee is not in the authenticated roster.');
+  if (employeeId && owners.length !== 1) {
+    if (owners.length === 0 && roster.unavailable.length)
+      throw Error('Some team computers did not answer, so Aglit cannot confirm this employee. Refresh the employee list and try again once the destination is available.');
+    if (owners.length > 1)
+      throw Error('More than one roster entry matches this employee. Run the device lookup without an employee filter and verify the intended assignment.');
+    throw Error('This employee is not in the signed-in team’s roster. Refresh the employee list and use the employee ID, not a device ID.');
+  }
   const employees: InventoryEntry[] = [];
   const unavailable = [...roster.unavailable];
   // A rolling pool, not batches: one unreachable computer must not hold the

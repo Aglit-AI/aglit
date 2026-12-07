@@ -80,6 +80,41 @@ export class EmployeeTool extends BaseTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    try {
+      const result = await this.executeAction(args, context);
+      const outcome = result._meta?.result as { success?: boolean; error?: unknown; message?: unknown; summary?: unknown } | undefined;
+      if (!result.isError && outcome?.success !== false) return result;
+      const message = [outcome?.error, outcome?.message, outcome?.summary, result._meta?.error,
+        ...result.content.map(item => item.type === 'text' ? item.text : undefined)]
+        .find(value => typeof value === 'string' && value.trim());
+      return this.employeeFailure(args, message, result._meta);
+    } catch (error) {
+      return this.employeeFailure(args, error instanceof Error ? error.message : error);
+    }
+  }
+
+  private employeeFailure(args: Record<string, unknown>, reason: unknown, meta?: Record<string, unknown>) {
+    const detail = typeof reason === 'string' ? reason.replace(/\s+/g, ' ').trim().slice(0, 600) : '';
+    const action = typeof args.action === 'string' ? args.action : '';
+    const readOnly = action.startsWith('list') || ['get', 'get_run', 'computer_load'].includes(action);
+    const nextStep = readOnly ? 'Check the destination and try the lookup again.'
+      : 'Check the original task or request on the destination before trying again.';
+    const summary = /account session expired|model account owner sign-in required/i.test(detail)
+      ? 'This computer’s Aglit sign-in expired. Sign in to Aglit on this computer, then try again.'
+      : /(?:timed? out|timeout|deadline exceeded)/i.test(detail)
+        ? `The employee request timed out. ${nextStep}`
+        : /(?:team roster could not be fully refreshed|not in the authenticated roster)/i.test(detail)
+          ? 'Aglit could not confirm this employee on the team’s computers. Refresh the employee list, check for unavailable computers, and use the employee ID shown there.'
+          : /\b(?:choose|remove|select|refresh|check|try again|use p1_task)\b/i.test(detail) ? detail
+            : detail ? `${detail} ${nextStep}` : `Aglit could not confirm the employee request. ${nextStep}`;
+    return this.createErrorResult(summary, { ...meta, result: { ...(meta?.result as object),
+      action, success: false, summary, ...(detail ? { error: detail } : {}) } });
+  }
+
+  private async executeAction(
+    args: Record<string, unknown>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     if (args.action === 'record_operations') {
       if (!validateGeneratedToolInput('p1_employee', args).ok || !context?.employeeId || context.employeeTaskDelegation ||
           (await container.resolve(EmployeeManagementService).getInstalledEmployee()).id !== context.employeeId)
@@ -196,6 +231,8 @@ export class EmployeeTool extends BaseTool {
     if (TASK_APPROVAL_ACTIONS.has(action) && !validateGeneratedToolInput('p1_employee', args).ok)
       return this.createErrorResult('Invalid scoped employee approval input.');
     if (action === 'list_tasks') {
+      if (args.view !== undefined && args.view !== 'all' && args.view !== 'current_work')
+        return this.createErrorResult('Choose view "all" or "current_work" when listing employee tasks.');
       const validation = validateGeneratedToolInput('p1_employee', args);
       if (!validation.ok) return this.createErrorResult('Invalid employee task discovery input');
       const discoveryArgs = Object.fromEntries(

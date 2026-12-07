@@ -6,6 +6,7 @@ import { AlertTriangle, Bot, Box, CircleDot, Clock3, Database, FileText, ListChe
 import { ChatParticipantAvatar } from '../chat/shared/ChatParticipantAvatar';
 import { HoverScrollTitle } from '../chat/shared/HoverScrollTitle';
 import { formatUsageCost } from '../chat/shared/UsageSummary';
+import { isModelCostVisible } from '../../config/modelCostVisibility';
 import { HorizontalScrollbar } from '../shared/HorizontalScrollbar';
 import { TaskChecklistProgress } from './TaskChecklistProgress';
 import { getTaskDisplayCategories } from './taskDisplayCategories';
@@ -185,7 +186,8 @@ export function TaskCompactMetadata({
     (typeof task?.requestedByEmail === 'string' ? task.requestedByEmail.trim() : '');
   const status = getTaskExecutionLabel(summary);
   const usage = task?.usage as SessionModelUsage | undefined;
-  const estimatedCost = usage?.estimatedCostUsd;
+  const showCost = isModelCostVisible();
+  const estimatedCost = showCost ? usage?.estimatedCostUsd : undefined;
 
   if (boardTags) {
     const recordedMs = task?.runDurationMs;
@@ -199,6 +201,7 @@ export function TaskCompactMetadata({
     const severities = Array.isArray(task?.incidentSeverities) ? task.incidentSeverities : [];
     const rating = task?.reviewRating;
     const models = [...new Set(usage?.models ?? [])];
+    const showDuration = showCost || showLiveDuration || recordedDuration !== '—';
     const pill = 'inline-flex max-w-40 shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-4';
     const neutralPill = `${pill} border-neutral-300 dark:border-neutral-600`;
     const person = `${neutralPill} min-w-0 max-w-[55%] shrink bg-neutral-100 dark:bg-neutral-800`;
@@ -233,20 +236,20 @@ export function TaskCompactMetadata({
             {assigneeName ? <span className={person}><Bot className={icon} aria-hidden="true" /><HoverScrollTitle>{assigneeName}</HoverScrollTitle></span> : null}
           </div>
         ) : null}
-        <div className="flex min-w-0 items-center overflow-x-auto whitespace-nowrap border-y border-neutral-200 py-2 tabular-nums dark:border-neutral-700 [scrollbar-width:none]">
-          <span className={metric} title={showLiveDuration ? 'Run duration including current elapsed time' : recordedDuration === '—' ? 'No recorded run duration' : 'Recorded task run duration'}>
+        {showDuration || usage ? <div className="flex min-w-0 items-center overflow-x-auto whitespace-nowrap border-y border-neutral-200 py-2 tabular-nums dark:border-neutral-700 [scrollbar-width:none]">
+          {showDuration ? <span className={metric} title={showLiveDuration ? 'Run duration including current elapsed time' : recordedDuration === '—' ? 'No recorded run duration' : 'Recorded task run duration'}>
             <Clock3 className={icon} aria-hidden="true" />
             {showLiveDuration ? <LiveRunDuration key={startedAt} startedAt={startedAt} recordedMs={typeof recordedMs === 'number' && recordedDuration !== '—' ? recordedMs : 0} /> : recordedDuration}
-          </span>
+          </span> : null}
           {typeof estimatedCost === 'number' && Number.isFinite(estimatedCost) ? <span className={`${metric} border-l border-neutral-200 dark:border-neutral-700`} title="Estimated model cost (USD)"><Database className={icon} aria-hidden="true" />{formatUsageCost(estimatedCost)}</span> : null}
-          <span className={`${metric} border-l border-neutral-200 dark:border-neutral-700`} title="Input and output tokens"><FileText className={icon} aria-hidden="true" />{usage ? `↓ ${tokenCount.format(usage.inputTokens)} ↑ ${tokenCount.format(usage.outputTokens)}` : '—'}</span>
-        </div>
+          {showCost || usage ? <span className={`${metric} border-l border-neutral-200 first:border-l-0 dark:border-neutral-700`} title="Input and output tokens"><FileText className={icon} aria-hidden="true" />{usage ? `↓ ${tokenCount.format(usage.inputTokens)} ↑ ${tokenCount.format(usage.outputTokens)}` : '—'}</span> : null}
+        </div> : null}
         <div className="flex min-w-0 items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5 font-medium">
+          {showCost || models.length > 0 ? <div className="flex min-w-0 items-center gap-1.5 font-medium">
             <Box className={icon} aria-hidden="true" />
             <HoverScrollTitle>{models[0] ?? '—'}</HoverScrollTitle>
             {models.length > 1 ? <span className="shrink-0 rounded-full bg-neutral-200 px-1.5 dark:bg-neutral-700" title={models.slice(1).join(', ')}>+{models.length - 1}</span> : null}
-          </div>
+          </div> : null}
           {rating === 'good' || rating === 'poor' ? (
             <div role="img" aria-label={`Reviewer rating: ${rating === 'good' ? 'Good job' : 'Could be better'}`} className="flex shrink-0 items-center gap-1 border-l border-neutral-200 pl-2 dark:border-neutral-700">
               <span className={`rounded-md p-1.5 ${rating === 'good' ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300' : 'text-neutral-500'}`}><ThumbsUp className={icon} aria-hidden="true" /></span>

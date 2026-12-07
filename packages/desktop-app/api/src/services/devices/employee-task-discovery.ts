@@ -24,10 +24,14 @@ export async function listEmployeeTasks(args: Record<string, unknown>, context?:
     'x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image']);
   if (Object.keys(args).some(key => !allowed.has(key))) throw Error('Unknown employee discovery input');
   const current = args.view === 'current_work';
-  if (args.view !== undefined && !['all','current_work'].includes(String(args.view)) ||
-      args.read_task !== undefined && typeof args.read_task !== 'boolean' ||
-      current && args.cursor !== undefined || args.read_task && (!args.employee_id || current || args.cursor))
-    throw Error('Invalid employee task view');
+  if (args.view !== undefined && args.view !== 'all' && !current)
+    throw Error('Choose view "all" or "current_work" when listing employee tasks.');
+  if (args.read_task !== undefined && typeof args.read_task !== 'boolean')
+    throw Error('Set read_task to true or false when listing employee tasks.');
+  if (current && args.cursor !== undefined)
+    throw Error('The current-work view has no next page. Remove the cursor or start a new lookup with view "all".');
+  if (args.read_task && (!args.employee_id || current || args.cursor !== undefined))
+    throw Error('To read task details, select one employee, use view "all", and remove the cursor. Otherwise leave read_task off.');
   const limit = args.limit === undefined ? 50 : args.limit;
   if (!Number.isInteger(limit) || Number(limit) < 1 || Number(limit) > 100) throw Error('Invalid task limit');
   const storage = container.resolve(FileStorageManager);

@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { P1EmployeeFleetHealthOutput } from '@aglit-ai/types';
+import { isModelCostVisible } from '../../config/modelCostVisibility';
 import { FleetScoreboard, scoreRows, type ScoreColumn } from './FleetScoreboard';
 import { GsdTrend, gsdDetail, gsdScore } from './FleetGsd';
 
@@ -25,7 +26,7 @@ const minutes = (ms: number) => ms >= 360_000_000 ? `${Math.round(ms / 3_600_000
 const effortLabel = (effort: string) => effort === 'default' ? 'Provider default' : effort.replace(/^\w/, letter => letter.toUpperCase());
 const hasModel = (model: string) => Boolean(model.trim()) && model.trim().toLowerCase() !== 'unknown';
 
-const METRICS: Metric[] = [
+const ALL_METRICS: Metric[] = [
   { id: 'incidents', label: 'Incidents', hint: 'Recorded incidents credited to the model in the originating task or chat at the time of recording.',
     value: group => group.high_severity_events === undefined && group.low_severity_events === undefined
       ? undefined : (group.high_severity_events ?? 0) + (group.low_severity_events ?? 0),
@@ -86,6 +87,7 @@ const METRICS: Metric[] = [
     value: g => g.cost_usd !== undefined && !g.cost_partial ? ratio(g.cost_usd, g.tasks_completed) : undefined,
     format: value => `$${value.toFixed(2)}` },
 ];
+const METRICS = isModelCostVisible() ? ALL_METRICS : ALL_METRICS.filter(metric => metric.id !== 'cost');
 
 type Row = Group & { key: string; title: string };
 type ToolCount = NonNullable<Group['tools']>[number];
