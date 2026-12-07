@@ -37,6 +37,8 @@ import { resolveLocalCursorCss, shouldRenderLocalCursorOverlay } from './localCu
 import {
   resolveDesktopControlBannerPointerEventsClassName,
   resolveDesktopControlBannerTopClassName,
+  isPhoneSizedStreamViewport,
+  PHONE_STREAM_SAFE_AREA_BOTTOM,
   shouldRequestDesktopControlForActivation,
 } from './mobileStreamControlLayout';
 import {
@@ -473,6 +475,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number } | null>(() =>
     typeof window === 'undefined' ? null : { width: window.innerWidth, height: window.innerHeight }
   );
+  // Phone-sized viewers (phone browser or app, portrait or landscape) keep the desktop actions
+  // at the bottom of the viewer, within thumb reach. Desktop-width layouts keep them at the top.
+  const phoneSizedViewer = isPhoneSizedStreamViewport(viewportSize, mobileClient);
+  // Inline phone viewers place their actions at the bottom only where the composer docks along
+  // the bottom (the phone layout and the app); null keeps the wide layout's top placement.
+  const [bottomOverlayInset, setBottomOverlayInset] = useState<number | null>(null);
   const [mobileLandscapeActionRailSide, setMobileLandscapeActionRailSide] = useState<
     'left' | 'right'
   >(resolveMobileLandscapeActionRailSide);
@@ -1564,8 +1572,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const desktopActionOffsetX = savedDesktopActionOffset?.x ?? 0;
   const desktopActionOffsetY = savedDesktopActionOffset?.y ?? 0;
   const desktopActionsStartTopRight = useDesktopBottomActionRail && streamType === 'desktop' &&
-    !manualLandscapeRotation && !shouldUseTinyLandscapeStreamLayout;
-  const canMoveDesktopActions = useDesktopBottomActionRail && !mobileClient && streamType === 'desktop' &&
+    !manualLandscapeRotation && !shouldUseTinyLandscapeStreamLayout && !phoneSizedViewer;
+  const canMoveDesktopActions = useDesktopBottomActionRail && !mobileClient && !phoneSizedViewer && streamType === 'desktop' &&
     !manualLandscapeRotation && showControls && !isPreview && Boolean(floatingRightContent);
   const desktopActionsMoved = desktopActionOffsetX !== 0 || desktopActionOffsetY !== 0;
   const showDesktopActionGrip = canMoveDesktopActions;
@@ -1686,6 +1694,45 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       ) : null}
     </div>
   ) : null;
+
+  // The new-chat composer and its pickers overlay the bottom of an inline phone viewer.
+  // Keep the bottom actions above them by measuring how far they reach into the player.
+  const measureInline = phoneSizedViewer && !isFullscreenLike && !isPreview;
+  useEffect(() => {
+    const root = playerRootRef.current;
+    const dock = measureInline
+      ? root?.closest('.aglit-new-chat-desktop-frame')?.querySelector<HTMLElement>('.aglit-new-chat-composer-dock')
+      : null;
+    if (!root || !dock) {
+      setBottomOverlayInset(measureInline && mobileClient ? 0 : null);
+      return;
+    }
+    const update = () => {
+      const player = root.getBoundingClientRect();
+      const overlay = dock.getBoundingClientRect();
+      // Only a composer docked along the player's bottom edge counts; wide layouts put it elsewhere.
+      const docked = overlay.height > 0 && overlay.top < player.bottom && overlay.bottom >= player.bottom - 24;
+      setBottomOverlayInset(docked
+        ? Math.max(0, Math.min(Math.round(player.bottom - overlay.top), Math.round(player.height / 2)))
+        : mobileClient ? 0 : null);
+    };
+    update();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
+    observer?.observe(root);
+    observer?.observe(dock);
+    window.addEventListener('resize', update);
+    window.visualViewport?.addEventListener('resize', update);
+    // The composer can move without resizing (layout switches), which no observer reports.
+    const timer = window.setInterval(update, 1000);
+    return () => {
+      observer?.disconnect();
+      window.clearInterval(timer);
+      window.removeEventListener('resize', update);
+      window.visualViewport?.removeEventListener('resize', update);
+    };
+  }, [measureInline, mobileClient]);
+  const inlineBottomActions = measureInline && bottomOverlayInset !== null;
+  const inlineActionsBottom = `${(bottomOverlayInset ?? 0) + 8}px`;
 
   const floatingDesktopControls = useMemo(() => {
     if (!showControls || isPreview || !isFullscreenLike) {
@@ -2021,6 +2068,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const showDesktopControlBanner =
     (showDemoDeviceBanner && Boolean(desktopControlBanner.demoWarning)) ||
     showDesktopControlCard;
+  const phoneBottomBanner = showDesktopControlBanner && (isFullscreenLike ? phoneSizedViewer : inlineBottomActions);
   const stableDesktopSurfaceStyle = useStableDesktopMediaSurface
     ? mobileClient && isFullscreenLike
       ? {
@@ -2127,14 +2175,16 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             aria-label="More stream controls"
             aria-expanded={minimizedActionsOpen}
             onClick={() => setMinimizedActionsOpen(open => !open)}
-            className={`aglit-material-dock absolute right-14 top-2 z-[60] flex h-11 w-11 items-center justify-center rounded-lg text-white focus-visible:ring-2 focus-visible:ring-white/80 ${mobileClient ? '' : '[@media(hover:hover)_and_(pointer:fine)]:hidden'}`}
+            style={inlineBottomActions ? { bottom: inlineActionsBottom } : undefined}
+            className={`aglit-material-dock absolute right-14 ${inlineBottomActions ? '' : 'top-2'} z-[60] flex h-11 w-11 items-center justify-center rounded-lg text-white focus-visible:ring-2 focus-visible:ring-white/80 ${mobileClient ? '' : '[@media(hover:hover)_and_(pointer:fine)]:hidden'}`}
           >
             <Ellipsis size={20} aria-hidden="true" />
           </button>
           <div
             data-dock-action="true"
             data-testid="webrtc-live-stream-minimized-actions"
-            className={`aglit-material-dock absolute bottom-2 left-1/2 z-[60] h-11 w-max max-w-[calc(100%-1rem)] -translate-x-1/2 rounded-[18px] px-1 text-white [&_[data-testid=webrtc-live-stream-header-control-list]]:!max-h-full [&_[data-testid=webrtc-live-stream-header-control-list]]:!flex-row [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-x-auto [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-y-hidden ${
+            style={inlineBottomActions ? { bottom: `${(bottomOverlayInset ?? 0) + 60}px` } : undefined}
+            className={`aglit-material-dock absolute ${inlineBottomActions ? '' : 'bottom-2'} left-1/2 z-[60] h-11 w-max max-w-[calc(100%-1rem)] -translate-x-1/2 rounded-[18px] px-1 text-white [&_[data-testid=webrtc-live-stream-header-control-list]]:!max-h-full [&_[data-testid=webrtc-live-stream-header-control-list]]:!flex-row [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-x-auto [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-y-hidden ${
               minimizedActionsOpen
                 ? ''
                 : mobileClient
@@ -2153,7 +2203,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           onPointerUp={handleFullscreenButtonEvent}
           onClick={handleFullscreenButtonEvent}
           data-testid="webrtc-live-stream-expand-button"
-          className="absolute top-2 right-2 z-[60] flex h-11 w-11 items-center justify-center rounded-lg bg-black/60 text-white hover:bg-black/80 focus:outline-none focus:ring-2 focus:ring-white/50"
+          style={inlineBottomActions ? { bottom: inlineActionsBottom } : undefined}
+          className={`absolute ${inlineBottomActions ? '' : 'top-2'} right-2 z-[60] flex h-11 w-11 items-center justify-center rounded-lg bg-black/60 text-white hover:bg-black/80 focus:outline-none focus:ring-2 focus:ring-white/50`}
           title={isFullscreenLike && isMobileNativeRuntimeView() ? 'Back' : isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
           aria-label={isFullscreenLike && isMobileNativeRuntimeView() ? 'Back' : isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
         >
@@ -2305,14 +2356,23 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         {showDesktopControlBanner || (interactionBlocked && !suppressInteractionBlockedNotice) ? (
           <div
             className={`pointer-events-none absolute z-40 flex flex-col items-center gap-1 ${
-              mobileClient && showDesktopControlBanner
+              inlineBottomActions && showDesktopControlBanner
+                ? showMinimizedActions ? 'left-2 right-[6.75rem]' : 'left-2 right-14'
+                : (mobileClient || phoneBottomBanner)
                 ? 'left-[max(1rem,var(--aglit-native-safe-area-left,0px),env(safe-area-inset-left,0px))] right-[max(1rem,var(--aglit-native-safe-area-right,0px),env(safe-area-inset-right,0px))]'
                 : 'inset-x-4'
             } ${
-              showDesktopControlBanner
+              phoneBottomBanner
+                ? ''
+                : showDesktopControlBanner
                 ? resolveDesktopControlBannerTopClassName(mobileClient, isFullscreenLike)
                 : 'top-4'
             }`}
+            style={phoneBottomBanner
+              // Above the bottom dock and its Back / Annotate row in full screen; above the
+              // composer and pickers inline.
+              ? { bottom: isFullscreenLike ? `calc(${PHONE_STREAM_SAFE_AREA_BOTTOM} + 6.5rem)` : inlineActionsBottom }
+              : undefined}
           >
         {showDesktopControlBanner ? (
           <div

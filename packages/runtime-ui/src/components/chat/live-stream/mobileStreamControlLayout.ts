@@ -27,3 +27,21 @@ export const shouldRequestDesktopControlForActivation = (input: {
   const isDirectTouch = input.pointerType === 'touch' || input.pointerType === 'pen';
   return input.phase === 'pointer-down' ? isDirectTouch : !isDirectTouch;
 };
+
+/**
+ * Phone-sized stream viewers keep their actions at the bottom, within thumb reach:
+ * the phone app, narrow screens, and short touch screens (a phone in landscape).
+ */
+export const isPhoneSizedStreamViewport = (
+  viewport: { width: number; height: number } | null | undefined,
+  mobileClient = false,
+): boolean => {
+  if (mobileClient) return true;
+  if (!viewport) return false;
+  if (viewport.width < 640) return true;
+  const coarsePointer = typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)').matches ?? false);
+  return coarsePointer && Math.min(viewport.width, viewport.height) < 500;
+};
+
+export const PHONE_STREAM_SAFE_AREA_BOTTOM =
+  'max(var(--aglit-native-safe-area-bottom, 0px), env(safe-area-inset-bottom, 0px))';
