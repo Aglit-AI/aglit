@@ -2854,8 +2854,9 @@ html[data-aglit-mobile-layout='false']
   padding-top: 0.75rem;
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
+/* Windowed chats sit over the bottom of the page, so the composer row would be hidden under them. */
 html[data-aglit-mobile-layout='false']
-  .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-chat-open, .is-stream-fullscreen, .is-mobile-stream-expanded, .is-remote-launched-desktop):has(> .aglit-new-chat-composer-dock)
+  .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-chat-open, .is-stream-fullscreen, .is-mobile-stream-expanded, .is-remote-launched-desktop):not(:has(> .aglit-new-chat-stream-stage[data-windowed-chats-open='true'])):has(> .aglit-new-chat-composer-dock)
   > .aglit-new-chat-stream-stage {
   position: relative;
   inset: auto;
@@ -2863,7 +2864,7 @@ html[data-aglit-mobile-layout='false']
 }
 
 html[data-aglit-mobile-layout='false']
-  .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-chat-open, .is-stream-fullscreen, .is-mobile-stream-expanded, .is-remote-launched-desktop)
+  .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-chat-open, .is-stream-fullscreen, .is-mobile-stream-expanded, .is-remote-launched-desktop):not(:has(> .aglit-new-chat-stream-stage[data-windowed-chats-open='true']))
   > .aglit-new-chat-composer-dock {
   position: relative;
   inset: auto;
