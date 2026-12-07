@@ -860,7 +860,7 @@ export class ChatTool extends ChatInvocationTool {
       const dispatcher = getFollowUpDispatcher();
       const messageId = clientMessageId ?? randomUUID();
       const canReleaseNativeQuestion = executionMetadata?.explicitTaskContinuation === true &&
-        Boolean(continuationAuthor && continuationAuthor.id !== 'task-runtime');
+        (userInitiated || Boolean(continuationAuthor && continuationAuthor.id !== 'task-runtime'));
       const shouldWake =
         !projectSyncNotice && ((explicitInactiveResume ?? true) ||
           (canReleaseNativeQuestion && executionMetadata?.livePausedTaskContinuation === true)) &&
@@ -949,6 +949,7 @@ export class ChatTool extends ChatInvocationTool {
           passiveCoordination ||
           !userInitiated ||
           continuationAuthor ||
+          executionMetadata?.explicitTaskContinuation === true ||
           isEmployeeReportContext(context)
             ? undefined
             : await this.agentService.resolvePendingApprovalFromUserMessage?.({

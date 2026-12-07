@@ -9,6 +9,7 @@ import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-author
 import { createVerifiedChatSenderReceipt } from '../services/chat/verified-chat-sender';
 import { containsReservedAttribution } from '@aglit-ai/runtime-api/provider/prompt';
 import type { SignedChatSenderEvent } from '@aglit-ai/crypto/chat-sender-proof';
+import type { TaskContinuationSender } from '../services/chat/task-continuation-sender';
 
 export type VerifyChatSender = (input: {
   request: Request;
@@ -32,6 +33,13 @@ export function createPendingChatMessageHandler(deps: {
     context: ToolExecutionContext
   ) => Promise<CallToolResult>;
   resumePausedSession: (sessionId: string) => { resumed: boolean };
+  continueTaskChat?: (input: {
+    employeeId: string;
+    sessionId: string;
+    message: string;
+    clientMessageId: string;
+    userMetadata: NonNullable<TaskContinuationSender['userMetadata']>;
+  }, request: Request) => Promise<'not_task' | 'unavailable' | 'queued' | 'resumed'>;
   verifyChatSender?: VerifyChatSender;
   signLocalSender?: (input: Omit<Parameters<VerifyChatSender>[0], 'proof'>) => Promise<SignedChatSenderEvent | null>;
   admitVerifiedFollowUp?: (input: {
@@ -143,6 +151,25 @@ export function createPendingChatMessageHandler(deps: {
         await localScope?.assertCurrent();
         const receipt: ChatMessageAcceptanceReceipt = { requestId, employeeId, sessionId, action, completionMode };
         return res.json({ success: true, sessionId, queued: true, resumed: false, receipt });
+      }
+      if (action === 'queue_message' && deps.continueTaskChat) {
+        const delivery = await deps.continueTaskChat({
+          employeeId,
+          sessionId,
+          message,
+          clientMessageId: requestId,
+          userMetadata: {
+            userInitiated: true,
+            ...(localScope && isAuthenticatedLocalSdkRequest(req) ? { localSdkOperator: true } : {}),
+            ...(userEmail ? { remoteAuth: { userEmail } } : {}),
+          },
+        }, req);
+        if (delivery === 'unavailable') return res.status(409).json({ error: 'Task run cannot accept this chat reply' });
+        if (delivery !== 'not_task') {
+          await localScope?.assertCurrent();
+          const receipt: ChatMessageAcceptanceReceipt = { requestId, employeeId, sessionId, action, completionMode };
+          return res.json({ success: true, sessionId, queued: true, resumed: delivery === 'resumed', receipt });
+        }
       }
       const result = await deps.executeTool(
         'p1_chat',

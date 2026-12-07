@@ -1203,6 +1203,31 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       if (!toolsProviderService) throw new Error('Chat tools are unavailable');
       return toolsProviderService.executeTool(toolId, args, context);
     },
+    continueTaskChat: async ({ employeeId, sessionId, message, clientMessageId, userMetadata }, request) => {
+      const sessionPath = getAgentSessionPath(storageManager, employeeId, sessionId, { ensureParent: false });
+      const config = readSessionConfig(sessionPath);
+      const task = await taskService.resolveTaskBySessionId(sessionId);
+      if (!task && !config?.taskId && !config?.taskRunId) return 'not_task';
+      if (!task || !config || config.taskId !== task.id || typeof config.taskRunId !== 'string' ||
+        config.employeeId && config.employeeId !== employeeId ||
+        customerGuestConsoleReceipt(request) || getRestrictedTeamRole(request) ||
+        !['active', 'paused'].includes(task.status)) return 'unavailable';
+      const run = await container.resolve(DurableTaskRuntimeStore).get(config.taskRunId);
+      if (!run || run.taskId !== task.id || run.sessionId !== sessionId) return 'unavailable';
+      const { TaskExecutionService, getConfiguredTaskEmployeeId } = await import('../services/task/task-execution-service');
+      if (getConfiguredTaskEmployeeId(task) !== employeeId) return 'unavailable';
+      const continued = await container.resolve(TaskExecutionService).continueTaskRun(task, {
+        runId: run.id,
+        sessionId,
+        message,
+        clientMessageId,
+        userMetadata,
+      });
+      if (!continued) return 'unavailable';
+      return ['provider_started', 'question_released', 'question_answered'].includes(continued.delivery)
+        ? 'resumed'
+        : 'queued';
+    },
     resumePausedSession,
   });
 

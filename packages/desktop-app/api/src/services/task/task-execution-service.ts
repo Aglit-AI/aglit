@@ -4238,6 +4238,7 @@ export class TaskExecutionService {
       sessionId: string;
       message: string;
       runId?: string;
+      clientMessageId?: string;
       focus?: boolean;
       author?: TaskContinuationAuthor;
       userMetadata?: TaskContinuationSender['userMetadata'];
@@ -4501,6 +4502,7 @@ export class TaskExecutionService {
           employee_id: employeeId,
           session_id: sessionId,
           message: input.message,
+          ...(input.clientMessageId ? { client_message_id: input.clientMessageId } : {}),
           // Persist the follow-up even when saturated, without claiming or launching a provider.
           // A follow-up beside a durable wait still needs its own chat turn launched.
           resume_inactive_session: (!queuedForCapacity && !livePausedDelivery) || durableWaitDelivery,
