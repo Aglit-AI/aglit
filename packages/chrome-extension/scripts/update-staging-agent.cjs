@@ -82,7 +82,9 @@ function openInChrome(bridge, page) {
     spawn(runningChrome() || installedWindowsChrome(), [page], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
     return;
   }
-  execFileSync('/usr/bin/open', ['-a', runningChrome() || bridge.resolveMacChromeBundle(), page], { timeout: 10000 });
+  execFileSync('/usr/bin/open', ['-a', runningChrome() || bridge.resolveMacChromeBundle(), page], {
+    timeout: 10000, stdio: ['ignore', 'ignore', 'pipe'],
+  });
 }
 
 async function main() {
@@ -110,7 +112,14 @@ async function main() {
     }
     // The extension's private update page reloads it when the files on disk changed.
     const page = `chrome-extension://${prepared.extensionId}/managed-update.html?id=${prepared.extensionId}&version=${encodeURIComponent(version)}`;
-    openInChrome(bridge, page);
+    let openTimeout = '';
+    try {
+      openInChrome(bridge, page);
+    } catch (error) {
+      if (windows || (error.code !== 'ETIMEDOUT' && !/\berror -1712\b/.test(String(error.stderr)))) throw error;
+      openTimeout = error.stderr?.toString().trim() || error.message;
+      console.warn(`Opening the update page timed out; checking the live extension before failing (${openTimeout}).`);
+    }
 
     let last = 'not connected';
     for (const deadline = Date.now() + 90000; Date.now() < deadline;) {
@@ -124,6 +133,7 @@ async function main() {
       await new Promise(resolve => setTimeout(resolve, 3000));
     }
     throw Error(`Chrome did not load Staging extension ${version} (${last}). ` +
+      (openTimeout ? `Opening the update page timed out: ${openTimeout}. ` : '') +
       'Open the enabled Aglit AI extension in its original Chrome profile and retry this step. ' +
       `If this agent loaded the extension from another folder, load ${prepared.path} in chrome://extensions once.`);
   } finally {
