@@ -14,6 +14,7 @@ import { isApprovalDecided, useApprovalDecisionsVersion } from '../components/ap
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { readActiveChatSnapshot } from '../utils/activeChatSnapshot';
+import { collectNotificationDevices } from './notificationDeviceResults';
 
 export type NotificationDevice = { deviceId: string; employeeId?: string | null; deviceName?: string };
 /** A task paused by a durable wait. Informational: it never adds to the action count. */
@@ -150,10 +151,10 @@ async function readDeviceInventory(
   const snapshotSignal = AbortSignal.any([signal, AbortSignal.timeout(nativeSnapshot ? 10_000 : SNAPSHOT_WAIT_MS)]);
   const appendAttention = (event: unknown) => {
     const attention = parseAttention(event as AttentionFrame, deviceId);
-    waitingChats.push(...attention.waitingChats);
-    reviewChats.push(...attention.reviewChats);
+    waitingChats.push(...(attention.incomplete ? previous?.waitingChats ?? [] : attention.waitingChats));
+    reviewChats.push(...(attention.incomplete ? previous?.reviewChats ?? [] : attention.reviewChats));
     if (attention.incomplete) incomplete = true;
-    for (const row of attention.openTodoChats)
+    for (const row of attention.incomplete ? previous?.todoChats ?? [] : attention.openTodoChats)
       openTodoChats.set(JSON.stringify([deviceId, row.employeeId, row.sessionId]), row);
     return event;
   };
@@ -380,7 +381,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   settledRef.current = row => isApprovalDecided(row.id) || cleared.has(oversightKey(row));
   // Pushed per-computer inventories; each replaces that computer's snapshot rows.
   const [liveAttention, setLiveAttention] = useState<{
-    scope: string; devices: Record<string, { employeeId: string | null; attention: DeviceAttention }>;
+    scope: string; devices: Record<string, { employeeId: string | null; attention?: DeviceAttention; incomplete: boolean }>;
   }>();
   // Early per-computer counts; each yields to that computer's real rows as they land.
   const [earlyCounts, setEarlyCounts] = useState<{
@@ -418,6 +419,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
       let follows = true;
       for (let failures = 0; !signal.aborted;) {
         let lastPending: string | undefined;
+        let projectionIncomplete = false;
         let sawFrame = false;
         try {
           const url = new URL(runtimeAPI.getActiveSessionsStreamUrl(null, { deviceId }), window.location.origin);
@@ -441,12 +443,20 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
             if (follows) {
               const attention = parseAttention(frame, deviceId);
               if (signal.aborted) return;
-              setLiveAttention(previous => ({ scope, devices: {
-                ...(previous?.scope === scope ? previous.devices : {}), [deviceId]: { employeeId, attention },
-              } }));
+              setLiveAttention(previous => {
+                const devices = previous?.scope === scope ? previous.devices : {};
+                const last = devices[deviceId];
+                return { scope, devices: { ...devices, [deviceId]: {
+                  employeeId,
+                  attention: attention.incomplete ? (last?.employeeId === employeeId ? last.attention : undefined) : attention,
+                  incomplete: attention.incomplete,
+                } } };
+              });
+              if (attention.incomplete && !projectionIncomplete) scheduleRefresh(deviceId, 0);
+              projectionIncomplete = attention.incomplete;
               // A pushed inventory is current; no earlier local clearing applies to its to-dos.
               const prefix = JSON.stringify(['todo', deviceId]).slice(0, -1) + ',';
-              setCleared(previous => [...previous].some(key => key.startsWith(prefix))
+              if (!attention.incomplete) setCleared(previous => [...previous].some(key => key.startsWith(prefix))
                 ? new Set([...previous].filter(key => !key.startsWith(prefix))) : previous);
             }
             const pending = new Set(sessions.filter(needsAttention).map(session => session.sessionId));
@@ -471,7 +481,6 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
             lastPending = pendingKey;
           }, count => {
             if (signal.aborted) return;
-            awaitingFirstFrame.delete(deviceId);
             setEarlyCounts(previous => ({ scope, devices: {
               ...(previous?.scope === scope ? previous.devices : {}), [deviceId]: { employeeId, count },
             } }));
@@ -502,22 +511,19 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   }, [live, enabled, inventoryScope, nativeAttention, phoneDeviceId, scope, scheduleRefresh]);
 
   const items = (data?.items ?? []).filter(row => !cleared.has(oversightKey(row)) && !isApprovalDecided(row.id));
-  const pushedByDevice = new Map(live && liveAttention?.scope === scope
+  const liveByDevice = new Map(live && liveAttention?.scope === scope
     ? deviceScopes.flatMap(({ deviceId, employeeId }) => {
       const entry = liveAttention.devices[deviceId];
-      return entry?.employeeId === employeeId ? [[deviceId, entry.attention] as const] : [];
+      return entry?.employeeId === employeeId ? [[deviceId, entry] as const] : [];
     }) : []);
   const deviceNames = new Map(inventory.map(device => [device.deviceId, device.deviceName?.trim()]));
-  const failedChecks = deviceScopes.flatMap(({ deviceId }, index) => {
-    const query = queries[index];
-    const live = pushedByDevice.get(deviceId);
-    if (!query.isError && !query.data?.incomplete && !live?.incomplete) return [];
-    return [{
+  const { pushedByDevice, failedChecks } = collectNotificationDevices(deviceScopes.map(({ deviceId }, index) => ({
       deviceId,
       name: deviceNames.get(deviceId) || (deviceId === phoneDeviceId ? 'this phone' : `computer ${deviceId.slice(0, 8)}`),
-      unavailable: !live && (query.isError || query.data?.snapshotUnavailable === true),
-    }];
-  });
+      snapshot: queries[index].data,
+      snapshotError: queries[index].isError,
+      live: liveByDevice.get(deviceId),
+  })));
   const pushed = [...pushedByDevice.values()];
   const isPushed = (row: { deviceId: string }) => pushedByDevice.has(row.deviceId);
   const chatsWithInput = new Set(items.filter(row => row.kind !== 'approval')

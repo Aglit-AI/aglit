@@ -119,7 +119,7 @@ export function ApprovalOversightLauncher({
         notice={
           !hasDevices
             ? 'No connected computers are available to review requests.'
-            : checkNotice || (loading && !items.length && !todoChats.length ? 'Loading requests…' : '')
+            : checkNotice
         }
         onDecision={(row, action, reason) => sendApprovalDecision(row, action,
           () => runtimeAPI.decideApprovalOversight(row, action, reason))}
