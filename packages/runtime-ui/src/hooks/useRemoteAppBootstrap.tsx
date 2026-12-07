@@ -385,12 +385,8 @@ const resolveCanonicalPublicAppOrigin = (): string => {
     return getProductionAppOrigin();
   }
 
-  const nativeAccountOrigin = resolvePublicAccountOrigin('');
-  if (nativeAccountOrigin) return nativeAccountOrigin;
-  const configuredOrigin = getConfiguredPublicApiOriginOverride();
-  if (configuredOrigin) {
-    return configuredOrigin;
-  }
+  const accountOrigin = resolvePublicAccountOrigin(getConfiguredPublicApiOriginOverride() ?? '');
+  if (accountOrigin) return accountOrigin;
 
   const hostname = window.location.hostname.trim().toLowerCase();
   if (
