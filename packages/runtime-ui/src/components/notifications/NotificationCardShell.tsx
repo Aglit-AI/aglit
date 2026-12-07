@@ -100,8 +100,7 @@ export function NotificationCardHeader({ title, status, at, scope, identity, err
   const employee = scope?.employeeName?.trim() || chat.data?.agentName?.trim();
   const time = validTime(at) ?? validTime(chat.data?.lastActivity) ?? validTime(chat.data?.startTime);
   const employeeUnavailable = !identity && !employee && scope && canLoadChat && queryIdentity.ready &&
-    (chat.isLoading ? 'Loading employee…' :
-      chat.isError ? 'Open the linked chat for employee details.' : 'The linked chat did not include an employee name');
+    (chat.isLoading ? 'Loading employee…' : '');
   const metadata = [status, identity || [employee, model, effortLabel].filter(Boolean).join(' · ')].filter(Boolean).join(' · ');
   const headerSlot = useContext(NotificationHeaderContext);
   const header = <header className="space-y-1" {...attributes}>
