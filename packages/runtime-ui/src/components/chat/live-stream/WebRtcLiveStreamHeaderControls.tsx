@@ -35,6 +35,7 @@ import {
 } from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
+import { isPhoneSizedStreamViewport, PHONE_STREAM_SAFE_AREA_BOTTOM } from './mobileStreamControlLayout';
 import { readDesktopCredentialAuthFingerprint } from './useDesktopWebAuthnViewer';
 import {
   EDITING_KEYS,
@@ -64,6 +65,7 @@ type WebRtcLiveStreamHeaderControlsProps = {
   onOpenComputer?: () => void;
   onOpenTerminal?: () => void;
   onToggleFullscreen?: () => void;
+  consolidatedDesktopChrome?: boolean;
   onToggleStreamRotation?: () => void;
   onToggleFramesVisible?: () => void;
   onToggleMicrophone?: () => void;
@@ -119,6 +121,7 @@ export function WebRtcLiveStreamHeaderControls({
   onOpenChat,
   onOpenTerminal,
   onToggleFullscreen,
+  consolidatedDesktopChrome = false,
   onToggleStreamRotation,
   onToggleFramesVisible,
   onToggleMicrophone,
@@ -227,6 +230,9 @@ export function WebRtcLiveStreamHeaderControls({
   const [viewportWidth, setViewportWidth] = useState(() =>
     typeof window === 'undefined' ? Number.POSITIVE_INFINITY : window.innerWidth
   );
+  const [viewportHeight, setViewportHeight] = useState(() =>
+    typeof window === 'undefined' ? Number.POSITIVE_INFINITY : window.innerHeight
+  );
   useEffect(() => {
     if (typeof window === 'undefined') {
       return;
@@ -234,6 +240,7 @@ export function WebRtcLiveStreamHeaderControls({
     const updateOrientation = () => {
       setIsPhysicalLandscapeViewport(window.innerWidth > window.innerHeight);
       setViewportWidth(window.innerWidth);
+      setViewportHeight(window.innerHeight);
     };
     updateOrientation();
     window.addEventListener('resize', updateOrientation);
@@ -343,9 +350,11 @@ export function WebRtcLiveStreamHeaderControls({
       return;
     }
     const timer = window.setTimeout(() => {
-      typeInputRef.current?.focus({ preventScroll: true });
+      const input = typeInputRef.current;
+      if (!input || document.activeElement === input) return;
+      input.focus({ preventScroll: true });
       if (!isTouchLayout) {
-        typeInputRef.current?.select();
+        input.select();
       }
     }, 0);
     return () => {
@@ -554,8 +563,16 @@ export function WebRtcLiveStreamHeaderControls({
   const showNativeBack = isFullscreenLike && isMobileNativeRuntimeView();
   // Portrait touch viewers (phone app and phone browser) leave through a floating
   // Back pill at the top left, so the dock holds only desktop actions.
-  const floatNativeBack = isFullscreenLike && isTouchLayout && !isPhysicalLandscapeViewport;
-  if (onToggleFullscreen && !floatNativeBack) {
+  const floatFullscreenBack = isFullscreenLike && Boolean(onToggleFullscreen) && (
+    consolidatedDesktopChrome || (isTouchLayout && !isPhysicalLandscapeViewport)
+  );
+  // Phone-sized viewers float Back and Annotate in a row just above the bottom dock,
+  // within thumb reach; wider layouts keep them at the top corners.
+  const phoneBottomActions = isPhoneSizedStreamViewport({ width: viewportWidth, height: viewportHeight }, detectMobileEmbed());
+  const floatingPillPosition = phoneBottomActions
+    ? { bottom: `calc(${PHONE_STREAM_SAFE_AREA_BOTTOM} + 3.75rem)` }
+    : { top: 'calc(max(var(--aglit-native-safe-area-top, 0px), env(safe-area-inset-top, 0px)) + 0.5rem)' };
+  if (onToggleFullscreen && !floatFullscreenBack) {
     pushAction(
       'fullscreen',
       <button
@@ -648,9 +665,17 @@ export function WebRtcLiveStreamHeaderControls({
         disabled={!isInteractive}
         onClick={event => {
           event.stopPropagation();
-          const opening = !showTypePanel;
-          setShowAdvancedKeys(false);
-          setShowTypePanel(opening);
+          if (showTypePanel) {
+            setShowAdvancedKeys(false);
+            setShowTypePanel(false);
+            return;
+          }
+          flushSync(() => {
+            setShowAdvancedKeys(false);
+            setShowTypePanel(true);
+          });
+          typeInputRef.current?.focus({ preventScroll: true });
+          if (!isTouchLayout) typeInputRef.current?.select();
         }}
         className={interactiveActionButtonClass(showTypePanel)}
         title={phoneControls ? 'Keyboard' : t('liveStream.visualWindow.typeAndKeysTitle')}
@@ -859,9 +884,7 @@ export function WebRtcLiveStreamHeaderControls({
     );
   }
 
-  // Phones in portrait float Annotate at the top, across from Back, where the
-  // stream leaves empty space; wider layouts keep it as its own dock section.
-  const floatAnnotate = floatNativeBack && Boolean(onToggleAnnotation);
+  const floatAnnotate = floatFullscreenBack && Boolean(onToggleAnnotation);
   if (!floatAnnotate && (onToggleAnnotation || onClearAnnotations)) {
     if (actionItems.length > 0) {
       actionItems.push(
@@ -881,7 +904,7 @@ export function WebRtcLiveStreamHeaderControls({
     // Clear lives in the annotation banner on the stream while drawing is on.
   }
 
-  if (actionItems.length === 0) {
+  if (actionItems.length === 0 && !floatFullscreenBack) {
     return undefined;
   }
 
@@ -918,14 +941,14 @@ export function WebRtcLiveStreamHeaderControls({
           {actionItems}
         </div>
       </div>
-      {floatNativeBack && onToggleFullscreen && createPortal(
+      {floatFullscreenBack && onToggleFullscreen && createPortal(
         <button
           type="button"
           data-dock-action="true"
           {...buildActionButtonHandlers(onToggleFullscreen)}
           className="aglit-material-pill fixed z-[81] inline-flex h-10 items-center gap-1 rounded-full pl-2 pr-3.5 text-[13px] font-semibold text-white"
           style={{
-            top: 'calc(max(var(--aglit-native-safe-area-top, 0px), env(safe-area-inset-top, 0px)) + 0.5rem)',
+            ...floatingPillPosition,
             left: 'max(0.75rem, var(--aglit-native-safe-area-left, env(safe-area-inset-left, 0px)))',
           }}
           title="Back"
@@ -934,7 +957,7 @@ export function WebRtcLiveStreamHeaderControls({
           <ChevronLeft className="h-5 w-5" aria-hidden="true" />
           Back
         </button>,
-        document.body
+        document.fullscreenElement ?? document.body
       )}
       {floatAnnotate && createPortal(
         <button
@@ -943,7 +966,7 @@ export function WebRtcLiveStreamHeaderControls({
           {...buildActionButtonHandlers(onToggleAnnotation!)}
           className={`aglit-material-pill fixed z-[81] inline-flex h-10 items-center gap-1.5 rounded-full pl-3 pr-3.5 text-[13px] font-semibold ${annotationEnabled ? 'bg-white text-zinc-950' : 'text-white'}`}
           style={{
-            top: 'calc(max(var(--aglit-native-safe-area-top, 0px), env(safe-area-inset-top, 0px)) + 0.5rem)',
+            ...floatingPillPosition,
             right: 'max(0.75rem, var(--aglit-native-safe-area-right, env(safe-area-inset-right, 0px)))',
           }}
           title="Annotate"
@@ -953,14 +976,14 @@ export function WebRtcLiveStreamHeaderControls({
           <Pencil className="h-4 w-4" aria-hidden="true" />
           Annotate
         </button>,
-        document.body
+        document.fullscreenElement ?? document.body
       )}
       {modeToast && createPortal(
         <div role="status" aria-live="polite"
           className="aglit-material-pill pointer-events-none fixed z-[82] inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold text-white"
           style={{
             top: 'calc(max(var(--aglit-native-safe-area-top, 0px), env(safe-area-inset-top, 0px)) + 0.5rem)',
-            ...(floatAnnotate
+            ...(floatAnnotate && !phoneBottomActions
               ? { left: '50%', transform: 'translateX(-50%)' }
               : { right: 'max(0.75rem, var(--aglit-native-safe-area-right, env(safe-area-inset-right, 0px)))' }),
           }}>
@@ -1057,11 +1080,15 @@ export function WebRtcLiveStreamHeaderControls({
       ) : null}
       {showDesktopActionControls && textInputSupported && showTypePanel
         ? (() => {
+            // The full-screen dock is a blurred, scrolling bar, which would clip a fixed panel
+            // inside it. Touch viewers lift the panel out so it stays visible above the dock.
+            const portalTouchFullscreenPanel = isTouchLayout && isFullscreenLike &&
+              !(isStreamRotated && !isPhysicalLandscapeViewport) && !portalInlineKeyboardPanel;
             const keyboardPanel = (
               <div
                 ref={keyboardPanelRef}
                 data-testid="webrtc-keyboard-panel"
-                className={`stream-window-panel ${portalInlineKeyboardPanel ? 'z-[90]' : 'z-40'} rounded-2xl p-2 shadow-2xl ${
+                className={`stream-window-panel ${portalInlineKeyboardPanel || portalTouchFullscreenPanel ? 'z-[90]' : 'z-40'} rounded-2xl p-2 shadow-2xl ${
                   isTouchLayout
                     ? shouldPortalKeyboardPanelBelowStream
                       ? 'relative w-full rounded-none border-x-0 border-b-0'
@@ -1083,7 +1110,10 @@ export function WebRtcLiveStreamHeaderControls({
                           bottom:
                             visualViewportBottomInset > 0
                               ? `${visualViewportBottomInset}px`
-                              : isPhysicalLandscapeViewport
+                              : phoneBottomActions && isFullscreenLike
+                                // Above the bottom dock, and above the Back / Annotate row when it floats there.
+                                ? `calc(${floatFullscreenBack ? '6.5rem' : '3.5rem'} + ${PHONE_STREAM_SAFE_AREA_BOTTOM})`
+                                : isPhysicalLandscapeViewport
                                 ? 'max(0.5rem, var(--aglit-native-safe-area-bottom, env(safe-area-inset-bottom, 0px)))'
                                 : 'calc(3.5rem + max(var(--aglit-native-safe-area-bottom, 0px), env(safe-area-inset-bottom, 0px)))',
                         }
@@ -1292,7 +1322,9 @@ export function WebRtcLiveStreamHeaderControls({
                 ) : null}
               </div>
             );
-            return (dockedDesktopPanel || portalInlineKeyboardPanel) && typeof document !== 'undefined'
+            return portalTouchFullscreenPanel && typeof document !== 'undefined'
+              ? createPortal(keyboardPanel, document.fullscreenElement ?? document.body)
+              : (dockedDesktopPanel || portalInlineKeyboardPanel) && typeof document !== 'undefined'
               ? createPortal(keyboardPanel, document.body)
               : shouldPortalKeyboardPanelBelowStream && keyboardPanelHost
                 ? createPortal(keyboardPanel, keyboardPanelHost)

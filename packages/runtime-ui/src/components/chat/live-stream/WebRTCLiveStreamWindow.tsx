@@ -1477,6 +1477,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         onOpenComputer={onOpenComputer}
         onOpenTerminal={watchOnly || selectedPeripheral ? undefined : onOpenTerminal}
         onToggleFullscreen={onToggleFullscreen || isNativePlayerFullscreen ? toggleDesktopFullscreen : undefined}
+        consolidatedDesktopChrome={streamType === 'desktop'}
         onToggleStreamRotation={() => setStreamRotationEnabled(value => !value)}
         onToggleMicrophone={
           watchOnly || selectedPeripheral || !supportsAudio ? undefined : handleToggleViewerMicrophone
@@ -1628,6 +1629,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         showControls={showControls || selectedPeripheral}
         stream={selectedMediaEvent}
         floatingRightContent={floatingRightContent}
+        fullscreenBackInHeader={streamType === 'desktop' && Boolean(floatingRightContent && (onToggleFullscreen || isNativePlayerFullscreen))}
         onBack={onBack}
         className={className}
         borderless={borderless}
