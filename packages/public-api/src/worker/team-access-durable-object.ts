@@ -31,18 +31,14 @@ export class TeamAccessDurableObject extends DurableObject {
         if (!Array.isArray(identities) || identities.length > MAX_ENROLLMENT_RETIREMENT_BATCH) {
           throw Error('Invalid enrollment retirement batch');
         }
-        const retirements: (string | null)[] = [];
         for (const identity of identities) {
           if (!identity || typeof identity.ownerUserId !== 'string' || !identity.ownerUserId ||
               typeof identity.deviceId !== 'string' || !identity.deviceId ||
               typeof identity.publicKeyFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(identity.publicKeyFingerprint)) {
             throw Error('Invalid enrollment retirement batch');
           }
-          retirements.push(this.accountDirectory.retiredEnrollment(
-            identity.ownerUserId, identity.deviceId, identity.publicKeyFingerprint
-          ));
         }
-        return { retirements };
+        return { retirements: this.accountDirectory.retiredEnrollments(identities) };
       }
       case 'request_transfer':
         return { receipt: this.accountDirectory.computerTransfers().request(operation.actor, operation.input) ?? null };

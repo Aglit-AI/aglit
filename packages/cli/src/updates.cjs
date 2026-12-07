@@ -180,6 +180,18 @@ function writeStartup() {
   if(installation.development)writeSourceCommand();
   if (!installation.development && !installation.miniComputer) require('./startup.cjs').setStartup({root:installation.root,profile:installation.profile,environment:installation.environment.name,executable:installation.readInstallation().executable},true,{refreshOnly:true});
 }
+// A runtime activated by an older CLI keeps that CLI's sign-in entry until the
+// next activation. Refresh it once per installed runtime when the current CLI
+// sees that runtime serving.
+function refreshWindowsLaunchers(current) {
+  if (process.platform !== 'win32' || installation.development || installation.miniComputer) return;
+  const installed = installation.readInstallation();
+  if (!current?.running || current.version !== installed.version) return;
+  const marker = path.join(installation.root, 'windows-launchers.json');
+  try { if (privateJson(marker).executable === installed.executable) return; } catch { /* Not refreshed for this runtime yet. */ }
+  writeStartup();
+  writeJson(marker, {kind: 'aglit-windows-launchers-v1', executable: installed.executable});
+}
 function initialize(channel) {
   need(channel === undefined || channels.includes(channel), 'Invalid update channel');
   installation.readInstallation(); migrateLegacySettings(); let value = state();
@@ -983,4 +995,4 @@ function ensureWorker(runtimePid) {
   if (installation.miniComputer) env.AGLIT_CLI_MINI_COMPUTER = '1';
   const child = spawn(process.execPath, [script, String(runtimePid)], {detached: true, windowsHide: true, env, stdio: ['ignore', log, log]}); child.on('error', () => {}); child.unref(); fs.closeSync(log);
 }
-module.exports = {localBuildBundle, updateFromBuild, compareVersions, state, initialize, delegate, manifest, bootstrap, adoptBootstrap, status, update, ensureWorker, stopWorker, prepareUninstall, lock, writeJson, privateJson, live, stage, settings, runtimeStopped, rememberStatus, recoverActivation, runtimeVersion, runtimeTag, releaseManifests, validateInstalledGraph};
+module.exports = {localBuildBundle, updateFromBuild, compareVersions, state, initialize, delegate, manifest, bootstrap, adoptBootstrap, status, update, ensureWorker, stopWorker, prepareUninstall, lock, writeJson, privateJson, live, stage, settings, runtimeStopped, rememberStatus, refreshWindowsLaunchers, recoverActivation, runtimeVersion, runtimeTag, releaseManifests, validateInstalledGraph};

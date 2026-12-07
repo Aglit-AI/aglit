@@ -567,9 +567,8 @@ config.mac = { ...config.mac, extraResources: [...(config.mac?.extraResources ||
   { from: '.build/project-smb/${arch}/project-smb', to: 'project-smb/project-smb' },
   { from: '.build/remote-desktop-turn/darwin/${arch}/remote-desktop-turn', to: 'bin/remote-desktop-turn' },
 ] };
-config.win = { ...config.win, extraResources: [...(config.win?.extraResources || []),
-  { from: '.build/remote-desktop-turn/win32/${arch}/remote-desktop-turn.exe', to: 'bin/remote-desktop-turn.exe' },
-] };
+// Windows ships no remote-desktop-turn: an inbound LAN listener there needs a
+// firewall rule per runtime path, so the helper runs on macOS only.
 
 // Public ARM64 builds use the same native target closure as the guest archive.
 // These Intel-only inputs are never loaded by the ARM64 runtime. Keep exclusions

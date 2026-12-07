@@ -373,8 +373,17 @@ async function managementCommand(configPath, control, command, argument, values,
       if (values.chat) remote.push('--chat',values.chat);
       if (values.limit) remote.push('--limit',values.limit);
       if (values.json) remote.push('--json');
-      const invocation = 'AGLIT_CLI_CHAT_LOCAL_ONLY=1 '+launcher+' --environment '+name+' '+remote.join(' ');
-      const shell = 'PATH="$HOME/.local/bin:$PATH"; '+invocation;
+      const inventory = await control('ssh-discover');
+      const platform = inventory.devices?.find(row => row.device_id === device)?.platform;
+      const args = ' --environment '+name+' '+remote.join(' ');
+      let shell;
+      if (['win','win32','windows'].includes(platform)) {
+        shell = 'cmd.exe /d /s /c "set AGLIT_CLI_CHAT_LOCAL_ONLY=1&&'+launcher+'.cmd'+args+'"';
+      } else if (['mac','macos','darwin','linux'].includes(platform)) {
+        shell = 'PATH="$HOME/.local/bin:$PATH"; AGLIT_CLI_CHAT_LOCAL_ONLY=1 '+launcher+args;
+      } else {
+        throw Error('Cannot determine the selected computer’s SSH platform. Check aglit ssh list.');
+      }
       if (sending) process.stderr.write('Chat request '+messageId+'\n');
       const forward = () => require('./ssh.cjs').sshCommand(control,device,{command:shell},question,sending ? JSON.stringify(message) : undefined);
       // A thrown error means the private connection never opened, so nothing ran on
@@ -736,7 +745,10 @@ function format(command,value) {
       : ['Task unavailable.'];
   } else if (command === 'soul-set') lines = ['Saved soul for '+clean(value.employeeId)+' ('+value.characters+' characters).'];
   else if (command === 'tasks-create') lines = ['Task: '+clean(value.task?.ticketId || value.taskId),
-    'Name: '+clean(value.task?.name),'Status: '+clean(value.task?.status)];
+    'Name: '+clean(value.task?.name),'Status: '+clean(value.task?.status),
+    ...(value.task?.status === 'active' && !value.task.chatSessionId
+      ? ['Saved; startup not confirmed. If the task stays idle, open the task in Aglit and choose Run.']
+      : [])];
   else if (command === 'chats-list') lines = ['CHAT ID\tTITLE\tLAST ACTIVE\tMODEL\tLAST ERROR',...(value.summaries || []).map(row =>
     [row.id,row.title,row.lastActivity,row.model,row.lastError].map(clean).join('\t'))];
   else if (command === 'chats-wait') lines = value.kind

@@ -77,7 +77,7 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       employee_id TEXT NOT NULL, session_id TEXT NOT NULL, thread_id TEXT NOT NULL,
       turn_id TEXT NOT NULL, cumulative_tokens INTEGER NOT NULL,
       run_id TEXT, model TEXT, input_tokens INTEGER NOT NULL,
-      output_tokens INTEGER NOT NULL, cached_input_tokens INTEGER,
+      output_tokens INTEGER NOT NULL, cached_input_tokens INTEGER, provider_cost_usd REAL,
       PRIMARY KEY(employee_id, session_id, thread_id, cumulative_tokens)
     );
     CREATE INDEX IF NOT EXISTS chat_session_model_usage_run ON chat_session_model_usage(run_id);
@@ -108,6 +108,9 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       PRIMARY KEY(employee_id, session_id, execution_id)
     );
   `);
+  if (!database.prepare('PRAGMA table_info(chat_session_model_usage)').all().some(column => column.name === 'provider_cost_usd')) {
+    database.exec('ALTER TABLE chat_session_model_usage ADD COLUMN provider_cost_usd REAL');
+  }
   const insertIncident = database.prepare(`INSERT INTO chat_incidents
     (id, owner_id, project_id, employee_id, session_id, task_id, model, effort, severity, summary, recorded_at)
     VALUES (@id, @ownerId, @projectId, @employeeId, @sessionId, @taskId, @model, @effort, @severity, @summary, @recordedAt)
@@ -174,16 +177,17 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
           AND turn.state IN ('running', 'awaiting_input'))
     ORDER BY work.activity_at DESC, work.session_id DESC LIMIT ?`);
   const modelUsageColumns = `model, SUM(input_tokens) AS inputTokens, SUM(output_tokens) AS outputTokens,
-    SUM(cached_input_tokens) AS cachedInputTokens`;
+    SUM(cached_input_tokens) AS cachedInputTokens,
+    CASE WHEN COUNT(provider_cost_usd) = COUNT(*) THEN SUM(provider_cost_usd) END AS providerCostUsd`;
   const modelUsageBySession = database.prepare(`SELECT ${modelUsageColumns} FROM chat_session_model_usage
     WHERE employee_id = ? AND session_id = ? GROUP BY model`);
   const putModelUsageSql = `INSERT OR IGNORE INTO chat_session_model_usage
     (employee_id, session_id, thread_id, turn_id, cumulative_tokens, run_id, model,
-     input_tokens, output_tokens, cached_input_tokens)
+     input_tokens, output_tokens, cached_input_tokens, provider_cost_usd)
     VALUES (@employeeId, @sessionId, @threadId, @turnId, @cumulativeTokens,
       (SELECT id FROM task_runtime_runs WHERE session_id = @sessionId AND state IN ('starting', 'running')
        ORDER BY started_at DESC, id DESC LIMIT 1),
-      @model, @inputTokens, @outputTokens, @cachedInputTokens)`;
+      @model, @inputTokens, @outputTokens, @cachedInputTokens, @providerCostUsd)`;
   let putModelUsage;
   let modelUsageByTask;
   let modelUsageByTasks;
@@ -511,7 +515,7 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
     if (action === 'session.lifecycle.sessionModelUsage') return modelUsageBySession.all(employeeId, sessionId);
     if (action === 'session.lifecycle.modelUsage') {
       putModelUsage ??= database.prepare(putModelUsageSql);
-      return putModelUsage.run(input).changes > 0;
+      return putModelUsage.run({ ...input, providerCostUsd: input.providerCostUsd ?? null }).changes > 0;
     }
     const now = Number(input.now ?? Date.now());
     if (!Number.isSafeInteger(now) || now <= 0) throw new Error('Invalid lifecycle timestamp');

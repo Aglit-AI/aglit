@@ -11,8 +11,7 @@ import { ActionResultLine, failedOutcome, type ActionOutcome } from './notificat
 import type { OpenTodoChat, SendNotificationAction } from './approvalOversightModel';
 import { ChatScreenStage, clearCardDraft, notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments, type StageChrome, useCardDraft } from './notifications/ChatScreenStage';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
-import { MarkdownRenderer } from './MarkdownRenderer';
-import { normalizeTodos } from './chat/dialog/useChatTodo';
+import { taskCardCopy } from './tasks/taskCardCopy';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import type { SendMessageAttachmentInput } from '../api/runtime-api';
 
@@ -32,7 +31,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend, o
   /** Runs behind the next card instead of waiting here; a failure brings the card back. */
   onSend?: SendNotificationAction;
 }) {
-  const todo = useNotificationTodo(row);
+  useNotificationTodo(row);
   const draftKey = `stuck:${row.sessionId}`;
   const [draft, setDraft] = useCardDraft(draftKey);
   // A saved draft reopens the input.
@@ -69,12 +68,8 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend, o
   const ticket = row.ticketId?.trim().toUpperCase() || undefined;
   const label = ticket ?? 'the task';
   const attachmentKey = useAttachmentStorageKey(`notification-${sessionId}`, deviceId);
-  const checklist = todo?.queuedMessages?.filter(item => !item.type || item.type === 'todo');
-  const completed = checklist?.filter(item => item.status === 'completed') ?? [];
-  const unfinished = row.openTodos ? normalizeTodos(row.openTodos) :
-    checklist?.filter(item => item.status === 'pending' || item.status === 'in_progress') ?? [];
   const latestReply = row.lastReply?.trim();
-  const statusText = latestReply && /^Done:\s.+\bLeft:\s.+/is.test(latestReply) ? latestReply : undefined;
+  const statusCopy = latestReply ? taskCardCopy(latestReply) : null;
 
   const runAction = async (action: NonNullable<typeof busy>, work: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -145,16 +140,15 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend, o
   const card = (preview: ReactNode) => <>
     {chrome.header}
     <div data-swipe-ignore className={notificationMessageClass}>
-      {statusText ? <MarkdownRenderer content={statusText} /> : <>
-        {latestReply && <MarkdownRenderer content={latestReply} />}
-        {checklist && <p><strong>Done:</strong> {completed.length === 0 ? 'No to-dos marked complete.' :
-          completed.slice(0, 2).map(item => item.completionSummary || item.content).join('; ')}</p>}
-        <p><strong>Left:</strong> {row.openTodoCount} unfinished {row.openTodoCount === 1 ? 'to-do' : 'to-dos'}.
-          {unfinished.length > 0 && ` ${unfinished.slice(0, 2).map(item => item.content).join('; ')}`}</p>
-        {!latestReply && unfinished.length === 0 && <p className="text-xs text-[var(--aglit-color-secondary)]">The notification only included the to-do count. Open the task chat for more context.</p>}
-      </>}
-      {latestReply && row.lastReplyTruncated && <p className="text-xs text-[var(--aglit-color-secondary)]">Open the task chat to read the rest of the reply.</p>}
+      <p>Stopped with {row.openTodoCount} {row.openTodoCount === 1 ? 'step' : 'steps'} unfinished.</p>
+      <p>{statusCopy?.outcome ?? 'The employee stopped before finishing; this card does not have a clear reason.'}</p>
+      {latestReply && <details>
+        <summary className="cursor-pointer">Details</summary>
+        <p className="whitespace-pre-wrap break-words">{latestReply}</p>
+        {row.lastReplyTruncated && <p>Open the task chat to read the full reply.</p>}
+      </details>}
       {preview}
+      <p>{statusCopy?.next ?? 'You need to: press Resume on the task card, or send instructions from this notification.'}</p>
     </div>
     <NotificationActions>
     <div className="space-y-2">

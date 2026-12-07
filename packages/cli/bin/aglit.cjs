@@ -210,7 +210,8 @@ async function main() {
     }
   }
   let name = values.name;
-  const mode = 'headless';
+  // A Start-menu or taskbar click arrives through the signed Desktop exe, which asks for the window.
+  const mode = process.env.AGLIT_CLI_UI_WINDOW === 'headed' ? 'headed' : 'headless';
   if (command === 'init') {
     if (!installed()) {
       if (installation.miniComputer) throw Error('Initialize this VM on its physical computer before running guest setup.');
@@ -294,6 +295,10 @@ async function main() {
         state.version !== installedRuntime.version))
     throw Error('The original VM runtime is still starting. Check the VM on its physical computer, then retry.');
   if (!installation.development && state.running && ['status', 'ui', 'init'].includes(command)) updates.rememberStatus(state);
+  if (process.platform === 'win32' && !installation.development && !installation.miniComputer && state.running && ['status', 'ui'].includes(command)) {
+    // Once per installed runtime: move the sign-in entry to the signed exe and retarget old shortcuts.
+    try { updates.refreshWindowsLaunchers(state); } catch { /* Startup refresh must not block the command. */ }
+  }
   if (!installation.development && state.running && (!installation.miniComputer || command === 'status')) {
     if (['ui', 'init'].includes(command)) updates.ensureWorker(state.pid);
     else {

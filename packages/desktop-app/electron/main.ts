@@ -1,4 +1,5 @@
 import './computer-use-environment';
+import { setWindowsLauncherAppId } from './windows-launchers';
 import { desktopEnvironment } from './desktop-environment';
 import {miniComputerCliRuntime} from './mini-computer-environment';
 import 'reflect-metadata';
@@ -1620,7 +1621,9 @@ try {
     app.setPath('userData', path.join(app.getPath('appData'), resolveUserDataAppNameEarly()));
   }
   if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function') {
-    app.setAppUserModelId(desktopEnvironment?.appId || (isComputerUse() ? 'ai.aglit.computer-use' : WINDOWS_APP_USER_MODEL_ID));
+    const appUserModelId = desktopEnvironment?.appId || (isComputerUse() ? 'ai.aglit.computer-use' : WINDOWS_APP_USER_MODEL_ID);
+    app.setAppUserModelId(appUserModelId);
+    setWindowsLauncherAppId(appUserModelId);
   }
 
   // Allow overriding Electron's profile/userData directory for smoke tests,

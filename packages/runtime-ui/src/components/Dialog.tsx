@@ -29,6 +29,20 @@ const DialogLayoutContext = createContext<DialogLayoutContextValue>({
   isMobilePage: false,
   isMobileSheet: false,
 });
+const DIALOG_FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+function dialogFocusables(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(DIALOG_FOCUSABLE))
+    .filter(element => element.getClientRects().length > 0 && !element.closest('[inert]'));
+}
+// Only the modal dialog painted on top keeps Tab inside itself; nested dialogs take over.
+function isTopModalDialog(root: HTMLElement): boolean {
+  let top: HTMLElement | null = null, topZ = -Infinity;
+  document.querySelectorAll<HTMLElement>('[data-dialog-root="true"][data-dialog-modal="true"]').forEach(candidate => {
+    const z = Number(candidate.style.zIndex) || 0;
+    if (z >= topZ) { top = candidate; topZ = z; }
+  });
+  return top === root;
+}
 
 export function useDialogLayout(): DialogLayoutContextValue {
   return useContext(DialogLayoutContext);
@@ -218,6 +232,45 @@ export const Dialog = memo(function Dialog({
   const sheetDepth = useEscapeToClose(isOpen && present, onClose, resolvedZIndex,
     mobileSheet && !allowBackgroundInteraction ? sheetRoot : undefined);
   const visibleDepth = Math.min(sheetDepth, 2);
+  // Keyboard focus: a modal dialog takes focus when it opens, keeps Tab inside itself
+  // while it is the top dialog, and hands focus back to whatever opened it on close.
+  const focusReturn = useRef<HTMLElement | null>(null);
+  const wasOpen = useRef(false);
+  if (isOpen && !wasOpen.current && typeof document !== 'undefined') {
+    focusReturn.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
+  wasOpen.current = isOpen;
+  useEffect(() => {
+    if (!isOpen || !present || allowBackgroundInteraction) return;
+    const root = sheetRoot.current;
+    const surface = root?.querySelector<HTMLElement>('[role="dialog"]');
+    if (!root || !surface) return;
+    // An autofocused field inside the dialog keeps priority.
+    if (!root.contains(document.activeElement)) surface.focus({ preventScroll: true });
+    const keepTabInside = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (!isTopModalDialog(root)) return;
+      const active = document.activeElement as HTMLElement | null;
+      const inside = Boolean(active && root.contains(active));
+      // Menus and non-modal panels opened from the dialog manage their own focus.
+      if (!inside && active?.closest('[role="dialog"],[role="menu"],[role="listbox"]')) return;
+      const items = dialogFocusables(root);
+      const index = inside && active ? items.indexOf(active) : -1;
+      // Between the first and last control the browser's own Tab order applies.
+      if (index !== -1 && index !== (event.shiftKey ? 0 : items.length - 1)) return;
+      event.preventDefault();
+      (items.length === 0 ? surface : items[event.shiftKey ? items.length - 1 : 0]).focus({ preventScroll: items.length === 0 });
+    };
+    document.addEventListener('keydown', keepTabInside);
+    return () => {
+      document.removeEventListener('keydown', keepTabInside);
+      const active = document.activeElement;
+      const opener = focusReturn.current;
+      if (opener?.isConnected && (!active || active === document.body || root.contains(active))) {
+        opener.focus({ preventScroll: true });
+      }
+    };
+  }, [isOpen, present, allowBackgroundInteraction]);
   const sheetHeight = Math.min(viewportSize.height * 0.92, Math.max(320, viewportSize.height - 12));
   const sheetHidden = !reduceMotion && (!sheetShown || closing);
   const sheetMotion: React.CSSProperties = !mobileSheet ? {} : {
@@ -254,10 +307,9 @@ export const Dialog = memo(function Dialog({
     <button
       type="button"
       onClick={onClose}
-      className={`inline-flex items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-600 transition hover:bg-neutral-50 hover:text-neutral-950 pointer-events-auto ${
-        mobileSheet ? 'h-10 w-10' : 'h-8 w-8'
-      }`}
+      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] text-[var(--aglit-color-text)] transition hover:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 pointer-events-auto"
       aria-label={t('dialogs.closeDialog')}
+      title={t('dialogs.closeDialog')}
     >
       <X className={mobileSheet ? 'h-[18px] w-[18px]' : 'h-4 w-4'} />
     </button>
@@ -286,7 +338,7 @@ export const Dialog = memo(function Dialog({
     >
       <div className="flex min-w-0 items-center gap-3">
         {onHeaderBack ? (
-          <button type="button" onClick={onHeaderBack} aria-label={headerBackLabel ?? 'Back'}
+          <button type="button" onClick={onHeaderBack} aria-label={headerBackLabel ?? 'Back'} title={headerBackLabel ?? 'Back'}
             className="inline-flex h-10 w-10 flex-none items-center justify-center rounded-xl border border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100">
             <ArrowLeft className="h-[18px] w-[18px]" aria-hidden="true" />
           </button>
@@ -335,6 +387,7 @@ export const Dialog = memo(function Dialog({
       <div
         ref={sheetRoot}
         data-dialog-root="true"
+        data-dialog-modal={!allowBackgroundInteraction && !closing ? 'true' : undefined}
         inert={sheetDepth > 0 || undefined}
         data-motion-state={closing ? 'closed' : 'open'}
         className={`fixed inset-0 ${mobilePage ? 'aglit-dialog-mobile-page aglit-motion-page bg-white' : `aglit-motion-fade ${overlayBaseClasses}`} ${overlayClassName ?? ''}`}
@@ -385,7 +438,7 @@ export const Dialog = memo(function Dialog({
                 : mobileSheet
                   ? 'max-w-none rounded-b-none rounded-t-[28px] border-b-0'
                   : maxWidthClass
-            } ${className || ''} ${mobileSheet ? '!mt-0 !self-end' : ''} pointer-events-auto`.trim()}
+            } ${className || ''} ${mobileSheet ? '!mt-0 !self-end' : ''} pointer-events-auto focus:outline-none`.trim()}
             style={{
               // A phone sheet always reaches up to the strip at the top, like a drawer.
               height: mobilePage ? viewportSize.height
@@ -405,6 +458,7 @@ export const Dialog = memo(function Dialog({
               compactFullscreen ? 'compact-fullscreen' : mobileSheet ? 'mobile-sheet' : 'modal'
             }
             role="dialog"
+            tabIndex={-1}
             data-appearance-surface={!mobileSheet && variant === 'chromeless' ? undefined : 'dialog'}
             aria-modal={!allowBackgroundInteraction}
             onClick={e => e.stopPropagation()}

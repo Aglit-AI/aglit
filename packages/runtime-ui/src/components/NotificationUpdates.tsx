@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState } from 'react';
+import { taskCardCopy } from './tasks/taskCardCopy';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { buildEmployeeChatPath, RuntimeApiEndpoint, type RuntimeApi, type PushNotificationAuditRecord } from '@aglit-ai/types';
 
@@ -148,6 +149,7 @@ const NotificationRow = memo(function NotificationRow({ row, identityKey, accoun
               : presentation.isFetching ? 'Loading notification details…'
                 : 'Notification details are unavailable on the original device.')
             : row.body);
+          const statusCopy = taskCardCopy(body ?? '') ?? taskCardCopy(title ?? '');
           const image = details?.imageAssetUri ?? (redacted ? undefined : row.imageUrl);
           const imageSrc = typeof image === 'string' && target && image.startsWith(`/session-assets/${encodeURIComponent(target.employeeId)}/${encodeURIComponent(target.sessionId)}/`) &&
             !/[?#]/.test(image)
@@ -155,13 +157,21 @@ const NotificationRow = memo(function NotificationRow({ row, identityKey, accoun
             : !redacted && typeof image === 'string' && image.startsWith('https://') ? image : undefined;
           const content = <>
             <div className="space-y-0.5">
-              <h3 className="min-w-0 break-words text-xs font-medium text-[var(--aglit-color-secondary)]">{title || 'Notification'}</h3>
+              <h3 className="min-w-0 break-words text-xs font-medium text-[var(--aglit-color-secondary)]">{statusCopy ? 'Task update' : title || 'Notification'}</h3>
               <time className="block text-xs text-[var(--aglit-color-secondary)]" title={new Date(row.createdAt).toLocaleString()} dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</time>
             </div>
             {target && <div className="mt-1.5 empty:hidden"><NotificationOriginalAsk scope={target} /></div>}
             {presentation.isError && !needsAppUpdate && <button type="button" className={`${button} mt-2`} disabled={presentation.isFetching}
               onClick={() => void presentation.refetch()}>Try loading details again</button>}
-            {(body || imageSrc) && <ExpandableText text={body} title={title || 'Notification'} image={imageSrc ? { src: imageSrc, alt: 'Notification proof' } : undefined} className="mt-1 text-sm leading-5 text-[var(--aglit-color-text)]">
+            {statusCopy && <div className="mt-1 break-words text-sm leading-5">
+              <p>{statusCopy.outcome}</p>
+              <details>
+                <summary className="cursor-pointer">Details</summary>
+                <p className="whitespace-pre-wrap">{[title, body].filter(Boolean).join('\n')}</p>
+              </details>
+              <p>{statusCopy.next}</p>
+            </div>}
+            {((!statusCopy && body) || imageSrc) && <ExpandableText text={statusCopy ? '' : body} title={statusCopy ? 'Task update' : title || 'Notification'} image={imageSrc ? { src: imageSrc, alt: 'Notification proof' } : undefined} className="mt-1 text-sm leading-5 text-[var(--aglit-color-text)]">
 
             </ExpandableText>}
             {imageSrc && isSessionProofImagePath(imageSrc) && <a href={imageSrc} target="_blank" rel="noreferrer"

@@ -5,7 +5,7 @@ import { PathManager } from '../../utils/path-manager';
 import type { FolderSyncRecord } from './project-share-registry.cjs';
 
 type Authentication = { challenge_id: string; code: string };
-type Mount = { ready: Promise<string>; directory?: string; volume?: number; record: FolderSyncRecord };
+type Mount = { ready: Promise<string>; directory?: string; volume?: number; closeWindows?: () => void; record: FolderSyncRecord };
 type ChallengePhase = 'catalog' | 'transport';
 type Challenge = { message: string; challengeId?: string; consoleUrl?: string; phase?: ChallengePhase; until: number };
 
@@ -54,6 +54,11 @@ export class ProjectSmbMounts {
         await new Promise(resolve => setTimeout(resolve, 1000));
       }
       if (this.mounts.get(key) !== existing) return this.open(record, authentication, foreground);
+      if (existing.closeWindows) {
+        this.mounts.delete(key);
+        existing.closeWindows();
+        return this.open(record, authentication, foreground);
+      }
       throw Error('Project share disconnected. Open it again.');
     }
     const failure = this.status(record).failure;
@@ -65,8 +70,13 @@ export class ProjectSmbMounts {
         const {sshTunnels} = await import('../remote/ssh-tunnel-service');
         const volume = await sshTunnels(this.storage).mountWindowsProject(record,authentication,foreground);
         void volume.closed.finally(() => { if (this.mounts.get(key) === mount) this.mounts.delete(key); }).catch(() => undefined);
-        mount.directory = volume.directory;
-        try { mount.volume = (await stat(volume.directory)).dev; }
+        mount.closeWindows = volume.close;
+        try {
+          const stats = await stat(volume.directory);
+          if (!stats.isDirectory() || this.mounts.get(key) !== mount) throw Error('Project volume is unavailable');
+          mount.volume = stats.dev;
+          mount.directory = volume.directory;
+        }
         catch (error) { volume.close(); throw error; }
         return volume.directory;
       });
@@ -74,7 +84,7 @@ export class ProjectSmbMounts {
       this.mounts.set(key,mount);
       try { return await ready; }
       catch (error) {
-        this.mounts.delete(key);
+        if (this.mounts.get(key) === mount) this.mounts.delete(key);
         const {RemoteModelAuthenticationRequired} = await import('../provider/remote-model-connection-client');
         if (error instanceof RemoteModelAuthenticationRequired) {
           const message = 'Enter the Remote Access code in project Sync settings.';

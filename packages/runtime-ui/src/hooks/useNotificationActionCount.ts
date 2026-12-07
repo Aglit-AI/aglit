@@ -151,10 +151,10 @@ async function readDeviceInventory(
   const snapshotSignal = AbortSignal.any([signal, AbortSignal.timeout(nativeSnapshot ? 10_000 : SNAPSHOT_WAIT_MS)]);
   const appendAttention = (event: unknown) => {
     const attention = parseAttention(event as AttentionFrame, deviceId);
-    waitingChats.push(...attention.waitingChats);
-    reviewChats.push(...attention.reviewChats);
+    waitingChats.push(...(attention.incomplete && previous ? previous.waitingChats : attention.waitingChats));
+    reviewChats.push(...(attention.incomplete && previous ? previous.reviewChats : attention.reviewChats));
     if (attention.incomplete) incomplete = true;
-    for (const row of attention.openTodoChats)
+    for (const row of attention.incomplete && previous ? previous.todoChats : attention.openTodoChats)
       openTodoChats.set(JSON.stringify([deviceId, row.employeeId, row.sessionId]), row);
     return event;
   };
@@ -442,9 +442,14 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
             if (follows) {
               const attention = parseAttention(frame, deviceId);
               if (signal.aborted) return;
-              setLiveAttention(previous => ({ scope, devices: {
-                ...(previous?.scope === scope ? previous.devices : {}), [deviceId]: { employeeId, attention },
-              } }));
+              setLiveAttention(previous => {
+                const devices = previous?.scope === scope ? previous.devices : {};
+                const held = devices[deviceId];
+                return { scope, devices: { ...devices, [deviceId]: { employeeId,
+                  attention: attention.incomplete && held && held.employeeId === employeeId
+                    ? { ...held.attention, incomplete: true } : attention,
+                } } };
+              });
               // A pushed inventory is current; no earlier local clearing applies to its to-dos.
               const prefix = JSON.stringify(['todo', deviceId]).slice(0, -1) + ',';
               setCleared(previous => [...previous].some(key => key.startsWith(prefix))
@@ -472,11 +477,11 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
             lastPending = pendingKey;
           }, count => {
             if (signal.aborted) return;
-            awaitingFirstFrame.delete(deviceId);
             setEarlyCounts(previous => ({ scope, devices: {
               ...(previous?.scope === scope ? previous.devices : {}), [deviceId]: { employeeId, count },
             } }));
           });
+          if (!sawFrame) failures++;
         } catch {
           failures++;
         }
@@ -532,7 +537,9 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   const reviewChats = [...(data?.reviewChats ?? []).filter(row => !isPushed(row)), ...pushed.flatMap(rows => rows.reviewChats)];
   const waitingChats = [...(data?.waitingChats ?? []).filter(row => !isPushed(row)), ...pushed.flatMap(rows => rows.waitingChats)];
   // Until a computer's rows land, its early count stands in for them in the badge.
-  const loadedDevices = new Set(queries.flatMap((result, index) => result.data ? [deviceScopes[index]?.deviceId] : []));
+  const loadedDevices = new Set(queries.flatMap((result, index) =>
+    result.data && (!result.data.snapshotUnavailable || result.data.items.length > 0 ||
+      result.data.todoChats.length > 0 || result.data.reviewChats.length > 0) ? [deviceScopes[index]?.deviceId] : []));
   const pendingCount = live && earlyCounts?.scope === scope
     ? deviceScopes.reduce((total, { deviceId, employeeId }) => {
       const entry = earlyCounts.devices[deviceId];

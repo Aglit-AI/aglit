@@ -16,7 +16,7 @@ import { hasGmailSendCredentials } from './gmail-send-service';
 import { setupAccountTeam } from './account-team-setup';
 import { transferTeamComputer } from './team-computer-transfer';
 import type { KVNamespace } from '@cloudflare/workers-types';
-import { enrolledComputerIdentity, isProjectPhoneDeviceId } from './computer-identity';
+import { enrolledComputerIdentities, enrolledComputerIdentity, isProjectPhoneDeviceId } from './computer-identity';
 import { createPublicKey } from 'node:crypto';
 import { listActiveAccountSessions, type PasskeyEnv } from '../services/passkey-service';
 import type { SessionAuthorityEnv } from '../services/session-authority';
@@ -291,8 +291,7 @@ teamManagementApp.post('/api/team/account-pool', async c => {
   if (devices.some(id => !team.deviceIds.includes(id)))
     return c.json({ error: 'Pool accounts must belong to current team computers' }, 409);
   for (let start = 0; start < devices.length; start += 8) {
-    const enrolled = await Promise.all(devices.slice(start, start + 8).map(id =>
-      enrolledComputerIdentity(c.env, id, { requireEnabled: true })));
+    const enrolled = await enrolledComputerIdentities(c.env, devices.slice(start, start + 8), { requireEnabled: true });
     if (enrolled.some(identity => !identity || identity.ownerUserId !== team.ownerUserId))
       return c.json({ error: 'Pool accounts require an enrolled team computer' }, 403);
   }
@@ -317,8 +316,7 @@ teamManagementApp.post('/api/team/enrollment', async c => {
   if (membership?.status !== 'accepted') return c.json({ error: 'Accepted team membership required' }, 403);
   const computers: { deviceId: string; publicKey: string }[] = [];
   for (let offset = 0; offset < team.deviceIds.length; offset += 4) {
-    const identities = await Promise.all(team.deviceIds.slice(offset, offset + 4)
-      .map(deviceId => enrolledComputerIdentity(c.env, deviceId, { requireEnabled: true })));
+    const identities = await enrolledComputerIdentities(c.env, team.deviceIds.slice(offset, offset + 4), { requireEnabled: true });
     for (const identity of identities) {
       // This endpoint discovers candidates for client pairing. Native devices authenticate
       // the actual issuer and enforce the approved roster for security changes.

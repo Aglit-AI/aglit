@@ -174,7 +174,7 @@ function LineFeedback({ scope, file, line, onCancel }: {
     </>}
     {status && <p role="status" className="text-[var(--aglit-color-text)]">{status}</p>}
     <div className="flex flex-wrap gap-2">
-      {!sent && <button className="rounded bg-black px-3 py-2 text-[var(--aglit-color-on-primary)] disabled:opacity-40" type="submit" disabled={pending || !comment.trim()}>
+      {!sent && <button className="rounded bg-[var(--aglit-color-primary)] px-3 py-2 text-[var(--aglit-color-on-primary)] disabled:opacity-40" type="submit" disabled={pending || !comment.trim()}>
         {pending ? 'Sending…' : 'Send feedback'}
       </button>}
       <button type="button" disabled={pending} onClick={onCancel} className="rounded border border-[var(--aglit-color-border)] px-3 py-2 disabled:opacity-40">

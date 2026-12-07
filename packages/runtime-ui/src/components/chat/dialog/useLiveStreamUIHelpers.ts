@@ -130,35 +130,6 @@ export const compareStreamThumbnailOrder = (a: LiveStream, b: LiveStream): numbe
   return compareStreamCreationDesc(a, b);
 };
 
-const hasRenderablePreviewContent = (stream: LiveStream | null | undefined): boolean =>
-  Boolean(
-    stream &&
-    Array.isArray(stream.frames) &&
-    stream.frames.some(frame => {
-      if (!frame || typeof frame !== 'object') {
-        return false;
-      }
-      if (frame.type === 'terminal') {
-        return typeof frame.path === 'string' && frame.path.trim().length > 0;
-      }
-      if (frame.type !== 'visual') {
-        return false;
-      }
-      const visualFrame = frame as {
-        path?: unknown;
-        sessionAssetUri?: unknown;
-        url?: unknown;
-        localUri?: unknown;
-      };
-      return [
-        visualFrame.sessionAssetUri,
-        visualFrame.path,
-        visualFrame.url,
-        visualFrame.localUri,
-      ].some(value => typeof value === 'string' && value.trim().length > 0);
-    })
-  );
-
 export const isFreshPublicVisualStream = (
   entry: LiveStream,
   now = Date.now(),
@@ -431,19 +402,9 @@ export function resolveCollapsedPreviewExpansionTarget({
 
 export function getVisibleCollapsedStreams({
   orderedStreams,
-  isPublicLayout,
-  suppressPublicStreamPane = false,
-  shouldRenderPublicSplitLayout,
-  livePublicPaneStream,
-  intendedPublicPaneStream,
   includeDesktopStream = true,
 }: {
   orderedStreams: LiveStream[];
-  isPublicLayout: boolean;
-  suppressPublicStreamPane?: boolean;
-  shouldRenderPublicSplitLayout: boolean;
-  livePublicPaneStream: LiveStream | null;
-  intendedPublicPaneStream?: LiveStream | null;
   includeDesktopStream?: boolean;
 }): LiveStream[] {
   const renderableStreams = orderedStreams.filter(stream => {
@@ -455,42 +416,8 @@ export function getVisibleCollapsedStreams({
     }
     return true;
   });
-  if (!isPublicLayout) {
-    return renderableStreams;
-  }
-  const suppressPaneStream = livePublicPaneStream ?? intendedPublicPaneStream ?? null;
-  const isPrimaryPaneStream = (stream: LiveStream): boolean => {
-    if (!suppressPaneStream || stream.streamId !== suppressPaneStream.streamId) {
-      return false;
-    }
-    if (!stream.sessionId || !suppressPaneStream.sessionId) {
-      return true;
-    }
-    return stream.sessionId === suppressPaneStream.sessionId;
-  };
-  if (suppressPaneStream && shouldRenderPublicSplitLayout && !suppressPublicStreamPane) {
-    const primaryRenderableStream =
-      renderableStreams.find(isPrimaryPaneStream) ?? suppressPaneStream;
-    const nonPrimaryStreams = renderableStreams.filter(stream => !isPrimaryPaneStream(stream));
-    const hasNonPrimaryPreviewContent = nonPrimaryStreams.some(stream =>
-      hasRenderablePreviewContent(stream) ||
-      (isStreamRunning(stream) && (isTerminalStream(stream) || Boolean(stream.registeredDeviceId) ||
-        stream.captureTransport === 'native-screenshot-frames'))
-    );
-    if (
-      !hasNonPrimaryPreviewContent &&
-      (hasRenderablePreviewContent(primaryRenderableStream) ||
-        isStreamRunning(primaryRenderableStream))
-    ) {
-      return [];
-    }
-  }
-  const paneFilteredStreams =
-    suppressPublicStreamPane || !shouldRenderPublicSplitLayout || !suppressPaneStream
-      ? renderableStreams
-      : renderableStreams.filter(stream => !isPrimaryPaneStream(stream));
   const seenUrlKeys = new Set<string>();
-  const dedupedStreams = paneFilteredStreams.filter(stream => {
+  const dedupedStreams = renderableStreams.filter(stream => {
     if (isDesktopStream(stream) || stream.captureTransport === 'native-screenshot-frames') {
       return true;
     }
@@ -554,45 +481,6 @@ export function shouldUseMobileFullscreenStreamLayout({
     hasExplicitStreamSelection &&
     hasLiveStream
   );
-}
-
-export function getSessionFileActivityCollapsedStreams(
-  orderedStreams: readonly LiveStream[],
-  { hidden = false }: { hidden?: boolean } = {}
-): LiveStream[] {
-  if (hidden) {
-    return [];
-  }
-  return orderedStreams.filter(isSessionFileActivityStream);
-}
-
-export function getCompactPublicCollapsedStreams(
-  orderedStreams: readonly LiveStream[],
-  fileActivityStreams: readonly LiveStream[],
-  { includeDesktop = true }: { includeDesktop?: boolean } = {}
-): LiveStream[] {
-  const navigation = orderedStreams.filter(
-    stream =>
-      (!isDesktopStream(stream) || Boolean(stream.registeredDeviceId)) &&
-      !isFileStream(stream) &&
-      !isSessionFileActivityStream(stream) &&
-      canRenderInLiveStreamSurface(stream)
-  );
-  const desktop = includeDesktop
-    ? (orderedStreams.find(
-        stream => !stream.registeredDeviceId && isRunningDesktopLiveStream(stream)
-      ) ??
-      orderedStreams.find(
-        stream =>
-          !stream.registeredDeviceId &&
-          isDesktopStream(stream) &&
-          canRenderInLiveStreamSurface(stream)
-      ))
-    : null;
-  const previews = [...navigation, ...fileActivityStreams];
-  if (desktop && !previews.some(stream => stream.streamId === desktop.streamId))
-    previews.push(desktop);
-  return previews.sort(compareStreamThumbnailOrder);
 }
 
 export function getPersistedLastLiveStreamId(sessionId: string | null | undefined): string | null {

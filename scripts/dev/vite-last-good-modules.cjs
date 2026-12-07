@@ -91,7 +91,11 @@ function lastGoodModules({name = 'web'} = {}) {
       const onMessage = message => { if (message?.type === 'shutdown') flush(); };
       if (process.send) process.on('message', onMessage);
       process.once('exit', flush);
-      server.httpServer?.once('close', () => { process.off('message', onMessage); flush(); });
+      server.httpServer?.once('close', () => {
+        process.off('message', onMessage);
+        process.off('exit', flush);
+        flush();
+      });
       // After Vite's middlewares, before its error overlay: answer a failed module
       // with its last good build, and only log the error.
       return () => {

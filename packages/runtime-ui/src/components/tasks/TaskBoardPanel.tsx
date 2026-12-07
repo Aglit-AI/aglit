@@ -1,5 +1,6 @@
 /* eslint-disable max-lines */
 import React from 'react';
+import { taskCardCopy } from './taskCardCopy';
 import { HorizontalScrollbar } from '../shared/HorizontalScrollbar';
 import { AnchoredMenu } from '../AnchoredMenu';
 import { ResponsiveOverlayMenuItem } from '../ResponsiveOverlay';
@@ -81,7 +82,7 @@ function getBoardAttentionBadge(summary: P1ChatConversationSummary) {
   if (summary.hasErrors || executionLabel === 'Run failed' || getTaskAttentionReason(summary)) {
     return { reason: 'stopped', label: 'Employee stuck' };
   }
-  return { reason: undefined, label: executionLabel === 'Paused' ? 'Paused' : 'Needs attention' };
+  return { reason: undefined, label: executionLabel === 'Paused' ? 'Paused' : 'Blocked' };
 }
 
 type TaskBoardPanelProps = {
@@ -574,7 +575,7 @@ const getBlockedReason = (summary: P1ChatConversationSummary): string | null => 
     }
   }
   if (summary.hasErrors) {
-    return 'Needs attention because of an error';
+    return 'The run reported an error.';
   }
   if (summary.status === 'paused' || task?.status === 'paused') {
     return 'Paused — no reason was recorded.';
@@ -845,7 +846,7 @@ const buildColumns = (
     },
     {
       id: 'paused',
-      title: 'Needs attention',
+      title: 'Paused, blocked or in review',
       icon: <AlertCircle className="h-4 w-4" />,
       items: sortItems(blocked, 'paused'),
     },
@@ -1273,7 +1274,17 @@ export function TaskBoardPanel({
                       attentionBadge?.label ?? (getTaskExecutionLabel(summary) || column.title);
                     const blockedReason = attentionBadge && attentionBadge.reason !== 'review'
                       ? getBlockedReason(summary)
-                      : column.id === 'active' ? getTaskWaitingReason(summary) : null;
+                      : column.id === 'active' || (column.id === 'paused' && !attentionBadge) ? getTaskWaitingReason(summary) : null;
+                    const blockedCopy = attentionBadge?.reason === 'approval' ? {
+                      outcome: 'Paused until you review the approval request.',
+                      next: 'You need to: open the approval request on the task card.',
+                    } : attentionBadge?.reason === 'reply' ? {
+                      outcome: 'Paused until you reply.',
+                      next: 'You need to: reply in the task chat.',
+                    } : blockedReason ? taskCardCopy(blockedReason) ?? (blockedReason === getTaskWaitingReason(summary) ? {
+                      outcome: 'Paused until the condition in Details is met.',
+                      next: 'Nothing needed from you',
+                    } : null) : null;
                     const pendingApprovalId =
                       column.id === 'paused' ? getPendingApprovalId(summary) : null;
                     const previewFrameSrc = getPreviewFrameSrc(summary, conversation);
@@ -1439,7 +1450,7 @@ export function TaskBoardPanel({
                           onOpenParentTask={onOpenParentTask}
                           parentTaskLabels={parentTaskLabels}
                         />
-                        {!compactCards && blockedReason && (blockedReason !== statusLabel || pendingApprovalId) ? (
+                        {blockedCopy || (!compactCards && blockedReason && (blockedReason !== statusLabel || pendingApprovalId)) ? (
                           <div
                             className={`mt-2 rounded-md border px-2 py-1.5 text-xs leading-5 ${
                               column.id === 'active'
@@ -1447,13 +1458,20 @@ export function TaskBoardPanel({
                                 : 'border-red-100 bg-red-50 text-red-700'
                             }`}
                           >
-                            {blockedReason !== statusLabel ? <div className="flex items-start gap-1.5">
+                            {blockedCopy || blockedReason !== statusLabel ? <div className="flex items-start gap-1.5">
                               {column.id === 'active' ? (
                                 <Clock3 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                               ) : (
                                 <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                               )}
-                              <span className="line-clamp-3">{blockedReason}</span>
+                              {blockedCopy ? <div className="min-w-0 break-words">
+                                <p>{blockedCopy.outcome}</p>
+                                {blockedReason && <details onClick={event => event.stopPropagation()}>
+                                  <summary className="cursor-pointer">Details</summary>
+                                  <p className="whitespace-pre-wrap">{blockedReason}</p>
+                                </details>}
+                                <p>{blockedCopy.next}</p>
+                              </div> : <span className="line-clamp-3">{blockedReason}</span>}
                             </div> : null}
                             {showActions && pendingApprovalId ? (
                               <button
@@ -1469,7 +1487,7 @@ export function TaskBoardPanel({
                         ) : null}
                         {!compactCards && blockedByTaskIds.length > 0 ? (
                           <div className="mt-2 text-[11px] font-medium text-neutral-500">
-                            Waiting on {blockedByTaskIds.join(', ')}
+                            Paused until the tasks it depends on are finished. Nothing needed from you
                           </div>
                         ) : null}
                         {!compactCards && (previewFrameSrc || agentUpdate || fallbackPreview) ? (

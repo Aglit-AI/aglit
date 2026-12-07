@@ -4866,6 +4866,8 @@ export class ChatOrchestratorService {
         }
         const handle = await spawnClaudeCodeInvocation({
           sharedAccount,
+          employeeId,
+          aglitSessionId: sessionId,
           sessionPath,
           autoCompactTokens: readSessionConfig(sessionPath)?.providerSettings?.autoCompactTokens,
           workingDirectory: resolveProviderWorkingDirectoryForTest(workingDirectory, sessionPath),

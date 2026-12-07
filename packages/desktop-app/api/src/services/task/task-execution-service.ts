@@ -2668,6 +2668,19 @@ export class TaskExecutionService {
       return true;
     }
 
+    if (
+      persistedRun?.id === run.id &&
+      persistedRun.taskId === task.id &&
+      (persistedRun.status === 'running' || persistedRun.status === 'pending') &&
+      (await this.taskService.listTaskRuns(task.id))[0]?.id === run.id
+    ) {
+      await this.taskService.recordTaskRun(task.id, {
+        ...persistedRun,
+        status: 'cancelled',
+        finishedAt: new Date().toISOString(),
+        summary: 'Task run was cancelled.',
+      });
+    }
     await this.durableRuntime.finish({
       runId: run.id,
       state: 'cancelled',

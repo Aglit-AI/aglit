@@ -32,6 +32,7 @@ import { configureBundledComputerUseHelper } from './computer-use-bundled-helper
 import { setupComputerUseBrowser, getComputerUseBrowserStatus, refreshComputerUseBrowserRegistration, refreshManagedComputerUseExtension } from './computer-use-browser-setup';
 import type { ComputerUseTrayState } from './computer-use-tray';
 import { createComputerUseUpdateControl, recordRuntimeLiveness, startUpdaterWatchdog } from './computer-use-update';
+import { repairWindowsLaunchersAfterUpdate } from './windows-launchers';
 import { createComputerUseUpdateChatRecovery, readInterruptedComputerUseInvocations } from './computer-use-update-chats';
 import { miniComputerCliRuntime } from './mini-computer-environment';
 import { getComputerUsePermissionStatus } from './computer-use-permissions';
@@ -406,8 +407,12 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       case 'application-prepare':
       case 'application-activate': return applicationControl(input);
       case 'update-status':
-      case 'update-prepare':
-      case 'update-accept': return updateControl(input.action, permissionSignal);
+      case 'update-prepare': return updateControl(input.action, permissionSignal);
+      case 'update-accept': {
+        const result = await updateControl(input.action, permissionSignal);
+        setImmediate(repairWindowsLaunchersAfterUpdate);
+        return result;
+      }
       case 'ssh-discover': return sshTunnels(storage).discovery();
       case 'devices-discover':
       case 'devices-attached':

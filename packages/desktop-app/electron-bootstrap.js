@@ -37,6 +37,54 @@ if (desktopVmDevSource && process.type === 'browser' && require('./package.json'
   return;
 }
 
+// Windows sign-in (Run key) and Start-menu/taskbar launches arrive at an
+// installed runtime generation's own signed exe. Hand them to that
+// installation's private CLI, which applies a pending update and starts the
+// current Desktop with its profile, then exit. The exe is a GUI program and the
+// CLI child is created without a console, so no terminal window opens and the
+// sign-in start takes no focus. A stale shortcut to an older generation lands
+// here too and still opens the current one.
+if (process.platform === 'win32' && process.type === 'browser' && !process.defaultApp) {
+  const startup = process.argv.includes('--aglit-cli-startup');
+  const open = process.argv.includes('--aglit-cli-open') || process.argv.length === 1;
+  const runtimeDirectory = path.dirname(process.execPath);
+  const generationDirectory = path.dirname(runtimeDirectory);
+  const runtimesDirectory = path.dirname(generationDirectory);
+  const root = path.dirname(runtimesDirectory);
+  if ((startup || open) && path.basename(runtimeDirectory).toLowerCase() === 'runtime' &&
+      /^\d+\.\d+\.\d+-[A-Za-z0-9]{6}$/.test(path.basename(generationDirectory)) &&
+      path.basename(runtimesDirectory).toLowerCase() === 'runtimes' && /^Aglit Computer Use( \((Dev|Staging)\))?$/.test(path.basename(root))) {
+    try {
+      const record = file => {
+        const stat = fs.lstatSync(file);
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536) throw new Error('Private CLI record required');
+        return JSON.parse(fs.readFileSync(file, 'utf8'));
+      };
+      const installed = record(path.join(root, 'installation.json'));
+      if (installed.kind !== 'aglit-computer-use-installation-v1' || installed.root !== root) throw new Error('CLI installation differs');
+      const launcher = path.join(root, 'cli-launcher.cjs');
+      const cli = record(path.join(root, 'cli-startup.json'));
+      if (cli.kind !== 'aglit-computer-use-cli-startup-v1' || cli.launcher !== launcher || typeof cli.nodeExecutable !== 'string' ||
+          !path.isAbsolute(cli.nodeExecutable) || !fs.statSync(cli.nodeExecutable).isFile() || !fs.statSync(launcher).isFile())
+        throw new Error('CLI startup record differs');
+      const env = { ...process.env };
+      for (const key of Object.keys(env)) {
+        if (key.startsWith('AGLIT_') || key.startsWith('VITE_') || ['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'NODE_ENV'].includes(key)) delete env[key];
+      }
+      // `ui` starts Desktop in the background; a click also asks it for its window.
+      if (!startup) env.AGLIT_CLI_UI_WINDOW = 'headed';
+      const child = require('node:child_process').spawn(cli.nodeExecutable, [launcher, 'ui'],
+        { cwd: root, detached: true, stdio: 'ignore', windowsHide: true, env });
+      child.unref();
+    } catch (error) {
+      try {
+        fs.appendFileSync(path.join(root, 'bootstrap.log'), `[${new Date().toISOString()}] CLI handoff failed: ${error.message}\n`, 'utf8');
+      } catch { /* Diagnostic only. */ }
+    }
+    process.exit(0);
+  }
+}
+
 // Establish the signed environment before the supervisor selects profiles or ports.
 let scopedComputerUseRoot;
 let physicalComputerUseRoot;

@@ -3426,9 +3426,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               `â„¹ï¸ [ProviderInvocationRouter] Found session-config provider override: ${sessionConfigProvider}`
             );
           }
-          boundSyncedProject = Boolean(parsed.syncedProject || parsed.reassignedProject);
-          syncedProjectBinding = parsed.syncedProject;
-          projectGitBinding = parsed.syncedProject ?? parsed.reassignedProject;
+          syncedProjectBinding = parsed.syncedProject ?? parsed.reassignedProject;
+          boundSyncedProject = Boolean(syncedProjectBinding);
+          projectGitBinding = syncedProjectBinding;
           const configuredWorkingDirectory =
             (typeof parsed.workingDirectory === 'string' && parsed.workingDirectory.trim()) ||
             (typeof parsed.project === 'string' && parsed.project.trim()) ||
@@ -3471,18 +3471,18 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       if (typeof syncedBinding?.groupId === 'string') {
         const groupId = syncedBinding.groupId;
         const directory = sessionConfigWorkingDirectory;
+        const directoryRoot = directory ? path.parse(directory).root : undefined;
+        const [windowsServer, windowsShare] = process.platform === 'win32' && directoryRoot
+          ? directoryRoot.toLowerCase().split('\\').filter(Boolean) : [];
+        const legacyWindowsProjectDirectory = windowsShare === groupId.toLowerCase() &&
+          (windowsServer === '127.0.0.1' || /^aglit-project-[a-f0-9]+\.localhost$/.test(windowsServer ?? ''));
         // The active Windows mount already owns this project and drive. A
         // disconnected drive failed the working-directory check above.
-        const currentWindowsDrive = directory && process.platform === 'win32' && directory === path.parse(directory).root &&
+        const currentWindowsDrive = directory && process.platform === 'win32' && directory === directoryRoot &&
           (await import('../devices/folder-sync-service')).hasCurrentWindowsProjectDrive(storageManager, employeeId, groupId,
             typeof syncedBinding.teamId === 'string' ? syncedBinding.teamId : undefined, directory);
-        const missingProjectDirectory = !directory || (!currentWindowsDrive && directory === path.parse(directory).root &&
-          !(process.platform === 'win32' && await fs.promises.realpath(directory).then(
-            canonical => canonical.replace(/\\$/, '').toLowerCase() ===
-              '\\\\127.0.0.1\\' + groupId.toLowerCase(),
-            () => false,
-          )));
-        const needsReopen = missingProjectDirectory || (mountRoot !== undefined &&
+        const missingProjectDirectory = !directory || (!currentWindowsDrive && directory === directoryRoot);
+        const needsReopen = legacyWindowsProjectDirectory || missingProjectDirectory || (mountRoot !== undefined &&
           !await Promise.all([fs.promises.stat(mountRoot), fs.promises.stat(path.dirname(mountRoot))])
             .then(([mount, parent]) => mount.dev !== parent.dev, () => false));
         if (needsReopen) {

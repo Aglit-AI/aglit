@@ -208,7 +208,11 @@ export async function resolveReassignmentProject(storage: FileStorageManager, em
       if (!(await lstat(resolved)).isDirectory()) throw new ReassignmentProjectResolutionError('directory', 'The synced working directory is unavailable');
     }
     const canonical = await realpath(resolved);
-    if (!inside(path.relative(root, canonical))) throw new ReassignmentProjectResolutionError('directory', 'The synced working directory leaves the registered project');
+    const relative = path.relative(root, canonical);
+    if (!inside(relative)) throw new ReassignmentProjectResolutionError('directory', 'The synced working directory leaves the registered project');
+    if (sync.mounts.hasWindowsDrive(employeeId, project.groupId, project.teamId, directory)) {
+      return path.join(directory, relative);
+    }
     return canonical;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;

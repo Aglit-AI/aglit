@@ -379,6 +379,7 @@ export function NotificationAttentionDialog({
       footer={tab === 'attention' ? <>
         <div ref={setActionFooter} className="empty:hidden px-4 pb-2 sm:px-6" />
         {attentionNotice.notice && <p role="status" className="min-h-7 max-w-full break-words px-4 text-xs font-medium text-[var(--aglit-color-secondary)]">{attentionNotice.notice}</p>}
+        {notice && <p role="status" className="max-w-full break-words px-4 text-xs text-[var(--aglit-color-secondary)]">{notice}</p>}
         {selected && attention.length > 1 && <NotificationPager index={selectedIndex} total={attention.length}
           disabled={Boolean(busy || sendingReply || invitationBusy)} onNavigate={navigateRequest} />}
       </> : undefined}
@@ -453,8 +454,6 @@ export function NotificationAttentionDialog({
                 <p className="text-sm font-medium">Good job! Nothing for you to do here.</p>
               </div>
         )}
-        {/* A loading or partial-check notice only matters when the queue looks empty. */}
-        {notice && !selected && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">{notice}</p>}
       </div>
       </DialogTabs>
     </Dialog>

@@ -1171,8 +1171,6 @@ export function useCancelTaskChat(scope?: TaskActionScope, ready = true, directo
             code: result.code ?? (result.success ? 'unconfirmed' : undefined),
           });
         }
-        // The person's goal is a closed task: an earlier resolution, or this computer's
-        // record closed while the receiving copy did not answer, both meet it.
         const closed = result.data.cancelled === true || result.data.alreadyClosed === true ||
           typeof result.data.alreadyResolved === 'string' || result.data.closedOnThisComputerOnly === true;
         if (!closed) {
@@ -1186,16 +1184,18 @@ export function useCancelTaskChat(scope?: TaskActionScope, ready = true, directo
             taskId, current => current.status === 'completed' || current.status === 'cancelled' ? current :
               { ...current, status: 'cancelled', resolution: finalResolution, nextRunAt: undefined });
         }
-        if (result.data.closedOnThisComputerOnly === true) console.warn('[aglit-action-failed]', JSON.stringify({
-          action: 'cancel', taskId, partial: true, advisory: result.data.advisory }));
-        return result.data.closedOnThisComputerOnly !== true;
+        if (result.data.closedOnThisComputerOnly === true) {
+          throw new Error(result.data.advisory ||
+            'Only the original record was closed. The current owner did not confirm cancellation.');
+        }
+        return true;
       } finally {
         window.clearTimeout(timer);
       }
     },
     onMutate: ({ deviceId }) => startOperationsTiming('task_cancel', 90_000, deviceId ?? scope?.deviceId),
-    onSettled: (confirmed, error, { taskId }, timing) => {
-      timing?.finish(error || !confirmed ? 'unhealthy' : 'healthy');
+    onSettled: (_result, error, { taskId }, timing) => {
+      timing?.finish(error ? 'unhealthy' : 'healthy');
       queryClient.invalidateQueries({ queryKey: taskKeys.runs(taskId) });
       syncTaskListCaches(queryClient);
     },

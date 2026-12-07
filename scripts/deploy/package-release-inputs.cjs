@@ -281,6 +281,7 @@ const WINDOWS_INSPECTION_INPUTS=Object.freeze([
  'packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts',
  'packages/desktop-app/electron/main.ts',
  'packages/desktop-app/electron/microphone-cable-setup.ts',
+ 'packages/desktop-app/electron/windows-launchers.ts',
  'packages/types/schema/api.openapi.yaml',
  'packages/types/schema/public-api.openapi.yaml',
  'packages/desktop-app/api/src/middleware/remote-api-access-security-middleware.ts',

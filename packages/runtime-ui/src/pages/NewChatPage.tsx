@@ -4758,7 +4758,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   );
 
   const compactDesktopStream = React.useMemo(() => {
-    if (stableEmbeddedLiveStream) return stableEmbeddedLiveStream;
+    if (isDesktopLiveStream(stableEmbeddedLiveStream)) return stableEmbeddedLiveStream;
+    if (desktopLiveStream) return desktopLiveStream;
     const configured = initialDesktopPlaceholderStream;
     if (!configured || !streamOnlySessionId || !employeeId) return null;
     return buildDesktopPlaceholder(configured, streamOnlySessionId, employeeId, {
@@ -4766,6 +4767,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     });
   }, [
     stableEmbeddedLiveStream,
+    desktopLiveStream,
     initialDesktopPlaceholderStream,
     streamOnlySessionId,
     employeeId,
@@ -4814,37 +4816,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     employeeId: activeChatEmployeeId,
     deviceId: runtimeDeviceId,
   });
-  const defaultCompactDesktopPreview =
-    shouldUseCompactStreamStage && compactDesktopStream?.sessionId ? (
-      <CollapsedStreamPreview
-        sessionId={compactDesktopStream.sessionId}
-        streamId={compactDesktopStream.streamId}
-        stream={compactDesktopStream}
-        deviceId={runtimeDeviceId}
-        previewImageSrc={
-          chatDesktopParticipants.participants.find(
-            participant => participant.deviceId === headerSelectorSelectedDeviceId
-          )?.thumbnailUri
-        }
-        platform={
-          chatDesktopParticipants.participants.find(
-            participant => participant.deviceId === headerSelectorSelectedDeviceId
-          )?.platform
-        }
-        emphasized
-        allowLiveWebRtcPreview={false}
-        onExpand={() => {
-          if (stableEmbeddedLiveStream) {
-            handleSelectLiveStreamTile(stableEmbeddedLiveStream.streamId);
-            return;
-          }
-          void handleFocusedDesktopAction({ focusStream: false }).then(result => {
-            if (result) handleFocusLiveStream(result.sessionId, result.streamId);
-          });
-        }}
-      />
-    ) : null;
-
   const selectedDesktopParticipant = chatDesktopParticipants.selectedParticipant;
   const participantDesktopScope = JSON.stringify([
     activeChatSessionId,
@@ -5070,10 +5041,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       frameRef={setCompanionThumbnail}
     />
   ) : null;
-  // Wide screens show the desktop behind the chat without a thumbnail, so a page stream
-  // needs its own desktop tile to switch back.
-  const companionDesktopPreview = companionPagePreview && routeSessionId ? (
-    compactDesktopStream?.sessionId ? (
+  const desktopPreview = compactDesktopStream?.sessionId ? (
       <CollapsedStreamPreview
         key="page-desktop"
         sessionId={compactDesktopStream.sessionId}
@@ -5083,9 +5051,19 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
         emphasized
         selected={!companionPaneVisible}
         allowLiveWebRtcPreview={false}
-        onExpand={() => showCompanionDesktop(routeSessionId, true)}
+        onExpand={() => {
+          if (companionPaneVisible && routeSessionId) {
+            showCompanionDesktop(routeSessionId, true);
+          } else if (compactDesktopStream === stableEmbeddedLiveStream || compactDesktopStream === desktopLiveStream) {
+            handleSelectLiveStreamTile(compactDesktopStream.streamId, compactDesktopStream.sessionId);
+          } else {
+            void handleFocusedDesktopAction({ focusStream: false }).then(result => {
+              if (result) handleFocusLiveStream(result.sessionId, result.streamId);
+            });
+          }
+        }}
       />
-    ) : (
+    ) : companionPagePreview && routeSessionId ? (
       <PagePreviewCard
         key="page-desktop"
         label="Desktop"
@@ -5093,8 +5071,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
         selected={!companionPaneVisible}
         onSelect={() => showCompanionDesktop(routeSessionId, true)}
       />
-    )
-  ) : null;
+    ) : null;
   const compactDesktopPreview =
     chatDesktopParticipants.participants.length > 0 ? (
       <>
@@ -5123,8 +5100,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       </>
     ) : (
       companionPagePreview
-        ? <>{companionPagePreview}{defaultCompactDesktopPreview ?? companionDesktopPreview}</>
-        : defaultCompactDesktopPreview
+        ? <>{companionPagePreview}{desktopPreview}</>
+        : desktopPreview
     );
   const rightChatPanelOpen = Boolean(
     activeChatSessionId || chatPanelPending

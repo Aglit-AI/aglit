@@ -46,7 +46,13 @@ async function main(): Promise<void> {
       if (!candidate.manifest.files.some(file => file.path === 'pipeline-controller-host.js'))
         throw Error('Verified Pipeline host artifact required');
       const { ready, phase } = supervisor.inspect();
-      if (phase === 'closing' || controllerCodeFingerprint(candidate.manifest) !== hostFingerprint) {
+      // An installed update moves Desktop to a new runtime directory. Hand over to
+      // that generation's host even when the controller code is unchanged, so no
+      // process keeps running from (and pinning) a retired runtime.
+      const sameDirectory = (a: string, b: string) => process.platform === 'win32'
+        ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase() : path.resolve(a) === path.resolve(b);
+      const movedRuntime = mode === 'installed' && !sameDirectory(candidate.root, path.dirname(entry));
+      if (phase === 'closing' || movedRuntime || controllerCodeFingerprint(candidate.manifest) !== hostFingerprint) {
         if (phase === 'interrupted' && supervisor.hasSelection()) await supervisor.restore(candidate);
         await supervisor.service.close();
         await nativeMetadata?.close();

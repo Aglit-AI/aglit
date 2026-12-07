@@ -35,6 +35,7 @@ import { RecentConversationsPanel } from '../components/RecentConversationsPanel
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { useEmployeeConnectionWarnings } from '../hooks/useEmployeeConnectionWarnings';
 import { isEmployeeConnectionError } from '../utils/employeeConnectionError';
+import { isDeviceOffline } from '../components/aglit/RemoteEmployeeSelector.model';
 import { isTransientTaskLoadError } from '../hooks/taskQueryHelpers';
 import { EmployeePageHeader } from '../components/aglit/EmployeePageHeader';
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
@@ -2540,7 +2541,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
   });
   const taskIssuePrefix = 'TASK';
   const remoteScopedAgentReady = !isRemoteScopedPage || Boolean(taskDeviceId && taskEmployeeId);
-  const shouldLoadTasks = active && remoteScopedAgentReady && employeeDirectory.tasksReady;
   // Tasks come from every computer this account can open, not only the employee picked on
   // the new-chat page or the teammates its directory reports. Each scope loads on its own
   // per-device e2e connection, so one computer failing never blocks the others.
@@ -2566,7 +2566,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
     const unique = new Map<string, (typeof scopes)[number]>();
     for (const scope of scopes) {
       const key = `${scope.deviceId}:${scope.employeeId}`;
-      if (scope.deviceId && !unique.has(key)) unique.set(key, scope);
+      if (scope.deviceId && scope.employeeId && !unique.has(key)) unique.set(key, scope);
     }
     return [...unique.values()];
   }, [
@@ -2578,6 +2578,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
     taskEmployeeName,
     isRemoteScopedPage,
   ]);
+  const shouldLoadTasks = active && (!isRemoteScopedPage || Boolean(taskEmployeeScopes?.length));
   const connectionWarnings = useEmployeeConnectionWarnings(headerSelectorDevices);
   const selectedComputerUnavailable = Boolean(taskDeviceId && connectionWarnings.has(taskDeviceId));
   const teamByTaskDevice = React.useMemo(() => {
@@ -2618,7 +2619,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
     }),
   });
   const parentTasksQuery = useTasks({
-    enabled: shouldLoadTasks && newTaskDialogOpen,
+    enabled: active && remoteScopedAgentReady && employeeDirectory.tasksReady && newTaskDialogOpen,
     employeeId: taskEmployeeId,
     deviceId: taskDeviceId,
     kind: 'task',
@@ -3508,6 +3509,21 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
     setChatsOpen(false);
   };
 
+  const offlineTaskDevices = new Map<string, string>();
+  for (const { scope, error, hasData } of tasksQuery.errors) {
+    if (!scope?.deviceId || !scope.agentName || hasData) continue;
+    const status = 'httpStatus' in error ? error.httpStatus : undefined;
+    if (status === 408 || status === 502 || status === 503 || status === 504 || error.name === 'TimeoutError') {
+      offlineTaskDevices.set(scope.deviceId, scope.agentName);
+    }
+  }
+  for (const device of remoteHeaderDevices) {
+    if (device.enabled === false || !device.deviceName || !isDeviceOffline(device)) continue;
+    if (taskDeviceFilter && !taskDeviceFilter.includes(device.deviceId)) continue;
+    if (!taskEmployeeScopes?.some(scope => scope.deviceId === device.deviceId)) {
+      offlineTaskDevices.set(device.deviceId, device.deviceName);
+    }
+  }
   const taskLoadErrors = tasksQuery.errors.filter(({ scope, error }) =>
     !scope?.deviceId || (!connectionWarnings.has(scope.deviceId) && !isEmployeeConnectionError(error))
   );
@@ -3569,6 +3585,11 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
               </button>
             </div>
           ) : null}
+          {Array.from(offlineTaskDevices, ([deviceId, name]) => (
+            <div key={deviceId} role="status" className="mb-2 shrink-0 text-sm text-amber-800">
+              {name} is offline. Its tasks are not shown.
+            </div>
+          ))}
           {taskLoadErrors.length > 0 ? (
             <div
               role="status"

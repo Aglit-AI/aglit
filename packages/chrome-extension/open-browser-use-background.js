@@ -8,6 +8,8 @@ const HEARTBEAT_ALARM_NAME = "open-browser-use-heartbeat";
 // restart, so cleanup must never act on ownership from an earlier browser run.
 const AGENT_TAB_CLEANUP_KEY = "AGLIT_AGENT_TAB_CLEANUP";
 const ABANDONED_TAB_GRACE_MS = 10 * 60_000;
+const RELEASED_TAB_CAP_GRACE_MS = 60_000;
+const MAX_IDLE_RELEASED_AGENT_TABS = 24;
 const TAB_LIFECYCLE_STEP_TIMEOUT_MS = 2_000;
 const DEFAULT_CDP_TIMEOUT_MS = 10_000;
 const DEFAULT_WEBMCP_TIMEOUT_MS = 10_000;
@@ -690,6 +692,7 @@ class BrowserBackend {
 
       const cleanup = await this.readAgentTabCleanup();
       const closing = [];
+      const idleReleased = [];
       for (const [key, releasedAt] of Object.entries(cleanup.abandoned)) {
         const tab = await chrome.tabs.get(Number(key)).catch(() => null);
         // Pinning or grouping a released tab means a person chose to keep it.
@@ -698,9 +701,21 @@ class BrowserBackend {
           continue;
         }
         const lastUsed = Math.max(releasedAt, tab.lastAccessed ?? 0);
-        if (now - lastUsed < ABANDONED_TAB_GRACE_MS) continue;
+        if (now - lastUsed < ABANDONED_TAB_GRACE_MS) {
+          if (!tab.active && !tab.audible && tab.status !== "loading") {
+            idleReleased.push({ id: tab.id, lastUsed });
+          }
+          continue;
+        }
         if (tab.active && (await chrome.windows.get(tab.windowId).catch(() => null))?.focused) continue;
         closing.push(tab.id);
+      }
+      const overflow = idleReleased.length - MAX_IDLE_RELEASED_AGENT_TABS;
+      if (overflow > 0) {
+        idleReleased.sort((older, newer) => older.lastUsed - newer.lastUsed || older.id - newer.id);
+        for (const { id, lastUsed } of idleReleased.slice(0, overflow)) {
+          if (now - lastUsed >= RELEASED_TAB_CAP_GRACE_MS) closing.push(id);
+        }
       }
       if (closing.length > 0) {
         // Closing the final tab quits Chrome on Windows and disconnects agents.
