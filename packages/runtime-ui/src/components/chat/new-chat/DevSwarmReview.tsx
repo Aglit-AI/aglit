@@ -130,47 +130,28 @@ function LineFeedback({ scope, file, line, onCancel }: {
         pull_request: scope.number, base_sha: scope.base, commit_sha: scope.head, file_path: file, head_line: line,
         comment: text, client_message_id: request.current.id,
       } as const;
-      const result = await p1_systemTools.system(input, 'Send a review comment to the publishing chat', {
+      const execution = {
         employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false,
-      });
-      if (!result.success) {
-        // Desktops released before server-side delivery refuse the comment arguments. Owners
-        // there keep the previous flow: verify the line, then queue the comment from this
-        // browser with the same idempotency key, so a retry never sends it twice.
-        if (!/invalid arguments|invalid project preference input/i.test(result.error ?? '')) throw Error('Review could not be verified');
-        const { comment: _comment, client_message_id: _clientMessageId, ...legacyInput } = input;
-        const legacy = await p1_systemTools.system(legacyInput, 'Verify the originating chat for this line', {
-          employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false,
-        });
-        if (!legacy.success) {
-          if (/only the computer owner|current team access/i.test(legacy.error ?? '')) {
-            setStatus('This account cannot send review comments on this computer. Nothing was sent.');
-            return;
-          }
-          throw Error('Review could not be verified');
-        }
-        const legacyDestination = legacy.data && 'review_feedback' in legacy.data ? legacy.data.review_feedback : undefined;
-        if (!legacyDestination) {
-          setStatus('No verified publishing chat for this line. Nothing was sent.');
-          return;
-        }
-        const reply = await runtimeAPI.instance.queuePendingMessage(legacyDestination.session_id, `${legacyDestination.context}
-
-Reviewer feedback:
-${text}`, {
-          employeeId: legacyDestination.employee_id, clientMessageId: request.current.id, deviceId,
-        });
-        if (reply.success !== true || reply.sessionId !== legacyDestination.session_id) throw Error('Chat did not accept feedback');
-        setSent(true);
-        setStatus('Sent to the originating chat.');
-        return;
+      } as const;
+      let result = await p1_systemTools.system(input, 'Send a review comment to the publishing chat', execution);
+      // A project computer on an older Desktop refuses the comment arguments. Unless it refused the
+      // account itself, verify the line the earlier way and send the comment from here.
+      if (!result.success && !/only the computer owner|current team access|registered project in this team/i.test(result.error ?? '')) {
+        const { comment: _comment, client_message_id: _clientMessageId, ...verifyOnly } = input;
+        result = await p1_systemTools.system(verifyOnly, 'Verify the originating chat for this line', execution);
       }
+      if (!result.success) throw Error('Review could not be verified');
       const destination = result.data && 'review_feedback' in result.data ? result.data.review_feedback : undefined;
       if (!destination) {
         setStatus('No verified publishing chat for this line. Nothing was sent.');
         return;
       }
-      if (!('delivered' in destination) || destination.delivered !== true) throw Error('Chat did not accept feedback');
+      if (!('delivered' in destination) || destination.delivered !== true) {
+        const reply = await runtimeAPI.instance.queuePendingMessage(destination.session_id, `${destination.context}\n\nReviewer feedback:\n${text}`, {
+          employeeId: destination.employee_id, clientMessageId: request.current.id, deviceId,
+        });
+        if (reply.success !== true || reply.sessionId !== destination.session_id) throw Error('Chat did not accept feedback');
+      }
       setSent(true);
       setStatus('Sent to the originating chat.');
     } catch {
