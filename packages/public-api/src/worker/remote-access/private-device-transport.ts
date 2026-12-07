@@ -196,7 +196,6 @@ export const fetchDeviceRequest = async (
   if (hostedRelaySelected(env, deviceId)) {
     const signal = options?.signal ? AbortSignal.any([request.signal, options.signal]) : request.signal;
     const upstream = new Request(request, { ...options, signal, redirect: 'manual' });
-    if (upstream.headers.has('Upgrade')) return new Response(null, { status: 501 });
     if (timing) timing.route = 'shared-relay';
     return fetchHostedRelay(env, deviceId, upstream);
   }

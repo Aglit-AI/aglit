@@ -2,7 +2,8 @@ import type { DurableObjectState, WebSocket as WorkerWebSocket } from '@cloudfla
 import frames from '../../../../host-setup-shared/src/remote-relay/http-frames.cjs';
 
 const { PROTOCOL, ROUTE_BYTES, MAX_FRAME_BYTES, Kind, frame, routeFrame, readRoute, validFrame } = frames;
-const MAX_REQUESTS_PER_DEVICE = 32;
+// HTTP requests and upgraded WebSockets (voice, SSH, sync) share this bound.
+const MAX_REQUESTS_PER_DEVICE = 64;
 const NONCE_LIFETIME_MS = 10 * 60 * 1_000;
 const MAX_RECENT_NONCES = 128;
 type RelayEnrollment = { ownerUserId: string; fingerprint: string | null };

@@ -1,7 +1,7 @@
 import type { DurableObjectNamespace, Response as WorkerResponse } from '@cloudflare/workers-types';
 import frames from '../../../../host-setup-shared/src/remote-relay/http-frames.cjs';
 import { enrolledComputerIdentity, type ComputerIdentityEnv } from '../computer-identity';
-import { forwardRelayHttpRequest } from './hosted-relay-http';
+import { forwardRelayHttpRequest, forwardRelayWebSocket } from './hosted-relay-http';
 
 export const HOSTED_RELAY_PROTOCOL = frames.PROTOCOL;
 
@@ -65,7 +65,8 @@ export async function fetchHostedRelay(env: HostedRelayEnv, deviceId: string, re
   const identity = await enrolledComputerIdentity(env, deviceId, { requireEnabled: true });
   if (!identity) return new Response(null, { status: 403 });
   const connection = await openRelay(env, deviceId, identity.ownerUserId, identity.publicKeyFingerprint, '/request');
-  return connection.webSocket
-    ? forwardRelayHttpRequest(request, connection.webSocket)
-    : connection as unknown as Response;
+  if (!connection.webSocket) return connection as unknown as Response;
+  return request.headers.get('Upgrade')?.toLowerCase() === 'websocket'
+    ? forwardRelayWebSocket(request, connection.webSocket)
+    : forwardRelayHttpRequest(request, connection.webSocket);
 }
