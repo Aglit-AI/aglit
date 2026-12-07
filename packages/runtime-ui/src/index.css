@@ -2478,10 +2478,17 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage
   width: 1rem;
   height: 1rem;
 }
-/* The expand button keeps its top corner at every width, also when the composer overlays the stream. */
+/* The expand button sits in the top left corner at every width, also when the composer
+ * overlays the stream; the chat actions take the top right corner it used to share. */
 .aglit-new-chat-stream-stage [data-testid='webrtc-live-stream-expand-button'] {
   top: 0.5rem !important;
   bottom: auto !important;
+  left: 0.5rem !important;
+  right: auto !important;
+}
+.aglit-new-chat-stream-stage [data-testid='stream-chat-workspace-actions'] {
+  right: 0.5rem;
+  max-width: calc(100% - 3.5rem);
 }
 @container (max-width: 900px) {
   .aglit-new-chat-stream-stage:has([data-testid='stream-chat-workspace-actions'])
