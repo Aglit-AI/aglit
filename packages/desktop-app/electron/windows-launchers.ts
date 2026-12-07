@@ -10,6 +10,12 @@ import { app, shell } from 'electron';
 // it and end the leftovers.
 
 type Generation = { root: string; runtimes: string; runtime: string };
+const generationName = /^(\d+)\.(\d+)\.(\d+)-[A-Za-z0-9]{6}$/;
+let launcherAppId: string | undefined;
+let repaired = false;
+export function setWindowsLauncherAppId(appUserModelId: string): void {
+  launcherAppId = appUserModelId;
+}
 
 const same = (a: string, b: string): boolean => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 const under = (file: string, directory: string): boolean =>
@@ -20,10 +26,11 @@ function currentGeneration(): Generation | null {
   const runtime = path.dirname(process.execPath);
   const generation = path.dirname(runtime);
   const runtimes = path.dirname(generation);
-  if (path.basename(runtime).toLowerCase() !== 'runtime' || !/^\d+\.\d+\.\d+-[A-Za-z0-9]{6}$/.test(path.basename(generation)) ||
+  if (path.basename(runtime).toLowerCase() !== 'runtime' || !generationName.test(path.basename(generation)) ||
       path.basename(runtimes).toLowerCase() !== 'runtimes') return null;
   const root = path.dirname(runtimes);
   try {
+    if (fs.existsSync(path.join(root, 'update-activation.json'))) return null;
     const receipt = JSON.parse(fs.readFileSync(path.join(root, 'installation.json'), 'utf8'));
     if (receipt.kind !== 'aglit-computer-use-installation-v1' || typeof receipt.executable !== 'string' ||
         !same(receipt.executable, process.execPath)) return null;
@@ -31,6 +38,21 @@ function currentGeneration(): Generation | null {
     return null;
   }
   return { root, runtimes, runtime };
+}
+function isOlderGeneration(candidate: string, generation: Generation): boolean {
+  const version = generationName.exec(candidate);
+  const current = generationName.exec(path.basename(path.dirname(generation.runtime)));
+  if (!version || !current) return false;
+  for (let part = 1; part <= 3; part++) {
+    const difference = Number(version[part]) - Number(current[part]);
+    if (difference !== 0) return difference < 0;
+  }
+  return false;
+}
+function olderRuntimes(generation: Generation): string[] {
+  return fs.readdirSync(generation.runtimes, { withFileTypes: true }).flatMap(entry =>
+    entry.isDirectory() && isOlderGeneration(entry.name, generation)
+      ? [path.join(generation.runtimes, entry.name, 'runtime')] : []);
 }
 
 function shortcuts(directory: string, depth: number): string[] {
@@ -59,10 +81,12 @@ function retargetShortcuts(generation: Generation, appUserModelId: string): stri
     let link: Electron.ShortcutDetails;
     try { link = shell.readShortcutLink(file); } catch { continue; }
     if (!link.target || !under(link.target, generation.runtimes)) continue;
+    const [candidate, runtime] = path.relative(generation.runtimes, link.target).split(path.sep);
+    if (runtime?.toLowerCase() !== 'runtime' || !isOlderGeneration(candidate, generation)) continue;
     // The signed exe hands a click to the installation's CLI, which opens the
     // current Desktop window with its own profile.
     const args = '--aglit-cli-open';
-    if (same(link.target, process.execPath) && link.args === args && link.icon && same(link.icon, process.execPath)) continue;
+    if (!currentGeneration()) break;
     const updated = shell.writeShortcutLink(file, 'update', {
       target: process.execPath, args, cwd: generation.runtime, icon: process.execPath, iconIndex: 0,
       appUserModelId: link.appUserModelId || appUserModelId,
@@ -75,40 +99,41 @@ function retargetShortcuts(generation: Generation, appUserModelId: string): stri
 // Ends every process that runs from another generation of this installation,
 // except the resident Pipeline controller, which hands itself to the current
 // generation when Desktop attaches (pipeline-controller-host.ts).
-function retireOlderGenerations(generation: Generation): Promise<string> {
+function retireOlderGenerations(generation: Generation, older: string[]): Promise<string> {
   const script = [
     "$ErrorActionPreference='Stop'",
-    '$runtimes=$env:AGLIT_RUNTIMES.TrimEnd([char]92)+[char]92',
-    '$current=$env:AGLIT_CURRENT_RUNTIME.TrimEnd([char]92)+[char]92',
-    '$stale=@(Get-CimInstance Win32_Process|Where-Object{$_.ExecutablePath -and $_.ExecutablePath.StartsWith($runtimes,[StringComparison]::OrdinalIgnoreCase) -and -not $_.ExecutablePath.StartsWith($current,[StringComparison]::OrdinalIgnoreCase) -and $_.CommandLine -notmatch "pipeline-controller-(host|worker)\\.js"})',
-    '$ended=@();foreach($p in $stale){try{Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop;$ended+=($p.Name+":"+$p.ProcessId)}catch{}}',
+    '$older=ConvertFrom-Json $env:AGLIT_OLDER_RUNTIMES',
+    '$stale=@(Get-CimInstance Win32_Process|Where-Object{$p=$_;$p.ExecutablePath -and $null -ne $p.CommandLine -and $p.CommandLine -notmatch "pipeline-controller-(host|worker)\\.js" -and ($older|Where-Object{$p.ExecutablePath.StartsWith(($_+[char]92),[StringComparison]::OrdinalIgnoreCase)})})',
+    '$ended=@();foreach($p in $stale){$receipt=Get-Content -LiteralPath (Join-Path $env:AGLIT_INSTALL_ROOT "installation.json") -Raw|ConvertFrom-Json;if($receipt.executable -ine $env:AGLIT_CURRENT_EXE -or (Test-Path -LiteralPath (Join-Path $env:AGLIT_INSTALL_ROOT "update-activation.json"))){break};try{Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop;$ended+=($p.Name+":"+$p.ProcessId)}catch{}}',
     '$ended -join ","',
   ].join(';');
   const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   return new Promise((resolve, reject) => {
     execFile(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], {
       windowsHide: true, timeout: 60_000, maxBuffer: 1024 * 1024,
-      env: { ...process.env, AGLIT_RUNTIMES: generation.runtimes, AGLIT_CURRENT_RUNTIME: generation.runtime },
+      env: { ...process.env, AGLIT_OLDER_RUNTIMES: JSON.stringify(older),
+        AGLIT_INSTALL_ROOT: generation.root, AGLIT_CURRENT_EXE: process.execPath },
     }, (error, stdout) => (error ? reject(error) : resolve(stdout.trim())));
   });
 }
 
-export function scheduleWindowsLauncherRepair(appUserModelId: string): void {
+export function repairWindowsLaunchersAfterUpdate(): void {
+  if (repaired || !launcherAppId) return;
   const generation = currentGeneration();
   if (!generation) return;
-  void app.whenReady().then(() => {
-    // Give the current generation time to start serving before older ones end.
-    setTimeout(() => {
-      try {
-        const changed = retargetShortcuts(generation, appUserModelId);
-        if (changed.length) console.log('[WindowsLaunchers] Pointed shortcuts at the current runtime', { changed });
-      } catch (error) {
-        console.warn('[WindowsLaunchers] Shortcut repair failed', error);
-      }
-      retireOlderGenerations(generation).then(
-        ended => { if (ended) console.log('[WindowsLaunchers] Ended processes from older runtimes', { ended }); },
-        error => console.warn('[WindowsLaunchers] Could not end processes from older runtimes', error),
-      );
-    }, 60_000).unref?.();
-  });
+  repaired = true;
+  let older: string[];
+  try {
+    const changed = retargetShortcuts(generation, launcherAppId);
+    if (changed.length) console.log('[WindowsLaunchers] Pointed shortcuts at the current runtime', { changed });
+    older = olderRuntimes(generation);
+  } catch (error) {
+    console.warn('[WindowsLaunchers] Shortcut repair failed', error);
+    return;
+  }
+  if (!older.length || !currentGeneration()) return;
+  void retireOlderGenerations(generation, older).then(
+    ended => { if (ended) console.log('[WindowsLaunchers] Ended processes from older runtimes', { ended }); },
+    error => console.warn('[WindowsLaunchers] Could not end processes from older runtimes', error),
+  );
 }
