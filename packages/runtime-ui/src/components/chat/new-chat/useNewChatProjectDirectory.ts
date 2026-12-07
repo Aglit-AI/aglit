@@ -174,11 +174,22 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         const authoritative = !('sync_unavailable' in data && data.sync_unavailable);
         const saved = rememberedChoice.current.scope === scope ? rememberedChoice.current : readChoice(scope, reviewOnly);
         if (!authoritative) {
-          // A stale catalog cannot establish whether a registration remains enabled.
-          // Keep recents as ranking hints only; never resurrect a cached default.
-          catalog.current = {scope, projects: []};
-          setSelection({scope, path:null, projects:[]});
-          setFailure({scope, error:'Projects are temporarily unavailable. Retry when sync reconnects.'});
+          // Sync is briefly down: keep the last selected project instead of dropping the
+          // choice. The next authoritative catalog confirms or replaces it.
+          if (catalog.current.scope !== scope || !catalog.current.projects.length) catalog.current = {scope, projects: shared};
+          const known = catalog.current.projects;
+          const lastUsedDevice = await preferenceDevice;
+          if (!current || request !== latestLoad || version !== revision.current || activeIdentity.current !== identity) return;
+          const lastUsed = lastUsedDevice ? readLastUsedProject(account, lastUsedDevice) : undefined;
+          const kept = known.find(project => saved.id ? project.id === saved.id
+            : !!saved.path && (pathKey(project.path) === pathKey(saved.path) || project.mountedPath === saved.path))
+            ?? (lastUsed ? known.find(project => lastUsed.projectId ? project.id === lastUsed.projectId
+              : pathKey(project.path) === pathKey(lastUsed.path) || project.mountedPath === lastUsed.path) : undefined);
+          const keptPath = kept ? kept.mountedPath ?? (kept.requires_mount ? null : kept.path)
+            : saved.path ?? (lastUsed && isVisibleProjectDirectory(lastUsed.path) ? lastUsed.path : null);
+          setSelection(previous => previous.scope === scope && (previous.path || previous.label) ? previous
+            : {scope, path: keptPath, label: kept?.name ?? (keptPath ? projectName(keptPath) : undefined), projects: readProjects(scope)});
+          setFailure({scope, error: kept || keptPath ? '' : 'Projects are temporarily unavailable. Retry when sync reconnects.'});
           return;
         }
         catalog.current = {scope, projects: shared};
