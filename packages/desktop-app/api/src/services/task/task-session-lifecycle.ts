@@ -19,7 +19,7 @@ export function taskSessionLifecycle<T>(action: 'get' | 'begin' | 'input' | 'set
 export function recordSessionModelUsage(input: {
   employeeId: string; sessionId: string; threadId: string; turnId: string;
   model: string | null; cumulativeTokens: number; inputTokens: number; outputTokens: number;
-  cachedInputTokens: number | null;
+  cachedInputTokens: number | null; providerCostUsd?: number | null;
 }): Promise<boolean> {
   return container.resolve<FileStorageManager>('StorageManager').taskRuntime<boolean>(
     'session.lifecycle.modelUsage', input,
@@ -28,6 +28,7 @@ export function recordSessionModelUsage(input: {
 
 export type ModelUsageRow = {
   model: string | null; inputTokens: number; outputTokens: number; cachedInputTokens: number | null;
+  providerCostUsd?: number | null;
 };
 
 export const USD_PER_MILLION_TOKENS: ReadonlyMap<string, readonly [number, number, number]> = new Map([
@@ -52,6 +53,10 @@ export function summarizeModelUsage(rows: ModelUsageRow[]) {
     outputTokens += row.outputTokens;
     if (row.cachedInputTokens !== null) cachedInputTokens = (cachedInputTokens ?? 0) + row.cachedInputTokens;
     if (row.model) models.push(row.model);
+    if (row.providerCostUsd != null) {
+      estimatedCostUsd += row.providerCostUsd;
+      continue;
+    }
     const rates = row.model ? USD_PER_MILLION_TOKENS.get(row.model) : undefined;
     if (!rates) {
       costEstimateComplete = false;

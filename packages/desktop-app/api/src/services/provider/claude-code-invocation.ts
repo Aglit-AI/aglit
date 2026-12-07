@@ -3,9 +3,11 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { PathManager } from '../../utils/path-manager';
 import type { ProviderInvocationHandle } from '../chat/chat-orchestrator-service';
+import { recordSessionModelUsage, taskSessionLifecycle } from '../task/task-session-lifecycle';
 
 /**
  * Runs one chat turn through Anthropic's own Claude Code CLI on this computer.
@@ -148,6 +150,8 @@ export async function stopClaudeCodeInvocationsForUpdate(): Promise<void> {
 export function resumeClaudeCodeAdmission(): void { stoppingForUpdate = false; }
 
 export interface ClaudeCodeInvocationOptions {
+  employeeId: string;
+  aglitSessionId: string;
   sessionPath: string;
   workingDirectory: string;
   prompt: string;
@@ -206,10 +210,17 @@ export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOpt
     env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
   }
   if (options.mcpServer) env.MCP_TOOL_TIMEOUT = '2147483647';
+  const startedAt = Date.now();
   const child = spawn(cli.command, args, {
     cwd: options.workingDirectory, env,
     stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
   });
+  const turnId = randomUUID();
+  const identity = { employeeId: options.employeeId, sessionId: options.aglitSessionId, turnId };
+  const warn = (error: unknown) => console.warn('[Claude Code] Could not persist turn usage', error);
+  let accounting: Promise<unknown> = Promise.resolve().then(() => taskSessionLifecycle('begin', {
+    ...identity, source: 'claude', now: startedAt,
+  })).catch(warn);
   liveChildren.set(child, new Promise<void>(resolve => {
     const done = () => { liveChildren.delete(child); resolve(); };
     child.once('exit', done);
@@ -219,30 +230,50 @@ export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOpt
   child.stdin.on('error', () => undefined);
   child.stdin.end(options.prompt);
 
-  // Remember the CLI's conversation only once it has produced a result, so a failed
-  // first turn does not leave a session id that cannot be resumed.
-  let pending = '';
-  child.stdout.on('data', (chunk: Buffer) => {
-    if (resumeId) return;
-    pending += chunk.toString('utf8');
-    const lines = pending.split('\n');
-    pending = lines.pop() ?? '';
-    for (const line of lines) {
-      if (!line.includes('"type":"result"')) continue;
+  let resultFailed: boolean | undefined;
+  let reportedModel: string | undefined;
+  const count = (value: unknown): number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  const modelName = (value: unknown): string | undefined => typeof value === 'string' && /^claude-[A-Za-z0-9._-]+$/.test(value) ? value : undefined;
+  createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', line => {
+    let event;
+    try { event = JSON.parse(line); } catch { return; }
+    if (event?.type === 'system' && event.subtype === 'init') reportedModel = modelName(event.model);
+    if (event?.type === 'assistant') reportedModel = modelName(event.message?.model) ?? reportedModel;
+    if (event?.type !== 'result' || resultFailed !== undefined) return;
+    resultFailed = event.is_error === true || (typeof event.subtype === 'string' && event.subtype !== 'success');
+    const usage = event.usage;
+    const cachedInputTokens = count(usage?.cache_read_input_tokens);
+    const inputTokens = count(usage?.input_tokens) + count(usage?.cache_creation_input_tokens) + cachedInputTokens;
+    const outputTokens = count(usage?.output_tokens);
+    if (inputTokens || outputTokens) {
+      const models = event.modelUsage && typeof event.modelUsage === 'object' ? Object.keys(event.modelUsage) : [];
+      const model = (models.length === 1 ? modelName(models[0]) : undefined) ?? reportedModel ?? modelName(options.model) ?? null;
+      const cost = event.total_cost_usd;
+      accounting = accounting.then(() => recordSessionModelUsage({
+        ...identity, threadId: `claude:${sessionId}:${turnId}`, cumulativeTokens: inputTokens + outputTokens,
+        model, inputTokens, outputTokens, cachedInputTokens,
+        providerCostUsd: typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : null,
+      })).catch(warn);
+    }
+    if (!resumeId && !resultFailed) {
       try {
-        const event = JSON.parse(line);
-        if (event?.type === 'result' && event.is_error !== true && !fs.existsSync(sessionFile(options.sessionPath))) {
+        if (!fs.existsSync(sessionFile(options.sessionPath))) {
           fs.writeFileSync(sessionFile(options.sessionPath), JSON.stringify({ sessionId, cliVersion: cli.version }), { mode: 0o600 });
         }
-      } catch { /* Partial or non-JSON line. */ }
+      } catch (error) { console.warn('[Claude Code] Could not save the conversation ID', error); }
     }
+  });
+  child.once('close', (code, signal) => {
+    const now = Date.now();
+    const state = signal ? 'stopped' : code === 0 && resultFailed === false ? 'completed' : 'failed';
+    accounting = accounting.then(() => taskSessionLifecycle('set', { ...identity, state, now })).catch(warn);
   });
 
   return {
     provider: 'claude',
     stdout: child.stdout,
     stderr: child.stderr,
-    onExit: listener => { child.once('exit', listener); },
+    onExit: listener => { child.once('close', (code, signal) => { void accounting.then(() => listener(code, signal)); }); },
     onError: listener => { child.once('error', listener); },
     kill: signal => { if (child.exitCode === null && child.signalCode === null) child.kill(signal ?? 'SIGTERM'); },
     cleanup: async () => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM'); },
