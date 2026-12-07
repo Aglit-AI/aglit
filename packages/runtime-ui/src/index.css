@@ -2371,12 +2371,13 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
 }
 
 /*
- * While windowed chats are open the stream starts at the top edge of its space and
+ * While windowed chats are open (outside full screen, which stays centred) the stream
+ * starts at the top edge of its space and
  * any letterbox space falls below it. Input mapping reads this object-position
  * (getMediaObjectPositionAlignment), so pointer and touch stay aligned.
  */
 .aglit-new-chat-stream-stage[data-windowed-chats-open='true']
-  [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+  [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']:not([data-aglit-stream-fullscreen='true'])
   :is(
     [data-testid='webrtc-live-stream-video'],
     [data-testid='webrtc-live-stream-video-mobile'],
@@ -2406,7 +2407,7 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
   transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .aglit-new-chat-stream-stage[data-windowed-chats-open='true']
-  [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+  [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']:not([data-aglit-stream-fullscreen='true'])
   [data-testid='webrtc-live-stream-surface'] {
   transform: translateY(calc((100% - 100cqh) / 2));
 }
