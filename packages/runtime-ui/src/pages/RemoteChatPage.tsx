@@ -58,6 +58,8 @@ import { canGoBackInApp } from '../utils/appHistoryDepth';
 import {
   leaveMiniChatSession,
   minimizeMiniChatSession,
+  setExpandedMiniChat,
+  clearExpandedMiniChat,
 } from '../components/chat/multi-chat/miniChatNavigation';
 import { RemoteChatLoadingState } from '../components/remote/RemoteChatLoadingState';
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
@@ -1684,6 +1686,10 @@ function ResolvedRemoteChatPage({
     };
   }, [activeChatTitle]);
   useChatViewedUpdate(compactDockChat);
+  useEffect(() => {
+    setExpandedMiniChat(compactDockChat);
+    return () => clearExpandedMiniChat(compactDockChat);
+  }, [compactDockChat]);
   const handleMinimizeCompactChat = useCallback((chat: MiniChatDescriptor) => {
     minimizeMiniChatSession(chat);
   }, []);

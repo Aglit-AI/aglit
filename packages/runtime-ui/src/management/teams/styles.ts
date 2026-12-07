@@ -137,4 +137,13 @@ main header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:st
 .team-squad-footer button{margin:0}
 .team-squad-delete{margin-inline-end:auto!important;color:var(--aglit-color-danger);border-color:color-mix(in srgb,var(--aglit-color-danger) 40%,var(--line))}
 .team-squad-delete:hover{background:color-mix(in srgb,var(--aglit-color-danger) 10%,var(--aglit-color-surface))}
+.team-transfer-pending{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 12px;margin:8px 0 4px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--aglit-color-warning) 35%,var(--line));border-radius:10px;background:color-mix(in srgb,var(--aglit-color-warning) 8%,var(--aglit-color-surface))}
+.team-transfer-copy{display:grid;gap:3px;min-width:0}
+.team-transfer-copy strong{font-size:12px;font-weight:650;color:var(--aglit-color-warning)}
+.team-transfer-copy small{color:var(--muted);font-size:11px;line-height:1.5;overflow-wrap:anywhere}
+.team-transfer-copy .team-transfer-warning{color:var(--ink)}
+.team-transfer-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.team-transfer-actions button{margin:0;min-height:34px;padding:6px 12px}
+@media(pointer:coarse){.team-transfer-actions button{min-height:44px;min-width:44px}}
+@media(max-width:560px){.team-transfer-pending{grid-template-columns:minmax(0,1fr)}.team-transfer-actions{justify-content:stretch}.team-transfer-actions button{flex:1 1 0}}
 `;

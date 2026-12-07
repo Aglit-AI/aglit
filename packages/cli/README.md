@@ -746,11 +746,12 @@ destination owner. Request the transfer from that computer.
 aglit teams transfer request --source-team SOURCE_TEAM_ID --team DESTINATION_TEAM_ID
 ```
 
-The source owner signs in to Aglit in their personal browser and chooses
-**Teams → Approve a computer transfer**. Use the request ID, computer ID,
-destination owner email, and fingerprint from the CLI receipt. Confirm the
-computer ID and fingerprint with the original computer before approving. If it
-manages the source team, choose whether to leave that team without a manager.
+The source owner signs in to Aglit in their personal browser, opens **Teams**,
+and selects the source team. The pending transfer appears on that computer's
+row in **Members**, with **Approve** and **Decline**. Compare the destination
+owner email and key fingerprint on the row with the CLI receipt on the original
+computer before approving. If the computer manages the source team, the row
+warns that approving leaves that team without a manager.
 
 Then finish from the original computer.
 

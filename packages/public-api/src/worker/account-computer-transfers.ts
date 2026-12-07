@@ -17,12 +17,21 @@ export type Transfer = TransferReceipt & {
 };
 export type TransferRequest = Pick<Transfer, 'requestId' | 'deviceId' | 'sourceTeamId' | 'targetTeamId' | 'fingerprint'>;
 export type TransferApproval = Pick<TransferReceipt, 'requestId' | 'deviceId' | 'recipientEmail' | 'fingerprint'> & { leaveSourceWithoutManager: boolean };
+/** A pending request shown to the source team owner on the transferred computer's row. */
+export type PendingTransfer = Pick<Transfer, 'requestId' | 'deviceId' | 'targetTeamId' | 'recipientEmail' | 'fingerprint'> & {
+  targetTeamName: string;
+  expiresAt: number;
+  removesManager: boolean;
+};
 export type TransferDirectoryOperation =
   | { action: 'request_transfer'; actor: TeamDirectoryActor; input: TransferRequest }
   | { action: 'inspect_transfer' | 'approve_transfer'; actor: TeamDirectoryActor; input: TransferApproval }
+  | { action: 'list_pending_transfers'; actor: TeamDirectoryActor; teamId: string }
+  | { action: 'decline_transfer'; actor: TeamDirectoryActor; input: Pick<Transfer, 'requestId' | 'deviceId'> }
   | { action: 'register_transferred_computer'; deviceId: string; ownerId: string; fingerprint?: string }
   | { action: 'use_transferred_computer'; deviceId: string; ownerId: string };
-export type TransferDirectoryResult = { receipt: TransferReceipt | null } | { transfer: Transfer | null } | { allowed: boolean };
+export type TransferDirectoryResult = { receipt: TransferReceipt | null } | { transfer: Transfer | null } | { allowed: boolean } |
+  { transfers: PendingTransfer[] } | { declined: boolean };
 
 const PENDING_MS = 30 * 60 * 1000;
 const RECEIPT_MS = 24 * 60 * 60 * 1000;
@@ -94,6 +103,35 @@ export class AccountComputerTransfers {
     const record = this.requestRecord(input.requestId, Date.now());
     return record?.sourceOwnerId === actor.userId && record.deviceId === input.deviceId &&
       record.recipientEmail === input.recipientEmail && record.fingerprint === input.fingerprint ? record : undefined;
+  }
+
+  /** Unexpired pending requests for computers still in this team, visible only to its owner. */
+  pending(actor: TeamDirectoryActor, teamId: string): PendingTransfer[] {
+    const source = this.readTeam(teamId);
+    if (!source?.ownerUserId || source.ownerUserId !== actor.userId) return [];
+    const rows = [...this.database().exec<{ record: string; expires_at: number }>(
+      'SELECT record,expires_at FROM account_computer_transfer_requests WHERE expires_at>? ORDER BY expires_at', Date.now())];
+    return rows.map(row => ({ record: JSON.parse(row.record) as Transfer, expiresAt: row.expires_at }))
+      .filter(({ record }) => record.status === 'pending' && record.sourceTeamId === teamId &&
+        record.sourceOwnerId === actor.userId && source.deviceIds.includes(record.deviceId))
+      .slice(0, 50)
+      .map(({ record, expiresAt }) => ({
+        requestId: record.requestId, deviceId: record.deviceId, targetTeamId: record.targetTeamId,
+        targetTeamName: this.readTeam(record.targetTeamId)?.teamName ?? 'another team',
+        recipientEmail: record.recipientEmail, fingerprint: record.fingerprint, expiresAt,
+        removesManager: source.managerDeviceId === record.deviceId,
+      }));
+  }
+
+  /** The source owner refuses a pending request; nothing about either team changes. */
+  decline(actor: TeamDirectoryActor, input: Pick<Transfer, 'requestId' | 'deviceId'>): boolean {
+    const sql = this.database();
+    return this.storage.transactionSync(() => {
+      const record = this.requestRecord(input.requestId, Date.now());
+      if (record?.status !== 'pending' || record.sourceOwnerId !== actor.userId || record.deviceId !== input.deviceId) return false;
+      sql.exec('DELETE FROM account_computer_transfer_requests WHERE request_id=?', input.requestId);
+      return true;
+    });
   }
 
   approve(actor: TeamDirectoryActor, input: TransferApproval): TransferReceipt | undefined {
