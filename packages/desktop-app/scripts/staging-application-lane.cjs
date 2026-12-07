@@ -28,7 +28,11 @@ const crypto = require('node:crypto');
 const { execFileSync, spawn, spawnSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '../../..');
-const BUILDER = 'allen@aglit.ai';
+const BUILDERS = new Map([
+  ['f5037c27-bc17-4c64-b612-d233c8a3f372', 'allen@aglit.ai'],
+  ['39469cef-b153-4de8-8975-ef881ec5c4ee', 'allen@aglit.ai'],
+]);
+const SSH_OPTIONS = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=15'];
 const ARTIFACTS = '.aglit-ai/pipelines/artifacts/mac-application';
 const INBOUND = path.join(os.homedir(), '.aglit-ai/pipelines/artifacts/mac-application-inbound');
 const STAGING_ROOT = path.join(os.homedir(), 'Library/Application Support/Aglit Computer Use (Staging)');
@@ -106,9 +110,12 @@ function installedBaseline() {
   return {source: installed.sourceCommit, version: installed.version, fingerprint: baseline.fingerprint};
 }
 
-function ssh(command) {
-  return spawnSync('/usr/bin/ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', BUILDER, command],
-    {encoding: 'utf8', timeout: 60000});
+function configuredBuilder() {
+  const definition = require('yaml').parse(fs.readFileSync(path.join(root, 'packages/cli/.aglit/pipelines.yaml'), 'utf8'));
+  const builds = definition.stages.flatMap(stage => stage.parallel?.['staging-app'] || []).filter(stage => stage.id === 'build');
+  const builder = builds.length === 1 && BUILDERS.get(builds[0].employeeId);
+  if (!builder) throw Error('The Staging application pipeline does not select a trusted archive builder');
+  return builder;
 }
 
 async function apply() {
@@ -118,10 +125,13 @@ async function apply() {
   const baseline = installedBaseline();
   if (!fs.existsSync(ENABLED)) return log({phase: 'skipped', source, reason: 'lane-not-enabled-on-this-host', enable: ENABLED});
   if (baseline.source === source) return log({phase: 'skipped', source, reason: 'already-running'});
+  const builder = configuredBuilder();
   const remote = ARTIFACTS + '/staging-' + source + '-' + baseline.fingerprint + '/application.runtime.gz';
   // The builder prints the archive hash only when it built this exact source against this baseline.
-  const probe = ssh('test -f ' + remote + ' && /usr/bin/shasum -a 256 ' + remote + ' && /usr/bin/stat -f %z ' + remote);
-  if (probe.status === 1) return log({phase: 'skipped', source, reason: 'no-archive-for-installed-baseline', baseline});
+  const probe = spawnSync('/usr/bin/ssh', [...SSH_OPTIONS, builder,
+    'if ! test -f ' + remote + '; then exit 44; fi; /usr/bin/shasum -a 256 ' + remote + ' && /usr/bin/stat -f %z ' + remote],
+    {encoding: 'utf8', timeout: 60000});
+  if (probe.status === 44) return log({phase: 'skipped', source, reason: 'no-archive-for-installed-baseline', baseline, builder});
   const [hashLine, sizeLine] = (probe.stdout || '').trim().split('\n');
   const sha256 = (hashLine || '').split(/\s+/)[0], size = Number(sizeLine);
   if (probe.status !== 0 || !/^[a-f0-9]{64}$/.test(sha256) || !Number.isSafeInteger(size) || size < 1 || size > MAX_ARCHIVE)
@@ -133,7 +143,7 @@ async function apply() {
   const partial = target + '.' + process.pid + '.partial';
   const started = Date.now();
   try {
-    const copied = spawnSync('/usr/bin/scp', ['-q', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', BUILDER + ':' + remote, partial],
+    const copied = spawnSync('/usr/bin/scp', ['-q', ...SSH_OPTIONS, builder + ':' + remote, partial],
       {encoding: 'utf8', timeout: 5 * 60000});
     if (copied.status !== 0) throw Error('Archive transfer failed: ' + (copied.stderr || '').trim().slice(0, 300));
     fs.chmodSync(partial, 0o600);
@@ -143,7 +153,7 @@ async function apply() {
   } finally {
     fs.rmSync(partial, {force: true});
   }
-  log({phase: 'delivered', source, baseline, sha256, bytes: size, transferMs: Date.now() - started});
+  log({phase: 'delivered', source, baseline, builder, sha256, bytes: size, transferMs: Date.now() - started});
 
   // The update restarts the Staging app that runs this step, so apply after the
   // step has reported, from a process outside the step's process group.
