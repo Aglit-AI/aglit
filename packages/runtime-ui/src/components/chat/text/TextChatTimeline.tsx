@@ -408,7 +408,9 @@ export function buildTimelineItems(
   const sourceMessages = displayMessages;
   const loadedHistoryStart = hasOlderMessages
     ? allMessages.reduce((earliest, message) => {
-        if (getChatCardKind(message) === 'todo-completion') return earliest;
+        if (message.metadata?.historyPageContextOnly === true || getChatCardKind(message) === 'todo-completion') {
+          return earliest;
+        }
         const timestamp = toTimestampValue(message.timestamp);
         return timestamp === null ? earliest : Math.min(earliest, timestamp);
       }, Number.POSITIVE_INFINITY)

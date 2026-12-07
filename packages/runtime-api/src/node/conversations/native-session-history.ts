@@ -1642,10 +1642,14 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
     const creation = options.compactHistory || scope.foreignProfile ? null : await readNativeTaskCreationMessage(
       scope.sessionPath, scope.employeeId, conversation.id, !ownsDelivery
     );
+    const contextMessages = [creation, originalRequest].flatMap(message => message ? [{
+      ...message,
+      metadata: { ...message.metadata, historyPageContextOnly: true },
+    }] : []);
     return { ...conversation, ...read.conversation, id: conversation.id,
       ...(scope.foreignProfile ? { employeeId: scope.catalogueEmployeeId } : {}),
       agentName: conversation.agentName || read.conversation.agentName,
-      messages: [...(creation ? [creation] : []), ...(originalRequest ? [originalRequest] : []), ...messages],
+      messages: [...contextMessages, ...messages],
       sessionContext: { ...conversation.sessionContext, ...read.conversation.sessionContext as Record<string, unknown>,
       nativeHistory: true, nativeHistoryReadOnly: readOnly, nativeThreadId: binding.threadId,
       ...(scope.foreignProfile ? { deviceId: scope.catalogueDeviceId, ...foreignHistoryContext(scope) } : {}),
