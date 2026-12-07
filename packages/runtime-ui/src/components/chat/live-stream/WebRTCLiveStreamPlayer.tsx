@@ -1860,7 +1860,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             } ${useDesktopBottomActionRail
               ? `left-[max(0.5rem,var(--aglit-native-safe-area-left,0px),env(safe-area-inset-left,0px))] right-[max(0.5rem,var(--aglit-native-safe-area-right,0px),env(safe-area-inset-right,0px))] ${desktopActionsStartTopRight
                   ? hideWindowChrome
-                    ? 'top-[calc(3.5rem+max(var(--aglit-native-safe-area-top,0px),env(safe-area-inset-top,0px)))]'
+                    ? 'top-[calc(0.5rem+max(var(--aglit-native-safe-area-top,0px),env(safe-area-inset-top,0px)))]'
                     : 'top-[8rem]'
                   : 'bottom-[max(0.25rem,var(--aglit-native-safe-area-bottom,0px),env(safe-area-inset-bottom,0px))]'}`
               : `touch-none max-h-[calc(100%-4.5rem)] ${dockPositionClassName}`} ${showDesktopActionGrip
@@ -2070,9 +2070,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     (showDemoDeviceBanner && Boolean(desktopControlBanner.demoWarning)) ||
     showDesktopControlCard;
   const phoneBottomBanner = showDesktopControlBanner && (isFullscreenLike ? phoneSizedViewer : inlineBottomActions);
-  // Full screen on a desktop layout: "… is in control" sits at the left of the dock's row,
-  // so the top-right dock never covers it.
-  const bannerBesideDock = showDesktopControlBanner && isFullscreenLike && !mobileClient && !phoneBottomBanner;
+  // Full screen on a desktop layout: the desktop actions start at the top right and
+  // "… is in control" sits centred just below them, so the dock never covers it.
+  const bannerBelowDock = showDesktopControlBanner && isFullscreenLike && !mobileClient && !phoneBottomBanner;
   const stableDesktopSurfaceStyle = useStableDesktopMediaSurface
     ? mobileClient && isFullscreenLike
       ? {
@@ -2360,9 +2360,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         {showDesktopControlBanner || (interactionBlocked && !suppressInteractionBlockedNotice) ? (
           <div
             data-testid="webrtc-live-stream-status-banner"
-            className={`pointer-events-none absolute z-40 flex flex-col ${bannerBesideDock ? 'items-start' : 'items-center'} gap-1 ${
-              bannerBesideDock
-                ? 'left-4 max-w-[calc(100%-32rem)]'
+            className={`pointer-events-none absolute z-40 flex flex-col items-center gap-1 ${
+              bannerBelowDock
+                ? 'inset-x-4'
                 : inlineBottomActions && showDesktopControlBanner
                 ? showMinimizedActions ? 'left-2 right-[6.75rem]' : 'left-2 right-14'
                 : (mobileClient || phoneBottomBanner)
@@ -2371,6 +2371,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             } ${
               phoneBottomBanner
                 ? ''
+                : bannerBelowDock
+                ? 'top-[calc(3.75rem+max(var(--aglit-native-safe-area-top,0px),env(safe-area-inset-top,0px)))]'
                 : showDesktopControlBanner
                 ? resolveDesktopControlBannerTopClassName(mobileClient, isFullscreenLike)
                 : 'top-4'
