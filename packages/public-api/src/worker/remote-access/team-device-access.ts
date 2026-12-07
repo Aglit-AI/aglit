@@ -54,7 +54,7 @@ export async function resolveSquadCreationScope(context: Context, env: Env, sele
       !selectedDevice || !allowedDeviceIds.includes(selectedDevice.deviceId)) return;
 
   const team = await teamDefinition(env, selectedTeamId);
-  if (!team || team.teamId !== selectedTeamId || !team.companyId) return;
+  if (team?.kind !== 'managed' || team.teamId !== selectedTeamId || !team.companyId) return;
 
   const deviceId = selectedDevice.deviceId;
   const ownerEmail = principal.actor.email.trim().toLowerCase();

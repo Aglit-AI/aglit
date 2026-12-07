@@ -1944,11 +1944,9 @@ const getAccountTeamDeviceCatalog = async (
   if (!user?.id || !user.email) return { devices: [], teams: [] };
   const actor = { userId: user.id, email: user.email };
   // Persist a versioned migration once; do not keep merging a second catalog.
-  const [[defaultTeam], teamsBeforeMigration] = await Promise.all([
-    accountTeamDirectory(env, { action: 'get_default', actor }), accountTeams(env, actor),
-  ]);
-  let catalog = teamsBeforeMigration;
-  if (defaultTeam && defaultTeam.ownerRegistrationVersion !== 1) {
+  let catalog = await accountTeams(env, actor);
+  const personal = catalog.find(team => team.ownerUserId === user.id && team.kind === 'personal');
+  if (personal && personal.ownerRegistrationVersion !== 1) {
     const legacy = await env.USER_TUNNELS.get<UserTunnelRecord>(user.id, 'json');
     const candidates = legacy ? getEnabledDevices(legacy) : [];
     const devices: { deviceId: string; deviceName: string }[] = [];
@@ -6317,8 +6315,7 @@ userManagementApiOnlyApp.get('/me/project-devices/:deviceId', requireAuth, async
   if (!device?.publicKey || !device.publicKeyFingerprint) return c.json({ error: 'Phone project key unavailable' }, 404);
   const teams = await accountTeams(c.env, owner);
   const owned = teams.filter(team => team.ownerUserId === owner.userId);
-  const team = owned.find(item => item.deviceIds.includes(deviceId)) ??
-    (await accountTeamDirectory(c.env, { action: 'get_default', actor: owner }))[0];
+  const team = owned.find(item => item.deviceIds.includes(deviceId)) ?? owned.find(item => item.kind === 'personal');
   return c.json({ deviceId, publicKey: device.publicKey, publicKeyFingerprint: device.publicKeyFingerprint, teamId: team?.teamId ?? null });
 });
 
@@ -6441,7 +6438,7 @@ const listAccountDevices = async (
   const projectEmployee = (device: ScopedRemoteDeviceListRow) => {
     const team = teamByDevice.get(device.deviceId);
     if (!team) throw Error('Computer must have exactly one team');
-    const owned = team.ownerUserId === subject.id;
+    const personal = team.kind === 'personal' && team.ownerUserId === subject.id;
     return {
       deviceId: device.deviceId,
       employeeTeam: {
@@ -6454,8 +6451,8 @@ const listAccountDevices = async (
       desktopLabel: getEmployeeDesktopLabel(device.deviceName, device.platform),
       platform: device.platform,
       enabled: device.enabled !== false,
-      shared: !owned,
-      registrationType: owned ? 'personal' as const : 'shared' as const,
+      shared: !personal,
+      registrationType: personal ? 'personal' as const : 'shared' as const,
     };
   };
 

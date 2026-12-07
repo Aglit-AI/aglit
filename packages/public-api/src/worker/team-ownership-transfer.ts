@@ -34,10 +34,10 @@ export function readOwnershipRequest(body: unknown): Request {
   throw new TeamPolicyError('Invalid or unknown ownership transfer inputs', 400);
 }
 
-async function accountOwnedTeam(env: ComputerIdentityEnv, id: unknown): Promise<TeamDefinition> {
+async function managedTeam(env: ComputerIdentityEnv, id: unknown): Promise<TeamDefinition> {
   if (!validTeamId(id)) throw new TeamPolicyError('Invalid team selector', 400);
   const team = await teamDefinition(env, id);
-  if (!team?.ownerUserId)
+  if (team?.kind !== 'managed' || !team.ownerUserId)
     throw new TeamPolicyError('Team ownership unavailable');
   return team;
 }
@@ -46,12 +46,12 @@ const policy = <T>(env: ComputerIdentityEnv, team: TeamDefinition, input: TeamOw
   requestTeamPolicy<T>(env, team, { action: 'ownership_transfer', email: input.actor.email, ownership: input });
 
 export async function readTeamOwnershipTransfer(env: ComputerIdentityEnv, actor: TeamDirectoryActor, id: unknown) {
-  const team = await accountOwnedTeam(env, id);
+  const team = await managedTeam(env, id);
   return { transfer: await policy<Transfer | null>(env, team, { action: 'view_ownership_transfer', actor }) };
 }
 
 export async function manageTeamOwnershipTransfer(env: ComputerIdentityEnv, actor: TeamDirectoryActor, input: Request) {
-  let team = await accountOwnedTeam(env, input.teamId);
+  let team = await managedTeam(env, input.teamId);
   if (input.action === 'offer') {
     if (actor.userId !== team.ownerUserId) throw new TeamPolicyError('Only the current team owner can offer ownership');
     if (!env.USER_REGISTRY) throw Error('Account registry unavailable');

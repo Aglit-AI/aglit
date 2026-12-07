@@ -1,3 +1,4 @@
+import { isPersonalTeam } from '@aglit-ai/runtime-api/provider/teams';
 import { DISCONNECTED_COMPUTER_WARNING, TEAM_PAIRING_REQUIRED_WARNING } from '../../utils/employeeConnectionError';
 import type { TeamSecuritySnapshot } from './index';
 import { trackTopLoading } from '../../components/ui/top-loading-bar';
@@ -180,7 +181,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
   };
   const create = (computers: (Team['agents'][number] & { teamId: string })[]) => action('Create a team', async () => {
     if (!navigation?.createTeam) throw Error('Open Teams in Console settings to create a team.');
-    if (!computers.length) throw Error('Register a computer that is not already managing a team.');
+    if (!computers.length) throw Error('Register a computer in Personal Team to create a team.');
     if (!current()) return;
     const { dialog, content } = dialogFrame('Create a team');
     const form = el('form'), name = el('input');
@@ -218,7 +219,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
     const cancel = el('button', 'Cancel'); cancel.type = 'button'; cancel.onclick = () => dialog.close();
     const save = el('button', 'Create team'); save.type = 'submit'; save.className = 'primary team-create';
     const requestId = crypto.randomUUID();
-    append(form, el('p', 'The selected computer and its employees will move to the new team.'), nameLabel, managerLabel, poolWarning, error, dialogActions(cancel, save));
+    append(form, el('p', 'The managing computer and its employees will move from Personal Team to the new team.'), nameLabel, managerLabel, poolWarning, error, dialogActions(cancel, save));
     append(content, form); append(scope instanceof Document ? scope.body : scope, dialog);
     let saving = false;
     dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
@@ -417,7 +418,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
       const canTransfer = team.canManage && team.canManageDevices && !snapshot.partial && team.agents.length < 50;
       const transfer = canTransfer ? action('Transfer', async () => {
         const movable = snapshot.teams.filter(source => source.teamId !== team.teamId && source.canManage && source.canManageDevices)
-          .flatMap(source => source.agents.filter(agent => agent.deviceId !== source.managerDeviceId)
+          .flatMap(source => source.agents.filter(agent => isPersonalTeam(source) || agent.deviceId !== source.managerDeviceId)
             .map(agent => ({ source, agent })));
         const { dialog, content } = dialogFrame('Transfer a computer');
         const form = el('form'), picker = el('select');
@@ -494,8 +495,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
 
     if (selectedId === null) {
       const managers = snapshot.partial ? [] : snapshot.teams
-        .filter(team => team.canManageDevices).flatMap(team => team.agents.filter(agent => agent.deviceId !== team.managerDeviceId)
-          .map(agent => ({ ...agent, teamId: team.teamId })));
+        .filter(team => isPersonalTeam(team) && team.canManageDevices).flatMap(team => team.agents.map(agent => ({ ...agent, teamId: team.teamId })));
       if (snapshot.humanSession) {
         const createButton = create(managers);
         createButton.className = 'primary team-create';
@@ -597,7 +597,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         const status = el('p');
         status.setAttribute('role', 'status');
         append(host, el('h3', 'Squads'), contents, status);
-        if (snapshot.humanSession && squadTeam.agents.length &&
+        if (squadTeam.kind === 'managed' && squadTeam.agents.length &&
             !isElectronDesktopContext() && !isPrivateNativeRuntimeView()) {
           const chats = el('ul');
           for (const computer of squadTeam.agents) {
@@ -681,7 +681,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
       const securityPanel = addTab('security', 'Security');
       const settingsPanel = addTab('settings', 'Settings');
       const mountOwnership = navigation?.mountOwnership;
-      if (mountOwnership && snapshot.humanSession) {
+      if (mountOwnership && snapshot.humanSession && !isPersonalTeam(team)) {
         lazyTabs.set('settings', () => mountSection(settingsPanel, (host, currentTeam, currentSignal) =>
           mountOwnership(host, currentTeam, currentSignal, (title, detail, label) => confirm(title, el('p', detail), label),
             async () => { await load(); })));

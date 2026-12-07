@@ -292,7 +292,7 @@ export async function readCurrentSquadParticipantEmails(
       scope.sessionId !== target.sessionId || scope.deviceId !== target.deviceId ||
       !verifySquadCreationProof(scope, trustedWorkerKey)) return [];
   const team = await teamDefinition(env, scope.teamId);
-  if (!team || team.companyId !== scope.companyId ||
+  if (team?.kind !== 'managed' || team.companyId !== scope.companyId ||
       team.teamId !== scope.teamId || !team.deviceIds.includes(target.deviceId)) return [];
   const signer = await enrolledComputerIdentity(env, target.deviceId, { requireEnabled: true });
   if (!signer || signer.ownerUserId !== team.ownerUserId ||
