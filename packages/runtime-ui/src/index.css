@@ -2874,6 +2874,12 @@ html[data-aglit-mobile-layout='false']
   padding-top: 0.75rem;
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
+/* Collapsed windowed chats leave a row of bars along the bottom; the composer row sits above it. */
+html[data-aglit-mobile-layout='false']
+  .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-chat-open, .is-stream-fullscreen, .is-mobile-stream-expanded, .is-remote-launched-desktop):has(> .aglit-new-chat-stream-stage[data-windowed-chats-present='true']:not([data-windowed-chats-open='true']))
+  > .aglit-new-chat-composer-dock {
+  padding-bottom: max(3.75rem, env(safe-area-inset-bottom));
+}
 
 
 :root {
