@@ -2854,6 +2854,26 @@ html[data-aglit-mobile-layout='false']
   padding-top: 0.75rem;
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
+html[data-aglit-mobile-layout='false']
+  .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-chat-open, .is-stream-fullscreen, .is-mobile-stream-expanded, .is-remote-launched-desktop):has(> .aglit-new-chat-composer-dock)
+  > .aglit-new-chat-stream-stage {
+  position: relative;
+  inset: auto;
+  flex: 1 1 0%;
+}
+
+html[data-aglit-mobile-layout='false']
+  .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-chat-open, .is-stream-fullscreen, .is-mobile-stream-expanded, .is-remote-launched-desktop)
+  > .aglit-new-chat-composer-dock {
+  position: relative;
+  inset: auto;
+  flex: none;
+  transform: none;
+  transition: none;
+  padding-top: 0.75rem;
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
 
 :root {
   --aglit-new-chat-canvas: #f7f7f5;
