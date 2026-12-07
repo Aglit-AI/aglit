@@ -1002,6 +1002,7 @@ const areRemoteHeaderDeviceListsEquivalent = (
     const other = next[index];
     return (
       device.deviceId === other.deviceId &&
+      device.employeeId === other.employeeId &&
       device.deviceName === other.deviceName &&
       device.owned === other.owned &&
       device.desktopLabel === other.desktopLabel &&
