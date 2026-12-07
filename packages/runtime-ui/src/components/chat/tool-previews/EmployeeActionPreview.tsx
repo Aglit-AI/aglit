@@ -144,7 +144,9 @@ export function EmployeeActionPreview({
   if (failed)
     return (
       <p role="alert" className="break-words text-[10px] text-destructive">
-        {readableToolSummary(result) ?? readableToolSummary(data) ?? 'Employee operation failed.'}
+        {readableToolSummary(data?.summary) ?? readableToolSummary(result) ?? readableToolSummary(data) ??
+          readableToolSummary(record(metadata)?.error) ??
+          'Aglit could not confirm the employee request. Check the destination before trying again.'}
       </p>
     );
 
