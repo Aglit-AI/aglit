@@ -9,14 +9,48 @@ const UNREACHABLE = (status: number) => status === 502 || status === 504 || (sta
 const state = new Map<string, { until: number; cooldown: number }>();
 const normalize = (deviceId: string) => deviceId.trim().toLowerCase();
 
+// Live answers from a device (an authenticated response through its tunnel, or
+// media on an open stream). The account directory's lastSeen comes from signed
+// heartbeats and can lag or stall while the device still answers; a live answer
+// in the last LIVE_REACHABLE_MS wins over it in presence labels.
+const LIVE_REACHABLE_MS = 2 * 60_000;
+const LIVE_EVENT_MIN_INTERVAL_MS = 30_000;
+export const DEVICE_REACHABILITY_EVENT = 'aglit:device-reachability';
+const reachableAt = new Map<string, number>();
+
+const announce = () => {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(DEVICE_REACHABILITY_EVENT));
+};
+
+/** Records that the device answered just now. */
+export function markDeviceReachable(deviceId: string | null | undefined): void {
+  if (!deviceId?.trim()) return;
+  const key = normalize(deviceId);
+  const now = Date.now();
+  const previous = reachableAt.get(key) ?? 0;
+  reachableAt.delete(key);
+  reachableAt.set(key, now);
+  if (reachableAt.size > 256) reachableAt.delete(reachableAt.keys().next().value!);
+  if (now - previous >= LIVE_EVENT_MIN_INTERVAL_MS) announce();
+}
+
+/** True while the device answered within the last two minutes. */
+export function isDeviceLiveReachable(deviceId: string | null | undefined): boolean {
+  if (!deviceId?.trim()) return false;
+  const at = reachableAt.get(normalize(deviceId));
+  return at !== undefined && Date.now() - at < LIVE_REACHABLE_MS;
+}
+
 export function noteDeviceResponse(deviceId: string | null | undefined, status: number): void {
   if (!deviceId) return;
   const key = normalize(deviceId);
   if (status >= 200 && status < 500 && status !== 408) {
     state.delete(key);
+    if (status < 300) markDeviceReachable(deviceId);
     return;
   }
   if (!UNREACHABLE(status)) return;
+  if (reachableAt.delete(key)) announce();
   const previous = state.get(key);
   const cooldown = previous ? Math.min(MAX_COOLDOWN_MS, previous.cooldown * 2) : MIN_COOLDOWN_MS;
   state.set(key, { until: Date.now() + cooldown, cooldown });

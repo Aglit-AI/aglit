@@ -104,6 +104,7 @@ import { getRemoteUserEmail } from '../../../config/api-auth-storage';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { isDeviceScopedRemoteDesktopStream } from '../remoteDesktopSessionIds';
 import { CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED } from './cloudflareRealtimeProtocol';
+import { markDeviceReachable } from '../../../utils/deviceReachability';
 import {
   CloudflareRealtimeViewer,
   type CloudflareRealtimeViewerEventHandlers,
@@ -4013,6 +4014,8 @@ export const useWebRtcLiveStreamViewer = ({
         (byteDelta !== undefined && byteDelta > 0)
       ) {
         viewerQualityLastProgressAtRef.current = now;
+        // Media from this computer is a live answer: presence must not call it offline.
+        if (previous) markDeviceReachable(registeredDeviceId || deviceId);
       }
       const rect = video?.getBoundingClientRect();
       const inboundFrameWidth = getFiniteNumber(inboundVideo?.frameWidth);
@@ -4137,6 +4140,8 @@ export const useWebRtcLiveStreamViewer = ({
       viewerQualityLastSampleRef.current = null;
     };
   }, [
+    deviceId,
+    registeredDeviceId,
     sessionId,
     shouldUseDedicatedWebRtc,
     streamId,

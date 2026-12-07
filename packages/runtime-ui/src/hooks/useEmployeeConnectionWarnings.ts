@@ -5,6 +5,7 @@ import { isDeviceOffline } from '../components/aglit/RemoteEmployeeSelector.mode
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { DISCONNECTED_COMPUTER_WARNING, TEAM_PAIRING_REQUIRED_WARNING } from '../utils/employeeConnectionError';
+import { DEVICE_REACHABILITY_EVENT } from '../utils/deviceReachability';
 
 export const employeeConnectionWarnings = {
   disconnected: DISCONNECTED_COMPUTER_WARNING,
@@ -24,7 +25,9 @@ export function useEmployeeConnectionWarnings(devices?: readonly RemoteHeaderDev
     const update = () => setRevision(value => value + 1);
     window.addEventListener('storage', update);
     window.addEventListener('aglit:team-device-verified', update);
+    window.addEventListener(DEVICE_REACHABILITY_EVENT, update);
     return () => {
+      window.removeEventListener(DEVICE_REACHABILITY_EVENT, update);
       window.removeEventListener('storage', update);
       window.removeEventListener('aglit:team-device-verified', update);
     };

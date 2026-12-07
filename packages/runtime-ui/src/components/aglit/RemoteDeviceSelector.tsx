@@ -1,4 +1,5 @@
 import { useEscapeToClose } from '../../hooks/useEscapeToClose';
+import { isDeviceLiveReachable } from '../../utils/deviceReachability';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -202,7 +203,14 @@ const formatDeviceLastSeen = (value: string | undefined): string | null => {
 };
 
 const isDeviceOffline = (device: RemoteHeaderDeviceOption): boolean => {
-  if (device.enabled === false || device.isHealthy === false) {
+  if (device.enabled === false) {
+    return true;
+  }
+  // A device that answered or streamed just now is online, whatever lastSeen says.
+  if (isDeviceLiveReachable(device.deviceId)) {
+    return false;
+  }
+  if (device.isHealthy === false) {
     return true;
   }
   if (device.isHealthy === true || typeof device.lastSeen !== 'string') {
@@ -216,6 +224,9 @@ const toDeviceMetaLine = (device: RemoteHeaderDeviceOption): string => {
   if (isDeviceOffline(device)) {
     const lastSeen = formatDeviceLastSeen(device.lastSeen);
     return lastSeen ? `Offline • ${lastSeen}` : 'Offline';
+  }
+  if (isDeviceLiveReachable(device.deviceId)) {
+    return 'Connected now';
   }
   if (device.isHealthy === true) {
     return formatDeviceLastSeen(device.lastSeen) || 'Available now';
