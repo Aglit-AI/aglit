@@ -10,7 +10,6 @@ import { launchWindowsSshd, reserveWindowsSshPort, windowsOpenSshBinary, windows
 export const SSH_CHUNK_BYTES = 16384;
 const MAX_BUFFER_BYTES = 256 * 1024;
 const IDLE_MS = 30_000;
-const MAX_SESSIONS = 4;
 const quote = (value: string) => '"' + value.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
 const windows = process.platform === 'win32';
 export const sshHostingSupported = () => windows || (process.platform === 'darwin' && process.getuid?.() !== 0);
@@ -76,16 +75,13 @@ type TunnelCloseCause = StreamCloseCause | 'idle' | 'authorization' | 'share-exi
  */
 export class SshTunnelStreams {
   private readonly entries = new Map<string, Entry>();
-  private opening = 0;
   private readonly closing = new Map<string, { binding: string; pending: Promise<void> }>();
   constructor(private readonly profile: string) {}
 
   async open(binding: string, publicKey: string, assertCurrent: () => Promise<void>, purpose?: 'smb3', openProject?: () => Promise<ProjectShareSession>) {
     if (purpose !== undefined && purpose !== 'smb3') throw Error('Invalid private SSH purpose');
     if (!sshHostingSupported()) throw Error('Aglit SSH hosting requires Windows or a non-root macOS process.');
-    if (this.entries.size + this.opening >= MAX_SESSIONS) throw Error('SSH tunnel capacity reached');
     if (!/^ssh-ed25519 [A-Za-z0-9+/]{68}$/.test(publicKey)) throw Error('Invalid SSH public key');
-    this.opening++;
     let openedId: string | undefined;
     let project: ProjectShareSession | undefined;
     let directory: string | undefined, server: net.Server | undefined, socket: net.Socket | undefined, peerSocket: net.Socket | undefined;
@@ -155,7 +151,7 @@ export class SshTunnelStreams {
       server?.close(); socket?.destroy(); peerSocket?.destroy();
       if (directory) await fs.rm(directory, { recursive: true, force: true });
       throw error;
-    } finally { this.opening--; }
+    }
   }
 
   private observe(entry: Entry) {
@@ -190,8 +186,6 @@ export class SshTunnelStreams {
   // The caller can select only an admitted registered project. The host
   // allocates both the share and its loopback port inside the owner session.
   async openSmb(binding: string, assertCurrent: () => Promise<void>, acquire: () => Promise<ProjectShareSession>) {
-    if (this.entries.size + this.opening >= MAX_SESSIONS) throw Error('Project share capacity reached');
-    this.opening++;
     let project: ProjectShareSession | undefined;
     let socket: net.Socket | undefined;
     const id = randomUUID();
@@ -213,7 +207,7 @@ export class SshTunnelStreams {
       if (this.entries.has(id)) await this.close(id,binding);
       else { socket?.destroy(); await project?.close(); }
       throw error;
-    } finally { this.opening--; }
+    }
   }
 
   /** One authenticated WebSocket consumes the prepared OpenSSH socket. No new

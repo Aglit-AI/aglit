@@ -32,7 +32,6 @@ export class SshTunnelService {
   private readonly incoming: SshTunnelStreams;
   private readonly outgoing = new Map<string, Outgoing>();
   private readonly projectSockets = new Set<WebSocket>();
-  private connecting = 0;
   private registrationCheck?: RegistrationCheck;
   private lastRegistration?: { scope: string; at: number; devices: ReadonlySet<string> };
   constructor(private readonly storage: FileStorageManager) {
@@ -239,10 +238,9 @@ export class SshTunnelService {
     } catch (error) { await close(); throw error; }
   }
   async connect(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3'; project_id?: string; foreground?: 'true' }) {
-    if (this.outgoing.size + this.connecting >= 4) throw Error('SSH tunnel capacity reached');
-    this.connecting++;
-    try { return await this.connectPrepared(input); }
-    finally { this.connecting--; }
+    // No fixed tunnel count: idle tunnels close after 30 s and every open
+    // tunnel is bound to a live, authorized peer connection.
+    return await this.connectPrepared(input);
   }
   private async connectPrepared(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3'; project_id?: string; foreground?: 'true' }) {
     const owner = await this.owner(), status = await this.status();
