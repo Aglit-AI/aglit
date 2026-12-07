@@ -126,6 +126,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
   };
   const deviceRoster = (devices: Team['agents']) => devices.map(device => {
     const label = el('span');
+    label.dataset.deviceId = device.deviceId;
     append(label, el('span', device.name), connectionBadge([device]));
     return label;
   });
@@ -238,72 +239,6 @@ export async function teamManagementBrowser(management: typeof managementCompone
     dialog.showModal(); name.focus(); checkPool();
   });
 
-  const approveTransfer = () => action('Approve a computer transfer', async () => {
-    const { dialog, content } = dialogFrame('Approve a computer transfer');
-    const form = el('form');
-    const input = (name: string, maxLength: number, type = 'text') => {
-      const label = el('label', name), field = el('input');
-      field.type = type;
-      field.required = true;
-      field.maxLength = maxLength;
-      field.autocomplete = 'off';
-      field.spellcheck = false;
-      append(label, field);
-      append(form, label);
-      return field;
-    };
-    const requestId = input('Request ID', 36);
-    const deviceId = input('Computer ID', 128);
-    const recipientEmail = input('Destination owner email', 254, 'email');
-    const fingerprint = input('Computer fingerprint', 64);
-    const withoutManager = el('input');
-    withoutManager.type = 'checkbox';
-    const managerLabel = el('label', ' Leave the source team without a manager if this computer manages it');
-    managerLabel.prepend(withoutManager);
-    const error = el('p');
-    error.setAttribute('role', 'alert');
-    const cancel = el('button', 'Cancel'), submit = el('button', 'Approve transfer', 'primary');
-    cancel.type = 'button';
-    cancel.onclick = () => dialog.close();
-    submit.type = 'submit';
-    append(form, managerLabel, error, dialogActions(cancel, submit));
-    append(content, el('p', 'Enter the CLI receipt details. Confirm the computer ID and fingerprint with the original computer before approving.'), form);
-    const dismiss = () => dialog.remove();
-    signal?.addEventListener('abort', dismiss, { once: true });
-    dialog.addEventListener('close', () => {
-      signal?.removeEventListener('abort', dismiss);
-      dismiss();
-    }, { once: true });
-    dialog.addEventListener('cancel', event => { if (submit.disabled) event.preventDefault(); });
-    form.onsubmit = async event => {
-      event.preventDefault();
-      if (!current() || submit.disabled) return;
-      error.textContent = '';
-      submit.disabled = cancel.disabled = true;
-      submit.textContent = 'Approving…';
-      try {
-        await request({
-          action: 'approve', requestId: requestId.value.trim(), deviceId: deviceId.value.trim(),
-          recipientEmail: recipientEmail.value.trim(), fingerprint: fingerprint.value.trim(),
-          leaveSourceWithoutManager: withoutManager.checked,
-        }, '/api/team/computer-transfer', false);
-        dialog.close();
-        if (current()) {
-          message.textContent = 'Transfer approved. Finish on the original computer.';
-          void load().catch(() => {});
-        }
-      } catch (failure) {
-        error.textContent = failure instanceof Error ? failure.message : 'Unable to confirm the transfer.';
-      } finally {
-        submit.disabled = cancel.disabled = false;
-        submit.textContent = 'Approve transfer';
-      }
-    };
-    append(scope instanceof Document ? scope.body : scope, dialog);
-    dialog.showModal();
-    requestId.focus();
-  });
-
   const deviceSecurityControl = (team: Team) => {
     const field = el('label', undefined, 'team-security-control');
     const copy = el('span');
@@ -376,6 +311,63 @@ export async function teamManagementBrowser(management: typeof managementCompone
     });
   };
   const passwordCount = (count: number) => `${count} shared password${count === 1 ? '' : 's'}`;
+  type PendingTransfer = { requestId: string; deviceId: string; targetTeamId: string; targetTeamName: string;
+    recipientEmail: string; fingerprint: string; expiresAt: number; removesManager: boolean };
+  const TRANSFER_ROUTE = '/api/team/computer-transfer';
+  // A pending transfer sits on the transferred computer's own row, with Approve and Decline beside it.
+  const showPendingTransfers = (team: Team, section: HTMLElement, renderSignal: AbortSignal) => {
+    const visible = () => current() && !renderSignal.aborted && section.isConnected;
+    void request({ action: 'list', teamId: team.teamId }, TRANSFER_ROUTE, false).then(data => {
+      const transfers = (data as { transfers?: PendingTransfer[] }).transfers ?? [];
+      if (!visible()) return;
+      for (const transfer of transfers) {
+        const agent = team.agents.find(item => item.deviceId === transfer.deviceId);
+        const row = section.querySelector<HTMLElement>(`[data-device-id="${CSS.escape(transfer.deviceId)}"]`)?.closest('li');
+        if (!agent || !row || row.querySelector('.team-transfer-pending')) continue;
+        const minutes = Math.max(1, Math.round((transfer.expiresAt - Date.now()) / 60000));
+        const key = transfer.fingerprint.slice(0, 12);
+        const block = el('div', undefined, 'team-transfer-pending');
+        block.setAttribute('role', 'group');
+        block.setAttribute('aria-label', 'Pending transfer of ' + agent.name);
+        const copy = el('span', undefined, 'team-transfer-copy');
+        const detail = el('small', 'To ' + transfer.targetTeamName + ' · requested by ' + transfer.recipientEmail +
+          ' · key ' + key + ' · expires in ' + minutes + ' min');
+        detail.title = 'Computer key ' + transfer.fingerprint;
+        append(copy, el('strong', 'Transfer requested'), detail);
+        if (transfer.removesManager) append(copy, el('small', 'This computer manages ' + team.teamName + '. Approving leaves the team without a managing computer.', 'team-transfer-warning'));
+        const decline = action('Decline', async () => {
+          await request({ action: 'decline', requestId: transfer.requestId, deviceId: transfer.deviceId }, TRANSFER_ROUTE, false);
+          if (!current()) return;
+          block.remove();
+          message.textContent = 'Declined the transfer of ' + agent.name + '. It stays in ' + team.teamName + '.';
+        });
+        decline.setAttribute('aria-label', 'Decline transfer of ' + agent.name);
+        const approve = action('Approve', async () => {
+          const details = el('div');
+          append(details,
+            el('p', agent.name + ' will leave ' + team.teamName + ' and join ' + transfer.targetTeamName + ', owned by ' + transfer.recipientEmail + '. Existing team access to this computer will end.'),
+            el('p', 'Before approving, check that the original computer shows key ' + key + '.'));
+          if (transfer.removesManager) append(details, el('p', team.teamName + ' will have no managing computer until you choose another.'));
+          if (!await confirm('Approve transfer of ' + agent.name + '?', details, 'Approve transfer')) return;
+          await request({ action: 'approve', requestId: transfer.requestId, deviceId: transfer.deviceId,
+            recipientEmail: transfer.recipientEmail, fingerprint: transfer.fingerprint,
+            leaveSourceWithoutManager: transfer.removesManager }, TRANSFER_ROUTE, false);
+          if (!current()) return;
+          message.textContent = 'Transfer approved. Finish on the original computer.';
+          void load().catch(() => {});
+        });
+        approve.classList.add('primary');
+        approve.setAttribute('aria-label', 'Approve transfer of ' + agent.name);
+        const buttons = el('span', undefined, 'team-transfer-actions');
+        append(buttons, decline, approve);
+        append(block, copy, buttons);
+        row.classList.add('team-roster-pending');
+        append(row, block);
+      }
+    }).catch(() => {
+      // A failed read leaves the roster unchanged; the source owner can refresh Teams to retry.
+    });
+  };
   const loadSharedPasswordCount = (team: Team, label: HTMLElement, renderSignal: AbortSignal) => {
     if (!navigation?.loadPasswordCount) return;
     const show = ({ count, incomplete }: TeamPasswordCount) => {
@@ -497,7 +489,6 @@ export async function teamManagementBrowser(management: typeof managementCompone
         const createButton = create(managers);
         createButton.className = 'primary team-create';
         append(root, createButton);
-        if (!snapshot.partial && snapshot.teams.some(team => team.canManageDevices)) append(root, approveTransfer());
       } else {
         append(root, el('p', 'Sign in to Aglit on your own phone or computer to manage teams.', 'team-dialog-note'));
       }
@@ -851,7 +842,11 @@ export async function teamManagementBrowser(management: typeof managementCompone
       append(peopleHeader, el('h3', 'Humans'), peopleTools);
       append(people, peopleHeader);
       append(membersPanel, people);
-      append(membersPanel, aiRoster(team));
+      const agentRoster = aiRoster(team);
+      append(membersPanel, agentRoster);
+      // Only the source team owner can approve; the server lists nothing to anyone else.
+      if (snapshot.humanSession && !snapshot.partial && team.members.some(member => member.isOwner && member.isSelf))
+        showPendingTransfers(team, agentRoster, detailRender.signal);
       if (navigation?.connect) {
         const pairing = action(TEAM_PAIRING_REQUIRED_WARNING, async () => {
           if (!pairing.hidden) navigation.connect!(team.teamId, team.teamName);

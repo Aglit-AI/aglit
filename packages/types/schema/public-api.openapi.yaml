@@ -1008,21 +1008,61 @@ paths:
                     recipientEmail: { type: string, format: email, maxLength: 254 }
                     fingerprint: { type: string, pattern: '^[a-f0-9]{64}$' }
                     leaveSourceWithoutManager: { type: boolean }
+                - type: object
+                  description: List the selected team's unexpired pending requests. Only the source team owner receives entries.
+                  additionalProperties: false
+                  required: [action, teamId]
+                  properties:
+                    action: { type: string, const: list }
+                    teamId: { type: string, minLength: 1, maxLength: 128 }
+                - type: object
+                  description: The source team owner declines a pending request. Neither team changes.
+                  additionalProperties: false
+                  required: [action, requestId, deviceId]
+                  properties:
+                    action: { type: string, const: decline }
+                    requestId: { type: string, format: uuid }
+                    deviceId: { type: string, minLength: 1, maxLength: 128 }
       responses:
         '200':
-          description: The transfer request or approval receipt
+          description: The transfer request, approval or decline receipt, or the team's pending requests for list
           content:
             application/json:
               schema:
-                type: object
-                required: [requestId, deviceId, targetTeamId, recipientEmail, fingerprint, status]
-                properties:
-                  requestId: { type: string, format: uuid }
-                  deviceId: { type: string }
-                  targetTeamId: { type: string }
-                  recipientEmail: { type: string, format: email }
-                  fingerprint: { type: string, pattern: '^[a-f0-9]{64}$' }
-                  status: { type: string, enum: [pending, approved] }
+                oneOf:
+                  - type: object
+                    required: [requestId, deviceId, targetTeamId, recipientEmail, fingerprint, status]
+                    properties:
+                      requestId: { type: string, format: uuid }
+                      deviceId: { type: string }
+                      targetTeamId: { type: string }
+                      recipientEmail: { type: string, format: email }
+                      fingerprint: { type: string, pattern: '^[a-f0-9]{64}$' }
+                      status: { type: string, enum: [pending, approved] }
+                  - type: object
+                    required: [requestId, deviceId, status]
+                    properties:
+                      requestId: { type: string, format: uuid }
+                      deviceId: { type: string }
+                      status: { type: string, enum: [declined] }
+                  - type: object
+                    required: [transfers]
+                    properties:
+                      transfers:
+                        type: array
+                        maxItems: 50
+                        items:
+                          type: object
+                          required: [requestId, deviceId, targetTeamId, targetTeamName, recipientEmail, fingerprint, expiresAt, removesManager]
+                          properties:
+                            requestId: { type: string, format: uuid }
+                            deviceId: { type: string }
+                            targetTeamId: { type: string }
+                            targetTeamName: { type: string }
+                            recipientEmail: { type: string, format: email }
+                            fingerprint: { type: string, pattern: '^[a-f0-9]{64}$' }
+                            expiresAt: { type: integer, description: Unix time in milliseconds }
+                            removesManager: { type: boolean, description: The computer manages the source team }
         '400': { description: Invalid transfer input }
         '401': { description: Human authentication required }
         '403': { description: Verified team owner and matching device required }

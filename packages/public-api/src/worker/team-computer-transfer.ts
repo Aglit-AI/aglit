@@ -33,8 +33,20 @@ function signedComputerFingerprint(actor: TeamDirectoryActor, input: {
 export async function transferTeamComputer(env: Env, actor: TeamDirectoryActor, body: unknown) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new TeamPolicyError('Invalid computer transfer', 400);
   const input = body as Record<string, unknown>;
+  // Pending requests are listed only to the source team owner, on that team's own view.
+  if (input.action === 'list' && exact(input, 'action,teamId') && teamId(input.teamId)) {
+    const source = await teamDefinition(env, input.teamId);
+    if (source?.ownerUserId !== actor.userId) return { transfers: [] };
+    const result = await computerTransferDirectory(env, { action: 'list_pending_transfers', actor, teamId: input.teamId });
+    return { transfers: 'transfers' in result ? result.transfers : [] };
+  }
   if (!requestId(input.requestId) || !computerId(input.deviceId)) throw new TeamPolicyError('Invalid transfer or computer ID', 400);
   const base = { requestId: input.requestId, deviceId: input.deviceId };
+  if (input.action === 'decline' && exact(input, 'action,deviceId,requestId')) {
+    const result = await computerTransferDirectory(env, { action: 'decline_transfer', actor, input: base });
+    if ('declined' in result && result.declined) return { ...base, status: 'declined' as const };
+    throw new TeamPolicyError('Only the source team owner can decline this pending transfer', 403);
+  }
   if (!env.SCOPED_REMOTE_DEVICES || !env.USER_TUNNELS) throw Error('Computer registration unavailable');
 
   if (input.action === 'request' && exact(input, 'action,deviceId,publicKey,requestId,signature,sourceTeamId,targetTeamId') &&

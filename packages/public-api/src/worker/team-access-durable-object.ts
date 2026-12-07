@@ -46,6 +46,10 @@ export class TeamAccessDurableObject extends DurableObject {
         return { transfer: this.accountDirectory.computerTransfers().approval(operation.actor, operation.input) ?? null };
       case 'approve_transfer':
         return { receipt: this.accountDirectory.computerTransfers().approve(operation.actor, operation.input) ?? null };
+      case 'list_pending_transfers':
+        return { transfers: this.accountDirectory.computerTransfers().pending(operation.actor, operation.teamId) };
+      case 'decline_transfer':
+        return { declined: this.accountDirectory.computerTransfers().decline(operation.actor, operation.input) };
       case 'register_transferred_computer':
         return { allowed: this.accountDirectory.computerTransfers().mayRegister(operation.deviceId, operation.ownerId, operation.fingerprint) };
       case 'use_transferred_computer':
