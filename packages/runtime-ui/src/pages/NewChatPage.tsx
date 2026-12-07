@@ -320,6 +320,8 @@ const createDesktopAutostartOwnerId = (): string => {
   return `owner-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 };
 
+const DESKTOP_AUTOSTART_LEASE_PREFIX = 'aglit:new-chat:desktop-autostart:';
+
 const getDesktopAutostartLeaseKey = ({
   deviceId,
 }: {
@@ -329,7 +331,7 @@ const getDesktopAutostartLeaseKey = ({
   // Capture is a physical device/display resource. Agent, workspace, and chat
   // identifiers authorize a request; they must not create distinct publishers
   // or cross-tab start leases for the same screen.
-  `aglit:new-chat:desktop-autostart:${deviceId || 'device'}:display-1`;
+  `${DESKTOP_AUTOSTART_LEASE_PREFIX}${deviceId || 'device'}:display-1`;
 
 const acquireDesktopAutostartLease = (key: string, ownerId: string): boolean => {
   if (typeof window === 'undefined') {
@@ -2032,6 +2034,24 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     },
     []
   );
+  React.useEffect(() => {
+    // A reload or closed tab ends this page's pending start. Leaving its lease
+    // behind made the next page wait out the rest of the 30 s TTL (~28 s blank).
+    const releaseOwnedLeases = () => {
+      try {
+        for (let index = window.localStorage.length - 1; index >= 0; index -= 1) {
+          const key = window.localStorage.key(index);
+          if (key?.startsWith(DESKTOP_AUTOSTART_LEASE_PREFIX)) {
+            releaseDesktopAutostartLease(key, desktopAutostartOwnerIdRef.current);
+          }
+        }
+      } catch {
+        // Storage unavailable: the lease TTL still bounds the wait.
+      }
+    };
+    window.addEventListener('pagehide', releaseOwnedLeases);
+    return () => window.removeEventListener('pagehide', releaseOwnedLeases);
+  }, []);
   React.useEffect(() => {
     if (isDocumentVisible || desktopAutostartLeaseRetryTimerRef.current === null) {
       return;
