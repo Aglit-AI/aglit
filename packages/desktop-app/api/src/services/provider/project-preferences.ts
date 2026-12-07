@@ -22,6 +22,7 @@ import { SystemSettingsService } from '../system-settings-service';
 import { folderSync } from '../devices/folder-sync-service';
 import { currentModelOwner } from './user-model-connections';
 import { currentEnrollmentTeam } from '../remote/team-enrollment-trust';
+import { checkTeamEmailAccess } from '../auth/team-email-access';
 
 export async function projectPreferences(storage: FileStorageManager, args: Record<string,any>, context?: ToolExecutionContext) {
   const {action,employee_id:employeeId,team_id:teamId = ''} = args;
@@ -69,6 +70,13 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       ? typeof callerEmail === 'string' && callerEmail.trim().toLowerCase() === owner.email
       : Boolean(callerId) || (!context?.isRemoteSession && !context?.publicApiAccessToken));
   const assertOwner = async () => {const now = await currentModelOwner(storage); if (now.ownerId !== owner.ownerId || now.sessionId !== owner.sessionId) throw Error('Project account changed');};
+  // A non-owner reads only its enrolled team's projects, and only while the team still grants this
+  // verified account access to this computer: the same live check as member chat start
+  // (device-signed /companies/email-access, team action 'authorize'). Removed members, accounts
+  // that never accepted, and any failure to answer are refused.
+  if (!isOwner && (typeof callerEmail !== 'string' ||
+      !await checkTeamEmailAccess(storage, callerEmail.trim().toLowerCase()).catch(() => false)))
+    throw Error('Current team access to this computer is required.');
   if (!await container.resolve(EmployeeManagementService).getAgent(employeeId,{skipProviderHydration:true})) {
     throw Error(action === 'get_team_projects'
       ? 'Employee not found on this computer. Use a local employee ID or run get_team_projects on the employee’s authorized computer.'
