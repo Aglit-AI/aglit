@@ -152,6 +152,8 @@ const WEBRTC_MEDIA_PROGRESS_GRACE_MS = 20_000;
 const WEBRTC_MEDIA_PROGRESS_POLL_MS = 2_000;
 const WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT = 8;
 const WEBRTC_MEDIA_TRANSPORT_STALL_MS = 30_000;
+const WEBRTC_DEAD_TRANSPORT_MS = 6_000;
+const WEBRTC_DEAD_TRANSPORT_POLL_MS = 1_000;
 const MOBILE_WEBRTC_HANDSHAKE_TIMEOUT_MS = 180_000;
 const MOBILE_WEBRTC_INITIAL_ICE_GATHERING_TIMEOUT_MS = 3_000;
 // The host sends screen audio and video in one media stream. A browser plays the
@@ -646,7 +648,7 @@ const connectionSteps = new Set([
   'cloudflare-realtime-disconnect-diagnostic', 'cloudflare-realtime-session-created', 'cloudflare-realtime-state',
   'cloudflare-realtime-video-track', 'cloudflare-realtime-viewer-handoff-claimed', 'cloudflare-realtime-viewer-handoff-parked',
   'foreground-reconnect-requested', 'foreground-reconnect-skipped', 'handshake-timeout', 'ice-candidate-error',
-  'ice-state-change', 'input-channel-open', 'media-progress-baseline', 'media-progress-flat',
+  'dead-stream-detected', 'ice-state-change', 'input-channel-open', 'media-progress-baseline', 'media-progress-flat',
   'media-progress-stalled-observed', 'media-progress-unmeasurable', 'offer-submit-timeout-continuing',
   'peer-state-change', 'poll-failure', 'reconnect-request-accepted', 'reconnect-request-skipped-background',
   'reconnect-request-skipped-cooldown', 'remote-ice-candidate', 'remote-track', 'signaling-events',
@@ -3900,6 +3902,116 @@ export const useWebRtcLiveStreamViewer = ({
   }, [
     recordViewerDebugStep,
     requestRateLimitedWebRtcReconnect,
+    setWebRtcConnected,
+    setWebRtcUnavailableMessage,
+    shouldUseDedicatedWebRtc,
+    stopWebRtcViewer,
+    streamId,
+    sessionId,
+    webRtcClientActive,
+    webRtcConnected,
+    webRtcConnectedRef,
+    webRtcPeerRef,
+    webRtcStartingRef,
+    webRtcVideoRef,
+  ]);
+
+  // Dead-stream watchdog. Media RTP alone is not a liveness signal: a host with
+  // a still screen and no speaker audio sends no RTP at all (measured: flat for
+  // 39 s on a healthy Chromium sender). The selected candidate pair also counts
+  // the host's RTCP reports, which arrive about every second while the host is
+  // alive (longest gap 1 s). So once bytes have flowed on this peer,
+  // WEBRTC_DEAD_TRANSPORT_MS with no inbound bytes on the selected pair, or an
+  // ended video track, means the stream is dead even while the peer still says
+  // connected. The slower media-progress watchdog above keeps judging flat video.
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      !webRtcConnected ||
+      !webRtcClientActive ||
+      !shouldUseDedicatedWebRtc
+    ) {
+      return;
+    }
+    const peer = webRtcPeerRef.current;
+    if (!peer) return;
+    let lastBytes: number | null = null;
+    let lastChangeAt = Date.now();
+    let reported = false;
+    let sampling = false;
+
+    const reportDead = (reason: string, detail: Record<string, unknown>) => {
+      if (reported || webRtcPeerRef.current !== peer) return;
+      reported = true;
+      window.clearInterval(intervalId);
+      recordViewerDebugStep('dead-stream-detected', { reason, ...detail });
+      console.warn('[WebRTCLiveStreamWindow] Desktop stream is dead; reconnecting', {
+        reason, sessionId, streamId, ...detail,
+      });
+      webRtcStartingRef.current = false;
+      webRtcConnectedRef.current = false;
+      setWebRtcBootstrapping(false);
+      setWebRtcConnected(false);
+      setWebRtcUnavailableMessage('Reconnecting…');
+      stopWebRtcViewer({
+        reason: `dead-stream:${reason}`,
+        terminateRemoteSession: false,
+        preserveRemoteStream: true,
+      });
+      requestRateLimitedWebRtcReconnect(`dead-stream:${reason}`, { ignoreCooldown: true });
+    };
+
+    const check = async () => {
+      if (sampling || reported) return;
+      if (!shouldMonitorWebRtcMediaProgress(typeof document === 'undefined' ? undefined : document.visibilityState)) {
+        lastBytes = null;
+        lastChangeAt = Date.now();
+        return;
+      }
+      if (webRtcPeerRef.current !== peer || peer.connectionState === 'closed') return;
+      const video = webRtcVideoRef.current;
+      const attached = video?.srcObject instanceof MediaStream ? video.srcObject : null;
+      if (attached?.getVideoTracks()[0]?.readyState === 'ended') {
+        reportDead('video-track-ended', { connectionState: peer.connectionState });
+        return;
+      }
+      sampling = true;
+      let bytes = 0;
+      try {
+        const stats = await peer.getStats();
+        // Transport-level bytes (RTP, RTCP and data channels) on the selected pair.
+        for (const pair of getWebRtcSelectedCandidatePairs(stats)) {
+          const received = (pair as { bytesReceived?: unknown }).bytesReceived;
+          if (typeof received === 'number') bytes += received;
+        }
+      } catch {
+        return;
+      } finally {
+        sampling = false;
+      }
+      if (webRtcPeerRef.current !== peer || reported) return;
+      const now = Date.now();
+      if (lastBytes === null || bytes !== lastBytes) {
+        // Arm only after this peer has received media.
+        if (lastBytes !== null || bytes > 0) lastChangeAt = now;
+        lastBytes = bytes > 0 ? bytes : null;
+        return;
+      }
+      if (now - lastChangeAt >= WEBRTC_DEAD_TRANSPORT_MS) {
+        reportDead('no-inbound-transport', {
+          silentMs: now - lastChangeAt,
+          connectionState: peer.connectionState,
+          iceConnectionState: peer.iceConnectionState,
+        });
+      }
+    };
+
+    const intervalId = window.setInterval(() => void check(), WEBRTC_DEAD_TRANSPORT_POLL_MS);
+    return () => window.clearInterval(intervalId);
+  }, [
+    recordViewerDebugStep,
+    requestRateLimitedWebRtcReconnect,
+    setWebRtcBootstrapping,
     setWebRtcConnected,
     setWebRtcUnavailableMessage,
     shouldUseDedicatedWebRtc,
