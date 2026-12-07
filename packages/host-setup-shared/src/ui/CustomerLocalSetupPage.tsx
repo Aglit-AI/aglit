@@ -358,6 +358,9 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       {!accountsOnly && state?.vm.state === 'enrolled' && <details className="space-y-3 text-left">
         <summary className="cursor-pointer text-sm text-neutral-600">Mini computer settings</summary>
         <CustomerVmControls />
+        {/* The Store Host renders this page only with embedded === accountsOnly, so
+            CPU and memory must be reachable here, beside the VM's own controls. */}
+        <CustomerVmResourceSettings />
       </details>}
     </div>
   </main>;
