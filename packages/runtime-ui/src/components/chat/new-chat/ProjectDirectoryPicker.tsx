@@ -44,6 +44,13 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
   }, [employeeId, teamId]);
   const [creating, setCreating] = useState(initiallyCreating);
   useEffect(() => { if (embedded) setCreating(initiallyCreating); }, [embedded, initiallyCreating]);
+  // Back from the Add view returns keyboard focus to the button that opened it.
+  const addButton = useRef<HTMLButtonElement>(null);
+  const wasCreating = useRef(creating);
+  useEffect(() => {
+    if (wasCreating.current && !creating && !embedded) addButton.current?.focus({ preventScroll: true });
+    wasCreating.current = creating;
+  }, [creating, embedded]);
   const [search, setSearch] = useState('');
   const [input, setInput] = useState(value ? value + projectSeparator(value) : '');
   const [directory, setDirectory] = useState<ProjectDirectory>();
@@ -141,7 +148,7 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
       {!creating && saving && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">Opening project…</p>}
       {!creating && error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
       {!creating && !embedded && <>
-        <div className="flex justify-end gap-2"><button type="button" className={button} onClick={onClose}>Cancel</button><button type="button" className={button} style={primaryButtonStyle} onClick={onAddProject ?? (() => setCreating(true))}>Add project</button></div>
+        <div className="flex justify-end gap-2"><button type="button" className={button} onClick={onClose}>Cancel</button><button ref={addButton} type="button" className={button} style={primaryButtonStyle} onClick={onAddProject ?? (() => setCreating(true))}>Add project</button></div>
       </>}
       {creating && <form className="space-y-3" onSubmit={event => { event.preventDefault(); void choose(); }}>
         <p className="text-sm text-[var(--aglit-color-secondary)]">Choose an existing folder.</p>
