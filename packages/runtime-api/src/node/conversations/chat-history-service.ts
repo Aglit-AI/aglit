@@ -1568,7 +1568,10 @@ export class ChatHistoryService {
     ) {
       return messages;
     }
-    return [originalUserAsk, ...messages];
+    return [{
+      ...originalUserAsk,
+      metadata: { ...originalUserAsk.metadata, historyPageContextOnly: true },
+    }, ...messages];
   }
 
   private async reconstructConversationGroup(
