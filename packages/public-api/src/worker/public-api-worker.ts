@@ -47,7 +47,7 @@ import userManagementApp, {
   createPushNotificationManagementWorkerDependencies,
   ensureUserManagementAuthServices,
   requireAuth,
-  authorizeChatStarScope,
+  authorizeChatStarDevices,
 } from './user-management-worker';
 import { createChatStarWorker } from './chat-star-worker';
 import { createOpenedChatWorker } from './opened-chat-worker';
@@ -215,7 +215,7 @@ const pushNotificationManagementApp = createPushNotificationManagementWorker(
 );
 const modelsApp = createModelsWorker(createAuthenticatedPublicApiWorkerDependencies());
 const openedChatApp = createOpenedChatWorker(requireAuth);
-const chatStarApp = createChatStarWorker({ requireAuth, authorizeScope: authorizeChatStarScope });
+const chatStarApp = createChatStarWorker({ requireAuth, authorizeDevices: authorizeChatStarDevices });
 const userManagementRootRoutes = userManagementApp.routes;
 const userManagementApiRoutes = [...userManagementApp.routes, ...userManagementApiOnlyApp.routes];
 
