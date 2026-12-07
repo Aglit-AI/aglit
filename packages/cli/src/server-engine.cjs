@@ -136,12 +136,13 @@ async function startEngine({ directory, engineBinary, publicEndpoint, signal }) 
     child.once('error', error => { failure = error; });
     exited = new Promise(resolve => child.once('close', resolve));
     signal?.addEventListener('abort', aborted, { once: true });
-    const deadline = Date.now() + 90000;
-    while (Date.now() < deadline && !failure && child.exitCode === null && child.signalCode === null) {
+    // No deadline: a loaded host can take minutes to open a large store. Wait while the
+    // engine process lives; an engine that exits or fails to spawn still fails startup.
+    while (!failure && child.exitCode === null && child.signalCode === null) {
       signal?.throwIfAborted();
       try {
         const response = await fetch(localEndpoint + '/actors/names?namespace=default', {
-          headers: { authorization: 'Bearer ' + secret.token }, redirect: 'error', signal: AbortSignal.timeout(1000),
+          headers: { authorization: 'Bearer ' + secret.token }, redirect: 'error', signal: AbortSignal.timeout(15000),
         });
         await response.arrayBuffer();
         if (response.ok) return { localEndpoint, publicEndpoint: endpoint?.origin ?? localEndpoint, tokenFile: secret.file, stop, closed: exited };

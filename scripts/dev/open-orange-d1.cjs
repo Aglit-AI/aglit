@@ -5,7 +5,6 @@ const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const { once } = require('node:events');
-const { setTimeout: delay } = require('node:timers/promises');
 
 // Orange's remote D1 command needs a registered actor runner. Start one on a
 // private port so migrations finish before the public Dev listener opens.
@@ -21,14 +20,16 @@ async function prepareDevDatabase({ cli, project, config, environment }) {
       d1_databases: config.d1_databases,
     }));
     runner = spawn(process.execPath, [cli, 'serve', '-c', file, '--ip', '127.0.0.1', '--port', '0'],
-      { cwd: directory, env: environment, stdio: ['ignore', 'pipe', 'ignore'] });
+      { cwd: directory, env: environment, stdio: ['ignore', 'pipe', 'inherit'] });
     closed = once(runner, 'close');
     const lines = createInterface({ input: runner.stdout });
     try {
       const ready = new Promise(resolve => lines.on('line', line => {
         if (/^orange serve listening on http:\/\/127\.0\.0\.1:\d+/.test(line)) resolve(true);
       }));
-      if (!await Promise.race([ready, closed.then(() => false), delay(30000, false, {ref:false})])) {
+      // No start deadline: on a loaded Mac registration can take minutes, and a deadline
+      // crash-looped the Dev API. A runner that exits still fails startup.
+      if (!await Promise.race([ready, closed.then(() => false)])) {
         throw Error('Dev database runner did not start');
       }
       for (const {binding} of config.d1_databases) {
