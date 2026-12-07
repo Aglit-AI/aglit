@@ -2500,7 +2500,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
     }
   }, [consumeTaskNavigation, pendingTaskNavigation, setFocusedTaskId]);
 
-  const fallbackHeaderDeviceId = taskDeviceId?.trim() || 'task-device';
+  const fallbackHeaderDeviceId = taskDeviceId?.trim() || '';
   const headerSelectorDevices = React.useMemo<RemoteHeaderDeviceOption[]>(() => {
     if (employeeDirectory.owner) {
       return employeeDirectory.employees.map(employee => {
@@ -2517,6 +2517,9 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
     if (remoteHeaderDevices.length > 0) {
       return [...remoteHeaderDevices];
     }
+    // Discovery may still be loading for a newly invited member. A display
+    // placeholder must never become a device scope for notification requests.
+    if (!fallbackHeaderDeviceId) return [];
     return [
       {
         deviceId: fallbackHeaderDeviceId,
