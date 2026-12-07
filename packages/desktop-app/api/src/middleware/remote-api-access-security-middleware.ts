@@ -6,7 +6,7 @@ import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-author
 import { getAuthenticatedRemoteChannel } from './remote-channel-principal';
 import { isAuthorizedSimulatorViewer, isDesktopWebRtcRequest, isSharedSimulator, sharedSimulatorDeviceIds } from './shared-simulator-viewer';
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
-import { isMemberTeamProjectDirectory } from '../services/devices/team-project-chat-access';
+import { memberTeamProjectDirectory } from '../services/devices/team-project-chat-access';
 import { admitRemoteTerminalOperation, getTerminalOperation } from './terminal-operation-admission';
 import { authenticateManagedDeviceChannel, requireAuthenticatedRemoteChannel } from './remote-channel-admission';
 import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
@@ -1558,16 +1558,19 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           if (!owner || mode !== 'remote' || !actorEmail || actorEmail === WORKER_API_KEY_IDENTITY_EMAIL ||
               getAuthenticatedRemoteChannel(req)?.kind !== 'viewer' ||
               actorEmail !== owner.email.trim().toLowerCase() || requestedDeviceId !== originalDeviceId) {
-            // A team member starts a chat in a synced team project of this employee; any other
-            // folder, and every other owner-only route, still needs the device owner.
-            const memberTeamProject = isProjectChatInit && mode === 'remote' && Boolean(actorEmail) &&
+            // A current team member starts a chat in a synced team project of this employee; any
+            // other folder or actor, and every other owner-only route, still needs the device owner.
+            // The chat is pinned to the checked realpath, so init cannot resolve a different folder.
+            const body = req.body as { workingDirectory?: unknown };
+            const memberDirectory = isProjectChatInit && mode === 'remote' && actorEmail &&
               actorEmail !== WORKER_API_KEY_IDENTITY_EMAIL && getAuthenticatedRemoteChannel(req)?.kind === 'viewer' &&
-              requestedDeviceId === originalDeviceId && Boolean(employeeId) &&
-              await isMemberTeamProjectDirectory(attentionStorage, employeeId!, (req.body as { workingDirectory?: unknown }).workingDirectory);
-            if (!memberTeamProject) {
+              requestedDeviceId === originalDeviceId && employeeId
+              ? await memberTeamProjectDirectory(attentionStorage, employeeId, actorEmail, body.workingDirectory) : null;
+            if (!memberDirectory) {
               res.status(403).json({ error: 'The original employee device owner is required.' });
               return;
             }
+            body.workingDirectory = memberDirectory;
           } else {
             const binding = JSON.stringify(owner);
             req.authorizedAgentSettingsScope = Object.freeze({ employeeId: owner.employeeId,
