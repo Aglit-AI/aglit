@@ -21,6 +21,10 @@ export class ProjectSmbMounts {
   private key(record: FolderSyncRecord) {
     return JSON.stringify([record.scope, record.folder.account_group_id, record.folder.source]);
   }
+  /** True while a mount worker (connecting, mounted or reconnecting) owns this project share. */
+  isOpen(record: FolderSyncRecord) {
+    return this.mounts.has(this.key(record));
+  }
   status(record: FolderSyncRecord) {
     const key = this.key(record);
     const failure = this.failures.get(key);
