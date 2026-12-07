@@ -1120,6 +1120,7 @@ export const useWebRtcLiveStreamViewer = ({
                   employeeId: cleanupEmployeeId,
                   ...(deviceId ? { deviceId } : {}),
                 },
+                keepalive: stopReason === 'page-unload',
                 signal,
               }
             ),
@@ -3403,6 +3404,13 @@ export const useWebRtcLiveStreamViewer = ({
 
   useEffect(() => {
     stopWebRtcViewerRef.current = stopWebRtcViewer;
+    const stopOnPageHide = (event: PageTransitionEvent) => {
+      if (!event.persisted) {
+        stopWebRtcViewer({ reason: 'page-unload', terminateRemoteSession: true });
+      }
+    };
+    window.addEventListener('pagehide', stopOnPageHide);
+    return () => window.removeEventListener('pagehide', stopOnPageHide);
   }, [stopWebRtcViewer]);
 
   useEffect(() => {

@@ -58,3 +58,20 @@ test('stopping the only native WebRTC viewer shuts down its encoder', async (con
     syncBuiltinESMExports();
   }
 });
+
+test('terminal viewer transport loss stops and retires the host session', async () => {
+  const lifecycle = readFileSync(new URL(
+    '../../runtime-ui/src/components/chat/remoteDesktopWebRtcHostLifecycle.ts', import.meta.url
+  ), 'utf8');
+  const source = Buffer.from(stripTypeScriptTypes(lifecycle)).toString('base64');
+  const { finishRemoteDesktopHostOnTerminalPeer } = await import(`data:text/javascript;base64,${source}`);
+  const actions = [];
+  const report = state => actions.push(state);
+  const stop = options => actions.push(options);
+  finishRemoteDesktopHostOnTerminalPeer('disconnected', report, stop);
+  finishRemoteDesktopHostOnTerminalPeer('connected', report, stop);
+  assert.deepEqual(actions, []);
+  finishRemoteDesktopHostOnTerminalPeer('failed', report, stop);
+  finishRemoteDesktopHostOnTerminalPeer('closed', report, stop);
+  assert.deepEqual(actions, ['failed', { markSessionClosed: true }, 'closed', { markSessionClosed: true }]);
+});

@@ -33,3 +33,15 @@ export const resolveRemoteDesktopPeerPinReleaseState = ({
   }
   return null;
 };
+
+export const finishRemoteDesktopHostOnTerminalPeer = (
+  connectionState: RTCPeerConnectionState,
+  reportPeerState: (state: ReportableRemoteDesktopPeerState) => void,
+  stopHost: (options: { markSessionClosed: boolean }) => void,
+): void => {
+  const releaseState = resolveRemoteDesktopPeerPinReleaseState({ connectionState });
+  if (releaseState) {
+    reportPeerState(releaseState);
+    stopHost({ markSessionClosed: true });
+  }
+};

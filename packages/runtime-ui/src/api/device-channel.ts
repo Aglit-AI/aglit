@@ -339,7 +339,8 @@ export async function channelFetch(input: RequestInfo | URL, init?: RequestInit)
 
 /** fetch() for any URL: device requests use the channel, everything else is unchanged. */
 export async function deviceFetch(input: RequestInfo | URL, init?: RequestInit, operationFamily?: 'tasks'): Promise<Response> {
-  const overChannel = isDeviceChannelUrl(input);
+  const keepalive = init?.keepalive ?? (input instanceof Request && input.keepalive);
+  const overChannel = !keepalive && isDeviceChannelUrl(input);
   const url = resolveUrl(input);
   const path = url.pathname;
   const scopedRelay = typeof window !== 'undefined' && url.protocol === 'https:' &&

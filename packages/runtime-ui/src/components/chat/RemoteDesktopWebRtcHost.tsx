@@ -61,6 +61,7 @@ import {
 import { buildWebRtcCaptureTargetKey } from './remoteDesktopWebRtcCaptureKey';
 import { StreamCollaborationRoom } from '../../../../desktop-app/shared/remote-media/streamCollaboration';
 import {
+  finishRemoteDesktopHostOnTerminalPeer,
   resolveRemoteDesktopPeerPinReleaseState,
   shouldHandlePushedRemoteDesktopWebRtcRequest,
 } from './remoteDesktopWebRtcHostLifecycle';
@@ -3777,13 +3778,7 @@ export function RemoteDesktopWebRtcHostProvider({
             }
             return;
           }
-          const releaseState = resolveRemoteDesktopPeerPinReleaseState({
-            connectionState: peer.connectionState,
-          });
-          if (releaseState) {
-            reportPeerState(releaseState);
-            stopHostForCurrentRequest();
-          }
+          finishRemoteDesktopHostOnTerminalPeer(peer.connectionState, reportPeerState, stopHostForCurrentRequest);
         };
 
         const joinInputCollaboration = (channel: RTCDataChannel) => {

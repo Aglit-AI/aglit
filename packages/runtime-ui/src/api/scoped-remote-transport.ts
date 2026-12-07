@@ -406,6 +406,7 @@ async function requestScopedRemote<T>(
     headers?: Record<string, string>;
     sessionId?: string;
     cache?: RequestCache;
+    keepalive?: boolean;
     rawResponse?: boolean;
     enrollmentOnly?: boolean;
     cachedDevicePreview?: boolean;
@@ -533,6 +534,7 @@ async function requestScopedRemote<T>(
       credentials: browserAccountServerRequestCredentials(),
       signal: options?.signal,
       cache: options?.cache,
+      ...(options?.keepalive ? { keepalive: true } : {}),
       ...(hasBody ? { body: JSON.stringify(payload) } : {}),
     });
   } catch (error) {

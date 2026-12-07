@@ -618,6 +618,7 @@ type RuntimeRequestOptions = {
   remoteAuthProbe?: boolean;
   operationsFamily?: 'tasks';
   transport?: 'auto' | 'http';
+  keepalive?: boolean;
   sessionId?: string;
   headers?: Record<string, string>;
   cache?: RequestCache;
@@ -2444,6 +2445,7 @@ const makeRequest = async <T>(
       body: payload !== undefined ? JSON.stringify(payload) : undefined,
       credentials: browserAccountServerRequestCredentials(),
       ...(options?.cache ? { cache: options.cache } : {}),
+      ...(options?.keepalive ? { keepalive: true } : {}),
       ...(options?.signal ? { signal: options.signal } : {}),
     }, options?.operationsFamily);
   } catch (fetchError) {
@@ -5134,6 +5136,7 @@ export class RuntimeAPI {
       cache?: RequestCache;
       signal?: AbortSignal;
       transport?: 'auto' | 'http';
+      keepalive?: boolean;
     }
   ): Promise<RuntimeApiOutput<K>>;
   async requestEndpoint<T = any>(
@@ -5150,10 +5153,11 @@ export class RuntimeAPI {
       cache?: RequestCache;
       signal?: AbortSignal;
       transport?: 'auto' | 'http';
+      keepalive?: boolean;
     } = {}
   ): Promise<T> {
     if ('input' in options) {
-      const { input, query, sessionId, headers, cache, signal, transport } = options as {
+      const { input, query, sessionId, headers, cache, signal, transport, keepalive } = options as {
         input: RuntimeApiInput<typeof endpoint>;
         query?: RuntimeApiQueryParams;
         sessionId?: string;
@@ -5161,6 +5165,7 @@ export class RuntimeAPI {
         cache?: RequestCache;
         signal?: AbortSignal;
         transport?: 'auto' | 'http';
+        keepalive?: boolean;
       };
       const client = createRuntimeApiClient({
         context: this.context === 'remote' ? 'remote' : undefined,
@@ -5185,6 +5190,7 @@ export class RuntimeAPI {
             cache,
             signal,
             transport,
+            keepalive,
           }
         );
       if (endpoint === RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM) {
