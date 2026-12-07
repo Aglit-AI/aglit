@@ -52,7 +52,7 @@ export async function getReviewFeedbackDraft(
   if (!chat || line.originClaim.id !== (line.originClaim.kind === 'chat-session' ? chat.sessionId : chat.codexThreadId)) return;
   return {
     employee_id: chat.employeeId,
-    session_id: line.originClaim.kind === 'codex-thread' ? line.originClaim.id : chat.sessionId,
+    session_id: chat.sessionId,
     context: [
       `Code review: ${line.repository}#${line.pullRequest} (https://github.com/${line.repository}/pull/${line.pullRequest})`,
       `Reviewed range: ${line.base} → ${line.head}`,
