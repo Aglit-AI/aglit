@@ -82,11 +82,22 @@ function connection(binding: LiteLLMAccountBinding, scope: { ownerId: string; ac
   return { url: url.href, apiKey: binding.apiKey, upstreamAccountId: binding.upstreamAccountId, credentialKind: binding.credentialKind, models };
 }
 
-type WorkerJob = { chunks: AsyncIterator<Buffer>; done: Promise<number>; cancel(): void };
+type WorkerJob = { chunks: AsyncIterator<Buffer>; done: Promise<number>; cancel(): void; diagnostics(): Record<string, unknown> };
 const workerEnvironment = (python: string) =>
   // No ambient API keys, OAuth tokens, proxy configuration or user Python modules.
   ({ PATH: path.dirname(python), ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}) });
 const SHARED_WORKER_IDLE_MS = 10 * 60 * 1000;
+/** A Windows venv python.exe is a redirector: terminating it alone leaves the real
+ * interpreter running. End the whole tree so an abandoned worker cannot linger. */
+function killWorker(child: ReturnType<typeof spawn>) {
+  if (process.platform === 'win32' && child.pid && child.exitCode === null) {
+    const taskkill = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
+    const killer = spawn(taskkill, ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    killer.once('error', () => { child.kill('SIGKILL'); });
+    return;
+  }
+  child.kill('SIGKILL');
+}
 const SHARED_WORKER_LINE_MAX_BYTES = 64 * 1048576;
 
 /** Dedicated interpreter for requests that must flip a process-global SDK switch. */
@@ -96,9 +107,9 @@ function isolatedJob(python: string, envelope: string): WorkerJob {
   const done = new Promise<number>(resolve => { settle = resolve; });
   child.once('error', () => settle(1));
   child.once('close', code => settle(code ?? 1));
-  child.stdin.on('error', () => { child.kill('SIGKILL'); });
+  child.stdin.on('error', () => { killWorker(child); });
   child.stdin.end(envelope);
-  return { chunks: child.stdout[Symbol.asyncIterator](), done, cancel: () => { child.kill('SIGKILL'); } };
+  return { chunks: child.stdout[Symbol.asyncIterator](), done, cancel: () => { killWorker(child); }, diagnostics: () => ({ shared: false }) };
 }
 
 type SharedWorker = { request(envelope: string): WorkerJob; ready: Promise<boolean> };
@@ -113,6 +124,9 @@ function sharedWorker(python: string): SharedWorker {
   type Pending = { push(chunk: Buffer): void; end(code: number): void };
   const pending = new Map<number, Pending>();
   let next = 1, buffered: Buffer = Buffer.alloc(0), dead = false, idle: ReturnType<typeof setTimeout> | undefined;
+  // Timing only (no request content) for diagnosing a worker that never answers.
+  const spawnedAt = Date.now();
+  let readyAt = 0, lastFrameAt = 0, frames = 0;
   let settleReady!: (ready: boolean) => void;
   const ready = new Promise<boolean>(resolve => { settleReady = resolve; });
   const bootTimeout = setTimeout(() => fail(), 60_000);
@@ -132,7 +146,7 @@ function sharedWorker(python: string): SharedWorker {
     if (sharedWorkers.get(python) === worker) sharedWorkers.delete(python);
     for (const entry of pending.values()) entry.end(1);
     pending.clear();
-    child.kill('SIGKILL');
+    killWorker(child);
   };
   const arm = () => {
     if (pending.size || dead) return;
@@ -152,7 +166,9 @@ function sharedWorker(python: string): SharedWorker {
       buffered = buffered.subarray(split + 1);
       let frame: { id?: unknown; body?: unknown; end?: unknown; ready?: unknown };
       try { frame = JSON.parse(line.toString('utf8')); } catch { fail(); return; }
+      frames++; lastFrameAt = Date.now();
       if (frame?.ready === true) {
+        readyAt = lastFrameAt;
         clearTimeout(bootTimeout);
         settleReady(true);
         arm();
@@ -172,12 +188,14 @@ function sharedWorker(python: string): SharedWorker {
       if (idle) { clearTimeout(idle); idle = undefined; }
       hold(true);
       const id = next++;
+      const requestedAt = Date.now();
+      let requestFrames = 0;
       const items: Buffer[] = [];
       let finished = false, waiting: ((result: IteratorResult<Buffer>) => void) | undefined;
       let settle: (code: number) => void = () => {};
       const done = new Promise<number>(resolve => { settle = resolve; });
       pending.set(id, {
-        push(chunk) { if (waiting) { const wake = waiting; waiting = undefined; wake({ value: chunk, done: false }); } else items.push(chunk); },
+        push(chunk) { requestFrames++; if (waiting) { const wake = waiting; waiting = undefined; wake({ value: chunk, done: false }); } else items.push(chunk); },
         end(code) {
           if (finished) return;
           finished = true; settle(code);
@@ -190,11 +208,20 @@ function sharedWorker(python: string): SharedWorker {
           : new Promise(resolve => { waiting = resolve; }),
       };
       child.stdin.write('{"id":' + id + ',"envelope":' + envelope + '}\n');
-      return { chunks, done, cancel: () => {
+      const diagnostics = () => ({ shared: true, pid: child.pid, workerAgeMs: Date.now() - spawnedAt,
+        readyAfterMs: readyAt ? readyAt - spawnedAt : null, lastFrameAgoMs: lastFrameAt ? Date.now() - lastFrameAt : null,
+        workerFrames: frames, requestFrames, requestAgeMs: Date.now() - requestedAt, inFlight: pending.size });
+      return { chunks, done, diagnostics, cancel: () => {
         if (dead || !pending.has(id)) return;
         child.stdin.write(JSON.stringify({ id, cancel: true }) + '\n');
-        // A wedged worker must never hold a caller: close this request locally.
-        setTimeout(() => { const entry = pending.get(id); if (entry) { pending.delete(id); entry.end(1); arm(); } }, 5000).unref?.();
+        // A healthy worker acknowledges a cancellation at once. One that does not is
+        // wedged; keeping it would send every later request into the same hang, so
+        // replace it (this ends its other in-flight requests, which are stuck too).
+        setTimeout(() => {
+          if (!pending.has(id)) return;
+          console.warn('[LiteLLMAccountTransport] Shared worker ignored a cancellation; replacing it', diagnostics());
+          fail();
+        }, 5000).unref?.();
       } };
     },
   };
@@ -322,7 +349,12 @@ export function createLiteLLMAccountTransport(deps: {
         let pending = Buffer.alloc(0), split = -1;
         while ((split = pending.indexOf(10)) < 0) {
           const next = await output.next();
-          if (next.done || pending.length + next.value.length > 4 * 1048576) throw denied();
+          if (next.done) {
+            console.warn('[LiteLLMAccountTransport] Worker ended before its response head', {
+              provider: deps.provider, protocol, aborted: controller.signal.aborted, exitCode, ...job.diagnostics() });
+            throw denied();
+          }
+          if (pending.length + next.value.length > 4 * 1048576) throw denied();
           pending = Buffer.concat([pending, next.value]);
         }
         if (split > 4096) throw denied();
