@@ -2,6 +2,7 @@ import { Check, ChevronDown, Plus, Search } from 'lucide-react';
 import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 import { buildEmployeeChatPath, PROVIDER_REASONING_EFFORTS, normalizeProviderReasoningEffort, providerDisplayLabel, type Provider, type ProviderModelSettings, type RuntimeApi } from '@aglit-ai/types';
 import { resolveModelExecutionSelection } from '@aglit-ai/runtime-api/provider/account-model';
+import { modelAccountDisplayName } from '../../../config/modelAccountPrivacy';
 import { DEFAULT_CHAT_PROVIDER, isProviderDefaultModelSelection } from '@aglit-ai/types';
 import { modelProxyAction } from '../../setup/model-proxy-action';
 import { AnchoredMenu } from '../../AnchoredMenu';
@@ -374,7 +375,7 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
           <select className={`min-w-0 flex-1 rounded-md border border-[var(--aglit-line-soft)] bg-transparent px-2 py-1 ${uiText.control} text-current`} value={preferredAccount?.key ?? ''}
             disabled={disabled || saving} onChange={event => selectModel(event.target.value)}>
             {!preferredAccount ? <option value="" disabled>Account Pool</option> : null}
-            {accounts.map(option => <option key={option.key} value={option.key}>{option.pool && poolCount === 1 ? 'Account Pool' : option.accountName}</option>)}
+            {accounts.map((option, index) => <option key={option.key} value={option.key}>{option.pool && poolCount === 1 ? 'Account Pool' : modelAccountDisplayName(option.accountName, index)}</option>)}
           </select>
         </label> : null}
       </details> : null}
@@ -394,8 +395,8 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
         onChange={event => selectModel(event.target.value)}>
         <option value="">{defaultModel ? `${defaultModel} · Default` : 'Select model'}</option>
         {key && !options.some(option => option.key === key) ? <option value={key}>{value?.chatModel}</option> : null}
-        {options.map(option => <option key={option.key} value={option.key} disabled={!option.available}>
-          {option.label} · {option.accountName}{option.available ? '' : ' (unavailable on this device)'}
+        {options.map((option, index) => <option key={option.key} value={option.key} disabled={!option.available}>
+          {option.label} · {modelAccountDisplayName(option.accountName, index)}{option.available ? '' : ' (unavailable on this device)'}
         </option>)}
       </select>
     </label>

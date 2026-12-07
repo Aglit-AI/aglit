@@ -1,4 +1,5 @@
 import { useAgentSettingsDeviceId } from './agent-settings-action';
+import { modelAccountDisplayName } from '../../config/modelAccountPrivacy';
 import { modelProxyAction as executeModelProxyAction } from '../setup/model-proxy-action';
 import { CustomerProviderModelSelection } from '../../../../host-setup-shared/src/ui/CustomerProviderModelSelection';
 import { ExistingModelsLoginLink } from './ExistingModelsLoginLink';
@@ -115,7 +116,7 @@ export function MobileProviderAccountSettings({ employeeId, startWithLocalAccoun
           const value = await readCatalog(true, id); if (alive.current) setCatalog(value);
         }); }}>
         <option value="" disabled>Choose an account</option>
-        {accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
+        {accounts.map((account, index: number) => <option key={account.id} value={account.id}>{modelAccountDisplayName(account.name, index)}</option>)}
       </select>
     </label> : <>
     {localAccountControls && state && state.accounts && state.accounts.length > 0 && <label className="block space-y-2 text-sm font-medium">Account
@@ -127,7 +128,7 @@ export function MobileProviderAccountSettings({ employeeId, startWithLocalAccoun
           await loadLocal(state.account.provider);
         }); }}>
         <option value="" disabled>Choose an account</option>
-        {state.accounts.map(account => <option key={account.id} value={account.id}>{account.label}</option>)}
+        {state.accounts.map((account, index) => <option key={account.id} value={account.id}>{modelAccountDisplayName(account.label, index)}</option>)}
       </select>
     </label>}
     {!localAccountControls && <p className="text-sm text-neutral-500">Save a local model to manage this phone’s provider accounts.</p>}

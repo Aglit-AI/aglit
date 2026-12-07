@@ -1,4 +1,5 @@
 import { useAgentSettingsDeviceId } from './agent-settings-action';
+import { modelAccountDisplayName } from '../../config/modelAccountPrivacy';
 import { modelProxyAction as executeModelProxyAction } from '../setup/model-proxy-action';
 import { customerOAuthUnsupportedProviders } from '../../../../host-setup-shared/src/contracts/customer-oauth-account';
 import { CustomerProviderModelSelection } from '../../../../host-setup-shared/src/ui/CustomerProviderModelSelection';
@@ -167,9 +168,9 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
         <option value="" disabled>Select an account</option>
         {[...new Map([...(account ? [account] : []), ...accountOptions].map(value => [value.id, value])).values()]
           .filter(value => value.models.some(model => model.provider === provider))
-          .map(value => <option key={value.id} value={value.id}>{isAccountPool(value)
-            ? `Model Account Pool${providerPools.length > 1 ? ` · ${value.name}` : ''}`
-            : value.name}</option>)}
+          .map((value, index) => <option key={value.id} value={value.id}>{isAccountPool(value)
+            ? `Model Account Pool${providerPools.length > 1 ? ` · ${modelAccountDisplayName(value.name, index)}` : ''}`
+            : modelAccountDisplayName(value.name, index)}</option>)}
       </select>
     </label>
     {!addingApiKey && account?.available && account.native_voice === true && account.models.some(value => value.provider === provider) &&
