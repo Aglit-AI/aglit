@@ -50,9 +50,12 @@ export const taskLoadRecheckInterval = (
   if (status !== 'error') return false;
   if (isTransientTaskLoadError(error)) return TASK_LOAD_RECHECK_MS;
   if (!isEmployeeConnectionError(error)) return false;
-  const { httpStatus, status: transportStatus } = (error ?? {}) as { httpStatus?: number; status?: number };
-  const authStatus = transportStatus ?? httpStatus;
-  return authStatus === 401 || authStatus === 403 ? TASK_LOAD_PAIRING_RECHECK_MS : TASK_LOAD_RECHECK_MS;
+  // Only a computer that asks to be paired is rechecked slowly. A bare 401/403 is usually the
+  // remote session still being established, which settles within seconds.
+  const { code, message } = (error ?? {}) as { code?: string; message?: string };
+  const pairing = ['device_pairing_required', 'MOBILE_DEVICE_VERIFICATION_REQUIRED'].includes(code ?? '') ||
+    /\b(?:pair|verify|connect) this computer\b/i.test(message ?? '');
+  return pairing ? TASK_LOAD_PAIRING_RECHECK_MS : TASK_LOAD_RECHECK_MS;
 };
 
 export const taskLoadRecovery = {
