@@ -23,10 +23,32 @@ type Outgoing = {
   id: string; remoteId: string; directory: string; sequence: number; busy: boolean; touched: number;
   stream: Duplex; disconnected(): boolean; assertCurrent(): Promise<unknown>; stopHeartbeat(): void;
   request(operation: 'closeSshTunnel', body: unknown): Promise<Response>;
+  authorizedAt: number; idleRounds: number;
 };
 type RegistrationCheck = { scope: string; expires: number; devices: Promise<ReadonlySet<string>> };
 const RETRYABLE_REGISTRATION_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
-const REGISTRATION_GRACE_MS = 60_000;
+// A recent successful inventory stays authoritative while a refresh is slow or
+// fails transiently. A refresh that completes without the device revokes at once.
+// At 60 s, ten concurrent chat tunnels on a loaded Mike all queued behind one
+// timed-out account read and dropped together (2026-12-07).
+const REGISTRATION_GRACE_MS = 5 * 60_000;
+// Each wire exchange used to re-read the owner, settings and registration twice.
+// The ProxyCommand polls continuously, so ten tunnels made hundreds of these
+// checks a second and starved the main process. Recheck at most this often per
+// tunnel; the destination independently re-authorizes its end every second.
+const EXCHANGE_AUTHORIZATION_MS = 2_000;
+// An idle tunnel (no input, no output last round) waits this long for output
+// instead of returning at once, so a quiet session costs ~1 exchange a second.
+const IDLE_EXCHANGE_WAIT_MS = 1_000;
+const ACTIVE_EXCHANGE_WAIT_MS = 40;
+function waitForReadable(stream: Duplex, ms: number) {
+  if (stream.readableLength || stream.destroyed || stream.readableEnded) return Promise.resolve();
+  return new Promise<void>(resolve => {
+    const done = () => { clearTimeout(timer); for (const event of ['readable', 'end', 'close', 'error']) stream.off(event, done); resolve(); };
+    const timer = setTimeout(done, ms);
+    for (const event of ['readable', 'end', 'close', 'error']) stream.once(event, done);
+  });
+}
 
 export class SshTunnelService {
   private readonly incoming: SshTunnelStreams;
@@ -42,7 +64,8 @@ export class SshTunnelService {
         .map(session => JSON.stringify([session.userEmail, session.sessionId])))));
 
     const timer = setInterval(() => {
-      for (const value of this.outgoing.values()) if (Date.now() - value.touched > 30_000) void this.closeOutgoing(value.id);
+      // An exchange in progress is not idle, however long a slow check takes.
+      for (const value of this.outgoing.values()) if (!value.busy && Date.now() - value.touched > 30_000) void this.closeOutgoing(value.id);
     }, 1000); timer.unref();
   }
   private async owner() {
@@ -315,11 +338,13 @@ export class SshTunnelService {
       socket = connection.socket;
       const stream = connection.stream;
       stream.on('error', () => { /* Report connection failure on the next native read. */ });
-      let alive = true;
-      socket.on('pong', () => { alive = true; });
-      heartbeat = setInterval(() => { if (!alive) { socket!.terminate(); return; } alive = false; if (socket!.readyState === 1) socket!.ping(); }, 15000); heartbeat.unref();
+      // A busy relay or source can answer one ping late. Two missed pongs (30 s)
+      // mean the relay is gone; OpenSSH keepalives cover a dead destination.
+      let missed = 0;
+      socket.on('pong', () => { missed = 0; });
+      heartbeat = setInterval(() => { if (missed >= 2) { socket!.terminate(); return; } missed++; if (socket!.readyState === 1) socket!.ping(); }, 15000); heartbeat.unref();
       this.outgoing.set(id, { id, remoteId, directory, sequence: 0, busy: false, touched: Date.now(), request, stream, disconnected: () => socket!.readyState === 3,
-        assertCurrent: () => identity(true), stopHeartbeat: () => clearInterval(heartbeat) });
+        assertCurrent: () => identity(true), stopHeartbeat: () => clearInterval(heartbeat), authorizedAt: Date.now(), idleRounds: 0 });
       return { tunnel_id: id, username: result.username, host, identity_file: identityFile, known_hosts_file: knownHostsFile, ...(projectMount ? { project_mount: projectMount } : {}) };
     } catch (error) {
       clearInterval(heartbeat); socket?.terminate();
@@ -332,18 +357,24 @@ export class SshTunnelService {
   async exchangeOutgoing(input: { tunnel_id: string; sequence: number; data: string; eof: boolean }) {
     const entry = this.outgoing.get(input.tunnel_id);
     if (!entry || entry.busy || entry.sequence !== input.sequence) throw Error('SSH source tunnel unavailable or out of sequence');
-    entry.busy = true;
+    entry.busy = true; entry.touched = Date.now();
     try {
-      await entry.assertCurrent();
+      const authorize = async () => {
+        if (Date.now() - entry.authorizedAt < EXCHANGE_AUTHORIZATION_MS) return;
+        await entry.assertCurrent(); entry.authorizedAt = Date.now();
+      };
+      await authorize();
       const bytes = Buffer.from(input.data, 'base64');
       if (bytes.length > 16384 || bytes.toString('base64') !== input.data) throw Error('Invalid SSH input');
       if (bytes.length) await new Promise<void>((resolve, reject) => entry.stream.write(bytes, error => error ? reject(error) : resolve()));
       if (input.eof && !entry.stream.writableEnded) entry.stream.end();
-      if (!bytes.length && !entry.stream.readableLength && !entry.stream.destroyed && !entry.stream.readableEnded)
-        await new Promise(resolve => setTimeout(resolve, 40));
-      await entry.assertCurrent();
+      // Wait briefly while bytes are flowing; once a round passed with nothing
+      // either way, hold the request until output arrives (long poll).
+      if (!bytes.length) await waitForReadable(entry.stream, entry.idleRounds ? IDLE_EXCHANGE_WAIT_MS : ACTIVE_EXCHANGE_WAIT_MS);
+      await authorize();
       const bytesRead = Math.min(16384, entry.stream.readableLength);
       const output: Buffer = bytesRead ? entry.stream.read(bytesRead) : Buffer.alloc(0);
+      entry.idleRounds = bytes.length || output.length ? 0 : entry.idleRounds + 1;
       const result = { sequence: input.sequence, data: output.toString('base64'), closed: (entry.disconnected() || entry.stream.destroyed || entry.stream.readableEnded) && !entry.stream.readableLength };
       entry.sequence++; entry.touched = Date.now();
       if (result.closed) await this.closeOutgoing(entry.id);

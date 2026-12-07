@@ -363,7 +363,16 @@ async function managementCommand(configPath, control, command, argument, values,
     const sourceSessionLabel = sessionId || values._forwardedSourceSessionId;
     if (target !== employee) {
       if (process.env.AGLIT_CLI_CHAT_LOCAL_ONLY === '1') throw Error('The selected device does not own that employee.');
-      const device = await resolveEmployeeDevice(call,configPath,target);
+      const inventory = await control('ssh-discover');
+      const platformOf = device => inventory.devices?.find(row => row.device_id === device)?.platform;
+      // A live roster reads every enrolled computer. Ten delegated reads at once
+      // made seventy private requests before any SSH opened and timed out together
+      // on Mike (2026-12-07). Route to the computer that last had the employee when
+      // the account still lists it; that computer refuses an employee it no longer
+      // owns before reading or sending anything, and the live roster decides then.
+      const known = readKnownEmployees(configPath)[target]?.deviceId;
+      const cached = typeof known === 'string' && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(known) && platformOf(known) ? known : undefined;
+      let device = cached ?? await resolveEmployeeDevice(call,configPath,target);
       const {name} = require('./environment.cjs').current();
       const launcher = name === 'production' ? 'aglit' : 'aglit-'+name;
       const remote = ['chats',command.slice(6),...(argument ? [argument] : []),'--employee',target];
@@ -377,27 +386,37 @@ async function managementCommand(configPath, control, command, argument, values,
       if (values.chat) remote.push('--chat',values.chat);
       if (values.limit) remote.push('--limit',values.limit);
       if (values.json) remote.push('--json');
-      const inventory = await control('ssh-discover');
-      const platform = inventory.devices?.find(row => row.device_id === device)?.platform;
       const args = ' --environment '+name+' '+remote.join(' ');
-      let shell;
-      if (['win','win32','windows'].includes(platform)) {
-        shell = 'cmd.exe /d /s /c "set AGLIT_CLI_CHAT_LOCAL_ONLY=1&&'+launcher+'.cmd'+args+'"';
-      } else if (['mac','macos','darwin','linux'].includes(platform)) {
-        shell = 'PATH="$HOME/.local/bin:$PATH"; AGLIT_CLI_CHAT_LOCAL_ONLY=1 '+launcher+args;
-      } else {
+      const shellFor = device => {
+        const platform = platformOf(device);
+        if (['win','win32','windows'].includes(platform))
+          return 'cmd.exe /d /s /c "set AGLIT_CLI_CHAT_LOCAL_ONLY=1&&'+launcher+'.cmd'+args+'"';
+        if (['mac','macos','darwin','linux'].includes(platform))
+          return 'PATH="$HOME/.local/bin:$PATH"; AGLIT_CLI_CHAT_LOCAL_ONLY=1 '+launcher+args;
         throw Error('Cannot determine the selected computer’s SSH platform. Check aglit ssh list.');
-      }
+      };
       if (sending) process.stderr.write('Chat request '+messageId+'\n');
-      const forward = () => require('./ssh.cjs').sshCommand(control,device,{command:shell},question,sending ? require('./forwarded-chat-message.cjs').encodeForwardedChatMessage(message,sourceSessionLabel) : undefined);
+      const forward = () => require('./ssh.cjs').sshCommand(control,device,{command:shellFor(device)},question,sending ? require('./forwarded-chat-message.cjs').encodeForwardedChatMessage(message,sourceSessionLabel) : undefined);
       // A thrown error means the private connection never opened, so nothing ran on
       // the other computer and nothing was sent. Open it once more; a command that
       // ran and failed reports through its exit code instead and is not repeated.
-      await forward().catch(async error => {
+      const attempt = () => forward().catch(async error => {
         if (/Remote Access code|security code|macOS client/.test(error?.message ?? '')) throw error;
         await new Promise(resolve => setTimeout(resolve,2000));
         return forward();
       });
+      const result = await attempt().catch(async error => {
+        if (!cached || /Remote Access code|security code|macOS client/.test(error?.message ?? '')) throw error;
+        return {failed:error};
+      });
+      if (cached && (result?.failed || result?.exit_code !== 0)) {
+        // The remembered computer was unreachable or refused. Only a live roster
+        // that places the employee elsewhere justifies running the command again.
+        const live = await resolveEmployeeDevice(call,configPath,target).catch(error => { throw result?.failed ?? error; });
+        if (live === cached) { if (result?.failed) throw result.failed; return {forwarded:true}; }
+        device = live; process.exitCode = 0;
+        await attempt();
+      }
       return {forwarded:true};
     }
     if (command === 'chats-wait') return values.any
