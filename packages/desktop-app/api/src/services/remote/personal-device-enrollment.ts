@@ -96,7 +96,7 @@ export async function readEnrolledAccountDevices(storage: FileStorageManager, si
   return devices;
 }
 
-/** Only enabled native keys enrolled on this account's Personal team. No browser
+/** Only enabled native keys owned by this account and assigned to the same team. No browser
  * key, provider endpoint, workspace assignment or claimed employee establishes trust. */
 export async function personalDeviceEnrollmentTeam(storage: FileStorageManager, deviceId: string,
   devices?: readonly EnrolledAccountDevice[]): Promise<EnrollmentTeam | null> {
@@ -108,11 +108,11 @@ export async function personalDeviceEnrollmentTeam(storage: FileStorageManager, 
     enrolled = await readEnrolledAccountDevices(storage, undefined, { refreshOnce: true, view: 'enrollment' });
     own = enrolled.find(device => device.deviceId === deviceId);
   }
-  if (!own || own.employeeTeam?.kind !== 'personal') return null;
+  if (own?.owned !== true || !own.employeeTeam) return null;
   if (!own.publicKey || own.publicKeyFingerprint !== identity.fingerprint) throw Error('Original enrolled computer identity changed');
   const teamId = own.employeeTeam.id;
-  if (!teamId) throw Error('Personal enrollment team unavailable');
-  const computers = enrolled.filter(device => device.employeeTeam?.id === teamId && device.employeeTeam.kind === 'personal' &&
+  if (!teamId) throw Error('Account enrollment team unavailable');
+  const computers = enrolled.filter(device => device.owned === true && device.employeeTeam?.id === teamId &&
       typeof device.publicKey === 'string' && typeof device.publicKeyFingerprint === 'string')
     .map(device => {
       if (!device.publicKey) throw Error('Enrolled private device key unavailable');
@@ -123,7 +123,7 @@ export async function personalDeviceEnrollmentTeam(storage: FileStorageManager, 
       return {deviceId: device.deviceId, publicKey: key.export({type:'spki',format:'pem'}).toString()};
     });
   if (computers.length > 50 || new Set(computers.map(device => device.deviceId)).size !== computers.length)
-    throw Error('Invalid personal enrollment roster');
+    throw Error('Invalid account enrollment roster');
   const owner = await currentModelOwner(storage);
   return {teamId, account: owner.email, computers};
 }
