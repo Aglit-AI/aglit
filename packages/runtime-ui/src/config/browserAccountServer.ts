@@ -19,25 +19,27 @@ function session(origin:string):NativeAccountSession|null{
 export function browserAccountServerHeaders(origin:string):Record<string,string>{
  if(browserAccountServerOrigin()!==origin)throw Error('Account server changed.');const value=session(origin);return value?{'x-aglit-public-chat-session':value.sessionId,'X-AGLIT-CSRF':value.csrfToken}:{};
 }
-function canRestoreBrowserSession(origin: string): boolean {
- const page = window.location.origin;
- return origin.startsWith('https:') && (page === origin ||
+function browserSessionRestoreOrigin(origin: string, page: string): string | null {
+ if (!origin.startsWith('https:')) return null;
+ return page === origin ||
   origin === 'https://staging.aglit.ai' && page === 'https://console.staging.aglit.ai' ||
-  origin === 'https://dev.aglit.ai' && page === 'https://console.dev.aglit.ai');
+  origin === 'https://dev.aglit.ai' && page === 'https://console.dev.aglit.ai' ? page : null;
 }
 
 let restoreEpoch = 0;
 let restoreAttempt: {revision:string; retryAt:number; result:Promise<NativeAccountSession|null>} | undefined;
 async function restoreBrowserSession(origin: string): Promise<NativeAccountSession | null> {
  const existing = session(origin);
- if (existing || !canRestoreBrowserSession(origin)) return existing;
+ if (existing) return existing;
+ const restoreOrigin = browserSessionRestoreOrigin(origin, window.location.origin);
+ if (!restoreOrigin) return null;
  const selected = browserAccountServerSelection();
  if (selected.origin !== origin) return null;
  if (restoreAttempt?.revision === selected.revision && restoreAttempt.retryAt > Date.now()) return restoreAttempt.result;
  const epoch = restoreEpoch;
  const result = (async () => {
   try {
-   const response = await fetch(new URL('/auth/native/browser-session', origin), {
+   const response = await fetch(new URL('/auth/native/browser-session', restoreOrigin), {
     method:'POST', credentials:'include', cache:'no-store', redirect:'error', signal:AbortSignal.timeout(8000)
    });
    if (!response.ok) return null;
