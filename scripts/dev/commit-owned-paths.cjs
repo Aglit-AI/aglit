@@ -22,11 +22,11 @@ const os = require('node:os');
 const path = require('node:path');
 const { ZERO, createGit, repoRoot, diskState, writeIndexInfo,
   recordPublications, waitForLock } = require('./git-shared-checkout.cjs');
-const { checkGuide, template } = require('./commit-guide.cjs');
+const { checkGuide, commitTaskId, template } = require('./commit-guide.cjs');
 const { withSessionTrailers } = require('./session-trailer.cjs');
 
 function parseArgs(argv) {
-  const opts = { remote: 'origin', branch: null, base: null, content: {}, message: null, dryRun: false, guide: true, leaseId: null, paths: [] };
+  const opts = { remote: 'origin', branch: null, base: null, content: {}, message: null, taskId: undefined, dryRun: false, guide: true, leaseId: null, paths: [] };
   let i = 0;
   for (; i < argv.length; i++) {
     const arg = argv[i];
@@ -40,6 +40,7 @@ function parseArgs(argv) {
       if (split < 1 || split === value.length - 1) throw Error('--content needs <path>=<source-file>');
       opts.content[value.slice(0, split)] = path.resolve(value.slice(split + 1));
     }
+    else if (arg === '--task-id') opts.taskId = commitTaskId('', argv[++i] ?? '');
     else if (arg === '-m') opts.message = argv[++i];
     else if (arg === '-F') opts.message = fs.readFileSync(argv[++i], 'utf8');
     else if (arg === '--dry-run') opts.dryRun = true;
@@ -53,7 +54,7 @@ function parseArgs(argv) {
   if (!opts.message?.trim()) throw Error('A commit message (-m or -F) is required');
   if (!opts.paths.length) throw Error('List the owned paths after --');
   // commit-tree runs no hooks: link the commit to this chat here (Chat-Session-Id etc.).
-  opts.message = withSessionTrailers(opts.message);
+  opts.message = withSessionTrailers(opts.message, { ...process.env, AGLIT_TASK_ID: opts.taskId ?? process.env.AGLIT_TASK_ID });
   if (opts.guide) {
     const { problems, warnings } = checkGuide(opts.message, opts.paths);
     for (const warning of warnings) console.log(`  guide: ${warning}`);

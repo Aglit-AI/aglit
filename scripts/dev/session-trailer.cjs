@@ -27,6 +27,7 @@
 // Override for one command: AGLIT_ALLOW_NO_SESSION_TRAILER=1
 const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
+const { commitTaskId } = require('./commit-guide.cjs');
 
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,199}$/;
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -52,6 +53,10 @@ function sessionTrailers(message, env = process.env) {
   const claude = clean(env.CLAUDE_CODE_SESSION_ID);
   if (claude && !CLAUDE.test(text)) trailers.push(['Claude-Session-Id', claude]);
   if (session && !/^Aglit-Chat-Id[ \t]*:/im.test(text)) trailers.push(['Aglit-Chat-Id', session]);
+  if (!/^Aglit-Task-Id[ \t]*:/im.test(text)) {
+    const taskId = commitTaskId(text, env.AGLIT_TASK_ID || undefined);
+    if (taskId) trailers.push(['Aglit-Task-Id', taskId]);
+  }
   return trailers;
 }
 

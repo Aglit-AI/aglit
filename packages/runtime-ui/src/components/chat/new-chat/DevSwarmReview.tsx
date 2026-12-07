@@ -12,6 +12,7 @@ import { SplitDiffPreview } from '../live-stream/SplitDiffPreview';
 import { GuideHostProvider, type GuideDiffRendererProps } from './plannotator/host';
 import type { DiffFile } from './plannotator/types';
 import { plannotatorTheme } from './plannotator-theme';
+import { ReviewTaskProof, useReviewTaskProofIndex, type ReviewProofCommit } from './ReviewTaskProof';
 import { ReviewChatProgress, type ProjectChatRequest, type ReviewChatStarted } from './ReviewChatProgress';
 
 const GuideView = lazy(() => import('./plannotator/GuideView').then(module => ({ default: module.GuideView })));
@@ -86,11 +87,17 @@ import.meta.hot?.dispose(() => reviewCache.dispose());
 const reviewKey = (value: { employeeId: string; deviceId?: string; teamId?: string; path: string; revision: string }) =>
   JSON.stringify([value.employeeId, value.deviceId ?? '', value.teamId ?? '', value.path, value.revision]);
 
+type ReviewCommit = ReviewProofCommit & {
+  is_merge?: boolean;
+  comment_url?: string;
+  proofs: { url: string; kind: 'image' | 'video'; title: string }[];
+};
+type ReviewGuide = { title: string; overview: string; files: { path: string; commit: string; summary?: string }[] }[];
 type Review = NonNullable<Awaited<ReturnType<typeof loadReview>>>['review'] & {
   base?: string;
   base_branch?: string;
   integration_branch?: string;
-  guide?: { title: string; overview: string; files: { path: string; commit: string; summary?: string }[] }[];
+  guide?: ReviewGuide;
 };
 
 type FeedbackScope = ReviewTarget & {
@@ -275,7 +282,10 @@ function PlannotatorDiff({ files, mountCollapsed, fileScrollTarget, onFileCollap
   </details>;
 }
 
-function PublishedGuide({ review, feedback, onDemonstrate }: Pick<Props, 'onDemonstrate'> & { review: Review; feedback?: FeedbackScope }) {
+function PublishedGuide({ review, feedback, onDemonstrate, proofIndex, proofDeviceId }: Pick<Props, 'onDemonstrate'> & {
+  review: Review; feedback?: FeedbackScope;
+  proofIndex: ReturnType<typeof useReviewTaskProofIndex>; proofDeviceId?: string;
+}) {
   const [starting, setStarting] = useState<number>();
   const [demos, setDemos] = useState<Record<number, { request?: ProjectChatRequest; error?: string }>>({});
   const demonstrate = async (feature: NonNullable<Review['guide']>[number], index: number, retry = false) => {
@@ -316,21 +326,23 @@ function PublishedGuide({ review, feedback, onDemonstrate }: Pick<Props, 'onDemo
     flushFiles: true,
     renderProse: (text: string) => <GuideMarkdown text={text} />,
     getDiffRendererProps: () => ({ feedback }),
-    renderSectionAction: onDemonstrate ? (index: number) => {
+    renderSectionAction: (index: number) => {
       const feature = review.guide?.[index];
       if (!feature) return null;
+      const commits = review.commits.filter(commit => feature.files.some(file => file.commit === commit.sha));
       const mine = demos[index];
       return <div className="min-w-0 space-y-2">
-        {!mine?.request && <button type="button" disabled={starting !== undefined} aria-label={`Demonstrate ${feature.title}`} onClick={() => void demonstrate(feature, index)}
+        <ReviewTaskProof commits={commits} index={proofIndex} deviceId={proofDeviceId} />
+        {onDemonstrate && !mine?.request && <button type="button" disabled={starting !== undefined} aria-label={`Demonstrate ${feature.title}`} onClick={() => void demonstrate(feature, index)}
           className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-[var(--aglit-color-border)] px-3 text-sm font-medium hover:enabled:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50">
           <Play size={14} className={starting === index ? 'animate-pulse' : undefined} aria-hidden="true" />{starting === index ? 'Starting…' : 'Demonstrate'}</button>}
         {mine?.request && <ReviewChatProgress key={mine.request.requestId} {...mine.request} kind="demonstration"
           onRetry={starting === undefined ? () => void demonstrate(feature, index, true) : undefined} />}
         {mine?.error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{mine.error}</p>}
       </div>;
-    } : undefined,
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [review.files, review.guide, feedback, onDemonstrate, demos, starting]);
+  }), [review.files, review.guide, review.commits, feedback, onDemonstrate, demos, starting, proofIndex, proofDeviceId]);
 
   const regroupRequest = async () => {
     const request = [
@@ -446,13 +458,17 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
     ? { ...current.target, number: review.number, base: review.base, head: review.head }
     : undefined;
   const pending = !review && !error && !unavailable;
-  const selectedIndex = review?.commits.findIndex(commit => commit.sha === revision) ?? -1;
-  const commits = review?.commits.slice(Math.max(0, selectedIndex)) ?? [];
-  const isMergeCommit = (commit: Review['commits'][number]) => 'is_merge' in commit && commit.is_merge === true;
+  const allCommits: ReviewCommit[] = review?.commits ?? [];
+  const selectedIndex = allCommits.findIndex(commit => commit.sha === revision);
+  const commits = allCommits.slice(Math.max(0, selectedIndex));
+  const isMergeCommit = (commit: ReviewCommit) => commit.is_merge === true;
   const featureCommits = commits.filter(commit => !isMergeCommit(commit));
+  const proofScope = current?.target ?? { employeeId, deviceId };
+  const repository = review?.url.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\//)?.[1];
+  const proofIndex = useReviewTaskProofIndex(proofScope, local ? [] : featureCommits, repository);
   const mergeCommits = commits.filter(isMergeCommit);
   const filesByPath = new Map(review?.files.map(file => [file.path, file]));
-  const guide = review?.guide ?? [];
+  const guide: ReviewGuide = review?.guide ?? [];
   const guidedFiles = new Set(guide.flatMap(chapter => chapter.files.map(file => file.path)));
   const ungroupedFiles = review?.files.filter(file => !guidedFiles.has(file.path)) ?? [];
   const endpoints = current ? [
@@ -536,13 +552,14 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
             {embedded && !local && review.files.length > 0 && feedback && <p className="text-xs text-[var(--aglit-color-secondary)]">
               Open a file and use the comment icon next to an added line to send feedback to its publishing chat.</p>}
             {embedded && !local && !guide.length && ungroupedFiles.length > 0 && <p className="text-sm text-[var(--aglit-color-secondary)]">No feature chapters were published for this range. Files are still available below.</p>}
-            {embedded && !local && review.files.length > 0 && <PublishedGuide review={review} feedback={feedback} onDemonstrate={props.onDemonstrate} />}
+            {embedded && !local && review.files.length > 0 && <PublishedGuide review={review} feedback={feedback} onDemonstrate={props.onDemonstrate} proofIndex={proofIndex} proofDeviceId={proofScope.deviceId} />}
             {local && (embedded ? <LocalChangeGroups files={review.files} />
               : <div className="divide-y divide-neutral-200">{review.files.map(file => <FileDiff key={file.path} file={file} local />)}</div>)}
             {!embedded && guide.map(chapter => <article key={chapter.title + chapter.files[0]?.path} className="rounded-lg border border-[var(--aglit-color-border)]">
               <div className="space-y-3 border-b border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] p-4">
                 <h4 className="text-base font-semibold">{chapter.title}</h4>
                 {chapter.overview && <GuideMarkdown text={chapter.overview} />}
+                {!local && <ReviewTaskProof commits={featureCommits.filter(commit => chapter.files.some(file => file.commit === commit.sha))} index={proofIndex} deviceId={proofScope.deviceId} />}
               </div>
               <div className="divide-y divide-neutral-200">
                 {chapter.files.map(entry => {
@@ -565,9 +582,9 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
               <p className="break-words font-semibold">{commit.title}</p>
               <p className="flex flex-wrap gap-x-2 text-[var(--aglit-color-secondary)]">
                 <code>{commit.sha.slice(0, 7)}</code>
-                {commit.chat_url && <a href={commit.chat_url} target="_blank" rel="noreferrer" className="underline">Open chat</a>}
                 {commit.comment_url && <a href={commit.comment_url} target="_blank" rel="noreferrer" className="underline">PR comment</a>}
               </p>
+              {!isMergeCommit(commit) && <ReviewTaskProof commits={[commit]} index={proofIndex} deviceId={proofScope.deviceId} hasExtraProof={commit.proofs.length > 0} />}
               {commit.proofs.length > 0 && <ul aria-label="Todo proof" className="flex flex-wrap gap-2">
                 {commit.proofs.map(proof => <li key={proof.url}>
                   <button type="button" title={proof.title}

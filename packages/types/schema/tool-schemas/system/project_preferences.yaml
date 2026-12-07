@@ -331,6 +331,8 @@ $defs:
                 title: {type: string}
                 date: {type: string}
                 is_merge: {type: boolean}
+                task_id: {type: string}
+                session_id: {type: string}
                 chat_url: {type: string}
                 comment_url: {type: string}
                 proofs:

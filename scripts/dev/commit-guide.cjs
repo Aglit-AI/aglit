@@ -22,7 +22,19 @@
 // Used by commit-owned-paths.cjs and scripts/git-hooks/commit-msg.
 const fs = require('node:fs');
 
-const TRAILER = /^(?:Codex-Thread-Id|Chat-Session-Id|Claude-Session-Id|Co-Authored-By|Signed-off-by): /m;
+const TRAILER = /^(?:Aglit-Task-Id|Aglit-Chat-Id|Codex-Thread-Id|Chat-Session-Id|Claude-Session-Id|Co-Authored-By|Signed-off-by): /m;
+const TICKET_ID = /^[A-Z][A-Z0-9]*-[0-9]+$/;
+const TASK_UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+function commitTaskId(message, taskId) {
+  if (taskId !== undefined) {
+    if (!TICKET_ID.test(taskId) && !TASK_UUID.test(taskId)) throw Error('Expected a task ID or public ticket ID.');
+    return taskId;
+  }
+  const subject = String(message).split(/\r?\n/, 1)[0];
+  const ticket = /^\[([^\]]+)\]/.exec(subject)?.[1];
+  return ticket && TICKET_ID.test(ticket) ? ticket : undefined;
+}
 
 function parseGuide(message) {
   // Drop git comment lines, but keep `## key | Title` chapter headings.
@@ -74,7 +86,7 @@ function checkGuide(message, paths = []) {
   return { problems, warnings };
 }
 
-module.exports = { parseGuide, checkGuide, template };
+module.exports = { parseGuide, checkGuide, template, commitTaskId };
 
 if (require.main === module) {
   const argv = process.argv.slice(2);
