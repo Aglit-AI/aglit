@@ -70,6 +70,9 @@ export function MovableNewChatGroup({ children }: { children: React.ReactNode })
     const element = root.current;
     const frame = element?.closest('.aglit-new-chat-desktop-frame');
     if (!element || !(frame instanceof HTMLElement)) return;
+    // The remembered spot is applied once; after that the group stays where it is and
+    // moves only to stay on screen or to get out from under a windowed chat.
+    let placed = false;
     const measure = () => {
       if (drag.current) return;
       const rect = element.getBoundingClientRect();
@@ -86,10 +89,11 @@ export function MovableNewChatGroup({ children }: { children: React.ReactNode })
       bounds.current = movable ? next : null;
       box.current = movable ? { left, top, width: rect.width, height: rect.height } : null;
       const saved = position.current;
-      const point = !movable ? { x: 0, y: 0 } : settle(saved ? {
+      const point = !movable ? { x: 0, y: 0 } : settle(placed ? offset.current : saved ? {
         x: next.minX + saved.x * (next.maxX - next.minX),
         y: next.minY + saved.y * (next.maxY - next.minY),
       } : { x: 0, y: 0 }, next);
+      placed = movable;
       offset.current = point;
       setPlacement(current =>
         current.x === point.x && current.y === point.y && current.movable === movable ? current : { ...point, movable });
