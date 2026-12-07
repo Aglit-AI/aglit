@@ -66,6 +66,18 @@ sequenceDiagram
 
 The browser route does not own publisher lifecycle. Route transitions only transfer presentation ownership between the expanded route and compact dock while the persistent viewer handoff preserves the media object. Production and local development use the same chat, stream, and transition components; only their control-plane host differs.
 
+## Viewer signaling and media lifetime
+
+The viewer's WebRTC signaling subscription can reconnect without starting a new
+viewer session. Closing its server-sent events response stops the 15-second
+heartbeat and unsubscribes from session changes; it does not delete the viewer
+session. A closed signaling response alone does not show that the media
+connection failed or that the host stopped encoding.
+
+To verify teardown, measure active host encoders before and after closing the
+viewer tab and after independently cutting media transport. Check that a brief
+signaling interruption can still recover without ending a healthy viewer.
+
 ## Authenticated browser discovery
 
 Browser publisher discovery uses `fetch` with the public auth headers and explicit
