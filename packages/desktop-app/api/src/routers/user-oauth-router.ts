@@ -35,6 +35,7 @@ import {
   normalizePublicApiRefreshProvider,
 } from '../utils/public-api-client';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { isDesktopRendererRequest } from '../utils/desktop-renderer-request';
 import { getInternalAdminEmail, isInternalAdminEmail } from '../utils/internal-admin';
 
 // Cache for validated access tokens to avoid repeated Google API calls
@@ -4006,6 +4007,24 @@ export function createUserOAuthRouter(
         return res.status(501).json({
           error: 'Google token refresh must be performed by the public API',
         });
+      },
+    },
+    {
+      path: '/team-invitations',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        if (!isDesktopRendererRequest(req)) {
+          return res.status(403).json({ error: 'Original Desktop renderer required' });
+        }
+        try {
+          const result = await userOAuthRouter['requestAuthenticatedPublicApi'](
+            '/companies/me/team-invitations',
+            {}
+          );
+          return res.status(result.status).json(result.payload);
+        } catch {
+          return res.status(502).json({ error: 'Team invitations could not be loaded' });
+        }
       },
     },
     {

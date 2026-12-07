@@ -1,5 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
+import type { PublicApiRouteOutput } from '@aglit-ai/public-api-client';
+import { isElectronDesktopContext } from '../config/electron-desktop-context';
 import { createDesktopPublicApiClient } from '../lib/publicApiClient';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 
@@ -26,7 +28,12 @@ export function useTeamInvitations(onAccepted?: () => void) {
     enabled: Boolean(account),
     retry: false,
     queryFn: async ({ signal }) => {
-      const result = await client.invoke('/companies/me/team-invitations', {}, { signal });
+      const desktop = isElectronDesktopContext() ? window.electronAPI : undefined;
+      signal.throwIfAborted();
+      const result: PublicApiRouteOutput<'/companies/me/team-invitations'> = desktop?.invoke
+        ? await desktop.invoke('api', { method: 'GET', path: '/oauth/team-invitations' })
+        : await client.invoke('/companies/me/team-invitations', {}, { signal });
+      signal.throwIfAborted();
       return result.invitations.filter(invitation => invitation.status === 'pending');
     },
   });
