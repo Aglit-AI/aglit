@@ -5166,9 +5166,10 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     // An expanded chat replaces the composer; beside a visible stream the floating
     // Ask Oncall / Chat / Collapse Chats buttons sit next to the stream's expand button.
     !rightChatPanelOpen;
-  // Shown over any visible stream on the desktop layout, with or without a chat expanded.
+  // Shown over any visible stream on the desktop layout, expanded or not, with or without a
+  // chat expanded. Expanded streams put Collapse and Annotate in this group too.
   const showStreamChatWorkspaceActions =
-    hasVisibleStreamSurface && !fullscreenLiveStreamId && !isRemoteLaunchedDesktopView;
+    hasVisibleStreamSurface && !isRemoteLaunchedDesktopView;
   React.useEffect(() => {
     if (!activeChatSessionId || routeView !== 'chat' || isMobileEmbeddedNewChat) return;
     const frame = window.requestAnimationFrame(() => {
