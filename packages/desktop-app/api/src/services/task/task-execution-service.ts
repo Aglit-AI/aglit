@@ -4113,6 +4113,41 @@ export class TaskExecutionService {
     };
   }
 
+  private async hasLivePausedTaskQuestion(
+    task: Task,
+    run: DurableTaskRun,
+    employeeId: string,
+    sessionId: string
+  ): Promise<boolean> {
+    if ((task.status !== 'paused' && task.status !== 'active') || isDurableWaitPause(task, run)) return false;
+    const sessionPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId);
+    const findOwner = () => {
+      const owners = getResidentProviderInvocations('runtime').filter(owner => owner.sessionId === sessionId);
+      if (owners.length !== 1) return null;
+      const owner = owners[0];
+      return owner.employeeId === employeeId && owner.taskId === task.id && owner.sessionPath === sessionPath &&
+        owner.provider === 'codex' && owner.pausedByUser !== true && owner.finalized !== true &&
+        owner.prewarm !== true && owner.hiddenUntilUserMessage !== true &&
+        (owner.status === 'active' || (owner.status === 'stopped' && owner.awaitingUserMessage === true))
+        ? owner : null;
+    };
+    const owner = findOwner();
+    if (!owner) return false;
+    try {
+      const config = JSON.parse(await fs.promises.readFile(path.join(sessionPath, 'session-config.json'), 'utf8'));
+      if (config.employeeId !== employeeId || config.taskId !== task.id || config.taskRunId !== run.id ||
+          config.pausedByUser === true || config.terminalReason != null) return false;
+      const lifecycle = await taskSessionLifecycle<TaskSessionLifecycle | null>('get', { employeeId, sessionId });
+      if (lifecycle?.state !== 'awaiting_input' || !(await this.isManagedProviderProcessAlive(owner.pid))) return false;
+      const currentOwner = findOwner();
+      return Boolean(currentOwner?.pid === owner.pid && currentOwner.streamId === owner.streamId &&
+        !wasSessionUserCancelled(sessionId) && !isSessionProviderExplicitlyReleased(sessionId) &&
+        !isSessionPersistentlyTerminal(sessionId, employeeId));
+    } catch {
+      return false;
+    }
+  }
+
   /** Deliver only to a positively bound live owner; never reopen a paused lease. */
   private async canQueuePausedTaskContinuation(
     task: Task,
@@ -4390,7 +4425,8 @@ export class TaskExecutionService {
         }
       }
     } else if (run.state === 'paused' &&
-      await this.canQueuePausedTaskContinuation(task, run, employeeId, sessionId)) {
+      (await this.hasLivePausedTaskQuestion(task, run, employeeId, sessionId) ||
+        await this.canQueuePausedTaskContinuation(task, run, employeeId, sessionId))) {
       // A reply can pause the durable row while its healthy provider continues a turn.
       // Message delivery does not reopen that row or acquire another provider lease.
       providerAlive = true;
