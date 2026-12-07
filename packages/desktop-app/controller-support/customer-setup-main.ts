@@ -1,5 +1,6 @@
 import {parseCustomerVmDiskResize,parseCustomerVmDiskResizeResourceWrite} from '../../host-setup-shared/src/contracts/customer-host-vm-control';
 import {customerGuestConfigurationFailure} from './customer-guest-configuration';
+import { redactCustomerGuestInstallError } from './customer-guest-install-error';
 import {isCustomerGuestPublisherFailureReason} from './customer-guest-model-selection';
 import {computerSetupTermsForImage} from '../../host-setup-shared/src/contracts/customer-computer-setup-image-terms';
 import {isCustomerMacStoreRuntime,isAdmittedCustomerMacStoreRuntime,type AdmittedMacStoreRuntime} from '../electron/customer-mac-store-runtime';
@@ -122,6 +123,7 @@ export function mountCustomerSetup(deps: {
         (commandFailure.signal === null || ['SIGTERM','SIGKILL','SIGABRT','SIGSEGV','SIGPIPE','SIGBUS','SIGHUP','SIGINT'].includes(commandFailure.signal)) &&
         typeof commandFailure.stderrSha256 === 'string' && /^[a-f0-9]{64}$/.test(commandFailure.stderrSha256) ? {
           phase:commandFailure.phase,status:commandFailure.status,signal:commandFailure.signal,stderrSha256:commandFailure.stderrSha256,
+          ...(commandFailure.phase === 'install' ? {stderrTail:redactCustomerGuestInstallError(commandFailure.stderrTail)} : {}),
         } : undefined;
       const modelFailure=error instanceof Error?Object.getOwnPropertyDescriptor(error,'modelFailure')?.value:undefined;
       const model=modelFailure&&typeof modelFailure==='object'&&

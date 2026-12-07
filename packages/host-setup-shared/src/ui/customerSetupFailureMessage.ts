@@ -12,7 +12,7 @@ const publicMessages = {
   SETUP_GUEST_MICROPHONE_UNAVAILABLE: 'The microphone cable is not ready in your mini computer. Restart your mini computer, then retry setup. Your mini computer and accounts are preserved.',
   SETUP_GUEST_PREREQUISITES_FAILED: 'Aglit couldn’t finish preparing apps and permissions in your mini computer. Retry setup to continue. Your mini computer and accounts are preserved.',
   SETUP_GUEST_POWER_SETUP_FAILED: 'Aglit couldn’t prepare your mini computer to stay running. Your mini computer and accounts are preserved.',
-  SETUP_GUEST_INSTALLATION_FAILED: 'Aglit couldn’t verify or install its app in your mini computer. Your mini computer and accounts are preserved.',
+  SETUP_GUEST_INSTALLATION_FAILED: 'Installing the Aglit app in your mini computer failed. Your mini computer and accounts are preserved.',
   SETUP_GUEST_LOGIN_LOCKED: 'Your mini computer’s desktop is locked. Aglit could not finish its automatic login recovery. Your mini computer and accounts are preserved.',
   SETUP_GUEST_STORAGE_REQUIRED: 'Your mini computer’s disk needs more free space to install its apps. This is separate from free space on your Mac. Your mini computer and accounts are preserved.',
   SETUP_GUEST_DISK_PREPARATION_FAILED: 'Aglit couldn’t prepare the new mini computer’s disk. Retry setup to try again. Existing mini computers are preserved.',

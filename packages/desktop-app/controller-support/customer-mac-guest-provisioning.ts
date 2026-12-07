@@ -4,6 +4,7 @@ import type { NativeCustomerGuestEnrollment } from '../electron/customer-mac-gue
 import type { CustomerHostVmCloseIntent } from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import { customerMacGuestAwakeCommand } from './customer-mac-guest-awake';
 import { spawn } from 'node:child_process';
+import { redactCustomerGuestInstallError } from './customer-guest-install-error';
 import { createHash,randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -78,9 +79,10 @@ export async function runCustomerGuestCommand(
   await new Promise<void>((resolve, reject) => {
     const child = spawn(executable, [...args], { stdio: ['ignore','ignore','pipe'], signal });
     const stderrHash = createHash('sha256');
-    let noSpace=false,stderrTail='',installLines='';let installStep:CustomerGuestAppInstallStep|undefined;
+    let noSpace=false,stderrTail='',installLines='',installerError='';let installStep:CustomerGuestAppInstallStep|undefined;
     child.stderr!.on('data', bytes => {stderrHash.update(bytes);const text=stderrTail+bytes.toString();
       noSpace ||= text.includes('No space left on device');stderrTail=text.slice(-64);
+      if (phase === 'install') installerError = (installerError + bytes.toString()).slice(-16384);
       installLines+=bytes.toString();if(installLines.length>4096)installLines='';let end:number;
       while((end=installLines.indexOf('\n'))>=0){const line=installLines.slice(0,end);installLines=installLines.slice(end+1);try{const value=JSON.parse(line);
         if(Object.keys(value).sort().join(',')==='kind,status,step'&&value.kind==='aglit-customer-guest-install-failed-v1'&&Number.isInteger(value.status)&&value.status>0&&value.status<=255)installStep=parseCustomerGuestAppInstallStep(value.step);
@@ -93,7 +95,7 @@ export async function runCustomerGuestCommand(
       code === 0 ? resolve() : reject(Object.assign(new Error((phase === 'prepare-install' && code === 73 || phase === 'install' && noSpace)
         ? 'Mini computer disk space is insufficient for installation' : phase==='install'&&installStep ? 'Customer guest app install failed: '+installStep : phase === 'command'
         ? 'Customer guest command failed' : `Customer guest command failed: ${phase}`),{
-        guestCommandFailure:{phase,status:code,signal:childSignal,stderrSha256:stderrHash.digest('hex'),...(installStep?{installStep}:{})},
+        guestCommandFailure:{phase,status:code,signal:childSignal,stderrSha256:stderrHash.digest('hex'),...(phase === 'install' ? {stderrTail:redactCustomerGuestInstallError(installerError)} : {}),...(installStep?{installStep}:{})},
       }));
     });
   });

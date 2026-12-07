@@ -31,7 +31,7 @@ function SetupFailureAlert({ failure, recovery, className = 'text-sm text-red-70
   </div>;
 }
 
-/** Below this, guest setup and model downloads stall on the host volume. */
+/** Advisory detail shown only after native admission reports a host storage failure. */
 const HOST_FREE_GB_NEEDED = 20;
 export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false }: { embedded?: boolean; accountsOnly?: boolean } = {}) {
   const bridge = getCustomerLocalSetupBridge();
@@ -337,8 +337,9 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       </div>
     </div>
   </main>;
-  // Low host storage stalls guest setup without a clearer native error.
-  const hostStorageLow = typeof state?.hostFreeGB === 'number' && state.hostFreeGB < HOST_FREE_GB_NEEDED;
+  // Low capacity alone does not mean storage blocked this existing computer.
+  const activeFailure = error ?? customerSetupFailureDetails(new Error(state?.vm.runtime?.error || state?.vm.lastSetupFailure?.error || ''));
+  const hostStorageLow = activeFailure.code === 'SETUP_STORAGE_REQUIRED' && typeof state?.hostFreeGB === 'number' && state.hostFreeGB < HOST_FREE_GB_NEEDED;
   const hostStorageNotice = hostStorageLow && <p role="alert" className="text-sm leading-6 text-red-700">
     Your {state?.platform.os === 'windows' ? 'PC' : 'Mac'} has only {state?.hostFreeGB} GB of free storage. Free up space so at least {HOST_FREE_GB_NEEDED} GB is available, then try again.</p>;
   // A guest setup that keeps retrying in the background shows its latest cause.
@@ -348,7 +349,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     <div className="w-full max-w-sm space-y-6 text-center">
       {backNavigation}
       <CustomerSetupStateHeader title={reconnecting ? 'Connection paused' : 'Setup paused'} titleClassName="text-[28px] font-semibold tracking-[-0.035em]" className="space-y-6 text-center"
-        description={<><SetupFailureAlert failure={error ?? customerSetupFailureDetails(new Error(state?.vm.runtime?.error ?? ''))} className="text-sm leading-6 text-neutral-600" />{hostStorageNotice}<p className="mt-6 text-sm leading-6 text-neutral-500">Your mini computer and saved settings are preserved.</p></>} />
+        description={<><SetupFailureAlert failure={activeFailure} className="text-sm leading-6 text-neutral-600" />{hostStorageNotice}<p className="mt-6 text-sm leading-6 text-neutral-500">Your mini computer and saved settings are preserved.</p></>} />
       {(!draftComplete || requiresConfigurationSave) && !reconnecting
         ? <button className={primaryButton} onClick={() => setSelectedStep(2)}>Review AI account</button>
         : <button className={primaryButton} disabled={!bridge}
