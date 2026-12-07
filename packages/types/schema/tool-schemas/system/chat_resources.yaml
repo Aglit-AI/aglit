@@ -1,0 +1,13 @@
+$defs:
+  P1SystemChatResourcesInput:
+    type: object
+    additionalProperties: false
+    required: [action]
+    properties:
+      action:
+        type: string
+        enum: [list_resources, cleanup_resources]
+        description: List resources opened by this employee's chats, or safely release resources of finished chats. Cleanup preserves active work, pending approvals, human resources and handoffs. Reports actual closure receipts and observed memory change; unavailable resources remain listed.
+      session_id:
+        type: string
+        description: Optional exact chat to inspect or clean. Other chats are preserved.

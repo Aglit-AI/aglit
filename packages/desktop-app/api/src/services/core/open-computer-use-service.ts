@@ -1,3 +1,4 @@
+import { bindChatResourceCleanup, unbindChatResourceCleanup } from './chat-resource-cleanup';
 import { trackChatResource } from './chat-resource-registry';
 import type { NativeWindowId } from '@aglit-ai/types';
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
@@ -98,6 +99,10 @@ export class OpenComputerUseService {
     catch(error){await this.retire(key,session);throw error;}
     const [employeeId,sessionId]=JSON.parse(key) as [string,string];
     trackChatResource('automation-session',session.resourceId,{employeeId,sessionId});
+    bindChatResourceCleanup('automation-session',session.resourceId,{employeeId,sessionId},async()=>{
+      if(this.sessions.get(key)!==session||session.closed||session.active||session.queued||this.opening.has(key))return false;
+      await this.retire(key,session);return true;
+    });
     trackChatResource('capture-helper',`${session.resourceId}:native`,{employeeId,sessionId});
     trackChatResource('background-process',`${session.resourceId}:worker`,{employeeId,sessionId});
     return session;
@@ -267,6 +272,7 @@ export class OpenComputerUseService {
       await Promise.all([session.worker.terminate(),exited]);
       await closeOpenComputerAgent(session.agentSocket,session.executable);
       const [employeeId,sessionId]=JSON.parse(key) as [string,string];
+      unbindChatResourceCleanup('automation-session',session.resourceId,{employeeId,sessionId});
       for(const [kind,id] of [['automation-session',session.resourceId],['capture-helper',`${session.resourceId}:native`],['background-process',`${session.resourceId}:worker`]] as const)
         trackChatResource(kind,id,{employeeId,sessionId},true);
       if(this.sessions.get(key)===session)this.sessions.delete(key);

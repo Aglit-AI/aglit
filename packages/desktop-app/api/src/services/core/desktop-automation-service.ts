@@ -1,3 +1,5 @@
+import { bindChatResourceCleanup, unbindChatResourceCleanup } from './chat-resource-cleanup';
+import { trackChatResource } from './chat-resource-registry';
 import { DesktopSystemPromptController, type SystemPromptScope, type SystemPromptCredential } from './desktop/desktop-system-prompt-controller';
 import { selectFrontmostDesktopWindow } from './desktop-frontmost-window';
 import { exec, spawn } from 'child_process';
@@ -1199,6 +1201,16 @@ export class DesktopService {
       }
     }
 
+    const owner = {employeeId: params.employeeId, sessionId: params.sessionId};
+    const resourceId = JSON.stringify([params.employeeId, params.sessionId, params.streamId]);
+    const ownedTarget = this.desktopStreamCaptureTargets.get(key);
+    if (ownedTarget) bindChatResourceCleanup('live-stream', resourceId, owner, async () => {
+      if (!this.activeDesktopStreams.has(key) || this.desktopStreamCaptureTargets.get(key) !== ownedTarget ||
+          this.interactiveStreams.has(key) || this.alwaysOnDesktopStreams.has(key) || this.stoppingDesktopStreams.has(key)) return false;
+      await this.stopDesktopStream(params.employeeId, params.sessionId, params.streamId, 'unused_chat', params.label, streamType);
+      return !this.activeDesktopStreams.has(key) && !this.desktopStreamCaptureLoopHandles.has(key);
+    });
+
     console.log('[DesktopService] ensureDesktopStreamStarted timing', {
       sessionId: params.sessionId,
       employeeId: params.employeeId,
@@ -1595,6 +1607,9 @@ export class DesktopService {
       this.streamErrorCounts.delete(key);
       await this.stopDesktopCaptureForStream(key);
 
+      const resourceId = JSON.stringify([employeeId, sessionId, streamId]);
+      unbindChatResourceCleanup('live-stream', resourceId, {employeeId, sessionId});
+      trackChatResource('live-stream', resourceId, {employeeId, sessionId}, true);
       console.log(`   ✅ Cleaned up state for ${streamId}`);
 
       const now = Date.now();

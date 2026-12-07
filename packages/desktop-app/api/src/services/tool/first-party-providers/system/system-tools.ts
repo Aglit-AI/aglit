@@ -763,6 +763,18 @@ export class SystemToolsProvider {
             };
             return this.handleUpdateConfig(normalizedArgs, context);
           }
+          case 'list_resources': {
+            if (!context?.employeeId) throw new Error('Authenticated employee is required');
+            const { chatResourceRegistry } = await import('../../../core/chat-resource-registry');
+            const records = chatResourceRegistry.list().filter(record => record.employeeId === context.employeeId && (!args.session_id || record.sessionId === args.session_id));
+            return {content: [{type: 'text', text: JSON.stringify({resources: records, count: records.length})}]};
+          }
+          case 'cleanup_resources': {
+            if (!context?.employeeId) throw new Error('Authenticated employee is required');
+            const { cleanupChatResources } = await import('../../../core/chat-resource-cleanup');
+            const report = await cleanupChatResources({employeeId: context.employeeId, sessionId: args.session_id});
+            return {content: [{type: 'text', text: JSON.stringify(report)}]};
+          }
           case 'computer_metrics':
             return this.handleComputerMetrics();
           case 'list_deep_links':

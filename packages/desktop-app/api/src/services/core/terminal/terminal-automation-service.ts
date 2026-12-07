@@ -29,6 +29,7 @@ import {
   stripControlSequences,
 } from '../../tool/first-party-providers/terminal/terminal-output-service';
 import { FileStorageManager } from '../file-storage-manager';
+import { bindChatResourceCleanup, unbindChatResourceCleanup } from '../chat-resource-cleanup';
 import { chatResourceRegistry } from '../chat-resource-registry';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { TerminalSecurityService } from './terminal-security-service';
@@ -3999,6 +4000,20 @@ export class TerminalService {
         chatResourceRegistry.register('terminal', session.windowId, {
           employeeId: session.employeeId, sessionId: resolvedSessionId,
         }, session.createdAt.getTime());
+        const owner = {employeeId: session.employeeId, sessionId: resolvedSessionId};
+        bindChatResourceCleanup('terminal', session.windowId, owner, async () => {
+          const unused = () => this.sessions.get(session.windowId) === session &&
+            session.employeeId === owner.employeeId && session.sessionId === owner.sessionId &&
+            session.executionMode === 'unrestricted' && !!session.pty?.isAlive() &&
+            session.pendingOperations === 0 && !session.activeCommandStarted && !session.alternateScreenActive &&
+            !session.streamSubscribers?.size && !this.rawStreamSubscribers.get(session.windowId)?.size &&
+            (!session.lastViewTimestamp || Date.now() - session.lastViewTimestamp.getTime() >= 30 * 60_000);
+          if (process.platform === 'win32' || !unused()) return false;
+          const guard = await getCodexNativeIoService().getIdleTerminalReleaseGuard();
+          if (!guard || !unused() || !guard.canRelease(session.pty!)) return false;
+          await this.closeTerminal(session.windowId);
+          return true;
+        });
       } catch (error) {
         console.warn('[TerminalService] Unable to persist terminal ownership:', error);
       }
@@ -4009,6 +4024,7 @@ export class TerminalService {
   private unregisterTerminalForSession(session: TerminalSession): void {
     if (session.employeeId) {
       try {
+        unbindChatResourceCleanup('terminal', session.windowId, {employeeId: session.employeeId, sessionId: session.sessionId});
         chatResourceRegistry.unregister('terminal', session.windowId, {
           employeeId: session.employeeId, sessionId: session.sessionId,
         });

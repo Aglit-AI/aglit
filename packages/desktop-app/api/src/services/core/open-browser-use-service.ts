@@ -1,4 +1,5 @@
 import { randomUUID, createHash } from 'crypto';
+import { bindChatResourceCleanup, unbindChatResourceCleanup } from './chat-resource-cleanup';
 import { trackChatResource } from './chat-resource-registry';
 import { Worker } from 'worker_threads';
 import { PathManager } from '../../utils/path-manager';
@@ -89,6 +90,12 @@ export class OpenBrowserUseService {
     this.sessions.set(key, session);
     const [employeeId, sessionId] = JSON.parse(key) as [string, string];
     trackChatResource('automation-session', `open-browser:${session.id}`, {employeeId, sessionId});
+    bindChatResourceCleanup('automation-session', `open-browser:${session.id}`, {employeeId, sessionId}, async () => {
+      if (this.sessions.get(key) !== session || session.closed || session.active || session.queued ||
+          this.options.holdIdle?.(employeeId, sessionId)) return false;
+      await this.retire(key, session);
+      return true;
+    });
     return session;
   }
 
@@ -601,6 +608,7 @@ export class OpenBrowserUseService {
     if (this.sessions.get(key) === session) this.sessions.delete(key);
     await session.worker?.terminate();
     const [employeeId, sessionId] = JSON.parse(key) as [string, string];
+    unbindChatResourceCleanup('automation-session', `open-browser:${session.id}`, {employeeId, sessionId});
     trackChatResource('automation-session', `open-browser:${session.id}`, {employeeId, sessionId}, true);
     trackChatResource('background-process', `open-browser:${session.id}:worker`, {employeeId, sessionId}, true);
     // Tab records remain until confirmed closed: disconnect is not a close receipt.

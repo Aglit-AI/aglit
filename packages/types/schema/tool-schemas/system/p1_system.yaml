@@ -42,6 +42,8 @@ p1_system:
     disable_anywhere_access_two_factor: "Disable remote access verification"
     speak: "Speak on device"
     view_tool_result: "View tool result"
+    list_resources: "View chat resources"
+    cleanup_resources: "Close unused chat resources"
     computer_metrics: "View computer resource usage"
   description: Core session/system actions. Use speak with text to speak on this device using the selected Voice provider and voice, falling back to built-in device TTS only when provider speech is unavailable. Use set_chat_title with title to name this chat; createTask=true reuses its linked task or creates tracked work. Use initialize_project to register a directory with sync enabled, rename_project to update its shared name, remove_project to remove its account registration while retaining local files, and get_team_projects to list available projects.
   x_aglit_ai_autoexecute:
@@ -68,6 +70,7 @@ p1_system:
     - view_app_logs
     - list_speech_clips
     - view_tool_result
+    - list_resources
     - computer_metrics
     - update
     - list_deep_links
@@ -94,6 +97,7 @@ p1_system:
       - $ref: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigInput
       - $ref: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigInput
       - $ref: ./host_vm_control.yaml#/$defs/P1SystemHostVmControlInput
+      - $ref: ./chat_resources.yaml#/$defs/P1SystemChatResourcesInput
       - $ref: ./computer_metrics.yaml#/$defs/P1SystemComputerMetricsInput
       - $ref: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksInput
       - $ref: ./open_windowed_chats.yaml#/$defs/P1SystemOpenWindowedChatsInput
@@ -168,6 +172,8 @@ p1_system:
         get_chat_config: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigInput
         update_chat_config: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigInput
         host_vm_control: ./host_vm_control.yaml#/$defs/P1SystemHostVmControlInput
+        list_resources: ./chat_resources.yaml#/$defs/P1SystemChatResourcesInput
+        cleanup_resources: ./chat_resources.yaml#/$defs/P1SystemChatResourcesInput
         computer_metrics: ./computer_metrics.yaml#/$defs/P1SystemComputerMetricsInput
         list_deep_links: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksInput
         open_windowed_chats: ./open_windowed_chats.yaml#/$defs/P1SystemOpenWindowedChatsInput
