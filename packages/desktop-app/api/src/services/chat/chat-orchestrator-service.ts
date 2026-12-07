@@ -5360,7 +5360,11 @@ invocationEnv.OPENAI_MODEL = requestedModel;
       hostEnv.AGLIT_CODEX_HISTORY_HOME = params.nativeHistoryScope.originalCodexHome;
       // Native Codex indexes these original rollouts for the desktop app. Its
       // settings and Aglit's per-chat tools continue to have separate owners.
-      hostEnv.CODEX_SQLITE_HOME = historyIndexHome ?? codexHomeOverride.codexDir;
+      const sqliteHome = historyIndexHome ?? codexHomeOverride.codexDir;
+      hostEnv.CODEX_SQLITE_HOME = process.platform === 'win32'
+        && path.win32.join(sqliteHome, 'thread_history_1.sqlite-journal').length >= 260
+        ? PathManager.getShortPath(sqliteHome)
+        : sqliteHome;
       shareCodexHistoryIndex = Boolean(historyIndexHome) && !params.nativeHistoryScope.nativeExecution;
       if ((shareCodexHistoryIndex || params.nativeHistoryScope.nativeModelProvider === 'openai') && !usesCustomerDevelopmentCodexAccount() && baseEnv.AGLIT_NATIVE_CODEX_OAUTH !== '1') {
         const brokerUrl = new URL(baseEnv.AGLIT_LOCAL_MODEL_PROXY_BASE_URL || '');
