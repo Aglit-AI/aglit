@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, GitPullRequest, Play } from 'lucide-react';
 import { MarkdownRenderer } from '../../MarkdownRenderer';
 import { p1_systemTools } from '../../../generated/tool-client';
+import { runtimeAPI } from '../../../api/runtime-api';
 import { openExternalUrl } from '../../../utils/externalLinks';
 import { Dialog } from '../../Dialog';
 import { openExpandableMediaDialog } from '../../shared/ExpandableSecureMedia';
@@ -132,7 +133,38 @@ function LineFeedback({ scope, file, line, onCancel }: {
       const result = await p1_systemTools.system(input, 'Send a review comment to the publishing chat', {
         employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false,
       });
-      if (!result.success) throw Error('Review could not be verified');
+      if (!result.success) {
+        // Desktops released before server-side delivery refuse the comment arguments. Owners
+        // there keep the previous flow: verify the line, then queue the comment from this
+        // browser with the same idempotency key, so a retry never sends it twice.
+        if (!/invalid arguments|invalid project preference input/i.test(result.error ?? '')) throw Error('Review could not be verified');
+        const { comment: _comment, client_message_id: _clientMessageId, ...legacyInput } = input;
+        const legacy = await p1_systemTools.system(legacyInput, 'Verify the originating chat for this line', {
+          employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false,
+        });
+        if (!legacy.success) {
+          if (/only the computer owner|current team access/i.test(legacy.error ?? '')) {
+            setStatus('This account cannot send review comments on this computer. Nothing was sent.');
+            return;
+          }
+          throw Error('Review could not be verified');
+        }
+        const legacyDestination = legacy.data && 'review_feedback' in legacy.data ? legacy.data.review_feedback : undefined;
+        if (!legacyDestination) {
+          setStatus('No verified publishing chat for this line. Nothing was sent.');
+          return;
+        }
+        const reply = await runtimeAPI.instance.queuePendingMessage(legacyDestination.session_id, `${legacyDestination.context}
+
+Reviewer feedback:
+${text}`, {
+          employeeId: legacyDestination.employee_id, clientMessageId: request.current.id, deviceId,
+        });
+        if (reply.success !== true || reply.sessionId !== legacyDestination.session_id) throw Error('Chat did not accept feedback');
+        setSent(true);
+        setStatus('Sent to the originating chat.');
+        return;
+      }
       const destination = result.data && 'review_feedback' in result.data ? result.data.review_feedback : undefined;
       if (!destination) {
         setStatus('No verified publishing chat for this line. Nothing was sent.');
