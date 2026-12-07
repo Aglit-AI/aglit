@@ -7744,14 +7744,18 @@ const shouldEnforceSingleInstance =
   !allowMultipleInstances &&
   !isSupervisedRuntimeGeneration &&
   !shouldRunRuntimeSupervisor;
+if (shouldEnforceSingleInstance) logStartupMilestone('single_instance_lock_enter');
 const hasSingleInstanceLock = shouldEnforceSingleInstance ? app.requestSingleInstanceLock() : true;
+if (shouldEnforceSingleInstance) logStartupMilestone('single_instance_lock_exit', { acquired: hasSingleInstanceLock });
 if (shouldEnforceSingleInstance && !hasSingleInstanceLock) {
   console.warn('âš ï¸ [DesktopApp] Another instance is already running. Exiting this one.');
   app.quit();
 }
 const shouldStartElectronApp =
   isElectronContext && hasSingleInstanceLock && !shouldRunRuntimeSupervisor;
+if (shouldStartElectronApp) logStartupMilestone('interrupted_chat_capture_enter');
 const interruptedComputerUseChats = shouldStartElectronApp ? captureInterruptedComputerUseChats() : [];
+if (shouldStartElectronApp) logStartupMilestone('interrupted_chat_capture_exit', { count: interruptedComputerUseChats.length });
 
 // Dependencies (python, cloudflared, ffmpeg, whisper, piper, etc.) are now
 // managed through Settings → Dependencies dialog instead of auto-installing at startup
