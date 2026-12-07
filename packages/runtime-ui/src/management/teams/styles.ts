@@ -6,7 +6,7 @@ export const navigationStyle = `
 .team-list{background:var(--aglit-color-surface);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-top:20px}
 .team-list-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:center;min-height:64px;padding:20px 24px;border-bottom:1px solid var(--line);color:var(--ink);text-decoration:none}
 .team-list-row:last-child{border-bottom:0}.team-list-row:hover{background:var(--aglit-color-raised);text-decoration:none}.team-list-row[hidden]{display:none}
-.team-list-copy{min-width:0}.team-list-copy strong{font-size:14px;overflow-wrap:anywhere}.team-list-copy small{display:block;margin-top:6px;font-size:12px;color:var(--muted)}.team-list-arrow{font-size:20px;color:var(--muted)}
+.team-list-copy{min-width:0}.team-list-copy strong{font-size:14px;overflow-wrap:anywhere}.team-list-copy small{display:block;margin-top:6px;font-size:12px;color:var(--muted)}.team-list-arrow{font-size:20px;color:var(--muted)}.team-list-copy .team-list-owner{margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.team-detail-owner{display:block;margin:8px 0 12px;font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.team-list-owner[hidden],.team-detail-owner[hidden]{display:none}
 @media(max-width:560px){.team-list-row{padding:18px 16px}}
 `;
 

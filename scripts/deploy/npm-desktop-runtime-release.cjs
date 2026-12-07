@@ -14,6 +14,8 @@ const root = path.resolve(__dirname, '../..'), packageRoot = path.join(root, 'pa
 const need = files.need, sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const json = value => JSON.stringify(value, null, 2) + '\n';
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const failureCode = error => [error?.code, error?.message].find(value => typeof value === 'string' && /^[A-Z][A-Z0-9_]{1,79}$/.test(value)) ??
+  (error instanceof SyntaxError ? 'INVALID_JSON' : 'NPM_RUNTIME_UNCLASSIFIED_ERROR');
 const stamp = value => ['dev', 'ino', 'size', 'mode', 'uid', 'gid', 'nlink', 'mtimeNs', 'ctimeNs'].map(key => String(value[key])).join(':');
 const platform = () => process.platform === 'darwin' && process.arch === 'arm64' ? 'mac' : process.platform === 'win32' && process.arch === 'x64' ? 'win' : null;
 async function publisherToken() {
@@ -637,7 +639,7 @@ async function preparePackage(item, context, lost = false) {
   unchangedPackage(item);
   // In-run recovery reads the accepted intent in Production too. Its republish
   // repeats pack and scan, and publishPackage requires the identical integrity.
-  const upload = context.staging || lost ? readUploadIntent(item) : null;
+  const upload = readUploadIntent(item);
   // The Mac Staging Verify workflow only reads back what Staging uploaded. A
   // missing or unaccepted intent (cleaned up in between) fails closed instead of
   // packing and uploading fresh; lost-upload recovery still needs the intent.
@@ -655,7 +657,9 @@ async function preparePackage(item, context, lost = false) {
     // still does not know is uploaded again; npm refuses a real duplicate.
     // In-run recovery (lost) already waited out its own window in the readback.
     const acceptedMs = fs.statSync(upload.file).mtimeMs;
-    if (!lost && Date.now() - acceptedMs < LOST_UPLOAD_AFTER_MS || await registry.manifest(version)) {
+    const observed = lost || Date.now() - acceptedMs >= LOST_UPLOAD_AFTER_MS ? await registry.manifest(version) : null;
+    if (observed) need(observed.dist.integrity === integrity, 'NPM_RUNTIME_PUBLIC_INTEGRITY');
+    if (observed || !lost && Date.now() - acceptedMs < LOST_UPLOAD_AFTER_MS) {
       if (!acceptedAt.has(version)) acceptedAt.set(version, acceptedMs);
       return {existing: {version, integrity}};
     }
@@ -729,7 +733,13 @@ async function publishPackage(item, context, token, native, deferReadback = fals
         need(acknowledged && acknowledged.id === item.manifest.name + '@' + item.manifest.version && acknowledged.name === item.manifest.name && acknowledged.version === item.manifest.version && acknowledged.integrity === receipt.integrity, 'NPM_RUNTIME_PUBLISH_ACKNOWLEDGEMENT');
         console.log(JSON.stringify({phase:'npm-runtime-npm-publish', version:item.manifest.version, elapsedMs:Date.now()-npmStarted}));
       } catch (error) {
-        const observed = await registry.manifest(item.manifest.version);
+        let observed;
+        try { observed = await registry.manifest(item.manifest.version); }
+        catch (readbackError) {
+          console.warn(JSON.stringify({phase: 'npm-runtime-publish-readback-failed', version: item.manifest.version,
+            publishReason: failureCode(error), readbackReason: failureCode(readbackError)}));
+          throw error;
+        }
         if (!observed) throw error;
         need(observed.dist.integrity === receipt.integrity, 'NPM_RUNTIME_PUBLIC_INTEGRITY');
         if (context.staging) require('./npm-package-release.cjs').registryMetadata({versions: {[observed.version]: observed}}, item.manifest, {integrity: receipt.integrity}, null);
@@ -865,16 +875,19 @@ async function publishPrepared(context, channel, prepared, token, earlyReadbacks
     const item = byVersion.get(version);
     if (!item) return false;
     const ownLock = !heldRegistryWrites;
-    if (ownLock) await acquireRegistryWrites();
+    let operation = 'registry-lock';
     try {
+      if (ownLock) await acquireRegistryWrites();
+      operation = 'prepare';
       const prepared = await preparePackage(item, context, true);
       if (prepared.existing) return false;
+      operation = 'publish';
       await publishPackage(item, context, token, context.built.platform, true, prepared);
       return true;
     } catch (error) {
-      console.warn(JSON.stringify({phase: 'npm-runtime-lost-upload-retry-failed', version,
-        reason: /^NPM_RUNTIME_[A-Z0-9_]+$/.test(error?.message) ? error.message : 'NPM_RUNTIME_LOST_UPLOAD_RETRY'}));
-      return false;
+      console.warn(JSON.stringify({phase: 'npm-runtime-lost-upload-retry-failed', version, operation,
+        reason: failureCode(error), exitCode: error?.exitCode}));
+      return operation === 'publish' && ['EPUBLISHCONFLICT', 'E409'].includes(error?.code);
     } finally { if (ownLock) releaseRegistryWrites(); }
   };
   // Staging can upload its qualification after the immutable uploads close.

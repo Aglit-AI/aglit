@@ -12,6 +12,9 @@ try {
   // The background updater holds this lock for each routine check (every minute on
   // Staging), so an explicit command waits briefly for it instead of failing.
   const explicitCommand = process.argv.length > 2;
+  const pipelineCommand = process.argv[2] === 'pipelines';
+  const transaction = path.join(root, 'update-transaction.json');
+  const activation = path.join(root, 'update-activation.json');
   for (const deadline = Date.now() + (explicitCommand ? 120000 : 0); fs.existsSync(updating);) {
     let owner;
     try {
@@ -21,6 +24,7 @@ try {
     } catch (error) { if (error.code === 'ENOENT') continue; throw error; }
     if (!Number.isSafeInteger(owner.pid) || owner.pid <= 0) throw Error();
     try { process.kill(owner.pid, 0); } catch (error) { if (error.code !== 'ESRCH') throw error; break; }
+    if (pipelineCommand && !fs.existsSync(transaction) && !fs.existsSync(activation)) break;
     if (Date.now() >= deadline) {
       fs.writeSync(explicitCommand ? 2 : 1, 'Aglit update is active; startup is deferred.\n');
       process.exit(explicitCommand ? 75 : 0);

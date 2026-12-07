@@ -53,7 +53,21 @@ export function createCodexPendingMcpGuard(
 export function writeCodexPendingMcpCalls(statePath: string, ids: ReadonlySet<string>): void {
   const temporaryPath = statePath + '.tmp';
   fs.writeFileSync(temporaryPath, JSON.stringify([...ids]));
-  fs.renameSync(temporaryPath, statePath);
+  const retryDelays = [10, 25, 50, 100];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.renameSync(temporaryPath, statePath);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(code ?? '')) throw error;
+      if (attempt === retryDelays.length) {
+        console.warn('[Codex pending MCP] Rename remains blocked; pending state is unverified until the next write.', code);
+        return;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, retryDelays[attempt]);
+    }
+  }
 }
 
 export interface CodexPendingMcpGeneration {

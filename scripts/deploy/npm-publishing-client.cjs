@@ -26,16 +26,29 @@ function run(packageRoot, args, options = {}) {
 function runAsync(packageRoot, args, options = {}) {
   const {timeout = 120000, maxBuffer = 4 * 1024 ** 2, ...rest} = options;
   return new Promise((resolve, reject) => {
-    let child, stdout = '', stderrBytes = 0, bytes = 0, failure = false, timer;
-    const failed = () => { failure = true; child?.kill(); };
+    let child, stdout = '', stderr = '', stderrBytes = 0, bytes = 0, failure, timer;
+    const failed = reason => { failure ??= reason; child?.kill(); };
     try { child = spawn(process.execPath, [entry(packageRoot), ...args], {...rest, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true}); }
-    catch { reject(Error('RELEASE_NPM_COMMAND_FAILED')); return; }
-    timer = setTimeout(failed, timeout);
+    catch (error) { reject(error); return; }
+    timer = setTimeout(() => failed('ETIMEDOUT'), timeout);
     child.stdout.setEncoding('utf8');
-    child.stdout.on('data', data => { bytes += Buffer.byteLength(data); if (bytes > maxBuffer) failed(); else stdout += data; });
-    child.stderr.on('data', data => { stderrBytes += data.length; if (stderrBytes > maxBuffer) failed(); });
-    child.once('error', () => { failure = true; });
-    child.once('close', (status, signal) => { clearTimeout(timer); if (failure || signal || status !== 0) reject(Error('RELEASE_NPM_COMMAND_FAILED')); else resolve(stdout); });
+    child.stdout.on('data', data => { bytes += Buffer.byteLength(data); if (bytes > maxBuffer) failed('OUTPUT_LIMIT'); else stdout += data; });
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', data => {
+      stderrBytes += Buffer.byteLength(data);
+      if (stderrBytes > maxBuffer) failed('OUTPUT_LIMIT');
+      else stderr += data;
+    });
+    child.once('error', error => { failure ??= error.code || 'SPAWN_FAILED'; });
+    child.once('close', (status, signal) => {
+      clearTimeout(timer);
+      if (!failure && !signal && status === 0) { resolve(stdout); return; }
+      let registryCode;
+      try { registryCode = JSON.parse(stdout)?.error?.code; } catch {}
+      const stderrCode = stderr.match(/^npm (?:error|ERR!) code ([A-Z][A-Z0-9_]{1,30})\r?$/m)?.[1];
+      const code = [failure, registryCode, stderrCode, signal].find(value => typeof value === 'string' && /^[A-Z][A-Z0-9_]{1,30}$/.test(value));
+      reject(Object.assign(Error('RELEASE_NPM_COMMAND_FAILED'), {code, exitCode: status}));
+    });
   });
 }
 module.exports = {VERSION, entry, run, runAsync};

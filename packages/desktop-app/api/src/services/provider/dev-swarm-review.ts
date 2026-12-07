@@ -510,7 +510,7 @@ async function readPublishedReview(projectPath: string, commitSha?: string) {
   // Fetch independent comparison and comment reads together.
   const [comparison, comments] = await Promise.all([
     readSwarmComparison(root, base, pr.head.sha),
-    github<Comment[]>(`${root}/issues/${pr.number}/comments?per_page=${pageSize}&sort=created&direction=desc`),
+    github<Comment[]>(`${root}/issues/${pr.number}/comments?per_page=${pageSize}&sort=created&direction=desc`).catch(() => []),
   ]);
   const commits = comparison.commits;
   if (commitSha && !commits.some(commit => commit.sha === commitSha)) throw Error('This commit is no longer in the dev swarm comparison.');
@@ -561,6 +561,19 @@ async function readBranchReview(projectPath: string, root: string, repository: s
   };
 }
 
+export function reviewTaskReference(message: string) {
+  const trailers = message.trimEnd().split(/\r?\n\s*\r?\n/).at(-1) ?? '';
+  const read = (pattern: RegExp) => {
+    const values = [...new Set(trailers.split(/\r?\n/).flatMap(line => line.match(pattern)?.[1] ?? []))];
+    return values.length === 1 ? values[0] : undefined;
+  };
+  return {
+    task_id: read(/^Aglit-Task-Id:[ \t]*([a-z0-9][a-z0-9._-]{0,199})[ \t]*$/i),
+    session_id: read(/^Aglit-Chat-Id:[ \t]*([a-z0-9][a-z0-9._-]{0,199})[ \t]*$/i)
+      ?? read(/^Chat-Session-Id:[ \t]*([a-z0-9][a-z0-9._-]{0,199})[ \t]*$/i),
+  };
+}
+
 function formatReview(commits: Commit[], files: File[], evidence?: Map<string, Evidence>) {
   return {
     commits: [...commits].reverse().map(commit => ({
@@ -568,6 +581,7 @@ function formatReview(commits: Commit[], files: File[], evidence?: Map<string, E
       title: commit.commit.message.split('\n')[0].slice(0, 300),
       date: commit.commit.committer.date,
       is_merge: isMergeCommit(commit),
+      ...reviewTaskReference(commit.commit.message),
       proofs: [],
       ...evidence?.get(commit.sha),
     })),

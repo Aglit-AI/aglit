@@ -38,7 +38,7 @@ import { useNativeLocalDeviceId } from '../../hooks/useNativeLocalDeviceId';
 import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
 
 const PLATFORM_NAMES: Record<string, string> = { mac: 'Mac', win: 'Windows', linux: 'Linux', ios: 'iPhone', android: 'Android' };
-type TeamDetail = { name: string; back: () => void };
+type TeamDetail = { name: string; owner?: string; back: () => void };
 
 export function TeamsDialog({ onClose }: { onClose: () => void }) {
   const [detail, setDetail] = useState<TeamDetail | null>(null);
@@ -46,6 +46,7 @@ export function TeamsDialog({ onClose }: { onClose: () => void }) {
     title={detail?.name ?? 'Teams'} headerIcon={<Users className="h-[18px] w-[18px]" />}
     onHeaderBack={detail?.back} headerBackLabel={detail ? 'Back to teams' : undefined}
     contentScrollable={false} contentClassName="flex flex-col px-4 py-4 sm:px-6 sm:py-6">
+    {detail?.owner ? <p className="mb-3 truncate text-sm text-[var(--aglit-color-secondary)]" title={detail.owner} data-team-detail-owner>{detail.owner}</p> : null}
     <p className="mb-4 text-sm text-[var(--aglit-color-secondary)]">
       People with access to a shared computer can use accounts left signed in. Sign out of Google and any other accounts you want to keep private.
     </p>
@@ -184,7 +185,7 @@ export function ManagementSettings({ view, pipelineProjectId, pipelineDeviceId, 
       };
       void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, current, viewSignal, { selected, select: selectTeam, connect: (id, name) => setEnrollingTeam({ id, name }),
         showTabs: setTeamTabs, focusActiveTab,
-        showDetail: name => onTeamDetail?.(name === null ? null : { name, back: () => selectTeam(null) }),
+        showDetail: (name, owner) => onTeamDetail?.(name === null ? null : { name, owner, back: () => selectTeam(null) }),
         connectionWarning: id => warningsRef.current.get(id),
         computerLabel: (deviceId, employeeName) =>
           computerPickerLabel(devicesRef.current.find(device => device.deviceId === deviceId), employeeName),
