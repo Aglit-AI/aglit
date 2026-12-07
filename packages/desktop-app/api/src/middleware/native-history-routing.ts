@@ -3,8 +3,6 @@ import { isSourceDevelopmentSdkOperator } from '../../source-development-sdk-ope
 import type { Request, Response } from 'express';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
 import { NativeHistoryAccessError, isNativeHistoryDeliveryTarget, resolveNativeSessionHistory } from '../services/provider/codex-session-history';
-import { readComputerUseHistoryOwner } from '../services/provider/computer-use-history-owner';
-import { readInstalledDesktopOwner } from '../services/provider/installed-desktop-owner';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { readSessionConfigText } from '@aglit-ai/runtime-api/node/conversations/session-config-cache';
 import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
@@ -20,24 +18,20 @@ export const bindNativeHistoryIpcRequest = (req: Request): void => { nativeIpcRe
 export const isNativeHistoryIpcRequest = (req: Request): boolean => nativeIpcRequests.has(req);
 export const nativeHistoryRequestBinding = (request: object, sourceSessionId: string): Binding | undefined => requests.get(request)?.get(sourceSessionId);
 
-/** A user-only legacy history grant does not grant the whole employee catalogue. */
+/**
+ * Native (Codex/Claude) history is ordinary chat history. Every member of the team has
+ * full access to every team device, so a request that passed device admission (an
+ * authenticated, enrolled team viewer of this computer) reads it like any other chat.
+ */
 export async function assertNativeHistoryRequestAccess(req: Request, storage: FileStorageManager,
   scope?: { employeeId: string; sourceSessionId?: string }): Promise<void> {
   const admitted = req as RemoteAccessRequest;
   const local = customerGuestConsoleReceipt(req);
   await local?.assertCurrent();
-  if (local || nativeIpcRequests.has(req) || admitted.registeredDeviceTarget?.access === 'owner' && admitted.employeeId ||
+  if (local || nativeIpcRequests.has(req) || admitted.registeredDeviceTarget && admitted.employeeId ||
       req.socket && isSourceDevelopmentSdkOperator(req, storage.userDataPath)) return;
-  const remote = req as RemoteAccessRequest;
-  const admittedScope = remote.authorizedSessionEventScope;
-  if (scope && admittedScope?.deviceId === getLocalSessionDeviceId()) {
-    const owner = await readComputerUseHistoryOwner(storage.userDataPath, admittedScope.deviceId, scope.employeeId) ??
-      await readInstalledDesktopOwner(storage, admittedScope.deviceId, scope.employeeId);
-    if (remote.authorizedSessionEventScope !== admittedScope) throw new NativeHistoryAccessError('Remote history authority changed');
-    if (owner && owner.email === remote.remoteUser?.email?.trim().toLowerCase()) return;
-    if (scope.sourceSessionId && admittedScope.canAccessAttention?.({ employeeId: scope.employeeId,
-        sessionId: scope.sourceSessionId, recipientEmails: [] })) return;
-  }
+  // Device admission already proved team membership; there is no owner-only tier.
+  if ((req as RemoteAccessRequest).authorizedSessionEventScope?.deviceId === getLocalSessionDeviceId()) return;
   throw new NativeHistoryAccessError('Authorized native employee history access required');
 }
 
