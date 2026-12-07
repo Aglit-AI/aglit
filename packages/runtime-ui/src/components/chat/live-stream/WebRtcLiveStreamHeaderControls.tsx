@@ -4,14 +4,20 @@ import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { useTypedTranslation } from '@/i18n';
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
+import { StreamChatActionsContext } from './StreamChatActionsContext';
+import { useOpenWindowedChat } from '../new-chat/WindowedChatButton';
+import { ASK_ONCALL_TITLE } from '../new-chat/AskOncallButton';
+import { useWebChatDockStore } from '../../../stores/webChatDockStore';
 
 import {
   AppWindow,
+  Bot,
   Camera,
   ArrowLeft,
   ChevronLeft,
+  ChevronsDownUp,
   Clipboard,
   ClipboardPaste,
   Copy,
@@ -21,6 +27,7 @@ import {
   LockKeyhole,
   Maximize,
   MessageCircle,
+  MessageSquarePlus,
   Mic,
   MicOff,
   Minimize,
@@ -158,6 +165,13 @@ export function WebRtcLiveStreamHeaderControls({
   typeInputRef,
 }: WebRtcLiveStreamHeaderControlsProps) {
   const { t } = useTypedTranslation();
+  const streamChatActions = useContext(StreamChatActionsContext);
+  const anyWindowedChatExpanded = useWebChatDockStore(state => state.chats.some(chat => !chat.minimized));
+  const toggleWindowedChatBodies = useWebChatDockStore(state => state.toggleChatBodies);
+  const { openChat: openWindowedChat, busy: openingWindowedChat } = useOpenWindowedChat(
+    streamChatActions?.employeeId,
+    streamChatActions?.deviceId
+  );
   const [showAdvancedKeys, setShowAdvancedKeys] = useState(false);
   const [showPasswordPanel, setShowPasswordPanel] = useState(false);
   const [modeToast, setModeToast] = useState<string | null>(null);
@@ -536,7 +550,8 @@ export function WebRtcLiveStreamHeaderControls({
   const actionGroupOf = (key: string) =>
     key === 'speaker' || key === 'microphone' ? 'audio'
       : ['terminal', 'app-picker', 'audit', 'chat'].includes(key) ? 'tools'
-        : key === 'annotate' ? 'annotate' : 'input';
+        : key.startsWith('chat-action-') ? 'chat-actions'
+          : key === 'annotate' ? 'annotate' : 'input';
   let lastActionGroup: string | null = null;
   const pushAction = (key: string, node: React.ReactNode) => {
     const group = actionGroupOf(key);
@@ -572,6 +587,56 @@ export function WebRtcLiveStreamHeaderControls({
   const floatingPillPosition = phoneBottomActions
     ? { bottom: `calc(${PHONE_STREAM_SAFE_AREA_BOTTOM} + 3.75rem)` }
     : { top: 'calc(max(var(--aglit-native-safe-area-top, 0px), env(safe-area-inset-top, 0px)) + 0.5rem)' };
+  // With a windowed chat expanded over the stream, the composer's New chat,
+  // Collapse chats and Ask oncall live here, just left of full screen.
+  if (streamChatActions && anyWindowedChatExpanded) {
+    pushAction(
+      'chat-action-new',
+      <button
+        type="button"
+        {...buildActionButtonHandlers(() => { void openWindowedChat(); })}
+        disabled={openingWindowedChat || !streamChatActions.employeeId?.trim()}
+        aria-busy={openingWindowedChat || undefined}
+        className={interactiveActionButtonClass()}
+        title="New chat"
+        aria-label="New chat"
+        data-testid="stream-chat-action-new"
+      >
+        {renderActionContent('New chat', <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />)}
+      </button>
+    );
+    pushAction(
+      'chat-action-toggle',
+      <button
+        type="button"
+        {...buildActionButtonHandlers(toggleWindowedChatBodies)}
+        className={interactiveActionButtonClass()}
+        title="Collapse chats"
+        aria-label="Collapse chats"
+        data-testid="stream-chat-action-toggle"
+      >
+        {renderActionContent('Collapse chats', <ChevronsDownUp className="h-4 w-4" aria-hidden="true" />)}
+      </button>
+    );
+    if (streamChatActions.onAskOncall) {
+      const askOncall = streamChatActions.onAskOncall;
+      pushAction(
+        'chat-action-oncall',
+        <button
+          type="button"
+          {...buildActionButtonHandlers(askOncall)}
+          disabled={streamChatActions.askingOncall}
+          aria-busy={streamChatActions.askingOncall || undefined}
+          className={interactiveActionButtonClass()}
+          title={ASK_ONCALL_TITLE}
+          aria-label="Ask oncall"
+          data-testid="stream-chat-action-oncall"
+        >
+          {renderActionContent('Ask oncall', <Bot className="h-4 w-4" aria-hidden="true" />)}
+        </button>
+      );
+    }
+  }
   if (onToggleFullscreen && !floatFullscreenBack) {
     pushAction(
       'fullscreen',
@@ -946,7 +1011,7 @@ export function WebRtcLiveStreamHeaderControls({
           type="button"
           data-dock-action="true"
           {...buildActionButtonHandlers(onToggleFullscreen)}
-          className="aglit-material-pill fixed z-[81] inline-flex h-10 items-center gap-1 rounded-full pl-2 pr-3.5 text-[13px] font-semibold text-white"
+          className="aglit-material-pill fixed z-[81] inline-flex h-10 items-center gap-1 rounded-full !bg-black/75 pl-2 pr-3.5 text-[13px] font-semibold text-white shadow-[0_2px_12px_rgba(0,0,0,0.55)] ring-1 ring-white/35 backdrop-blur-md [text-shadow:0_1px_2px_rgba(0,0,0,0.6)] hover:!bg-black/85"
           style={{
             ...floatingPillPosition,
             left: 'max(0.75rem, var(--aglit-native-safe-area-left, env(safe-area-inset-left, 0px)))',
@@ -964,7 +1029,7 @@ export function WebRtcLiveStreamHeaderControls({
           type="button"
           data-dock-action="true"
           {...buildActionButtonHandlers(onToggleAnnotation!)}
-          className={`aglit-material-pill fixed z-[81] inline-flex h-10 items-center gap-1.5 rounded-full pl-3 pr-3.5 text-[13px] font-semibold ${annotationEnabled ? 'bg-white text-zinc-950' : 'text-white'}`}
+          className={`aglit-material-pill fixed z-[81] inline-flex h-10 items-center gap-1.5 rounded-full pl-3 pr-3.5 text-[13px] font-semibold shadow-[0_2px_12px_rgba(0,0,0,0.55)] backdrop-blur-md ${annotationEnabled ? '!bg-white text-zinc-950 ring-1 ring-black/20' : '!bg-black/75 text-white ring-1 ring-white/35 [text-shadow:0_1px_2px_rgba(0,0,0,0.6)] hover:!bg-black/85'}`}
           style={{
             ...floatingPillPosition,
             right: 'max(0.75rem, var(--aglit-native-safe-area-right, env(safe-area-inset-right, 0px)))',

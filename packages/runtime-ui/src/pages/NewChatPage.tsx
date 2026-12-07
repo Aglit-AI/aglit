@@ -31,6 +31,7 @@ import { CollapsedStreamPreview, PagePreviewCard } from '@/components/chat/live-
 import { PageStreamSurface } from '@/components/chat/live-stream/PageStream';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
 import { AssignedDeviceSelectorHostContext } from '@/components/chat/live-stream/AssignedDeviceSelectorHostContext';
+import { StreamChatActionsContext, type StreamChatActions } from '@/components/chat/live-stream/StreamChatActionsContext';
 import { ComposerDeviceSelector } from '@/components/chat/live-stream/ComposerDeviceSelector';
 import { VmDisplayVisibilityContext } from '@/components/chat/live-stream/VmDisplayVisibilityContext';
 import { isDemoDesktopStreamDevice } from '@/components/chat/live-stream/remoteDesktopInputControl';
@@ -5127,12 +5128,27 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   );
   const hasVisibleStreamSurface =
     showVmStreamStage && Boolean(hasPrimaryStreamStageSurface || participantPrimaryStream) && !showConversationTextOnly;
+  const windowedChatsOpen = useWebChatDockStore(state => state.chats.length > 0);
+  const windowedChatExpanded = useWebChatDockStore(state => state.chats.some(chat => !chat.minimized));
+  // An expanded windowed chat over the stream moves New chat / Collapse chats / Ask oncall
+  // onto the stream toolbar, so the large composer steps aside.
+  const streamToolbarChatActions = windowedChatExpanded && hasVisibleStreamSurface && !fullscreenLiveStreamId;
   const showNewChatComposer =
     !isRemoteLaunchedDesktopView &&
     !fullscreenLiveStreamId &&
+    !streamToolbarChatActions &&
     // On wide viewports an open chat (expanded beside a stream or filling the frame) keeps the
     // new-chat composer so another chat can be started without collapsing it.
     (!(activeChatSessionId || chatPanelPending) || !isCompactStreamViewport);
+  const streamChatActionsEmployeeId = installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId;
+  const openAskOncallRef = React.useRef<() => void>(() => {});
+  openAskOncallRef.current = () => { void openAskOncall(); };
+  const streamChatActions = React.useMemo<StreamChatActions>(() => ({
+    employeeId: streamChatActionsEmployeeId,
+    deviceId: effectiveRemoteDeviceId ?? null,
+    onAskOncall: selectedProjectDirectory ? () => openAskOncallRef.current() : undefined,
+    askingOncall: askOncallBusy,
+  }), [askOncallBusy, effectiveRemoteDeviceId, selectedProjectDirectory, streamChatActionsEmployeeId]);
   React.useEffect(() => {
     if (!activeChatSessionId || routeView !== 'chat' || isMobileEmbeddedNewChat) return;
     const frame = window.requestAnimationFrame(() => {
@@ -5481,6 +5497,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                 ref={streamStageElementRef}
                 className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''} ${employeeConnectionPending ? 'is-employee-connecting' : ''}`}
                 data-stream-count={streamStageStreams.length}
+                data-windowed-chats-open={windowedChatsOpen ? 'true' : undefined}
                 data-avatar-monitor-placement={avatarMonitorTarget ? true : undefined}
                 inert={Boolean(avatarMonitorTarget)}
                 aria-busy={employeeConnectionPending && !pairingRequired && !remoteBootstrapError || undefined}
@@ -5512,6 +5529,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                 )}
                 <div className={`h-full min-h-0 w-full ${employeeConnectionPending ? 'invisible pointer-events-none' : ''}`} inert={employeeConnectionPending}>
                   <AssignedDeviceSelectorHostContext.Provider value={deviceSelectorHost}>
+                  <StreamChatActionsContext.Provider value={streamChatActions}>
                     <NewChatFocusedStreamStage
                       avatarMonitorActive={Boolean(avatarMonitorTarget)}
                       connectionPending={employeeConnectionPending}
@@ -5586,6 +5604,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                         });
                       }}
                     />
+                  </StreamChatActionsContext.Provider>
                   </AssignedDeviceSelectorHostContext.Provider>
                 </div>
                 {participantPrimaryStream ? (

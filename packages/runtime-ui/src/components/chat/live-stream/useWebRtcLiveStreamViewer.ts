@@ -94,7 +94,7 @@ import {
   isWebRtcHostCursorMessage,
   type WebRtcHostCursorMessage,
 } from './webRtcLiveStreamShared';
-import { getContainedMediaContentRect } from './mediaContentRect';
+import { getContainedMediaContentRect, getMediaObjectPositionAlignment } from './mediaContentRect';
 import { WebRtcViewerReleaseQueue } from './webRtcViewerReleaseQueue';
 import { publishWebRtcQualityDebugState } from './webRtcQualityDebugState';
 import { collectWebRtcAudioQualityStats } from './webRtcAudioQualityStats';
@@ -500,7 +500,8 @@ const mapHostCursorToVideoOverlay = (
       width: rect.width,
       height: rect.height,
     },
-    { width: video.videoWidth, height: video.videoHeight }
+    { width: video.videoWidth, height: video.videoHeight },
+    getMediaObjectPositionAlignment(video)
   );
   const bounds = message.displayBounds;
   const sourceX =

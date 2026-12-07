@@ -15,15 +15,8 @@ const defaultChatExamples = [
   'Help me think through a problem.',
 ];
 
-export function WindowedChatButton({
-  employeeId,
-  deviceId,
-  className = '',
-}: {
-  employeeId?: string | null;
-  deviceId?: string | null;
-  className?: string;
-}) {
+/** Opens a new windowed chat for the employee and device; shared by the composer and stream toolbar. */
+export function useOpenWindowedChat(employeeId?: string | null, deviceId?: string | null) {
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const { error: showError } = useToast();
@@ -71,6 +64,19 @@ export function WindowedChatButton({
     }
   };
 
+  return { openChat, busy };
+}
+
+export function WindowedChatButton({
+  employeeId,
+  deviceId,
+  className = '',
+}: {
+  employeeId?: string | null;
+  deviceId?: string | null;
+  className?: string;
+}) {
+  const { openChat, busy } = useOpenWindowedChat(employeeId, deviceId);
   return (
     <button
       type="button"

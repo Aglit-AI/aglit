@@ -2370,6 +2370,25 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
   object-fit: contain;
 }
 
+/*
+ * While windowed chats are open the stream starts at the top edge of its space and
+ * any letterbox space falls below it. Input mapping reads this object-position
+ * (getMediaObjectPositionAlignment), so pointer and touch stay aligned.
+ */
+.aglit-new-chat-stream-stage[data-windowed-chats-open='true']
+  [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+  :is(
+    [data-testid='webrtc-live-stream-video'],
+    [data-testid='webrtc-live-stream-video-mobile'],
+    [data-aglit-remote-stream-media='true'],
+    [data-aglit-remote-stream-fallback-media='true'],
+    [data-aglit-mobile-remote-stream-media='true'],
+    [data-aglit-mobile-remote-stream-fallback-media='true'],
+    [data-aglit-remote-stream-last-decoded-frame]
+  ) {
+  object-position: 50% 0% !important;
+}
+
 .aglit-new-chat-stream-primary [data-aglit-mobile-remote-stream-media='true'],
 .aglit-new-chat-stream-primary [data-aglit-mobile-remote-stream-fallback-media='true'] {
   object-fit: cover !important;

@@ -46,7 +46,8 @@ export function FullscreenDeviceSelector({ deviceId, employeeId, devices, select
     }
   }
   const selected = options.find(device => device.deviceId === selectedId) ?? devices.find(device => device.deviceId === selectedId);
-  return <AssignedDevicePicker devices={options} selectedId={selectedId} groupHeaders={headers}
+  // The stream toolbar is dark; the default card style is for the light composer.
+  return <AssignedDevicePicker devices={options} selectedId={selectedId} groupHeaders={headers} appearance="dock"
     onOpenChange={setOpen}
     notice={open && !inventory.settled ? 'Loading devices…' : undefined}
     onSelect={nextId => {
@@ -58,9 +59,9 @@ export function FullscreenDeviceSelector({ deviceId, employeeId, devices, select
       url.searchParams.set('desktopFullscreen', '1');
       if (!navigateWithinApp(url.href)) window.location.assign(url.href);
     }}>
-    <AssignedDeviceIcon src={selected?.icon} className="h-3.5 w-3.5" />
+    <AssignedDeviceIcon src={selected?.icon} className="h-3.5 w-3.5 !text-white" />
     <span className="flex min-w-0 flex-col">
-      <span className="text-[10px] leading-3 text-neutral-500">Device</span>
+      <span className="text-[10px] leading-3 text-white/70">Device</span>
       <span className="max-w-32 truncate">{selected?.displayName ?? 'Select device'}</span>
     </span>
   </AssignedDevicePicker>;

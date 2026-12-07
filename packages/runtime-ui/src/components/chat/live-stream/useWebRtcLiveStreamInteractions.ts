@@ -25,6 +25,7 @@ import {
   type MediaContentRect,
   getContainedMediaContentRect,
   getCoveredMediaContentRect,
+  getMediaObjectPositionAlignment,
 } from './mediaContentRect';
 import { getTouchCentroid, getTouchDistance } from './visualStreamTouchUtils';
 import {
@@ -1433,7 +1434,11 @@ export const useWebRtcLiveStreamInteractions = ({
       }
       return objectFit === 'cover'
         ? getCoveredMediaContentRect(rawRect, getMediaContentNaturalSize(media))
-        : getContainedMediaContentRect(rawRect, getMediaContentNaturalSize(media));
+        : getContainedMediaContentRect(
+            rawRect,
+            getMediaContentNaturalSize(media),
+            getMediaObjectPositionAlignment(media)
+          );
     },
     [getMediaContentNaturalSize, streamType]
   );
@@ -1520,7 +1525,8 @@ export const useWebRtcLiveStreamInteractions = ({
                   width: localMediaWidth,
                   height: localMediaHeight,
                 },
-                getMediaContentNaturalSize(media)
+                getMediaContentNaturalSize(media),
+                getMediaObjectPositionAlignment(media)
               );
       return {
         relX: localX - contentRect.left,
