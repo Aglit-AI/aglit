@@ -10,7 +10,7 @@ import { listProjectChats } from '../chat/project-chat-index';
 import { listChatIncidents } from '../chat/chat-incidents';
 import { startMergeCoordinator } from './dev-swarm-merge-coordinator';
 import { stat, lstat, realpath, mkdir } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { isAbsolute, join, resolve } from 'node:path';
 import { AglitProjectDrive, projectFolderName } from '../devices/aglit-project-drive.cjs';
 import { container } from 'tsyringe';
@@ -40,7 +40,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   const byProjectId = (reviewAction || feedbackAction || wikiAction || incidentAction || dashboardAction) && args.project_id !== undefined;
   const sha = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
   if (!isReviewAction && !wikiAction && !dashboardAction && !['get_team_projects','initialize_project','rename_project','remove_project','rebind_project'].includes(action) || dashboardAction && !byProjectId || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
-    Object.keys(args).some(k => !(dashboardAction && k === '__userInitiated') && !['action','employee_id','team_id','team_only','path','name','project_id','commit_sha','pull_request','base_sha','file_path','head_line','page','base_branch','integration_branch','stress_every_hours','since_hours','note','dashboard_id','revision','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
+    Object.keys(args).some(k => !(dashboardAction && k === '__userInitiated') && !['action','employee_id','team_id','team_only','path','name','project_id','commit_sha','pull_request','base_sha','file_path','head_line','comment','client_message_id','page','base_branch','integration_branch','stress_every_hours','since_hours','note','dashboard_id','revision','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
     (refreshDashboard ? typeof args.dashboard_id !== 'string' || args.dashboard_id.length > 64 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(args.dashboard_id) ||
       typeof args.revision !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(args.revision) : args.dashboard_id !== undefined || args.revision !== undefined) ||
     args.team_only !== undefined && (typeof args.team_only !== 'boolean' || action !== 'get_team_projects' || !teamId || args.project_id !== undefined) ||
@@ -58,6 +58,9 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     (publicationAction || feedbackAction ? !sha(args.commit_sha) || !Number.isSafeInteger(args.pull_request) || args.pull_request < 1 : args.pull_request !== undefined) ||
     (feedbackAction ? !sha(args.base_sha) || typeof args.file_path !== 'string' || !args.file_path || args.file_path.length > 4096 || /[\u0000\r\n]/.test(args.file_path) || !Number.isSafeInteger(args.head_line) || args.head_line < 1 :
       args.base_sha !== undefined || args.file_path !== undefined || args.head_line !== undefined) ||
+    (feedbackAction ? args.comment !== undefined && (typeof args.comment !== 'string' || !args.comment.trim() || args.comment.length > 4000 || /\u0000/.test(args.comment)) ||
+      args.client_message_id !== undefined && (args.comment === undefined || typeof args.client_message_id !== 'string' || !/^[A-Za-z0-9-]{8,128}$/.test(args.client_message_id))
+      : args.comment !== undefined || args.client_message_id !== undefined) ||
     args.project_id !== undefined && !byProjectId && !['remove_project','rebind_project','get_team_projects'].includes(action) ||
     byProjectId && (args.path !== undefined || typeof args.project_id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.project_id)) ||
     action === 'rename_project' && args.name === undefined ||
@@ -226,19 +229,36 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       recovery_path:adopted.recovery,sync_unavailable:!!listed.account_error};
   }
   if (isReviewAction) {
-    if (!isOwner) throw Error('Only the computer owner can review this project.');
+    // Current team members read the Review tab (review list, guide, files, proof links) and send line
+    // comments, for projects tagged with this computer's enrolled team. Never the owner's uncommitted
+    // working tree. Merge, publication, setup, credentials and checkout actions stay owner-only.
+    let memberTeam: string | undefined;
+    if (!isOwner) {
+      if (!reviewAction && !(feedbackAction && args.comment !== undefined) || args.commit_sha === 'local') throw Error('Only the computer owner can review this project.');
+      const team = await currentEnrollmentTeam(storage, deviceId, 'required').catch(() => null);
+      if (!team || team.teamId !== teamId) throw Error('Only the computer owner can review this project.');
+      memberTeam = team.teamId;
+    }
+    // Members are re-checked live after each read, so a removal mid-request returns nothing.
+    const assertAccess = async () => {
+      await assertOwner();
+      if (memberTeam && !await checkTeamEmailAccess(storage, String(callerEmail).trim().toLowerCase()).catch(() => false))
+        throw Error('Current team access to this computer is required.');
+    };
     const matches = folders.filter(candidate => candidate.account_group_id && candidate.enabled && (byProjectId
       ? candidate.account_group_id === args.project_id && candidate.role === 'share' && candidate.enabled
       : candidate.local_path === args.path));
     const folder = matches.find(candidate => candidate.team_id === (teamId || undefined)) ??
       (teamId ? matches.find(candidate => !candidate.team_id) : undefined) ??
       (teamId !== personalTeam ? matches.find(candidate => candidate.team_id === personalTeam) : undefined);
-    if (!folder?.account_group_id) throw Error('Choose a registered project in this team.');
+    if (!folder?.account_group_id || memberTeam && folder.team_id !== memberTeam) throw Error('Choose a registered project in this team.');
     await assertOwner();
     if (byProjectId) {
       const { registry, record } = await folderSync(storage).account.admission(folder.account_group_id);
-      const source = registry.groups.find(group => group.id === folder.account_group_id)?.source;
-      if (!source || source.device_id !== deviceId || source.folder_id !== folder.id || source.employee_id !== record.scope.employeeId) {
+      const group = registry.groups.find(value => value.id === folder.account_group_id);
+      const source = group?.source;
+      if (!source || source.device_id !== deviceId || source.folder_id !== folder.id || source.employee_id !== record.scope.employeeId ||
+          memberTeam && group.team_id !== memberTeam) {
         throw Error('The registered project source changed. Refresh the review.');
       }
       await assertOwner();
@@ -332,12 +352,26 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       const review_feedback = await getReviewFeedbackDraft(storage, scope, folder.local_path,
         { pullRequest: args.pull_request, base: args.base_sha, head: args.commit_sha },
         { path: args.file_path, side: 'head', line: args.head_line });
-      await assertOwner();
-      return { action, success: true, projects: [], review_feedback };
+      await assertAccess();
+      if (args.comment === undefined || !review_feedback) return { action, success: true, projects: [], ...(review_feedback ? { review_feedback } : {}) };
+      // Delivered here, not by the browser: a member cannot address the owner's chat directly. The
+      // authenticated caller is the sender, so the chat shows who wrote the comment.
+      const clientMessageId = typeof args.client_message_id === 'string' ? args.client_message_id : randomUUID();
+      const [{ ToolsProviderService }] = await Promise.all([import('../tool/tools-provider-service')]);
+      const delivery = await container.resolve(ToolsProviderService).executeTool('p1_chat', {
+        action: 'queue_message', employee_id: review_feedback.employee_id, session_id: review_feedback.session_id,
+        resume_inactive_session: true, focus: false, client_message_id: clientMessageId,
+        message: `${review_feedback.context}\n\nReviewer feedback:\n${String(args.comment).trim()}`,
+      }, { id: clientMessageId, employeeId: review_feedback.employee_id, sessionId: review_feedback.session_id,
+        metadata: { userInitiated: true, ...(typeof callerEmail === 'string' ? { remoteAuth: { userEmail: callerEmail.trim().toLowerCase() } } : {}) } });
+      const meta = delivery._meta ?? {};
+      if (delivery.isError || meta.sessionId !== undefined && meta.sessionId !== review_feedback.session_id)
+        throw Error('The publishing chat did not accept the review comment.');
+      return { action, success: true, projects: [], review_feedback: { ...review_feedback, delivered: true } };
     }
     try {
-      const swarm_review = await readDevSwarmReview(folder.local_path, args.commit_sha, !byProjectId);
-      await assertOwner();
+      const swarm_review = await readDevSwarmReview(folder.local_path, args.commit_sha, !byProjectId && !memberTeam);
+      await assertAccess();
       return { action, success: true, projects: [], swarm_review };
     } catch (error) {
       if (!(error instanceof DevSwarmReviewError)) throw Error('Could not load dev swarm changes. Try again.');
@@ -348,7 +382,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       if (!group || !source || source.device_id === deviceId || !registry.devices.some(device =>
         device.device_id === source.device_id && device.identity_fingerprint === source.identity_fingerprint) ||
         group.team_id && !registry.teams.some(team => team.team_id === group.team_id && team.device_ids.includes(source.device_id))) throw error;
-      await assertOwner();
+      await assertAccess();
       return { action, success: true, projects: [], review_source: {
         project_id: folder.account_group_id, device_id: source.device_id, employee_id: source.employee_id,
       } };
