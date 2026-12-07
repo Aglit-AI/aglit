@@ -2263,7 +2263,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         if (owner) return res.json({ ...inventory, participants: [] });
         const sharedIds = sharedSimulatorDeviceIds(storageManager.userDataPath);
         const simulators = inventory.devices.filter(device => isSharedSimulator(device, primaryLaptopDeviceId, sharedIds));
-        if (!simulators.length) return res.status(403).json({ error: 'Original native device owner required' });
+        // An authorized team viewer without shared simulators still watches the
+        // primary computer; the owner's private registry stays out of the reply.
         return res.json({
           assignment: { ...inventory.assignment, additionalDeviceIds: simulators.map(device => device.deviceId) },
           devices: [...inventory.devices.filter(device => device.deviceId === primaryLaptopDeviceId), ...simulators],
