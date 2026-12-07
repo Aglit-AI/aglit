@@ -4,6 +4,7 @@ import type { RuntimeApi } from '@aglit-ai/types';
 import { modelProxyAction } from '../setup/model-proxy-action';
 import { customerProviderImages } from '../../../../host-setup-shared/src/ui/customerProviderImages';
 import { useAgentSettingsDeviceId } from './agent-settings-action';
+import { isModelAccountPrivate } from '../../config/modelAccountPrivacy';
 
 type Catalog = RuntimeApi.GetAgentModelCatalogOutput;
 type Account = NonNullable<Catalog['accounts']>[number];
@@ -86,6 +87,7 @@ function signInFailure(text: string, label: string, where: string) {
   if (/model_action must be one of|supports Claude, Codex and Grok|needs the latest Aglit/.test(text)) return `Signing in from here needs the latest Aglit on ${where}. Update Aglit there, then try again.`;
   if (/Grok CLI executable not found/.test(text)) return `Grok sign-in needs Grok Build on ${where}. Install it from x.ai/cli there, then try again.`;
   if (/executable not found|CLI not found/i.test(text)) return `${label} sign-in needs the ${label} app on ${where}. Install it there, then try again.`;
+  if (isModelAccountPrivate()) return `Couldn’t open ${label} sign-in on ${where}. Try again.`;
   return text.replace(/\s*\[Tool Execution ID:[^\]]*\]/, '') || `Couldn’t open ${label} sign-in.`;
 }
 
