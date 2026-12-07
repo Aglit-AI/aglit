@@ -2,7 +2,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {execFileSync}=require('node:child_process');
-const https=require('node:https');
+const https=require('node:https'),net=require('node:net');
 const {manifestAt,privateJson,ORIGIN,digest,
  stagingServerRuntime,installedOpenOrange,OPEN_ORANGE_VERSION,requireOpenOrangeNode,descendants,
  SLOTS,SLOT_PORTS,ALIAS_PORT,slotLabel,upstreamsPath,slotStateDirectory,drainingMarker,writePrivateAtomic,archiveReleaseAssets}=require('./runtime.cjs');
@@ -388,6 +388,24 @@ async function slotReady(port,sourceSha,artifactSha256,serverRuntime){
  }
  return false;
 }
+async function waitForSlotPorts(slot){
+ const deadline=Date.now()+30000;
+ const {front,server}=SLOT_PORTS[slot];
+ for(;;){
+  let busyPort;
+  for(const port of [front,server]){
+   const free=await new Promise((resolve,reject)=>{
+    const probe=net.createServer();
+    probe.once('error',error=>error.code==='EADDRINUSE'?resolve(false):reject(error));
+    probe.listen(port,'127.0.0.1',()=>probe.close(error=>error?reject(error):resolve(true)));
+   });
+   if(!free){busyPort=port;break;}
+  }
+  if(busyPort===undefined)return;
+  if(Date.now()>=deadline)throw Error('Staging candidate slot '+slot+' port '+busyPort+' is still in use');
+  await sleep(200);
+ }
+}
 async function unloadSlot(domain,slot){
  const label=slotLabel(slot),{front,server}=SLOT_PORTS[slot];
  const portsClosed=()=>[front,server].every(port=>{
@@ -457,6 +475,7 @@ async function activateSlot({domain,gateway,pooled,pool,serving,slot,previous,ne
  let started=false,poolWritten=false,gatewayWritten=false,ingressChanged=false,switched=false;
  try{
   atomicAgentPlist(plist,slotPlist(slot,true));
+  await waitForSlotPorts(slot);
   run(['bootstrap',domain,plist]);started=true;
   if(!await slotReady(SLOT_PORTS[slot].front,artifact.sourceSha,artifactSha256,serverRuntime))
    throw Error('Staging candidate slot '+slot+' did not become ready');

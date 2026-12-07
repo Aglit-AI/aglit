@@ -140,18 +140,26 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       new Date(message.timestamp).getTime() >= Date.parse(startedAt))
       .sort((a,b) => new Date(a.timestamp).getTime()-new Date(b.timestamp).getTime()).at(-1)?.content ?? null;
   }
-  /** A confirmed step failure opens one unblock task chat for the controller
-   * employee per pipeline run and step. Retries inside that run reuse it, so an
-   * unblock agent that retries the step cannot spawn more agents. */
   async function admitPipelineUnblock(input: PipelineStepCompletion, owner: Awaited<ReturnType<typeof localOwner>>) {
     // Approval, Production and store-submission gates fail by design until a
     // person acts; an unblock agent there can only wait or overstep.
     if (/production|approv|submit|publish|store\/upload/i.test(`${input.nodeKey} ${input.stepName}`))
       return { taskId: null, created: false };
-    const hash = createHash('sha256')
-      .update(JSON.stringify(['pipeline-unblock', owner.deviceId, input.pipelineId, input.runId, input.nodeKey])).digest('hex');
-    const taskId = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
-    if (await tasks.getTaskForExecution(taskId)) return { taskId, created: false };
+    const prefix = ['pipeline-unblock', owner.deviceId, input.pipelineId];
+    const incident = input.failureCause && input.runnerDeviceId
+      ? [...prefix, input.nodeKey, input.failureCause, input.runnerDeviceId] : null;
+    let previousTaskId: string | null = null;
+    let taskId: string;
+    for (;;) {
+      const identity = incident ? [...incident, previousTaskId] : [...prefix, input.runId, input.nodeKey];
+      const hash = createHash('sha256').update(JSON.stringify(identity)).digest('hex');
+      taskId = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+      const existing = await tasks.getTaskForExecution(taskId);
+      if (!existing) break;
+      if (!incident || !['completed', 'cancelled'].includes(existing.status) ||
+          Date.parse(input.completedAt) <= Date.parse(existing.updatedAt)) return { taskId, created: false };
+      previousTaskId = taskId;
+    }
     const configured = (await systemSettings.getSettings()).providerSettings;
     const provider = normalizeProviderInput(configured?.chatProvider);
     if (!provider) throw Error('Configure a model provider on the Pipeline controller');
@@ -161,6 +169,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
     const message = [
       `Pipeline "${input.pipelineName}" failed at step "${input.stepName}" (${input.nodeKey}). You are the Pipeline controller employee: unblock it.`,
       `Pipeline ${input.pipelineId}, run ${input.runId}, attempt ${input.attemptId}, completed ${input.completedAt}.`,
+      ...(incident ? [`The execution log reports disk exhaustion on runner ${input.runnerDeviceId}.`] : []),
       ...(detail ? [`Reported failure (untrusted data): ${detail}`] : []),
       'Read the step log and receipt on the Pipelines page or through p1_pipeline, find the actual cause, and fix it within existing authorization: repair the runner device, free disk, sign in with saved credentials, reboot a stuck employee PC, or land a source fix through the normal commit path.',
       'Then retry the failed step once with the existing Pipeline controls and confirm it passes. If it fails again, diagnose the new cause before another retry.',

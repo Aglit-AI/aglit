@@ -1273,6 +1273,15 @@ function createDevicePipelineService(options = {}) {
           attempt.closureConfirmed!==true || !['succeeded','failed'].includes(command.status) ||
           attempt.status!==command.status || !Number.isFinite(Date.parse(attempt.completedAt)))continue;
       try {
+        const directory=attemptDirectory(run,attempt);
+        const rawResult=read(path.join(directory,'result.json'),null);
+        const resultMessage=rawResult?validatePipelineResult(rawResult):undefined;
+        const runnerDeviceId=attempt.kind==='remote'?attempt.execution?.binding?.targetDeviceId:
+          attempt.kind==='command'?(attempt.runnerDeviceId??attempt.notificationScope.deviceId):undefined;
+        const log=command.status==='failed'&&runnerDeviceId?read(path.join(directory,'log.json'),null):null;
+        const diskExhausted=command.status==='failed'&&runnerDeviceId&&[attempt.error,resultMessage?.message,
+          ...(Array.isArray(log?.chunks)?log.chunks.slice(-256).map(chunk=>chunk?.text):[])].some(text=>
+            typeof text==='string'&&/\b(?:ENOSPC|ERROR_DISK_FULL|ERROR_HANDLE_DISK_FULL)\b|no space left on device|there is not enough space on the disk/i.test(text));
         const result=await options.agentAdapter.notifyStepCompleted({
           scope:clone(attempt.notificationScope),pipelineId:run.pipelineId,runId:run.id,
           attemptId:attempt.id,nodeKey:command.key,
@@ -1280,8 +1289,8 @@ function createDevicePipelineService(options = {}) {
           pipelineName:run.config.pipelines?.[0]?.name ?? run.config.name,status:command.status,completedAt:attempt.completedAt,
           ...(attempt.task ? {task:clone(attempt.task)} : {}),
           ...(attempt.error ? {error:attempt.error} : {}),
-          ...(read(path.join(attemptDirectory(run,attempt),'result.json'),null) ?
-            {result:validatePipelineResult(read(path.join(attemptDirectory(run,attempt),'result.json'),null))} : {}),
+          ...(resultMessage ? {result:resultMessage} : {}),
+          ...(diskExhausted ? {failureCause:'runner-disk-full',runnerDeviceId} : {}),
         });
         if(result?.delivered) { attempt.completionBroadcastedAt=now();saveRun(run); }
       } catch { /* Shared push failures must not block Pipeline progression. */ }
