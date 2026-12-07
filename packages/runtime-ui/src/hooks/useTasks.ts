@@ -814,8 +814,10 @@ export function useTasks(options?: {
       enabled: isVisible && remoteWorkspaceAuthReady && (options?.enabled ?? true),
       // Task lists are read-only. Recover brief tunnel failures instead of leaving
       // every employee in an error state until the user presses Retry.
+      // Keep taskLoadRecovery's recheck: it polls only a failed scope. Overriding it left a
+      // computer whose session answered 401/503 at load empty (its connection error is not
+      // shown as a banner) until a manual reload, so the board read 0 in every column.
       ...taskLoadRecovery,
-      refetchInterval: false as const,
       staleTime: Infinity,
       ...(!search ? { gcTime: Infinity } : {}),
       refetchOnMount: 'always' as const,
