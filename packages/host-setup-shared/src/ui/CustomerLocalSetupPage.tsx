@@ -59,6 +59,12 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const [creationResources, setCreationResources] = useState<ComputerSetupResources | null>(null);
   const creationAllocation = creationResources ?? state?.resourceOffer?.defaults;
   const recoveringWindowsCreation = state?.platform.os === 'windows' && state.vm.state === 'setup' && state.vm.creationRetryAvailable === true;
+  // The license terms were accepted when this saved mini computer was created.
+  // Resuming it reuses that acceptance (Windows re-checks its saved receipt), so
+  // an interrupted setup continues headless instead of asking again.
+  const resumingSavedComputer = Boolean(state?.vm.vmId && state.vm.state !== 'new' && (state.vm.creationRetryAvailable ||
+    state.platform.os === 'mac' && state.vm.setupMethod === 'vendor' && state.vm.state === 'setup'));
+  const automaticResume = useRef(false);
   const allocationValid = recoveringWindowsCreation || (() => { try { if(creationAllocation) parseComputerSetupResources(creationAllocation,state?.resourceOffer); return true; } catch { return false; } })();
   const creationInput = (media: 'automatic' | 'downloaded') => ({ accepted: true as const, termsVersion: terms.version, media, ...(!recoveringWindowsCreation && creationAllocation ? { resources: creationAllocation } : {}) });
   const terms = state?.setupTerms ?? (state?.platform.os === 'windows' ? computerSetupTerms.windows :
@@ -192,6 +198,15 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     automaticEnrollment.current = true;
     void run('Preparing your mini computer…', () => bridge.enrollWindowsVm());
   }, [embedded, initializing, bridge, pending, stopping, error, state]);
+
+  useEffect(() => {
+    if (embedded || accountsOnly || initializing || !bridge || automaticResume.current || pending || stopping || error ||
+        actionBusy.current || actionCancelled.current || !resumingSavedComputer || !state?.platform.supported ||
+        state.vm.manuallyStopped === true || (state.vm.runtime?.state ?? 'stopped') !== 'stopped' ||
+        (state.platform.os === 'windows' && (state.platform.preparation !== 'ready' || state.engine !== 'ready'))) return;
+    automaticResume.current = true;
+    void run('Resuming your mini computer…', () => bridge.createVm(creationInput('automatic')));
+  }, [embedded, accountsOnly, initializing, bridge, pending, stopping, error, resumingSavedComputer, state]);
 
   const busy = Boolean(pending || stopping || initializing || state?.vm.configuration?.state === 'bootstrapping' ||
     ['starting', 'recovering'].includes(state?.vm.runtime?.state ?? ''));
@@ -404,7 +419,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
         {(state?.vm.state === 'new' || state?.vm.creationRetryAvailable || vendorSetup && state?.vm.state === 'setup') && <div className="space-y-3">
           {state?.platform.os === 'windows' && state.vm.creationRetryAvailable && <p role="alert">Setup was interrupted. Retry setup to continue with your saved mini computer.</p>}
           {!recoveringWindowsCreation && state?.resourceOffer && creationAllocation && (state.vm.state === 'new' || state.vm.creationRetryAvailable) && <ComputerSetupAdvancedSettings offer={state.resourceOffer} value={creationAllocation} disabled={busy} onChange={setCreationResources} />}
-          <div className="space-y-4 rounded-2xl bg-[#f7f8fa] p-5 text-left text-sm text-[#475467]">
+          {!resumingSavedComputer && <div className="space-y-4 rounded-2xl bg-[#f7f8fa] p-5 text-left text-sm text-[#475467]">
             <p className="font-medium text-[#182230]">Software license terms</p>
             <ul className="space-y-2.5">{terms.documents.map(document => <li key={document.id}>
               <a className="flex items-center justify-between gap-4 rounded-sm text-[#344054] underline decoration-[#d0d5dd] underline-offset-4 hover:decoration-[#344054] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4" href={document.url} target="_blank" rel="noreferrer" onClick={event => {
@@ -413,16 +428,16 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
             </li>)}</ul>
             <label className="flex min-h-11 cursor-pointer items-start gap-3 border-t border-[#e4e7ec] pt-4 leading-6"><input type="checkbox" checked={termsAccepted} disabled={busy} onChange={event => setTermsAccepted(event.target.checked)} className="mt-1 h-4 w-4 shrink-0 accent-neutral-950" />
               <span>I accept these software license terms for this mini computer.</span></label>
-          </div>
+          </div>}
           <button className={`${primaryButton} w-full`}
-            disabled={!allocationValid || !termsAccepted || !bridge || busy || !state?.platform.supported || (state.platform.os === 'windows' && (state.platform.preparation !== 'ready' || state.engine !== 'ready'))}
+            disabled={!allocationValid || !(termsAccepted || resumingSavedComputer) || !bridge || busy || !state?.platform.supported || (state.platform.os === 'windows' && (state.platform.preparation !== 'ready' || state.engine !== 'ready'))}
             onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.createVm(creationInput('automatic')))}>
             {state?.vm.creationRetryAvailable || vendorSetup && state?.vm.state === 'setup' ? 'Retry setup' : 'Set up mini computer'}</button>
           {state?.platform.os === 'windows' && <details className="space-y-3 pt-1 text-sm text-[#667085]">
             <summary className="cursor-pointer rounded-sm py-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">Use a Windows download you already have</summary>
             <p>If Microsoft asks you to download in your browser, choose that ISO file here.</p>
             <button className={button} disabled={busy || !bridge} onClick={() => bridge && void run('Opening Microsoft’s Windows download…', () => bridge.openWindowsDownload())}>Open Microsoft download</button>{' '}
-            <button className={button} disabled={!allocationValid || busy || !termsAccepted || !bridge || !state.platform.supported || state.engine !== 'ready' || state.platform.preparation !== 'ready'} onClick={() => bridge && void run('Checking your Windows download…', () => bridge.createVm(creationInput('downloaded')))}>Use downloaded Windows</button>
+            <button className={button} disabled={!allocationValid || busy || !(termsAccepted || resumingSavedComputer) || !bridge || !state.platform.supported || state.engine !== 'ready' || state.platform.preparation !== 'ready'} onClick={() => bridge && void run('Checking your Windows download…', () => bridge.createVm(creationInput('downloaded')))}>Use downloaded Windows</button>
           </details>}
         </div>}
 
