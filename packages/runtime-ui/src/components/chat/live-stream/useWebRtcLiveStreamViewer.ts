@@ -3916,11 +3916,14 @@ export const useWebRtcLiveStreamViewer = ({
     webRtcVideoRef,
   ]);
 
-  // Dead-stream watchdog. A healthy host keeps sending RTP even for a static
-  // screen (about 1 kB/s measured), so once media has flowed on this peer,
-  // WEBRTC_DEAD_TRANSPORT_MS without any inbound media bytes, or an ended video
-  // track, means the stream is dead even while the peer still says connected.
-  // The slower media-progress watchdog above keeps judging flat video.
+  // Dead-stream watchdog. Media RTP alone is not a liveness signal: a host with
+  // a still screen and no speaker audio sends no RTP at all (measured: flat for
+  // 39 s on a healthy Chromium sender). The selected candidate pair also counts
+  // the host's RTCP reports, which arrive about every second while the host is
+  // alive (longest gap 1 s). So once bytes have flowed on this peer,
+  // WEBRTC_DEAD_TRANSPORT_MS with no inbound bytes on the selected pair, or an
+  // ended video track, means the stream is dead even while the peer still says
+  // connected. The slower media-progress watchdog above keeps judging flat video.
   useEffect(() => {
     if (
       typeof window === 'undefined' ||
@@ -3975,10 +3978,12 @@ export const useWebRtcLiveStreamViewer = ({
       sampling = true;
       let bytes = 0;
       try {
-        (await peer.getStats()).forEach(report => {
-          const entry = report as { type?: string; bytesReceived?: unknown };
-          if (entry.type === 'inbound-rtp' && typeof entry.bytesReceived === 'number') bytes += entry.bytesReceived;
-        });
+        const stats = await peer.getStats();
+        // Transport-level bytes (RTP, RTCP and data channels) on the selected pair.
+        for (const pair of getWebRtcSelectedCandidatePairs(stats)) {
+          const received = (pair as { bytesReceived?: unknown }).bytesReceived;
+          if (typeof received === 'number') bytes += received;
+        }
       } catch {
         return;
       } finally {
@@ -3993,7 +3998,7 @@ export const useWebRtcLiveStreamViewer = ({
         return;
       }
       if (now - lastChangeAt >= WEBRTC_DEAD_TRANSPORT_MS) {
-        reportDead('no-inbound-media', {
+        reportDead('no-inbound-transport', {
           silentMs: now - lastChangeAt,
           connectionState: peer.connectionState,
           iceConnectionState: peer.iceConnectionState,
