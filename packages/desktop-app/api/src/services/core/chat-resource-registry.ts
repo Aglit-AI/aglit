@@ -46,6 +46,13 @@ export class ChatResourceRegistry {
       throw error; // Preserve corrupt records; never infer cleanup authority.
     }
   }
+  private ownerFields(owner: ChatResourceOwner): ChatResourceOwner {
+    // Callers may pass invocation objects. Persist attribution only, never prompts,
+    // connection data, callbacks or other invocation-private fields.
+    return { employeeId: owner.employeeId, sessionId: owner.sessionId,
+      ...(owner.taskId ? {taskId: owner.taskId} : {}),
+      ...(owner.ticketId ? {ticketId: owner.ticketId} : {}) };
+  }
   private assertOwner(record: ChatResourceRecord, owner: ChatResourceOwner): void {
     if (record.employeeId !== owner.employeeId || record.sessionId !== owner.sessionId) {
       throw new Error('Resource belongs to another employee or chat');
@@ -71,7 +78,7 @@ export class ChatResourceRegistry {
     }
     const file = this.file(kind, resourceId), previous = this.read(file);
     if (previous) this.assertOwner(previous, owner);
-    this.write(file, { ...previous, ...owner, version: 1, kind, resourceId,
+    this.write(file, { ...previous, ...this.ownerFields(owner), version: 1, kind, resourceId,
       openedAt: previous?.openedAt ?? openedAt,
       lastUsedAt: Math.max(previous?.lastUsedAt ?? openedAt, Date.now()) });
   }
@@ -79,7 +86,7 @@ export class ChatResourceRegistry {
     const file = this.file(kind, resourceId), record = this.read(file);
     if (!record) return; // An asynchronous lookup must not resurrect a closed resource.
     this.assertOwner(record, owner);
-    this.write(file, { ...record, ...owner });
+    this.write(file, { ...record, ...this.ownerFields(owner) });
   }
   touch(kind: ChatResourceKind, resourceId: string, owner: ChatResourceOwner): void {
     const file = this.file(kind, resourceId), now = Date.now();

@@ -1,4 +1,5 @@
 import { randomUUID, createHash } from 'crypto';
+import { trackChatResource } from './chat-resource-registry';
 import { Worker } from 'worker_threads';
 import { PathManager } from '../../utils/path-manager';
 import type { OpenAutomationCapture, OpenAutomationNativeCall } from './open-automation-evidence';
@@ -21,7 +22,7 @@ type Invocation = {
 type Session = {
   id: string; worker?: Worker; client?: Client; connecting?: Promise<Client>; connection?: Connection; closed: boolean;
   queue: Promise<unknown>; nativeQueue: Promise<unknown>; queued: number;
-  active?: Invocation; tabs: Map<number, RecordValue>; idle?: NodeJS.Timeout;
+  active?: Invocation; tabs: Map<number, RecordValue>; openedTabs: Set<number>; idle?: NodeJS.Timeout;
   tabCount?: { count: number; observedAt: number };
 };
 const record = (value: unknown): RecordValue => value && typeof value === 'object' && !Array.isArray(value) ? value as RecordValue : {};
@@ -84,8 +85,10 @@ export class OpenBrowserUseService {
   private create(key: string): Session {
     // Focus needs only a scoped native connection, not a JavaScript runtime.
     const session: Session = { id: randomUUID(), closed: false, queue: Promise.resolve(),
-      nativeQueue: Promise.resolve(), queued: 0, tabs: new Map() };
+      nativeQueue: Promise.resolve(), queued: 0, tabs: new Map(), openedTabs: new Set() };
     this.sessions.set(key, session);
+    const [employeeId, sessionId] = JSON.parse(key) as [string, string];
+    trackChatResource('automation-session', `open-browser:${session.id}`, {employeeId, sessionId});
     return session;
   }
 
@@ -93,6 +96,8 @@ export class OpenBrowserUseService {
     if (session.worker) return session.worker;
     const worker = new Worker(OPEN_BROWSER_WORKER_SOURCE, { eval: true });
     session.worker = worker;
+    const [employeeId, sessionId] = JSON.parse(key) as [string, string];
+    trackChatResource('background-process', `open-browser:${session.id}:worker`, {employeeId, sessionId});
     worker.on('message', message => {
       const active = session.active;
       if (message?.type === 'result' && active && active.id === message.invocationId) {
@@ -256,11 +261,18 @@ export class OpenBrowserUseService {
       throw error;
     }
     this.inventory(session, method, result);
+    trackChatResource('automation-session', `open-browser:${session.id}`, invocation);
     const closedTab = method === 'closeTab' || method === 'executeCdp' && params.method === 'Page.close';
     let id: number | undefined;
     // createTab only gets its exact target ID after the native call succeeds.
     const suppliedId = method === 'createTab' ? record(result).id : params.tabId ?? record(params.target).tabId;
     if (suppliedId !== undefined) id = tabId(suppliedId);
+    // Only createTab establishes ownership; claims and inventory include human tabs.
+    if (id && method === 'createTab') session.openedTabs.add(id);
+    if (id && session.openedTabs.has(id)) {
+      trackChatResource('browser-tab', `open-browser:${session.id}:tab:${id}`, invocation, closedTab);
+      if (closedTab) session.openedTabs.delete(id);
+    }
     const target = this.target(session, id);
     if (target && id) {
       if (method === 'detach' || method === 'closeTab' || method === 'executeCdp' && ['Page.captureScreenshot', 'Page.close'].includes(params.method)) {
@@ -588,6 +600,10 @@ export class OpenBrowserUseService {
     session.client?.close();
     if (this.sessions.get(key) === session) this.sessions.delete(key);
     await session.worker?.terminate();
+    const [employeeId, sessionId] = JSON.parse(key) as [string, string];
+    trackChatResource('automation-session', `open-browser:${session.id}`, {employeeId, sessionId}, true);
+    trackChatResource('background-process', `open-browser:${session.id}:worker`, {employeeId, sessionId}, true);
+    // Tab records remain until confirmed closed: disconnect is not a close receipt.
     // Closing the client releases the session. The extension then closes unclaimed
     // agent-opened tabs after a grace period, including when this process crashes.
   }

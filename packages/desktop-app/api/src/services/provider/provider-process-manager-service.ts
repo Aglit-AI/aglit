@@ -1,4 +1,5 @@
 import { singleton } from 'tsyringe';
+import { trackChatResource } from '../core/chat-resource-registry';
 import { reserveCodexHistoryHomeForLaunch } from '@aglit-ai/runtime-api/provider/codex-history-custody';
 import fs from 'fs';
 import { createCodexNativeGuard } from './codex-native-hooks';
@@ -12,7 +13,7 @@ import {
   type CodexNativeInvocationHandle,
   type CodexNativeInvocationOptions,
 } from './codex-native-invocation';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import path from 'path';
 import type { ProviderIdentifier, ProviderInvocationHandle, ProviderInvocationRequest } from '../chat/chat-orchestrator-service';
 
@@ -59,15 +60,19 @@ export class ProviderProcessManagerService {
     this.assertProviderAdmission();
     let markClosed!: () => void;
     const closed = new Promise<void>(resolve => { markClosed = resolve; });
+    const resourceId = `codex:${randomUUID()}`;
+    const owner = {employeeId: options.employeeId, sessionId: options.sessionId};
     const handle = spawnCodexNativeInvocation({
       ...options,
       onNativeClosed: () => {
         this.nativeInvocations.delete(handle);
+        trackChatResource('provider-process', resourceId, owner, true);
         markClosed();
         options.onNativeClosed?.();
       },
     });
     this.nativeInvocations.set(handle, { sessionId: options.sessionId, closed });
+    trackChatResource('provider-process', resourceId, owner);
     return handle;
   }
 

@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import { trackChatResource } from '../core/chat-resource-registry';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -240,12 +241,18 @@ export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOpt
   });
   const turnId = randomUUID();
   const identity = { employeeId: options.employeeId, sessionId: options.aglitSessionId, turnId };
+  const resourceId = `claude:${turnId}`;
+  child.once('spawn', () => trackChatResource('provider-process', resourceId, identity));
   const warn = (error: unknown) => console.warn('[Claude Code] Could not persist turn usage', error);
   let accounting: Promise<unknown> = Promise.resolve().then(() => taskSessionLifecycle('begin', {
     ...identity, source: 'claude', now: startedAt,
   })).catch(warn);
   liveChildren.set(child, new Promise<void>(resolve => {
-    const done = () => { liveChildren.delete(child); resolve(); };
+    const done = () => {
+      liveChildren.delete(child);
+      trackChatResource('provider-process', resourceId, identity, true);
+      resolve();
+    };
     child.once('exit', done);
     child.once('error', () => { if (child.pid === undefined) done(); });
   }));
