@@ -303,6 +303,7 @@ const WINDOWS_INSPECTION_INPUTS=Object.freeze([
  'packages/runtime-ui/src/components/settings/SettingsDialog.tsx',
  'packages/shared-ui/src/components/UnmanagedEmployeeSetup.tsx',
  'packages/runtime-ui/src/components/aglit/RemoteEmployeeSelector.model.ts',
+ 'packages/runtime-ui/src/utils/deviceReachability.ts',
  'packages/runtime-ui/src/components/settings/TeamAccessSettings.tsx',
  'packages/runtime-ui/src/components/settings/FleetHealthSettings.tsx',
  'packages/runtime-ui/src/components/settings/agent-settings-action.ts',
