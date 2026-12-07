@@ -116,7 +116,7 @@ async function main({ follower = false } = {}) {
   if (!rendererListening) {
     const vite=path.join(path.dirname(require.resolve('vite/package.json')),'bin/vite.js');
     start([vite,'--config','vite.config.ts','--host','127.0.0.1','--port',String(rendererPort),'--strictPort'],
-      path.join(sourceRoot,'packages/desktop-app'),env);
+      path.join(sourceRoot,'packages/desktop-app'),{...env,MIMALLOC_PURGE_DELAY:env.MIMALLOC_PURGE_DELAY??'0'});
     const deadline=Date.now()+60000;
     while(!stopping && Date.now()<deadline) {
       try { const r=await fetch(renderer+'/@vite/client',{signal:AbortSignal.timeout(1000)});
