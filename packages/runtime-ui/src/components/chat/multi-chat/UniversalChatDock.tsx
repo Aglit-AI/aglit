@@ -1,4 +1,4 @@
-import { Activity, lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Activity, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { ChatReconnectBoundary } from './ChatReconnectBoundary';
 
@@ -16,7 +16,7 @@ import {
   miniChatIdentityKey,
   useWebChatDockStore,
 } from '../../../stores/webChatDockStore';
-import { closeMiniChat, expandMiniChat } from './miniChatNavigation';
+import { closeMiniChat, expandMiniChat, watchExpandedChatNavigation } from './miniChatNavigation';
 
 const loadWebChatDock = () =>
   retryTransientModuleLoad(() => import('./WebChatDock'), true).then(module => ({
@@ -44,6 +44,7 @@ function FloatingChatDock({ accountScopeKey }: { accountScopeKey: string | null 
   const [loadAttempt, setLoadAttempt] = useState(0);
   const WebChatDock = useMemo(() => lazy(loadWebChatDock), [loadAttempt]);
   const layoutRestoring = useOpenedChatLayout(accountScopeKey);
+  useEffect(() => watchExpandedChatNavigation(), []);
   const dockChats = useWebChatDockStore(state => state.chats);
   const activeAccountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   const isDocumentVisible = useDocumentVisibility();

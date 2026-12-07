@@ -1,3 +1,4 @@
+import { isFloatingChatViewport } from '../../../constants/responsiveLayout';
 import { buildRemoteChatReturnRoute } from '../../../utils/remoteChatReturnRoute';
 import { withNextHistoryDepth } from '../../../utils/appHistoryDepth';
 import { buildAppChatUrl, navigateWithinApp } from '../../../utils/appNavigation';
@@ -26,6 +27,37 @@ import {
 import { buildRemoteDesktopStreamSessionId } from '../remoteDesktopSessionIds';
 import { requestCloudflareRealtimeViewerHandoff } from '../live-stream/cloudflareRealtimeViewerHandoff';
 import { runChatPresentationTransition } from './chatPresentationTransition';
+
+let expandedChat: MiniChatDescriptor | null = null;
+let explicitLeaveSessionId: string | null = null;
+
+/** The full-page chat reports which chat it shows, so leaving it for another page can window it. */
+export function setExpandedMiniChat(chat: MiniChatDescriptor | null): void {
+  expandedChat = chat;
+}
+
+export function clearExpandedMiniChat(chat: MiniChatDescriptor | null): void {
+  if (expandedChat === chat) expandedChat = null;
+}
+
+/**
+ * Navigating from an expanded chat to another page keeps the chat open as a
+ * window: it joins the dock, scrolls into view and pulses blue.
+ */
+export function watchExpandedChatNavigation(): () => void {
+  return useRemoteRouteStore.subscribe((route, previous) => {
+    if (previous.view !== 'chat' || route.view === 'chat' || !previous.sessionId) return;
+    const chat = expandedChat;
+    const explicitLeave = explicitLeaveSessionId === previous.sessionId;
+    explicitLeaveSessionId = null;
+    if (!chat || explicitLeave || chat.sessionId !== previous.sessionId) return;
+    if (typeof window === 'undefined' || !isFloatingChatViewport(window)) return;
+    useWebChatDockStore.getState().openChat(
+      { ...chat, returnView: route.view === 'tasks' ? 'tasks' : 'new-chat' },
+      { highlight: true }
+    );
+  });
+}
 
 const resolveReturnView = (chat: Pick<MiniChatDescriptor, 'returnView'>): MiniChatReturnView =>
   chat.returnView === 'tasks' ? 'tasks' : 'new-chat';
@@ -132,6 +164,8 @@ export async function leaveMiniChatSession(
   chat: MiniChatDescriptor,
   options?: { close?: boolean }
 ): Promise<void> {
+  // Minimize, Close and Back leave on purpose; don't turn the chat into a window.
+  explicitLeaveSessionId = chat.sessionId;
   const route = useRemoteRouteStore.getState();
   const companion = options?.close ? useChatCompanionPageStore.getState() : null;
   const companionPage = companion?.pages[chat.sessionId];
