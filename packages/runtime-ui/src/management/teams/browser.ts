@@ -37,7 +37,7 @@ export type TeamDialogTabs = {
 };
 type TeamNavigation = {
   showTabs: (tabs: TeamDialogTabs | null) => void;
-  showDetail?: (name: string | null) => void;
+  showDetail?: (name: string | null, owner?: string) => void;
   focusActiveTab: () => void;
   selected: string | null;
   select: (id: string | null, name?: string) => void;
@@ -134,6 +134,8 @@ export async function teamManagementBrowser(management: typeof managementCompone
     return label;
   });
   const counts = (team: Team) => team.members.filter(member => member.status === 'accepted').length + ' collaborators · ' + team.agents.length + ' employees';
+  const ownerText = (team: Team) => { const owner = team.members.find(member => member.isOwner); return owner ? 'Owner: ' + (owner.isSelf ? 'You' : owner.email) : ''; };
+  const ownerLine = (team: Team, className: string) => { const text = ownerText(team); const line = el('small', text, className); line.hidden = !text; if (text) line.title = text; return line; };
   const paginate = (rows: HTMLElement[], controls: HTMLElement, label: string) => {
     const pageSize = 8;
     let page = 0;
@@ -398,7 +400,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
     else if (location.hash.startsWith('#team=')) { try { selectedId = decodeURIComponent(location.hash.slice(6)); } catch { selectedId = ''; } }
     const selectedTeam = snapshot.teams.find(team => team.teamId === selectedId);
     if (!selectedTeam) navigation?.showTabs(null);
-    navigation?.showDetail?.(selectedId ? selectedTeam?.teamName ?? 'Team unavailable' : null);
+    navigation?.showDetail?.(selectedId ? selectedTeam?.teamName ?? 'Team unavailable' : null, selectedTeam ? ownerText(selectedTeam) || undefined : undefined);
     scope.querySelector('#team-title')!.textContent = selectedId ? selectedTeam?.teamName ?? 'Team unavailable' : 'All Teams';
     (scope.querySelector('#team-back') as HTMLAnchorElement).hidden = selectedId === null;
     detailRender?.abort();
@@ -526,7 +528,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
           append(name, manage);
         }
         const countLabel = el('small', counts(team));
-        append(copy, name, countLabel);
+        append(copy, name, ownerLine(team, 'team-list-owner'), countLabel);
         const arrow = el('span', '›'); arrow.className = 'team-list-arrow'; arrow.setAttribute('aria-hidden', 'true');
         append(summary, copy, arrow);
         const content = el('div'); content.className = 'team-personal-content';
@@ -563,6 +565,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
       return;
     }
     if (!selectedTeam) { append(root, el('p', 'This team is unavailable or you no longer have access to it.')); return; }
+    if (!navigation?.showDetail) append(root, ownerLine(selectedTeam, 'team-detail-owner'));
     if (snapshot.partial) {
       const warning = el('p', 'Some team policies could not be read. Refresh before making changes; missing teams do not mean nobody has access.'); warning.setAttribute('role', 'alert'); append(root, warning);
     }
