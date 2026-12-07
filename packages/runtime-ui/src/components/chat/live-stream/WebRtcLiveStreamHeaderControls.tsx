@@ -572,6 +572,12 @@ export function WebRtcLiveStreamHeaderControls({
   };
 
   const showNativeBack = isFullscreenLike && isMobileNativeRuntimeView();
+  // The stream's action group is usable when it is on screen (inside any full screen element).
+  const slotVisible = ownsStreamActionSlot && Boolean(streamActionSlot) &&
+    (typeof document === 'undefined' || !document.fullscreenElement ||
+      Boolean(streamActionSlot && document.fullscreenElement.contains(streamActionSlot)));
+  // Collapse joins Annotate in the stream's action group instead of a separate Back pill.
+  const collapseInSlot = isFullscreenLike && Boolean(onToggleFullscreen) && slotVisible;
   // Portrait touch viewers (phone app and phone browser) leave through a floating
   // Back pill at the top left, so the dock holds only desktop actions.
   const floatFullscreenBack = isFullscreenLike && Boolean(onToggleFullscreen) && (
@@ -583,7 +589,7 @@ export function WebRtcLiveStreamHeaderControls({
   const floatingPillPosition = phoneBottomActions
     ? { bottom: `calc(${PHONE_STREAM_SAFE_AREA_BOTTOM} + 3.75rem)` }
     : { top: 'calc(max(var(--aglit-native-safe-area-top, 0px), env(safe-area-inset-top, 0px)) + 0.5rem)' };
-  if (onToggleFullscreen && !floatFullscreenBack) {
+  if (onToggleFullscreen && !floatFullscreenBack && !collapseInSlot) {
     pushAction(
       'fullscreen',
       <button
@@ -895,9 +901,20 @@ export function WebRtcLiveStreamHeaderControls({
     );
   }
 
-  const floatAnnotate = floatFullscreenBack && Boolean(onToggleAnnotation);
-  const annotateInSlot = !floatAnnotate && Boolean(onToggleAnnotation) && ownsStreamActionSlot && Boolean(streamActionSlot);
-  const slotProbe = onToggleAnnotation ? <span ref={slotProbeRef} hidden aria-hidden="true" /> : null;
+  const annotateInSlot = Boolean(onToggleAnnotation) && slotVisible;
+  const floatAnnotate = floatFullscreenBack && Boolean(onToggleAnnotation) && !annotateInSlot;
+  const slotProbe = onToggleAnnotation || onToggleFullscreen ? <span ref={slotProbeRef} hidden aria-hidden="true" /> : null;
+  const slotCollapse = collapseInSlot && streamActionSlot ? createPortal(
+    <button type="button"
+      {...buildActionButtonHandlers(onToggleFullscreen!)}
+      className={STREAM_ACTION_CLASS}
+      title="Collapse" aria-label="Collapse"
+      data-testid="stream-chat-collapse-stream">
+      <Minimize className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span className="aglit-stream-chat-workspace-label">Collapse</span>
+    </button>,
+    streamActionSlot,
+  ) : null;
   const slotAnnotate = annotateInSlot && streamActionSlot ? createPortal(
     <button type="button"
       {...buildActionButtonHandlers(onToggleAnnotation!)}
@@ -928,8 +945,8 @@ export function WebRtcLiveStreamHeaderControls({
     // Clear lives in the annotation banner on the stream while drawing is on.
   }
 
-  if (actionItems.length === 0 && !floatFullscreenBack) {
-    return slotProbe ? <>{slotProbe}{slotAnnotate}</> : undefined;
+  if (actionItems.length === 0 && (!floatFullscreenBack || collapseInSlot)) {
+    return slotProbe ? <>{slotProbe}{slotAnnotate}{slotCollapse}</> : undefined;
   }
 
   return (
@@ -947,7 +964,7 @@ export function WebRtcLiveStreamHeaderControls({
       onTouchEndCapture={stopControlEvent}
       onWheelCapture={stopControlEvent}
     >
-      {slotProbe}{slotAnnotate}
+      {slotProbe}{slotAnnotate}{slotCollapse}
       <div
         ref={controlListRef}
         data-testid="webrtc-live-stream-header-control-list"
@@ -966,7 +983,7 @@ export function WebRtcLiveStreamHeaderControls({
           {actionItems}
         </div>
       </div>
-      {floatFullscreenBack && onToggleFullscreen && createPortal(
+      {floatFullscreenBack && !collapseInSlot && onToggleFullscreen && createPortal(
         <button
           type="button"
           data-dock-action="true"
