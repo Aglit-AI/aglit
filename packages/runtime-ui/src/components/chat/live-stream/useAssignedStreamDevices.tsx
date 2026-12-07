@@ -139,6 +139,19 @@ export function useAssignedStreamDevices(scope: {
                   }
                 );
               } catch (error) {
+                // A team member may watch this computer but not read its owner's
+                // device registry. Stream the selected computer alone; capture and
+                // input still authorize the viewer on the device itself.
+                const header = useRemoteBootstrapStore.getState().remoteHeaderDevices
+                  .find(device => device.deviceId === deviceId);
+                if ((error as { status?: number })?.status === 403 && header &&
+                    /Original native device owner required/.test((error as Error)?.message ?? '')) {
+                  const primary: RegisteredDeviceDescriptor = { deviceId, kind: 'laptop',
+                    displayName: header.deviceName || 'Computer', availability: 'unknown',
+                    capabilities: ['screen_view', 'pointer_input', 'text_input'] };
+                  return { devices: [primary], participants: [],
+                    assignment: { employeeId, primaryLaptopDeviceId: deviceId } };
+                }
                 // A chat lookup cannot hide the employee's own saved registry.
                 // The canonical tool still admits the exact employee and host;
                 // stream capture/input keep their existing session checks.
