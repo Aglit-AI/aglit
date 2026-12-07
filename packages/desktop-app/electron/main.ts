@@ -7753,9 +7753,6 @@ if (shouldEnforceSingleInstance && !hasSingleInstanceLock) {
 }
 const shouldStartElectronApp =
   isElectronContext && hasSingleInstanceLock && !shouldRunRuntimeSupervisor;
-if (shouldStartElectronApp) logStartupMilestone('interrupted_chat_capture_enter');
-const interruptedComputerUseChats = shouldStartElectronApp ? captureInterruptedComputerUseChats() : [];
-if (shouldStartElectronApp) logStartupMilestone('interrupted_chat_capture_exit', { count: interruptedComputerUseChats.length });
 
 // Dependencies (python, cloudflared, ffmpeg, whisper, piper, etc.) are now
 // managed through Settings → Dependencies dialog instead of auto-installing at startup
@@ -11761,6 +11758,9 @@ if (shouldRunRuntimeSupervisor) {
   // Electron application startup
   app.whenReady().then(async () => {
     logStartupMilestone('electron_whenReady_enter', { isPackaged: app.isPackaged });
+    logStartupMilestone('interrupted_chat_capture_enter');
+    const interruptedComputerUseChats = await captureInterruptedComputerUseChats();
+    logStartupMilestone('interrupted_chat_capture_exit', { count: interruptedComputerUseChats.length });
     if (isDev && process.platform === 'darwin') startRendererMemoryGovernor();
     try {
       // Source Dev keeps its signed Electron container between source generations.

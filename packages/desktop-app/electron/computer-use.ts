@@ -56,17 +56,30 @@ type NativeSetup = {
   readTransportStatus: () => Promise<unknown>;
 };
 
-export function captureInterruptedComputerUseChats() {
+export async function captureInterruptedComputerUseChats() {
   if (!isComputerUse() && !miniComputerCliRuntime) return [];
-  try { return readInterruptedComputerUseInvocations(); }
+  const capture = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error('Interrupted chat capture exceeded its 5 second startup budget');
+        capture.abort(error);
+        reject(error);
+      }, 5000);
+    });
+    return await Promise.race([readInterruptedComputerUseInvocations(capture.signal), deadline]);
+  }
   catch (error) {
     console.warn('[Update chat recovery] Could not read the previous provider registry', error);
     return [];
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 
-export async function initializeComputerUse(setup: NativeSetup, interruptedChats: ReturnType<typeof captureInterruptedComputerUseChats>): Promise<void> {
+export async function initializeComputerUse(setup: NativeSetup, interruptedChats: Awaited<ReturnType<typeof captureInterruptedComputerUseChats>>): Promise<void> {
   if (!isComputerUse()) return;
   if (process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_LOCAL_GUEST === '1')
     throw new Error('Computer Use cannot adopt an existing guest identity');

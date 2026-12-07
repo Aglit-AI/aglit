@@ -41,21 +41,26 @@ const providerCooldownMs = 30 * 60 * 1000;
 const recoveryPrompt = 'A Desktop restart interrupted this turn. Continue the unfinished work in this chat. Check the existing conversation and the results of in-progress tools before repeating an operation. Check current approval and question requests; if a request was lost during restart, ask again. A restart does not grant approval.';
 
 // Capture the old registry before services start pruning providers whose app has exited.
-export function readInterruptedComputerUseInvocations() {
+export async function readInterruptedComputerUseInvocations(signal: AbortSignal) {
   const directory = PathManager.getActiveProviderInvocationsDir();
   const candidates = new Map<string, Omit<InterruptedChat, 'threadId'>>();
-  let names: string[];
-  try { names = fs.readdirSync(directory); }
+  let entries: fs.Dir;
+  try { entries = await fs.promises.opendir(directory); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw error;
   }
-  for (const name of names) {
-    if (!name.endsWith('.json')) continue;
+  for await (const item of entries) {
+    if (signal.aborted) break;
+    if (!item.isFile() || !item.name.endsWith('.json')) continue;
     try {
-      const entry = path.join(directory, name);
-      if (!fs.lstatSync(entry).isFile()) continue;
-      const row = JSON.parse(fs.readFileSync(entry, 'utf8'));
+      const entry = path.join(directory, item.name);
+      const stat = await fs.promises.lstat(entry);
+      if (signal.aborted) break;
+      if (!stat.isFile() || stat.size > 1024 * 1024) continue;
+      const contents = await fs.promises.readFile(entry, { encoding: 'utf8', signal });
+      if (signal.aborted) break;
+      const row = JSON.parse(contents);
       if (!Number.isSafeInteger(row.ownerProcessPid) || row.ownerProcessPid <= 0) continue;
       try { process.kill(row.ownerProcessPid, 0); continue; }
       catch (error) {
@@ -75,6 +80,7 @@ export function readInterruptedComputerUseInvocations() {
         });
       }
     } catch (error) {
+      if (signal.aborted) break;
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         console.warn('[Update chat recovery] Could not read a provider invocation', error);
       }
