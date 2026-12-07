@@ -1,3 +1,4 @@
+import { trackChatResource } from './chat-resource-registry';
 import type { NativeWindowId } from '@aglit-ai/types';
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import { randomUUID, createHash } from 'crypto';
@@ -19,7 +20,7 @@ type NativeWindowFocus = {processId?:number;bounds?:{x:number;y:number;width:num
 type Peer = { initialize(): Promise<unknown>; request(method:string, params:Value, timeout?:number):Promise<Value>; close():void };
 type Invocation = {id:string;employeeId:string;sessionId:string;signal?:AbortSignal;captureOnly:boolean;toolReason:string;
   assertAdmitted():Promise<void>;captures:Map<string,OpenAutomationCapture|null>;previewApps:Set<string>;previews:Map<string,Value>;resolve(result:Value):void;reject(error:Error):void};
-type Session = {agentSocket?:string;executable:string;worker:Worker;child:ChildProcessWithoutNullStreams;peer:Peer;initialized:Promise<unknown>;
+type Session = {resourceId:string;agentSocket?:string;executable:string;worker:Worker;child:ChildProcessWithoutNullStreams;peer:Peer;initialized:Promise<unknown>;
   queue:Promise<unknown>;nativeQueue:Promise<unknown>;queued:number;closed:boolean;closing?:Promise<void>;active?:Invocation;idle?:NodeJS.Timeout};
 const record=(value:unknown):Value=>value&&typeof value==='object'&&!Array.isArray(value)?value as Value:{};
 
@@ -73,7 +74,7 @@ export class OpenComputerUseService {
       OPEN_COMPUTER_USE_AGENT_SOCKET_NAMESPACE:namespace,OPEN_COMPUTER_USE_ALLOW_GLOBAL_POINTER_FALLBACKS:'0',OPEN_COMPUTER_USE_VIRTUAL_DISPLAY_ENABLED:'false'}});
     const peer:Peer=createOpenComputerPeer(pathToFileURL(assets.repl).href,child);
     const worker=new Worker(OPEN_COMPUTER_WORKER_SOURCE,{eval:true,workerData:{replUrl:pathToFileURL(assets.repl).href}});
-    const session:Session={agentSocket:process.platform==='darwin'?undefined:openComputerAgentSocket(namespace),executable:assets.executable,worker,child,peer,initialized:peer.initialize(),queue:Promise.resolve(),nativeQueue:Promise.resolve(),queued:0,closed:false};
+    const session:Session={resourceId:`open-computer:${namespace}`,agentSocket:process.platform==='darwin'?undefined:openComputerAgentSocket(namespace),executable:assets.executable,worker,child,peer,initialized:peer.initialize(),queue:Promise.resolve(),nativeQueue:Promise.resolve(),queued:0,closed:false};
     session.initialized.catch(()=>{});this.sessions.set(key,session);
     worker.on('message',message=>{
       const active = session.active;
@@ -95,6 +96,10 @@ export class OpenComputerUseService {
     child.on('error',failed);child.on('exit',()=>{if(!session.closed)failed(Error('Native Computer Use process exited.'));});
     try{await session.initialized;if(session.closed)throw Error('Computer runtime closed during initialization.');}
     catch(error){await this.retire(key,session);throw error;}
+    const [employeeId,sessionId]=JSON.parse(key) as [string,string];
+    trackChatResource('automation-session',session.resourceId,{employeeId,sessionId});
+    trackChatResource('capture-helper',`${session.resourceId}:native`,{employeeId,sessionId});
+    trackChatResource('background-process',`${session.resourceId}:worker`,{employeeId,sessionId});
     return session;
   }
   private async admitted(session:Session,invocation:Invocation):Promise<void>{
@@ -185,7 +190,10 @@ export class OpenComputerUseService {
     }
     if(!session){let pending=this.opening.get(key);if(!pending){pending=this.create(key);this.opening.set(key,pending);}
       try{session=await pending;}finally{this.opening.delete(key);}}
-    const current=session;if(current.queued>=8)throw Error('Computer execution queue is full.');current.queued++;
+    const current=session;
+    for(const [kind,id] of [['automation-session',current.resourceId],['capture-helper',`${current.resourceId}:native`],['background-process',`${current.resourceId}:worker`]] as const)
+      trackChatResource(kind,id,{employeeId,sessionId});
+    if(current.queued>=8)throw Error('Computer execution queue is full.');current.queued++;
     const run=current.queue.catch(()=>{}).then(async()=>{
       if(current.closed)throw Error('Computer execution cancelled.');
       if(signal?.aborted){await this.retire(key,current);throw Error('Computer execution cancelled.');}if(current.idle)clearTimeout(current.idle);
@@ -258,6 +266,9 @@ export class OpenComputerUseService {
       session.peer.close();
       await Promise.all([session.worker.terminate(),exited]);
       await closeOpenComputerAgent(session.agentSocket,session.executable);
+      const [employeeId,sessionId]=JSON.parse(key) as [string,string];
+      for(const [kind,id] of [['automation-session',session.resourceId],['capture-helper',`${session.resourceId}:native`],['background-process',`${session.resourceId}:worker`]] as const)
+        trackChatResource(kind,id,{employeeId,sessionId},true);
       if(this.sessions.get(key)===session)this.sessions.delete(key);
     })();
     return session.closing;

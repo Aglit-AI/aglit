@@ -29,6 +29,7 @@ import {
   stripControlSequences,
 } from '../../tool/first-party-providers/terminal/terminal-output-service';
 import { FileStorageManager } from '../file-storage-manager';
+import { chatResourceRegistry } from '../chat-resource-registry';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { TerminalSecurityService } from './terminal-security-service';
 import { TerminalBacklogService } from './terminal-backlog-service';
@@ -1189,6 +1190,7 @@ export class TerminalService {
       // Store session
       this.sessions.set(windowId, session);
       this.registerTerminalForSession(session, sessionId);
+      void this.enrichTerminalResource(session);
 
       const restoreBacklogStartMs = Date.now();
       await this.restorePersistedBacklog(session);
@@ -1739,7 +1741,36 @@ export class TerminalService {
    * Get existing session
    */
   getSession(windowId: string): TerminalSession | undefined {
-    return this.sessions.get(windowId);
+    const session = this.sessions.get(windowId);
+    if (session) this.touchTerminalResource(session);
+    return session;
+  }
+
+  private async enrichTerminalResource(session: TerminalSession): Promise<void> {
+    try {
+      const { TaskService } = await import('../../task/task-service');
+      const task = await container.resolve(TaskService).resolveTaskBySessionId(session.sessionId);
+      if (!task || !session.employeeId || !session.isActive ||
+          this.sessions.get(session.windowId) !== session) return;
+      const ticketId = (task as unknown as Record<string, unknown>).ticketId;
+      chatResourceRegistry.annotate('terminal', session.windowId, {
+        employeeId: session.employeeId, sessionId: session.sessionId, taskId: task.id,
+        ...(typeof ticketId === 'string' ? { ticketId } : {}),
+      });
+    } catch (error) {
+      console.warn('[TerminalService] Unable to resolve terminal task metadata:', error);
+    }
+  }
+
+  private touchTerminalResource(session: TerminalSession): void {
+    if (!session.employeeId || !session.isActive) return;
+    try {
+      chatResourceRegistry.touch('terminal', session.windowId, {
+        employeeId: session.employeeId, sessionId: session.sessionId,
+      });
+    } catch (error) {
+      console.warn('[TerminalService] Unable to update terminal ownership:', error);
+    }
   }
 
   /**
@@ -2340,6 +2371,7 @@ export class TerminalService {
       this.notifyRawStreamSubscribers(session.windowId, rawData);
       const sequence = this.appendToBacklog(session, normalized, true);
       session.lastActivity = new Date();
+      this.touchTerminalResource(session);
       this.broadcastToSubscribers(session, normalized, true, sequence, rawData);
       void this.processPtyDataForCommandState(session, normalized, data);
     });
@@ -3962,10 +3994,28 @@ export class TerminalService {
     this.latestTerminalBySession.set(resolvedSessionId, session.windowId);
     this.sessionIdByTerminal.set(session.windowId, resolvedSessionId);
     this.refreshTerminalDisplayNames(resolvedSessionId);
+    if (session.employeeId) {
+      try {
+        chatResourceRegistry.register('terminal', session.windowId, {
+          employeeId: session.employeeId, sessionId: resolvedSessionId,
+        }, session.createdAt.getTime());
+      } catch (error) {
+        console.warn('[TerminalService] Unable to persist terminal ownership:', error);
+      }
+    }
   }
 
 
   private unregisterTerminalForSession(session: TerminalSession): void {
+    if (session.employeeId) {
+      try {
+        chatResourceRegistry.unregister('terminal', session.windowId, {
+          employeeId: session.employeeId, sessionId: session.sessionId,
+        });
+      } catch (error) {
+        console.warn('[TerminalService] Unable to remove terminal ownership:', error);
+      }
+    }
     const sessionId = session.sessionId;
     if (!sessionId) {
       return;

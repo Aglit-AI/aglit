@@ -1,4 +1,5 @@
 /* eslint-disable no-case-declarations */
+import { trackChatResource } from '../core/chat-resource-registry';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -625,6 +626,10 @@ export class LiveStreamControllerService implements LiveStreamController {
     normalizedEvent.updatedAt = timestamp;
 
     const finalEvent = normalizedEvent as LiveStream;
+    // Stream IDs may be reused in several chats. Inventory the exact publisher,
+    // never infer ownership of the underlying user window or shared device.
+    trackChatResource('live-stream', JSON.stringify([employeeId,sessionId,resolvedStreamId]),
+      {employeeId,sessionId}, finalEvent.status === 'ended' || finalEvent.status === 'error');
 
     // For visual frame events, enforce a minimum broadcast interval to avoid flooding
     // Use per-stream override if available (e.g., interactive mode uses shorter interval)
