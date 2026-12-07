@@ -14,8 +14,6 @@ export type PrivateDeviceTransportEnv = HostedRelayEnv & {
   SCOPED_REMOTE_DEVICES?: KVNamespace;
   DEV_REMOTE_ACCESS_DEVICE_ID?: string;
   DEV_REMOTE_ACCESS_ORIGIN?: string;
-  /** Deployment-owned ports, never caller-provided destinations. */
-  AGLIT_PRIVATE_DEVICE_PORTS?: Record<string, number>;
   /** Non-production operator configuration only. Verified HTTPS Tailscale Serve origins. */
   AGLIT_DEV_TAILSCALE_ORIGINS?: Record<string, string>;
 };
@@ -69,15 +67,8 @@ export function permitsPrivateSshTransport(env: PrivateDeviceTransportEnv, devic
   if (hostedRelaySelected(env, deviceId)) return false;
   if (env.AGLIT_DEVICE_TRANSPORT_PROVIDER === 'tailscale' && env.AGLIT_TAILSCALE_DOMAIN) return true;
   if (env.ENVIRONMENT === 'development' || env.ENVIRONMENT === 'staging') return developmentTailscaleOrigin(env, deviceId) !== null;
-  return env.ENVIRONMENT === 'production' && usesPrivateDeviceTransport(env);
+  return false;
 }
-
-export const privateDeviceBindingName = (deviceId: string): string => {
-  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(deviceId)) {
-    throw new Error('Invalid private device identity');
-  }
-  return `DEVICE_VPC_${deviceId.toUpperCase().replace(/-/g, '_')}`;
-};
 
 export const usesPrivateDeviceTransport = (env: PrivateDeviceTransportEnv): boolean => {
   if(env.AGLIT_DEPLOYMENT_MODE==='self-hosted'&&env.AGLIT_REVERSE_RELAY)return false;
@@ -89,17 +80,6 @@ export const usesPrivateDeviceTransport = (env: PrivateDeviceTransportEnv): bool
     throw new Error('Public device transport is disabled in production and staging');
   }
   return mode === 'private' || (!mode && (env.ENVIRONMENT === 'production' || env.ENVIRONMENT === 'staging'));
-};
-
-export const privateDevicePort = (env: PrivateDeviceTransportEnv, deviceId: string): number => {
-  const name = privateDeviceBindingName(deviceId);
-  const binding = (env as Record<string, unknown>)[name] as { fetch?: unknown } | undefined;
-  const ports = env.AGLIT_PRIVATE_DEVICE_ROUTES?.ports ?? env.AGLIT_PRIVATE_DEVICE_PORTS;
-  const port = ports && Object.prototype.hasOwnProperty.call(ports, deviceId) ? ports[deviceId] : undefined;
-  if (typeof binding?.fetch !== 'function' || !Number.isInteger(port) || port! < 1 || port! > 65535) {
-    throw new Error('Private device transport is not configured');
-  }
-  return port!;
 };
 
 /** Preserve the exact local route already selected after device authorization.
@@ -183,7 +163,7 @@ function buildPrivateDeviceRequest(origin: string, request: Request, options?: R
 }
 
 type DeviceRequestObservation = { originLookupMs?: number; route?: 'shared-relay' | 'reverse-relay' |
-  'local' | 'tailscale' | 'direct-http' | 'private-tunnel' };
+  'local' | 'tailscale' | 'direct-http' };
 
 /** No public fallback or redirects: a private routing failure stays a failure. */
 export const fetchDeviceRequest = async (
@@ -228,10 +208,6 @@ export const fetchDeviceRequest = async (
     if (timing) timing.route = 'direct-http';
     return fetch(request, options);
   }
-  const bindingName = privateDeviceBindingName(deviceId);
-  const bindings = env as PrivateDeviceTransportEnv & Record<string, unknown>;
-  const binding = bindings[bindingName] as { fetch?: typeof fetch } | undefined;
-  const port = privateDevicePort(env, deviceId);
-  if (timing) timing.route = 'private-tunnel';
-  return binding!.fetch!(buildPrivateDeviceRequest(`http://127.0.0.1:${port}`, request, options));
+  // Private Production devices reach the Worker only through the shared relay.
+  throw Error('Shared device relay is not configured');
 };

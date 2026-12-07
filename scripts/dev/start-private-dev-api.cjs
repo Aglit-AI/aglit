@@ -104,7 +104,6 @@ async function start() {
       DEV_ALLOWED_ORIGINS: origins.allowedOrigins.join(','),
       // Local execution uses direct fetch to the configured loopback runtime.
       AGLIT_DEVICE_TRANSPORT: 'public',
-      AGLIT_PRIVATE_DEVICE_PORTS: {},
       DEV_REMOTE_ACCESS_ORIGIN: 'http://127.0.0.1:58818',
       DEV_REMOTE_ACCESS_DEVICE_ID: process.env.DEV_REMOTE_ACCESS_DEVICE_ID || '',
       APPLE_BUNDLE_ID: 'ai.aglit.mobile.dev',
@@ -121,7 +120,7 @@ async function start() {
   if (fs.existsSync(previousFile)) {
     const previous = JSON.parse(fs.readFileSync(previousFile, 'utf8'));
     if (previous.name !== config.name || !['https://console.aglit.app', 'https://dev.aglit.ai'].includes(previous.vars?.AGLIT_APP_ORIGIN)) throw Error('Original private Dev configuration required');
-    for (const key of ['DEV_REMOTE_ACCESS_DEVICE_ID', 'AGLIT_PRIVATE_DEVICE_PORTS', 'AGLIT_DEV_TAILSCALE_ORIGINS']) {
+    for (const key of ['DEV_REMOTE_ACCESS_DEVICE_ID', 'AGLIT_DEV_TAILSCALE_ORIGINS']) {
       if (Object.hasOwn(previous.vars, key)) config.vars[key] = previous.vars[key];
     }
   }

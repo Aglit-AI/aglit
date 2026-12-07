@@ -7,20 +7,17 @@ export const HOSTED_RELAY_PROTOCOL = frames.PROTOCOL;
 
 export type HostedRelayBindings = {
   AGLIT_HOSTED_RELAY?: DurableObjectNamespace;
-  AGLIT_PRIVATE_DEVICE_ROUTES?: {
-    ports?: Record<string, number>;
-    relayDeviceIds?: string[];
-    relayFallback?: { tunnelDeviceIds: string[] };
-  };
+  /** Optional allow-list for self-hosted operators. Absent means every device. */
+  AGLIT_PRIVATE_DEVICE_ROUTES?: { relayDeviceIds?: string[] };
 };
 
 export type HostedRelayEnv = ComputerIdentityEnv & HostedRelayBindings;
 
+/** A deployment that binds the shared relay routes its devices through it. */
 export function hostedRelaySelected(env: HostedRelayBindings, deviceId: string): boolean {
-  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(deviceId)) return false;
-  const routes = env.AGLIT_PRIVATE_DEVICE_ROUTES;
-  return routes?.relayDeviceIds?.includes(deviceId) === true ||
-    routes?.relayFallback?.tunnelDeviceIds.includes(deviceId) === false;
+  if (!env.AGLIT_HOSTED_RELAY || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(deviceId)) return false;
+  const only = env.AGLIT_PRIVATE_DEVICE_ROUTES?.relayDeviceIds;
+  return !only?.length || only.includes(deviceId);
 }
 
 async function openRelay(
