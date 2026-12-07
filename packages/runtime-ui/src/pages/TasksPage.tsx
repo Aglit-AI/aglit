@@ -35,6 +35,7 @@ import { RecentConversationsPanel } from '../components/RecentConversationsPanel
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { useEmployeeConnectionWarnings } from '../hooks/useEmployeeConnectionWarnings';
 import { isEmployeeConnectionError } from '../utils/employeeConnectionError';
+import { isTransientTaskLoadError } from '../hooks/taskQueryHelpers';
 import { EmployeePageHeader } from '../components/aglit/EmployeePageHeader';
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import { SessionSubtasksTab } from '../components/chat/SessionSubtasksTab';
@@ -125,6 +126,8 @@ import { openWindowedChat } from '../components/employeeChatLinkNavigation';
 import { buildRemoteChatReturnRoute } from '../utils/remoteChatReturnRoute';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
 
+/** How long the board waits for a computer whose session is still connecting. */
+const TASK_CONNECT_GRACE_MS = 30_000;
 const getSummaryContext = (summary: P1ChatConversationSummary): Record<string, unknown> | null =>
   summary.sessionContext && typeof summary.sessionContext === 'object'
     ? (summary.sessionContext as Record<string, unknown>)
@@ -2817,8 +2820,22 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
     taskStreamingRefreshKey,
   ]);
   const hasTaskRows = visibleTaskSummaries.length > 0;
+  // A computer's first answer is often a connection error while its remote session is still
+  // being established (401/503 for some seconds). Those scopes are rechecked, so keep the
+  // loading state for a short grace period instead of showing every column at 0.
+  const [tasksOpenedAt] = React.useState(() => Date.now());
+  const [connectGraceOver, setConnectGraceOver] = React.useState(false);
+  React.useEffect(() => {
+    const left = TASK_CONNECT_GRACE_MS - (Date.now() - tasksOpenedAt);
+    if (left <= 0) { setConnectGraceOver(true); return; }
+    const timer = window.setTimeout(() => setConnectGraceOver(true), left);
+    return () => window.clearTimeout(timer);
+  }, [tasksOpenedAt]);
+  const tasksConnecting = shouldLoadTasks && !connectGraceOver && !tasksQuery.hasData &&
+    tasksQuery.errors.some(({ hasData, error }) =>
+      !hasData && (isEmployeeConnectionError(error) || isTransientTaskLoadError(error)));
   const tasksLoading = !hasTaskRows && (
-    (shouldLoadTasks && tasksQuery.isLoading) ||
+    (shouldLoadTasks && (tasksQuery.isLoading || tasksConnecting)) ||
     (!shouldLoadTasks && employeeChatLoadStatus === 'loading')
   );
   React.useEffect(() => {
