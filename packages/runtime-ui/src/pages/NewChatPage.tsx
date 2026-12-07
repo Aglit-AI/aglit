@@ -31,8 +31,8 @@ import { CollapsedStreamPreview, PagePreviewCard } from '@/components/chat/live-
 import { PageStreamSurface } from '@/components/chat/live-stream/PageStream';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
 import { AssignedDeviceSelectorHostContext } from '@/components/chat/live-stream/AssignedDeviceSelectorHostContext';
-import { StreamChatActionsContext, type StreamChatActions } from '@/components/chat/live-stream/StreamChatActionsContext';
 import { ComposerDeviceSelector } from '@/components/chat/live-stream/ComposerDeviceSelector';
+import { StreamChatWorkspaceActions } from '@/components/chat/new-chat/StreamChatWorkspaceActions';
 import { VmDisplayVisibilityContext } from '@/components/chat/live-stream/VmDisplayVisibilityContext';
 import { isDemoDesktopStreamDevice } from '@/components/chat/live-stream/remoteDesktopInputControl';
 import {
@@ -107,6 +107,7 @@ import type { ChatDialogProps } from '../components/chat/dialog/types';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import { ChatModelPicker, saveChatModelSelection } from '../components/chat/shared/ChatModelPicker';
 import type { ProviderModelSettings, RuntimeApi } from '@aglit-ai/types';
+import { MovableNewChatGroup } from '../components/chat/new-chat/MovableNewChatGroup';
 import { NewChatProjectCard } from '../components/chat/new-chat/NewChatProjectCard';
 import type { StartReviewChat } from '../components/chat/new-chat/ReviewChatProgress';
 import { ASK_ONCALL_TITLE, seedAskOncallPhrases } from '../components/chat/new-chat/AskOncallButton';
@@ -4370,6 +4371,33 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       setAskOncallBusy(false);
     }
   };
+  // Ask Oncall beside the stream always opens an Oncall chat on the right: the project's
+  // fixed Oncall chat on the Projects surface, otherwise one on the selected employee
+  // (as the Tasks page does).
+  const openStreamAskOncall = async () => {
+    if (isProjectsSurface && selectedProjectDirectory) { await openAskOncall(); return; }
+    const oncallEmployeeId = installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId;
+    if (askOncallBusy || !oncallEmployeeId) return;
+    setAskOncallBusy(true);
+    void loadRemoteChatPage().catch(() => {});
+    try {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const result = await Promise.race([
+        runtimeAPI.initSession({ employeeId: oncallEmployeeId, userInitiated: true, autoApproveTools: false, focus: false }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('The computer didn’t create the Oncall chat within 45 seconds. Try again.')), 45_000);
+        }),
+      ]).finally(() => clearTimeout(timer));
+      const sessionId = result.sessionId?.trim();
+      if (!result.success || !sessionId) throw new Error(result.error || 'Could not open an Oncall chat.');
+      seedAskOncallPhrases(sessionId);
+      openChatViewForSession(sessionId, { mode: 'text', employeeId: oncallEmployeeId, deviceId: effectiveRemoteDeviceId ?? undefined, fullScreen: true });
+    } catch (error) {
+      showError(error instanceof Error ? error.message : 'Could not open an Oncall chat.');
+    } finally {
+      setAskOncallBusy(false);
+    }
+  };
   const handleSubmit = React.useCallback(
     async (draftOverride?: string) => {
       const effectiveDraft = typeof draftOverride === 'string' ? draftOverride : draft;
@@ -5128,27 +5156,19 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   );
   const hasVisibleStreamSurface =
     showVmStreamStage && Boolean(hasPrimaryStreamStageSurface || participantPrimaryStream) && !showConversationTextOnly;
-  const windowedChatsOpen = useWebChatDockStore(state => state.chats.length > 0);
-  const windowedChatExpanded = useWebChatDockStore(state => state.chats.some(chat => !chat.minimized));
-  // An expanded windowed chat over the stream moves New chat / Collapse chats / Ask oncall
-  // onto the stream toolbar, so the large composer steps aside.
-  const streamToolbarChatActions = windowedChatExpanded && hasVisibleStreamSurface && !fullscreenLiveStreamId;
+  // Collapsed chats still leave a row of bars along the bottom that the composer must clear.
+  const windowedChatsPresent = useWebChatDockStore(state => state.chats.length > 0);
+  // Collapsed (minimized) windowed chats leave the stream free, so only expanded ones count.
+  const windowedChatsOpen = useWebChatDockStore(state => state.chats.some(chat => !chat.minimized));
   const showNewChatComposer =
     !isRemoteLaunchedDesktopView &&
     !fullscreenLiveStreamId &&
-    !streamToolbarChatActions &&
-    // On wide viewports an open chat (expanded beside a stream or filling the frame) keeps the
-    // new-chat composer so another chat can be started without collapsing it.
-    (!(activeChatSessionId || chatPanelPending) || !isCompactStreamViewport);
-  const streamChatActionsEmployeeId = installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId;
-  const openAskOncallRef = React.useRef<() => void>(() => {});
-  openAskOncallRef.current = () => { void openAskOncall(); };
-  const streamChatActions = React.useMemo<StreamChatActions>(() => ({
-    employeeId: streamChatActionsEmployeeId,
-    deviceId: effectiveRemoteDeviceId ?? null,
-    onAskOncall: selectedProjectDirectory ? () => openAskOncallRef.current() : undefined,
-    askingOncall: askOncallBusy,
-  }), [askOncallBusy, effectiveRemoteDeviceId, selectedProjectDirectory, streamChatActionsEmployeeId]);
+    // An expanded chat replaces the composer; beside a visible stream the floating
+    // Ask Oncall / Chat / Collapse Chats buttons sit next to the stream's expand button.
+    !rightChatPanelOpen;
+  // Shown over any visible stream on the desktop layout, with or without a chat expanded.
+  const showStreamChatWorkspaceActions =
+    hasVisibleStreamSurface && !fullscreenLiveStreamId && !isRemoteLaunchedDesktopView;
   React.useEffect(() => {
     if (!activeChatSessionId || routeView !== 'chat' || isMobileEmbeddedNewChat) return;
     const frame = window.requestAnimationFrame(() => {
@@ -5498,6 +5518,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                 className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''} ${employeeConnectionPending ? 'is-employee-connecting' : ''}`}
                 data-stream-count={streamStageStreams.length}
                 data-windowed-chats-open={windowedChatsOpen ? 'true' : undefined}
+                data-windowed-chats-present={windowedChatsPresent ? 'true' : undefined}
                 data-avatar-monitor-placement={avatarMonitorTarget ? true : undefined}
                 inert={Boolean(avatarMonitorTarget)}
                 aria-busy={employeeConnectionPending && !pairingRequired && !remoteBootstrapError || undefined}
@@ -5529,7 +5550,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                 )}
                 <div className={`h-full min-h-0 w-full ${employeeConnectionPending ? 'invisible pointer-events-none' : ''}`} inert={employeeConnectionPending}>
                   <AssignedDeviceSelectorHostContext.Provider value={deviceSelectorHost}>
-                  <StreamChatActionsContext.Provider value={streamChatActions}>
                     <NewChatFocusedStreamStage
                       avatarMonitorActive={Boolean(avatarMonitorTarget)}
                       connectionPending={employeeConnectionPending}
@@ -5604,9 +5624,16 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                         });
                       }}
                     />
-                  </StreamChatActionsContext.Provider>
                   </AssignedDeviceSelectorHostContext.Provider>
                 </div>
+                {showStreamChatWorkspaceActions && !employeeConnectionPending ? (
+                  <StreamChatWorkspaceActions
+                    employeeId={installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId}
+                    deviceId={effectiveRemoteDeviceId ?? null}
+                    onAskOncall={() => { void openStreamAskOncall(); }}
+                    askingOncall={askOncallBusy}
+                  />
+                ) : null}
                 {participantPrimaryStream ? (
                   <button
                     type="button"
@@ -5644,7 +5671,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
 
               {showNewChatComposer ? (
                 <div className="aglit-new-chat-composer-dock pointer-events-none z-20 flex w-full flex-col items-center gap-2 px-4">
-                  <div className="aglit-new-chat-composer-surface pointer-events-auto relative mx-auto w-full max-w-[960px]">
+                  <MovableNewChatGroup>
                     <NewChatProjectCard
                       employeeSelector={projectEmployeeSelector}
                       deviceSelectorHostRef={setDeviceSelectorHost}
@@ -5699,7 +5726,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                       voiceAvailable={composerVoiceAvailable}
                       autoFocus={isChatPageActive && !chatsDrawerOpen && !rightChatPanelOpen && !projectPickerOpen}
                     />
-                  </div>
+                  </MovableNewChatGroup>
                 </div>
               ) : null}
 
