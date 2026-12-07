@@ -19,6 +19,7 @@ import {
   WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
   type WebRtcHostCursorMessage,
   type WebRtcInputMessage,
+  type WebRtcInputMouseButtonMessage,
   classifyWebRtcCandidatePair,
   createWebRtcPeerConnectionConfiguration,
   filterWebRtcDesktopIceCandidate,
@@ -233,6 +234,9 @@ type ActiveWebRtcHostConnection = {
   disconnectedAt: number | null;
   desktopPointerDown: boolean;
   desktopPointerBoundarySeq: number;
+  // Last mouseDown/mouseDrag of a native desktop button this viewer still holds.
+  heldDesktopPointer: { message: WebRtcInputMessage; sessionId: string } | null;
+  heldDesktopPointerTimer: number | null;
   pendingMoveMessage: { message: WebRtcInputMessage; sessionId: string; receivedAt: number } | null;
   moveDispatchTimer: number | null;
   moveInputInFlight: boolean;
@@ -347,6 +351,9 @@ const WEBRTC_MOVE_INPUT_DISPATCH_DELAY_MS = 8;
 const WEBRTC_SLOW_INPUT_LOG_THRESHOLD_MS = 250;
 const WEBRTC_RELIABLE_INPUT_DISPATCH_TIMEOUT_MS = 3_000;
 const WEBRTC_RELIABLE_INPUT_MAX_PENDING = 32;
+// A viewer that presses and then goes silent (lost mouseUp, frozen tab) must not
+// leave the host's button down. Drags refresh this; a still hold this long ends.
+const WEBRTC_HELD_DESKTOP_POINTER_IDLE_RELEASE_MS = 5_000;
 const WEBRTC_HOST_ANSWER_ICE_GATHERING_TIMEOUT_MS = WEBRTC_FIRST_ICE_CANDIDATE_TIMEOUT_MS;
 const WEBRTC_HOST_ANSWER_TIMEOUT_MS = 20_000;
 const WEBRTC_FANOUT_PUBLISHER_IDLE_TTL_MS = 10 * 60 * 1000;
@@ -1079,6 +1086,45 @@ const dispatchWebRtcInputMessage = async (
   });
 };
 
+/** Releases a native desktop button this viewer left held, after its queued input. */
+const releaseHeldDesktopPointer = (connection: ActiveWebRtcHostConnection, reason: string): void => {
+  if (connection.heldDesktopPointerTimer != null) {
+    window.clearTimeout(connection.heldDesktopPointerTimer);
+    connection.heldDesktopPointerTimer = null;
+  }
+  const held = connection.heldDesktopPointer;
+  connection.heldDesktopPointer = null;
+  if (!held || !connection.desktopPointerDown) return;
+  connection.desktopPointerDown = false;
+  connection.pendingMoveMessage = null;
+  const pressed = held.message as WebRtcInputMouseButtonMessage;
+  const release: WebRtcInputMessage = {
+    type: 'mouseUp',
+    target: pressed.target,
+    x: pressed.x,
+    y: pressed.y,
+    clickType: pressed.clickType === 'right' ? 'right' : 'left',
+    coordinateSystem: pressed.coordinateSystem,
+    // Host clock: the release is created here, so it is never too old to run.
+    seq: pressed.seq,
+    sentAt: Date.now(),
+    clientSentAtEpochMs: Date.now(),
+  };
+  console.warn('[RemoteDesktopWebRtcHost] Releasing held desktop pointer button', {
+    reason,
+    webrtcSessionId: connection.request.webrtcSessionId,
+    streamId: connection.request.streamId,
+  });
+  // Runs after input already queued, but never waits on room control or the
+  // closed-queue flag: a viewer that left must still let go of the button.
+  connection.reliableInputQueue = connection.reliableInputQueue
+    .catch(() => undefined)
+    .then(() => dispatchWebRtcInputMessage(release, held.sessionId, connection.employeeId, connection.request))
+    .catch(error => {
+      console.warn('[RemoteDesktopWebRtcHost] Failed to release held desktop pointer button', { reason, error });
+    });
+};
+
 const startHostCursorMetadataPublisher = (
   connection: ActiveWebRtcHostConnection,
   channel: RTCDataChannel
@@ -1730,6 +1776,7 @@ export function RemoteDesktopWebRtcHostProvider({
       // ignore cleanup races
     }
     connection.cursorMetadataChannel = null;
+    releaseHeldDesktopPointer(connection, 'peer-closed');
     connection.inputQueueClosed = true;
     connection.pendingMoveMessage = null;
     connection.pendingTypeInputBatch = null;
@@ -3262,6 +3309,8 @@ export function RemoteDesktopWebRtcHostProvider({
           disconnectedAt: null,
           desktopPointerDown: false,
           desktopPointerBoundarySeq: 0,
+          heldDesktopPointer: null,
+          heldDesktopPointerTimer: null,
           pendingMoveMessage: null,
           moveDispatchTimer: null,
           moveInputInFlight: false,
@@ -3916,8 +3965,10 @@ export function RemoteDesktopWebRtcHostProvider({
           channel.onopen = markChannelOpen;
           channel.onclose = () => {
             openInputChannels.delete(channel);
-            if (channel.label === WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL)
+            if (channel.label === WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL) {
+              releaseHeldDesktopPointer(connection, 'input-channel-closed');
               collaborationRoomsRef.current.get(collaborationTargetKey(request))?.leave(request.webrtcSessionId);
+            }
             console.warn('[RemoteDesktopWebRtcHost] Input data channel closed', {
               label: channel.label,
               webrtcSessionId: request.webrtcSessionId,
@@ -4031,6 +4082,20 @@ export function RemoteDesktopWebRtcHostProvider({
                   connection.desktopPointerBoundarySeq,
                   parsed.seq ?? 0
                 );
+              }
+              if (parsed.type === 'mouseDown' || (parsed.type === 'mouseDrag' && connection.desktopPointerDown)) {
+                connection.heldDesktopPointer = { message: parsed, sessionId: currentSessionId };
+                if (connection.heldDesktopPointerTimer != null) window.clearTimeout(connection.heldDesktopPointerTimer);
+                connection.heldDesktopPointerTimer = window.setTimeout(() => {
+                  connection.heldDesktopPointerTimer = null;
+                  releaseHeldDesktopPointer(connection, 'no-release-from-viewer');
+                }, WEBRTC_HELD_DESKTOP_POINTER_IDLE_RELEASE_MS);
+              } else if (parsed.type === 'mouseUp' || parsed.type === 'click' || parsed.type === 'drag') {
+                connection.heldDesktopPointer = null;
+                if (connection.heldDesktopPointerTimer != null) {
+                  window.clearTimeout(connection.heldDesktopPointerTimer);
+                  connection.heldDesktopPointerTimer = null;
+                }
               }
             }
             if (parsed.type === 'move' || parsed.type === 'mouseDrag') {

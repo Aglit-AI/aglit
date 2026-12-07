@@ -482,7 +482,12 @@ export const useWebRtcLiveStreamInteractions = ({
     []
   );
   const nativeDesktopCursor = streamType === 'desktop' && !registeredDeviceId;
+  // Native desktops get the button press when the user presses, not one atomic
+  // click at let-go (which delayed every click by the hold time). The host lets
+  // go of a held button itself if the viewer disappears. Set
+  // window.__AGLIT_ATOMIC_DESKTOP_CLICKS__ = true to compare with atomic clicks.
   const nativeMobileInput = Boolean(mobileNativeRuntimeBridge());
+  const pressReleaseDesktopPointer = nativeDesktopCursor && !nativeMobileInput;
   const registeredNativeDevice = streamType === 'desktop' && Boolean(registeredDeviceId);
   const registeredAppDevice = streamType === 'app' && Boolean(registeredDeviceId);
   // Registered apps that declare complete gestures use the same click and
@@ -2878,8 +2883,37 @@ export const useWebRtcLiveStreamInteractions = ({
       pointerDragMovedRef.current = false;
       pointerMouseButtonDownRef.current = false;
       event.currentTarget.setPointerCapture?.(event.pointerId);
+      if (
+        pressReleaseDesktopPointer &&
+        event.pointerType === 'mouse' &&
+        interaction.isReady &&
+        supportsInput('mouseDown') &&
+        supportsInput('mouseUp') &&
+        (window as { __AGLIT_ATOMIC_DESKTOP_CLICKS__?: boolean }).__AGLIT_ATOMIC_DESKTOP_CLICKS__ !== true
+      ) {
+        const now = Date.now();
+        const lastClick = lastDesktopPrimaryClickRef.current;
+        if (
+          lastClick != null &&
+          now - lastClick.timestamp <= DESKTOP_DOUBLE_CLICK_MAX_INTERVAL_MS &&
+          lastClick.coordinateSystem === coordinateSystem &&
+          Math.hypot(target.x - lastClick.x, target.y - lastClick.y) <= DESKTOP_DOUBLE_CLICK_MAX_DISTANCE_PX
+        ) {
+          // The second press of a double-click stays one atomic double click at
+          // let-go: hosts need its click count, which a bare press cannot carry.
+          lastDesktopPrimaryClickRef.current = { ...lastClick, timestamp: now };
+        } else if (acquireRemoteKeyboardOwnership()) {
+          lastDesktopPrimaryClickRef.current = { x: target.x, y: target.y, coordinateSystem, timestamp: now };
+          pointerMouseButtonDownRef.current = true;
+          remoteButtonDownPointRef.current = { x: target.x, y: target.y, coordinateSystem };
+          void interaction.mouseDown({ x: target.x, y: target.y, clickType: 'left', coordinateSystem });
+        }
+      }
     },
     [
+      acquireRemoteKeyboardOwnership,
+      pressReleaseDesktopPointer,
+      supportsInput,
       cancelPendingMouseDrag,
       convertToVideoCoordinates,
       interaction,
@@ -3103,9 +3137,11 @@ export const useWebRtcLiveStreamInteractions = ({
         ready: interaction.isReady,
       });
       const skipPointerActionForMouse = event.pointerType === 'mouse';
+      // A press that never moved is a click: let go where it was pressed.
       const usedStreamingMouseButton = event.button === 0 &&
         pointerCaptureRef.current === event.pointerId &&
-        releaseActiveRemoteMouseButton('pointerup', event.clientX, event.clientY, true);
+        releaseActiveRemoteMouseButton('pointerup', event.clientX, event.clientY,
+          pointerDragMovedRef.current || !pressReleaseDesktopPointer);
       if (!usedStreamingMouseButton && !dragStart && clientStart?.pointerId === event.pointerId) {
         const startCoords = convertToVideoCoordinates(clientStart.x, clientStart.y);
         const { target: startTarget, coordinateSystem: startCoordinateSystem } =
@@ -3206,6 +3242,7 @@ export const useWebRtcLiveStreamInteractions = ({
     [
       convertToVideoCoordinates,
       getTouchClickType,
+      pressReleaseDesktopPointer,
       interaction,
       isInteractive,
       releaseActiveRemoteMouseButton,
