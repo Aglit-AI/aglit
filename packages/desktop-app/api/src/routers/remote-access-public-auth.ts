@@ -5,6 +5,7 @@ import { approvedEnrollmentTeam, rememberTeamApproval, verifyTeamActivation, act
 import { rememberNativeMemoryClientEnrollment, recordNativeMemoryEnrollmentRefresh } from '../services/remote/native-memory-client-enrollment';
 import { issueClientEnrollment, refreshClientEnrollmentRoster, verifyEnrollmentRequest, type EnrollmentTeam } from '../services/remote/remote-client-enrollment';
 import { currentEnrollmentTeam } from '../services/remote/team-enrollment-trust';
+import { EnrollmentRosterCoolingDown, EnrollmentRosterRestoreGate } from '../services/remote/enrollment-roster-restore-gate';
 import { enrollmentPredatesRemoval, reconcileRemovedTeamMembers } from '../services/remote/team-member-removal';
 import { broadcastClientKeyRevocation } from '../services/remote/device-trust-revocation';
 import { Response } from 'express';
@@ -42,6 +43,7 @@ const presentedKeyFingerprint = (key: unknown): string | undefined => {
  * responsive. This only skips work before a refusal; it never admits a key. */
 const REVOKED_KEY_TTL_MS = 10 * 60 * 1000;
 const revokedEnrollmentKeys = new Map<string, { until: number; suppressed: number; loggedAt: number }>();
+const restoreRosterGates = new WeakMap<FileStorageManager, { deviceId: string; gate: EnrollmentRosterRestoreGate<EnrollmentTeam | null> }>();
 export function rememberRevokedEnrollmentKey(fingerprint: string | undefined, now = Date.now()): void {
   if (!fingerprint) return;
   if (revokedEnrollmentKeys.size >= 256) revokedEnrollmentKeys.delete(revokedEnrollmentKeys.keys().next().value!);
@@ -64,6 +66,8 @@ const ENROLLMENT_DENIAL_CAUSES: Record<string, string> = {
   'Enrollment scope denied': 'scope',
   'Enrollment destination mismatch': 'destination_mismatch',
   'Enrollment roster unavailable': 'roster_unavailable',
+  'Fresh team roster unavailable': 'roster_unavailable',
+  'Model account owner sign-in required': 'host_account_sign_in_required',
   'Team enrollment identity unavailable': 'own_identity_not_in_roster',
   'Enrollment team changed': 'team_changed',
   'Enrollment issuer is not locally trusted': 'issuer_not_in_roster',
@@ -1028,6 +1032,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
   if (body?.enrollment !== undefined) {
     let stage = 'request';
     let unavailableOnError = false;
+    let rosterGate: EnrollmentRosterRestoreGate<EnrollmentTeam | null> | undefined;
     try {
       if (Object.keys(body).some(key => !['enrollment', 'teamEnrollment', 'teamApprovals', 'deviceId', 'clientInstanceId', 'deviceLabel',
         'signingPublicKey', 'signingKeyAlgorithm', 'encryptionPublicKey', 'encryptionKeyAlgorithm'].includes(key)) ||
@@ -1063,9 +1068,14 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
 
       stage = body.teamEnrollment ? 'team_activation' : 'team_roster';
       unavailableOnError = !body.teamEnrollment;
-      const team: EnrollmentTeam | null = body.teamEnrollment ? await verifyTeamActivation(getStorageManager(), deviceId,
-        body.teamEnrollment, body.teamApprovals!, body.enrollment.certificate) :
-        await currentEnrollmentTeam(getStorageManager(), deviceId, 'required');
+      const rosterStorage = getStorageManager();
+      if (!body.teamEnrollment) {
+        const existing = restoreRosterGates.get(rosterStorage);
+        rosterGate = existing?.deviceId === deviceId ? existing.gate : new EnrollmentRosterRestoreGate();
+        if (existing?.gate !== rosterGate) restoreRosterGates.set(rosterStorage, { deviceId, gate: rosterGate });
+      }
+      const team = rosterGate ? await rosterGate.read(() => currentEnrollmentTeam(rosterStorage, deviceId, 'required')) :
+        await verifyTeamActivation(rosterStorage, deviceId, body.teamEnrollment!, body.teamApprovals!, body.enrollment.certificate);
       unavailableOnError = false;
 
       stage = 'certificate';
@@ -1124,7 +1134,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       if (revoked) rememberRevokedEnrollmentKey(presentedKeyFingerprint(body.enrollment?.certificate?.signingPublicKey));
       // Logged as an error: the device log keeps only errors, and a denial sends
       // the browser back to verification. The cause is a closed code, never text.
-      console.error('[RemoteAccessAuth] enrollment_restore_' +
+      if (!(error instanceof EnrollmentRosterCoolingDown)) console.error('[RemoteAccessAuth] enrollment_restore_' +
         (unavailable ? 'unavailable:' : 'denied:') + (revoked ? 'revoked' : stage), {
           at: Date.now(), status: unavailable ? 503 : 401, requiresTwoFactor: !unavailable,
           cause: error instanceof Error ? ENROLLMENT_DENIAL_CAUSES[error.message] ?? 'other' : 'other',
@@ -1138,6 +1148,9 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
           rosterStatus: typeof (error as { status?: unknown })?.status === 'number' ? (error as { status: number }).status : undefined,
         });
       if (unavailable) {
+        const retryAfter = error instanceof EnrollmentRosterCoolingDown ? error.retryAfterSeconds :
+          stage === 'team_roster' ? rosterGate?.retryAfterSeconds : undefined;
+        if (retryAfter) res.set('Retry-After', String(retryAfter));
         res.status(503).json({ authenticated: false, requiresTwoFactor: false, reason: 'enrollment_unavailable',
           message: 'The existing device enrollment could not be checked. Retry the connection.' });
       } else {
