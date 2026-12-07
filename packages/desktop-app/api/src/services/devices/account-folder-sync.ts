@@ -38,6 +38,8 @@ type CatalogState = { updated: Record<string, { digest: string; at: string; grou
 // device channel; the account service relays ciphertext and stores no project metadata.
 // Removals stay listed as tombstones for 30 days so offline followers learn of them.
 const TOMBSTONE_MS = 30 * 24 * 60 * 60_000, PEER_TIMEOUT_MS = 8000, PEER_LIMIT = 64;
+// How long a source's last verified catalog keeps its projects mounted while it is unreachable.
+const PEER_CACHE_MS = 14 * 24 * 60 * 60_000;
 const catalogAjv = new Ajv({ strict: false });
 catalogAjv.addFormat('uuid', /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
 catalogAjv.addFormat('date-time', { type: 'string', validate: (value: string) => Number.isFinite(Date.parse(value)) });
@@ -74,8 +76,31 @@ function canonicalFolderSource(scope:FolderSyncScope,folder:Folder,group:Group,e
 export class AccountFolderSync {
   error?:string;
   private cache?:{owner:string;session:string;at:number;registry:Registry};
-  // Last successful catalog from each enrolled peer, in memory only.
-  private peers=new Map<string,{owner:string;groups:Group[]}>();
+  // Last verified catalog from each enrolled peer. Persisted per owner so a restart,
+  // sleep or network change does not forget followed projects until every source
+  // answers again; each entry stays bound to the source's identity fingerprint and
+  // snapshot() re-checks it against the current enrolled roster.
+  private peers=new Map<string,{owner:string;groups:Group[];fingerprint?:string;at?:number}>();
+  private peersLoaded=new Set<string>();
+  private async loadPeers(ownerId:string){
+    if(this.peersLoaded.has(ownerId))return;
+    this.peersLoaded.add(ownerId);
+    const saved=await this.storage.get<Record<string,{groups:Group[];fingerprint:string;at:number}>>('folder-sync/peers',ownerId).catch(()=>undefined);
+    if(!saved||typeof saved!=='object')return;
+    for(const [peer,entry] of Object.entries(saved)){
+      if(this.peers.has(peer)||!entry||typeof entry.fingerprint!=='string'||typeof entry.at!=='number')continue;
+      if(Date.now()-entry.at>PEER_CACHE_MS||!validCatalog({version:1,groups:entry.groups}))continue;
+      if(entry.groups.some(group=>group.source.device_id!==peer||group.source.identity_fingerprint!==entry.fingerprint))continue;
+      this.peers.set(peer,{owner:ownerId,groups:entry.groups,fingerprint:entry.fingerprint,at:entry.at});
+    }
+  }
+  private async savePeers(ownerId:string){
+    const out:Record<string,{groups:Group[];fingerprint:string;at:number}>={};
+    for(const [peer,known] of this.peers)if(known.owner===ownerId&&known.fingerprint&&known.at)
+      out[peer]={groups:known.groups,fingerprint:known.fingerprint,at:known.at};
+    await this.storage.put('folder-sync/peers',ownerId,out).catch(error=>
+      console.warn('[account-folder-sync] peer catalog cache not saved',{error:error instanceof Error?error.message:String(error)}));
+  }
   private stopSync?: () => void;
   private queue:Promise<unknown>=Promise.resolve();
   constructor(private storage:FileStorageManager,private engine:ProjectShareRegistry,
@@ -156,6 +181,7 @@ export class AccountFolderSync {
     }
     if(!devices.some(d=>d.device_id===device&&d.identity_fingerprint===identity.fingerprint))throw Error('Original enrolled account computer required');
     const enrolled=new Map(devices.map(d=>[d.device_id,d.identity_fingerprint]));
+    await this.loadPeers(owner.ownerId);
     const groups=new Map<string,Group>();
     // Two computers can hold one project id (a copy left by the replication era).
     // One computer's removal must not delete the project the other still shares.
@@ -207,7 +233,7 @@ export class AccountFolderSync {
           if(groups.some(group=>group.source.device_id!==peer.device_id||group.source.identity_fingerprint!==peer.identity_fingerprint)){console.warn('[account-folder-sync] peer catalog source mismatch',{peer:peer.device_id});continue;}
           const current=await currentModelOwner(this.storage);
           if(current.ownerId!==owner.ownerId||current.sessionId!==owner.sessionId)return;
-          this.peers.set(peer.device_id,{owner:owner.ownerId,groups});answered.add(peer.device_id);
+          this.peers.set(peer.device_id,{owner:owner.ownerId,groups,fingerprint:peer.identity_fingerprint,at:Date.now()});answered.add(peer.device_id);
         }catch(error){
           if (verification?.foreground) throw error;
           // An offline or older computer keeps its last known catalog, but say why.
@@ -218,6 +244,7 @@ export class AccountFolderSync {
     if(!peers.length)console.warn('[account-folder-sync] no online enrolled peers',{registryDevices:registry.devices.length,roster:roster.length,online:online.size});
     await Promise.all([worker(),worker(),worker(),worker()]);
     for(const id of [...this.peers.keys()])if(!registry.devices.some(d=>d.device_id===id))this.peers.delete(id);
+    await this.savePeers(owner.ownerId);
     this.cache=undefined;
     return answered;
   }

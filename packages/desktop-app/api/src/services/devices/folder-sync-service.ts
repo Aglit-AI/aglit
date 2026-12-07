@@ -19,6 +19,10 @@ import { hasHiddenProjectMarker, isHiddenProjectName, nativeHiddenProjectPaths }
 // Keep one supervisor per original runtime profile across API/HMR reloads.
 const registryKey = Symbol.for('aglit.folder-sync.supervisors.v1');
 const registry = globalThis as typeof globalThis & { [registryKey]?: Map<string, FolderSyncService> };
+// Registered project shares used to mount only when someone opened the project, so a mount
+// worker that gave up (sleep, network change, account API outage) or an app restart left
+// the project path empty until a person reopened it. Keep every enabled share mounted.
+const KEEP_MOUNTED_INTERVAL_MS = 60_000;
 
 export class FolderSyncService {
   readonly engineVersion = 'project-smb-v3';
@@ -26,6 +30,8 @@ export class FolderSyncService {
   readonly mounts: ProjectSmbMounts;
   readonly account: AccountFolderSync;
   readonly drive: AglitProjectDrive;
+  private keepMountedTimer?: ReturnType<typeof setInterval>;
+  private keepMountedRunning = false;
   constructor(private readonly storage: FileStorageManager) {
     this.mounts = new ProjectSmbMounts(storage.userDataPath, storage);
     this.drive = new AglitProjectDrive();
@@ -39,6 +45,38 @@ export class FolderSyncService {
     }).catch(() => console.warn('[Aglit Drive] Discovery setup unavailable; synchronization continues'));
     this.engine.start();
     this.account.start();
+    this.keepMountedTimer = setInterval(() => void this.keepProjectsMounted(), KEEP_MOUNTED_INTERVAL_MS);
+    this.keepMountedTimer.unref?.();
+    void this.keepProjectsMounted();
+  }
+  /**
+   * Reopen every enabled project share of this device's installed employee that has no
+   * mount worker. Background opens never answer a device confirmation: a pending
+   * challenge stays cached by ProjectSmbMounts until the person confirms it.
+   */
+  async keepProjectsMounted(): Promise<void> {
+    if (this.keepMountedRunning) return;
+    this.keepMountedRunning = true;
+    try {
+      const deviceId = getLocalSessionDeviceId();
+      const installed = await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(deviceId);
+      if (!installed) return;
+      const scope = await this.scope(installed.employeeId, deviceId);
+      const pending = (await this.engine.records()).filter(record =>
+        record.scope.ownerId === scope.ownerId && record.scope.deviceId === scope.deviceId &&
+        record.scope.employeeId === scope.employeeId && record.folder.enabled &&
+        this.mounts.supports(record) && !this.mounts.isOpen(record) && !this.mounts.status(record).failure);
+      // open() resolves once mounted; do not hold this pass while a slow share connects.
+      for (const record of pending) {
+        void this.mounts.open(record).then(
+          directory => console.info('[Project Sync] Remounted ' + record.folder.account_group_id + ' at ' + directory),
+          error => console.warn('[Project Sync] Remount of ' + record.folder.account_group_id + ' failed: ' + (error?.message || error)));
+      }
+    } catch (error) {
+      console.warn('[Project Sync] Keep-mounted pass skipped: ' + ((error as Error)?.message || error));
+    } finally {
+      this.keepMountedRunning = false;
+    }
   }
   async authorize(scope: FolderSyncScope) {
     const owner = await currentModelOwner(this.storage);
