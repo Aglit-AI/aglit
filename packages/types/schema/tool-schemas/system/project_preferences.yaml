@@ -16,6 +16,8 @@ $defs:
       base_sha: {type: string, pattern: '^[a-f0-9]{40}$', description: 'Pinned review base.'}
       file_path: {type: string, minLength: 1, maxLength: 4096, description: 'Repository-relative file in the pinned review.'}
       head_line: {type: integer, minimum: 1, description: 'Added line number on the head side of the review.'}
+      comment: {type: string, minLength: 1, maxLength: 4000, description: 'prepare_dev_swarm_feedback: review comment to deliver to the verified publishing chat, sent as the calling account. Team members may only use this form.'}
+      client_message_id: {type: string, pattern: '^[A-Za-z0-9-]{8,128}$', description: 'prepare_dev_swarm_feedback with comment: idempotency key, so a retried send is delivered once.'}
       base_branch: {type: string, minLength: 1, maxLength: 255, pattern: '^[A-Za-z0-9._/-]{1,255}$', description: 'set_dev_swarm_branches: branch reviewed ranges merge into (branches.base in .aglit/repo.yaml).'}
       integration_branch: {type: string, minLength: 1, maxLength: 255, pattern: '^[A-Za-z0-9._/-]{1,255}$', description: 'set_dev_swarm_branches: branch agents integrate on (branches.integration).'}
       stress_every_hours: {type: integer, enum: [0, 6, 24], description: 'set_dev_swarm_automation: run the dev swarm stress test every N hours (0 = off). Stored on this computer.'}
@@ -291,6 +293,7 @@ $defs:
           employee_id: {type: string}
           session_id: {type: string}
           context: {type: string}
+          delivered: {type: boolean, description: 'The comment was accepted by the publishing chat.'}
       swarm_review:
         type: object
         required: [url, head, commits, files]

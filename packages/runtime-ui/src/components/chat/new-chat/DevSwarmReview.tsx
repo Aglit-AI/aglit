@@ -3,7 +3,6 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, GitPullRequest, Play } from 'lucide-react';
 import { MarkdownRenderer } from '../../MarkdownRenderer';
 import { p1_systemTools } from '../../../generated/tool-client';
-import { runtimeAPI } from '../../../api/runtime-api';
 import { openExternalUrl } from '../../../utils/externalLinks';
 import { Dialog } from '../../Dialog';
 import { openExpandableMediaDialog } from '../../shared/ExpandableSecureMedia';
@@ -53,6 +52,7 @@ async function requestReview({ employeeId, deviceId, teamId, path, projectId }: 
     const details = result.error ?? '';
     if (/agent unavailable|employee unavailable/i.test(details)) throw new ReviewLoadError('The selected project’s computer has no available Code review agent.');
     if (/needs to be verified|authenticated project preference caller/i.test(details)) throw new ReviewLoadError('The project computer connection needs to be verified.');
+    if (/current team access/i.test(details)) throw new ReviewLoadError('This account no longer has access to this team’s projects.');
     if (/only the computer owner|registered project in this team/i.test(details)) throw new ReviewLoadError('This account cannot review the selected project on this computer.');
     if (/not a Git checkout/i.test(details)) throw new ReviewLoadError('This project copy isn’t a Git checkout. Open Code on the computer with the Git checkout.');
     if (/does not have a GitHub origin/i.test(details)) throw new ReviewLoadError('This checkout has no GitHub origin. Choose a checkout connected to GitHub.');
@@ -119,12 +119,17 @@ function LineFeedback({ scope, file, line, onCancel }: {
     setStatus('');
     try {
       const { employeeId, deviceId, teamId, path, projectId } = scope;
-      const result = await p1_systemTools.system({
+      if (request.current?.comment !== text) request.current = { id: crypto.randomUUID(), comment: text };
+      // The project computer verifies the publishing chat and delivers the comment as this account,
+      // so team members can comment without reaching the owner's chat themselves.
+      const input = {
         action: 'prepare_dev_swarm_feedback', employee_id: employeeId,
         ...(projectId ? { project_id: projectId } : { path }),
         ...(teamId ? { team_id: teamId } : {}),
         pull_request: scope.number, base_sha: scope.base, commit_sha: scope.head, file_path: file, head_line: line,
-      }, 'Verify the originating chat for this line', {
+        comment: text, client_message_id: request.current.id,
+      } as const;
+      const result = await p1_systemTools.system(input, 'Send a review comment to the publishing chat', {
         employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false,
       });
       if (!result.success) throw Error('Review could not be verified');
@@ -133,11 +138,7 @@ function LineFeedback({ scope, file, line, onCancel }: {
         setStatus('No verified publishing chat for this line. Nothing was sent.');
         return;
       }
-      if (request.current?.comment !== text) request.current = { id: crypto.randomUUID(), comment: text };
-      const reply = await runtimeAPI.instance.queuePendingMessage(destination.session_id, `${destination.context}\n\nReviewer feedback:\n${text}`, {
-        employeeId: destination.employee_id, clientMessageId: request.current.id, deviceId,
-      });
-      if (reply.success !== true || reply.sessionId !== destination.session_id) throw Error('Chat did not accept feedback');
+      if (!('delivered' in destination) || destination.delivered !== true) throw Error('Chat did not accept feedback');
       setSent(true);
       setStatus('Sent to the originating chat.');
     } catch {
