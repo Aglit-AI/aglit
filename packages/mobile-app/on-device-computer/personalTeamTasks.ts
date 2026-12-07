@@ -8,7 +8,7 @@ export type MobileEmployee = {
   registrationType?: 'personal' | 'shared' | 'managed'; shared?: boolean;
 };
 export const isOwnedPersonalEmployee = (employee: MobileEmployee | undefined): employee is MobileEmployee =>
-  employee?.registrationType === 'personal' && employee.shared !== true && employee.teamKind === 'personal';
+  employee?.registrationType === 'personal' && employee.shared !== true;
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const present = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
@@ -33,7 +33,9 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
       left.serverPublicKey === right.serverPublicKey &&
       left.verifiedAccountId === right.verifiedAccountId &&
       left.verifiedIdentityFingerprint === right.verifiedIdentityFingerprint);
-  const members = () => roster().filter(isOwnedPersonalEmployee).filter(entry => getContext().deviceIds.includes(entry.id));
+  const sourceTeamId = localOrigin ? undefined : roster().find(entry => entry.id === source.deviceId)?.teamId;
+  const members = () => roster().filter(isOwnedPersonalEmployee).filter(entry =>
+    (localOrigin || (Boolean(sourceTeamId) && entry.teamId === sourceTeamId)) && getContext().deviceIds.includes(entry.id));
   const assertCurrent = () => {
     localOrigin?.assertCurrent();
     const current = getContext();
@@ -46,7 +48,7 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
   if (input.action === 'list_roster') {
     const self = localOrigin ? { id: localOrigin.deviceId, name: localOrigin.name } : members().find(entry => entry.id === source.deviceId)!;
     const teammates = members().filter(entry => entry.id !== source.deviceId).map(entry => ({
-      employee_id: entry.id, device_id: entry.id, name: entry.name, team: 'Personal Team',
+      employee_id: entry.id, device_id: entry.id, name: entry.name, team: entry.team,
     }));
     return { success: true, source_device_id: source.deviceId, source_employee_id: source.employeeId,
       self: {  device_id: self.id, employee_id: source.employeeId, name: self.name }, teammates,
