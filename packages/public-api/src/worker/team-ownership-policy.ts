@@ -77,7 +77,7 @@ export async function applyTeamOwnershipOperation(
   transaction: DurableObjectTransaction, policy: TeamPolicy, team: TeamDefinition, operation: TeamOwnershipInput
 ): Promise<Transfer | TeamOwnershipPreparation | null> {
   const { actor, action } = operation;
-  if (team.kind !== 'managed' || !actor.userId || !acceptedMember(policy, actor.email))
+  if (!team.ownerUserId || !actor.userId || !acceptedMember(policy, actor.email))
     throw new TeamPolicyError('Accepted team membership required');
   const now = Date.now();
   const offer = await transaction.get<Offer>(stateKey);

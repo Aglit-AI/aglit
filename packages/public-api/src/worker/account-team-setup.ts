@@ -39,8 +39,6 @@ export async function setupAccountTeam(env: Env, actor: TeamDirectoryActor, inpu
   const employeeId = body.managerEmployeeId;
   if (!manager.deviceName || (manager.employeeId !== employeeId && !manager.agentEmailBoxes?.some(box => box.employeeId === employeeId))) throw new TeamPolicyError('Registered team manager identity unavailable', 409);
   const existing = body.teamId ? await teamDefinition(env, body.teamId as string) : undefined;
-  if (existing?.kind === 'personal') throw new TeamPolicyError('Personal Team is assigned by computer registration', 409);
-  if (!existing && body.teamName.trim().toLowerCase() === 'personal team') throw new TeamPolicyError('Personal Team is reserved for the account default', 409);
   let existingPolicy: TeamPolicy | undefined;
   const companyId = existing?.companyId ?? (body.companyId as string | undefined) ?? `account:${actor.userId}`;
   if (body.teamId) {
@@ -54,7 +52,9 @@ export async function setupAccountTeam(env: Env, actor: TeamDirectoryActor, inpu
   }
   if (new Set([...(existing?.deviceIds ?? []), ...body.deviceIds as string[]]).size > 50) throw new TeamPolicyError('Team computer limit reached', 409);
   let team: TeamDefinition = {
-    kind: 'managed', ownerUserId: actor.userId, teamId: (body.teamId as string | undefined) ?? crypto.randomUUID(),
+    ...(existing?.kind ? { kind: existing.kind } : {}),
+    ...(existing?.ownerRegistrationVersion ? { ownerRegistrationVersion: existing.ownerRegistrationVersion } : {}),
+    ownerUserId: actor.userId, teamId: (body.teamId as string | undefined) ?? crypto.randomUUID(),
     teamName: body.teamName.trim(), companyId,
     managerDeviceId: existing?.managerDeviceId ?? manager.deviceId, managerEmployeeId: existing?.managerEmployeeId ?? employeeId, managerName: existing?.managerName ?? manager.deviceName,
     managerEmail: existing?.managerEmail ?? manager.agentEmailBoxes?.[0]?.emailAlias ?? actor.email,
@@ -65,7 +65,7 @@ export async function setupAccountTeam(env: Env, actor: TeamDirectoryActor, inpu
     initialAdmins: existing?.initialAdmins ?? existingPolicy?.members.filter(member => member.status === 'accepted' && member.role === 'team_admin').map(member => member.email) ?? [actor.email],
   };
   try {
-    const [registered] = await accountTeamDirectory(env, { action: 'save', actor, requestId: body.requestId, team, requirePersonal: body.teamId === undefined });
+    const [registered] = await accountTeamDirectory(env, { action: 'save', actor, requestId: body.requestId, team, create: body.teamId === undefined });
     if (!registered) throw Error('Team setup unavailable');
     team = registered;
   }
@@ -76,8 +76,8 @@ export async function setupAccountTeam(env: Env, actor: TeamDirectoryActor, inpu
       throw new TeamPolicyError('Team ownership changed. Refresh Teams.', 409);
     if (error instanceof Error && error.message.includes('Team name already exists for this owner'))
       throw new TeamPolicyError('A team with this name already exists for this owner', 409);
-    if (error instanceof Error && error.message.includes('Computer is no longer assigned to Personal Team'))
-      throw new TeamPolicyError('Computer is no longer assigned to Personal Team', 409);
+    if (error instanceof Error && ['Current computer team assignment required', 'The managing computer cannot leave its current team'].includes(error.message))
+      throw new TeamPolicyError(error.message, 409);
     throw error;
   }
   const policy = await requestTeamPolicy<TeamPolicy>(env, team, { action: 'view', email: actor.email });

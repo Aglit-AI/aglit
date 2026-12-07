@@ -10,6 +10,7 @@ export const personalTeamId = (ownerUserId: string) => `personal:${createHash('s
 export type TeamDirectoryActor = { userId: string; email: string };
 export type TeamDirectoryOperation =
   | { action: 'login_personal'; actor: TeamDirectoryActor }
+  | { action: 'get_default'; actor: TeamDirectoryActor }
   | { action: 'migrate_personal'; actor: TeamDirectoryActor; devices: { deviceId: string; deviceName: string }[] }
   | { action: 'register_personal'; actor: TeamDirectoryActor; device: { deviceId: string; deviceName: string } }
   | { action: 'rename'; actor: TeamDirectoryActor; teamId: string; teamName: string; expectedTeamName: string }
@@ -19,7 +20,7 @@ export type TeamDirectoryOperation =
   | { action: 'device'; deviceId: string }
   | { action: 'list'; actor: TeamDirectoryActor }
   | { action: 'email'; email: string }
-  | { action: 'save'; actor: TeamDirectoryActor; requestId: string; team: TeamDefinition; requirePersonal?: boolean }
+  | { action: 'save'; actor: TeamDirectoryActor; requestId: string; team: TeamDefinition; create?: boolean }
   | { action: 'move_device'; actor: TeamDirectoryActor; sourceTeamId: string; teamId: string; deviceId: string; employeeId?: string }
   | { action: 'index_members'; teamId: string; emails: string[]; revision: number }
   | { action: 'transfer_ownership'; input: TeamOwnershipCommit };
@@ -113,8 +114,8 @@ export class AccountTeamDirectory {
 
   async run(operation: TeamDirectoryOperation): Promise<TeamDefinition[]> {
     const fields: Record<TeamDirectoryOperation['action'], string[]> = {
-      login_personal: ['actor'], migrate_personal: ['actor', 'devices'], register_personal: ['actor', 'device'], retire: ['teamId', 'actor'], get: ['teamId'], device: ['deviceId'], email: ['email'], list: ['actor'],
-      save: ['actor', 'requestId', 'team', 'requirePersonal'], move_device: ['actor', 'sourceTeamId', 'teamId', 'deviceId', 'employeeId'],
+      login_personal: ['actor'], get_default: ['actor'], migrate_personal: ['actor', 'devices'], register_personal: ['actor', 'device'], retire: ['teamId', 'actor'], get: ['teamId'], device: ['deviceId'], email: ['email'], list: ['actor'],
+      save: ['actor', 'requestId', 'team', 'create'], move_device: ['actor', 'sourceTeamId', 'teamId', 'deviceId', 'employeeId'],
       invitation: ['invitationId'], index_members: ['teamId', 'emails', 'revision'], rename: ['actor', 'teamId', 'teamName', 'expectedTeamName'],
       transfer_ownership: ['input'],
     };
@@ -127,6 +128,7 @@ export class AccountTeamDirectory {
       .map(row => JSON.parse(row.definition) as TeamDefinition);
     switch (operation.action) {
       case 'login_personal':
+      case 'get_default':
       case 'register_personal':
       case 'migrate_personal': {
         const { actor } = operation;
@@ -138,14 +140,18 @@ export class AccountTeamDirectory {
         return this.ctx.storage.transactionSync(() => {
           // Existing signed personal IDs keep their original key and policy scope.
           const mapping = [...sql.exec<{team_id: string}>('SELECT team_id FROM account_personal_teams WHERE owner_user_id = ?', actor.userId)][0];
-          const existing = read('SELECT definition FROM account_teams WHERE team_id = ?', mapping?.team_id ?? personalTeamId(actor.userId))[0];
+          const existing = read('SELECT definition FROM account_teams WHERE team_id = ? AND owner_user_id = ?',
+            mapping?.team_id ?? personalTeamId(actor.userId), actor.userId)[0] ??
+            (operation.action === 'login_personal'
+              ? read('SELECT definition FROM account_teams WHERE owner_user_id = ?', actor.userId)
+                .find(team => team.teamName.trim().toLowerCase() === PERSONAL_TEAM_NAME.toLowerCase())
+              : undefined);
+          if (operation.action === 'get_default') return existing ? [existing] : [];
           if (!existing && operation.action !== 'login_personal') {
             if (migrating) return [];
             throw Error('Sign in again to provision your default team');
           }
           const teamId = existing?.teamId ?? crypto.randomUUID();
-          if (existing && (existing.ownerUserId !== actor.userId || existing.kind !== 'personal'))
-            throw Error('Personal Team identity conflict');
           if (operation.action === 'login_personal') {
             if (mapping?.team_id !== teamId)
               sql.exec('INSERT INTO account_personal_teams(owner_user_id,team_id) VALUES (?,?) ON CONFLICT(owner_user_id) DO UPDATE SET team_id=excluded.team_id', actor.userId, teamId);
@@ -153,7 +159,7 @@ export class AccountTeamDirectory {
           }
           const team: TeamDefinition = existing ?? {
             ...(mapping ? { ownerRegistrationVersion: 1 as const } : {}),
-            kind: 'personal', ownerUserId: actor.userId, teamId, teamName: PERSONAL_TEAM_NAME,
+            ownerUserId: actor.userId, teamId, teamName: PERSONAL_TEAM_NAME,
             companyId: `account:${actor.userId}`,
             managerName: PERSONAL_TEAM_NAME, managerEmail: actor.email.trim().toLowerCase(),
             deviceIds: [], initialAdmins: [actor.email.trim().toLowerCase()],
@@ -187,6 +193,7 @@ export class AccountTeamDirectory {
           sql.exec('DELETE FROM account_team_devices WHERE team_id = ?', teamId);
           sql.exec('DELETE FROM account_team_people WHERE team_id = ?', teamId);
           sql.exec('DELETE FROM account_team_people_revisions WHERE team_id = ?', teamId);
+          sql.exec('DELETE FROM account_personal_teams WHERE owner_user_id = ? AND team_id = ?', actor.userId, teamId);
           sql.exec('DELETE FROM account_teams WHERE team_id = ?', teamId);
         });
         return [];
@@ -195,7 +202,7 @@ export class AccountTeamDirectory {
         const { teamId, requestId, owner, recipient, deadline, enrollments } = operation.input;
         return this.ctx.storage.transactionSync(() => {
           const source = read('SELECT definition FROM account_teams WHERE team_id = ?', teamId)[0];
-          if (source?.kind !== 'managed') return [];
+          if (!source) return [];
           if (source.ownerUserId === recipient.userId && source.ownership?.requestId === requestId &&
               source.ownership.ownerEmail === recipient.email) return [source];
           if (source.ownerUserId !== owner.userId || owner.userId === recipient.userId ||
@@ -220,6 +227,7 @@ export class AccountTeamDirectory {
           // Switch the directory and reject each old enrollment in one transaction.
           // The recipient can re-enroll each original device using its existing key.
           for (const [deviceId, fingerprint] of selected) this.transfers.assignEnrollmentOwner(deviceId, recipient.userId, fingerprint);
+          sql.exec('DELETE FROM account_personal_teams WHERE owner_user_id = ? AND team_id = ?', owner.userId, teamId);
           sql.exec('UPDATE account_teams SET owner_user_id = ?, definition = ? WHERE team_id = ?',
             recipient.userId, JSON.stringify(next), teamId);
           sql.exec('INSERT OR IGNORE INTO account_team_people(team_id,email) VALUES (?,?)', teamId, recipient.email);
@@ -238,7 +246,6 @@ export class AccountTeamDirectory {
           const name = teamName.trim();
           if (!name || name.length > 120 || /[\x00-\x1f\x7f]/.test(teamName))
             return [];
-          if (team.kind !== 'personal' && teamId !== personalTeamId(actor.userId) && name.toLowerCase() === PERSONAL_TEAM_NAME.toLowerCase()) return [];
           if (team.teamName === name) return [team];
           if (team.teamName !== expectedTeamName) return [];
           const siblings = read('SELECT definition FROM account_teams WHERE owner_user_id = ? AND team_id <> ?', actor.userId, teamId);
@@ -258,7 +265,7 @@ export class AccountTeamDirectory {
               source.ownerUserId !== actor.userId || target.ownerUserId !== actor.userId ||
               assigned.length !== 1 || assigned[0].team_id !== sourceTeamId ||
               !source.deviceIds.includes(deviceId) || target.deviceIds.includes(deviceId) ||
-              target.deviceIds.length >= 50 || source.managerDeviceId === deviceId && source.kind !== 'personal')
+              target.deviceIds.length >= 50 || source.managerDeviceId === deviceId)
             return [];
 
           const sourceNames = { ...source.deviceNames }, sourceEmployees = { ...source.deviceEmployeeIds };
@@ -302,7 +309,7 @@ export class AccountTeamDirectory {
         if (!actor.userId || !actor.email || team.ownerUserId !== actor.userId || !team.initialAdmins.includes(actor.email.trim().toLowerCase()))
           throw Error('Verified account-owned team required');
         return this.ctx.storage.transactionSync(() => {
-          if (operation.requirePersonal) {
+          if (operation.create) {
             const selection = JSON.stringify([team.teamName.trim(), team.managerDeviceId, team.managerEmployeeId, [...team.deviceIds].sort()]);
             const receipt = [...sql.exec<{team_id: string; selection: string}>('SELECT team_id,selection FROM account_team_create_requests WHERE owner_user_id = ? AND request_id = ?', actor.userId, requestId)][0];
             if (receipt) {
@@ -313,7 +320,7 @@ export class AccountTeamDirectory {
             }
             // Older APIs used the request ID as the team ID.
             const old = read('SELECT definition FROM account_teams WHERE team_id = ? AND owner_user_id = ? AND request_id = ?', requestId, actor.userId, requestId)[0];
-            if (old && (old.kind !== 'managed' || old.teamName !== team.teamName || old.managerDeviceId !== team.managerDeviceId ||
+            if (old && (old.teamName !== team.teamName || old.managerDeviceId !== team.managerDeviceId ||
                 old.managerEmployeeId !== team.managerEmployeeId || team.deviceIds.some(id => !old.deviceIds.includes(id))))
               throw Error('Team setup request identity conflict');
             sql.exec('INSERT INTO account_team_create_requests(owner_user_id,request_id,team_id,selection) VALUES (?,?,?,?)', actor.userId, requestId, old?.teamId ?? team.teamId, selection);
@@ -346,8 +353,10 @@ export class AccountTeamDirectory {
             if ([...sql.exec('SELECT 1 FROM account_retired_devices WHERE device_id = ?', deviceId)].length) throw Error('Fresh computer enrollment required');
             const assigned = read('SELECT t.definition FROM account_teams t JOIN account_team_devices d ON d.team_id = t.team_id WHERE d.device_id = ?', deviceId);
             if (assigned.some(previous => previous.ownerUserId !== actor.userId)) throw Error('Computer team owner differs');
-            if (operation.requirePersonal && (assigned.length !== 1 || assigned[0].kind !== 'personal'))
-              throw Error('Computer is no longer assigned to Personal Team');
+            if (assigned.length > 1 || (operation.create && assigned.length !== 1))
+              throw Error('Current computer team assignment required');
+            if (assigned.some(previous => previous.teamId !== team.teamId && previous.managerDeviceId === deviceId))
+              throw Error('The managing computer cannot leave its current team');
           }
           for (const sibling of siblings) {
             const previous = JSON.parse(sibling.definition) as TeamDefinition;

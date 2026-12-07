@@ -68,11 +68,13 @@ app.use('*', async (c, next) => {
   c.header('Cache-Control', 'private, no-store');
   await next();
 });
-app.onError((error, c) =>
+app.onError((error, c) => (error instanceof TeamPolicyError ? undefined :
+  console.error('[TeamAccess] Team request failed:', c.req.method, new URL(c.req.url).pathname,
+    error instanceof Error ? error.message : String(error)),
   c.json(
     { error: error instanceof TeamPolicyError ? error.message : 'Team access storage unavailable' },
     error instanceof TeamPolicyError ? error.status : 503
-  )
+  ))
 );
 
 export { buildTeamWelcomeEmail } from './team-welcome-email';

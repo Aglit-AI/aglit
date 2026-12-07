@@ -7,6 +7,7 @@ import type { TransferDirectoryOperation, TransferDirectoryResult } from './acco
 import { readRequestDeviceRetirement } from './request-kv';
 import { getAppBaseUrl } from './remote-access/http-security';
 import { MAX_ENROLLMENT_RETIREMENT_BATCH, TRANSFERRED_COMPUTER_ENROLLMENT, type EnrollmentRetirementLookup } from './team-access-catalog-shared';
+import type { TeamDefinition } from './team-access-catalog-shared';
 export type { TeamDefinition } from './team-access-catalog-shared';
 
 function accountDirectoryStub(env: TeamAccessEnv) {
@@ -117,6 +118,20 @@ export async function provisionLoginTeam(env: TeamAccessEnv, session: { userId: 
     await accountTeamDirectory(env, { action: 'login_personal', actor: { userId: session.userId, email: session.email } });
 }
 export const accountTeams = (env: TeamAccessEnv, actor: TeamDirectoryActor) => accountTeamDirectory(env, { action: 'list', actor });
+/** The account's generated default team. A directory that cannot answer yet (for example an
+ * older directory still serving during a rolling deploy) must not fail the caller: fall back
+ * to the legacy marker in the already-authorized catalog. Never grants anything by itself. */
+export async function defaultAccountTeam(env: TeamAccessEnv, actor: TeamDirectoryActor,
+  catalog?: readonly TeamDefinition[]): Promise<TeamDefinition | undefined> {
+  try {
+    return (await accountTeamDirectory(env, { action: 'get_default', actor }))[0];
+  } catch (error) {
+    console.warn('[TeamAccess] Default team lookup unavailable; using the catalog marker:',
+      error instanceof Error ? error.message : String(error));
+    const owned = catalog ?? await accountTeams(env, actor).catch(() => []);
+    return owned.find(team => team.ownerUserId === actor.userId && team.kind === 'personal');
+  }
+}
 export const teamsForEmail = (env: TeamAccessEnv, email: string) => accountTeamDirectory(env, { action: 'email', email });
 export const teamsForDevice = (env: TeamAccessEnv, deviceId: string) => accountTeamDirectory(env, { action: 'device', deviceId });
 export async function teamDefinition(env: TeamAccessEnv, teamId: string) {

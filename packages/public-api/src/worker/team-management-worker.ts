@@ -4,7 +4,7 @@ import { noApprovalDevicesMessage } from '@aglit-ai/runtime-api/provider/teams';
 import { Hono } from 'hono';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { isTeamRole } from '@aglit-ai/types';
-import { accountTeamDirectory, accountTeams, registeredTeamInvitationUrl, retiredEnrollment, teamDefinition, type TeamDefinition } from './team-access-catalog';
+import { accountTeamDirectory, accountTeams, defaultAccountTeam, registeredTeamInvitationUrl, retiredEnrollment, teamDefinition, type TeamDefinition } from './team-access-catalog';
 import {
   isIndividualEmail, MAX_TEAM_POOL_ACCOUNTS, requestTeamAccountPool, requestTeamPolicy, requestTeamTaskIds, TeamPolicyError,
   defaultTeamInviteLinkPolicy, type TeamAccessEnv, type TeamAccountPoolReference, type TeamPolicyView,
@@ -98,8 +98,10 @@ teamManagementApp.use('/api/team/*', async (c, next) => {
   c.header('Cache-Control', 'private, no-store');
   return next();
 });
-teamManagementApp.onError((error, c) => c.json({ error: error instanceof TeamPolicyError ? error.message : 'Team access storage unavailable' },
-  error instanceof TeamPolicyError ? error.status : 503));
+teamManagementApp.onError((error, c) => (error instanceof TeamPolicyError ? undefined :
+  console.error('[TeamAccess] Team management request failed:', c.req.method, new URL(c.req.url).pathname,
+    error instanceof Error ? error.message : String(error)), c.json({ error: error instanceof TeamPolicyError ? error.message : 'Team access storage unavailable' },
+  error instanceof TeamPolicyError ? error.status : 503)));
 teamManagementApp.get('/api/team/ownership-transfer', async c => {
   const denied = authorizeHumanTeamAction(c);
   if (denied) return denied;
@@ -169,6 +171,7 @@ teamManagementApp.post('/api/team/setup', async c => {
 teamManagementApp.get('/api/team/access', async c => {
   const actor = getTeamManagementActor(c)!;
   const catalog = await accountTeams(c.env, actor);
+  const defaultTeam = await defaultAccountTeam(c.env, actor, catalog);
   if (catalog.length > 100) return c.json({ error: 'Team catalog exceeds access-page limit' }, 503);
   const teams: AccessTeam[] = []; let partial = false;
   const deviceNameReads: DeviceNameReads = new Map();
@@ -177,7 +180,9 @@ teamManagementApp.get('/api/team/access', async c => {
     const batch = catalog.slice(start, start + 3);
     const results = await Promise.allSettled(batch.map(team => inspect(c.env, team, actor.email, actor.userId, deviceNameReads)));
     results.forEach(result => {
-      if (result.status === 'fulfilled') teams.push(result.value);
+      if (result.status === 'fulfilled') teams.push({ ...result.value,
+        kind: result.value.teamId === defaultTeam?.teamId ? 'personal' : 'managed',
+      });
       else if (!(result.reason instanceof TeamPolicyError && result.reason.status === 403)) partial = true;
     });
   }
