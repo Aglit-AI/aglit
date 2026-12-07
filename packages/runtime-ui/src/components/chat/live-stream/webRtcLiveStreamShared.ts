@@ -181,14 +181,21 @@ export const filterWebRtcTailnetSdp = (sdp: string): string =>
   sdp.replace(/^a=candidate:[^\r\n]*(?:\r?\n|$)/gim, line =>
     isWebRtcTailnetHostCandidateLine(line) ? line : '');
 
-export type WebRtcDesktopIceAttempt = 'direct-udp' | 'turn-udp' | 'turn-tcp' | 'tailnet';
+// `direct-or-relay` runs direct and account-relay candidates in one ICE session
+// (iceTransportPolicy 'all'): ICE prefers a direct pair when one works and uses
+// the relay otherwise, so NAT-isolated hosts no longer wait out a direct-only
+// attempt first. It is used only when account relay servers are configured.
+export type WebRtcDesktopIceAttempt = 'direct-or-relay' | 'direct-udp' | 'turn-udp' | 'turn-tcp' | 'tailnet';
 
 export const WEBRTC_DESKTOP_ICE_ORDER: readonly WebRtcDesktopIceAttempt[] = [
-  'direct-udp', 'turn-udp', 'turn-tcp', 'tailnet',
+  'direct-or-relay', 'direct-udp', 'turn-udp', 'turn-tcp', 'tailnet',
 ];
 
-export const getWebRtcDesktopIceAttempts = (turnServers: RTCIceServer[]): WebRtcDesktopIceAttempt[] => {
-  const attempts: WebRtcDesktopIceAttempt[] = ['direct-udp'];
+export const getWebRtcDesktopIceAttempts = (
+  turnServers: RTCIceServer[],
+  accountRelayServers: RTCIceServer[] = []
+): WebRtcDesktopIceAttempt[] => {
+  const attempts: WebRtcDesktopIceAttempt[] = accountRelayServers.length ? ['direct-or-relay'] : ['direct-udp'];
   for (const transport of ['udp', 'tcp'] as const) {
     if (getWebRtcTurnServersForTransport(turnServers, transport).length) attempts.push(`turn-${transport}`);
   }
@@ -216,6 +223,7 @@ export const filterWebRtcDesktopIceCandidate = (
   const fields = line.trim().split(/[ \t]+/);
   if (fields[2]?.toLowerCase() !== 'udp' || fields[6]?.toLowerCase() !== 'typ') return false;
   const type = fields[7]?.toLowerCase();
+  if (attempt === 'direct-or-relay') return type === 'host' || type === 'srflx' || type === 'prflx' || type === 'relay';
   return attempt !== 'direct-udp' && side === 'viewer'
     ? type === 'relay'
     : type === 'host' || type === 'srflx' || type === 'prflx';

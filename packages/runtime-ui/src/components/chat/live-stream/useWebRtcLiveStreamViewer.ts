@@ -470,6 +470,10 @@ const createViewerPeerConnectionConfiguration = (
   if (attempt === 'turn-udp' || attempt === 'turn-tcp') {
     return { iceServers, iceTransportPolicy: 'relay' };
   }
+  // Direct and relay candidates race in one session; these servers are already normalized.
+  if (attempt === 'direct-or-relay') {
+    return { iceServers, iceTransportPolicy: 'all' };
+  }
   return createWebRtcPeerConnectionConfiguration(iceServers);
 };
 
@@ -1770,15 +1774,17 @@ export const useWebRtcLiveStreamViewer = ({
       const turnServers = !tailnetOnly && normalizedStreamType === 'desktop'
         ? [...normalizeWebRtcViewerTurnServers(signaledIceServers), ...cloudTurnServers] : [];
       const allowedIceAttempts = tailnetOnly ? ['tailnet'] as const : normalizedStreamType === 'desktop'
-        ? getWebRtcDesktopIceAttempts(turnServers) : [];
+        ? getWebRtcDesktopIceAttempts(turnServers, cloudTurnServers) : [];
       const iceAttemptKey = JSON.stringify([webRtcStateKey, sessionId, streamId, deviceId, registeredDeviceId, targetEmployeeId]);
       const pendingAttempt = nextDesktopIceAttemptRef.current;
       nextDesktopIceAttemptRef.current = null;
-      const requestedAttempt = pendingAttempt?.key === iceAttemptKey ? pendingAttempt.attempt : 'direct-udp';
+      const requestedAttempt = pendingAttempt?.key === iceAttemptKey ? pendingAttempt.attempt : WEBRTC_DESKTOP_ICE_ORDER[0];
       const attemptIndex = WEBRTC_DESKTOP_ICE_ORDER.indexOf(requestedAttempt);
       const iceAttempt = allowedIceAttempts.find(attempt => WEBRTC_DESKTOP_ICE_ORDER.indexOf(attempt) >= attemptIndex) ?? null;
       const peerIceServers = iceAttempt === 'tailnet' ? [] : iceAttempt === 'turn-udp' || iceAttempt === 'turn-tcp'
-        ? getWebRtcTurnServersForTransport(turnServers, iceAttempt === 'turn-udp' ? 'udp' : 'tcp') : iceServers;
+        ? getWebRtcTurnServersForTransport(turnServers, iceAttempt === 'turn-udp' ? 'udp' : 'tcp')
+        : iceAttempt === 'direct-or-relay' ? [...createWebRtcPeerConnectionConfiguration(iceServers).iceServers ?? [], ...cloudTurnServers]
+        : iceServers;
       const requireTailnetPair = iceAttempt === 'tailnet';
       logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Created WebRTC viewer session', {
         sessionId: resolvedWebRtcChatSessionId,
@@ -2756,7 +2762,7 @@ export const useWebRtcLiveStreamViewer = ({
         });
         await waitForIceGatheringComplete(peer, {
           // Direct UDP can send later candidates through the existing trickle path.
-          timeoutMs: isMobileWebRtcClient() && iceAttempt !== 'direct-udp'
+          timeoutMs: isMobileWebRtcClient() && iceAttempt !== 'direct-udp' && iceAttempt !== 'direct-or-relay'
             ? MOBILE_WEBRTC_INITIAL_ICE_GATHERING_TIMEOUT_MS : 350,
           resolveOnFirstCandidate: true,
           sessionId,
@@ -2781,7 +2787,9 @@ export const useWebRtcLiveStreamViewer = ({
         const filteredOfferSdp = applyIceSdpPolicy(localOfferSdp, 'viewer');
         // Plain direct ICE works with older hosts without requesting their
         // legacy direct-UDP filter that removed VPN candidates altogether.
-        offerSdp = iceAttempt && iceAttempt !== 'direct-udp'
+        // The combined attempt is untagged too: hosts then apply no candidate filter,
+        // so released hosts accept the viewer's relay candidates.
+        offerSdp = iceAttempt && iceAttempt !== 'direct-udp' && iceAttempt !== 'direct-or-relay'
           ? addWebRtcDesktopIceAttemptToOffer(filteredOfferSdp, iceAttempt)
           : filteredOfferSdp;
         if (!offerSdp) {
