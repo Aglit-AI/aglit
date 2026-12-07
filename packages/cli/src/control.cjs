@@ -14,9 +14,12 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
   const chatInventory = action === 'chat-inventory-events';
   const chatEvents = action === 'chat-events';
   const chatHistory = action === 'chat-history';
-  if ((chatEvents || chatHistory) && ![fields.sessionId,fields.employeeId].every(value =>
+  const remoteChatHistory = action === 'remote-chat-history';
+  if ((chatEvents || chatHistory || remoteChatHistory) && ![fields.sessionId,fields.employeeId].every(value =>
     typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(value)))
     throw Error('Provide exact chat and employee IDs.');
+  if (remoteChatHistory && (typeof fields.deviceId !== 'string' || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(fields.deviceId)))
+    throw Error('Provide an enrolled chat device ID.');
   if (sdkRequest && !(sdkRequest.method === 'GET' && sdkRequest.path === '/agents' ||
       sdkRequest.method === 'POST' && (sdkRequest.path === '/chats/init' || /^\/chats\/[A-Za-z0-9._-]+\/pending-message$/.test(sdkRequest.path) || /^\/agents\/[A-Za-z0-9._-]+\/tools\/execute$/.test(sdkRequest.path))))
     throw Error('Unsupported CLI SDK request');
@@ -34,7 +37,7 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
   }
   // The HTTP SDK route binds the authenticated native operator to the installed
   // employee. Generic socket tool dispatch has no operator receipt.
-  if (chatEvents || chatInventory || chatHistory || (action === 'sdk-request' && sdkRequest?.path.endsWith('/tools/execute') &&
+  if (chatEvents || chatInventory || chatHistory || remoteChatHistory || (action === 'sdk-request' && sdkRequest?.path.endsWith('/tools/execute') &&
       sdkRequest.body?.params?.arguments?.__userInitiated === true)) {
     const endpoint = new URL(config.httpBaseUrl);
     if (!['http:', 'https:'].includes(endpoint.protocol) ||
@@ -51,8 +54,15 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
       return fetch(url,{headers:{accept:'text/event-stream','x-aglit-sdk-authorization':config.token},
         redirect:'error',signal:fields.signal});
     }
-    let url;
-    if (chatHistory) {
+    let url, body;
+    if (remoteChatHistory) {
+      url = new URL('/system/native-workspace/request', endpoint);
+      const query = {employeeId:fields.employeeId,includeToolExecutions:'false',messageLimit:String(fields.messageLimit)};
+      if (fields.messageCursor) query.messageCursor = fields.messageCursor;
+      else if (fields.messageOffset !== undefined) query.messageOffset = String(fields.messageOffset);
+      body = {target_device_id:fields.deviceId,operation:{operationId:'getChat',
+        pathParams:{sessionId:fields.sessionId},query,stream:false}};
+    } else if (chatHistory) {
       // The compact, employee-scoped history surface omits recorded stream frames.
       url = new URL('/chats/'+encodeURIComponent(fields.sessionId), endpoint);
       url.searchParams.set('employeeId',fields.employeeId);
@@ -61,12 +71,15 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
       url.searchParams.set('messageLimit',String(fields.messageLimit));
       if (fields.messageCursor) url.searchParams.set('messageCursor',fields.messageCursor);
       else if (fields.messageOffset !== undefined) url.searchParams.set('messageOffset',String(fields.messageOffset));
-    } else url = new URL(sdkRequest.path, endpoint);
+    } else {
+      url = new URL(sdkRequest.path, endpoint);
+      body = sdkRequest.body;
+    }
     const transport = endpoint.protocol === 'https:' ? require('node:https') : require('node:http');
     return new Promise((resolve, reject) => {
       const req = transport.request(url, {
         method: chatHistory ? 'GET' : 'POST',
-        signal: chatHistory ? fields.signal : sdkRequest.signal,
+        signal: chatHistory || remoteChatHistory ? fields.signal : sdkRequest.signal,
         headers: {'content-type': 'application/json', 'x-aglit-sdk-authorization': config.token},
       }, res => {
         const chunks = [];
@@ -79,11 +92,26 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
         });
         res.on('end', () => {
           const status = res.statusCode;
+          if (remoteChatHistory && [404, 405, 501].includes(status)) {
+            reject(Object.assign(Error('Native workspace request unavailable'), {status,nativeWorkspaceUnavailable:true}));
+            return;
+          }
           const rejected = status < 200 || status >= 300;
           try {
             const result = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-            if (rejected)
-              throw Error(result?.error?.message || result?.message || 'Native operator request rejected (HTTP '+status+').');
+            if (rejected) {
+              const reason = remoteChatHistory && result?.reason;
+              throw Error(result?.error?.message || result?.message ||
+                'Native operator request rejected (HTTP '+status+(reason ? ': '+reason : '')+').');
+            }
+            if (remoteChatHistory) {
+              if (!Number.isInteger(result?.status) || typeof result.bodyBase64 !== 'string')
+                throw Error('Invalid private chat response.');
+              if (result.status < 200 || result.status >= 300)
+                throw Object.assign(Error('Private chat read rejected (HTTP '+result.status+').'), {status:result.status});
+              resolve(JSON.parse(Buffer.from(result.bodyBase64,'base64').toString('utf8')));
+              return;
+            }
             resolve(result);
           } catch (error) {
             reject(rejected ? Object.assign(error, {status}) : error);
@@ -91,7 +119,7 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
         });
       });
       req.on('error', reject);
-      req.end(chatHistory ? undefined : JSON.stringify(sdkRequest.body));
+      req.end(body === undefined ? undefined : JSON.stringify(body));
     });
   }
   return new Promise((resolve, reject) => {
