@@ -163,7 +163,7 @@ export async function executeMobileNotificationDeviceAction(
         toolExecutionLimit: 1, messageLimit: options.messageLimit ?? 20,
       } }),
     }, getContext);
-    const conversation = asRecord(payload.conversation);
+    const conversation = asRecord(payload.conversation ?? payload.chat);
     if (payload.success === false || conversation.id !== sessionId || conversation.employeeId !== employeeId ||
         asRecord(conversation.sessionContext).deviceId !== deviceId) {
       throw Object.assign(new Error('Notification chat unavailable'), { status: 404 });
