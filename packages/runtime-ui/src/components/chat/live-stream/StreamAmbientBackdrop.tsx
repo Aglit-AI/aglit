@@ -35,10 +35,11 @@ export function StreamAmbientBackdrop() {
         canvas.height = height;
       }
       // The frame's rectangle in canvas pixels.
-      const x = (frame.left - area.left) * scale;
-      const y = (frame.top - area.top) * scale;
-      const w = frame.width * scale;
-      const h = frame.height * scale;
+      // Whole canvas pixels, so no strip ends on a half-covered (see-through) row or column.
+      const x = Math.round((frame.left - area.left) * scale);
+      const y = Math.round((frame.top - area.top) * scale);
+      const w = Math.max(1, Math.round((frame.right - area.left) * scale) - x);
+      const h = Math.max(1, Math.round((frame.bottom - area.top) * scale) - y);
       const vw = video.videoWidth;
       const vh = video.videoHeight;
       const ex = Math.max(1, Math.round(vw * EDGE_SAMPLE));
@@ -47,13 +48,14 @@ export function StreamAmbientBackdrop() {
       const fx = Math.min(EDGE_FRINGE, Math.max(0, vw - ex - 1));
       const fy = Math.min(EDGE_FRINGE, Math.max(0, vh - ey - 1));
       try {
-        context.clearRect(0, 0, canvas.width, canvas.height);
+        // An opaque base first, so the page behind can never show through a seam.
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
         // Left and right edge columns run to the sides across the full height…
-        if (x > 0) context.drawImage(video, fx, 0, ex, vh, 0, 0, x + 1, canvas.height);
-        if (x + w < canvas.width) context.drawImage(video, vw - ex - fx, 0, ex, vh, x + w - 1, 0, canvas.width - (x + w) + 1, canvas.height);
+        if (x > 0) context.drawImage(video, fx, 0, ex, vh, 0, 0, x + 2, canvas.height);
+        if (x + w < canvas.width) context.drawImage(video, vw - ex - fx, 0, ex, vh, x + w - 2, 0, canvas.width - (x + w) + 2, canvas.height);
         // …then the top and bottom edge rows run up and down over the frame's width.
-        if (y > 0) context.drawImage(video, 0, fy, vw, ey, x, 0, w, y + 1);
-        if (y + h < canvas.height) context.drawImage(video, 0, vh - ey - fy, vw, ey, x, y + h - 1, w, canvas.height - (y + h) + 1);
+        if (y > 0) context.drawImage(video, 0, fy, vw, ey, x, 0, w, y + 2);
+        if (y + h < canvas.height) context.drawImage(video, 0, vh - ey - fy, vw, ey, x, y + h - 2, w, canvas.height - (y + h) + 2);
         context.drawImage(video, x, y, w, h);
         canvas.dataset.ready = 'true';
       } catch {
