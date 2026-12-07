@@ -4726,6 +4726,25 @@ export class RemoteAccessService extends EventEmitter {
       body => this.callManagementService('team/setup', body, 3));
   }
 
+  private accountRecovery?: { at: number; running?: Promise<boolean> };
+  /** One shared attempt per burst of 401s, then at most every five minutes. */
+  private recoverAccountSession(): Promise<boolean> {
+    const state = this.accountRecovery ??= { at: 0 };
+    if (state.running) return state.running;
+    if (Date.now() - state.at < 5 * 60 * 1000) return Promise.resolve(false);
+    state.at = Date.now();
+    state.running = UserOAuthRouter.refreshAccessToken(this.storageManager)
+      .then(token => {
+        console.log('[RemoteAccess] Account session recovery', { recovered: Boolean(token) });
+        return Boolean(token);
+      }, error => {
+        console.warn('[RemoteAccess] Account session recovery failed', { error: error instanceof Error ? error.message : String(error) });
+        return false;
+      })
+      .finally(() => { state.running = undefined; });
+    return state.running;
+  }
+
   private async callManagementService<T>(
     endpoint: string,
     payload: any,
@@ -4922,6 +4941,12 @@ export class RemoteAccessService extends EventEmitter {
       // Handle authentication errors (401)
       if (response.status === 401) {
         verboseLog('❌ [Worker] Authentication failed (401)');
+        // The account server can lose a session (an outage, a store restore). A Google
+        // sign-in still holds its refresh token: get a new session like a sign-in would
+        // and retry once, instead of leaving the computer signed out.
+        if (retryCount === 0 && await this.recoverAccountSession()) {
+          return this.callManagementService<T>(endpoint, payload, 1, method);
+        }
 
         throw new RegistrationError(
           'Authentication failed. Please authenticate through the OAuth flow in the desktop app. ' +
