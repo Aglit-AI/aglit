@@ -780,9 +780,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     }
 
     const updateSize = () => {
+      // Contain sizing fits the content box: padding (desktop chat actions and
+      // windowed chats) must not be counted as room for the frame.
       const rect = viewport.getBoundingClientRect();
-      const width = Math.round(rect.width);
-      const height = Math.round(rect.height);
+      const style = window.getComputedStyle(viewport);
+      const width = Math.round(rect.width - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0));
+      const height = Math.round(rect.height - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0));
       setSurfaceViewportSize(previous =>
         previous?.width === width && previous?.height === height
           ? previous

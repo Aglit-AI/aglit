@@ -2391,6 +2391,19 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
 }
 
 /*
+ * Outside full screen on the desktop layout the stream keeps clear of the chat
+ * actions (Chat, Collapse Chats, Ask Oncall) along its top and the windowed
+ * chats along its bottom. The player measures the padded content box, so the
+ * frame shrinks to fit instead of being cropped.
+ */
+html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage
+  [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']:not([data-aglit-stream-fullscreen='true'])
+  [data-testid='webrtc-live-stream-surface-viewport'] {
+  padding-top: 3rem !important;
+  padding-bottom: 3rem !important;
+}
+
+/*
  * The stream surface is sized to the frame's aspect ratio and centred by its flex
  * wrapper. While a windowed chat is expanded it slides to the top instead: a transform
  * (the surface's own height against the wrapper's, via container units) so the move
