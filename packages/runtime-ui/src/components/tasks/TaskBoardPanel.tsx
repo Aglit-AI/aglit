@@ -45,6 +45,7 @@ import { approvePendingToolRequest } from '../../utils/chatApprovalRequests';
 import { resolveToolReason } from '../chat/utils/toolReason';
 import { HoverScrollTitle } from '../chat/shared/HoverScrollTitle';
 import { formatUsageCost } from '../chat/shared/UsageSummary';
+import { isModelCostVisible } from '../../config/modelCostVisibility';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
 import { VirtualList } from '../shared/VirtualList';
 import { TaskChecklistProgress } from './TaskChecklistProgress';
@@ -136,6 +137,8 @@ const TASK_METRIC_SORTS = {
 } as const;
 export type TaskColumnSortMode = 'updated-desc' | 'updated-asc' | 'title-asc' | keyof typeof TASK_METRIC_SORTS;
 const DEFAULT_COLUMN_SORT_MODE: TaskColumnSortMode = 'updated-desc';
+const visibleSortMode = (mode: TaskColumnSortMode): TaskColumnSortMode =>
+  mode === 'cost-desc' && !isModelCostVisible() ? DEFAULT_COLUMN_SORT_MODE : mode;
 const SORT_MODE_LABELS: Record<TaskColumnSortMode, string> = {
   'updated-desc': 'Newest updated',
   'updated-asc': 'Oldest updated',
@@ -725,7 +728,7 @@ function TaskColumnTotals({ items }: { items: P1ChatConversationSummary[] }) {
       hasDuration = true;
     }
   }
-  const showCost = hasCost && costComplete;
+  const showCost = isModelCostVisible() && hasCost && costComplete;
   if (!showCost && !hasDuration) return null;
   return (
     <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs font-normal tabular-nums text-neutral-500">
@@ -790,7 +793,7 @@ const buildColumns = (
     items: P1ChatConversationSummary[],
     columnId: TaskBoardColumnId
   ): P1ChatConversationSummary[] => {
-    const mode = sortModes[columnId] ?? DEFAULT_COLUMN_SORT_MODE;
+    const mode = visibleSortMode(sortModes[columnId] ?? DEFAULT_COLUMN_SORT_MODE);
     const getMetric = (summary: P1ChatConversationSummary) => {
       const task = asRecord(getSummaryContext(summary)?.task);
       const usage = asRecord(task?.usage);
@@ -904,7 +907,7 @@ export function TaskBoardPanel({
   const [columnSortModes, setColumnSortModes] = React.useState<
     Partial<Record<TaskBoardColumnId, TaskColumnSortMode>>
   >({});
-  const getSortMode = (columnId: TaskBoardColumnId) => boardSort ?? columnSortModes[columnId] ?? DEFAULT_COLUMN_SORT_MODE;
+  const getSortMode = (columnId: TaskBoardColumnId) => visibleSortMode(boardSort ?? columnSortModes[columnId] ?? DEFAULT_COLUMN_SORT_MODE);
   const sourceSummaries = summariesOverride ?? storeSummaries;
   const issueKeyBySummaryId = React.useMemo(
     () => providedIssueKeyBySummaryId ?? buildTaskIssueKeyMap(sourceSummaries, issuePrefix),
@@ -1558,7 +1561,7 @@ export function TaskBoardPanel({
         title="Sort tasks"
       >
         <div role="menu" aria-label="Sort tasks">
-          {(Object.keys(SORT_MODE_LABELS) as TaskColumnSortMode[]).map(mode => {
+          {(Object.keys(SORT_MODE_LABELS) as TaskColumnSortMode[]).filter(mode => visibleSortMode(mode) === mode).map(mode => {
             const selected = sortMenuColumn !== null && getSortMode(sortMenuColumn) === mode;
             return (
               <button

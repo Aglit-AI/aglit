@@ -1,5 +1,6 @@
 import type { SessionModelUsage } from '@aglit-ai/types';
 import { ChevronDown } from 'lucide-react';
+import { isModelCostVisible } from '../../../config/modelCostVisibility';
 
 export const formatUsageCost = (cost: number | null) =>
   cost == null ? 'Unavailable' : cost > 0 && cost < 0.0001 ? '< $0.0001' :
@@ -11,11 +12,12 @@ const compactNumber = (value: number) =>
 
 /** One settings row: a short token/cost summary that expands into the full breakdown. */
 export function UsageSummary({ title, usage }: { title: string; usage: SessionModelUsage }) {
+  const showCost = isModelCostVisible();
   const metrics = [
     ['Input tokens', usage.inputTokens.toLocaleString()],
     ['Output tokens', usage.outputTokens.toLocaleString()],
     ['Cached input tokens', usage.cachedInputTokens?.toLocaleString() ?? 'Not reported'],
-    ['Estimated cost (USD)', formatUsageCost(usage.estimatedCostUsd)],
+    ...(showCost ? [['Estimated cost (USD)', formatUsageCost(usage.estimatedCostUsd)]] : []),
     ...(usage.turns == null ? [] : [['Turns', usage.turns.toLocaleString()]]),
     ...(usage.questions == null ? [] : [['Questions', usage.questions.toLocaleString()]]),
     ...(usage.failedTurns == null ? [] : [['Failed turns', usage.failedTurns.toLocaleString()]]),
@@ -29,7 +31,7 @@ export function UsageSummary({ title, usage }: { title: string; usage: SessionMo
   const summary = [
     `${compactNumber(usage.inputTokens)} in`,
     `${compactNumber(usage.outputTokens)} out`,
-    ...(usage.estimatedCostUsd == null ? [] : [formatUsageCost(usage.estimatedCostUsd)]),
+    ...(showCost && usage.estimatedCostUsd != null ? [formatUsageCost(usage.estimatedCostUsd)] : []),
   ].join(' · ');
 
   return (

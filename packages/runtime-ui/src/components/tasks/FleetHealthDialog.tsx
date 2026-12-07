@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity } from 'lucide-react';
 import type { P1EmployeeFleetHealthOutput } from '@aglit-ai/types';
+import { isModelCostVisible } from '../../config/modelCostVisibility';
 import { Dialog } from '../Dialog';
 import { DialogTabs } from '../DialogTabs';
 import { FleetBenchmarks } from './FleetBenchmarks';
@@ -134,6 +135,7 @@ const head = 'px-2 py-2 text-right font-semibold';
 
 /** Health tab: one row per employee with its computer's load. Columns past Active hide on phones except Disk. */
 function FleetHealthPanel({ snapshot, loading, error }: ReturnType<typeof useFleetHealth>) {
+  const showCost = isModelCostVisible();
   const employees = useMemo((): EmployeeEntry[] => (snapshot?.devices ?? []).flatMap(device =>
     (device.employees ?? []).map(employee => ({ ...employee, device })))
     .sort((left, right) => (right.running ?? 0) - (left.running ?? 0) || right.completed - left.completed ||
@@ -151,7 +153,7 @@ function FleetHealthPanel({ snapshot, loading, error }: ReturnType<typeof useFle
           <th scope="col" className={head} title="Computer CPU use">CPU</th>
           <th scope="col" className={`${head} hidden sm:table-cell`} title="Computer memory in use">Memory</th>
           <th scope="col" className={head} title="Free disk on the computer">Disk</th>
-          <th scope="col" className={`${head} hidden sm:table-cell`} title="Estimated model spend, past 7 days">Cost 7d</th>
+          {showCost ? <th scope="col" className={`${head} hidden sm:table-cell`} title="Estimated model spend, past 7 days">Cost 7d</th> : null}
         </tr>
       </thead>
       <tbody>{employees.map(employee => {
@@ -175,8 +177,8 @@ function FleetHealthPanel({ snapshot, loading, error }: ReturnType<typeof useFle
           <td className={cell}>{metrics?.cpu_percent === undefined ? '–' : `${Math.round(metrics.cpu_percent)}%`}</td>
           <td className={`${cell} hidden sm:table-cell`}>{percent(metrics?.memory_used_bytes, metrics?.memory_total_bytes)}</td>
           <td className={`${cell} ${device.issues.includes('low_disk') ? 'font-semibold text-amber-700 dark:text-amber-400' : ''}`}>{gigabytes(device.free_disk_bytes)}</td>
-          <td className={`${cell} hidden text-neutral-700 dark:text-neutral-300 sm:table-cell`}
-            title={employee.cost_partial ? 'Some models have no known price; this is a lower bound.' : undefined}>{usd(employee.cost_usd, employee.cost_partial)}</td>
+          {showCost ? <td className={`${cell} hidden text-neutral-700 dark:text-neutral-300 sm:table-cell`}
+            title={employee.cost_partial ? 'Some models have no known price; this is a lower bound.' : undefined}>{usd(employee.cost_usd, employee.cost_partial)}</td> : null}
         </tr>;
       })}</tbody>
     </table>
