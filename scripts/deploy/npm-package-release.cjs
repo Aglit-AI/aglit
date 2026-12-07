@@ -14,6 +14,8 @@ files.push('src/management.cjs', 'src/setup-team.cjs', 'src/setup-repair.cjs');
 files.push('src/access-codes.cjs');
 // management.cjs runs `chats wait --any` through this module (e40f660221).
 files.push('src/chat-attention-wait.cjs');
+// management.cjs forwards `chats send` to another computer through this module.
+files.push('src/forwarded-chat-message.cjs');
 // management.cjs runs `aglit passwords` through this module.
 files.push('src/passwords.cjs', 'src/vm.cjs');
 // ssh.cjs mounts projects through this module, which runs the expect login helper.

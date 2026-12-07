@@ -49,6 +49,7 @@ MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/access-codes.cjs'},)
 MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/chat-attention-wait.cjs'},)
 MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/passwords.cjs'},)
 MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/vm.cjs'},)
+MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/forwarded-chat-message.cjs'},)
 MEMBER_COHORTS += tuple(members | _INSTALLERS for members in MEMBER_COHORTS)
 MEMBER_COHORTS += tuple(members | {'package/LICENSE'} for members in MEMBER_COHORTS)
 
