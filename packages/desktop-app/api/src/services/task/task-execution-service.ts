@@ -4774,7 +4774,16 @@ export class TaskExecutionService {
     if (!run) return null;
     if (run.state === 'paused' && run.sessionId) {
       await pruneReusedInMemoryProviderPidsForSession(run.sessionId);
-      if (getResidentProviderInvocations().some(invocation => invocation.sessionId === run.sessionId)) {
+      // A Codex process stays resident after its turn completes, stopped and awaiting the next
+      // message, and never exits by itself. That idle resident takes the resumed turn; only a
+      // provider still running a turn blocks resume (otherwise a paused task never resumes).
+      if (
+        getResidentProviderInvocations().some(
+          invocation =>
+            invocation.sessionId === run.sessionId &&
+            !(invocation.status === 'stopped' && invocation.awaitingUserMessage === true)
+        )
+      ) {
         throw new Error(
           'The paused task provider is still exiting; retry resume after it releases capacity.'
         );
