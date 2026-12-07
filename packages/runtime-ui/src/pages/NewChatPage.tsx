@@ -107,6 +107,7 @@ import type { ChatDialogProps } from '../components/chat/dialog/types';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import { ChatModelPicker, saveChatModelSelection } from '../components/chat/shared/ChatModelPicker';
 import type { ProviderModelSettings, RuntimeApi } from '@aglit-ai/types';
+import { MovableNewChatGroup } from '../components/chat/new-chat/MovableNewChatGroup';
 import { NewChatProjectCard } from '../components/chat/new-chat/NewChatProjectCard';
 import type { StartReviewChat } from '../components/chat/new-chat/ReviewChatProgress';
 import { ASK_ONCALL_TITLE, seedAskOncallPhrases } from '../components/chat/new-chat/AskOncallButton';
@@ -4370,6 +4371,33 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       setAskOncallBusy(false);
     }
   };
+  // Ask Oncall beside the stream always opens an Oncall chat on the right: the project's
+  // fixed Oncall chat on the Projects surface, otherwise one on the selected employee
+  // (as the Tasks page does).
+  const openStreamAskOncall = async () => {
+    if (isProjectsSurface && selectedProjectDirectory) { await openAskOncall(); return; }
+    const oncallEmployeeId = installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId;
+    if (askOncallBusy || !oncallEmployeeId) return;
+    setAskOncallBusy(true);
+    void loadRemoteChatPage().catch(() => {});
+    try {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const result = await Promise.race([
+        runtimeAPI.initSession({ employeeId: oncallEmployeeId, userInitiated: true, autoApproveTools: false, focus: false }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('The computer didn’t create the Oncall chat within 45 seconds. Try again.')), 45_000);
+        }),
+      ]).finally(() => clearTimeout(timer));
+      const sessionId = result.sessionId?.trim();
+      if (!result.success || !sessionId) throw new Error(result.error || 'Could not open an Oncall chat.');
+      seedAskOncallPhrases(sessionId);
+      openChatViewForSession(sessionId, { mode: 'text', employeeId: oncallEmployeeId, deviceId: effectiveRemoteDeviceId ?? undefined, fullScreen: true });
+    } catch (error) {
+      showError(error instanceof Error ? error.message : 'Could not open an Oncall chat.');
+    } finally {
+      setAskOncallBusy(false);
+    }
+  };
   const handleSubmit = React.useCallback(
     async (draftOverride?: string) => {
       const effectiveDraft = typeof draftOverride === 'string' ? draftOverride : draft;
@@ -5602,7 +5630,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                   <StreamChatWorkspaceActions
                     employeeId={installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId}
                     deviceId={effectiveRemoteDeviceId ?? null}
-                    onAskOncall={selectedProjectDirectory ? () => { void openAskOncall(); } : undefined}
+                    onAskOncall={() => { void openStreamAskOncall(); }}
                     askingOncall={askOncallBusy}
                   />
                 ) : null}
@@ -5643,7 +5671,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
 
               {showNewChatComposer ? (
                 <div className="aglit-new-chat-composer-dock pointer-events-none z-20 flex w-full flex-col items-center gap-2 px-4">
-                  <div className="aglit-new-chat-composer-surface pointer-events-auto relative mx-auto w-full max-w-[960px]">
+                  <MovableNewChatGroup>
                     <NewChatProjectCard
                       employeeSelector={projectEmployeeSelector}
                       deviceSelectorHostRef={setDeviceSelectorHost}
@@ -5698,7 +5726,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                       voiceAvailable={composerVoiceAvailable}
                       autoFocus={isChatPageActive && !chatsDrawerOpen && !rightChatPanelOpen && !projectPickerOpen}
                     />
-                  </div>
+                  </MovableNewChatGroup>
                 </div>
               ) : null}
 
