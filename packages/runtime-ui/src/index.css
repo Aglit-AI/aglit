@@ -2490,6 +2490,20 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage
   right: 0.5rem;
   max-width: calc(100% - 3.5rem);
 }
+/* The control pill shares the top row with the expand button and the chat actions:
+ * same top edge, same 2rem height, centred between them. */
+.aglit-new-chat-stream-stage:has([data-testid='stream-chat-workspace-actions'])
+  [data-testid='webrtc-live-stream-status-banner'] {
+  top: 0.5rem;
+}
+.aglit-new-chat-stream-stage:has([data-testid='stream-chat-workspace-actions'])
+  [data-testid='webrtc-live-stream-status-banner'] .aglit-stream-status-pill {
+  min-height: 2rem;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-radius: 0.5rem;
+}
+/* Too narrow for all three side by side: the pill drops just below the row. */
 @container (max-width: 900px) {
   .aglit-new-chat-stream-stage:has([data-testid='stream-chat-workspace-actions'])
     [data-testid='webrtc-live-stream-status-banner'] {
