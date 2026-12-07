@@ -5,7 +5,13 @@ import { isBrowserHostedAppHostname } from '@aglit-ai/types';
 export function resolvePublicAccountOrigin(fallback: string): string {
   if (typeof window === 'undefined') return fallback;
   const browserNative=Boolean((window as any).electronAPI?.invoke||(window as any).__AGLIT_BROWSER_NATIVE_SCOPE__||(window as any).__AGLIT_MOBILE_CLIENT__);
-  if(!browserNative){const selected=browserAccountServerOrigin();if(selected)return selected;}
+  if (!browserNative) {
+    const selected = browserAccountServerOrigin();
+    if (selected) return selected;
+    const page = window.location.origin;
+    if ((fallback === 'https://dev.aglit.ai' && page === 'https://console.dev.aglit.ai') ||
+        (fallback === 'https://staging.aglit.ai' && page === 'https://console.staging.aglit.ai')) return page;
+  }
   const selectedNative=(window as any).__AGLIT_NATIVE_ACCOUNT_ORIGIN__;
   const hasNativeMobileBridge = (window as any).aglitNativeRuntime?.kind === 'mobile' ||
     ((window as any).__AGLIT_MOBILE_CLIENT__ === true &&

@@ -81,7 +81,7 @@ export function browserAccountServerController(isAuthenticated?:()=>boolean){
   defaultOrigin:isStandaloneServer()?window.location.origin:typeof window==='undefined'?'https://console.aglit.ai':['localhost','127.0.0.1'].includes(window.location.hostname)?getLocalPublicApiOrigin(window.location.hostname):window.location.origin,allowLoopback:import.meta.env.DEV||isStandaloneServer(),read:async()=>browserAccountServerSelection(),
   save:async value=>{clearBrowserAccountServerSession();localStorage.setItem(SELECTION,JSON.stringify(value));dispatchEvent(new Event('aglit-account-server-changed'));},
   hasAccount:async()=>hasAccount(),hasAccountSession:async()=>{const origin=browserAccountServerOrigin();return Boolean(origin&&await restoreBrowserSession(origin));},user:async()=>{const origin=browserAccountServerOrigin();const value=origin?await restoreBrowserSession(origin):null;return value?{email:String(value.user.email)}:null;},
-  allowBrowserSession:canRestoreBrowserSession,
+  allowBrowserSession:origin=>Boolean(browserSessionRestoreOrigin(origin, window.location.origin)),
   random:()=>{const bytes=crypto.getRandomValues(new Uint8Array(32));return btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');},
   challenge:async verifier=>{const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier)));return btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');},
   saveSession:async(origin,value)=>saveBrowserAccountServerSession(origin,value),
