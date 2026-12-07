@@ -45,8 +45,7 @@ async function startOrange({ packageDirectory, state, manifest, bindings, notifi
   const selectedPort = await choosePort(port);
   const kv = names => names.map(binding => ({ binding, id: binding }));
   const privateRoutes = bindings.AGLIT_PRIVATE_DEVICE_ROUTES;
-  // Present routes mean the shared relay is on: every device, or the listed ones.
-  const relayEnabled = Boolean(privateRoutes);
+  const relayEnabled = Boolean(privateRoutes?.relayDeviceIds?.length || privateRoutes?.relayFallback);
  const durable = Object.entries(manifest.durableObjects).filter(([name]) =>
    name !== 'AGLIT_HOSTED_RELAY' || relayEnabled).map(([name, value]) => ({
     name, class_name: value.className,

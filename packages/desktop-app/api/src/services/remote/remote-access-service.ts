@@ -9,7 +9,11 @@ import { GENERATED_PUBLIC_API_ROUTE_SPECS } from '@aglit-ai/public-api-client/ge
 import { resolveDevelopmentSquadRoutingDeviceId } from './development-squad-routing-identity';
 import { RSAOperations, derivePublicKeyFingerprint, deriveSubdomainHash } from '@aglit-ai/crypto';
 import { readManagedDeviceIdentity, signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
-import type { LiveStream } from '@aglit-ai/types';
+import type {
+  DeviceTunnelTokenApiResponse,
+  DeviceTunnelTokenResponse,
+  LiveStream,
+} from '@aglit-ai/types';
 import { getStreamTypeFromAppId } from '@aglit-ai/types';
 import { ChildProcess } from 'child_process';
 import * as crypto from 'crypto';
@@ -640,6 +644,7 @@ export class RemoteAccessService extends EventEmitter {
   private userRemoteAccessPendingVerificationTimer: NodeJS.Timeout | null = null;
   private userRemoteAccessRecoveryTimer: NodeJS.Timeout | null = null;
   private userTunnelCooldownUntil: number | null = null;
+  private userRemoteAccessTunnelStartupPromise: Promise<TunnelInfo> | null = null;
   private intentionallyStoppedUserTunnelPids: Set<number> = new Set();
   private managedTunnelHealthVerifiedAt = new Map<string, number>();
   private startupRuntimeRecoveryApplied = false;
@@ -6737,6 +6742,379 @@ export class RemoteAccessService extends EventEmitter {
       throw new RegistrationError('Anywhere Access requires an active Aglit account trial, a verified subscription, or accepted team membership.', false);
   }
 
+  private async ensureUserRemoteAccessTunnelInitialized(userId: string): Promise<TunnelInfo> {
+    if (this.userRemoteAccessTunnelStartupPromise) {
+      verboseLog('⏳ [UserRemoteAccess] Reusing in-flight tunnel startup');
+      return await this.userRemoteAccessTunnelStartupPromise;
+    }
+
+    const startupPromise = this.withSerializedTunnelStartup(async () => {
+      if (!this.ensureWorkerModeEnabled('user remote access tunnel initialization')) {
+        throw new Error('Remote access worker mode disabled on this instance');
+      }
+
+      await this.assertAnywhereAccessSubscription(userId);
+      const desiredPort = this.tunnelConfig.localPort;
+      if (this.isSupervisedRuntimeGeneration()) {
+        const provider = this.getTunnelProviderOrThrow();
+        const registeredDevice = await this.getRegisteredDeviceInfo();
+        const tunnelUrl = provider.getConfiguredTunnelUrl?.({
+          localPort: desiredPort,
+          metadata: {
+            purpose: 'user-remote-access',
+            userId: userId || this.userRemoteAccessUserId || undefined,
+            deviceId: registeredDevice.deviceId,
+            deviceName: registeredDevice.deviceName,
+          },
+        });
+        if (!tunnelUrl) {
+          throw new Error('Managed device tunnel URL is unavailable for supervised generation');
+        }
+
+        const nowIso = new Date().toISOString();
+        const tunnelInfo: TunnelInfo = {
+          targetType: 'user',
+          employeeId: undefined,
+          userId: userId || this.userRemoteAccessUserId || null,
+          url: tunnelUrl,
+          localPort: desiredPort,
+          startedAt: nowIso,
+          lastHeartbeat: nowIso,
+          status: 'active',
+        };
+        this.userRemoteAccessTunnel = {
+          process: null,
+          info: tunnelInfo,
+        };
+        await this.saveUserTunnelState(userId, {
+          tunnelUrl,
+          localPort: desiredPort,
+          lastSeenAt: nowIso,
+          savedAt: nowIso,
+        });
+        verboseLog(
+          `[UserRemoteAccess] Supervised generation using supervisor-owned tunnel ${tunnelUrl}`
+        );
+        return tunnelInfo;
+      }
+
+      const currentEntry = this.userRemoteAccessTunnel;
+
+      if (currentEntry?.process?.pid && currentEntry.info?.url) {
+        try {
+          process.kill(currentEntry.process.pid, 0);
+          if (currentEntry.info.localPort !== desiredPort) {
+            verboseLog(
+              `🔁 [RemoteAccess] User remote access tunnel bound to ${currentEntry.info.localPort}, expected ${desiredPort}. Recreating tunnel.`
+            );
+            await this.cleanupUserRemoteAccessTunnel();
+          } else {
+            if (!this.remoteGatewayReady) {
+              verboseLog(
+                `⏳ [RemoteAccess] Gateway initializing; trusting existing tunnel ${currentEntry.info.url}`
+              );
+              return currentEntry.info;
+            }
+
+            const reachable = await this.checkTunnelReachability(
+              currentEntry.info.url,
+              USER_REMOTE_ACCESS_EMPLOYEE_ID
+            );
+            if (reachable) {
+              return currentEntry.info;
+            }
+            verboseLog(
+              `⚠️ [RemoteAccess] Existing user remote access tunnel ${currentEntry.info.url} unreachable. Recreating.`
+            );
+            await this.cleanupUserRemoteAccessTunnel();
+          }
+        } catch (error) {
+          verboseLog(
+            `💀 [RemoteAccess] Existing user remote access tunnel process ${currentEntry.process.pid} is dead. Recreating.`
+          );
+          await this.cleanupUserRemoteAccessTunnel();
+        }
+      } else if (currentEntry) {
+        await this.cleanupUserRemoteAccessTunnel();
+      }
+
+      if (!this.userRemoteAccessTunnel) {
+        const restored = await this.tryRestoreUserRemoteAccessTunnel(userId, desiredPort);
+        if (restored) {
+          return restored;
+        }
+      }
+
+      verboseLog('🚀 [RemoteAccess] Starting dedicated tunnel for user remote access');
+      return this.startUserRemoteAccessTunnelProcess(userId);
+    });
+
+    this.userRemoteAccessTunnelStartupPromise = startupPromise;
+    try {
+      return await startupPromise;
+    } finally {
+      if (this.userRemoteAccessTunnelStartupPromise === startupPromise) {
+        this.userRemoteAccessTunnelStartupPromise = null;
+      }
+    }
+  }
+
+  private async startUserRemoteAccessTunnelProcess(userId: string): Promise<TunnelInfo> {
+    const provider = this.getTunnelProviderOrThrow();
+    const registeredDevice = await this.getRegisteredDeviceInfo();
+    const dependenciesReady = await provider.ensureDependencies();
+    if (!dependenciesReady) {
+      throw new Error('Tunnel provider dependencies are unavailable');
+    }
+    // Enroll the public key through the signed-in owner before asking for a connector.
+    // Existing unattended runtimes renew with their already-enrolled device proof.
+    if (!this.isManagedRemoteAccessRuntime()) await this.refreshUserRemoteAccessDevice(userId, registeredDevice);
+    const deviceTunnel = await this.requestUserRemoteAccessTunnelToken(registeredDevice);
+
+    const localPort = this.tunnelConfig.localPort;
+    const normalizedUserId = userId || this.userRemoteAccessUserId || null;
+
+    return await new Promise((resolve, reject) => {
+      const timeoutId = setTimeout(() => {
+        void this.cleanupUserRemoteAccessTunnel();
+        reject(new Error('Tunnel startup timeout (30 seconds) for user remote access'));
+      }, 30000);
+
+      verboseLog(
+        `🌐 [UserRemoteAccess] Creating ${provider.displayName} tunnel pointing to localhost:${localPort}`
+      );
+
+      const tunnelOptions = {
+        localPort,
+        metadata: {
+          purpose: 'user-remote-access',
+          userId: normalizedUserId ?? undefined,
+          deviceId: registeredDevice.deviceId,
+          deviceName: registeredDevice.deviceName,
+          cloudflareTunnelToken: deviceTunnel.connectorToken,
+          cloudflareTunnelTransport: deviceTunnel.transport ?? 'public',
+        },
+      };
+      const configuredTunnelUrl = provider.getConfiguredTunnelUrl?.(tunnelOptions) ?? null;
+      const tunnelProcess = provider.spawnTunnel(tunnelOptions);
+      // Detach so the tunnel keeps running even if the desktop process exits.
+      tunnelProcess.unref();
+
+      if (tunnelProcess.pid) {
+        this.recentlyCreatedTunnels.set(tunnelProcess.pid, {
+          targetType: 'user',
+          userId: normalizedUserId,
+          createdAt: Date.now(),
+        });
+      }
+
+      const tunnelInfo: TunnelInfo = {
+        targetType: 'user',
+        employeeId: undefined,
+        userId: normalizedUserId,
+        url: '',
+        localPort,
+        startedAt: new Date().toISOString(),
+        status: 'starting',
+      };
+
+      this.userRemoteAccessTunnel = {
+        process: tunnelProcess,
+        info: tunnelInfo,
+      };
+
+      let urlFound = false;
+      let startupSettled = false;
+
+      const handleUrlFound = async (rawUrl: string) => {
+        if (urlFound) return;
+        urlFound = true;
+        clearTimeout(timeoutId);
+
+        const normalizedTunnelUrl = provider.normalizeUrl(rawUrl);
+        if (normalizedTunnelUrl !== rawUrl) {
+          verboseLog(`🔧 [UserRemoteAccess] Normalized tunnel URL: ${normalizedTunnelUrl}`);
+        }
+
+        tunnelInfo.url = normalizedTunnelUrl;
+        tunnelInfo.status = 'starting';
+        tunnelInfo.lastHeartbeat = undefined;
+
+        if (this.userRemoteAccessTunnel) {
+          this.userRemoteAccessTunnel.info = tunnelInfo;
+        }
+
+        if (tunnelProcess.pid) {
+          this.recentlyCreatedTunnels.delete(tunnelProcess.pid);
+        }
+
+        this.userRemoteAccessPendingReachabilityVerification = true;
+        this.clearPendingUserTunnelVerification();
+
+        // Keep stdout/stderr listeners attached so cloudflared diagnostics continue to flow.
+
+        let isReachable = false;
+        try {
+          isReachable = await this.waitForUserRemoteAccessTunnelReachability(normalizedTunnelUrl);
+        } catch (error) {
+          console.warn(
+            `⚠️ [UserRemoteAccess] Could not verify tunnel reachability during startup: ${
+              error instanceof Error ? error.message : error
+            }`
+          );
+        }
+
+        if (!isReachable) {
+          this.userRemoteAccessPendingReachabilityVerification = true;
+          this.schedulePendingUserTunnelVerification();
+          console.warn(
+            `⚠️ [UserRemoteAccess] Tunnel ${normalizedTunnelUrl} did not become reachable during startup`
+          );
+          if (configuredTunnelUrl) {
+            tunnelInfo.status = 'starting';
+            tunnelInfo.lastHeartbeat = new Date().toISOString();
+            if (this.userRemoteAccessTunnel) {
+              this.userRemoteAccessTunnel.info = tunnelInfo;
+            }
+            if (normalizedUserId) {
+              void this.saveUserTunnelState(normalizedUserId, {
+                tunnelUrl: tunnelInfo.url,
+                pid: tunnelProcess.pid ?? undefined,
+                localPort,
+                savedAt: tunnelInfo.startedAt ?? new Date().toISOString(),
+                lastSeenAt: tunnelInfo.lastHeartbeat,
+              });
+            }
+            if (!startupSettled) {
+              verboseLog(
+                `⏳ [UserRemoteAccess] Keeping named tunnel connector alive while ${normalizedTunnelUrl} finishes becoming reachable`
+              );
+              this.emit('tunnel-started', tunnelInfo);
+              startupSettled = true;
+              resolve(tunnelInfo);
+            }
+            return;
+          }
+          if (!startupSettled) {
+            startupSettled = true;
+            void this.cleanupUserRemoteAccessTunnel();
+            reject(new Error('User remote access tunnel did not become reachable during startup'));
+          }
+          return;
+        }
+
+        tunnelInfo.status = 'active';
+        tunnelInfo.lastHeartbeat = new Date().toISOString();
+
+        if (this.userRemoteAccessTunnel) {
+          this.userRemoteAccessTunnel.info = tunnelInfo;
+        }
+
+        this.userRemoteAccessPendingReachabilityVerification = false;
+        this.clearPendingUserTunnelVerification();
+        if (normalizedUserId) {
+          void this.saveUserTunnelState(normalizedUserId, {
+            tunnelUrl: tunnelInfo.url,
+            pid: tunnelProcess.pid ?? undefined,
+            localPort,
+            savedAt: tunnelInfo.startedAt ?? new Date().toISOString(),
+            lastSeenAt: tunnelInfo.lastHeartbeat,
+          });
+        }
+
+        if (startupSettled) {
+          return;
+        }
+
+        verboseLog(
+          `✅ [UserRemoteAccess] ${provider.displayName} tunnel active: ${normalizedTunnelUrl}`
+        );
+        this.emit('tunnel-started', tunnelInfo);
+        startupSettled = true;
+        resolve(tunnelInfo);
+      };
+
+      tunnelProcess.stdout?.on('data', data => {
+        const output = data.toString();
+        this.debug(`[remote-user-access] stdout: ${output}`);
+
+        const matchedUrl = this.extractTunnelUrlFromOutput(output, provider);
+        if (matchedUrl) {
+          handleUrlFound(matchedUrl);
+        }
+      });
+
+      tunnelProcess.stderr?.on('data', data => {
+        const output = data.toString();
+        this.debug(`[remote-user-access] stderr: ${output}`);
+
+        const tunnelUrl = this.extractTunnelUrlFromOutput(output, provider);
+
+        if (tunnelUrl) {
+          handleUrlFound(tunnelUrl);
+        }
+
+        if (!urlFound && isFatalTunnelStartupOutput(output)) {
+          clearTimeout(timeoutId);
+          void this.cleanupUserRemoteAccessTunnel();
+          reject(new Error(`User remote access tunnel startup failed: ${output}`));
+        }
+      });
+
+      tunnelProcess.on('exit', (code, signal) => {
+        this.log(`🛑 [UserRemoteAccess] Tunnel process exited: code=${code}, signal=${signal}`);
+        clearTimeout(timeoutId);
+        const pid = tunnelProcess.pid;
+        const intentionallyStopped =
+          typeof pid === 'number' && this.intentionallyStoppedUserTunnelPids.delete(pid);
+
+        if (this.userRemoteAccessTunnel?.info) {
+          this.userRemoteAccessTunnel.info.status = 'inactive';
+          this.emit('tunnel-stopped', this.userRemoteAccessTunnel.info);
+        }
+
+        if (tunnelProcess.pid) {
+          this.recentlyCreatedTunnels.delete(tunnelProcess.pid);
+        }
+
+        this.userRemoteAccessTunnel = null;
+
+        if (normalizedUserId) {
+          void this.clearUserTunnelState(normalizedUserId);
+        }
+
+        if (!startupSettled) {
+          startupSettled = true;
+          reject(new Error('User remote access tunnel exited before startup completed'));
+        }
+
+        if (!intentionallyStopped) {
+          this.scheduleUserRemoteAccessConnectorRecovery(
+            `cloudflared exited (code=${code}, signal=${signal})`
+          );
+        }
+      });
+
+      tunnelProcess.on('error', error => {
+        clearTimeout(timeoutId);
+        this.log(`❌ [UserRemoteAccess] Tunnel process error: ${error.message}`);
+        if (tunnelProcess.pid) {
+          this.recentlyCreatedTunnels.delete(tunnelProcess.pid);
+        }
+        void this.cleanupUserRemoteAccessTunnel();
+
+        if (!startupSettled && !urlFound) {
+          startupSettled = true;
+          reject(error);
+        }
+      });
+
+      if (configuredTunnelUrl) {
+        void handleUrlFound(configuredTunnelUrl);
+      }
+    });
+  }
+
   private async cleanupUserRemoteAccessTunnel(): Promise<void> {
     this.stopCompanyRelay();
     const entry = this.userRemoteAccessTunnel;
@@ -7304,6 +7682,92 @@ export class RemoteAccessService extends EventEmitter {
     this.userRemoteAccessTelemetry = null;
     this.userRemoteAccessMonitorRunning = false;
     this.agentTunnelProvisioningAllowed = false;
+  }
+
+  /**
+   * Request a Cloudflare connector token for this device's derived API hostname.
+   * This is intentionally unauthenticated user-wise: the public API verifies the
+   * app private key signature and binds it to the device id.
+   */
+  private async requestUserRemoteAccessTunnelToken(
+    registeredDevice: RegisteredRemoteAccessDeviceInfo
+  ): Promise<DeviceTunnelTokenResponse> {
+    const explicitManagedDeviceId =
+      process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
+      process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
+      '';
+    if (
+      explicitManagedDeviceId &&
+      registeredDevice.deviceId === explicitManagedDeviceId &&
+      !this.isManagedRemoteAccessRuntime()
+    ) {
+      throw new RegistrationError(
+        'Refusing to request a managed device tunnel token outside packaged managed runtime',
+        false
+      );
+    }
+
+    const appRSAKeypair = await this.getOrGenerateAppRSAKeypair();
+    const timestamp = Date.now();
+    const signature = RSAOperations.signForSubdomainRegistration(
+      appRSAKeypair.publicKey,
+      timestamp,
+      appRSAKeypair.privateKey
+    ).signature;
+    const managedDeviceRuntime = process.env.AGLIT_MANAGED_DEVICE === '1';
+    const runtimeMode =
+      managedDeviceRuntime || this.isManagedRemoteAccessRuntime()
+        ? 'production'
+        : process.env.AGLIT_RUNTIME_MODE ||
+          (process.env.NODE_ENV === 'production' ? 'production' : 'development');
+    const appVersion =
+      (process.env.AGLIT_APP_VERSION || process.env.npm_package_version || '').trim() || undefined;
+
+    const targetUrl = new URL(
+      'subdomains/register-device',
+      `${this.managementServiceUrl.replace(/\/+$/, '')}/`
+    );
+    const response = (await signedManagedDeviceRequest({
+      baseUrl: targetUrl.origin,
+      body: {
+        publicKey: appRSAKeypair.publicKey,
+        fingerprint: crypto.createHash('sha256').update(
+          crypto.createPublicKey(appRSAKeypair.publicKey).export({ type: 'spki', format: 'der' })
+        ).digest('hex'),
+        allowedAgents: [],
+        signature,
+        timestamp,
+        deviceTunnel: {
+          private_transport_version: 1,
+          deviceId: registeredDevice.deviceId,
+          deviceName: registeredDevice.deviceName,
+          localPort: this.tunnelConfig.localPort,
+          runtimeMode,
+          isPackaged: managedDeviceRuntime || this.hasPackagedRuntimeClaim(),
+          managedDevice: managedDeviceRuntime,
+          runtimeInstanceId: this.debugInstanceId || 'managed-runtime',
+          ...(appVersion ? { appVersion } : {}),
+        },
+        mcpServerInfo: {
+          localPort: this.tunnelConfig.localPort,
+          tunnelUrl: '',
+          tunnelStartedAt: new Date().toISOString(),
+          tunnelStatus: 'active',
+        },
+      },
+      deviceId: registeredDevice.deviceId,
+      fetchImpl: (await getFetch()) as typeof fetch,
+      method: 'POST',
+      path: targetUrl.pathname,
+      privateKey: appRSAKeypair.privateKey,
+      timeoutMs: 30_000,
+    })) as DeviceTunnelTokenApiResponse;
+
+    if (!response.success) {
+      throw new RegistrationError(response.message || response.error, true);
+    }
+
+    return response;
   }
 
   /**

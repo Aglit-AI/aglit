@@ -47,7 +47,8 @@ function configurationVariables(text){
     // must never shadow an existing opaque provider secret with a source var.
     if(/^\s*(?:vars(?:\s*\.|\s*=)|(?:secrets_file|secrets-file)\s*=)/m.test(text))fail();
     for(const line of text.split(/\r?\n/)){
-      if(/^\s*["'][^=\r\n]*["']\s*(?:\.|=)/.test(line))fail();
+      // Device IDs are JSON keys within this committed map, never Worker bindings.
+      if(/^\s*["'][^=\r\n]*["']\s*(?:\.|=)/.test(line)&&section!=='vars.AGLIT_PRIVATE_DEVICE_PORTS')fail();
       if(/^\s*\[/.test(line)){
         // This intentionally admits only the four committed configs' bare
         // table spelling. Unsupported TOML reformats stop before publication.
@@ -84,7 +85,7 @@ function snapshot(){
     if(top.match(/^name\s*=\s*"([^"]+)"\s*(?:#.*)?$/m)?.[1]!==binding.name||top.match(/^account_id\s*=\s*"([^"]+)"\s*(?:#.*)?$/m)?.[1]!==accountId)fail();
     const {variableNames,apnsBundleConfigured}=configurationVariables(config.toString('utf8'));
     const prepared=deploymentConfiguration(binding.config,config,packageRoot);
-    if(prepared)variableNames.add('AGLIT_HOSTED_SITES');
+    if(prepared){variableNames.add('AGLIT_PRIVATE_DEVICE_ROUTES');variableNames.add('AGLIT_HOSTED_SITES');}
     const held=artifact(path.join(root,binding.bundle));return {...binding,...(prepared?{deploymentConfig:prepared.file,deploymentConfigSha256:prepared.sha256,routingSetupSha256:prepared.setupSha256}:{}),variableNames:[...variableNames].sort(),apnsBundleConfigured,configSha256:files.hash(config),bundleSha256:held.sha256,bundleBytes:held.bytes.length,bundleCustody:held.custody};
   });
   // Publish only Worker bundles built from this exact checkout (scripts/staging/record-build.cjs);

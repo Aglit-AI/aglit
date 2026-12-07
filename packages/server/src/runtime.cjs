@@ -45,7 +45,7 @@ async function main(){
  if(source.environment!==undefined){if(!['production','staging','development'].includes(source.environment))throw Error('invalid_server_config');vars.ENVIRONMENT=source.environment;}
  vars.AGLIT_DEVICE_TRANSPORT_PROVIDER=provider;
  if(relayDeviceIds.length)vars.AGLIT_PRIVATE_DEVICE_ROUTES={relayDeviceIds};
- else if(provider==='relay')vars.AGLIT_PRIVATE_DEVICE_ROUTES={};
+ else if(provider==='relay')vars.AGLIT_PRIVATE_DEVICE_ROUTES={relayFallback:{tunnelDeviceIds:[]}};
  if(provider==='relay')vars.AGLIT_DEVICE_TRANSPORT='private';
  const classification=JSON.parse(fs.readFileSync(path.join(__dirname,'build-classification.json'),'utf8'));
  if(classification.version!==1||typeof classification.qualificationOnly!=='boolean'||classification.qualificationOnly&&!['development','staging'].includes(vars.ENVIRONMENT))throw Error('invalid_server_config');

@@ -20,6 +20,11 @@ import {
   createMcpCanarySdkConfig,
   stopMcpCanaryChild,
 } from './mcp-canary-sdk-config';
+import { RSAOperations, derivePublicKeyFingerprint } from '@aglit-ai/crypto';
+import { assertInstalledEmployeeOwner, readInstalledEmployeeIdentity } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
+import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
+import { GENERATED_PUBLIC_API_ROUTE_SPECS } from '@aglit-ai/public-api-client/generated-routes';
+import type { DeviceTunnelTokenApiResponse } from '@aglit-ai/types';
 import type { components as DeploymentControlComponents } from '@aglit-ai/types/generated/deployment-control-api';
 import * as http from 'http';
 import * as net from 'net';
@@ -53,6 +58,7 @@ import { PathManager } from '../../utils/path-manager';
 import { readInstalledDeviceEmployee } from '../devices/installed-device-employee';
 import { isProviderCliCommand } from '../../utils/provider-cli-process';
 import { configureRemoteAccessServerTimeouts } from '../../utils/remote-access-server-timeouts';
+import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-cloudflare-tunnel-provider';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { publishLocalSdkConfigForGeneration, reconcileLocalSdkConfigForGeneration } from '../sdk/local-sdk-generation-config';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../user/customer-guest-local-owner';
@@ -261,6 +267,7 @@ export type SupervisorOptions = {
   developmentControllerEntryPath?: string;
   /** Native-only factory; validates sealed OS owner and locally registered agent. */
   customerGuestServiceFactory?: CustomerGuestSupervisorFactory;
+  startTunnel?: boolean;
   stableMainPort?: number;
   standby?: boolean;
   persistentPublisherLifecycle?: {
@@ -602,6 +609,19 @@ const isIdempotentRemoteBootstrapProxyRequest = (req: http.IncomingMessage): boo
   return (method === 'GET' || method === 'HEAD') && isRemoteBootstrapProxyRequest(req);
 };
 const TERMINAL_GENERATION_RETENTION = 0;
+const CLOUDFLARE_TUNNEL_MONITOR_INTERVAL_MS = 10_000;
+const CLOUDFLARE_TUNNEL_REGISTRATION_RETRY_MS = 5 * 60_000;
+const CLOUDFLARE_TUNNEL_PUBLIC_HEALTH_TIMEOUT_MS = 2_500;
+// cloudflared reconnects its own edge sessions. Replacing a live connector after three short
+// alias-probe misses causes stream churn whenever the VM is CPU pressured. Require a sustained
+// 90-second failure before treating a still-live connector as wedged; a dead process is still
+// replaced immediately.
+const CLOUDFLARE_TUNNEL_PUBLIC_FAILURE_RESTART_THRESHOLD = 9;
+const CLOUDFLARE_TUNNEL_PUBLIC_FAILURE_WINDOW_MS = 2 * 60_000;
+const CLOUDFLARE_TUNNEL_STARTUP_VERIFY_TIMEOUT_MS = 45_000;
+const CLOUDFLARE_TUNNEL_STARTUP_VERIFY_INTERVAL_MS = 1_000;
+const RSA_KEY_SIZE = 4096;
+const RSA_PUBLIC_EXPONENT = 65537;
 const MAC_APP_BUNDLE_SUFFIX = '.app';
 
 const normalizeManagedAppPath = (appPath: string): string => {
@@ -1415,6 +1435,19 @@ const listDirectSupervisorCloudflaredConnectorPids = async (): Promise<number[]>
     .filter(entry => entry.ppid === process.pid && isCloudflaredTunnelRunCommand(entry.command))
     .map(entry => entry.pid);
 
+const listCloudflaredConnectorPidsForToken = async (token: string, requireQuic = false): Promise<number[]> => {
+  const trimmedToken = token.trim();
+  if (!trimmedToken) {
+    return [];
+  }
+  return (await parseProcessList())
+    .filter(
+      entry => entry.command.includes(trimmedToken) && isCloudflaredTunnelRunCommand(entry.command) &&
+        (!requireQuic || /--protocol(?:=|\s+)quic(?:\s|$)/.test(entry.command))
+    )
+    .map(entry => entry.pid);
+};
+
 const terminateCloudflaredConnectorPids = async (pids: number[]): Promise<void> => {
   const uniquePids = Array.from(new Set(pids)).filter(pid => pid > 0 && isPidAlive(pid));
   if (uniquePids.length === 0) {
@@ -1438,9 +1471,15 @@ const terminateCloudflaredConnectorPids = async (pids: number[]): Promise<void> 
 
 const terminateStaleSupervisorCloudflareConnectors = async (options: {
   keepPid?: number | null;
+  connectorToken?: string | null;
 }): Promise<number> => {
   const keepPid = options.keepPid ?? null;
   const candidatePids = new Set<number>(await listDirectSupervisorCloudflaredConnectorPids());
+  if (options.connectorToken?.trim()) {
+    for (const pid of await listCloudflaredConnectorPidsForToken(options.connectorToken)) {
+      candidatePids.add(pid);
+    }
+  }
   const stalePids = Array.from(candidatePids).filter(pid => pid !== keepPid);
   await terminateCloudflaredConnectorPids(stalePids);
   return stalePids.length;
@@ -1844,6 +1883,75 @@ const getManagedRemoteAccessDeviceId = (): string | null => {
   );
 };
 
+const getFallbackDeviceId = (): string =>
+  crypto
+    .createHash('sha256')
+    .update([os.hostname(), os.platform(), os.arch()].join(':'))
+    .digest('hex')
+    .slice(0, 16);
+
+const getCloudflareConnectorDeviceId = (): string => {
+  const environment = process.env.AGLIT_DESKTOP_ENVIRONMENT;
+  if (environment !== 'staging' && environment !== 'dev') {
+    return getManagedRemoteAccessDeviceId() || getFallbackDeviceId();
+  }
+  const profile = PathManager.getUserDataPath();
+  const installed = readInstalledEmployeeIdentity(profile);
+  if (!installed) throw new Error('Scoped Cloudflare connector requires the installed employee identity');
+  const key = crypto.createPublicKey(fs.readFileSync(path.join(profile, 'app-rsa-key.pem')));
+  const fingerprint = crypto.createHash('sha256').update(key.export({ type: 'spki', format: 'der' })).digest('hex');
+  assertInstalledEmployeeOwner(installed, installed.deviceId, fingerprint);
+  return installed.deviceId;
+};
+
+type SupervisorRSAKeypair = {
+  publicKey: string;
+  privateKey: string;
+  fingerprint: string;
+};
+
+const getOrGenerateSupervisorRSAKeypair = (): SupervisorRSAKeypair => {
+  const keyPath = path.join(PathManager.getUserDataPath(), 'app-rsa-key.pem');
+  if (fs.existsSync(keyPath)) {
+    try {
+      const privateKey = fs.readFileSync(keyPath, 'utf8');
+      const keyObject = crypto.createPrivateKey(privateKey);
+      const modulusLength = keyObject.asymmetricKeyDetails?.modulusLength ?? 0;
+      if (modulusLength >= 2048) {
+        const publicKey = crypto
+          .createPublicKey(keyObject)
+          .export({ type: 'spki', format: 'pem' }) as string;
+        return {
+          publicKey,
+          privateKey,
+          fingerprint: derivePublicKeyFingerprint(publicKey),
+        };
+      }
+      fs.unlinkSync(keyPath);
+    } catch {
+      try {
+        fs.unlinkSync(keyPath);
+      } catch {
+        // The next block will generate a fresh key.
+      }
+    }
+  }
+
+  fs.mkdirSync(path.dirname(keyPath), { recursive: true });
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: RSA_KEY_SIZE,
+    publicExponent: RSA_PUBLIC_EXPONENT,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  });
+  fs.writeFileSync(keyPath, privateKey, { mode: 0o600 });
+  return {
+    publicKey,
+    privateKey,
+    fingerprint: derivePublicKeyFingerprint(publicKey),
+  };
+};
+
 const getPublicAliasHealthUrl = (): string | null => {
   const configured = (process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL || '').trim();
   if (configured) {
@@ -1854,6 +1962,20 @@ const getPublicAliasHealthUrl = (): string | null => {
     return null;
   }
   return `https://${deviceId}-api.aglit.ai/remote-access/api/health?__aglit_public_alias_probe=1`;
+};
+
+const getGenerationCanaryPath = (generationId: string): string =>
+  `${CONTROL_PREFIX}/canary/${encodeURIComponent(generationId)}/health`;
+
+const getPublicAliasCanaryUrl = (generationId: string): string | null => {
+  const healthUrl = getPublicAliasHealthUrl();
+  if (!healthUrl) {
+    return null;
+  }
+  const url = new URL(healthUrl);
+  url.pathname = getGenerationCanaryPath(generationId);
+  url.search = '';
+  return url.toString();
 };
 
 const defaultAppPath = (): string => {
@@ -2249,8 +2371,6 @@ export class RuntimeGenerationSupervisor {
   // This inert slot has no extension updater or dependency behind it.
   private managedChromeExtensionRefreshPromise: null = null;
   private readonly isStandby: boolean;
-  // Retired per-device connector slots. They stay for the adoption layout check and so
-  // close() can stop a connector an older owner started; nothing starts one now.
   private tunnelProcess: ChildProcess | null = null;
   private adoptedTunnelPid: number | null = null;
   private tunnelStartupPromise: Promise<void> | null = null;
@@ -2930,8 +3050,10 @@ export class RuntimeGenerationSupervisor {
       await this.close();
       throw error;
     }
-    // Devices reach the Public API through the shared relay. The supervisor no longer
-    // starts a per-device Cloudflare connector; close() still stops one an older owner left.
+    // Do not kill existing Cloudflare connectors during supervisor startup. They may be
+    // the only live origin for the named tunnel while this replacement supervisor is
+    // recovering state. ensureCloudflareTunnel() will preserve a healthy orphaned
+    // connector, or replace it after the new connector has verified public health.
     if (!this.options.developmentEntryPath) await this.reapUntrackedAglitAppRoots('startup');
 
     const pendingDevelopment = this.getActiveGeneration();
@@ -3023,6 +3145,18 @@ export class RuntimeGenerationSupervisor {
       }, 2500);
     }
 
+    if (this.options.startTunnel !== false && (!this.options.customerGuestServiceFactory || this.options.startTunnel === true)) {
+      void this.ensureCloudflareTunnel('startup').catch(error => {
+        console.warn(
+          '[DeploySupervisor] Tunnel ownership inspection failed; retrying on monitor:',
+          error
+        );
+      });
+      this.tunnelMonitorTimer = setInterval(() => {
+        void this.monitorCloudflareTunnel();
+      }, CLOUDFLARE_TUNNEL_MONITOR_INTERVAL_MS);
+      this.tunnelMonitorTimer.unref?.();
+    }
 
     // Remote handoffs and browser tools can leave a dead generation selected without
     // making enough inbound requests to advance the recovery threshold. Probe it
@@ -4741,6 +4875,7 @@ export class RuntimeGenerationSupervisor {
       console.warn(
         `[DeploySupervisor] Keeping active generation ${failedGeneration.id}; public alias is unhealthy while local runtime is healthy: ${health.error || 'public alias health check failed'}`
       );
+      void this.ensureCloudflareTunnel(health.error || 'public alias health check failed');
       this.activeHealthFailures.delete(failedGeneration.id);
       return false;
     }
@@ -5346,6 +5481,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       generation.lastHealth = health;
       if (health.ok) {
         this.activeHealthFailures.delete(generation.id);
+      }
+      if (publicAliasFailure) {
+        void this.monitorCloudflareTunnel();
       }
       if (health.ok && generation.status === 'starting' && !generation.initialSetup) {
         generation.status = 'ready';
@@ -6391,6 +6529,232 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     }
 
     throw new Error(`Generation ${id} did not pass stable routed verification: ${lastError}`);
+  }
+
+  private async monitorCloudflareTunnel(): Promise<void> {
+    if (this.isClosing || this.ordinaryQuitReserved() || this.options.startTunnel === false || (this.options.customerGuestServiceFactory && this.options.startTunnel !== true) || this.tunnelMonitorInFlight) {
+      return;
+    }
+    this.tunnelMonitorInFlight = true;
+    try {
+      await this.monitorCloudflareTunnelOnce();
+    } catch (error) {
+      console.warn('[DeploySupervisor] Tunnel repair failed; preserving current connector:', error);
+    } finally {
+      this.tunnelMonitorInFlight = false;
+    }
+  }
+
+  private async monitorCloudflareTunnelOnce(): Promise<void> {
+    const pid = this.tunnelProcess?.pid ?? this.adoptedTunnelPid;
+    const processAlive = pid ? isPidAlive(pid) : false;
+    if (processAlive) {
+      this.cloudflarePublicAliasFailures = null;
+      return;
+    }
+    this.adoptedTunnelPid = null;
+    await this.ensureCloudflareTunnel('connector process missing');
+  }
+
+  private async ensureCloudflareTunnel(reason: string): Promise<void> {
+    if (this.tunnelStartupPromise) {
+      return this.tunnelStartupPromise;
+    }
+    if (performance.now() < this.cloudflareTunnelRegistrationRetryAt) return;
+    // Adoption below verifies this device's token and required transport first.
+    // An HTTP/2 connector cannot serve Workers VPC even when its PID is alive.
+    this.tunnelStartupPromise = this.startCloudflareTunnel(reason).finally(() => {
+      this.tunnelStartupPromise = null;
+    });
+    return this.tunnelStartupPromise;
+  }
+
+  private async startCloudflareTunnel(reason: string): Promise<void> {
+    let previousTunnelProcess: ChildProcess | null = null;
+    let candidateTunnelProcess: ChildProcess | null = null;
+    try {
+      const provider = new TryCloudflareTunnelProvider();
+      if (!provider.isSupported()) {
+        return;
+      }
+
+      const deviceId = getCloudflareConnectorDeviceId();
+      const { connectorToken, transport } = await this.requestCloudflareConnectorToken(deviceId);
+      // A managed connector outlives its launching controller. Reattach by the
+      // current device's signed connector identity, never by an arbitrary cloudflared PID.
+      const existingPids = await listCloudflaredConnectorPidsForToken(connectorToken, transport === 'private');
+      if (existingPids.length > 0) {
+        if (transport === 'private' && !(await this.privateDeviceTransportReady())) {
+          throw new Error('Existing private connector has not passed gateway reachability');
+        }
+        const keepPid = Math.max(...existingPids);
+        this.adoptedTunnelPid = keepPid;
+        await terminateStaleSupervisorCloudflareConnectors({
+          keepPid,
+          connectorToken,
+        });
+        console.log(`[DeploySupervisor] Adopted persistent Cloudflare connector ${keepPid}`);
+        return;
+      }
+      previousTunnelProcess = this.tunnelProcess;
+
+      const tunnelProcess = provider.spawnTunnel({
+        localPort: this.stableRemotePort,
+        targetHost: `http://127.0.0.1:${this.stableRemotePort}`,
+        persistentLogPath: path.join(
+          PathManager.getUserDataPath(),
+          'logs',
+          'cloudflare-connector.log'
+        ),
+        metadata: {
+          purpose: 'user-remote-access',
+          deviceId,
+          cloudflareTunnelToken: connectorToken,
+          cloudflareTunnelTransport: transport,
+        },
+      } as any);
+      candidateTunnelProcess = tunnelProcess;
+      tunnelProcess.on('exit', () => {
+        const wasActiveTunnel = this.tunnelProcess === tunnelProcess;
+        if (wasActiveTunnel) {
+          this.tunnelProcess = null;
+        }
+        // Replacing a verified connector intentionally terminates the previous child. Its exit
+        // must not schedule another replacement after the candidate has already become active;
+        // doing so creates a permanent spawn/verify/kill loop that saturates the runtime and
+        // makes otherwise healthy controller requests time out.
+        if (!this.isClosing && wasActiveTunnel) {
+          setTimeout(() => {
+            void this.ensureCloudflareTunnel('connector exited');
+          }, 1000).unref?.();
+        }
+      });
+      console.log(
+        `[DeploySupervisor] Started supervisor-owned Cloudflare connector for ${deviceId} (${reason})`
+      );
+      await this.waitForCloudflareTunnelReady(tunnelProcess, transport);
+      this.tunnelProcess = tunnelProcess;
+      const terminated = await terminateStaleSupervisorCloudflareConnectors({
+        keepPid: tunnelProcess.pid ?? null,
+        connectorToken,
+      });
+      if (terminated > 0) {
+        console.warn(
+          `[DeploySupervisor] Terminated ${terminated} stale Cloudflare connector(s) after verifying ${tunnelProcess.pid ?? 'new connector'}`
+        );
+      }
+    } catch (error) {
+      console.warn('[DeploySupervisor] Failed to start Cloudflare connector:', error);
+      if (candidateTunnelProcess?.pid && isPidAlive(candidateTunnelProcess.pid)) {
+        try {
+          candidateTunnelProcess.kill('SIGTERM');
+        } catch {
+          // The connector may already have exited.
+        }
+      }
+      this.tunnelProcess =
+        previousTunnelProcess?.pid && isPidAlive(previousTunnelProcess.pid)
+          ? previousTunnelProcess
+          : null;
+    }
+  }
+
+  private async waitForCloudflareTunnelReady(tunnelProcess: ChildProcess, transport: 'private' | 'public'): Promise<void> {
+    const deadline = now() + CLOUDFLARE_TUNNEL_STARTUP_VERIFY_TIMEOUT_MS;
+    while (now() < deadline) {
+      if (!tunnelProcess.pid || !isPidAlive(tunnelProcess.pid)) {
+        throw new Error('Cloudflare connector exited before it became ready');
+      }
+      const localOriginOk = await fetchOk(
+        `http://127.0.0.1:${this.stableRemotePort}/health`,
+        1_500
+      );
+      if (localOriginOk && (transport !== 'private' || await this.privateDeviceTransportReady())) {
+        console.log(
+          '[DeploySupervisor] Cloudflare connector passed required origin and transport checks'
+        );
+        return;
+      }
+      await sleep(CLOUDFLARE_TUNNEL_STARTUP_VERIFY_INTERVAL_MS);
+    }
+    throw new Error(
+      'Cloudflare connector did not stay alive with a healthy local origin before timeout'
+    );
+  }
+
+  private async privateDeviceTransportReady(): Promise<boolean> {
+    const config = getRemoteInfraConfig();
+    const route = GENERATED_PUBLIC_API_ROUTE_SPECS['/subdomains/device-health'].pathTemplate;
+    const target = new URL(route.replace(/^\//, ''), `${config.managementApiUrl.replace(/\/+$/, '')}/`);
+    try {
+      const result = await signedManagedDeviceRequest({
+        baseUrl: target.origin, path: target.pathname, method: 'GET',
+        deviceId: getCloudflareConnectorDeviceId(),
+        privateKey: getOrGenerateSupervisorRSAKeypair().privateKey,
+        fetchImpl: (await getFetch()) as typeof fetch, timeoutMs: 8000,
+      });
+      return result.success === true;
+    } catch { return false; }
+  }
+
+  private async requestCloudflareConnectorToken(
+    deviceId: string
+  ): Promise<{ connectorToken: string; transport: 'private' | 'public' }> {
+    const keypair = getOrGenerateSupervisorRSAKeypair();
+    const timestamp = Date.now();
+    const signature = RSAOperations.signForSubdomainRegistration(
+      keypair.publicKey,
+      timestamp,
+      keypair.privateKey
+    ).signature;
+    const config = getRemoteInfraConfig();
+    const body = {
+      publicKey: keypair.publicKey,
+      fingerprint: keypair.fingerprint,
+      allowedAgents: [],
+      signature,
+      timestamp,
+      deviceTunnel: {
+        private_transport_version: 1,
+        deviceId,
+        localPort: this.stableRemotePort,
+        runtimeMode: 'production',
+        isPackaged: process.env.AGLIT_IS_PACKAGED === '1',
+        managedDevice: process.env.AGLIT_MANAGED_DEVICE === '1',
+        runtimeInstanceId: `supervisor-${process.pid}`,
+        ...(process.env.AGLIT_APP_VERSION ? { appVersion: process.env.AGLIT_APP_VERSION } : {}),
+      },
+      mcpServerInfo: {
+        localPort: this.stableRemotePort,
+        tunnelUrl: '',
+        tunnelStartedAt: new Date().toISOString(),
+        tunnelStatus: 'active',
+      },
+    };
+    const targetUrl = new URL(
+      'subdomains/register-device',
+      `${config.managementApiUrl.replace(/\/+$/, '')}/`
+    );
+    const parsed = (await signedManagedDeviceRequest({
+      baseUrl: targetUrl.origin,
+      body,
+      deviceId,
+      fetchImpl: (await getFetch()) as typeof fetch,
+      method: 'POST',
+      path: targetUrl.pathname,
+      privateKey: keypair.privateKey,
+      timeoutMs: 30_000,
+    }).catch((error: unknown) => {
+      // A disabled endpoint or an unmet private route prerequisite needs a
+      // server or configuration change. Recheck without retrying every monitor tick.
+      if (error instanceof Error && 'status' in error && (error.status === 405 || error.status === 409))
+        this.cloudflareTunnelRegistrationRetryAt = performance.now() + CLOUDFLARE_TUNNEL_REGISTRATION_RETRY_MS;
+      throw error;
+    })) as DeviceTunnelTokenApiResponse;
+    if (!parsed.success || !parsed.connectorToken) {
+      throw new Error('Cloudflare connector token request failed: connector token missing');
+    }
+    return { connectorToken: parsed.connectorToken, transport: parsed.transport ?? 'public' };
   }
 
   private getCloudflareTunnelState(): CloudflareTunnelSupervisorState {
