@@ -3266,6 +3266,11 @@ export class TaskExecutionService {
             });
             continue;
           }
+          const retryClock = Date.now();
+          const { recentRestarts, retryAt } = this.getRecoveredProviderRetry(run.id, retryClock);
+          if (retryAt <= retryClock) {
+            this.recoveryRestartHistory.set(run.id, [...recentRestarts, retryClock]);
+          }
           await this.durableRuntime.requeueOwnedStartup(run.id, this.leaseOwnerId);
           continue;
         }
