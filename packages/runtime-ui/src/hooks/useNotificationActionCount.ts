@@ -14,6 +14,7 @@ import { isApprovalDecided, useApprovalDecisionsVersion } from '../components/ap
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { readActiveChatSnapshot } from '../utils/activeChatSnapshot';
+import { deviceCooldownRemaining } from '../utils/deviceReachability';
 
 export type NotificationDevice = { deviceId: string; employeeId?: string | null; deviceName?: string };
 /** A task paused by a durable wait. Informational: it never adds to the action count. */
@@ -482,7 +483,8 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
         if (signal.aborted) return;
         if (awaitingFirstFrame.delete(deviceId)) scheduleRefresh(deviceId, 0);
         // Reconnect promptly after a normal close; back off while a computer is unreachable.
-        const delayMs = failures ? Math.min(30_000, 1_000 * 2 ** Math.min(failures, 5)) : 1_000;
+        const delayMs = Math.max(deviceCooldownRemaining(deviceId),
+          failures ? Math.min(30_000, 1_000 * 2 ** Math.min(failures, 5)) : 1_000);
         await new Promise<void>(resolve => {
           const finish = () => {
             clearTimeout(timer);
