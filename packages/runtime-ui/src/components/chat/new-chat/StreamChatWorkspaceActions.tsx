@@ -3,10 +3,9 @@ import { Bot, ChevronsDownUp, ChevronsUpDown, MessageSquare } from 'lucide-react
 import { useWebChatDockStore } from '../../../stores/webChatDockStore';
 import { ASK_ONCALL_TITLE } from './AskOncallButton';
 import { useOpenWindowedChat } from './WindowedChatButton';
+import { STREAM_ACTION_CLASS, setStreamActionSlot } from './streamActionSlot';
 
-// Same dark backing as the stream's expand button, in a smaller size.
-const ACTION_CLASS =
-  'inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-black/60 px-2.5 text-xs font-medium text-white transition hover:bg-black/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:opacity-60';
+const ACTION_CLASS = STREAM_ACTION_CLASS;
 
 /**
  * Ask Oncall, Chat and Collapse/Expand Chats for a chat expanded beside the stream.
@@ -37,6 +36,8 @@ export function StreamChatWorkspaceActions({
       data-testid="stream-chat-workspace-actions"
       className="absolute right-[3rem] top-2 z-[60] flex max-w-[calc(100%-3.5rem)] items-center gap-1.5 [html[data-aglit-mobile-layout=true]_&]:hidden"
     >
+      {/* Stream controls such as Annotate render here, in this group's style. */}
+      <span ref={setStreamActionSlot} className="contents" data-testid="stream-chat-action-slot" />
       <button type="button" onClick={onAskOncall} disabled={askingOncall || !onAskOncall} aria-busy={askingOncall || undefined}
         className={ACTION_CLASS} title={onAskOncall ? ASK_ONCALL_TITLE : `${ASK_ONCALL_TITLE}: select a project first`} aria-label={ASK_ONCALL_TITLE}>
         <Bot className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />

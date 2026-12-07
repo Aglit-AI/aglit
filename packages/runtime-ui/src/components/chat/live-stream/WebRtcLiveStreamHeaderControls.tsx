@@ -3,8 +3,9 @@ import type { DeviceControlAction } from '@aglit-ai/types/device-control';
 import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { useTypedTranslation } from '@/i18n';
+import { STREAM_ACTION_CLASS, useStreamActionSlot } from '../new-chat/streamActionSlot';
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 
 import {
@@ -157,6 +158,16 @@ export function WebRtcLiveStreamHeaderControls({
   typeInput,
   typeInputRef,
 }: WebRtcLiveStreamHeaderControlsProps) {
+  // On the new chat page the stream's action group (Ask Oncall, Chat, Collapse Chats)
+  // takes Annotate too, so the dock does not draw a second set of buttons.
+  const streamActionSlot = useStreamActionSlot();
+  const slotProbeRef = useRef<HTMLSpanElement>(null);
+  const [ownsStreamActionSlot, setOwnsStreamActionSlot] = useState(false);
+  useLayoutEffect(() => {
+    const stage = slotProbeRef.current?.closest('.aglit-new-chat-stream-stage');
+    setOwnsStreamActionSlot(Boolean(stage && streamActionSlot?.isConnected &&
+      streamActionSlot.closest('.aglit-new-chat-stream-stage') === stage));
+  });
   const { t } = useTypedTranslation();
   const [showAdvancedKeys, setShowAdvancedKeys] = useState(false);
   const [showPasswordPanel, setShowPasswordPanel] = useState(false);
@@ -885,7 +896,20 @@ export function WebRtcLiveStreamHeaderControls({
   }
 
   const floatAnnotate = floatFullscreenBack && Boolean(onToggleAnnotation);
-  if (!floatAnnotate && (onToggleAnnotation || onClearAnnotations)) {
+  const annotateInSlot = !floatAnnotate && Boolean(onToggleAnnotation) && ownsStreamActionSlot && Boolean(streamActionSlot);
+  const slotProbe = onToggleAnnotation ? <span ref={slotProbeRef} hidden aria-hidden="true" /> : null;
+  const slotAnnotate = annotateInSlot && streamActionSlot ? createPortal(
+    <button type="button"
+      {...buildActionButtonHandlers(onToggleAnnotation!)}
+      className={`${STREAM_ACTION_CLASS} ${annotationEnabled ? '!bg-white !text-neutral-950 hover:!bg-white' : ''}`}
+      title="Annotate" aria-label="Annotate" aria-pressed={annotationEnabled}
+      data-testid="stream-chat-annotate">
+      <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span className="aglit-stream-chat-workspace-label">Annotate</span>
+    </button>,
+    streamActionSlot,
+  ) : null;
+  if (!floatAnnotate && !annotateInSlot && (onToggleAnnotation || onClearAnnotations)) {
     if (actionItems.length > 0) {
       actionItems.push(
         <div key="annotation-divider" role="separator" aria-label="Annotation actions"
@@ -905,7 +929,7 @@ export function WebRtcLiveStreamHeaderControls({
   }
 
   if (actionItems.length === 0 && !floatFullscreenBack) {
-    return undefined;
+    return slotProbe ? <>{slotProbe}{slotAnnotate}</> : undefined;
   }
 
   return (
@@ -923,6 +947,7 @@ export function WebRtcLiveStreamHeaderControls({
       onTouchEndCapture={stopControlEvent}
       onWheelCapture={stopControlEvent}
     >
+      {slotProbe}{slotAnnotate}
       <div
         ref={controlListRef}
         data-testid="webrtc-live-stream-header-control-list"
