@@ -5128,6 +5128,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   );
   const hasVisibleStreamSurface =
     showVmStreamStage && Boolean(hasPrimaryStreamStageSurface || participantPrimaryStream) && !showConversationTextOnly;
+  // Collapsed chats still leave a row of bars along the bottom that the composer must clear.
+  const windowedChatsPresent = useWebChatDockStore(state => state.chats.length > 0);
   // Collapsed (minimized) windowed chats leave the stream free, so only expanded ones count.
   const windowedChatsOpen = useWebChatDockStore(state => state.chats.some(chat => !chat.minimized));
   const showNewChatComposer =
@@ -5136,8 +5138,9 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     // An expanded chat replaces the composer; beside a visible stream the floating
     // Ask Oncall / Chat / Collapse Chats buttons sit next to the stream's expand button.
     !rightChatPanelOpen;
+  // Shown over any visible stream on the desktop layout, with or without a chat expanded.
   const showStreamChatWorkspaceActions =
-    rightChatPanelOpen && hasVisibleStreamSurface && !fullscreenLiveStreamId && !isRemoteLaunchedDesktopView;
+    hasVisibleStreamSurface && !fullscreenLiveStreamId && !isRemoteLaunchedDesktopView;
   React.useEffect(() => {
     if (!activeChatSessionId || routeView !== 'chat' || isMobileEmbeddedNewChat) return;
     const frame = window.requestAnimationFrame(() => {
@@ -5487,6 +5490,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                 className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''} ${employeeConnectionPending ? 'is-employee-connecting' : ''}`}
                 data-stream-count={streamStageStreams.length}
                 data-windowed-chats-open={windowedChatsOpen ? 'true' : undefined}
+                data-windowed-chats-present={windowedChatsPresent ? 'true' : undefined}
                 data-avatar-monitor-placement={avatarMonitorTarget ? true : undefined}
                 inert={Boolean(avatarMonitorTarget)}
                 aria-busy={employeeConnectionPending && !pairingRequired && !remoteBootstrapError || undefined}
