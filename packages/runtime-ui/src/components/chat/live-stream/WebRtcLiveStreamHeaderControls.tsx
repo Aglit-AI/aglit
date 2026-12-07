@@ -64,6 +64,7 @@ type WebRtcLiveStreamHeaderControlsProps = {
   onOpenComputer?: () => void;
   onOpenTerminal?: () => void;
   onToggleFullscreen?: () => void;
+  consolidatedDesktopChrome?: boolean;
   onToggleStreamRotation?: () => void;
   onToggleFramesVisible?: () => void;
   onToggleMicrophone?: () => void;
@@ -119,6 +120,7 @@ export function WebRtcLiveStreamHeaderControls({
   onOpenChat,
   onOpenTerminal,
   onToggleFullscreen,
+  consolidatedDesktopChrome = false,
   onToggleStreamRotation,
   onToggleFramesVisible,
   onToggleMicrophone,
@@ -343,9 +345,11 @@ export function WebRtcLiveStreamHeaderControls({
       return;
     }
     const timer = window.setTimeout(() => {
-      typeInputRef.current?.focus({ preventScroll: true });
+      const input = typeInputRef.current;
+      if (!input || document.activeElement === input) return;
+      input.focus({ preventScroll: true });
       if (!isTouchLayout) {
-        typeInputRef.current?.select();
+        input.select();
       }
     }, 0);
     return () => {
@@ -554,8 +558,10 @@ export function WebRtcLiveStreamHeaderControls({
   const showNativeBack = isFullscreenLike && isMobileNativeRuntimeView();
   // Portrait touch viewers (phone app and phone browser) leave through a floating
   // Back pill at the top left, so the dock holds only desktop actions.
-  const floatNativeBack = isFullscreenLike && isTouchLayout && !isPhysicalLandscapeViewport;
-  if (onToggleFullscreen && !floatNativeBack) {
+  const floatFullscreenBack = isFullscreenLike && Boolean(onToggleFullscreen) && (
+    consolidatedDesktopChrome || (isTouchLayout && !isPhysicalLandscapeViewport)
+  );
+  if (onToggleFullscreen && !floatFullscreenBack) {
     pushAction(
       'fullscreen',
       <button
@@ -648,9 +654,17 @@ export function WebRtcLiveStreamHeaderControls({
         disabled={!isInteractive}
         onClick={event => {
           event.stopPropagation();
-          const opening = !showTypePanel;
-          setShowAdvancedKeys(false);
-          setShowTypePanel(opening);
+          if (showTypePanel) {
+            setShowAdvancedKeys(false);
+            setShowTypePanel(false);
+            return;
+          }
+          flushSync(() => {
+            setShowAdvancedKeys(false);
+            setShowTypePanel(true);
+          });
+          typeInputRef.current?.focus({ preventScroll: true });
+          if (!isTouchLayout) typeInputRef.current?.select();
         }}
         className={interactiveActionButtonClass(showTypePanel)}
         title={phoneControls ? 'Keyboard' : t('liveStream.visualWindow.typeAndKeysTitle')}
@@ -859,9 +873,7 @@ export function WebRtcLiveStreamHeaderControls({
     );
   }
 
-  // Phones in portrait float Annotate at the top, across from Back, where the
-  // stream leaves empty space; wider layouts keep it as its own dock section.
-  const floatAnnotate = floatNativeBack && Boolean(onToggleAnnotation);
+  const floatAnnotate = floatFullscreenBack && Boolean(onToggleAnnotation);
   if (!floatAnnotate && (onToggleAnnotation || onClearAnnotations)) {
     if (actionItems.length > 0) {
       actionItems.push(
@@ -881,7 +893,7 @@ export function WebRtcLiveStreamHeaderControls({
     // Clear lives in the annotation banner on the stream while drawing is on.
   }
 
-  if (actionItems.length === 0) {
+  if (actionItems.length === 0 && !floatFullscreenBack) {
     return undefined;
   }
 
@@ -918,7 +930,7 @@ export function WebRtcLiveStreamHeaderControls({
           {actionItems}
         </div>
       </div>
-      {floatNativeBack && onToggleFullscreen && createPortal(
+      {floatFullscreenBack && onToggleFullscreen && createPortal(
         <button
           type="button"
           data-dock-action="true"
@@ -934,7 +946,7 @@ export function WebRtcLiveStreamHeaderControls({
           <ChevronLeft className="h-5 w-5" aria-hidden="true" />
           Back
         </button>,
-        document.body
+        document.fullscreenElement ?? document.body
       )}
       {floatAnnotate && createPortal(
         <button
@@ -953,7 +965,7 @@ export function WebRtcLiveStreamHeaderControls({
           <Pencil className="h-4 w-4" aria-hidden="true" />
           Annotate
         </button>,
-        document.body
+        document.fullscreenElement ?? document.body
       )}
       {modeToast && createPortal(
         <div role="status" aria-live="polite"

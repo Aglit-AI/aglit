@@ -17,6 +17,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -92,6 +93,7 @@ type WebRTCLiveStreamPlayerProps = {
   centerConnectionNotice?: boolean;
   nativeDesktopPreviewKey?: string | null;
   floatingRightContent?: ReactNode;
+  fullscreenBackInHeader?: boolean;
   webAuthnPanel?: ReactNode;
   onBack?: () => void;
   className?: string;
@@ -317,6 +319,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   centerConnectionNotice = false,
   nativeDesktopPreviewKey,
   floatingRightContent,
+  fullscreenBackInHeader = false,
   webAuthnPanel,
   deviceSelector,
   fullscreenDeviceSelector,
@@ -1349,6 +1352,44 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       ? resolveStableDesktopSurfaceAspectRatio(renderSurfaceAspectRatio, effectiveRenderSurfaceSize)
       : undefined;
   const isFullscreenLike = isFullscreen || isFullscreenOverride;
+  const fullscreenMediaLayout = useRef<{ video: HTMLVideoElement; fullscreen: boolean; bounds: DOMRect } | null>(null);
+  const canScaleFullscreenMedia = !mediaTransformStyle && !encodedFrameCropStyle;
+  useLayoutEffect(() => {
+    const video = webRtcVideoElement;
+    if (streamType !== 'desktop' || isMobileNativeRuntimeView() || !shouldRevealVideoSurface || !video) {
+      fullscreenMediaLayout.current = null;
+      return;
+    }
+    const previous = fullscreenMediaLayout.current;
+    const bounds = video.getBoundingClientRect();
+    const updateBounds = () => {
+      fullscreenMediaLayout.current = { video, fullscreen: isFullscreenLike, bounds: video.getBoundingClientRect() };
+    };
+    fullscreenMediaLayout.current = { video, fullscreen: isFullscreenLike, bounds };
+    let animation: Animation | undefined;
+    if (previous?.video === video && previous.fullscreen !== isFullscreenLike && typeof video.animate === 'function') {
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const canScale = isFullscreenLike && !reducedMotion && canScaleFullscreenMedia &&
+        previous.bounds.width > 0 && previous.bounds.height > 0 && bounds.width > 0 && bounds.height > 0;
+      const scale = canScale ? Math.min(1, previous.bounds.width / bounds.width, previous.bounds.height / bounds.height) : 1;
+      const translateX = previous.bounds.left + previous.bounds.width / 2 - bounds.left - bounds.width / 2;
+      const translateY = previous.bounds.top + previous.bounds.height / 2 - bounds.top - bounds.height / 2;
+      animation = video.animate(
+        canScale && (scale !== 1 || translateX !== 0 || translateY !== 0)
+          ? [{ translate: `${translateX}px ${translateY}px`, scale }, { translate: '0 0', scale: 1 }]
+          : [{ opacity: 0.94 }, { opacity: 1 }],
+        { duration: reducedMotion ? 120 : 220, easing: 'ease-out' },
+      );
+    }
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+      if (animation?.playState !== 'running') updateBounds();
+    });
+    observer?.observe(video);
+    return () => {
+      observer?.disconnect();
+      animation?.cancel();
+    };
+  }, [canScaleFullscreenMedia, isFullscreenLike, shouldRevealVideoSurface, streamType, webRtcVideoElement]);
   const desktopControlBanner =
     (streamType === 'desktop' || Boolean(desktopInputControl))
       ? resolvePrimaryDesktopStreamBanner({
@@ -1747,7 +1788,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     }
     return (
       <>
-        {hideWindowChrome && onBack && !isMobileNativeRuntimeView() ? (
+        {hideWindowChrome && onBack && !fullscreenBackInHeader && !isMobileNativeRuntimeView() ? (
           <button
             type="button"
             data-dock-action="true"
@@ -1844,6 +1885,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     isPreview,
     onBack,
     floatingRightContent,
+    fullscreenBackInHeader,
     fullscreenDeviceSelector,
     mobileClient,
     showControls,
@@ -1958,7 +2000,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   );
   const showDesktopControl = isFullscreenLike || showEmbeddedDesktopControl;
   const showDesktopControlStatus = showDesktopControl || (streamType === 'desktop' && !isPreview);
-  const desktopControlStatusText = mobileClient
+  const compactDesktopControl = mobileClient || (viewportSize?.width ?? 640) < 640;
+  const desktopControlStatusText = compactDesktopControl
     ? desktopControlBanner.compactWarning ?? desktopControlBanner.warning
     : desktopControlBanner.warning;
   const desktopControlStatus = showDesktopControlStatus ? desktopControlStatusText : null;
@@ -2327,10 +2370,18 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               ) : null}
               {showDesktopControlCard ? (
                 <div
-                  className="aglit-stream-status-pill flex max-w-full flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-2xl border px-3 py-1.5 shadow-lg backdrop-blur-sm"
+                  className={`aglit-stream-status-pill flex min-w-0 max-w-full items-center justify-center rounded-2xl border px-3 py-1.5 shadow-lg backdrop-blur-sm ${
+                    compactDesktopControl ? 'gap-2' : 'flex-wrap gap-x-3 gap-y-1'
+                  }`}
                 >
                   {desktopControlStatus ? (
-                    <span role="status" className="min-w-0 max-w-full break-words">{desktopControlStatus}</span>
+                    <span
+                      role="status"
+                      className={compactDesktopControl ? 'min-w-0 truncate' : 'min-w-0 max-w-full break-words'}
+                      title={compactDesktopControl ? desktopControlBanner.warning ?? undefined : undefined}
+                    >
+                      {desktopControlStatus}
+                    </span>
                   ) : null}
                   {showTakeDesktopControl && onTakeDesktopControl ? (
                     <button
