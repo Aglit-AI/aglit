@@ -80,7 +80,7 @@ function getBoardAttentionBadge(summary: P1ChatConversationSummary) {
   if (summary.hasErrors || executionLabel === 'Run failed' || getTaskAttentionReason(summary)) {
     return { reason: 'stopped', label: 'Employee stuck' };
   }
-  return { reason: undefined, label: executionLabel === 'Paused' ? 'Paused' : 'Needs attention' };
+  return { reason: undefined, label: executionLabel === 'Paused' ? 'Paused' : 'Blocked' };
 }
 
 type TaskBoardPanelProps = {
@@ -571,7 +571,7 @@ const getBlockedReason = (summary: P1ChatConversationSummary): string | null => 
     }
   }
   if (summary.hasErrors) {
-    return 'Needs attention because of an error';
+    return 'The run reported an error.';
   }
   if (summary.status === 'paused' || task?.status === 'paused') {
     return 'Paused — no reason was recorded.';
@@ -842,7 +842,7 @@ const buildColumns = (
     },
     {
       id: 'paused',
-      title: 'Needs attention',
+      title: 'Paused, blocked or in review',
       icon: <AlertCircle className="h-4 w-4" />,
       items: sortItems(blocked, 'paused'),
     },

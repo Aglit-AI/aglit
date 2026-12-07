@@ -2,6 +2,9 @@
 > Readable guide: [Tasks](../../.aglit/wiki/product/tasks.md). This file remains the working note.
 
 
+The Tasks board counts one card per task in “Paused, blocked or in review.” That includes explicit pauses and waits, unfinished dependencies, tasks with recorded attention evidence or pending requests, and tasks marked ready for review. The Notifications bell counts undismissed actions for the signed-in viewer: pending requests, stopped chats with unfinished work, reviewable tasks from authorized computers, and team invitations. A task merely being paused, blocked, or marked ready for review does not by itself create a notification. The board column is a work-status total, not a count of things the viewer needs to act on.
+
+
 `p1_task attention` is a paginated read of tasks owned by the authenticated caller or its assigned direct reports in the installed device team. Delegated callers see only their exact employee task. Unknown inputs fail before reads or mutations. IDs, role claims and cursor contents never grant access.
 
 The action returns `tasks`, `scannedCount`, `hasMore`, optional `nextCursor`, and `unavailableTaskIds`. Continue through empty pages when `hasMore` is true. Cursors bind to caller, installed team and delegation scope. Empty or ambiguous employee assignment is denied. One overall 20-second read budget bounds a page; unavailable rows are explicit and unscanned candidates stay behind the continuation cursor. Pending exact get_run reads reuse their original execution receipt. Entries retain task/ticket, actual owner, canonical chat target/link and authorized unresolved dependencies. Reasons include input, explicit blockers, latest failed runs and native approvals. Historical tool errors and PENDING_EXECUTION do not imply a failed run. Unavailable live state is explicit rather than inferred healthy.

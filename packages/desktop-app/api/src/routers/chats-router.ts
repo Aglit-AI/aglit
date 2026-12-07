@@ -604,23 +604,25 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         const follow = String(req.query.follow) === 'true';
         let lastFrame = '';
         // Each frame is a full scoped inventory; identical frames are not re-sent.
-        const writeAttention = async (): Promise<boolean> => {
+        const writeAttention = async (rowsOnly = false): Promise<boolean> => {
           const sessions = getActiveProviderInvocations().filter(session =>
             canDeliverSession(session.sessionId, session.employeeId));
           let frame: Record<string, unknown>;
           try {
-            const rows = scopeTodoAttention(await todoAttentionProjection.read(), canDeliverSession);
+            const inventory = await (rowsOnly ? todoAttentionProjection.readRows() : todoAttentionProjection.read());
+            const rows = scopeTodoAttention(inventory, canDeliverSession);
             frame = { type: 'sessions', sessions, ...rows, ...(follow ? { follow: true } : {}) };
           } catch {
             frame = { type: 'sessions', sessions, todoAttentionIncomplete: true, ...(follow ? { follow: true } : {}) };
           }
+          if (rowsOnly && lastFrame) return true;
           const serialized = JSON.stringify(frame);
           if (serialized === lastFrame) return true;
           lastFrame = serialized;
           return res.destroyed ? false : writeRemoteSseData(remoteReq, res, frame);
         };
         if (!follow) {
-          await writeAttention();
+          await writeAttention(!todoAttentionProjection.isReady());
           res.end();
           return;
         }
@@ -657,28 +659,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         };
         req.once('aborted', close);
         res.once('close', close);
-        // A cold inventory waits on every card's latest reply. Send the counts from the
-        // cheap rows first so the bell renders at once; the full frame follows.
-        if (!todoAttentionProjection.isReady()) {
-          try {
-            const rows = scopeTodoAttention(await todoAttentionProjection.readRows(), canDeliverSession);
-            const sessions = getActiveProviderInvocations().filter(session =>
-              canDeliverSession(session.sessionId, session.employeeId)) as Array<{
-                sessionId: string; hasPendingApproval?: boolean; awaitingUserMessage?: boolean;
-                pausedAction?: { status?: string } | null;
-              }>;
-            const requests = new Set(sessions.filter(session => session.hasPendingApproval ||
-              session.awaitingUserMessage || session.pausedAction?.status === 'pending').map(session => session.sessionId));
-            if (!closed && !lastFrame) writeRemoteSseData(remoteReq, res, {
-              type: 'attentionCount', follow: true,
-              requests: requests.size,
-              todos: rows.openTodoChats.filter(row => !requests.has(row.sessionId)).length,
-              reviews: rows.reviewChats.length,
-            });
-          } catch {
-            // The full frame reports an incomplete inventory itself.
-          }
-        }
+        if (!todoAttentionProjection.isReady()) await writeAttention(true);
         await push();
         return;
       }
