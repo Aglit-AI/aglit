@@ -3005,19 +3005,15 @@ export class TaskService {
   }
 
   private createDefaultTrigger(): CreateTaskRequest['trigger'] {
-    const now = new Date();
-    const isoDate = now.toISOString().slice(0, 10);
+    const now = new Date().toISOString();
 
     return [
       {
         type: 'time',
         frequency: 'once',
-        startDate: isoDate,
-        timeOfDay: '09:00',
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-        // Tasks created after the nominal default time must still execute once.
-        // Without this flag, a task created after 09:00 remains active forever
-        // with no run, progress, or completion/todo notification.
+        startDate: now.slice(0, 10),
+        timeOfDay: now.slice(11, 16),
+        timezone: 'UTC',
         runOnNextAvailability: true,
       },
     ];
