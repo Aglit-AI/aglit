@@ -109,7 +109,17 @@ function watchRuntimeHealth() {
  let unhealthy = 0;
  const check = async () => {
   let status = 0;
-  try { status = (await fetch(url, {signal: AbortSignal.timeout(10_000)})).status; } catch {}
+  try {
+   status = await new Promise((resolve, reject) => {
+    const target = new URL(url);
+    const transport = target.protocol === 'https:' ? require('node:https') : require('node:http');
+    const request = transport.get(target, {signal: AbortSignal.timeout(10_000)}, response => {
+     resolve(response.statusCode);
+     response.destroy();
+    });
+    request.once('error', reject);
+   });
+  } catch {}
   unhealthy = status === 503 ? unhealthy + 1 : 0;
   if (unhealthy < threshold) return;
   let last = 0;
