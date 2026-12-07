@@ -29,12 +29,18 @@ const windowedChatRects = (): DOMRect[] =>
   Array.from(document.querySelectorAll('.aglit-web-chat-dock > div > *'))
     .map(element => element.getBoundingClientRect())
     .filter(rect => rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.left < window.innerWidth);
+/** The stream's floating buttons (Ask Oncall, Chat, Collapse chats, full screen). */
+const streamButtonRects = (): DOMRect[] =>
+  Array.from(document.querySelectorAll(
+    '[data-testid="stream-chat-workspace-actions"], [data-testid="webrtc-live-stream-expand-button"]'))
+    .map(element => element.getBoundingClientRect())
+    .filter(rect => rect.width > 0 && rect.height > 0);
 
 /**
  * The new-chat composer group, draggable by its grip on wide screens. Placement is
  * presentation only and is remembered. The group stays inside the new-chat frame and
- * the window, and never sits on top of a windowed chat: one that opens under it moves
- * it up.
+ * the window, and never sits on top of a windowed chat (one that opens under it moves
+ * it up) or of the stream's floating buttons (it goes below them).
  */
 export function MovableNewChatGroup({ children }: { children: React.ReactNode }) {
   const root = React.useRef<HTMLDivElement>(null);
@@ -52,6 +58,14 @@ export function MovableNewChatGroup({ children }: { children: React.ReactNode })
     const base = box.current;
     const next = { x: clamp(point.x, limits.minX, limits.maxX), y: clamp(point.y, limits.minY, limits.maxY) };
     if (!base) return next;
+    const covers = (rect: DOMRect) =>
+      base.left + next.x < rect.right + CHAT_GAP && base.left + next.x + base.width > rect.left - CHAT_GAP &&
+      base.top + next.y < rect.bottom + CHAT_GAP && base.top + next.y + base.height > rect.top - CHAT_GAP;
+    const buttons = streamButtonRects();
+    const coveredButtons = buttons.filter(covers);
+    if (coveredButtons.length) {
+      next.y = Math.min(limits.maxY, Math.max(...coveredButtons.map(rect => rect.bottom)) + CHAT_GAP - base.top);
+    }
     const chats = windowedChatRects();
     for (let pass = 0; pass <= chats.length; pass += 1) {
       const left = base.left + next.x;
@@ -63,6 +77,11 @@ export function MovableNewChatGroup({ children }: { children: React.ReactNode })
       next.y = hit.top - CHAT_GAP - base.height - base.top;
     }
     next.y = Math.max(next.y, limits.minY);
+    // No room below the buttons (a chat pushed the group back up): go beside them instead.
+    const stillCovered = buttons.filter(covers);
+    if (stillCovered.length) {
+      next.x = Math.max(limits.minX, Math.min(...stillCovered.map(rect => rect.left)) - CHAT_GAP - base.width - base.left);
+    }
     return next;
   };
 
@@ -103,6 +122,12 @@ export function MovableNewChatGroup({ children }: { children: React.ReactNode })
     observer.observe(frame);
     observer.observe(element);
     window.addEventListener('resize', measure);
+    // The stream's buttons mount and unmount with the stream; measure again when they do.
+    let mutationFrame = 0;
+    const mutations = new MutationObserver(() => {
+      if (!mutationFrame) mutationFrame = window.requestAnimationFrame(() => { mutationFrame = 0; measure(); });
+    });
+    mutations.observe(frame, { childList: true, subtree: true });
     // The dock mounts, grows and shrinks with its chats; measure again once it has settled.
     let settleTimer = 0;
     const unsubscribe = useWebChatDockStore.subscribe(() => {
@@ -112,6 +137,8 @@ export function MovableNewChatGroup({ children }: { children: React.ReactNode })
     });
     return () => {
       observer.disconnect();
+      mutations.disconnect();
+      window.cancelAnimationFrame(mutationFrame);
       window.removeEventListener('resize', measure);
       unsubscribe();
       window.clearTimeout(settleTimer);

@@ -2391,15 +2391,31 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
 
 /*
  * The stream surface is sized to the frame's aspect ratio and centred by its flex
- * wrappers, so the wrappers also start at the top while windowed chats are open.
+ * wrapper. While a windowed chat is expanded it slides to the top instead: a transform
+ * (the surface's own height against the wrapper's, via container units) so the move
+ * animates. Input mapping and the ambient backdrop read the transformed box.
  */
+.aglit-new-chat-stream-stage
+  [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+  [data-testid='webrtc-live-stream-surface-viewport'] {
+  container-type: size;
+}
+.aglit-new-chat-stream-stage
+  [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+  [data-testid='webrtc-live-stream-surface'] {
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
 .aglit-new-chat-stream-stage[data-windowed-chats-open='true']
   [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
-  :is(
-    [data-testid='webrtc-live-stream-interactive-container'],
-    [data-testid='webrtc-live-stream-surface-viewport']
-  ) {
-  align-items: flex-start !important;
+  [data-testid='webrtc-live-stream-surface'] {
+  transform: translateY(calc((100% - 100cqh) / 2));
+}
+@media (prefers-reduced-motion: reduce) {
+  .aglit-new-chat-stream-stage
+    [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+    [data-testid='webrtc-live-stream-surface'] {
+    transition: none;
+  }
 }
 
 /*
@@ -2424,6 +2440,11 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
 /* The surface's own light fill would show as a hairline where the frame rounds short of it. */
 [data-testid='webrtc-live-stream-surface-viewport']:has(> .aglit-stream-ambient-backdrop[data-ready='true'])
   > [data-testid='webrtc-live-stream-surface'] {
+  background: transparent !important;
+}
+/* A contained frame can fall a fraction of a pixel short of the surface; the video's own fill must not show there. */
+[data-testid='webrtc-live-stream-surface-viewport']:has(> .aglit-stream-ambient-backdrop[data-ready='true'])
+  video[data-testid='webrtc-live-stream-video'] {
   background: transparent !important;
 }
 
@@ -2455,6 +2476,11 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage
   [data-testid='webrtc-live-stream-expand-button'] svg {
   width: 1rem;
   height: 1rem;
+}
+/* The expand button keeps its top corner at every width, also when the composer overlays the stream. */
+.aglit-new-chat-stream-stage [data-testid='webrtc-live-stream-expand-button'] {
+  top: 0.5rem !important;
+  bottom: auto !important;
 }
 @container (max-width: 900px) {
   .aglit-new-chat-stream-stage:has([data-testid='stream-chat-workspace-actions'])

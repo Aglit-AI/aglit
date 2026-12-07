@@ -5,11 +5,14 @@ const AMBIENT_REDRAW_MS = 700;
 /** Share of the frame, measured from each edge, that is stretched into the space beside it. */
 const EDGE_SAMPLE = 0.012;
 const EDGE_FRINGE = 3;
+/** Distance from the frame, in CSS pixels, over which the extended edges fade to the page colour. */
+const FADE_DISTANCE = 220;
 
 /**
  * Fills the letterbox space around a contained stream by extending the stream's own
- * edge pixels outwards (softened with a blur), so the frame runs into its surroundings
- * instead of sitting in a flat band. It redraws a small canvas a little more than once
+ * edge pixels outwards (softened with a blur) and fading them into the surrounding
+ * light or dark background, so the frame runs into its surroundings instead of sitting
+ * in a flat band. It redraws a small canvas a little more than once
  * a second, so it costs almost nothing. Place it as the first child of the positioned
  * element that also contains the stream surface and its <video>.
  */
@@ -56,6 +59,23 @@ export function StreamAmbientBackdrop() {
         // …then the top and bottom edge rows run up and down over the frame's width.
         if (y > 0) context.drawImage(video, 0, fy, vw, ey, x, 0, w, y + 2);
         if (y + h < canvas.height) context.drawImage(video, 0, vh - ey - fy, vw, ey, x, y + h - 2, w, canvas.height - (y + h) + 2);
+        // Away from the frame the extension fades into the background of the current theme.
+        const rgb = getComputedStyle(host).backgroundColor.match(/[\d.]+/g)?.slice(0, 3).join(', ');
+        if (rgb) {
+          const reach = Math.max(1, FADE_DISTANCE * scale);
+          const fade = (x0: number, y0: number, x1: number, y1: number, rx: number, ry: number, rw: number, rh: number) => {
+            if (rw <= 0 || rh <= 0) return;
+            const gradient = context.createLinearGradient(x0, y0, x1, y1);
+            gradient.addColorStop(0, `rgba(${rgb}, 0)`);
+            gradient.addColorStop(1, `rgb(${rgb})`);
+            context.fillStyle = gradient;
+            context.fillRect(rx, ry, rw, rh);
+          };
+          fade(x, 0, x - reach, 0, 0, 0, x, canvas.height);
+          fade(x + w, 0, x + w + reach, 0, x + w, 0, canvas.width - (x + w), canvas.height);
+          fade(0, y, 0, y - reach, 0, 0, canvas.width, y);
+          fade(0, y + h, 0, y + h + reach, 0, y + h, canvas.width, canvas.height - (y + h));
+        }
         context.drawImage(video, x, y, w, h);
         canvas.dataset.ready = 'true';
       } catch {
@@ -64,7 +84,25 @@ export function StreamAmbientBackdrop() {
     };
     draw();
     const timer = window.setInterval(draw, AMBIENT_REDRAW_MS);
-    return () => window.clearInterval(timer);
+    // While the frame slides (for example to the top when a windowed chat opens), follow it
+    // every animation frame so the extended edges stay attached to it.
+    let followUntil = 0;
+    let followFrame = 0;
+    const follow = () => {
+      draw();
+      followFrame = performance.now() < followUntil ? window.requestAnimationFrame(follow) : 0;
+    };
+    const onTransition = (event: TransitionEvent) => {
+      if (event.propertyName !== 'transform') return;
+      followUntil = performance.now() + 450;
+      if (!followFrame) followFrame = window.requestAnimationFrame(follow);
+    };
+    host.addEventListener('transitionrun', onTransition);
+    return () => {
+      window.clearInterval(timer);
+      window.cancelAnimationFrame(followFrame);
+      host.removeEventListener('transitionrun', onTransition);
+    };
   }, []);
   return (
     <canvas
