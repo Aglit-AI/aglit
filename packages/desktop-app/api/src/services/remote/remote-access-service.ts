@@ -615,6 +615,9 @@ export class RemoteAccessService extends EventEmitter {
     info: TunnelInfo;
   } | null = null;
   private userRemoteAccessUserId: string | null = null;
+  private sharedRelayFailure: string | null = null;
+  private sharedRelayRetryAt = 0;
+  private sharedRelayRetryDelayMs = 0;
   private privateDevelopmentReachable = false;
   private privateRoutePolicy:
     | { origin: string; provider: 'tailscale'; tailnet: string; port: number }
@@ -1951,17 +1954,24 @@ export class RemoteAccessService extends EventEmitter {
       catch (error) {
         // A new or transferred device may need to refresh enrollment first.
         if (![401, 428].includes((error as { status?: number }).status ?? 0) ||
-            !await this.isSystemAnywhereAccessEnabled() || !await this.getUserRemoteAccessSetting(userId)) return null;
+            !await this.isSystemAnywhereAccessEnabled() || !await this.getUserRemoteAccessSetting(userId)) throw error;
         this.userRemoteAccessRegistrationSignature = null;
         await this.refreshUserRemoteAccessDevice(userId);
         result = await probe();
       }
       if (result.sharedRelay === true && origin === new URL(this.managementServiceUrl).origin &&
-          device.deviceId === await this.getRegisteredDeviceId())
+          device.deviceId === await this.getRegisteredDeviceId()) {
+        this.sharedRelayFailure = null;
         return { origin, provider: 'relay', shared: true };
-    } catch {
-      // An unselected device retains its existing private route.
+      }
+      this.sharedRelayFailure = 'the server did not offer the shared relay';
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      this.sharedRelayFailure = (status ? `HTTP ${status}: ` : '') + (error instanceof Error ? error.message : String(error));
     }
+    // Dev and Staging reach computers over their private Tailscale routes instead.
+    if (!this.canDiscoverPrivateEnvironmentTransport())
+      console.error('[RemoteAccess] Shared relay check failed', { origin, reason: this.sharedRelayFailure });
     return null;
   }
 
@@ -7185,15 +7195,27 @@ export class RemoteAccessService extends EventEmitter {
       } finally { this.userRemoteAccessMonitorRunning = false; }
       return;
     }
-    if(this.privateRoutePolicy?.provider === 'relay' || (selectedAccountServerOrigin() && !this.privateEnvironmentOrigin())){
-      if(this.userRemoteAccessMonitorRunning)return;
-      const userId=this.userRemoteAccessUserId;
-      if(!userId)return;
-      this.userRemoteAccessMonitorRunning=true;
-      try{
-        if(!await this.isSystemAnywhereAccessEnabled()||!await this.getUserRemoteAccessSetting(userId)){this.stopCompanyRelay();return;}
-        if(!this.companyRelay)await this.enableUserRemoteAccess(userId);
-      }catch{this.log('Company relay registration/health is unavailable');}finally{this.userRemoteAccessMonitorRunning=false;}
+    // Every hosted computer is reached through the shared relay. There is no
+    // per-device tunnel to fall back to, so a failed relay check is retried.
+    if (this.privateRoutePolicy?.provider === 'relay' || !this.privateEnvironmentOrigin()) {
+      if (this.userRemoteAccessMonitorRunning) return;
+      const userId = this.userRemoteAccessUserId;
+      if (!userId) return;
+      if (!this.companyRelay && Date.now() < this.sharedRelayRetryAt) return;
+      this.userRemoteAccessMonitorRunning = true;
+      try {
+        if (!await this.isSystemAnywhereAccessEnabled() || !await this.getUserRemoteAccessSetting(userId)) { this.stopCompanyRelay(); return; }
+        if (!this.companyRelay) await this.enableUserRemoteAccess(userId);
+        this.sharedRelayRetryDelayMs = 0;
+        this.sharedRelayRetryAt = 0;
+      } catch (error) {
+        this.sharedRelayRetryDelayMs = Math.min(300_000, Math.max(15_000, this.sharedRelayRetryDelayMs * 2));
+        this.sharedRelayRetryAt = Date.now() + this.sharedRelayRetryDelayMs;
+        console.error('[RemoteAccess] Shared relay connection failed; retrying', {
+          reason: error instanceof Error ? error.message : String(error),
+          retryInSeconds: Math.round(this.sharedRelayRetryDelayMs / 1000),
+        });
+      } finally { this.userRemoteAccessMonitorRunning = false; }
       return;
     }
 
@@ -7212,271 +7234,6 @@ export class RemoteAccessService extends EventEmitter {
         this.log('Local development registration/health is unavailable');
       } finally { this.userRemoteAccessMonitorRunning = false; }
       return;
-    }
-
-    if (!this.remoteInfraConfig.features.tunnelsEnabled) {
-      return;
-    }
-
-    const userId = this.userRemoteAccessUserId;
-    if (!userId) {
-      return;
-    }
-
-    if (this.userTunnelCooldownUntil && this.userTunnelCooldownUntil > Date.now()) {
-      verboseLog(
-        `⏳ [UserRemoteAccess] Skipping tunnel restart; cooldown active for ${Math.ceil((this.userTunnelCooldownUntil - Date.now()) / 1000)}s`
-      );
-      return;
-    }
-    this.clearUserTunnelCooldown();
-
-    this.userRemoteAccessMonitorRunning = true;
-
-    try {
-      // Entitlement is checked when a tunnel starts (ensureUserRemoteAccessTunnelInitialized).
-      // A running tunnel needs no recheck: the Worker enforces Anywhere Access on every
-      // viewer request and disables the device's tunnel when the subscription ends.
-      this.logUserTunnelDiagnostics('monitor-start');
-      if (!this.remoteGatewayReady) {
-        verboseLog('[UserRemoteAccess] Remote gateway not ready; skipping heartbeat run');
-        this.logUserTunnelDiagnostics('monitor-skip-gateway-not-ready');
-        return;
-      }
-
-      let tunnelEntry = this.userRemoteAccessTunnel;
-      let tunnelUrl = tunnelEntry?.info.url;
-      let needsNewTunnel = false;
-      let tunnelHealthCheckFailed = false;
-      const desiredPort = this.tunnelConfig.localPort;
-
-      if (!tunnelEntry) {
-        const restored = await this.tryRestoreUserRemoteAccessTunnel(userId, desiredPort);
-        if (restored) {
-          this.userRemoteAccessFailureCount = 0;
-          tunnelEntry = this.userRemoteAccessTunnel;
-          tunnelUrl = restored.url;
-          needsNewTunnel = false;
-          this.logUserTunnelDiagnostics('monitor-restored-tunnel');
-        } else {
-          verboseLog('🔍 [UserRemoteAccess] No existing tunnel entry, creating new tunnel');
-          needsNewTunnel = true;
-          this.logUserTunnelDiagnostics('monitor-no-existing-tunnel');
-        }
-      } else {
-        try {
-          const tunnelPid = tunnelEntry.process?.pid;
-          let tunnelProcessAlive = false;
-          if (tunnelPid && tunnelPid > 0) {
-            process.kill(tunnelPid, 0);
-            tunnelProcessAlive = true;
-          } else {
-            verboseLog(
-              'ℹ️ [UserRemoteAccess] No PID tracked for existing tunnel; relying on health check'
-            );
-          }
-          const portMismatch = tunnelEntry.info.localPort !== desiredPort;
-          if (portMismatch) {
-            verboseLog(
-              `🔁 [UserRemoteAccess] Existing tunnel uses port ${tunnelEntry.info.localPort}, expected ${desiredPort}. Recreating tunnel.`
-            );
-            needsNewTunnel = true;
-            this.logUserTunnelDiagnostics('monitor-port-mismatch', {
-              actualPort: tunnelEntry.info.localPort,
-              desiredPort,
-            });
-          } else if (!tunnelUrl) {
-            needsNewTunnel = true;
-            this.logUserTunnelDiagnostics('monitor-missing-tunnel-url');
-          } else {
-            const startedAt = tunnelEntry.info.startedAt
-              ? Date.parse(tunnelEntry.info.startedAt)
-              : NaN;
-            const withinWarmupWindow =
-              Number.isFinite(startedAt) && Date.now() - startedAt < 10_000;
-
-            if (withinWarmupWindow) {
-              verboseLog(
-                `⏳ [UserRemoteAccess] Tunnel ${tunnelUrl} started ${Date.now() - startedAt}ms ago; skipping health check while it warms up`
-              );
-              needsNewTunnel = false;
-            } else if (tunnelProcessAlive && !this.userRemoteAccessPendingReachabilityVerification) {
-              // A live connector is retained even when a probe fails (cloudflared recovers its
-              // HA connections itself), so probing it through the Worker decides nothing.
-              // Probe only an untracked or exited connector, or one awaiting first verification.
-              needsNewTunnel = false;
-            } else {
-              const reachable = await this.checkTunnelReachability(
-                tunnelUrl,
-                USER_REMOTE_ACCESS_EMPLOYEE_ID
-              );
-              if (reachable) {
-                this.userRemoteAccessFailureCount = 0;
-                this.userRemoteAccessPendingReachabilityVerification = false;
-                this.clearPendingUserTunnelVerification();
-                tunnelEntry.info.lastHeartbeat = new Date().toISOString();
-                needsNewTunnel = false;
-                if (tunnelEntry.info.url) {
-                  await this.saveUserTunnelState(userId, {
-                    tunnelUrl: tunnelEntry.info.url,
-                    pid: tunnelEntry.process?.pid ?? undefined,
-                    localPort: tunnelEntry.info.localPort,
-                    savedAt: tunnelEntry.info.startedAt ?? new Date().toISOString(),
-                    lastSeenAt: tunnelEntry.info.lastHeartbeat,
-                  });
-                }
-              } else {
-                this.userRemoteAccessFailureCount += 1;
-                const attempt = this.userRemoteAccessFailureCount;
-                tunnelHealthCheckFailed = true;
-
-                // cloudflared owns multiple HA connections and reconnects them internally. A
-                // transient edge/origin failure must not make us kill a connector whose process
-                // is still alive: doing so creates a registration loop where every replacement
-                // produces another window of 502s before Cloudflare routes to it.
-                if (tunnelProcessAlive) {
-                  this.userRemoteAccessPendingReachabilityVerification = true;
-                  this.schedulePendingUserTunnelVerification();
-                  console.warn(
-                    `⚠️ [UserRemoteAccess] Tunnel ${tunnelUrl} failed health check ${attempt} time(s), but connector process ${tunnelPid} is alive; retaining it for Cloudflare HA recovery`
-                  );
-                  needsNewTunnel = false;
-                  this.logUserTunnelDiagnostics('monitor-health-failed-live-connector-retaining', {
-                    attempt,
-                    tunnelPid,
-                  });
-                } else if (this.userRemoteAccessPendingReachabilityVerification) {
-                  console.warn(
-                    `❌ [UserRemoteAccess] Restored tunnel ${tunnelUrl} failed first post-ready reachability check; replacing immediately`
-                  );
-                  this.userRemoteAccessFailureCount = 0;
-                  this.userRemoteAccessPendingReachabilityVerification = false;
-                  this.clearPendingUserTunnelVerification();
-                  await this.cleanupUserRemoteAccessTunnel();
-                  needsNewTunnel = true;
-                  this.logUserTunnelDiagnostics('monitor-restored-health-failed');
-                } else {
-                  if (attempt >= USER_REMOTE_ACCESS_TUNNEL_MAX_CONSECUTIVE_FAILURES) {
-                    console.warn(
-                      `❌ [UserRemoteAccess] Tunnel ${tunnelUrl} unreachable on health check after ${attempt} consecutive attempts; replacing tunnel`
-                    );
-                    this.userRemoteAccessFailureCount = 0;
-                    await this.cleanupUserRemoteAccessTunnel();
-                    this.setUserTunnelCooldown(USER_REMOTE_ACCESS_TUNNEL_RESTART_COOLDOWN_MS);
-                    needsNewTunnel = true;
-                    this.logUserTunnelDiagnostics('monitor-health-failed-restarting', {
-                      attempt,
-                    });
-                  } else {
-                    console.warn(
-                      `⚠️ [UserRemoteAccess] Tunnel ${tunnelUrl} unreachable on health check (attempt ${attempt}/${USER_REMOTE_ACCESS_TUNNEL_MAX_CONSECUTIVE_FAILURES}); keeping current tunnel until failures are consecutive`
-                    );
-                    needsNewTunnel = false;
-                    this.logUserTunnelDiagnostics('monitor-health-failed-retaining', {
-                      attempt,
-                    });
-                  }
-                }
-              }
-            }
-          }
-        } catch (error) {
-          verboseLog('💀 [UserRemoteAccess] Tunnel process is dead, creating new tunnel');
-          needsNewTunnel = true;
-          this.logUserTunnelDiagnostics('monitor-process-dead', {
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-      }
-
-      if (needsNewTunnel) {
-        // After an app or server restart the saved access setting can outlive
-        // the in-memory transport policy. Recover the advertised route first.
-        if (!this.privateRoutePolicy && this.canDiscoverPrivateEnvironmentTransport()) {
-          const policy = await this.discoverPrivateRoutePolicy();
-          if (policy) {
-            this.privateRoutePolicy = policy;
-            // The next heartbeat uses the existing provider-specific recovery path.
-            return;
-          }
-        }
-        try {
-          if (!this.isManagedRemoteAccessRuntime()) await this.refreshUserRemoteAccessDevice(userId);
-          this.logUserTunnelDiagnostics('monitor-starting-new-tunnel');
-          const info = await this.ensureUserRemoteAccessTunnelInitialized(userId);
-          tunnelUrl = info.url;
-          tunnelEntry = this.userRemoteAccessTunnel;
-          this.userRemoteAccessFailureCount = 0;
-          verboseLog(`✅ [UserRemoteAccess] Restarted tunnel for user ${userId}: ${tunnelUrl}`);
-          await this.saveUserTunnelState(userId, {
-            tunnelUrl: info.url,
-            pid: tunnelEntry?.process?.pid ?? undefined,
-            localPort: info.localPort,
-            savedAt: info.startedAt ?? new Date().toISOString(),
-            lastSeenAt: info.lastHeartbeat ?? new Date().toISOString(),
-          });
-        } catch (error) {
-          console.error(
-            '❌ [UserRemoteAccess] Failed to restart user remote access tunnel:',
-            error
-          );
-          if (this.isTransientTunnelStartupError(error)) {
-            this.userRemoteAccessPendingReachabilityVerification = true;
-            this.scheduleUserRemoteAccessConnectorRecovery(
-              `tunnel restart failed temporarily (${error instanceof Error ? error.message : 'unknown error'})`,
-              USER_REMOTE_ACCESS_TUNNEL_RECOVERY_RETRY_MS
-            );
-          } else {
-            await this.clearBrokenUserRemoteAccessRegistration(userId);
-          }
-          this.logUserTunnelDiagnostics('monitor-start-new-tunnel-failed', {
-            error: error instanceof Error ? error.message : String(error),
-          });
-          if (this.isRateLimitedError(error)) {
-            this.setUserTunnelCooldown(2 * 60 * 1000);
-          }
-          return;
-        }
-      }
-
-      if (!tunnelUrl) {
-        console.warn('⚠️ [UserRemoteAccess] Tunnel URL unavailable after monitoring run');
-        return;
-      }
-
-      const shouldRefreshPresence =
-        !tunnelHealthCheckFailed &&
-        (!this.userRemoteAccessRegistrationRetryAt ||
-          Date.now() >= this.userRemoteAccessRegistrationRetryAt) &&
-        (!this.userRemoteAccessRegistrationAt ||
-          Date.now() - this.userRemoteAccessRegistrationAt >
-            USER_REMOTE_ACCESS_PRESENCE_REFRESH_MS);
-
-      if (shouldRefreshPresence) {
-        this.logUserTunnelDiagnostics('monitor-refreshing-device-presence', {
-          needsNewTunnel,
-          registrationAgeMs: this.userRemoteAccessRegistrationAt
-            ? Date.now() - this.userRemoteAccessRegistrationAt
-            : null,
-        });
-        await this.refreshUserRemoteAccessDevice(userId, undefined, { periodic: true });
-      }
-      if (!tunnelHealthCheckFailed) {
-        await this.reconcileSharedTunnelMappings(tunnelUrl);
-      } else {
-        // The next healthy monitor republishes immediately after recovery.
-        this.sharedAgentRegistrations.clear();
-      }
-    } catch (error) {
-      console.error('❌ [UserRemoteAccess] Heartbeat error:', error);
-      this.logUserTunnelDiagnostics('monitor-error', {
-        error: error instanceof Error ? error.message : String(error),
-      });
-      if (this.isRateLimitedError(error)) {
-        this.setUserTunnelCooldown(2 * 60 * 1000);
-      }
-    } finally {
-      this.userRemoteAccessMonitorRunning = false;
     }
   }
 
@@ -7830,8 +7587,11 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     const developmentOrigin = this.privateEnvironmentOrigin();
-    if (!this.remoteInfraConfig.features.tunnelsEnabled && !developmentOrigin) {
-      throw new Error('User remote access requires tunnel support, which is currently disabled');
+    if (!developmentOrigin) {
+      // Per-device tunnels are retired; the monitor retries the shared relay.
+      this.userRemoteAccessUserId = userId;
+      if (!this.userRemoteAccessHeartbeat) this.startUserRemoteAccessHeartbeat();
+      throw new TunnelError('Shared relay unavailable: ' + (this.sharedRelayFailure ?? 'not connected'), userId);
     }
 
     if (!this.ensureWorkerModeEnabled('user remote access enable')) {
@@ -7867,25 +7627,7 @@ export class RemoteAccessService extends EventEmitter {
       return developmentOrigin;
     }
 
-    // The connector authenticates with this enrollment key. Publish the existing
-    // owner's device before asking for a connector, including first enrollment.
-    if (!managedRuntime) await this.refreshUserRemoteAccessDevice(userId);
-    let tunnelInfo: TunnelInfo;
-    try {
-      tunnelInfo = await this.ensureUserRemoteAccessTunnelInitialized(userId);
-      this.log(`✅ User remote access tunnel available: ${tunnelInfo.url}`);
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      this.log(`❌ Failed to initialize user remote access tunnel: ${errorMessage}`);
-      throw new TunnelError(`Failed to enable user remote access: ${errorMessage}`, userId);
-    }
-    const tunnelUrl = tunnelInfo.url;
-    if (managedRuntime) await this.refreshUserRemoteAccessDevice(userId);
-
-    this.startUserRemoteAccessHeartbeat();
-    this.agentTunnelProvisioningAllowed = true;
-
-    return tunnelUrl;
+    throw new TunnelError('Local development transport is unavailable', userId);
   }
 
   /** Stop this separately installed host without changing the account-wide flag.

@@ -2,7 +2,9 @@ import type { WebSocket as WorkerWebSocket } from '@cloudflare/workers-types';
 import frames, { type RelayBytes } from '../../../../host-setup-shared/src/remote-relay/http-frames.cjs';
 import flow from '../../../../host-setup-shared/src/remote-relay/http-flow.cjs';
 
-const { Kind, frame, headerFrame, readHeaders, validFrame, headerEntries, endToEndHeaders } = frames;
+const {
+  Kind, frame, headerFrame, readHeaders, validFrame, headerEntries, endToEndHeaders, messageFrames, messageAssembler, closeFrame, readClose,
+} = frames;
 const { relaySender } = flow;
 const HEADER_TIMEOUT_MS = 30_000;
 const BODYLESS = new Set([204, 205, 304]);
@@ -146,4 +148,81 @@ export function forwardRelayHttpRequest(request: Request, socket: WorkerWebSocke
 
   void sendRequest().catch(() => close(new Error('Relay request delivery failed')));
   return promise;
+}
+
+const UPGRADE_TIMEOUT_MS = 15_000;
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+/** Carry one upgraded WebSocket over its own relay request socket. */
+export function forwardRelayWebSocket(request: Request, relay: WorkerWebSocket): Promise<Response> {
+  relay.binaryType = 'arraybuffer';
+  relay.accept();
+  const url = new URL(request.url);
+  return new Promise<Response>(resolve => {
+    let settled = false;
+    let client: WorkerWebSocket | undefined;
+    const assemble = messageAssembler();
+    const finish = (response: Response) => { if (!settled) { settled = true; clearTimeout(timer); resolve(response); } };
+    const fail = (status: number) => {
+      try { relay.close(1000, 'Relay WebSocket closed'); } catch { /* Already closed. */ }
+      try { client?.close(1011, 'Device WebSocket closed'); } catch { /* Already closed. */ }
+      finish(new Response(null, { status, headers: { 'Cache-Control': 'no-store' } }));
+    };
+    const timer = setTimeout(() => fail(504), UPGRADE_TIMEOUT_MS);
+    relay.addEventListener('message', event => {
+      try {
+        if (!(event.data instanceof ArrayBuffer)) throw new Error('Invalid relay frame');
+        const bytes = new Uint8Array(event.data);
+        if (!validFrame(bytes)) throw new Error('Invalid relay frame');
+        const kind = bytes[0];
+        if (!client) {
+          if (kind === Kind.cancel) return fail(502);
+          if (kind !== Kind.headers) throw new Error('Unexpected relay frame');
+          const { status, headers } = readHeaders(bytes);
+          if (status !== 101) return fail(typeof status === 'number' && status >= 400 && status <= 599 ? status : 502);
+          const pair = new WebSocketPair();
+          client = pair[1] as unknown as WorkerWebSocket;
+          client.accept();
+          client.addEventListener('message', message => {
+            try {
+              const data = typeof message.data === 'string' ? textEncoder.encode(message.data) : new Uint8Array(message.data as ArrayBuffer);
+              for (const part of messageFrames(data, typeof message.data !== 'string')) relay.send(part);
+            } catch { fail(502); }
+          });
+          client.addEventListener('close', closed => {
+            try { relay.send(closeFrame(closed.code, closed.reason)); } catch { /* Relay already closed. */ }
+            try { relay.close(1000, 'Viewer WebSocket closed'); } catch { /* Already closed. */ }
+          });
+          client.addEventListener('error', () => { try { relay.send(frame(Kind.cancel)); relay.close(1000, 'Viewer WebSocket failed'); } catch { /* Already closed. */ } });
+          const accepted = new Headers();
+          const protocol = (Array.isArray(headers) ? headers : []).find(([name]) => name.toLowerCase() === 'sec-websocket-protocol');
+          if (protocol) accepted.set('sec-websocket-protocol', protocol[1]);
+          finish(new Response(null, { status: 101, webSocket: pair[0], headers: accepted } as ResponseInit));
+          return;
+        }
+        if (kind === Kind.close) {
+          const { code, reason } = readClose(bytes);
+          try { client.close(code, reason); } catch { client.close(1000); }
+          return;
+        }
+        if (kind === Kind.cancel) { client.close(1011, 'Device WebSocket closed'); return; }
+        const message = assemble(bytes);
+        if (message) client.send(message.binary ? message.data : textDecoder.decode(message.data));
+      } catch {
+        fail(502);
+      }
+    });
+    relay.addEventListener('close', () => {
+      if (!client) return fail(502);
+      try { client.close(1011, 'Device relay disconnected'); } catch { /* Already closed. */ }
+    });
+    relay.addEventListener('error', () => fail(502));
+    try {
+      relay.send(headerFrame({
+        method: 'GET', path: url.pathname + url.search, upgrade: 'websocket',
+        headers: endToEndHeaders(headerEntries(request.headers)),
+      }));
+    } catch { fail(502); }
+  });
 }

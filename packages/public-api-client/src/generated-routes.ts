@@ -491,6 +491,13 @@ export interface GeneratedPublicApiRoutes {
   "recipientEmail": string;
   "fingerprint": string;
   "leaveSourceWithoutManager": boolean;
+} | {
+  "action": string;
+  "teamId": string;
+} | {
+  "action": string;
+  "requestId": string;
+  "deviceId": string;
 };
     output: {
   "requestId": string;
@@ -499,6 +506,21 @@ export interface GeneratedPublicApiRoutes {
   "recipientEmail": string;
   "fingerprint": string;
   "status": "pending" | "approved";
+} | {
+  "requestId": string;
+  "deviceId": string;
+  "status": "declined";
+} | {
+  "transfers": {
+  "requestId": string;
+  "deviceId": string;
+  "targetTeamId": string;
+  "targetTeamName": string;
+  "recipientEmail": string;
+  "fingerprint": string;
+  "expiresAt": number;
+  "removesManager": boolean;
+}[];
 };
   };
   '/team/enrollment': {
@@ -1875,7 +1897,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","requestId","sourceTeamId","targetTeamId","deviceId","publicKey","signature","recipientEmail","fingerprint","leaveSourceWithoutManager"],
+    requestBodyKeys: ["action","requestId","sourceTeamId","targetTeamId","deviceId","publicKey","signature","recipientEmail","fingerprint","leaveSourceWithoutManager","teamId"],
   },
   '/team/enrollment': {
     pathTemplate: '/team/enrollment',

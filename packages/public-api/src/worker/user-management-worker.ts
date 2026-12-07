@@ -6838,18 +6838,21 @@ export const createAuthenticatedPublicApiWorkerDependencies = (): {
 });
 
 /** Reuse the device-list's authenticated subject and membership boundary. */
-export const authorizeChatStarScope = async (
+export const authorizeChatStarDevices = async (
   context: Context,
-  choice: { deviceId: string }
-): Promise<boolean> => {
+  deviceIds: readonly string[]
+): Promise<Set<string>> => {
   const c = context as WorkerContext;
   const user = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
-  if (!user?.id) return false;
+  const authorized = new Set<string>();
+  if (!user?.id || !deviceIds.length) return authorized;
   const subject = resolveCurrentDeviceSubject(c, user);
-  const shared = (await getAccountTeamDeviceCatalog(c.env, subject)).devices.find(
-    device => device.deviceId === choice.deviceId
-  );
-  if (shared) return true;
+  const pending = new Set(deviceIds);
+  const shared = (await getAccountTeamDeviceCatalog(c.env, subject)).devices;
+  for (const device of shared) {
+    if (pending.delete(device.deviceId)) authorized.add(device.deviceId);
+  }
+  if (!pending.size) return authorized;
   const personalRaw = await c.env.USER_TUNNELS.get(subject.id, 'text');
   if (personalRaw) {
     let personal: UserTunnelRecord | null = null;
@@ -6858,10 +6861,11 @@ export const authorizeChatStarScope = async (
     } catch {
       /* Fail closed for malformed registration. */
     }
-    const device = personal
-      ? getEnabledDevices(personal).find(entry => entry.deviceId === choice.deviceId)
-      : undefined;
-    if (device && (await enrolledComputerIdentity(c.env, device.deviceId))?.ownerUserId === subject.id) return true;
+    for (const device of personal ? getEnabledDevices(personal) : []) {
+      if (pending.delete(device.deviceId) && (await enrolledComputerIdentity(c.env, device.deviceId))?.ownerUserId === subject.id) {
+        authorized.add(device.deviceId);
+      }
+    }
   }
-  return false;
+  return authorized;
 };
