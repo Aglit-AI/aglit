@@ -102,7 +102,11 @@ import { buildTitleFromMessage } from '../utils/conversationDisplayTitle';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import { deriveQueuedTodoPendingCount } from '../components/chat/dialog/todoPendingCount';
 import { chatPresentationTransitionName } from '../components/chat/multi-chat/chatPresentationTransition';
-import { getRegisteredDeviceStreamId, openRegisteredDeviceStream } from '../components/chat/live-stream/registeredDeviceStreamNavigation';
+import {
+  getRegisteredDeviceStreamId,
+  openRegisteredDeviceStream,
+  returnFromRegisteredDeviceStream,
+} from '../components/chat/live-stream/registeredDeviceStreamNavigation';
 import type { ChatDialogProps } from '../components/chat/dialog/types';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import { ChatModelPicker, saveChatModelSelection } from '../components/chat/shared/ChatModelPicker';
@@ -2794,6 +2798,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
         if (isMobileNativeRuntimeView()) setVmDisplayVisible?.(false);
       }
       setFullscreenLiveStreamId(current => (current === streamId ? null : streamId));
+      // A chat's device thumbnail opened this device view; collapsing returns to that chat.
+      if (fullscreenLiveStreamId === streamId) returnFromRegisteredDeviceStream();
     },
     [fullscreenLiveStreamId, isCompactStreamViewport, concreteRouteSessionId, liveStreams, setVmDisplayVisible]
   );
@@ -4372,33 +4378,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       setAskOncallBusy(false);
     }
   };
-  // Ask Oncall beside the stream always opens an Oncall chat on the right: the project's
-  // fixed Oncall chat on the Projects surface, otherwise one on the selected employee
-  // (as the Tasks page does).
-  const openStreamAskOncall = async () => {
-    if (isProjectsSurface && selectedProjectDirectory) { await openAskOncall(); return; }
-    const oncallEmployeeId = installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId;
-    if (askOncallBusy || !oncallEmployeeId) return;
-    setAskOncallBusy(true);
-    void loadRemoteChatPage().catch(() => {});
-    try {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const result = await Promise.race([
-        runtimeAPI.initSession({ employeeId: oncallEmployeeId, userInitiated: true, autoApproveTools: false, focus: false }),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('The computer didn’t create the Oncall chat within 45 seconds. Try again.')), 45_000);
-        }),
-      ]).finally(() => clearTimeout(timer));
-      const sessionId = result.sessionId?.trim();
-      if (!result.success || !sessionId) throw new Error(result.error || 'Could not open an Oncall chat.');
-      seedAskOncallPhrases(sessionId);
-      openChatViewForSession(sessionId, { mode: 'text', employeeId: oncallEmployeeId, deviceId: effectiveRemoteDeviceId ?? undefined, fullScreen: true });
-    } catch (error) {
-      showError(error instanceof Error ? error.message : 'Could not open an Oncall chat.');
-    } finally {
-      setAskOncallBusy(false);
-    }
-  };
   const handleSubmit = React.useCallback(
     async (draftOverride?: string) => {
       const effectiveDraft = typeof draftOverride === 'string' ? draftOverride : draft;
@@ -5168,6 +5147,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     // Ask Oncall / Chat / Collapse Chats buttons sit next to the stream's expand button.
     !rightChatPanelOpen;
   // Shown over any visible stream on the desktop layout, with or without a chat expanded.
+  // Not in full screen: there the dock holds the desktop actions.
   const showStreamChatWorkspaceActions =
     hasVisibleStreamSurface && !fullscreenLiveStreamId && !isRemoteLaunchedDesktopView;
   React.useEffect(() => {
@@ -5597,6 +5577,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                         } else {
                           handleCloseEmbeddedLiveStream();
                         }
+                        returnFromRegisteredDeviceStream();
                       }}
                       onOpenStream={handleOpenStreamFromStage}
                       onOpenComputer={handleOpenComputerFromStreamStage}
@@ -5631,7 +5612,10 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                   <StreamChatWorkspaceActions
                     employeeId={installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId}
                     deviceId={effectiveRemoteDeviceId ?? null}
-                    onAskOncall={() => { void openStreamAskOncall(); }}
+                    // The new chat page has its own composer: Chat only while a chat is expanded.
+                    showChat={isProjectsSurface || rightChatPanelOpen}
+                    // Ask Oncall belongs to the Projects and Tasks pages, never the new chat page.
+                    onAskOncall={isProjectsSurface && selectedProjectDirectory ? () => { void openAskOncall(); } : undefined}
                     askingOncall={askOncallBusy}
                   />
                 ) : null}
