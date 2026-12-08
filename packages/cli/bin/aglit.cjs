@@ -79,14 +79,13 @@ async function main() {
   const { deviceCommand, isDeviceCommand } = require('../src/devices.cjs');
   const deviceManagement = isDeviceCommand(command);
   if (installation.miniComputer && !deviceManagement && !['install','status','update','updates','init','access-status',
-    'access-enable','access-disable','access-codes','teams','team-enroll','team-transfer-request','team-transfer-finish'].includes(command))
+    'access-enable','access-disable','access-codes','teams','team-enroll'].includes(command))
     throw Error('This command is not available on a VM computer');
   if (installation.miniComputer && command === 'init' &&
       Object.keys(values).some(key => !['account','server','auth-provider','anywhere-access','keep-team','json','environment'].includes(key)))
     throw Error('VM setup accepts account and Anywhere Access options. Use aglit vm VM_ID init on the host for guest installation and permissions.');
   const options = {
     ...require('../src/management.cjs').options,
-    'team-transfer-request': ['source-team','team','json'], 'team-transfer-finish': ['team','json'],
     'devices-discover': ['json'], 'devices-attached': ['json'], 'devices-interfaces': ['json'],
     'devices-attach': ['json'], 'devices-detach': ['json'], 'devices-register': ['file','app','window','key','name','kind','json'],
     'devices-verify': ['challenge','code','json'],
@@ -105,7 +104,7 @@ async function main() {
   if (values['allow-ssh'] !== undefined) throw Error('SSH follows Anywhere Access. Remove --allow-ssh and change Anywhere Access in local user settings.');
   if (command === 'ssh' && ['on','off'].includes(email)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
   if (command === 'ssh' && (!email || (['on','off','status','list'].includes(email) ? values.fingerprint || values.command || ['smb-port','smb-share','smb-user','smb-project'].some(key => values[key] !== undefined) : !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) || values.json))) throw Error('Use aglit ssh status|list or aglit ssh DEVICE_ID [--command COMMAND].');
-  if (installation.development && !management && !deviceManagement && !['devices-verify','desktop-capture','desktop-status','desktop-setup','codex','projects-mount','projects-list','projects-register','projects-rename','projects-remove','account-server','ssh','devices-list','models','status','init','models-accounts','ui','browser','teams','team-enroll','team-transfer-request','team-transfer-finish','console','pipelines','pipelines-list','pipelines-init','access-codes'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
+  if (installation.development && !management && !deviceManagement && !['devices-verify','desktop-capture','desktop-status','desktop-setup','codex','projects-mount','projects-list','projects-register','projects-rename','projects-remove','account-server','ssh','devices-list','models','status','init','models-accounts','ui','browser','teams','team-enroll','console','pipelines','pipelines-list','pipelines-init','access-codes'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
   if (command === 'projects-rename' && !values.name) throw Error('Provide --name for the project');
   if (command === 'browser' && !['setup','status'].includes(email)) throw Error('Use aglit browser setup|status');
   if (command === 'updates' && email !== 'status') throw Error('Use aglit updates status');
@@ -400,10 +399,6 @@ async function main() {
   if (command === 'rename') {
     if (!values.name) throw Error('Provide --name to rename this computer');
     ui.result(await control('configure', { name: values.name })); ui.finish('Computer renamed'); return;
-  }
-  if (command.startsWith('team-transfer-')) {
-    await require('../src/setup-team.cjs').transferComputer(command, values, control, ui);
-    return;
   }
   if (command === 'team-enroll') {
     if (!values.team) throw Error('Provide --team TEAM_ID. Run once to request one code, then provide --codes-file with one computer ID and its code.');

@@ -1,4 +1,4 @@
-import { createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { shell } from 'electron';
 import { container } from 'tsyringe';
 import { openRemoteBootstrapEnvelope } from '@aglit-ai/crypto/remote-bootstrap-envelope';
@@ -67,10 +67,6 @@ export function createComputerAccountControl(deps: {
     if (route === '/team/enrollment' && response.status === 503) {
       const failure = await response.json().catch(() => null) as {error?: unknown} | null;
       if (failure?.error === noApprovalDevicesMessage) throw Error(noApprovalDevicesMessage);
-    }
-    if (route === '/team/computer-transfer' && [400, 403, 409, 503].includes(response.status)) {
-      const issue = await response.json().catch(() => null) as { error?: unknown } | null;
-      if (typeof issue?.error === 'string' && issue.error.length <= 256) throw Error(issue.error);
     }
     if (!response.ok) throw new Error(`Account/team request denied (${response.status})`);
     return response.json();
@@ -228,31 +224,13 @@ export function createComputerAccountControl(deps: {
         return { opened: true, url: `${getAppBaseUrl()}/?settings=teams` };
       }
       case 'teams': return teams().list();
-      case 'team-transfer-request': {
-        const actor = await account();
-        const deviceId = (await settings.getSettings()).remoteAccessDeviceId;
-        if (!deviceId) throw Error('This computer has no existing enrollment to transfer');
-        const { sourceTeamId, targetTeamId } = input;
-        const requestId = randomUUID();
-        const { key, publicKey } = await readRemoteDeviceIdentity(storage.userDataPath);
-        const challenge = JSON.stringify(['aglit-computer-transfer:v1', requestId, deviceId, sourceTeamId, targetTeamId, actor.userId]);
-        const signature = sign('RSA-SHA256', Buffer.from(challenge), key).toString('base64');
-        return publicRequest('/team/computer-transfer',
-          { action: 'request', requestId, deviceId, sourceTeamId, targetTeamId, publicKey, signature }, 'POST', actor.userId);
-      }
-      case 'team-transfer-approve': {
-        const { requestId, deviceId, recipientEmail, fingerprint, leaveSourceWithoutManager } = input;
-        return publicRequest('/team/computer-transfer', {
-          action: 'approve', requestId, deviceId, recipientEmail, fingerprint, leaveSourceWithoutManager: leaveSourceWithoutManager === 'true',
-        }, 'POST');
-      }
       case 'register-team': {
         const actor = await account();
         const config = await settings.getSettings();
         if (actor.email !== input.accountEmail || config.remoteAccessDeviceId !== input.deviceId || !config.enableAnywhereAccess)
           throw Error('The setup account or computer changed. Rerun aglit init to choose its team.');
         const client = teams(actor.userId);
-        const { teams: list, partial, humanSession } = await client.list();
+        const { teams: list, partial } = await client.list();
         const assigned = list.filter(team => team.agents.some(agent => agent.deviceId === input.deviceId));
         const [source] = assigned;
         const target = list.find(team => input.teamId === 'personal'
@@ -260,35 +238,15 @@ export function createComputerAccountControl(deps: {
           : team.teamId === input.teamId);
         if (partial || assigned.length !== 1 || !source || !target)
           throw Error('Could not verify the computer’s current team. Rerun aglit init to retry.');
-        if (source.teamId !== target.teamId) {
-          if (!humanSession) throw Error('Sign in on your own device and move this computer in Teams.');
-          if (!source.canManageDevices || !target.canManageDevices)
-            throw Error('Current team administrator access is required to move this computer.');
-          if (input.sourceTeamId && source.teamId !== input.sourceTeamId)
-            throw Error('The computer changed teams during setup. Rerun aglit init to review its registration.');
-          const moved = await client.update({ action: 'move_device', sourceTeamId: source.teamId, teamId: target.teamId, deviceId: input.deviceId });
-          if (moved.teamId !== target.teamId || !moved.agents.some(agent => agent.deviceId === input.deviceId))
-            throw Error('Team registration could not be confirmed. Rerun aglit init to check the assignment.');
-        }
+        // The computer signs in with its device identity; moving it between teams is a
+        // human team action that starts in Teams on the web.
+        if (source.teamId !== target.teamId)
+          throw Error('This computer is in ' + source.teamName + '. Move it to ' + target.teamName + ' in Teams on the web, then rerun aglit init.');
         if ((await account()).userId !== actor.userId) throw Error('The setup account changed during team registration.');
         await storage.put('computer-use', 'team', { teamId: target.teamId, accountUserId: actor.userId });
         return { teamId: target.teamId, teamName: target.teamName };
       }
-      case 'setup-team': {
-        const actor = await account();
-        const { createAccountTeam } = await import('../api/src/services/remote/account-team-setup');
-        const signature = JSON.stringify([actor.userId, input]);
-        const pending = await storage.get<{ signature: string; requestId: string }>('computer-use', 'pending-team-setup');
-        const requestId = pending?.signature === signature ? pending.requestId : randomUUID();
-        await storage.put('computer-use', 'pending-team-setup', { signature, requestId });
-        const team = await createAccountTeam(storage, settings, { name: input.name,
-          teamId: input.teamId, requestId }, body => publicRequest('/team/setup', body, 'POST')) as { teamId: string };
-        await storage.put('computer-use', 'team', { teamId: team.teamId, accountUserId: actor.userId });
-        await storage.delete('computer-use', 'pending-team-setup');
-        return { ...team, managementUrl: `${getAppBaseUrl()}/?settings=teams` };
-      }
       case 'enroll-team': return enrollTeam(input);
-      case 'invite': return teams().invite(input.teamId, input.email);
       default: throw new Error('Unsupported computer account command');
     }
   }

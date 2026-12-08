@@ -756,33 +756,11 @@ Desktop streams are watch-only for Delegators and Viewers. Sending follow-up
 messages and using desktop input or terminal controls require Operator or
 Admin access.
 
-### Transfer a computer to another owner
+### Move a computer to another team
 
-Use the original computer and the current owners of both teams. Sign the
-source owner out on that computer to revoke its old access, then sign in as the
-destination owner. Request the transfer from that computer.
-
-```sh
-aglit teams transfer request --source-team SOURCE_TEAM_ID --team DESTINATION_TEAM_ID
-```
-
-The source owner signs in to Aglit in their personal browser, opens **Teams**,
-and selects the source team. The pending transfer appears on that computer's
-row in **Members**, with **Approve** and **Decline**. Compare the destination
-owner email and key fingerprint on the row with the CLI receipt on the original
-computer before approving. If the computer manages the source team, the row
-warns that approving leaves that team without a manager.
-
-Then finish from the original computer.
-
-```sh
-aglit teams transfer finish --team DESTINATION_TEAM_ID
-```
-
-The transfer
-keeps the original computer ID and leaves each team's membership and history in
-its original team. The request is valid for 30 minutes. Finish reports whether
-the computer's remote connection is available.
+Computers move between teams in **Teams** on the web, not in the CLI. Open the
+destination team, choose **Transfer**, and pick the computer. The computer keeps
+its ID, and each team keeps its own membership and history.
 
 ### Repos
 

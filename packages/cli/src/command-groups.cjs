@@ -37,16 +37,11 @@ function commandGroups(positionals) {
   if (['team', 'invite'].includes(group)) throw Error(teamManagementMessage);
   if (['start', 'providers'].includes(group)) throw Error('Use aglit ui, aglit models, or aglit teams. Run aglit --help.');
   if (group === 'teams') {
-    if (['init', 'assign', 'invite'].includes(action)) throw Error(teamManagementMessage);
-    if (action === 'transfer') {
-      const step = argument;
-      if (step === 'approve') throw Error(teamManagementMessage);
-      if (positionals.length === 3 && ['request', 'finish'].includes(step)) return ['team-transfer-' + step];
-      throw Error('Use aglit teams transfer request or finish.');
-    }
+    // Team management, including moving computers between teams, starts in Teams on the web.
+    if (['init', 'assign', 'invite', 'transfer'].includes(action)) throw Error(teamManagementMessage);
     if (action === 'list' && positionals.length === 2) return ['teams'];
     if (action === 'enroll' && positionals.length === 2) return ['team-enroll'];
-    throw Error('Use aglit teams list, teams enroll, or teams transfer request|finish.');
+    throw Error('Use aglit teams list or teams enroll.');
   }
   if (group === 'repos') {
     if (action === 'list' && positionals.length === 2) return ['projects-list'];
