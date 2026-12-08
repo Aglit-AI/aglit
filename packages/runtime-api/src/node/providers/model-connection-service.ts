@@ -461,7 +461,7 @@ export class ModelConnectionService {
     return { object:'list', ...(this.accountLabel()?{name:this.accountLabel()}:{}),
       accounts:serving.map(connection=>this.accountView(connection)), data:[...data.values()] };
   }
-  async dispatch(body: ModelResponseRequest, signal: AbortSignal, serving = false): Promise<ModelDispatch> {
+  async dispatch(body: ModelResponseRequest, signal: AbortSignal, serving = false, rotations = 0): Promise<ModelDispatch> {
     if (body.connection_id?.startsWith('account:')) {
       // Resolve before dispatch, never replay a request after inference starts.
       const account = (await this.snapshot(body.model, { connectionId: body.connection_id })).connections.find(value => value.id === body.connection_id);
@@ -469,7 +469,8 @@ export class ModelConnectionService {
       // An unavailable account rotates through the normal selection for this model.
       if (!account?.available || !account.routing_connection_id) {
         const { connection_id: _unavailable, ...rotated } = body;
-        return this.dispatch(rotated as ModelResponseRequest, signal);
+        if (rotations >= 3) throw unavailable();
+        return this.dispatch(rotated as ModelResponseRequest, signal, false, rotations + 1);
       }
       return this.dispatch({...body,connection_id:account.routing_connection_id},signal);
     }
@@ -490,6 +491,9 @@ export class ModelConnectionService {
     const { connection_id: _, ...request } = body;
     await this.deps.assertOwner(); if (signal.aborted) throw unavailable();
     const own = local.find(value => value.id === selection.connection_id);
+    // Rotated to another account on this computer: dispatch it through its own route.
+    if (!own && rotations < 3 && selection.connection_id !== chosen && /^(?:local|account):/.test(selection.connection_id ?? ''))
+      return this.dispatch({ ...body, connection_id: selection.connection_id! }, signal, serving, rotations + 1);
     if (own) {
       if (serving) {
         await this.assertPublished(body.model, own.id);
