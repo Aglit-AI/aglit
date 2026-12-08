@@ -25,6 +25,7 @@ import {
   Plug,
   Search,
   Sparkles,
+  Star,
 } from 'lucide-react';
 
 import { getRemoteRuntime } from '../config/remote-runtime';
@@ -1922,11 +1923,26 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const renderStar = (
     summary: P1ChatConversationSummary,
     displayTitle: string,
-    overlay = false
+    overlay = false,
+    indicatorOnly = false
   ) => {
     const ref = starRefFor(summary);
     if (!isRemoteWorkspaceContext || !ref) return null;
     const starred = stars.ready && isChatStarred(summary, ref, stars.choices);
+    // In the Starred section the star only marks the chat; a click there opens
+    // the chat and never unstars it. Unstar from the chat's row or header.
+    if (indicatorOnly) {
+      return (
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none flex shrink-0 text-amber-600 ${overlay ? 'absolute right-0 top-0 z-10 items-start justify-end p-1' : 'h-6 w-6 items-center justify-center'}`}
+        >
+          <span className={overlay ? 'flex h-6 w-6 items-center justify-center rounded-full bg-white/95 shadow-sm' : undefined}>
+            <Star size={14} fill="currentColor" />
+          </span>
+        </span>
+      );
+    }
     return (
       <ChatStarButton
         title={displayTitle}
@@ -2526,7 +2542,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       },
                       <MessageCircle size={16} />
                     )}
-                    {renderStar(summary, displayTitle)}
+                    {renderStar(summary, displayTitle, false, true)}
                   </div>
                 );
               })}
@@ -2968,7 +2984,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       </span>
                     </>
                   )}
-                  {renderStar(summary, displayTitle, true)}
+                  {renderStar(summary, displayTitle, true, true)}
                 </div>
               );
             })}
