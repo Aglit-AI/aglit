@@ -53,18 +53,23 @@ export async function createCodexRuntimeTools(employeeId: string, sessionId: str
   // This identity comes only from the provider route's validated durable launch,
   // never the mutable session projection or a model-supplied tool argument.
   const runtime = new DurableTaskRuntimeStore(container.resolve<FileStorageManager>('StorageManager'));
-  const admitted = taskRunIdentity ? await runtime.get(taskRunIdentity.runId) : null;
-  if (taskRunIdentity && (!admitted || admitted.taskId !== taskRunIdentity.taskId ||
-      admitted.ownerId !== taskRunIdentity.ownerId || admitted.sessionId !== sessionId || !admitted.ownerId ||
-      !['starting','running'].includes(admitted.state)))
+  const recorded = taskRunIdentity ? await runtime.get(taskRunIdentity.runId) : null;
+  if (taskRunIdentity && recorded && (recorded.taskId !== taskRunIdentity.taskId ||
+      recorded.ownerId !== taskRunIdentity.ownerId || recorded.sessionId !== sessionId || !recorded.ownerId))
     throw Error('Current native task invocation required');
+  // A run that ended (a restart, pause or completion) no longer lends its task scope.
+  // The chat still opens as an ordinary chat in its session: refusing the whole launch
+  // left task chats unable to use any tool after a Desktop restart (Milly EFTO-1207,
+  // Miki, 2026-12-08). Task-run-only actions, such as Pipeline reports, stay refused.
+  const admitted = recorded && ['starting','running'].includes(recorded.state) ? recorded : null;
+  if (taskRunIdentity && !admitted)
+    console.warn('[CodexRuntimeTools] Task run ' + taskRunIdentity.runId + ' is ' + (recorded?.state ?? 'missing') +
+      '; session ' + sessionId + ' opens without its task scope');
   const taskBinding = admitted?.ownerId ? Object.freeze({taskId:admitted.taskId,
     taskRunId:admitted.id,taskRunOwnerId:admitted.ownerId}) : undefined;
   const nativeTaskContext = taskBinding ? Object.freeze({employeeId,sessionId,...taskBinding}) : undefined;
-  const nativeToolContext = Object.freeze({
-    caller: Object.freeze({ employeeId, sessionId }),
-    taskRun: nativeTaskContext,
-  });
+  const callerContext = Object.freeze({ caller: Object.freeze({ employeeId, sessionId }), taskRun: undefined });
+  const nativeToolContext = Object.freeze({ ...callerContext, taskRun: nativeTaskContext });
 
   const agent = await container.resolve(EmployeeManagementService).getAgent(employeeId);
   if (!agent) throw new Error('Configured runtime agent required');
@@ -116,13 +121,16 @@ export async function createCodexRuntimeTools(employeeId: string, sessionId: str
       return dispatchToolCall(definitions, 'aglit', name, args, signal ?? new AbortController().signal, async (args, signal) => {
         // This is the same in-process controller as Desktop IPC. It retains generated
         // input validation, approvals, timeline projection and native execution.
+        let context: typeof nativeToolContext = nativeToolContext;
         if (taskBinding) {
           const current = await runtime.get(taskBinding.taskRunId);
-          if (!current || current.taskId !== taskBinding.taskId || current.sessionId !== sessionId ||
-              current.ownerId !== taskBinding.taskRunOwnerId || !['starting','running'].includes(current.state))
+          if (current && (current.taskId !== taskBinding.taskId || current.sessionId !== sessionId ||
+              current.ownerId !== taskBinding.taskRunOwnerId))
             throw Error('Current native task invocation required');
+          // The run ended while this process was alive: keep the chat working without its task scope.
+          if (!current || !['starting','running'].includes(current.state)) context = callerContext;
         }
-        const response = await nativeToolExecutions.run(nativeToolContext, () => BaseRouter.handleApiRequest({
+        const response = await nativeToolExecutions.run(context, () => BaseRouter.handleApiRequest({
           method: 'POST', path: `/agents/${encodeURIComponent(employeeId)}/tools/execute`,
           body: { jsonrpc: '2.0', id: callId, method: 'tools/call', params: { name, arguments: args },
             _meta: { sessionId, conversationSessionId: sessionId, sessionPath,
