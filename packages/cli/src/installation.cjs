@@ -566,7 +566,8 @@ function runtimePorts() {
   fs.writeFileSync(file, JSON.stringify(ports) + '\n', {flag:'wx',mode:0o600});
   return ports;
 }
-function start({watchStartup = true} = {}) {
+function start({watchStartup = true, preparedRuntime, onTiming = () => {}} = {}) {
+  onTiming('startEntered');
   if (development) throw Error('Start the source runtime with scripts/dev/run-computer-use.cjs before invoking this CLI');
   if (fs.existsSync(path.join(root, 'uninstalling.json'))) throw Error('Computer Use is uninstalling. Run aglit uninstall to finish cleanup.');
   if (process.platform === 'win32') run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
@@ -579,7 +580,9 @@ function start({watchStartup = true} = {}) {
     ';if($foreign.Count){throw ("$($foreign.Count) item(s) in Aglit\u0027s folder are not owned by "+$sid.Translate([Security.Principal.NTAccount]).Value+", so Aglit cannot start. An elevated shell (Windows OpenSSH sessions are elevated) wrote them. From an elevated shell run: icacls `""+$env:AGLIT_PRIVATE_ROOT+"`" /setowner `""+$sid.Translate([Security.Principal.NTAccount]).Value+"`" /T /C /Q  First items: "+(($foreign|Select-Object -First 5) -join \u0027; \u0027))}'],
     { env: { ...process.env, AGLIT_PRIVATE_ROOT: root, AGLIT_PRIVATE_PROFILE: profile } });
   const installed = readInstallation();
-  verifyRuntime(installed.executable, installed, {allowLegacyInstalled: true});
+  if (preparedRuntime) require('./runtime-preparation.cjs').consume(preparedRuntime, installed.executable, installed);
+  else { verifyRuntime(installed.executable, installed, {allowLegacyInstalled: true}); onTiming('codesignDone'); }
+  onTiming('identityChecked');
   // Desktop requires a protected profile DACL for native scheduler custody.
   if (process.platform === 'win32' && !miniComputer) {
     privateDirectory(profile, {protectInherited: true});
@@ -620,6 +623,7 @@ function start({watchStartup = true} = {}) {
     const existing = watchdog?.findRuntime(installed.executable);
     if (existing) {
       if (watchStartup) watchdog.arm(existing);
+      onTiming('pidFound');
       return {pid: existing.pid};
     }
     run('/usr/bin/open', ['-n', '-g', '-a', bundle,
@@ -628,6 +632,7 @@ function start({watchStartup = true} = {}) {
       ...(env.PATH ? ['--env', 'PATH=' + env.PATH] : []),
       '--stdout', path.join(root, 'runtime.log'), '--stderr', path.join(root, 'runtime.log'),
       '--args', ...launchArguments], { env });
+    onTiming('openReturned');
     // Launch Services owns TCC attribution, but open's PID is not the app PID.
     // Bind the result to the exact installed executable and current OS user.
     const deadline = Date.now() + 10000;
@@ -636,6 +641,7 @@ function start({watchStartup = true} = {}) {
         const occurrence = watchdog.findRuntime(installed.executable);
         if (occurrence) {
           if (watchStartup) watchdog.arm(occurrence);
+          onTiming('pidFound');
           return {pid: occurrence.pid};
         }
         execFileSync('/bin/sleep', ['0.1'], {timeout: 1000});
@@ -647,7 +653,7 @@ function start({watchStartup = true} = {}) {
         return row && Number(row[2]) === process.getuid() && row[3].trim() === installed.executable + ' ' + launchArguments.join(' ') ? [Number(row[1])] : [];
       });
       if (matches.length > 1) throw Error('Multiple installed Desktop processes; activation remains pending');
-      if (matches.length === 1) return { pid: matches[0] };
+      if (matches.length === 1) { onTiming('pidFound'); return { pid: matches[0] }; }
       execFileSync('/bin/sleep', ['0.1'], {timeout: 1000});
     } while (Date.now() < deadline);
     throw Error('Launch Services did not expose the installed Desktop process; activation remains pending');
@@ -656,6 +662,7 @@ function start({watchStartup = true} = {}) {
   child.on('error', error => { process.stderr.write(`Computer Use failed to start: ${error.message}\n`); });
   child.unref(); fs.closeSync(log);
   if (!Number.isSafeInteger(child.pid)) throw Error('Desktop process did not start');
+  onTiming('openReturned'); onTiming('pidFound');
   return { pid: child.pid };
 }
 // `Aglit Computer Use/native-devices` holds every environment's native
