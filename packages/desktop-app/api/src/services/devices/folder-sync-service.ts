@@ -2,7 +2,6 @@ import { stat } from 'node:fs/promises';
 import { publishDeviceChange } from '../core/device-change-bus';
 import { AglitProjectDrive } from './aglit-project-drive.cjs';
 import { ensureAglitDrive } from './aglit-drive-discovery.cjs';
-import { managementRecords } from './folder-sync-management.cjs';
 import { AccountFolderSync } from './account-folder-sync';
 import { container } from 'tsyringe';
 import type { RuntimeApi } from '@aglit-ai/types';
@@ -95,24 +94,12 @@ export class FolderSyncService {
     await this.account.configure(scope,folders,teamId);
   }
   async list(scope: FolderSyncScope, teamId?: string): Promise<RuntimeApi.FolderSyncSettings> {
-    const records = managementRecords(await this.engine.records(), scope, teamId);
-    const folders: RuntimeApi.FolderSyncFolderView[] = [];
-    const fingerprint = records.length ? (await readRemoteDeviceIdentity(this.storage.userDataPath)).fingerprint : undefined;
-    const seen = new Set<string>();
-    for (const record of records) {
-      const key = JSON.stringify(record.scope);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const visible = records.filter(candidate => JSON.stringify(candidate.scope) === key);
-      for (const folder of await this.engine.list(record.scope)) {
-        if (!visible.some(candidate => candidate.folder.id === folder.id &&
-            candidate.folder.account_group_id === folder.account_group_id && candidate.folder.team_id === folder.team_id)) continue;
-        folders.push({...folder, ...(fingerprint ? {connection: {
-          device_id:record.scope.deviceId, employee_id:record.scope.employeeId,
-          folder_id:folder.id, identity_fingerprint:fingerprint,
-        }} : {})});
-      }
-    }
+    const visible = (await this.engine.list(scope)).filter(folder => folder.team_id === teamId);
+    const fingerprint = visible.length ? (await readRemoteDeviceIdentity(this.storage.userDataPath)).fingerprint : undefined;
+    const folders = visible.map(folder => ({ ...folder, ...(fingerprint ? { connection: {
+      device_id: scope.deviceId, employee_id: scope.employeeId,
+      folder_id: folder.id, identity_fingerprint: fingerprint,
+    }} : {}) }));
     const sources = folders.filter(folder => folder.role === 'share').map(folder => folder.local_path);
     const hiddenPaths = await nativeHiddenProjectPaths(sources);
     const projectViews = await Promise.all(folders.map(async folder => {

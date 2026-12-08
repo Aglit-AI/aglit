@@ -184,7 +184,11 @@ class ProjectShareRegistry {
   }
   async list(scope) {
     await this.authorize(scope);
-    const records=(await this.records()).filter(r=>r.employeeId===scope.employeeId&&r.scope.ownerId===scope.ownerId&&r.scope.employeeId===scope.employeeId);
+    await this.layout?.initialize(this.profile);
+    const keys = (await this.registeredFolders()).filter(key => key.employeeId === scope.employeeId);
+    const registered = await Promise.all(keys.map(key => this.readRegisteredFolder(key, this.locations(key.employeeId, key.folderId))));
+    const records = registered.filter(record => record.scope.ownerId === scope.ownerId &&
+      record.scope.deviceId === scope.deviceId && record.scope.employeeId === scope.employeeId);
     return records.map(record => {
       const location = this.locations(scope.employeeId,record.folder.id);
       const supported = this.usesProjectShare(record);

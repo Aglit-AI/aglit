@@ -4,7 +4,8 @@ import { getRuntimeAPI } from '../../../api/runtime-api';
 import { p1_employeeTools } from '../../../generated/tool-client';
 import { useNativeLocalDeviceId } from '../../../hooks/useNativeLocalDeviceId';
 import { selectEmployeeDeviceInventory } from '../../aglit/employee-device-menu.model';
-import { AssignedDevicePicker, AssignedDevicePreview } from './AssignedDevicePicker';
+import { AssignedDevicePicker } from './AssignedDevicePicker';
+import { AssignedDeviceIcon } from './CurrentDevicePill';
 import { composerDeviceState, type ComposerInventory } from './composerDeviceState';
 
 const loading: ComposerInventory = { status: 'loading' };
@@ -78,15 +79,12 @@ function ScopedComposerDeviceSelector({ employeeId, deviceId, localTransport, on
     notice={notice}
     onRetry={refresh}
     pending={state.status === 'loading'}
-    showDevicePreviews
   >
     {state.status === 'device' ? <>
-      <AssignedDevicePreview key={state.selected.deviceId} device={state.selected} />
+      <AssignedDeviceIcon src={state.selected.icon} className="h-3.5 w-3.5" />
       <span className="min-w-0 max-w-44">
         <span className="block truncate">{state.selected.displayName}</span>
-        <span className="block truncate text-[10px] text-neutral-500">
-          {[state.selected.platform, state.isCurrent ? 'Current device' : null].filter(Boolean).join(' · ')}
-        </span>
+        {state.isCurrent && <span className="block truncate text-[10px] text-neutral-500">Current device</span>}
       </span>
     </> : <span className="min-w-0 max-w-56">
       <span className="block">{state.status === 'loading' ? 'Loading computers…' : state.status === 'error' ? 'Could not load computers' : 'No computers found'}</span>
