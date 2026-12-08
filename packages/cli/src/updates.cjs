@@ -702,7 +702,7 @@ async function recoverActivation(ownedLock = false) {
       if (!cancelled) do {
         try { const value = await control(config, 'status'); if (continuity(value, tx.original, tx.runtime) && (!launched || launchedOccurrence(value.pid, launched))) { measured = value; break; } }
         catch { /* Account/provider restore may still be in flight. */ }
-        await delay(1000);
+        await delay(250);
       } while (Date.now() < deadline && !runtimeStopped(current));
       if (measured) {
         if (fs.existsSync(holdFile)) { await acceptCandidate(config, measured.pid, tx.runtime, tx.original); }
@@ -936,7 +936,7 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
       cancelled(); launched = installation.start({preparedRuntime, onTiming: timing.mark});
       const deadline = Date.now() + 120000;
       do {
-        await delay(1000);
+        await delay(250);
         try { const current = await control(config, 'status');
           if (current?.version === runtime.version && launchedOccurrence(current.pid, launched)) timing.mark('firstStatusAnswer');
           if (continuity(current, original, runtime) && launchedOccurrence(current.pid, launched)) { replacement = current; break; }
