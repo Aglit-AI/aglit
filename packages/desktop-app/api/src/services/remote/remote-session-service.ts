@@ -433,7 +433,7 @@ export class RemoteSessionService {
     // Bound how many concurrent clients one enrolled key keeps: the least recently
     // used beyond the limit end, never the client that is signing in now.
     otherClientSessions
-      .sort((a, b) => Date.parse(b.lastAccessedAt) - Date.parse(a.lastAccessedAt))
+      .sort((a, b) => (Date.parse(b.lastAccessedAt ?? '') || 0) - (Date.parse(a.lastAccessedAt ?? '') || 0))
       .slice(MAX_CONCURRENT_CLIENT_SESSIONS_PER_SIGNING_KEY - 1)
       .forEach(session => this.markSessionRevoked(session, 'client_session_limit'));
 
