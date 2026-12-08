@@ -47,7 +47,7 @@
     "webAuthenticationProxy",
     "userScripts"
   ],
-  "version": "1.2.77",
+  "version": "1.2.78",
   "web_accessible_resources": [
     {
       "matches": [
