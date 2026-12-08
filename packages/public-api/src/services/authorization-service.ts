@@ -47,6 +47,29 @@ export interface AuthSession {
   passkeyVerifiedAt?: string;
   sessionGeneration?: string;
   principal?: SessionPrincipal;
+  /** Set on a browser copy minted by session transfer; names the session it came from. */
+  handoffFrom?: string;
+}
+
+/** Why a session stopped working. Stored in its revoke marker and returned on 401. */
+export type SessionRevocationReason =
+  | 'signed_out'
+  | 'signed_out_from_another_session'
+  | 'account_deleted'
+  | 'unspecified';
+
+const SESSION_REJECTION_MESSAGES: Record<string, string> = {
+  signed_out: 'This sign-in was signed out with Sign out (on this device, or in a browser that was given this sign-in).',
+  signed_out_from_another_session: 'This sign-in was signed out from another session\'s Sessions list.',
+  account_deleted: 'The account was deleted.',
+  unspecified: 'This sign-in was revoked.',
+  session_signature_invalid: 'The account server no longer accepts this sign-in (its signing key changed).',
+  session_not_registered: 'The account server no longer has this sign-in (its data was restored or reset).',
+  session_policy_rejected: 'Your account signed out other sessions or requires verification again.',
+};
+
+export function describeSessionRejection(reason: string): string {
+  return 'Signed out because: ' + (SESSION_REJECTION_MESSAGES[reason] ?? SESSION_REJECTION_MESSAGES.unspecified);
 }
 
 export interface SessionTokenRecord {
@@ -1783,9 +1806,56 @@ export class AuthorizationService {
   }
 
   /**
-   * Invalidate a session (logout)
+   * A browser handed a sign-in by an app (`aglit console`, mobile web views) gets
+   * its own session. It must never carry the app's session id: signing out in
+   * that browser would revoke the app's sign-in on its computer.
    */
-  async invalidateSession(sessionId: string): Promise<boolean> {
+  async createBrowserHandoffSession(parent: AuthSession): Promise<AuthSession> {
+    if (parent.handoffFrom) return parent;
+    const child = await this.createSession({ id: parent.userId, email: parent.email } as User, {
+      persistentNative: parent.sessionId.startsWith(NATIVE_SESSION_ID_PREFIX),
+      principal: parent.principal,
+    });
+    child.passkeyVersion = parent.passkeyVersion;
+    child.passkeyVerifiedAt = parent.passkeyVerifiedAt;
+    child.handoffFrom = parent.sessionId;
+    console.log('✅ [AuthService] Browser handoff session:', {
+      sessionId: child.sessionId.substring(0, 8) + '...',
+      from: parent.sessionId.substring(0, 8) + '...',
+    });
+    return child;
+  }
+
+  /** Why validateSession returned null for this token, for the 401 body and logs. */
+  async explainSessionRejection(token: string): Promise<{ reason: string; message: string; at?: string }> {
+    const result = (reason: string, at?: string) => ({ reason, message: describeSessionRejection(reason), ...(at ? { at } : {}) });
+    const signed = this.verifySignedSession(token);
+    if (!signed) return result('session_signature_invalid');
+    const id = this.canonicalSessionId(signed.sessionId);
+    try {
+      const marker = await this.sessions.get(SESSION_REVOKE_PREFIX + id, 'text');
+      if (marker) {
+        let recorded: { reason?: string; at?: string } = {};
+        try { recorded = JSON.parse(marker); } catch { /* legacy '1' marker */ }
+        return result(recorded.reason && SESSION_REJECTION_MESSAGES[recorded.reason] ? recorded.reason : 'unspecified', recorded.at);
+      }
+      if (this.passkeyEnv?.SESSION_AUTHORITY
+        ? !(await readAccountSession(this.passkeyEnv.SESSION_AUTHORITY, id))
+        : id.startsWith(NATIVE_SESSION_ID_PREFIX) && !(await this.sessions.get(NATIVE_SESSION_REGISTRATION_PREFIX + id, 'text')))
+        return result('session_not_registered');
+    } catch { /* fall through to the policy reason */ }
+    return result('session_policy_rejected');
+  }
+
+  /**
+   * Invalidate a session (logout). Every caller names why; the reason is kept in
+   * the revoke marker so the signed-out device can show it.
+   */
+  async invalidateSession(
+    sessionId: string,
+    reason: SessionRevocationReason = 'unspecified',
+    context: { by?: string } = {}
+  ): Promise<boolean> {
     if (!sessionId) {
       return false;
     }
@@ -1804,22 +1874,24 @@ export class AuthorizationService {
       });
       await writeSharedRevokeState(canonicalSessionId, true);
       const persistentNative = canonicalSessionId.startsWith(NATIVE_SESSION_ID_PREFIX);
+      const marker = JSON.stringify({ reason, at: new Date().toISOString(), ...(context.by ? { by: context.by.slice(0, 160) } : {}) });
       if (persistentNative) {
-        await this.sessions.put(SESSION_REVOKE_PREFIX + canonicalSessionId, '1');
+        await this.sessions.put(SESSION_REVOKE_PREFIX + canonicalSessionId, marker);
         await this.sessions.delete(NATIVE_SESSION_REGISTRATION_PREFIX + canonicalSessionId);
         await this.sessions.delete(this.SESSION_TOKEN_PREFIX + canonicalSessionId);
       } else {
         await Promise.all([
           this.sessions.delete(this.SESSION_TOKEN_PREFIX + canonicalSessionId),
-          this.sessions.put(SESSION_REVOKE_PREFIX + canonicalSessionId, '1', {
+          this.sessions.put(SESSION_REVOKE_PREFIX + canonicalSessionId, marker, {
             expirationTtl: Math.floor(this.SESSION_DURATION / 1000),
           }),
         ]);
       }
-      console.log(
-        '✅ [AuthService] Session invalidated:',
-        canonicalSessionId.substring(0, 8) + '...'
-      );
+      console.warn('[AuthService] Session revoked', {
+        sessionId: canonicalSessionId.substring(0, 8) + '...',
+        reason,
+        ...(context.by ? { by: context.by.slice(0, 160) } : {}),
+      });
       return true;
     } catch (error) {
       console.error('Error invalidating session:', error);
@@ -2192,6 +2264,7 @@ export class AuthorizationService {
         pkat: session.passkeyVerifiedAt,
         sg: session.sessionGeneration,
         principal: session.principal,
+        hf: session.handoffFrom,
       })
     );
     const signature = createHmac('sha256', this.sessionSigningKey)
@@ -2234,6 +2307,7 @@ export class AuthorizationService {
         pkat?: string;
         sg?: string;
         principal?: unknown;
+        hf?: string;
       };
       if (
         !parsed.sid ||
@@ -2258,6 +2332,7 @@ export class AuthorizationService {
         sessionGeneration: parsed.sg,
         principal: parsed.principal === 'human' ? 'human' :
           isComputerSessionPrincipal(parsed.principal) ? parsed.principal : undefined,
+        ...(typeof parsed.hf === 'string' && parsed.hf ? { handoffFrom: parsed.hf } : {}),
       };
       return isUsableSessionValidation(session, Date.now()) ? session : null;
     } catch {

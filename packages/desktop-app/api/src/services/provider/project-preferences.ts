@@ -127,10 +127,11 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     if (record.scope.ownerId !== owner.ownerId || record.scope.employeeId !== employeeId ||
         (record.folder.team_id && record.folder.team_id !== teamId && record.folder.team_id !== personalTeam) ||
         memberTeam && record.folder.team_id !== memberTeam) throw Error('Project is outside the selected employee or team');
-    const selected = await sync.mounts.open(record);
-    await assertOwner();
+    // Zero trust: confirm the member's current team access right before the mount opens.
     if (memberTeam && !await checkTeamEmailAccess(storage, String(callerEmail).trim().toLowerCase()).catch(() => false))
       throw Error('Current team access to this computer is required.');
+    const selected = await sync.mounts.open(record);
+    await assertOwner();
     return {action, success:true, selected, project_id:args.project_id, project_name:record.folder.name, projects:[selected]};
   }
   if (incidentAction && byProjectId) {

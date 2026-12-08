@@ -1,5 +1,5 @@
 import {selectedAccountServerOrigin} from '../services/user/account-server-state';
-import {accountLoginComputerId, accountServerController, applicationSessionCredential, currentApplicationAuthorization} from '../services/user/account-server-service';
+import {accountLoginComputerId, accountServerController, accountSessionRejectionMessage, applicationSessionCredential, currentApplicationAuthorization} from '../services/user/account-server-service';
 import {requireLocalSdkHttpAuthorization} from '../middleware/local-sdk-http-authorization';
 /**
  * User OAuth Router - OAuth authentication for user management.
@@ -2194,7 +2194,7 @@ export class UserOAuthRouter {
             )
           : null;
         if (application && response?.status === 401)
-          return res.status(401).json({ error: 'Aglit account session expired. Sign in again.' });
+          return res.status(401).json({ error: await accountSessionRejectionMessage(response) });
         payload = response?.ok
           ? ((await response.json()) as { user?: Record<string, unknown> })
           : null;

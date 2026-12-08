@@ -409,6 +409,8 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     startEmployeeHealthMonitor(storageManager);
     const { resumeInterruptedVmsAfterStartup } = await import('./services/computers/interrupted-vm-resume');
     resumeInterruptedVmsAfterStartup(storageManager);
+    const { startAccountSessionRecovery } = await import("./services/user/account-session-recovery");
+    startAccountSessionRecovery(storageManager);
     const { startCodexMemoryBackendLifecycle } = await import('./services/provider/codex-memory-backend-server');
     startCodexMemoryBackendLifecycle(storageManager);
     const { startDevSwarmAutosync } = await import('./services/provider/dev-swarm-autosync');
