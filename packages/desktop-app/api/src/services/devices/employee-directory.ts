@@ -5,7 +5,7 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import type { EmployeeDeviceAssignment } from '@aglit-ai/types/device-registration';
 import { readLocalEmployeeCapacity } from './employee-capacity';
-import { privateEmployeeRoster, executePrivateEmployeeTool, type PrivateEmployee } from './private-employee-tools';
+import { privateEmployeeRoster, privateEmployeeRosterFor, executePrivateEmployeeTool, type PrivateEmployee } from './private-employee-tools';
 import { customerPhoneScope } from './customer-phone-scope';
 import { resolveEmployeeDeviceInventory } from './registered-device-service';
 
@@ -64,7 +64,7 @@ export async function getManagedEmployeeComputerLoad(employeeId: string, context
     employee:{employee_id:employeeId,name:employeeId,device_id:getLocalSessionDeviceId()},
     capacity:await readLocalEmployeeCapacity(employeeId)};
   const storage = container.resolve(FileStorageManager);
-  const roster = await privateEmployeeRoster(storage,context);
+  const roster = await privateEmployeeRosterFor(storage,context,employeeId);
   const matches=roster.employees.filter(e=>e.employeeId===employeeId);
   if(matches.length!==1)throw Error('Private employee unavailable');
   return {success:true,action:'computer_load',employee:{employee_id:employeeId,name:matches[0].name,device_id:matches[0].deviceId},

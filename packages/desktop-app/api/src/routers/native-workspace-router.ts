@@ -76,7 +76,8 @@ export function nativeWorkspaceHandler(storage: FileStorageManager, streaming: b
     } catch (error) {
       // Closed diagnostics only: never peer response bodies, tokens or codes.
       const message = error instanceof Error ? error.message : '';
-      const reason = error instanceof Error && error.name === 'TimeoutError' ? 'inventory_timeout'
+      const reason = (error as {code?: unknown})?.code === 'ACCOUNT_DEVICES_TIMEOUT' ? 'inventory_timeout'
+        : error instanceof Error && error.name === 'TimeoutError' ? 'peer_timeout'
         : (error as {code?: unknown})?.code === 'MODEL_AUTHENTICATION_REQUIRED' ? 'device_verification_required'
         : message === 'Original native account changed' ? 'owner_changed'
         : message.startsWith('Private device authentication denied') ? 'peer_authentication_denied'
