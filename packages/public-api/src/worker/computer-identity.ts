@@ -1,5 +1,5 @@
-import { retiredEnrollment, retiredEnrollments } from './team-access-catalog';
-import { MAX_ENROLLMENT_RETIREMENT_BATCH } from './team-access-catalog-shared';
+import { transferredEnrollment, transferredEnrollments } from './team-access-catalog';
+import { MAX_ENROLLMENT_CHECK_BATCH } from './team-access-catalog-shared';
 import type { TeamAccessEnv } from './team-access-state';
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { createHash, createPublicKey } from 'node:crypto';
@@ -55,25 +55,25 @@ async function readComputerIdentity(env: ComputerIdentityEnv, deviceId: string, 
 export async function enrolledComputerIdentity(env: ComputerIdentityEnv, deviceId: string, options: IdentityOptions = {}) {
   const identity = await readComputerIdentity(env, deviceId, options);
   if (identity && env.TEAM_ACCESS_STATE &&
-      await retiredEnrollment(env, identity.ownerUserId, deviceId, identity.publicKeyFingerprint)) return;
+      await transferredEnrollment(env, identity.ownerUserId, deviceId, identity.publicKeyFingerprint)) return;
   return identity;
 }
 
 /** Keep the original order and check every present identity in a fresh, bounded batch. */
 export async function enrolledComputerIdentities(env: ComputerIdentityEnv, deviceIds: readonly string[], options: IdentityOptions = {}) {
   const result: (ComputerIdentity | undefined)[] = [];
-  for (let offset = 0; offset < deviceIds.length; offset += MAX_ENROLLMENT_RETIREMENT_BATCH) {
-    const ids = deviceIds.slice(offset, offset + MAX_ENROLLMENT_RETIREMENT_BATCH);
+  for (let offset = 0; offset < deviceIds.length; offset += MAX_ENROLLMENT_CHECK_BATCH) {
+    const ids = deviceIds.slice(offset, offset + MAX_ENROLLMENT_CHECK_BATCH);
     const rows = await Promise.all(ids.map(id => readComputerIdentity(env, id, options)));
     if (!env.TEAM_ACCESS_STATE) {
       result.push(...rows);
       continue;
     }
     const present = rows.filter((row): row is ComputerIdentity => row !== undefined);
-    const retirements = await retiredEnrollments(env, present);
+    const blocked = await transferredEnrollments(env, present);
     let index = 0;
     for (const row of rows) {
-      result.push(row && retirements[index++] === null ? row : undefined);
+      result.push(row && blocked[index++] === null ? row : undefined);
     }
   }
   return result;

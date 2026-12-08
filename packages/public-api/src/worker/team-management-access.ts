@@ -18,7 +18,7 @@ export function authorizeHumanTeamAction(c: Context): Response | undefined {
 }
 
 export function isTeamManagementRequest(_url: URL, path: string): boolean {
-  return ['/api/team/computer-transfer', '/api/team/ownership-transfer', '/api/team/access', '/api/team/membership', '/api/team/retire', '/api/team/retirement', '/api/team/setup', '/api/team/enrollment', '/api/team/account-pool', '/api/team/sessions', '/api/team/squads'].includes(path.replace(/\/$/, ''));
+  return ['/api/team/computer-transfer', '/api/team/ownership-transfer', '/api/team/access', '/api/team/membership', '/api/team/retire', '/api/team/setup', '/api/team/enrollment', '/api/team/account-pool', '/api/team/sessions', '/api/team/squads'].includes(path.replace(/\/$/, ''));
 }
 type TeamManagementActor = { userId: string; email: string };
 /** Reads only server-verified human auth context; request emails, roles and headers are not identities. */

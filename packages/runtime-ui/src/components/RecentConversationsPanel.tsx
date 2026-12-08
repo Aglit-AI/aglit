@@ -1922,31 +1922,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   ]);
   const renderStar = (
     summary: P1ChatConversationSummary,
-    displayTitle: string,
-    overlay = false,
-    indicatorOnly = false
+    displayTitle: string
   ) => {
     const ref = starRefFor(summary);
     if (!isRemoteWorkspaceContext || !ref) return null;
     const starred = stars.ready && isChatStarred(summary, ref, stars.choices);
-    // In the Starred section the star only marks the chat; a click there opens
-    // the chat and never unstars it. Unstar from the chat's row or header.
-    if (indicatorOnly) {
-      return (
-        <span
-          aria-hidden="true"
-          className={`pointer-events-none flex shrink-0 text-amber-600 ${overlay ? 'absolute right-0 top-0 z-10 items-start justify-end p-1' : 'h-6 w-6 items-center justify-center'}`}
-        >
-          <span className={overlay ? 'flex h-6 w-6 items-center justify-center rounded-full bg-white/95 shadow-sm' : undefined}>
-            <Star size={14} fill="currentColor" />
-          </span>
-        </span>
-      );
-    }
     return (
       <ChatStarButton
         title={displayTitle}
-        overlay={overlay}
         starred={starred}
         disabled={!stars.ready || stars.pending.includes(chatStarIdentity(ref))}
         onToggle={() => {
@@ -1955,6 +1938,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       />
     );
   };
+  const renderStarredIndicator = (overlay = false) => (
+    <span
+      aria-hidden="true"
+      className={`pointer-events-none flex items-center justify-center text-amber-600 ${overlay ? 'absolute right-1 top-1 z-10 h-6 w-6 rounded-full bg-white/95 shadow-sm' : 'h-11 w-11'}`}
+    >
+      <Star size={overlay ? 14 : 17} fill="currentColor" />
+    </span>
+  );
   const receiptChats = React.useMemo(() => {
     if (!isRemoteWorkspaceContext || !remoteWorkspaceAuthReady) return [];
     return visibleDisplaySummaries.flatMap(({ summary }) => {
@@ -2542,7 +2533,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       },
                       <MessageCircle size={16} />
                     )}
-                    {renderStar(summary, displayTitle, false, true)}
+                    {renderStarredIndicator()}
                   </div>
                 );
               })}
@@ -2984,7 +2975,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       </span>
                     </>
                   )}
-                  {renderStar(summary, displayTitle, true, true)}
+                  {renderStarredIndicator(true)}
                 </div>
               );
             })}

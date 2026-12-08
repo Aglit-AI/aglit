@@ -87,7 +87,8 @@ type SharedStarRead = { at: number; promise: Promise<StarRead>; snapshot?: StarR
 const sharedReads = new Map<string, SharedStarRead>();
 const STAR_SNAPSHOT_REUSE_MS = 5 * 60_000;
 type StarSourceRead = { at: number; choices: Choice[] };
-const legacyReads = new Map<string, { at: number; promise: Promise<Choice[]> }>();
+const LEGACY_STAR_FAILURE_REUSE_MS = 60_000;
+const legacyReads = new Map<string, { expiresAt: number; promise: Promise<Choice[]> }>();
 const legacySnapshots = new Map<string, StarSourceRead>();
 const targetSnapshots = new Map<string, StarSourceRead>();
 const deniedTargetReads = new Set<string>();
@@ -150,7 +151,7 @@ function readLegacyStarSource(viewerEmail: string): Promise<Choice[]> {
   if (!viewerEmail) return Promise.resolve([]);
   const now = Date.now();
   for (const [email, entry] of legacyReads) {
-    if (now - entry.at >= SHARED_READ_REUSE_MS) legacyReads.delete(email);
+    if (now >= entry.expiresAt) legacyReads.delete(email);
   }
   const cached = legacyReads.get(viewerEmail);
   if (cached) return cached.promise;
@@ -164,14 +165,18 @@ function readLegacyStarSource(viewerEmail: string): Promise<Choice[]> {
       return response.choices;
     })
     .finally(() => clearTimeout(timeout));
-  const entry = { at: now, promise };
+  const entry = { expiresAt: now + SHARED_READ_REUSE_MS, promise };
   legacyReads.set(viewerEmail, entry);
   promise.then(choices => {
     if (legacyReads.get(viewerEmail) === entry) legacySnapshots.set(viewerEmail, { at: Date.now(), choices });
   }, error => {
     if (legacyReads.get(viewerEmail) !== entry) return;
-    legacyReads.delete(viewerEmail);
-    if (!canRetainStarSnapshot(error)) legacySnapshots.delete(viewerEmail);
+    if (canRetainStarSnapshot(error)) {
+      entry.expiresAt = Date.now() + LEGACY_STAR_FAILURE_REUSE_MS;
+    } else {
+      legacyReads.delete(viewerEmail);
+      legacySnapshots.delete(viewerEmail);
+    }
   });
   return promise;
 }

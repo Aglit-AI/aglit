@@ -75,9 +75,10 @@ export function resolveViewedToolPreviewExecution(
     readString(args?.sessionId ?? args?.session_id) ??
     readString(responseData?.sessionId ?? responseMeta?.sessionId) ??
     readString(execution.metadata?.sessionId);
-  const agentId =
-    readString(args?.agentId ?? args?.employeeId ?? args?.employee_id) ??
-    readString(execution.metadata?.agentId ?? execution.metadata?.employeeId);
+  const employeeId =
+    readString(viewed.employeeId) ??
+    readString(args?.employeeId) ??
+    readString(execution.metadata?.employeeId);
   return {
     id,
     toolName,
@@ -91,6 +92,6 @@ export function resolveViewedToolPreviewExecution(
       displayName: responseMeta?.displayName,
       actionLabel: responseMeta?.actionLabel,
     }),
-    metadata: { agentId, sessionId },
+    metadata: { employeeId, sessionId },
   };
 }

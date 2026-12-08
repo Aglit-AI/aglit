@@ -5,8 +5,13 @@ const AMBIENT_REDRAW_MS = 700;
 /** Share of the frame, measured from each edge, that is stretched into the space beside it. */
 const EDGE_SAMPLE = 0.012;
 const EDGE_FRINGE = 3;
-/** Distance from the frame, in CSS pixels, over which the extended edges fade to the page colour. */
+/** Longest distance from the frame, in CSS pixels, over which the extended edges fade to the page colour. */
 const FADE_DISTANCE = 220;
+/**
+ * Smoothstep from the frame (fully its edge colour) to the page colour: it leaves the
+ * frame and arrives at the page without a visible start or end line.
+ */
+const FADE_STOPS = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1].map(t => [t, t * t * (3 - 2 * t)] as const);
 
 /**
  * Fills the letterbox space around a contained stream by extending the stream's own
@@ -30,6 +35,7 @@ export function StreamAmbientBackdrop() {
       if (!video || !surface || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
       const area = canvas.getBoundingClientRect();
       const frame = surface.getBoundingClientRect();
+      const visible = host.getBoundingClientRect();
       if (area.width < 1 || area.height < 1 || frame.width < 1 || frame.height < 1) return;
       const scale = AMBIENT_WIDTH / area.width;
       const height = Math.max(1, Math.round(area.height * scale));
@@ -62,19 +68,25 @@ export function StreamAmbientBackdrop() {
         // Away from the frame the extension fades into the background of the current theme.
         const rgb = getComputedStyle(host).backgroundColor.match(/[\d.]+/g)?.slice(0, 3).join(', ');
         if (rgb) {
-          const reach = Math.max(1, FADE_DISTANCE * scale);
+          // Each side fades over the space it can actually be seen in (the canvas bleeds past
+          // the viewport for the blur), so a narrow band (the padding above and below the
+          // frame) still reaches the page colour at its edge instead of stopping as a stripe.
+          const reach = (space: number) => Math.max(1, Math.min(FADE_DISTANCE * scale, space));
+          const left = reach((frame.left - visible.left) * scale);
+          const right = reach((visible.right - frame.right) * scale);
+          const top = reach((frame.top - visible.top) * scale);
+          const bottom = reach((visible.bottom - frame.bottom) * scale);
           const fade = (x0: number, y0: number, x1: number, y1: number, rx: number, ry: number, rw: number, rh: number) => {
             if (rw <= 0 || rh <= 0) return;
             const gradient = context.createLinearGradient(x0, y0, x1, y1);
-            gradient.addColorStop(0, `rgba(${rgb}, 0)`);
-            gradient.addColorStop(1, `rgb(${rgb})`);
+            for (const [at, alpha] of FADE_STOPS) gradient.addColorStop(at, `rgba(${rgb}, ${alpha.toFixed(3)})`);
             context.fillStyle = gradient;
             context.fillRect(rx, ry, rw, rh);
           };
-          fade(x, 0, x - reach, 0, 0, 0, x, canvas.height);
-          fade(x + w, 0, x + w + reach, 0, x + w, 0, canvas.width - (x + w), canvas.height);
-          fade(0, y, 0, y - reach, 0, 0, canvas.width, y);
-          fade(0, y + h, 0, y + h + reach, 0, y + h, canvas.width, canvas.height - (y + h));
+          fade(x, 0, x - left, 0, 0, 0, x, canvas.height);
+          fade(x + w, 0, x + w + right, 0, x + w, 0, canvas.width - (x + w), canvas.height);
+          fade(0, y, 0, y - top, 0, 0, canvas.width, y);
+          fade(0, y + h, 0, y + h + bottom, 0, y + h, canvas.width, canvas.height - (y + h));
         }
         context.drawImage(video, x, y, w, h);
         canvas.dataset.ready = 'true';

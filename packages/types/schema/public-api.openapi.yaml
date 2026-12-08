@@ -38,7 +38,6 @@ x-aglit-public-api-client:
     - /api/team/computer-transfer
     - /api/team/ownership-transfer
     - /api/team/retire
-    - /api/team/retirement
     - /api/team/membership
     - /api/team/setup
     - /api/team/account-pool
@@ -844,23 +843,6 @@ paths:
         '403': { description: Accepted team administrator and enrolled team computers required }
         '409': { description: Stale revision or changed team assignment }
         '503': { description: Team account pool storage unavailable }
-  /api/team/retirement:
-    get:
-      operationId: get_computer_team_retirement
-      summary: Look up a retired enrollment belonging to the signed-in owner
-      parameters:
-        - {in: query, name: deviceId, required: true, schema: {type: string}}
-      responses:
-        '200':
-          description: A confirmed former team or null
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [deviceId, teamId]
-                properties:
-                  deviceId: {type: string}
-                  teamId: {type: string, nullable: true}
   /api/team/retire:
     post:
       operationId: retire_account_team

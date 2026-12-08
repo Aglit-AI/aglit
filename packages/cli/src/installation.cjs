@@ -530,7 +530,7 @@ function runtimePorts() {
   fs.writeFileSync(file, JSON.stringify(ports) + '\n', {flag:'wx',mode:0o600});
   return ports;
 }
-function start() {
+function start({watchStartup = true} = {}) {
   if (development) throw Error('Start the source runtime with scripts/dev/run-computer-use.cjs before invoking this CLI');
   if (fs.existsSync(path.join(root, 'uninstalling.json'))) throw Error('Computer Use is uninstalling. Run aglit uninstall to finish cleanup.');
   if (process.platform === 'win32') run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
@@ -573,6 +573,12 @@ function start() {
     const bundle = path.dirname(path.dirname(path.dirname(installed.executable)));
     if (!bundle.endsWith('.app')) { fs.closeSync(log); throw Error('Installed macOS application bundle required'); }
     fs.closeSync(log);
+    const watchdog = miniComputer ? null : require('./startup-watchdog.cjs');
+    const existing = watchdog?.findRuntime(installed.executable);
+    if (existing) {
+      if (watchStartup) watchdog.arm(existing);
+      return {pid: existing.pid};
+    }
     run('/usr/bin/open', ['-n', '-g', '-a', bundle,
       '--env', 'AGLIT_USER_DATA_PATH=' + profile, '--env', 'AGLIT_ELECTRON_USER_DATA_PATH=' + profile,
       ...(miniComputer || environment.identity ? Object.entries(env).filter(([key]) => key.startsWith('AGLIT_') || ['SERVER_PORT','NODE_ENV'].includes(key)).flatMap(([key,value]) => ['--env', key + '=' + value]) : []),
@@ -583,6 +589,15 @@ function start() {
     // Bind the result to the exact installed executable and current OS user.
     const deadline = Date.now() + 10000;
     do {
+      if (watchdog) {
+        const occurrence = watchdog.findRuntime(installed.executable);
+        if (occurrence) {
+          if (watchStartup) watchdog.arm(occurrence);
+          return {pid: occurrence.pid};
+        }
+        execFileSync('/bin/sleep', ['0.1'], {timeout: 1000});
+        continue;
+      }
       const rows = execFileSync('/bin/ps', ['-axo', 'pid=,uid=,args='], {encoding: 'utf8', timeout: 15000, maxBuffer: 8 * 1024 ** 2});
       const matches = rows.split('\n').flatMap(line => {
         const row = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);

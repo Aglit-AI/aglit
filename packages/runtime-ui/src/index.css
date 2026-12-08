@@ -2402,6 +2402,19 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage
   padding-top: 3rem !important;
   padding-bottom: 3rem !important;
 }
+/*
+ * With room around it the frame floats on its ambient backdrop: soft corners and a
+ * low, wide shadow ease the step from picture to padding. The rounding is small
+ * enough to keep the remote screen's own corners readable.
+ */
+html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage
+  [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']:not([data-aglit-stream-fullscreen='true'])
+  [data-testid='webrtc-live-stream-surface'] {
+  border-radius: 10px;
+  box-shadow:
+    0 0 0 1px rgb(127 127 127 / 0.14),
+    0 18px 48px -18px rgb(0 0 0 / 0.45);
+}
 
 /*
  * The stream surface is sized to the frame's aspect ratio and centred by its flex

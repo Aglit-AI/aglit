@@ -5,7 +5,7 @@ import type { EmployeeManagementService } from '../api/src/services/agent/employ
 import { sshTunnels } from '../api/src/services/remote/ssh-tunnel-service';
 import { PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
 import { loginComputerUseCopilot, computerUseCopilotLoginState, restoreComputerUseCopilot, restoreComputerUseCopilotAccounts } from './computer-use-copilot';
-import { app, dialog, shell, systemPreferences } from 'electron';
+import { app, shell, systemPreferences } from 'electron';
 import { readRemoteDeviceIdentity } from '../api/src/services/remote/remote-device-identity';
 import { prepareComputerUseModelConnections, importComputerUseCodexAccount } from './computer-use-model-connection';
 import { currentModelOwner, userModelConnections } from '../api/src/services/provider/user-model-connections';
@@ -197,53 +197,6 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
     };
   };
 
-  const reset = require('../shared/retired-computer-reset.cjs');
-  const environment = development ? 'dev' : scope?.environment ?? 'production';
-  let checkingRetirement = false;
-  let retryRetirementAfter = 0;
-  async function retirement() {
-    const registered = await storage.get<{userId: string; deviceId: string}>('computer-use', 'registration-owner');
-    if (!registered || (await settings.getSettings()).remoteAccessDeviceId !== registered.deviceId) return;
-    const result = await publicRequest('/team/retirement', {deviceId: registered.deviceId}, 'GET', registered.userId) as {deviceId?: unknown; teamId?: unknown} | null;
-    if (result?.deviceId === registered.deviceId && typeof result.teamId === 'string' && result.teamId)
-      return { ...registered, teamId: result.teamId };
-  }
-  async function checkRetiredComputer() {
-    if (checkingRetirement || Date.now() < retryRetirementAfter) return;
-    checkingRetirement = true;
-    let confirmed = false;
-    retryRetirementAfter = Date.now() + 300000;
-    try {
-      const retired = await retirement();
-      if (!retired) return;
-      const [drive] = reset.resetRoots(profile, environment);
-      const choice = await dialog.showMessageBox({
-        type: 'warning', buttons: ['Keep local data', 'Erase this installation'], defaultId: 0, cancelId: 0,
-        message: 'This computer’s team was deleted.',
-        detail: 'Erase the local Computer Use profile, including device keys, sessions and local history, and every file in ' + drive +
-          '? Linked folders outside the Drive are preserved. The application will restart signed out.',
-      });
-      if (choice.response !== 1) { retryRetirementAfter = Date.now() + 86400000; return; }
-      confirmed = true;
-      const current = await retirement();
-      if (!current || current.teamId !== retired.teamId || current.userId !== retired.userId || current.deviceId !== retired.deviceId)
-        throw Error('The enrollment changed. Local data was preserved.');
-      const protectedPaths = [process.cwd(), process.execPath, __dirname, ...(development?.sourceRoot ? [development.sourceRoot] : [])];
-      const expected = reset.inspect(profile, environment, current.userId, protectedPaths);
-      await disable();
-      reset.prepare(root, profile, environment, current.userId, protectedPaths, expected, getPublicApiBaseUrl(), current.deviceId);
-      try { await local('POST', '/oauth/logout'); }
-      finally { app.relaunch(); app.quit(); }
-    } catch (failure) {
-      // An unavailable registry or signed-out session provides no evidence of deletion.
-      if (confirmed) await dialog.showMessageBox({ type: 'error', message: 'Could not complete the local reset',
-        detail: failure instanceof Error ? failure.message : 'Retry when the computer is online.' });
-    } finally { checkingRetirement = false; }
-  }
-  const retirementTimer = setInterval(() => void checkRetiredComputer(), 300000);
-  retirementTimer.unref();
-  app.once('before-quit', () => clearInterval(retirementTimer));
-  void checkRetiredComputer();
 
   async function readRepairActivity() {
     try {

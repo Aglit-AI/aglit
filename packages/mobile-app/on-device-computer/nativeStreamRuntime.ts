@@ -175,12 +175,6 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
   function restorePreviews(saved: unknown) {
     if (invalidated) failure(410, 'Mobile stream runtime was invalidated');
     if (saved == null) return;
-    // Read pre-rename preview snapshots only for the same employee and device.
-    if (object(saved) && !('employeeId' in saved) &&
-        saved.agentId === options.employeeId && saved.deviceId === options.deviceId) {
-      const { agentId, ...snapshot } = saved;
-      saved = { ...snapshot, employeeId: agentId };
-    }
     if (assets.size || desktop.size || browser.size) failure(409, 'Restore previews before starting native capture');
     if (!object(saved) || Object.keys(saved).some(key => !['version', 'employeeId', 'deviceId', 'frames'].includes(key)) || saved.version !== 1 || saved.employeeId !== options.employeeId || saved.deviceId !== options.deviceId || !Array.isArray(saved.frames) || saved.frames.length > 16) failure(400, 'Invalid saved native previews');
     let size = 0;

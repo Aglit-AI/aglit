@@ -483,10 +483,15 @@ export function useAuthSession(props: any) {
 
     setIsRestoringSession(true);
 
+    const controller = new AbortController();
+    let refreshDeadline: ReturnType<typeof setTimeout> | undefined;
     try {
-      const timeout = new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('Token refresh timeout')), 10000)
-      );
+      const timeout = new Promise<never>((_, reject) => {
+        refreshDeadline = setTimeout(() => {
+          reject(new Error('Token refresh timeout'));
+          controller.abort();
+        }, 10000);
+      });
 
       const refreshBody = {
         refreshToken,
@@ -498,13 +503,18 @@ export function useAuthSession(props: any) {
       const fetchPromise = mobilePublicApiClient.request('/users/refresh-token', refreshBody, {
         headers: buildAuthHeaders(refreshBody),
         credentials: 'include',
+        signal: controller.signal,
       });
 
       const response = await Promise.race([fetchPromise, timeout]);
 
       if (!response.ok) {
         if (classifyMobileRefreshFailure(response.status) === 'invalid_credentials') {
-          const failure = await response.json().catch(() => null) as { code?: string } | null;
+          const failureBody = response.json().catch(error => {
+            if (error instanceof SyntaxError) return null;
+            throw error;
+          });
+          const failure = await Promise.race([failureBody, timeout]) as { code?: string } | null;
           if (!hasMatchingAuthContext()) {
             console.warn('[auth] Ignoring stale refresh auth failure after auth context changed', {
               providerAtStart,
@@ -538,7 +548,7 @@ export function useAuthSession(props: any) {
         throw new Error(`Refresh failed (${response.status})`);
       }
 
-      const data: any = await response.json();
+      const data: any = await Promise.race([response.json(), timeout]);
 
       let expiresAt: number | null = null;
       if (typeof data.accessTokenExpiresAt === 'number') {
@@ -552,8 +562,6 @@ export function useAuthSession(props: any) {
         expiresAt = Date.now() + FALLBACK_ACCESS_TOKEN_TTL_MS;
       }
 
-      accessExpiryRef.current = clampExpiryToFallbackWindow(expiresAt);
-
       if (!hasMatchingAuthContext()) {
         console.warn('[auth] Ignoring stale refresh result after auth context changed', {
           providerAtStart,
@@ -563,6 +571,7 @@ export function useAuthSession(props: any) {
         return 'superseded';
       }
 
+      accessExpiryRef.current = clampExpiryToFallbackWindow(expiresAt);
       await applyAuthPayload({
         ...data,
         accessTokenExpiresAt: accessExpiryRef.current,
@@ -581,6 +590,8 @@ export function useAuthSession(props: any) {
       setIsRestoringSession(false);
       scheduleTransientRefreshRetry();
       return 'transient_failure';
+    } finally {
+      clearTimeout(refreshDeadline);
     }
   }, [
     accessExpiryRef,

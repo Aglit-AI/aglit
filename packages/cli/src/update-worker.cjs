@@ -1,5 +1,6 @@
 'use strict';
 const fs = require('node:fs'), path = require('node:path');
+const {performance} = require('node:perf_hooks');
 const updates = require('./updates.cjs'), installation = require('./installation.cjs');
 const {control} = require('./control.cjs');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -14,6 +15,7 @@ const checkInterval = (installation.environment.name === 'staging' ? 1 : 15) * 6
 // Written by the runtime (computer-use-update.ts) just before it quits for an update.
 const restartFile = path.join(installation.root, 'update-restart.json');
 const RELAUNCH_GRACE_MS = 15000, RELAUNCH_RETRY_MS = 60000;
+const RELAUNCH_READY_MS = 120000, RELAUNCH_PROBE_MS = 5000;
 // Written by the runtime (computer-use-update.ts recordRuntimeLiveness): 'running'
 // while it is up, 'quit' from the moment it is asked to quit. A runtime that
 // is gone while its record still says 'running' crashed (or was killed without
@@ -69,17 +71,21 @@ async function relaunchAfterUpdateRestart(expectedPid, crash = false, admit = ()
   if (recovered?.updating) return null;
   try { if (updates.runtimeStopped(installation.readInstallation())) { if (!admit()) return null; installation.start(); } }
   catch (error) { note('start failed (' + String(error?.message || error).replace(/\s+/g, ' ').slice(0, 300) + ')'); return null; }
-  const deadline = Date.now() + 120000;
-  while (Date.now() < deadline) {
+  const deadline = performance.now() + RELAUNCH_READY_MS;
+  for (;;) {
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining < 1) break;
     try {
-      const runtime = await control(config, 'status');
-      if (runtime?.running && Number.isSafeInteger(runtime.pid) && runtime.pid !== expectedPid && updates.live(runtime.pid)) {
+      const runtime = await control(config, 'status', {}, undefined, Math.min(RELAUNCH_PROBE_MS, remaining));
+      if (performance.now() < deadline && runtime?.running && Number.isSafeInteger(runtime.pid) && runtime.pid !== expectedPid && updates.live(runtime.pid)) {
         clearUpdateRestart(runtime.pid);
         note('relaunched as ' + runtime.pid + ' (Desktop ' + (runtime.version || installation.readInstallation().version) + ').');
         return runtime.pid;
       }
     } catch { /* The relaunched runtime is still restoring its account and providers. */ }
-    await delay(1000);
+    const pause = Math.floor(deadline - performance.now());
+    if (pause < 1) break;
+    await delay(Math.min(1000, pause));
   }
   note('the relaunched Desktop did not answer within 2 minutes; retrying.');
   return null;

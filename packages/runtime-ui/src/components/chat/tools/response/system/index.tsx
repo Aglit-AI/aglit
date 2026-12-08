@@ -864,7 +864,7 @@ export const InspectTaskRunsResponse = memo(
           </div>
         ) : null}
         {output?.activity?.blocker?.message ? (
-          <div className="rounded border border-amber-300/40 bg-amber-50/40 px-2 py-1.5 text-[10px] text-amber-900">
+          <div className="rounded border border-amber-300/40 bg-amber-50/40 px-2 py-1.5 text-[10px] text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
             {output.activity.blocker.message}
           </div>
         ) : null}

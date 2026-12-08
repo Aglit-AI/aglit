@@ -1,5 +1,5 @@
 import type { DurableObjectState } from '@cloudflare/workers-types';
-import type { EnrollmentRetirementLookup, TeamDefinition } from './team-access-catalog-shared';
+import type { EnrollmentIdentityLookup, TeamDefinition } from './team-access-catalog-shared';
 import type { TeamDirectoryActor } from './account-team-directory';
 
 export type TransferReceipt = {
@@ -190,7 +190,7 @@ export class AccountComputerTransfers {
     return matchesEnrollmentOwner(bound, ownerId, fingerprint);
   }
 
-  mayUseIdentities(identities: readonly EnrollmentRetirementLookup[]): boolean[] {
+  mayUseIdentities(identities: readonly EnrollmentIdentityLookup[]): boolean[] {
     if (!identities.length) return [];
     const deviceIds = [...new Set(identities.map(identity => identity.deviceId))];
     const rows = this.database().exec<EnrollmentOwner & { device_id: string }>(

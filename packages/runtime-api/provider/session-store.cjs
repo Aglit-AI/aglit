@@ -187,14 +187,7 @@ class NativeSessionStore {
                 throw new Error('Invalid saved sessions');
             for (const entry of snapshot.sessions) {
                 const conversation = entry?.conversation;
-                // Rename the stored contract only for this exact original employee.
-                // Never translate an identity or adopt another employee's history.
-                if (conversation && conversation.employeeId === undefined && conversation.agentId === options.employeeId) {
-                    conversation.employeeId = conversation.agentId;
-                    delete conversation.agentId;
-                    recoveredInterruption = true;
-                }
-                if (!conversation || typeof conversation.id !== 'string' || conversation.employeeId !== options.employeeId ||
+                if (!conversation || Object.hasOwn(conversation, 'agentId') || typeof conversation.id !== 'string' || conversation.employeeId !== options.employeeId ||
                     conversation.sessionContext?.deviceId !== options.deviceId || !Array.isArray(conversation.messages) || !Array.isArray(conversation.toolExecutions) ||
                     (entry.threadId !== undefined && typeof entry.threadId !== 'string') || store.sessions.has(conversation.id)) {
                     throw new Error('Saved session scope is invalid');

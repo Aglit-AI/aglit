@@ -90,7 +90,7 @@ async function readAndApplyRemovals(storage: FileStorageManager, sessions: Remot
     const lastApplied = applied[email];
     if (lastApplied === stamp || (lastApplied && (!revokedAt || Date.parse(lastApplied) >= Date.parse(revokedAt))))
       continue;
-    const cutoff = revokedAt ? Math.min(Date.parse(revokedAt), Date.now()) : Date.now();
+    const cutoff = revokedAt ? Math.min(Date.parse(revokedAt), Date.now()) : (cutoffs[email] ?? Date.now());
     // Save the cutoff before ending sessions, so an older grant cannot reopen one.
     cutoffs[email] = Math.max(cutoffs[email] ?? 0, cutoff);
     await storage.put(cutoffNamespace, teamId, cutoffs);

@@ -9,15 +9,6 @@ export const NativeSessionStore = { open: (options: Parameters<typeof SharedNati
     const snapshot = await options.persistence.load();
     if (snapshot && typeof snapshot === 'object' && 'sessions' in snapshot && Array.isArray(snapshot.sessions)) {
       for (const entry of snapshot.sessions) {
-        const conversation = entry?.conversation;
-        // The field rename must retain this installation's original saved UUID.
-        // Never import a different employee or device into the current store.
-        if (conversation && !('employeeId' in conversation) &&
-            conversation.agentId === options.employeeId &&
-            conversation.sessionContext?.deviceId === options.deviceId) {
-          const { agentId, ...saved } = conversation;
-          entry.conversation = { ...saved, employeeId: agentId };
-        }
         if (Array.isArray(entry?.conversation?.toolExecutions))
           entry.conversation.toolExecutions = entry.conversation.toolExecutions.map((tool:ToolExecutionRecord)=>projectMobileDelegation(tool,options.state().assistant_name));
       }
