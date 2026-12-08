@@ -89,8 +89,10 @@ export async function requestAccountDeviceApprovals(account: string, currentDevi
   const inventory = await loadApprovalInventory(!only || reset);
   if (!current()) return [];
   const devices = Array.isArray(inventory?.devices) ? inventory.devices : [];
-  const candidates = devices.filter(device => device.enabled !== false && !device.localOnly &&
-    device.isHealthy !== false);
+  // Ask every enabled account computer. A stale heartbeat does not mean the computer
+  // cannot answer, so those get a shorter wait instead of being skipped.
+  const candidates = devices.filter(device => device.enabled !== false && !device.localOnly);
+  const staleHeartbeat = new Set(candidates.filter(device => device.isHealthy === false).map(device => device.deviceId));
   const ids = [...new Set([currentDeviceId, ...candidates.map(device => device.deviceId)]
     .filter((id): id is string => typeof id === 'string' && !!id.trim() && (!only || only.includes(id))))];
   const teamLabels = new Map(devices.flatMap(device => {
@@ -126,7 +128,7 @@ export async function requestAccountDeviceApprovals(account: string, currentDevi
     const readChallenge = async (deviceId: string, resetChallenge: boolean) => {
       if (!scopeCurrent()) return null;
       const result = await checkRemoteSurfaceAuth({ deviceId, pairDevice: true, resetChallenge,
-        includeRemoteSessionToken: false, timeoutMs: 30000,
+        includeRemoteSessionToken: false, timeoutMs: staleHeartbeat.has(deviceId) ? 10000 : 30000,
         headers: { ...headers(), 'X-Aglit-Client-Instance': identity.clientInstanceId } });
       const challenge = result.payload?.challenge as { challengeId?: unknown; issuerDeviceId?: unknown; expiresAt?: unknown } | undefined;
       if (!scopeCurrent() || !result.ok || typeof challenge?.challengeId !== 'string' || !challenge.challengeId) return null;
