@@ -926,7 +926,7 @@ paths:
     post:
       operationId: manage_team_owner
       summary: Request, accept, reject or cancel a team owner change
-      description: The current owner or an accepted team admin picks Owner for an accepted member. That member accepts; when an admin picks themselves, the current owner accepts. Accepting moves ownership at once; the previous owner stays an admin and team computers re-enroll under the new owner with their existing keys.
+      description: The current owner or an accepted team admin picks Owner for an accepted member. That member accepts; when an admin picks themselves, the current owner accepts. Accepting moves ownership at once; the previous owner stays an admin and every team computer keeps its own enrollment.
       requestBody:
         required: true
         content:

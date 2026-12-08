@@ -2,6 +2,7 @@ import type { Context } from 'hono';
 import { isTeamRole, type TeamRole } from '@aglit-ai/types';
 import { enrolledComputerIdentities, type ComputerIdentityEnv } from '../computer-identity';
 import { teamDefinition, teamsForDevice, teamsForEmail, type TeamDefinition } from '../team-access-catalog';
+import { teamEnrollmentOwner } from '../team-access-catalog-shared';
 import { requestTeamPolicy, type TeamAccessEnv } from '../team-access-state';
 import { getAuthorizedRemoteContext, hasAuthorizedRemoteContext } from './authorized-context';
 
@@ -17,7 +18,8 @@ export async function currentSharedDeviceTeam(env: TeamAccessEnv, source: OwnedE
   if (sourceTeams.length !== 1 || targetTeams.length !== 1) return;
   const [sourceTeam] = sourceTeams, [targetTeam] = targetTeams;
   if (sourceTeam.teamId === targetTeam.teamId &&
-      sourceTeam.ownerUserId === source.ownerUserId && targetTeam.ownerUserId === target.ownerUserId &&
+      teamEnrollmentOwner(sourceTeam, source.deviceId) === source.ownerUserId &&
+      teamEnrollmentOwner(targetTeam, target.deviceId) === target.ownerUserId &&
       [source.deviceId, target.deviceId].every(id => sourceTeam.deviceIds.includes(id) && targetTeam.deviceIds.includes(id)))
     return sourceTeam.teamId;
 }
@@ -37,7 +39,7 @@ async function authorizedDeviceRolesInTeam(env: Env, team: TeamDefinition, devic
     if (!isTeamRole(result.role)) throw new Error('Missing authorized team role');
     const role = result.role;
     const identities = await enrolledComputerIdentities(env, result.authorizedDeviceIds);
-    for (const identity of identities) if (identity && identity.ownerUserId === team.ownerUserId) allowed.set(identity.deviceId, role);
+    for (const identity of identities) if (identity && identity.ownerUserId === teamEnrollmentOwner(team, identity.deviceId)) allowed.set(identity.deviceId, role);
   }
   return allowed;
 }

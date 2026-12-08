@@ -1100,7 +1100,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
                     ? (previous?.email ?? 'The owner') + ' will be asked to accept. '
                     : member.email + ' will be asked to accept. ') +
                     (previous ? (previous.isSelf ? 'You' : previous.email) + ' will stay an admin. ' : '') +
-                    'Team computers stay in the team and reconnect under the new owner.'), 'Send request')) {
+                    'Team computers stay in the team and keep working as they are.'), 'Send request')) {
                   role.value = member.role;
                   return;
                 }

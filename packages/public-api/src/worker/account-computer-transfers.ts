@@ -1,5 +1,5 @@
 import type { DurableObjectState } from '@cloudflare/workers-types';
-import type { EnrollmentIdentityLookup, TeamDefinition } from './team-access-catalog-shared';
+import { teamEnrollmentOwner, type EnrollmentIdentityLookup, type TeamDefinition } from './team-access-catalog-shared';
 import type { TeamDirectoryActor } from './account-team-directory';
 
 export type TransferReceipt = {
@@ -156,6 +156,7 @@ export class AccountComputerTransfers {
       source.deviceIds = source.deviceIds.filter(id => id !== deviceId);
       if (source.deviceNames) delete source.deviceNames[deviceId];
       if (source.deviceEmployeeIds) delete source.deviceEmployeeIds[deviceId];
+      if (source.enrollmentOwners) delete source.enrollmentOwners[deviceId];
       if (source.managerDeviceId === deviceId) {
         delete source.managerDeviceId;
         delete source.managerEmployeeId;
@@ -184,6 +185,16 @@ export class AccountComputerTransfers {
       deviceId, ownerId, fingerprint);
   }
 
+  /** Repairs a binding an owner change wrote to the new owner, back to the computer's own enrollment. */
+  restoreOwnerChangeBinding(deviceId: string, teamOwnerId: string, enrollmentOwnerId: string, fingerprint: string): boolean {
+    const sql = this.database();
+    const [bound] = [...sql.exec<EnrollmentOwner>(
+      'SELECT owner_id,fingerprint FROM account_computer_transfer_owners WHERE device_id=?', deviceId)];
+    if (!bound || bound.owner_id !== teamOwnerId || bound.fingerprint !== fingerprint) return false;
+    sql.exec('UPDATE account_computer_transfer_owners SET owner_id=? WHERE device_id=?', enrollmentOwnerId, deviceId);
+    return true;
+  }
+
   mayUseIdentity(deviceId: string, ownerId: string, fingerprint?: string): boolean {
     const [bound] = [...this.database().exec<EnrollmentOwner>(
       'SELECT owner_id,fingerprint FROM account_computer_transfer_owners WHERE device_id=?', deviceId)];
@@ -206,8 +217,9 @@ export class AccountComputerTransfers {
     const [bound] = [...sql.exec<{ fingerprint: string }>(
       'SELECT fingerprint FROM account_computer_transfer_owners WHERE device_id=?', deviceId)];
     if (bound && (!fingerprint || !this.mayUseIdentity(deviceId, ownerId, fingerprint))) return false;
-    return ![...sql.exec(
-      'SELECT 1 FROM account_team_devices d JOIN account_teams t ON d.team_id=t.team_id WHERE d.device_id=? AND t.owner_user_id<>?',
-      deviceId, ownerId)].length;
+    // A team computer re-registers under the account that enrolled it, which an owner change keeps.
+    return [...sql.exec<{ definition: string }>(
+      'SELECT t.definition FROM account_team_devices d JOIN account_teams t ON d.team_id=t.team_id WHERE d.device_id=?', deviceId)]
+      .every(row => teamEnrollmentOwner(JSON.parse(row.definition) as TeamDefinition, deviceId) === ownerId);
   }
 }

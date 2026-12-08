@@ -2,7 +2,7 @@ import type { components, operations } from '@aglit-ai/types/generated/public-ap
 import { UserInformationService } from '../core/services/user-information-service';
 import type { TeamDirectoryActor } from './account-team-directory';
 import { accountTeamDirectory, teamDefinition } from './team-access-catalog';
-import type { TeamDefinition } from './team-access-catalog-shared';
+import { teamEnrollmentOwner, type TeamDefinition } from './team-access-catalog-shared';
 import { enrolledComputerIdentities, type ComputerIdentityEnv } from './computer-identity';
 import { isIndividualEmail, requestTeamPolicy, TeamPolicyError } from './team-access-state';
 import type { TeamOwnershipInput, TeamOwnershipPreparation } from './team-ownership-policy';
@@ -43,7 +43,7 @@ export const readOwnershipRequest = (env: ComputerIdentityEnv, team: TeamDefinit
 
 /** Owner changes are a request and an answer. Picking Owner for someone asks them to accept;
  * an admin who picks themselves asks the current owner. Accepting moves ownership at once:
- * the previous owner stays an admin and team computers re-enroll under the new owner. */
+ * the previous owner stays an admin and every team computer keeps its own enrollment. */
 export async function manageTeamOwner(env: ComputerIdentityEnv, actor: TeamDirectoryActor, input: Request) {
   const found = await teamDefinition(env, input.teamId);
   if (!found?.ownerUserId) throw new TeamPolicyError('Team ownership unavailable');
@@ -66,13 +66,15 @@ export async function manageTeamOwner(env: ComputerIdentityEnv, actor: TeamDirec
     requestId: input.requestId });
   if (!prepared.completed) {
     const identities = await enrolledComputerIdentities(env, team.deviceIds, { requireEnabled: true });
-    const enrollments = identities.flatMap(identity => identity?.ownerUserId === prepared.input.owner.userId
-      ? [{ deviceId: identity.deviceId, fingerprint: identity.publicKeyFingerprint }] : []);
+    // Each computer keeps its own enrollment; the team owner need not have enrolled it.
+    const current = team;
+    const enrollments = identities.flatMap(identity => identity && identity.ownerUserId === teamEnrollmentOwner(current, identity.deviceId)
+      ? [{ deviceId: identity.deviceId, fingerprint: identity.publicKeyFingerprint, ownerUserId: identity.ownerUserId }] : []);
     if (enrollments.length !== team.deviceIds.length) {
       // A concurrent acceptance may already have committed this same change.
       const latest = await teamDefinition(env, team.teamId);
-      if (latest?.ownership?.requestId !== input.requestId || latest.ownerUserId !== prepared.input.recipient.userId)
-        throw new TeamPolicyError('Each team computer must be enabled and enrolled under the current owner before ownership changes', 409);
+      if (!latest || latest.ownership?.requestId !== input.requestId || latest.ownerUserId !== prepared.input.recipient.userId)
+        throw new TeamPolicyError('Verify each enrolled team computer before transferring ownership', 409);
       team = latest;
     } else {
       const [committed] = await accountTeamDirectory(env, { action: 'transfer_ownership', input: { ...prepared.input, enrollments } });
