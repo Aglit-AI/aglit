@@ -20,7 +20,7 @@
  *                          mark it complete. One per task chat.
  *   invitation             Someone invited you to a team. One per invitation.
  */
-export const OPERATIONAL_REASONS = ['pipeline_hold', 'pipeline_failed', 'pipeline_cancelled', 'employee_unreachable', 'host_memory_pressure'] as const;
+export const OPERATIONAL_REASONS = ['pipeline_hold', 'pipeline_failed', 'pipeline_cancelled', 'employee_unreachable'] as const;
 export const NOTIFICATION_REASONS = ['approval', 'question', 'reply', 'stopped', 'review', 'invitation', 'approval_other_person', ...OPERATIONAL_REASONS] as const;
 export type NotificationReason = typeof NOTIFICATION_REASONS[number];
 export type NotificationReasonCounts = Record<NotificationReason, number>;
@@ -38,7 +38,6 @@ const WORDS: Record<NotificationReason, { label: string; one: string; many: stri
   pipeline_failed: { label: 'Pipeline run failed', one: 'failed run', many: 'failed runs' },
   pipeline_cancelled: { label: 'Pipeline run cancelled', one: 'cancelled run', many: 'cancelled runs' },
   employee_unreachable: { label: 'Employee unreachable', one: 'unreachable computer', many: 'unreachable computers' },
-  host_memory_pressure: { label: 'Computer low on memory', one: 'computer low on memory', many: 'computers low on memory' },
 };
 
 export const notificationReasonLabel = (reason: NotificationReason) => WORDS[reason].label;
