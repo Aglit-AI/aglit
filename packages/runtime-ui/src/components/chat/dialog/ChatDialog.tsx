@@ -84,6 +84,7 @@ import type { MCPTool } from '../../../types/toolTypes';
 import { resolveConversationDisplayTitle } from '../../../utils/conversationDisplayTitle';
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { readPersistedTaskPresentationMetadata, readTaskCompletionStatus, resolveSessionTaskId, type PersistedTaskPresentationMetadata } from '../../../utils/persistedTaskTitle';
+import { followOpenTaskReassignment } from '../../../utils/taskReassignmentNavigation';
 import {
   isRemoteScopedLocation,
   readPreferredRemoteChatDesktopSnapshot,
@@ -2763,7 +2764,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const { event, normalizedEventType, sessionId: trackedSessionId } = envelope;
 
       recordServerTiming(event, trackedSessionId);
-      requestRemoteLiveActivityHydration(trackedSessionId, normalizedEventType);
+      if (normalizedEventType === 'session_stop' && event.reason === 'task_reassigned') {
+        void hydrateSession(trackedSessionId, { force: true, terminal: true });
+      } else {
+        requestRemoteLiveActivityHydration(trackedSessionId, normalizedEventType);
+      }
 
       if (handleSessionPreludeEvent(event, normalizedEventType, trackedSessionId)) {
         return;
@@ -2805,6 +2810,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       handleSessionTerminalEvent,
       handleToolStateEvent,
       handleToolTimelineEvent,
+      hydrateSession,
       recordServerTiming,
       requestRemoteLiveActivityHydration,
     ]
@@ -3220,6 +3226,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const sessionTitleSource = currentSession ?? initialSession;
   const linkedTaskId = resolveSessionTaskId(sessionTitleSource);
+  const handoffConversation = conversationFromStore ?? sessionTitleSource;
+  const handoffTarget = handoffConversation?.sessionContext?.reassignmentTarget;
+  const handoffTaskId = resolveSessionTaskId(handoffConversation);
+  const handoffSessionId = handoffTarget?.sessionId;
+  const handoffEmployeeId = handoffTarget?.employeeId;
+  const handoffDeviceId = handoffTarget?.deviceId;
+  useEffect(() => {
+    if (!isOpen || nativeHistoryReadOnly || !handoffSessionId || !handoffEmployeeId || !handoffDeviceId ||
+        !handoffTaskId || !conversationSessionKey || !effectiveRemoteDeviceId || !employeeId) return;
+    const controller = new AbortController();
+    void followOpenTaskReassignment(
+      { sessionId: conversationSessionKey, deviceId: effectiveRemoteDeviceId, employeeId },
+      { sessionId: handoffSessionId, deviceId: handoffDeviceId, employeeId: handoffEmployeeId },
+      handoffTaskId,
+      controller.signal
+    ).catch(() => false);
+    return () => controller.abort();
+  }, [isOpen, nativeHistoryReadOnly, handoffSessionId, handoffEmployeeId, handoffDeviceId, handoffTaskId,
+    conversationSessionKey, effectiveRemoteDeviceId, employeeId]);
   const hasPendingTodos = queuedMessages.some(item =>
     (!item.type || item.type === 'todo') && isTodoPendingLikeStatus(item.status));
   // The task this chat just completed; its rating step stays until rated.
@@ -7113,9 +7138,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         showExampleChipsInEmptyState
         compactSizing={useUniversalWindowedSizing}
         hasOlderHistory={hasOlderHistory || handoffHistory.hasOlder}
-        loadingOlderHistory={loadingOlderHistory || handoffHistory.loading}
+        loadingOlderHistory={loadingOlderHistory || activeHistoryState?.reconnectingOlder || handoffHistory.loading}
         olderHistoryLoadFailed={activeHistoryState?.olderLoadFailed || Boolean(handoffHistory.unavailable)}
         olderHistoryUnavailable={handoffHistory.unavailable}
+        olderHistoryReconnectingTo={activeHistoryState?.reconnectingOlder
+          ? agent?.name || currentSession?.agentName || 'computer' : handoffHistory.reconnectingTo}
         skippedHistoryHandoffIds={handoffHistory.skippedHandoffIds}
         olderHistoryVersion={handoffHistory.version}
         onSkipOlderHistory={handoffHistory.canSkip ? handoffHistory.skip : undefined}
