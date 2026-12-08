@@ -32,6 +32,7 @@ import { configureBundledComputerUseHelper } from './computer-use-bundled-helper
 import { setupComputerUseBrowser, getComputerUseBrowserStatus, refreshComputerUseBrowserRegistration, refreshManagedComputerUseExtension } from './computer-use-browser-setup';
 import type { ComputerUseTrayState } from './computer-use-tray';
 import { createComputerUseUpdateControl, recordRuntimeLiveness, startUpdaterWatchdog } from './computer-use-update';
+import { recordDesktopStartupPhase } from '../api/src/utils/desktop-startup-phase';
 import { repairWindowsLaunchersAfterUpdate } from './windows-launchers';
 import { createComputerUseUpdateChatRecovery, readInterruptedComputerUseInvocations } from './computer-use-update-chats';
 import { miniComputerCliRuntime } from './mini-computer-environment';
@@ -223,6 +224,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
     const teamOwner = storedTeam?.accountUserId ?? (storedTeam && (await storage.get<{ userId: string }>('computer-use', 'registration-owner'))?.userId);
     const teamId = teamOwner && teamOwner === userId ? storedTeam?.teamId : undefined;
     const requireTwoFactor = await settings.isAnywhereAccessTwoFactorRequired();
+    if (userId && config.remoteAccessDeviceId) recordDesktopStartupPhase('identity_restored');
     const setupRepair = await (async () => {
       if (!userId || !accountOrigin) return { preservationAvailable: false, reason: 'model-owner-unavailable' };
       const model = await storage.modelConnections<{ preferred_connection_id: string | null }>('read', { ownerId: userId });
@@ -289,10 +291,15 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   void (async () => {
     const owner = await currentModelOwner(storage);
     const saved = await storage.modelConnections<{ endpoints: unknown[]; preferred_connection_id: string | null; serving_enabled: boolean }>('read', { ownerId: owner.ownerId });
-    if (saved.endpoints.length || saved.preferred_connection_id || saved.serving_enabled) { await prepareComputerUseModelConnections(storage); await prepareUserModelConnectionBroker(storage); }
+    if (saved.endpoints.length || saved.preferred_connection_id || saved.serving_enabled) {
+      await prepareComputerUseModelConnections(storage);
+      await prepareUserModelConnectionBroker(storage);
+      recordDesktopStartupPhase('provider_routing_restored');
+    }
   })().catch(() => { /* Signed-out or unavailable owner remains unconfigured. */ });
   const updateChatRecovery = createComputerUseUpdateChatRecovery(storage);
   updateChatRecovery.start(interruptedChats);
+  recordDesktopStartupPhase('chat_recovery_started');
   app.on('before-quit', updateChatRecovery.beforeQuit);
   app.once('will-quit', updateChatRecovery.stop);
   // Any request to quit is deliberate and is never undone; see recordRuntimeLiveness.

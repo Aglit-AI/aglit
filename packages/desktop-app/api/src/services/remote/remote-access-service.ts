@@ -1,4 +1,5 @@
 import {selectedAccountServerOrigin} from '../user/account-server-state';
+import { recordDesktopStartupPhase } from '../../utils/desktop-startup-phase';
 import { readInstalledEmployeeIdentity } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { startClientKeyRevocationRetries } from './device-trust-revocation';
 import { RemoteSessionService } from './remote-session-service';
@@ -616,6 +617,7 @@ export class RemoteAccessService extends EventEmitter {
     }
     if(this.currentRelayOrigin()!==origin||this.companyRelay!==owned||generation!==this.companyRelayGeneration){owned.transport.stop();throw new Error('Account server changed during relay startup');}
     this.userRemoteAccessUserId=userId;
+    recordDesktopStartupPhase('remote_access_connected');
     return origin+'/remote-access?deviceId='+encodeURIComponent(await this.getRegisteredDeviceId());
   }
 
@@ -2062,6 +2064,7 @@ export class RemoteAccessService extends EventEmitter {
         throw Error('The configured device route could not be reached from the Aglit server');
       this.privateDevelopmentReachable = true;
       this.privateRouteVerifiedAt = Date.now();
+      recordDesktopStartupPhase('remote_access_connected');
       if (this.privateRouteFailedPhase) {
         console.info('[RemoteAccess] Private route restored', {after: this.privateRouteFailedPhase});
         if (policy.provider === 'tailscale') {
