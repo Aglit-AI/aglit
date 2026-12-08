@@ -40,7 +40,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   const byProjectId = (reviewAction || feedbackAction || wikiAction || incidentAction || dashboardAction) && args.project_id !== undefined;
   const sha = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
   if (!isReviewAction && !wikiAction && !dashboardAction && !['get_team_projects','initialize_project','rename_project','remove_project','rebind_project'].includes(action) || dashboardAction && !byProjectId || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
-    Object.keys(args).some(k => !(dashboardAction && k === '__userInitiated') && !['action','employee_id','team_id','team_only','path','name','project_id','commit_sha','pull_request','base_sha','file_path','head_line','comment','client_message_id','page','base_branch','integration_branch','stress_every_hours','since_hours','note','dashboard_id','revision','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
+    Object.keys(args).some(k => !(dashboardAction && k === '__userInitiated') && !['action','employee_id','team_id','team_only','path','name','project_id','commit_sha','pull_request','base_sha','file_path','head_line','comment','client_message_id','page','base_branch','integration_branch','stress_every_hours','since_hours','note','dashboard_id','revision','challenge_id','code','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
     (refreshDashboard ? typeof args.dashboard_id !== 'string' || args.dashboard_id.length > 64 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(args.dashboard_id) ||
       typeof args.revision !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(args.revision) : args.dashboard_id !== undefined || args.revision !== undefined) ||
     args.team_only !== undefined && (typeof args.team_only !== 'boolean' || action !== 'get_team_projects' || !teamId || args.project_id !== undefined) ||
@@ -64,6 +64,9 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     args.project_id !== undefined && !byProjectId && !['remove_project','rebind_project','get_team_projects'].includes(action) ||
     byProjectId && (args.path !== undefined || typeof args.project_id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.project_id)) ||
     action === 'rename_project' && args.name === undefined ||
+    (args.challenge_id !== undefined || args.code !== undefined) && (action !== 'get_team_projects' || args.project_id === undefined ||
+      typeof args.challenge_id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.challenge_id) ||
+      typeof args.code !== 'string' || !/^[0-9]{4,12}$/.test(args.code)) ||
     args.page !== undefined && (!wikiAction || typeof args.page !== 'string' || !isWikiPagePath(args.page))) throw Error('Invalid project preference input');
   const owner = await currentModelOwner(storage);
   const callerEmail = (context?.metadata?.remoteAuth as { userEmail?: unknown } | undefined)?.userEmail;
@@ -99,7 +102,18 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     if (!isOwner || typeof args.project_id !== 'string' ||
         !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.project_id)) throw Error('Registered owner project required');
     const sync = folderSync(storage);
-    const {record} = await sync.account.admission(args.project_id);
+    // Opening a project is a user action, so it may ask the source computer to confirm this
+    // computer again (after a sign-out revoked its pairing). The retry carries that code.
+    if ((typeof args.challenge_id === 'string') !== (typeof args.code === 'string')) throw Error('Send challenge_id and code together');
+    const authentication = typeof args.challenge_id === 'string' && typeof args.code === 'string'
+      ? {challenge_id: args.challenge_id, code: args.code} : undefined;
+    const {record} = await sync.account.admission(args.project_id, {foreground: true, authentication}).catch((error: unknown) => {
+      if ((error as {code?: unknown})?.code !== 'MODEL_AUTHENTICATION_REQUIRED') throw error;
+      const challengeId = (error as {challengeId?: unknown}).challengeId;
+      throw Error(typeof challengeId === 'string'
+        ? `The project source must confirm this computer. Read the code with "aglit access codes" on the source computer, then open the project again with challenge_id ${challengeId} and that code.`
+        : 'The project source must confirm this computer. Open the project again to request a security code.');
+    });
     if (record.scope.ownerId !== owner.ownerId || record.scope.employeeId !== employeeId ||
         (record.folder.team_id && record.folder.team_id !== teamId && record.folder.team_id !== personalTeam)) throw Error('Project is outside the selected employee or team');
     const selected = await sync.mounts.open(record);
@@ -339,7 +353,12 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       }
     }
     if (publicationAction) {
-      if (context?.source !== 'mcp_stdio' || context.isRemoteSession || context.persistExecution === false ||
+      const { getNativeToolCaller } = await import('./codex-runtime-tools');
+      const native = getNativeToolCaller();
+      const trustedCaller = native
+        ? native.employeeId === employeeId && native.sessionId === context?.sessionId
+        : context?.source === 'mcp_stdio';
+      if (!trustedCaller || !context || context.isRemoteSession || context.persistExecution === false ||
         context.employeeId !== employeeId || !context.sessionId) throw Error('Record publication from the chat that submitted the PR.');
       const { resolveNativeChatPresentationScope } = await import('./codex-session-history');
       const chat = await resolveNativeChatPresentationScope(storage, employeeId, context.sessionId);
