@@ -6,7 +6,7 @@ import { executeTool } from '../../hooks/useToolsAPI';
 import { createTeamAccessClient, formatTeamDisplayName } from '@aglit-ai/runtime-api/provider/teams';
 import { getRemotePublicApiAuthHeaders } from '../../config/api';
 import { TeamSecurityChange } from './TeamSecurityChange';
-import { readTeamSecurity, type TeamSecuritySnapshot } from '../../utils/teamSecurity';
+import { admitTeamComputer, readTeamSecurity, type TeamSecuritySnapshot } from '../../utils/teamSecurity';
 import { GENERATED_PUBLIC_API_ROUTE_SPECS } from '@aglit-ai/public-api-client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { TeamDeviceEnrollment } from './TeamDeviceEnrollment';
@@ -258,6 +258,7 @@ export function ManagementSettings({ view, pipelineProjectId, pipelineDeviceId, 
         }),
         securityStatus: team => readTeamSecurity(team.teamId,team.agents.map(agent=>agent.deviceId)),
         changeSecurity: (snapshot,required,teamName) => new Promise((resolve,reject)=>setSecurityChange({snapshot,required,teamName,resolve,reject})),
+        admitComputer: (team, deviceId) => admitTeamComputer(team, deviceId),
         saveTaskPrefix: async (team, prefix) => {
           const deviceId = team.managerDeviceId ?? team.agents[0]?.deviceId;
           if (!deviceId || !team.taskIds) throw Error('An enrolled team computer and current settings are required.');
