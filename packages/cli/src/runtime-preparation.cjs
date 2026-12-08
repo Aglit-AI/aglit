@@ -2,7 +2,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const {execFileSync} = require('node:child_process');
+const os = require('node:os');
+const {execFileSync, spawnSync} = require('node:child_process');
 const permits = new WeakMap();
 const fields = ['dev', 'ino', 'mode', 'uid', 'gid', 'nlink', 'size', 'mtimeNs', 'ctimeNs'];
 function directoryFor(executable) {
@@ -39,6 +40,48 @@ function identity(executable, release) {
   return JSON.stringify([executable, release.sha256, release.version, release.sourceCommit,
     release.windowsSigningPolicy, release.treeSha256, release.executableSha256]);
 }
+// The first execution of a binary the OS has not run before pays its one-time
+// validation (macOS AMFI/dyld closure, Windows Defender): 7.9 s on Brian for a
+// fresh copy, then 0.15 s. Pay it here, while the original Desktop still serves,
+// instead of inside the restart. The verified binary runs as plain Node and
+// exits: no Desktop app, profile, port, lock or IPC. Best effort: a build that
+// disables the RunAsNode fuse just starts cold, as before.
+// Electron's fuse wire: sentinel, version byte, length byte, then one byte per
+// fuse with RunAsNode first. Without that fuse `-e 0` would start the Desktop.
+const FUSE_SENTINEL = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX');
+function runAsNodeFuse(file) {
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+  try {
+    const chunk = Buffer.alloc(1024 * 1024), keep = FUSE_SENTINEL.length + 2;
+    let carry = Buffer.alloc(0), read;
+    while ((read = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0) {
+      const window = Buffer.concat([carry, chunk.subarray(0, read)]);
+      const at = window.indexOf(FUSE_SENTINEL);
+      if (at >= 0) {
+        const tail = Buffer.alloc(keep + 1);
+        const got = fs.readSync(fd, tail, 0, tail.length, null);
+        const wire = Buffer.concat([window.subarray(at + FUSE_SENTINEL.length), tail.subarray(0, got)]);
+        return wire.length >= 3 && wire[1] >= 1 && wire[2] === 0x31;
+      }
+      carry = window.subarray(Math.max(0, window.length - keep));
+    }
+    return false;
+  } finally { fs.closeSync(fd); }
+}
+function warmExecution(executable) {
+  const framework = process.platform === 'darwin'
+    ? path.join(directoryFor(executable), 'Contents/Frameworks/Electron Framework.framework/Electron Framework') : executable;
+  try {
+    // The framework's top-level binary is a link into Versions/; read its target inside the tree.
+    const actual = fs.realpathSync(framework), relative = path.relative(directoryFor(executable), actual);
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative) || !runAsNodeFuse(actual)) return false;
+  } catch { return false; }
+  const env = {ELECTRON_RUN_AS_NODE: '1', PATH: process.platform === 'win32' ? process.env.PATH || '' : '/usr/bin:/bin'};
+  for (const key of ['HOME', 'TMPDIR', 'SystemRoot', 'TEMP', 'TMP', 'USERPROFILE']) if (process.env[key]) env[key] = process.env[key];
+  try {
+    return spawnSync(executable, ['-e', '0'], {cwd: os.tmpdir(), env, stdio: 'ignore', timeout: 60000, windowsHide: true}).status === 0;
+  } catch { return false; /* Launch still verifies and starts the candidate normally. */ }
+}
 async function prepare(executable, release, verify, mark = () => {}) {
   const directory = directoryFor(executable);
   const before = snapshot(directory);
@@ -57,6 +100,7 @@ async function prepare(executable, release, verify, mark = () => {}) {
     finally { fs.closeSync(fd); }
   });
   mark('cacheWarmDone');
+  mark(warmExecution(executable) ? 'executionWarmDone' : 'executionWarmSkipped');
   if (snapshot(directory) !== before) throw Error('Candidate changed during preparation');
   const permit = Object.freeze({});
   permits.set(permit, {identity: identity(executable, release), directory, snapshot: before});
