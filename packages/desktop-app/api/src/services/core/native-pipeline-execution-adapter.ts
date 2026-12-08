@@ -149,6 +149,12 @@ export function createNativePipelineExecutionAdapter(options: {
     return service.setNativeBinding({ ...binding, authorizationId:grant.id });
   }
 
+  /** The runner's own refusal text, without URLs, addresses, long ids or local paths. */
+  function admissionRefusalReason(value: unknown): string {
+    if (typeof value !== 'string' || !value.trim()) return 'The runner closed the admission without a reason.';
+    return value.replace(/https?:\/\/\S+/g, '<url>').replace(/\S+@\S+/g, '<email>')
+      .replace(/(?:[A-Za-z]:)?[\\/][^\s'"]+/g, '<path>').replace(/[A-Za-z0-9_-]{32,}/g, '<id>').trim().slice(0, 300);
+  }
   function validateReceipt(value: Record<string, unknown>, reference: PipelineNativeAdmission, binding: NativePipelineBinding): PipelineNativeReceipt {
     for (const key of ['authorizationId', 'pipelineId', 'runId', 'nodeKey', 'sourceCommit', 'configRevision', 'kind', 'command', 'scriptSha256', 'instructionSha256', 'sourceAttemptId'] as const)
       if (value[key] !== reference[key]) throw Error('Native pipeline receipt admission changed.');
@@ -308,6 +314,9 @@ export function createNativePipelineExecutionAdapter(options: {
       if (receipt.id !== reference.receiptId) throw Error('Native pipeline receipt identity changed.');
       const terminal = receipt.status === 'succeeded' || receipt.status === 'failed';
       const unstartedFailure = receipt.status === 'failed' && receipt.executionStarted === false;
+      if (unstartedFailure && receipt.closureConfirmed === true) console.error('[NativePipeline] Runner refused admission before execution', {
+        runId: reference.runId, nodeKey: reference.nodeKey, receiptId: receipt.id,
+        reason: admissionRefusalReason(receipt.reason) });
       // Native supervision can confirm a failed command closed after a signal
       // without a numeric exit code. Successful commands still require exit 0.
       const closedExecution = receipt.kind === 'agent' ? Boolean(receipt.task?.taskId && receipt.task?.runId) :
@@ -345,7 +354,8 @@ export function createNativePipelineExecutionAdapter(options: {
         ...(closed && unstartedFailure && receipt.kind === 'command' && receipt.exitCode === undefined &&
           !receipt.task && !receipt.result && receipt.reason === 'Waiting for the enrolled Pipeline owner inventory'
           ? { inventoryUnavailableBeforeExecution: true } : {}),
-        ...(unstartedFailure ? { error: 'Native destination admission failed before execution.' } : {}),
+        ...(unstartedFailure ? { error: 'Native destination admission failed before execution.',
+          admissionRefusal: admissionRefusalReason(receipt.reason) } : {}),
         ...(closed && receipt.kind === 'command' && Number.isInteger(receipt.exitCode) ? { exitCode: receipt.exitCode } : {}),
         ...(receipt.task ? { task: receipt.task } : {}),
         ...(closed && receipt.completedAt ? { completedAt: receipt.completedAt } : {}),
