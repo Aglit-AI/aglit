@@ -37,6 +37,7 @@ import {
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { isDesktopRendererRequest } from '../utils/desktop-renderer-request';
 import { getInternalAdminEmail, isInternalAdminEmail } from '../utils/internal-admin';
+import { sessionAfterPermanentRefreshFailure } from '../services/user/account-session-refresh-failure';
 
 // Cache for validated access tokens to avoid repeated Google API calls
 // TTL: 60 seconds (tokens are validated once per minute max)
@@ -147,18 +148,6 @@ const isPermanentRefreshAuthFailure = (status: number, body: string): boolean =>
   return normalizedBody.includes('invalid_grant') || normalizedBody.includes('invalid refresh');
 };
 
-const deactivateOAuthSession = (session: UserOAuthSession): UserOAuthSession => ({
-  ...session,
-  tokens: {
-    ...session.tokens,
-    refreshToken: undefined,
-  },
-  session: {
-    ...session.session,
-    isActive: false,
-    lastActivity: new Date().toISOString(),
-  },
-});
 
 const verifyGoogleTokenScopes = async (
   accessToken: string
@@ -1148,19 +1137,20 @@ export class UserOAuthRouter {
           }
 
           if (isPermanentRefreshAuthFailure(refreshResponse.status, responseBody)) {
-            const deactivatedSession = deactivateOAuthSession(session);
+            const retiredSession = sessionAfterPermanentRefreshFailure(session, responseBody);
             if (this.unifiedStorage) {
               this.unifiedStorage = OAuthStorageHelper.addSession(
                 this.unifiedStorage,
-                deactivatedSession
+                retiredSession
               );
               await this.persistUnifiedStorage();
             }
-            console.warn('⚠️ [UserOAuth] Refresh token is invalid; deactivated local session', {
+            console.warn('⚠️ [UserOAuth] Refresh token is invalid', {
               status: refreshResponse.status,
               hasBody: responseBody.length > 0,
+              accountSessionActive: retiredSession.session.isActive,
             });
-            return deactivatedSession;
+            return retiredSession;
           }
 
           // Keep local session data on transient refresh failures. We have seen backend/provider
@@ -3627,7 +3617,7 @@ export class UserOAuthRouter {
             if (isPermanentRefreshAuthFailure(refreshResponse.status, responseBody)) {
               const updatedStorage = OAuthStorageHelper.addSession(
                 unifiedStorage,
-                deactivateOAuthSession(sessionToRefresh)
+                sessionAfterPermanentRefreshFailure(sessionToRefresh, responseBody)
               );
               await storageManager.put(OAuthStorageHelper.STORAGE_KEY, 'sessions', updatedStorage);
             }
@@ -3716,7 +3706,7 @@ export class UserOAuthRouter {
         if (isPermanentRefreshAuthFailure(refreshResponse.status, responseBody)) {
           const updatedStorage = OAuthStorageHelper.addSession(
             unifiedStorage,
-            deactivateOAuthSession(sessionToRefresh)
+            sessionAfterPermanentRefreshFailure(sessionToRefresh, responseBody)
           );
           await storageManager.put(OAuthStorageHelper.STORAGE_KEY, 'sessions', updatedStorage);
         }
