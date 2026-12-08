@@ -116,7 +116,10 @@ const browserPublicApiClient = () => {
  return createPublicApiClient({baseUrl:resolvePublicApiBaseUrl(),credentials:selected?'omit':'include',...(selected?{fetch:accountServerFetch(selected)}:{}),resolveHeaders:()=>selected?browserAccountServerHeaders(selected):getRemotePublicApiAuthHeaders()});
 };
 
-export const buildBrowserHostedLoginUrl = (provider: BrowserLoginProvider): string => {
+export const buildBrowserHostedLoginUrl = (
+  provider: BrowserLoginProvider,
+  options: { reauthenticate?: boolean } = {}
+): string => {
   const current = window.location;
   const hostname = current.hostname.trim().toLowerCase();
   const usesAccountWebsite =
@@ -129,6 +132,8 @@ export const buildBrowserHostedLoginUrl = (provider: BrowserLoginProvider): stri
   }
   loginUrl.searchParams.set('login', '1');
   loginUrl.searchParams.set('provider', provider);
+  // Sign in again even when this browser already has a session (Confirm it’s you).
+  if (options.reauthenticate) loginUrl.searchParams.set('reauth', '1');
   return loginUrl.toString();
 };
 

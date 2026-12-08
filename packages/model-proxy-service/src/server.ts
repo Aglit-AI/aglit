@@ -2176,42 +2176,24 @@ const resolveCodexPool = (
     .map(home => resolveCodexHomeAccountId(config, home))
     .map(normalizeAccountId)
     .filter(Boolean);
-  const pools: Record<string, string[]> = {
-    default: defaultAccountIds,
-  };
+  const pools = new Map<string, string[]>([['default', defaultAccountIds]]);
   for (const [poolId, accountIds] of Object.entries(config.codexAccountPools || {})) {
-    const normalizedPoolId = normalizePoolId(poolId);
     const normalizedAccountIds = Array.isArray(accountIds)
       ? accountIds.map(normalizeAccountId).filter(Boolean)
       : [];
-    if (normalizedPoolId && normalizedAccountIds.length > 0) {
-      pools[normalizedPoolId] = Array.from(new Set(normalizedAccountIds));
-    }
+    pools.set(normalizePoolId(poolId), Array.from(new Set(normalizedAccountIds)));
   }
-
-  const rawAccountIds = pools[normalizedRequestedPoolId] || pools.default || [];
-  const fallbackApplied = !pools[normalizedRequestedPoolId];
-  const accountIds = Array.from(new Set(rawAccountIds.map(normalizeAccountId).filter(Boolean)));
+  const accountIds = pools.get(normalizedRequestedPoolId) ?? [];
   const homes = accountIds
+    .filter(accountId => Object.hasOwn(accountHomes, accountId))
     .map(accountId => accountHomes[accountId])
     .filter((home): home is string => Boolean(home));
-  if (homes.length > 0) {
-    return {
-      requestedPoolId: requestedPoolId || null,
-      poolId: fallbackApplied ? 'default' : normalizedRequestedPoolId,
-      fallbackApplied,
-      accountIds,
-      homes,
-    };
-  }
-
-  const fallbackHomes = resolveConfiguredCodexHomes(config);
   return {
     requestedPoolId: requestedPoolId || null,
-    poolId: 'default',
-    fallbackApplied: normalizedRequestedPoolId !== 'default',
-    accountIds: fallbackHomes.map(home => resolveCodexHomeAccountId(config, home)),
-    homes: fallbackHomes,
+    poolId: normalizedRequestedPoolId,
+    fallbackApplied: false,
+    accountIds,
+    homes,
   };
 };
 
@@ -5346,8 +5328,11 @@ const handleProxyRequest = async (
     const allowedPath =
       (req.method === 'POST' && (pathname === '/v1/responses' || pathname === '/backend-api/codex/responses')) ||
       (req.method === 'GET' && (pathname === '/v1/models' || pathname === '/backend-api/codex/models'));
-    if (!teamDispatch || !teamScope || config.allowUnsignedRequests || codexPool.fallbackApplied ||
-        codexPool.poolId !== teamScope.poolId || !allowedPath) {
+    if (!teamDispatch || !teamScope || config.allowUnsignedRequests || config.backend !== 'codex' ||
+        codexPool.poolId === 'default' || codexPool.homes.length === 0 ||
+        codexPool.poolId !== teamScope.poolId || !allowedPath ||
+        (req.method === 'POST' && (!requestedModel || isGrokRequestedModel(requestedModel) ||
+          requestedModel === GLM_FALLBACK_MODEL))) {
       json(res, 403, { error: 'team_pool_unavailable', message: 'The Aglit Account Pool is unavailable for this request.' });
       return;
     }
@@ -5573,7 +5558,7 @@ const handleProxyRequest = async (
   }
 
   const grokHomes = resolveConfiguredGrokHomes(config);
-  const grokEnabled = grokHomes.length > 0 || Boolean(config.grokApiKey?.trim());
+  const grokEnabled = !teamDispatch && (grokHomes.length > 0 || Boolean(config.grokApiKey?.trim()));
   const grokWasExplicitlyRequested = isGrokRequestedModel(requestedModel);
   if (
     grokEnabled &&
