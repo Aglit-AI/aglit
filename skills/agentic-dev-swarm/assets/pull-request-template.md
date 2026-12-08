@@ -28,7 +28,7 @@ For Aglit's project review, include one metadata line per exact commit when the 
 <!-- aglit-todo-proof {"commit":"FULL_COMMIT_SHA","chat_url":"ACTUAL_CHAT_URL","proofs":[{"title":"COMPLETED_TODO_TITLE","kind":"image","url":"GITHUB_USER_ATTACHMENT_URL"}]} -->
 ```
 
-Use `image` for screenshots and `video` for recordings. List multiple todo attachments in the same array. Keep the visible proof above so GitHub reviewers can inspect it directly.
+For each feature you contribute, attach genuine evidence of the behavior at the exact feature revision. Use `image` for screenshots, `video` for recordings, `audio` for sound, or `artifact` for another relevant attachment. List multiple attachments in the same array. Review shows commit-level evidence on the feature preview only when the commit describes one feature. Keep the visible proof above so GitHub reviewers can inspect it directly. If you could not capture evidence, say so and include the smallest reliable reproduction steps in the Guide overview.
 
 ### Guide for Code → Changes
 

@@ -5,17 +5,18 @@ import { DialogTabs } from '../../DialogTabs';
 import { ManagementSettings } from '../../settings/ManagementSettings';
 import { MiddleEllipsis } from '../../ui/MiddleEllipsis';
 import { DevSwarmReview } from './DevSwarmReview';
+import { featureMergeMessage } from './featureMerge';
 import { ProjectWiki } from './ProjectWiki';
 import { ProjectDashboard } from './ProjectDashboard';
 import { ProjectIncidents } from './ProjectIncidents';
 import { DevSwarmSetup } from './DevSwarmSetup';
-import { demoMessage, MergeSteps } from './MergeSteps';
+import { MergeSteps } from './MergeSteps';
+import { featureQaMessage } from './feature-qa';
 import { ProjectPickerButton } from './NewChatProjectCard';
 import { ProjectDirectoryPicker } from './ProjectDirectoryPicker';
 import { ProjectRemoval } from './ProjectRemoval';
 import { projectName } from './projectDirectory';
 import { rememberProjectsHost } from '../../../utils/appNavigation';
-import { AskOncallButton } from './AskOncallButton';
 import { ChatWorkspaceControls } from './ChatWorkspaceControls';
 
 type Props = {
@@ -122,7 +123,8 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
       {standalone && <MergeSteps key={reviewActionScope} reviewActionScope={reviewActionScope} path={path}
         active={projectView === 'Review'} onStartProjectChat={onStartProjectChat}
         review={<DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded collapseLocalChanges onCommitLocalChanges={onCommitLocalChanges}
-          onDemonstrate={onStartProjectChat ? (feature, onStarted) => onStartProjectChat(path, demoMessage(path, feature), onStarted, 'beside-projects') : undefined} />} />}
+          onMergeFeature={onStartProjectChat ? request => onStartProjectChat(path, featureMergeMessage(request), undefined, 'beside-projects') : undefined}
+          onQaTest={onStartProjectChat ? (request, onStarted) => onStartProjectChat(path, featureQaMessage(projectLabel || projectName(path), path, request), onStarted, 'beside-projects') : undefined} />} />}
       {!standalone && <DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded />}
     </div>;
   const picker = view !== 'changes' && employeeId && <div className="px-4 py-4 sm:px-6">
@@ -135,9 +137,9 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
         <div className="min-w-0"><ProjectPickerButton path={path} label={projectLabel} disabled={!employeeId} open={projectPicker === 'select'} onClick={() => setProjectPicker('select')} /></div>
         <button type="button" className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)]" onClick={() => setProjectPicker('add')}><Plus size={15} aria-hidden="true" />Add project</button>
         {onAskOncall && path ? (
-          <div className="ml-auto flex items-center gap-2">
-            <ChatWorkspaceControls employeeId={employeeId} deviceId={deviceId} />
-            <AskOncallButton busy={askingOncall} onClick={onAskOncall} />
+          <div className="ml-auto">
+            <ChatWorkspaceControls employeeId={employeeId} deviceId={deviceId}
+              onAskOncall={onAskOncall} askingOncall={askingOncall} />
           </div>
         ) : null}
       </div>

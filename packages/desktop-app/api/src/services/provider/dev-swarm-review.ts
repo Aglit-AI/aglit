@@ -17,9 +17,13 @@ type File = { filename: string; additions: number; deletions: number; patch?: st
 type RangeComparison = { merge_base_commit: { sha: string }; files: File[] };
 type SwarmComparison = RangeComparison & { commits: Commit[]; total_commits: number };
 type Comment = { id: number; body?: string };
-type Proof = { title: string; url: string; kind: 'image' | 'video' };
+type Proof = { title: string; url: string; kind: 'image' | 'video' | 'audio' | 'artifact' };
 type Evidence = { chat_url?: string; comment_url: string; proofs: Proof[] };
-type GuideChapter = { title: string; overview: string; files: { path: string; commit: string; summary?: string }[] };
+type GuideChapter = {
+  title: string; overview: string; files: { path: string; commit: string; summary?: string }[];
+  evidence_commits?: string[];
+  merge_candidate?: { key: string; commits: string[] };
+};
 
 type FeedbackAnchor = { path: string; side: 'base' | 'head'; line: number };
 type FeedbackReviewPin = { pullRequest: number; base: string; head: string };
@@ -297,7 +301,7 @@ function readEvidence(comments: Comment[], prUrl: string) {
           const url = httpsUrl(proof?.url);
           if (!url || url.hostname !== 'github.com' || !url.pathname.startsWith('/user-attachments/assets/') ||
               typeof proof.title !== 'string' || !proof.title.trim() ||
-              (proof.kind !== 'image' && proof.kind !== 'video')) continue;
+              (proof.kind !== 'image' && proof.kind !== 'video' && proof.kind !== 'audio' && proof.kind !== 'artifact')) continue;
           proofs.push({ title: proof.title.trim().slice(0, 200), url: url.href, kind: proof.kind });
         }
         const chat = httpsUrl(item.chat_url);
@@ -317,6 +321,7 @@ async function readGuide(projectPath: string, root: string, base: string, head: 
   if (!shaPattern.test(base) || !shaPattern.test(head)) return;
   const chapters = new Map<string, GuideChapter>();
   const chaptersByCommit = new Map<string, { chapter: GuideChapter; summaries: Map<string, string> }[]>();
+  const mixedChapters = new Set<GuideChapter>();
   for (const commit of commits) {
     if (isMergeCommit(commit)) continue;
     const body = commit.commit.message.replace(/\r\n/g, '\n').split('\n').slice(1).join('\n');
@@ -337,15 +342,23 @@ async function readGuide(projectPath: string, root: string, base: string, head: 
       for (const match of body.matchAll(/^\* ([^\n]+)(?:\n((?: {2,}[^\n]+(?:\n|$))+))?/gm)) {
         summaries.set(match[1].trim(), (match[2] ?? '').trim().replace(/\s+/g, ' ').slice(0, 1000));
       }
-      const chapter = chapters.get(key) ?? { title, overview: '', files: [] };
+      const chapter: GuideChapter = chapters.get(key) ?? { title, overview: '', files: [], merge_candidate: { key, commits: [] } };
       if (overview && !chapter.overview.split('\n\n').includes(overview)) {
         chapter.overview = [chapter.overview, overview].filter(Boolean).join('\n\n').slice(0, 3000);
       }
       chapters.set(key, chapter);
       entries.push({ chapter, summaries });
     }
+    if (sections.length === 1 && entries.length === 1 && shaPattern.test(commit.sha)) {
+      (entries[0].chapter.evidence_commits ??= []).push(commit.sha);
+    }
     chaptersByCommit.set(commit.sha, entries);
+    for (const { chapter } of entries) {
+      if (sections.length !== 1 || !guide[1].includes(' | ') || !shaPattern.test(commit.sha)) mixedChapters.add(chapter);
+      else chapter.merge_candidate?.commits.push(commit.sha);
+    }
   }
+  for (const chapter of mixedChapters) delete chapter.merge_candidate;
   if (!chapters.size) return;
   const output = await run('git', ['-C', projectPath, 'log', '--format=%x00%H', '--topo-order', '--name-only', '-z', '--no-renames', '--diff-merges=first-parent', `${base}..${head}`], {
     ...options, env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0' },
@@ -430,12 +443,15 @@ export async function readDevSwarmReview(projectPath: string, commitSha?: string
   return { ...review, local_changes: local, recently_merged };
 }
 
-export async function resolveReviewFeedbackOrigin(
+async function resolveReviewFeedbackOrigin(
   projectPath: string,
-  review: NonNullable<Awaited<ReturnType<typeof readPublishedReview>>>,
+  review: {
+    number: number; head: string; base: string; repository: string; url: string;
+    files: { path: string; patch?: string }[]; commits: Pick<Commit, 'sha'>[];
+  },
   anchor: FeedbackAnchor,
 ) {
-  if (!('number' in review) || !review.number || anchor.side !== 'head' || !shaPattern.test(review.head) || !shaPattern.test(review.base)) return;
+  if (anchor.side !== 'head') return;
   const line = resolveReviewFeedbackLine(review.files, anchor);
   if (!line || anchor.path.length > 4096 || /[\u0000\r\n]/.test(anchor.path)) return;
 
@@ -471,22 +487,37 @@ export async function verifyReviewPublicationClaim(projectPath: string, pullRequ
   if (!Number.isSafeInteger(pullRequest) || pullRequest < 1 || !shaPattern.test(commit)) return;
   const claim = await readReviewOriginClaim(projectPath, commit);
   if (!claim || claim.id !== (claim.kind === 'codex-thread' ? trustedChat.codexThreadId : trustedChat.sessionId)) return;
-  const review = await readPublishedReview(projectPath, commit);
-  if (!review || !('number' in review) || review.number !== pullRequest || review.head !== commit) return;
-  return { repository: review.repository, pullRequest, commit };
+  const { root, repository, pr, base } = await readPublishedReviewTarget(projectPath);
+  if (!pr || pr.number !== pullRequest) return;
+  const comparison = await readSwarmComparison(root, base, pr.head.sha);
+  if (!comparison.commits.some(candidate => candidate.sha === commit)) return;
+  await revalidateOpenPull(`${root}/pulls/${pullRequest}`, pr);
+  return { repository: repository.toLowerCase(), pullRequest, commit };
 }
 
 export async function preparePinnedReviewFeedback(projectPath: string, pin: FeedbackReviewPin, anchor: FeedbackAnchor) {
   if (!Number.isSafeInteger(pin.pullRequest) || pin.pullRequest < 1 ||
     !shaPattern.test(pin.base) || !shaPattern.test(pin.head)) return;
 
-  const review = await readPublishedReview(projectPath, pin.head);
-  if (!review || !('number' in review) || review.number !== pin.pullRequest ||
-    review.base !== pin.base || review.head !== pin.head) return;
-  return resolveReviewFeedbackOrigin(projectPath, review, anchor);
+  const { root, repository, pr, base } = await readPublishedReviewTarget(projectPath);
+  if (!pr || pr.number !== pin.pullRequest || base !== pin.base) return;
+  const comparison = await readSwarmComparison(root, base, pr.head.sha);
+  if (!comparison.commits.some(candidate => candidate.sha === pin.head)) return;
+  const prPath = `${root}/pulls/${pr.number}`;
+  const currentRange = pin.head === pr.head.sha && base === pr.base.sha;
+  const { files } = await readRangeFiles(projectPath, root, base, pin.head,
+    pin.head === pr.head.sha ? comparison : undefined, currentRange ? `${prPath}/files` : undefined);
+  const origin = await resolveReviewFeedbackOrigin(projectPath, {
+    number: pr.number, head: pin.head, base, repository: repository.toLowerCase(),
+    url: currentRange ? `https://github.com/${repository}/pull/${pr.number}` : `https://github.com/${repository}/compare/${base}..${pin.head}`,
+    commits: comparison.commits,
+    files: files.map(file => ({ path: file.filename, patch: file.patch })),
+  }, anchor);
+  await revalidateOpenPull(prPath, pr);
+  return origin;
 }
 
-async function readPublishedReview(projectPath: string, commitSha?: string) {
+async function readPublishedReviewTarget(projectPath: string) {
   const checkout = await run('git', ['-C', projectPath, 'rev-parse', '--is-inside-work-tree'], reviewGitOptions)
     .then(result => result.stdout.trim() === 'true', error => {
       if (typeof error?.stderr === 'string' && error.stderr.includes('not a git repository')) return false;
@@ -525,9 +556,20 @@ async function readPublishedReview(projectPath: string, commitSha?: string) {
     : await Promise.all([usedGuess ? guessed : readGitHubBranch(root, baseBranch), pullsFor(baseBranch)]);
   const base = baseHead?.sha;
   if (!base) throw new DevSwarmReviewError(`Could not find the base branch ${baseBranch} on GitHub. Check branches in .aglit/repo.yaml.`);
-  if (!pulls.length) return readBranchReview(projectPath, root, repository, baseBranch, branches.integrationBranch, base, commitSha, integrationHead);
-  if (pulls.length !== 1) throw Error('More than one open dev swarm pull request.');
-  const pr = pulls[0];
+  if (pulls.length > 1) throw Error('More than one open dev swarm pull request.');
+  return { root, repository, baseBranch, integrationBranch: branches.integrationBranch, base, pr: pulls[0] as Pull | undefined, integrationHead };
+}
+
+async function revalidateOpenPull(prPath: string, pr: Pull) {
+  const latest = await github<Pull & { state: string }>(prPath);
+  if (latest.state !== 'open' || latest.head.sha !== pr.head.sha || latest.base.sha !== pr.base.sha)
+    throw Error('The dev swarm PR changed. Refresh the review.');
+  return latest;
+}
+
+async function readPublishedReview(projectPath: string, commitSha?: string) {
+  const { root, repository, baseBranch, integrationBranch, base, pr, integrationHead } = await readPublishedReviewTarget(projectPath);
+  if (!pr) return readBranchReview(projectPath, root, repository, baseBranch, integrationBranch, base, commitSha, integrationHead);
   const prPath = `${root}/pulls/${pr.number}`;
   const url = `https://github.com/${repository}/pull/${pr.number}`;
   // Fetch independent comparison and comment reads together.
@@ -544,14 +586,12 @@ async function readPublishedReview(projectPath: string, commitSha?: string) {
   const evidence = readEvidence(comments, url);
   const guide = await readGuide(projectPath, root, base, selectedHead, commits.slice(0, commits.findIndex(commit => commit.sha === selectedHead) + 1), files);
   // Revalidate after all paginated files and guide reads, immediately before returning.
-  const latest = await github<Pull & { state: string }>(prPath);
-  if (latest.state !== 'open' || latest.head.sha !== pr.head.sha || latest.base.sha !== pr.base.sha)
-    throw Error('The dev swarm PR changed. Refresh the review.');
+  const latest = await revalidateOpenPull(prPath, pr);
   return {
     number: pr.number,
     repository: repository.toLowerCase(),
     url: partial ? `https://github.com/${repository}/compare/${base}..${selectedHead}` : url,
-    base, base_branch: baseBranch, integration_branch: branches.integrationBranch, head: selectedHead,
+    base, base_branch: baseBranch, integration_branch: integrationBranch, head: selectedHead,
     guide,
     ...formatReview(commits, files, evidence),
     files_limited: range.files_limited || ('usedPullFiles' in range && (latest.changed_files ?? files.length) > files.length),

@@ -17,7 +17,7 @@ type Props = {
   deviceId?: string;
   sessionId: string;
   requestId: string;
-  kind: 'demonstration' | 'resolution';
+  kind: 'qa' | 'resolution';
   onResult?(): void;
   onRetry?(): void;
 };
@@ -41,7 +41,7 @@ export function ReviewChatProgress({ employeeId, deviceId, sessionId, requestId,
         const chat = (response.conversation ?? response.chat) as SessionConversation | undefined;
         if (!live || response.success === false || chat?.id !== sessionId || chat.employeeId !== employeeId ||
           (deviceId && chat.sessionContext?.deviceId !== deviceId)) return;
-        const pattern = kind === 'demonstration' ? /^Demonstration (complete|blocked):[ \t]*([\s\S]*)$/i
+        const pattern = kind === 'qa' ? /^QA Test (passed|failed|blocked):[ \t]*([\s\S]*)$/i
           : /^Resolution (resolved|still conflicting):[ \t]*([\s\S]*)$/i;
         const request = chat.messages.findIndex(message => message.role === 'user' && !message.hidden && message.status !== 'queued' &&
           message.content?.trimEnd().endsWith(`\n\nProject action request: ${requestId}`));
@@ -53,22 +53,21 @@ export function ReviewChatProgress({ employeeId, deviceId, sessionId, requestId,
           .filter(message => message.role === 'assistant' && !message.hidden &&
           (message.messageType === 'message' || message.finalized === true));
         const final = finals.at(-1)?.content?.trim();
-        const report = kind === 'demonstration' ? pattern.exec(final ?? '')
+        const report = kind === 'qa' ? pattern.exec(final ?? '')
           : finals.map(message => pattern.exec(message.content?.trim() ?? '')).filter(match => match !== null).at(-1);
         const result = report?.[2].trim();
         const assetPrefix = `/session-assets/${encodeURIComponent(employeeId)}/${encodeURIComponent(sessionId)}/`;
         const assets = [...(result ?? '').matchAll(/(!?)\[[^\]]*\]\(<?(\/session-assets\/[^\s)>]+)>?\)/g)]
           .filter(([, , url]) => url.startsWith(assetPrefix));
         const images = [...new Set(assets.filter(([, image, url]) => image && isSessionProofImagePath(url)).map(([, , url]) => url))];
-        const hasVisualProof = images.length > 0 || assets.some(([, image, url]) => !image && /\.(?:mp4|webm|mov)(?:[?#]|$)/i.test(url));
-        const blocked = kind === 'demonstration' && !!final && !waiting &&
-          (report?.[1].toLowerCase() !== 'complete' || !hasVisualProof);
-        const status = waiting ? 'Waiting for input' : blocked ? 'Demonstration blocked'
-          : report ? (kind === 'demonstration' ? 'Demonstration complete' : `Agent reports: ${report[1].toLowerCase()}`)
+        const outcome = report?.[1].toLowerCase();
+        const missingProof = kind === 'qa' && (outcome === 'passed' || outcome === 'failed') && !assets.length;
+        const blocked = kind === 'qa' && !!final && !waiting && (!outcome || outcome === 'blocked' || missingProof);
+        const status = waiting ? 'Waiting for input' : blocked ? 'QA Test blocked'
+          : report ? (kind === 'qa' ? `QA Test ${outcome}` : `Agent reports: ${outcome}`)
           : 'Chat started · awaiting result';
-        const blockedResult = report?.[1].toLowerCase() === 'complete' ?
-          `No visual proof from this demonstration chat was provided.\n\n${result ?? ''}` : result || final;
-        setSnapshot({ readScope, status, blocked, images: kind === 'demonstration' && !blocked && !waiting ? images : undefined, result: waiting ? undefined
+        const blockedResult = missingProof ? `No evidence from this QA run was attached.\n\n${result ?? ''}` : result || final;
+        setSnapshot({ readScope, status, blocked, images: kind === 'qa' && !blocked && !waiting ? images : undefined, result: waiting ? undefined
           : blocked ? blockedResult : report ? result || status : undefined });
       } catch {
         if (live) setSnapshot({ readScope, status: 'Chat started · reconnecting' });

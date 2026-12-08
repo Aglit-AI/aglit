@@ -7,7 +7,6 @@ import { NativeUserInputCard } from '../NativeUserInputCard';
 import { getPendingNativeInput, submitNativeInputAnswer } from '../nativeUserInputReply';
 import type { ProjectChatRequest, StartReviewChat } from './ReviewChatProgress';
 
-export type ReviewFeature = { title: string; overview: string; files: { path: string }[] };
 type Props = {
   path: string; reviewActionScope: string;
   review?: ReactNode;
@@ -47,15 +46,6 @@ function mergeMessage(path: string, auditId?: string) {
   ].join('\n\n');
 }
 
-export function demoMessage(path: string, feature: ReviewFeature) {
-  return [
-    `Demonstrate the feature "${feature.title}" from the project checkout at ${path}, so I can verify it before merging.`,
-    feature.overview ? `What it should do:\n${feature.overview}` : '',
-    feature.files.length ? `Changed files:\n${feature.files.slice(0, 30).map(file => `- ${file.path}`).join('\n')}` : '',
-    'For Console demonstrations, reuse the project host’s verified Dev session. If needed, use the supported aglit-dev console handoff from the signed-in Dev Desktop profile with Anywhere Access already enabled, where launcher use is permitted. Do not change profiles or access settings, copy sign-in links, or share verification codes.',
-    'Use Dev running this project’s working tree, on the browser, simulator or device the feature targets. Never use Staging for this pre-release review. Exercise the feature and report the observed result and exact steps. Start your final message with Demonstration complete: only if you observed it working and can include this chat’s visual proof. Embed each screenshot as a Markdown image using its session asset URL, or link the captured recording. If Dev is unavailable, the feature fails, or no visual proof can be captured, start with Demonstration blocked: and give the specific reason. Do not mark unfinished proof todos done or edit, commit, push or deploy anything.',
-  ].filter(Boolean).join('\n\n');
-}
 
 export function MergeSteps({ path, reviewActionScope, review, active, onStartProjectChat }: Props) {
   const [busy, setBusy] = useState('');
