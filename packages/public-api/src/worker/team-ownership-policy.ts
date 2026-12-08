@@ -5,8 +5,7 @@ import type { TeamDefinition } from './team-access-catalog-shared';
 import { hasAcceptedTeamAccess, TeamPolicyError, type TeamPolicy } from './team-access-state';
 
 export type TeamOwnershipAction =
-  | 'view_ownership_transfer' | 'offer_ownership_transfer' | 'prepare_ownership_transfer'
-  | 'cancel_ownership_transfer' | 'decline_ownership_transfer';
+  | 'view_ownership_request' | 'request_ownership' | 'accept_ownership' | 'reject_ownership' | 'cancel_ownership';
 
 export type TeamOwnershipInput = {
   action: TeamOwnershipAction;
@@ -15,19 +14,24 @@ export type TeamOwnershipInput = {
   recipient?: TeamDirectoryActor;
   expectedRevision?: number;
 };
-type Offer = {
+/** One pending owner change per team. The approver is the proposed owner, or the current owner
+ * when an admin asks to become the owner themselves. */
+type Request = {
   requestId: string;
+  requester: TeamDirectoryActor;
   owner: TeamDirectoryActor;
   recipient: TeamDirectoryActor;
+  approver: TeamDirectoryActor;
+  requestedAt: number;
   expiresAt: number;
   claimDeadline?: number;
 };
 export type TeamOwnershipPreparation =
   | { completed: true }
   | { completed: false; input: Omit<TeamOwnershipCommit, 'enrollments'> };
-type Transfer = components['schemas']['TeamOwnershipTransfer'];
-const stateKey = 'team-ownership-transfer:v1';
-const offerDuration = 24 * 60 * 60 * 1000;
+type Receipt = components['schemas']['TeamOwnershipRequest'];
+const stateKey = 'team-ownership-request:v2';
+const requestDuration = 7 * 24 * 60 * 60 * 1000;
 const claimDuration = 2 * 60 * 1000;
 
 const sameActor = (left: TeamDirectoryActor, right: TeamDirectoryActor) =>
@@ -36,14 +40,21 @@ const acceptedMember = (policy: TeamPolicy, email: string) => {
   const member = policy.members.find(row => row.email === email);
   return hasAcceptedTeamAccess(member) ? member : undefined;
 };
-const receipt = (offer: Offer, actor: TeamDirectoryActor, completed: boolean): Transfer => ({
-  requestId: offer.requestId,
-  ownerEmail: offer.owner.email,
-  recipientEmail: offer.recipient.email,
-  expiresAt: new Date(offer.expiresAt).toISOString(),
-  status: completed ? 'completed' : 'pending',
-  canAccept: !completed && sameActor(offer.recipient, actor),
-  canCancel: !completed && sameActor(offer.owner, actor),
+export const teamOwnerEmail = (team: TeamDefinition) => team.ownership?.ownerEmail ?? team.initialAdmins[0];
+const involved = (request: Request, actor: TeamDirectoryActor) =>
+  [request.requester, request.approver, request.recipient, request.owner].some(person => sameActor(person, actor));
+const receipt = (request: Request, team: TeamDefinition, actor: TeamDirectoryActor): Receipt => ({
+  teamId: team.teamId,
+  teamName: team.teamName,
+  requestId: request.requestId,
+  requesterEmail: request.requester.email,
+  ownerEmail: request.owner.email,
+  recipientEmail: request.recipient.email,
+  approverEmail: request.approver.email,
+  requestedAt: new Date(request.requestedAt).toISOString(),
+  expiresAt: new Date(request.expiresAt).toISOString(),
+  canRespond: sameActor(request.approver, actor),
+  canCancel: sameActor(request.requester, actor) && !sameActor(request.approver, actor),
 });
 
 /** The directory switches ownership and enrollments together. An interrupted response can
@@ -66,71 +77,89 @@ export async function requireNoOwnershipCommit(
   transaction: DurableObjectTransaction, team: TeamDefinition, action: string, email: string, value?: string
 ) {
   if (!['revoke', 'set_role', 'leave', 'retire'].includes(action)) return;
-  const offer = await transaction.get<Offer>(stateKey);
-  if (!offer?.claimDeadline || offer.claimDeadline <= Date.now() || team.ownership?.requestId === offer.requestId) return;
+  const request = await transaction.get<Request>(stateKey);
+  if (!request?.claimDeadline || request.claimDeadline <= Date.now() || team.ownership?.requestId === request.requestId) return;
   const affected = action === 'leave' ? email : value;
-  if (action === 'retire' || affected === offer.owner.email || affected === offer.recipient.email)
-    throw new TeamPolicyError('Ownership transfer is being applied. Refresh and try again.', 409);
+  if (action === 'retire' || affected === request.owner.email || affected === request.recipient.email)
+    throw new TeamPolicyError('Team ownership is changing. Refresh and try again.', 409);
 }
 
 export async function applyTeamOwnershipOperation(
   transaction: DurableObjectTransaction, policy: TeamPolicy, team: TeamDefinition, operation: TeamOwnershipInput
-): Promise<Transfer | TeamOwnershipPreparation | null> {
+): Promise<Receipt | TeamOwnershipPreparation | null> {
   const { actor, action } = operation;
-  if (!team.ownerUserId || !actor.userId || !acceptedMember(policy, actor.email))
+  const actorMember = acceptedMember(policy, actor.email);
+  if (!team.ownerUserId || !actor.userId || !actorMember)
     throw new TeamPolicyError('Accepted team membership required');
   const now = Date.now();
-  const offer = await transaction.get<Offer>(stateKey);
-  const completed = offer !== undefined && team.ownership?.requestId === offer.requestId &&
-    team.ownerUserId === offer.recipient.userId;
-
-  if (action === 'view_ownership_transfer') {
-    return offer && offer.expiresAt > now && (sameActor(offer.owner, actor) || sameActor(offer.recipient, actor))
-      ? receipt(offer, actor, completed) : null;
+  let pending = await transaction.get<Request>(stateKey);
+  const completed = pending !== undefined && team.ownership?.requestId === pending.requestId &&
+    team.ownerUserId === pending.recipient.userId;
+  // A request ends when it completes, expires, or the owner it was made against changes.
+  const stale = pending !== undefined && !completed && !(pending.claimDeadline && pending.claimDeadline > now) &&
+    (pending.expiresAt <= now || team.ownerUserId !== pending.owner.userId ||
+     !acceptedMember(policy, pending.recipient.email) || !acceptedMember(policy, pending.approver.email));
+  if (pending && stale && action !== 'accept_ownership') {
+    await transaction.delete(stateKey);
+    pending = undefined;
   }
-  if (action === 'offer_ownership_transfer') {
-    if (team.ownerUserId !== actor.userId || acceptedMember(policy, actor.email)?.role !== 'team_admin')
-      throw new TeamPolicyError('Only the current team owner can offer ownership');
+
+  if (action === 'view_ownership_request')
+    return pending && !completed && involved(pending, actor) ? receipt(pending, team, actor) : null;
+
+  if (action === 'request_ownership') {
+    if (team.ownerUserId !== actor.userId && actorMember.role !== 'team_admin')
+      throw new TeamPolicyError('Only the team owner or an admin can choose the owner');
     const recipient = operation.recipient;
-    if (!recipient?.userId || recipient.userId === actor.userId || recipient.email === actor.email ||
-        !acceptedMember(policy, recipient.email))
-      throw new TeamPolicyError('Choose another accepted team member', 409);
+    if (!recipient?.userId || !acceptedMember(policy, recipient.email))
+      throw new TeamPolicyError('Choose an accepted team member', 409);
+    if (team.ownerUserId === recipient.userId) throw new TeamPolicyError('This person already owns the team', 409);
     if (operation.expectedRevision !== (policy.accessRevision ?? 0))
       throw new TeamPolicyError('Team membership changed. Refresh Teams and try again.', 409);
-    if (offer && offer.expiresAt > now && !completed) {
-      if (sameActor(offer.owner, actor) && sameActor(offer.recipient, recipient)) return receipt(offer, actor, false);
-      throw new TeamPolicyError('Cancel the current ownership offer before starting another one', 409);
+    const owner = { userId: team.ownerUserId, email: teamOwnerEmail(team) };
+    if (acceptedMember(policy, owner.email)?.role !== 'team_admin')
+      throw new TeamPolicyError('The current team owner must remain an accepted administrator', 409);
+    if (pending && !completed) {
+      if (pending.claimDeadline && pending.claimDeadline > now)
+        throw new TeamPolicyError('Team ownership is changing. Refresh and try again.', 409);
+      if (sameActor(pending.requester, actor) && sameActor(pending.recipient, recipient)) return receipt(pending, team, actor);
     }
-    const next = { requestId: crypto.randomUUID(), owner: actor, recipient, expiresAt: now + offerDuration };
+    const approver = sameActor(recipient, actor) ? owner : recipient;
+    const next: Request = { requestId: crypto.randomUUID(), requester: actor, owner, recipient, approver,
+      requestedAt: now, expiresAt: now + requestDuration };
     await transaction.put(stateKey, next);
-    return receipt(next, actor, false);
+    return receipt(next, team, actor);
   }
 
-  if (!offer || offer.requestId !== operation.requestId)
-    throw new TeamPolicyError('Ownership offer has expired or changed', 409);
-  const owner = sameActor(offer.owner, actor);
-  const recipient = sameActor(offer.recipient, actor);
-  if (action === 'cancel_ownership_transfer' ? !owner : !recipient)
-    throw new TeamPolicyError('This ownership offer belongs to another account');
-  if (completed && action === 'prepare_ownership_transfer') return { completed: true };
-  if (completed || offer.expiresAt <= now || team.ownerUserId !== offer.owner.userId)
-    throw new TeamPolicyError('Ownership offer has expired or changed', 409);
-
-  if (action === 'cancel_ownership_transfer' || action === 'decline_ownership_transfer') {
-    if (offer.claimDeadline && offer.claimDeadline > now)
-      throw new TeamPolicyError('Ownership transfer is being applied. Refresh and try again.', 409);
+  if (!pending || pending.requestId !== operation.requestId)
+    throw new TeamPolicyError('This ownership request has expired or changed. Refresh Teams.', 409);
+  if (completed) {
+    if (action === 'accept_ownership') return { completed: true };
+    throw new TeamPolicyError('Ownership has already changed. Refresh Teams.', 409);
+  }
+  if (action === 'cancel_ownership' ? !sameActor(pending.requester, actor) : !sameActor(pending.approver, actor))
+    throw new TeamPolicyError('This ownership request belongs to another person');
+  if (action === 'cancel_ownership' || action === 'reject_ownership') {
+    if (pending.claimDeadline && pending.claimDeadline > now)
+      throw new TeamPolicyError('Team ownership is changing. Refresh and try again.', 409);
     await transaction.delete(stateKey);
     return null;
   }
 
-  if (acceptedMember(policy, offer.owner.email)?.role !== 'team_admin')
+  // accept_ownership
+  if (stale) {
+    await transaction.delete(stateKey);
+    throw new TeamPolicyError('This ownership request has expired or changed. Refresh Teams.', 409);
+  }
+  if (acceptedMember(policy, pending.owner.email)?.role !== 'team_admin')
     throw new TeamPolicyError('The current team owner must remain an accepted administrator', 409);
-  if (!offer.claimDeadline || offer.claimDeadline <= now) {
-    offer.claimDeadline = Math.min(offer.expiresAt, now + claimDuration);
-    await transaction.put(stateKey, offer);
+  if (!pending.claimDeadline || pending.claimDeadline <= now) {
+    pending.claimDeadline = Math.min(pending.expiresAt, now + claimDuration);
+    await transaction.put(stateKey, pending);
   }
   return {
     completed: false,
-    input: { teamId: team.teamId, requestId: offer.requestId, owner: offer.owner, recipient: offer.recipient, deadline: offer.claimDeadline },
+    input: { teamId: team.teamId, requestId: pending.requestId, owner: pending.owner, recipient: pending.recipient,
+      deadline: pending.claimDeadline },
   };
 }

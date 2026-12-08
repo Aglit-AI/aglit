@@ -13,7 +13,8 @@ export type AttentionEntry =
   | { kind: 'stuck'; key: string; row: OpenTodoChat }
   | { kind: 'review'; key: string; row: ReviewChat }
   | { kind: 'operational'; key: string; row: OperationalNotice }
-  | { kind: 'invitation'; key: string; row: ReturnType<typeof useTeamInvitations>['invitations'][number] };
+  | { kind: 'invitation'; key: string; row: ReturnType<typeof useTeamInvitations>['invitations'][number] }
+  | { kind: 'ownership'; key: string; row: ReturnType<typeof useTeamInvitations>['ownershipRequests'][number] };
 
 type TaskNotice = Extract<AttentionEntry, { kind: 'stuck' | 'review' }>;
 const dismissalLimit = 200;
@@ -108,6 +109,7 @@ export function useNotificationAttention(
   const invitations = teamInvitations?.invitations ?? [];
   const arrived: AttentionEntry[] = [
     ...invitations.map(row => ({ kind: 'invitation' as const, key: `invitation:${row.teamId}`, row })),
+    ...(teamInvitations?.ownershipRequests ?? []).map(row => ({ kind: 'ownership' as const, key: `ownership:${row.requestId}`, row })),
     ...requests.filter(row => !undecidable(row)).map(request),
     ...operational.map(row => ({ kind: 'operational' as const, key: row.key, row })),
     ...todoChats.filter(row => !hiddenStuck.has(stuckKey(row))).map(row => ({ kind: 'stuck' as const, key: stuckKey(row), row })),

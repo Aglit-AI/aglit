@@ -14,12 +14,11 @@ import { managementComponents } from '../../../../shared-ui/src/management';
 import { teamManagementShell } from '../../management/teams';
 import { mountPasswordList } from './password-list';
 import { countTeamPasswords, downloadTeamPasswordFile, listTeamPasswords, revealSettingsPassword, saveTeamPassword, updateSettingsPassword } from './password-settings-source';
-import { teamManagementBrowser, type TeamDialogTabs, type TeamPasswordCount } from '../../management/teams/browser';
+import { teamManagementBrowser, type TeamDialogTabs, type TeamOwnershipPrompt, type TeamPasswordCount } from '../../management/teams/browser';
 import { mountTeamAccountPool } from './TeamAccountPoolSettings';
 import { mountTeamProjects } from './TeamProjectsSettings';
 import { mountTeamSessions } from './TeamSessionsSettings';
 import { mountTeamInviteLink } from './TeamInviteLinkSettings';
-import { mountTeamOwnershipSettings } from './TeamOwnershipSettings';
 import { pipelineShell } from '../../management/pipelines';
 import { pipelineBrowser } from '../../management/pipelines/browser';
 import { mountPipelineRemote } from '../../management/pipelines/remote-browser.mjs';
@@ -33,12 +32,13 @@ import { beginTopLoading } from '../ui/top-loading-bar';
 import { ModelAccountSetup, openModelAccountSetupDesktop } from '../chat/shared/ChatModelPicker';
 import { Dialog } from '../Dialog';
 import { Users } from 'lucide-react';
+import { buildBrowserHostedLoginUrl } from '../../hooks/useAuth';
 import { DialogTabs } from '../DialogTabs';
 import { useNativeLocalDeviceId } from '../../hooks/useNativeLocalDeviceId';
 import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
 
 const PLATFORM_NAMES: Record<string, string> = { mac: 'Mac', win: 'Windows', linux: 'Linux', ios: 'iPhone', android: 'Android' };
-type TeamDetail = { name: string; owner?: string; back: () => void };
+type TeamDetail = { name: string; owner?: string; ownership?: TeamOwnershipPrompt; back: () => void };
 
 export function TeamsDialog({ onClose }: { onClose: () => void }) {
   const [detail, setDetail] = useState<TeamDetail | null>(null);
@@ -46,12 +46,27 @@ export function TeamsDialog({ onClose }: { onClose: () => void }) {
     title={detail?.name ?? 'Teams'} headerIcon={<Users className="h-[18px] w-[18px]" />}
     onHeaderBack={detail?.back} headerBackLabel={detail ? 'Back to teams' : undefined}
     contentScrollable={false} contentClassName="flex flex-col px-4 py-4 sm:px-6 sm:py-6">
-    {detail?.owner ? <p className="mb-3 truncate text-sm text-[var(--aglit-color-secondary)]" title={detail.owner} data-team-detail-owner>{detail.owner}</p> : null}
+    {detail?.owner ? <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm" data-team-detail-owner>
+      <span className="truncate text-[var(--aglit-color-secondary)]" title={detail.owner}>{detail.owner}</span>
+      {detail.ownership ? <>
+        <span data-team-ownership-request>({detail.ownership.text})</span>
+        {detail.ownership.actions.length ? <span className="ml-auto flex gap-2">
+          {detail.ownership.actions.map(item => <OwnershipButton key={item.label} {...item} />)}
+        </span> : null}
+      </> : null}
+    </div> : null}
     <p className="mb-4 text-sm text-[var(--aglit-color-secondary)]">
       People with access to a shared computer can use accounts left signed in. Sign out of Google and any other accounts you want to keep private.
     </p>
     <ManagementSettings view="teams" onTeamDetail={setDetail} />
   </Dialog>;
+}
+
+function OwnershipButton({ label, primary, run }: TeamOwnershipPrompt['actions'][number]) {
+  const [busy, setBusy] = useState(false);
+  return <button type="button" disabled={busy} onClick={() => { setBusy(true); void run().finally(() => setBusy(false)); }}
+    className={`rounded-md px-3 py-1 text-sm font-medium ${primary ? 'bg-[var(--aglit-color-primary)] text-[var(--aglit-color-on-primary)]'
+      : 'border border-[var(--aglit-color-border)]'} disabled:opacity-60`}>{busy ? label + '…' : label}</button>;
 }
 
 /** A computer's own registered name, then its employee and platform: "Mac mini · Ada · Mac". */
@@ -185,7 +200,8 @@ export function ManagementSettings({ view, pipelineProjectId, pipelineDeviceId, 
       };
       void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, current, viewSignal, { selected, select: selectTeam, connect: (id, name) => setEnrollingTeam({ id, name }),
         showTabs: setTeamTabs, focusActiveTab,
-        showDetail: (name, owner) => onTeamDetail?.(name === null ? null : { name, owner, back: () => selectTeam(null) }),
+        signIn: () => window.location.assign(buildBrowserHostedLoginUrl('google')),
+        showDetail: (name, owner, ownership) => onTeamDetail?.(name === null ? null : { name, owner, ownership, back: () => selectTeam(null) }),
         connectionWarning: id => warningsRef.current.get(id),
         computerLabel: (deviceId, employeeName) =>
           computerPickerLabel(devicesRef.current.find(device => device.deviceId === deviceId), employeeName),
@@ -203,7 +219,6 @@ export function ManagementSettings({ view, pipelineProjectId, pipelineDeviceId, 
         mountProjects: mountTeamProjects,
         mountSessions: mountTeamSessions,
         mountInviteLink: mountTeamInviteLink,
-        mountOwnership: mountTeamOwnershipSettings,
         loadPasswordCount: (team, signal) => {
           const cached = passwordCounts.get(team.teamId);
           if (countsCurrent() && cached?.roster === rosterKey(team) && cached.expires > performance.now()) return cached.value;

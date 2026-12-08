@@ -102,7 +102,11 @@ import { buildTitleFromMessage } from '../utils/conversationDisplayTitle';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import { deriveQueuedTodoPendingCount } from '../components/chat/dialog/todoPendingCount';
 import { chatPresentationTransitionName } from '../components/chat/multi-chat/chatPresentationTransition';
-import { getRegisteredDeviceStreamId, openRegisteredDeviceStream } from '../components/chat/live-stream/registeredDeviceStreamNavigation';
+import {
+  getRegisteredDeviceStreamId,
+  openRegisteredDeviceStream,
+  returnFromRegisteredDeviceStream,
+} from '../components/chat/live-stream/registeredDeviceStreamNavigation';
 import type { ChatDialogProps } from '../components/chat/dialog/types';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import { ChatModelPicker, saveChatModelSelection } from '../components/chat/shared/ChatModelPicker';
@@ -2794,6 +2798,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
         if (isMobileNativeRuntimeView()) setVmDisplayVisible?.(false);
       }
       setFullscreenLiveStreamId(current => (current === streamId ? null : streamId));
+      // A chat's device thumbnail opened this device view; collapsing returns to that chat.
+      if (fullscreenLiveStreamId === streamId) returnFromRegisteredDeviceStream();
     },
     [fullscreenLiveStreamId, isCompactStreamViewport, concreteRouteSessionId, liveStreams, setVmDisplayVisible]
   );
@@ -5571,6 +5577,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                         } else {
                           handleCloseEmbeddedLiveStream();
                         }
+                        returnFromRegisteredDeviceStream();
                       }}
                       onOpenStream={handleOpenStreamFromStage}
                       onOpenComputer={handleOpenComputerFromStreamStage}

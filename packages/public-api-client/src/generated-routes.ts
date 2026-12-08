@@ -550,20 +550,22 @@ export interface GeneratedPublicApiRoutes {
   "status": string;
 };
   };
-  '/team/ownership-transfer': {
-    input: {
-  "teamId": string;
-} | {
+  '/team/owner': {
+    input: {} | {
   "action": string;
   "teamId": string;
-  "recipientEmail": string;
+  "ownerEmail": string;
   "expectedRevision": number;
 } | {
-  "action": "accept" | "decline" | "cancel";
+  "action": "accept" | "reject" | "cancel";
   "teamId": string;
   "requestId": string;
 };
-    output: components['schemas']['TeamOwnershipTransferResponse'];
+    output: {
+  "requests": components['schemas']['TeamOwnershipRequest'][];
+} | {
+  "request": components['schemas']['TeamOwnershipRequest'] | unknown;
+};
   };
   '/team/retire': {
     input: {
@@ -836,6 +838,12 @@ export interface GeneratedPublicApiRoutes {
   "accessToken"?: unknown;
   "refreshToken"?: unknown;
   "accessTokenExpiresAt"?: unknown;
+};
+  };
+  '/users/me/session/confirm': {
+    input: Record<string, unknown>;
+    output: {
+  "confirmed": boolean;
 };
   };
   '/users/me/sessions': {
@@ -1150,6 +1158,12 @@ export interface GeneratedPublicApiRoutes {
   "accessToken"?: unknown;
   "refreshToken"?: unknown;
   "accessTokenExpiresAt"?: unknown;
+};
+  };
+  '/me/session/confirm': {
+    input: Record<string, unknown>;
+    output: {
+  "confirmed": boolean;
 };
   };
   '/me/sessions': {
@@ -1906,8 +1920,8 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: ["action","teamId","expectedRevision"],
   },
-  '/team/ownership-transfer': {
-    pathTemplate: '/team/ownership-transfer',
+  '/team/owner': {
+    pathTemplate: '/team/owner',
     method: 'GET',
     methods: ["GET","POST"],
     target: 'api',
@@ -2201,6 +2215,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/users/me/session/confirm': {
+    pathTemplate: '/users/me/session/confirm',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: [],
   },
   '/users/me/sessions': {
     pathTemplate: '/users/me/sessions',
@@ -2569,6 +2591,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'root',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/me/session/confirm': {
+    pathTemplate: '/me/session/confirm',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: [],
   },
   '/me/sessions': {
     pathTemplate: '/me/sessions',

@@ -3,8 +3,8 @@ import type { TeamSecuritySnapshot } from './index';
 import { trackTopLoading } from '../../components/ui/top-loading-bar';
 import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
+import { teamOwnershipChangedEvent } from './ownership-events';
 import { TEAM_ROLES, type TeamRole } from '@aglit-ai/types';
-import type { ConfirmTeamOwnership } from '../../components/settings/TeamOwnershipSettings';
 
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
 
@@ -18,6 +18,9 @@ const teamRoleDescription: Record<TeamRole, string> = {
   delegator: 'View desktops and chats. Start new chats.',
   viewer: 'Read chats and watch desktops',
 };
+
+/** A pending owner change shown inline after "Owner: X", with its Accept/Reject (or Cancel) buttons. */
+export type TeamOwnershipPrompt = { text: string; actions: { label: string; primary?: boolean; run: () => Promise<void> }[] };
 
 type TeamMount = (host: HTMLElement, team: components['schemas']['TeamManagementTeam'], signal: AbortSignal) => void;
 type Team = components['schemas']['TeamManagementTeam'];
@@ -33,7 +36,9 @@ export type TeamDialogTabs = {
 };
 type TeamNavigation = {
   showTabs: (tabs: TeamDialogTabs | null) => void;
-  showDetail?: (name: string | null, owner?: string) => void;
+  showDetail?: (name: string | null, owner?: string, ownership?: TeamOwnershipPrompt) => void;
+  /** Provider sign-in for "Confirm it's you" when the account has no passkey. */
+  signIn?: () => void;
   focusActiveTab: () => void;
   selected: string | null;
   select: (id: string | null, name?: string) => void;
@@ -44,7 +49,6 @@ type TeamNavigation = {
   mountProjects?: TeamMount;
   mountSessions?: TeamMount;
   mountInviteLink?: TeamMount;
-  mountOwnership?: (host: HTMLElement, team: Team, signal: AbortSignal, confirm: ConfirmTeamOwnership, refresh: () => Promise<void>) => void;
   loadPasswordCount?: (team: Team, signal: AbortSignal) => TeamPasswordCount | Promise<TeamPasswordCount>;
   mountPasswords?: (host: HTMLElement, team: Team, signal: AbortSignal, onCount: (count: number | null, incomplete: boolean) => void) => { clear: () => void };
   securityStatus?: (team: Team) => Promise<TeamSecuritySnapshot>;
@@ -132,7 +136,103 @@ export async function teamManagementBrowser(management: typeof managementCompone
   });
   const counts = (team: Team) => team.members.filter(member => member.status === 'accepted').length + ' collaborators · ' + team.agents.length + ' employees';
   const ownerText = (team: Team) => { const owner = team.members.find(member => member.isOwner); return owner ? 'Owner: ' + (owner.isSelf ? 'You' : owner.email) : ''; };
-  const ownerLine = (team: Team, className: string) => { const text = ownerText(team); const line = el('small', text, className); line.hidden = !text; if (text) line.title = text; return line; };
+  // "Confirm it's you": a computer-shared session (agents use it too) proves the person with
+  // a passkey, and this browser gets its own human session. No passkey: provider sign-in.
+  const decode = (value: string) => Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  const encode = (value: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(value))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const post = async (path: string, body: unknown) => {
+    const csrf = document.cookie.split(';').map(value => value.trim()).find(value => value.startsWith('aglit_csrf_token='));
+    const headers = new Headers(authHeaders());
+    headers.set('Content-Type', 'application/json');
+    if (csrf) headers.set('X-AGLIT-CSRF', decodeURIComponent(csrf.slice(csrf.indexOf('=') + 1)));
+    const response = await fetchTeam(path, { method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify(body),
+      signal: AbortSignal.timeout(60000) });
+    return { status: response.status, data: await response.json().catch(() => ({})) as Record<string, any> };
+  };
+  const confirmIdentity = async () => {
+    const start = await post('/api/users/me/session/confirm', {});
+    if (start.status === 200) { await load(); return; }
+    if (start.status === 409 && start.data.code === 'passkey_unavailable') {
+      if (navigation?.signIn) { navigation.signIn(); return; }
+      throw Error(start.data.error || 'Sign in with Google to confirm it’s you.');
+    }
+    if (start.status !== 428 || typeof start.data.verificationUrl !== 'string' || typeof start.data.ticket !== 'string')
+      throw Error(start.data.error || 'Could not confirm it’s you. Try again.');
+    if (!window.isSecureContext || !navigator.credentials) throw Error('This browser does not support passkeys.');
+    const verification = new URL(start.data.verificationUrl);
+    const base = verification.pathname.replace(/page$/, ''), ticket = verification.hash.slice(1);
+    const options = await post(base + 'options', { ticket });
+    if (options.status !== 200) throw Error(options.data.error || 'Passkey verification is unavailable.');
+    const publicKey = options.data.options;
+    publicKey.challenge = decode(publicKey.challenge);
+    publicKey.allowCredentials = (publicKey.allowCredentials ?? []).map((entry: { id: string }) => ({ ...entry, id: decode(entry.id) }));
+    const credential = await navigator.credentials.get({ publicKey }) as PublicKeyCredential | null;
+    if (!credential) throw Error('Passkey verification was canceled.');
+    const assertion = credential.response as AuthenticatorAssertionResponse;
+    const verified = await post(base + 'verify', { ticket, credential: { id: credential.id, rawId: encode(credential.rawId), type: credential.type,
+      response: { clientDataJSON: encode(assertion.clientDataJSON), authenticatorData: encode(assertion.authenticatorData),
+        signature: encode(assertion.signature), userHandle: assertion.userHandle ? encode(assertion.userHandle) : null },
+      clientExtensionResults: credential.getClientExtensionResults(), authenticatorAttachment: credential.authenticatorAttachment } });
+    if (verified.status !== 200) throw Error(verified.data.error || 'Passkey verification failed.');
+    const completed = await post(base + 'complete', { ticket: start.data.ticket });
+    if (completed.status !== 200) throw Error(completed.data.error || 'Could not confirm it’s you. Try again.');
+    await load();
+  };
+  const confirmButton = () => {
+    const button = action('Confirm it’s you', confirmIdentity);
+    button.classList.add('primary', 'team-confirm-identity');
+    button.title = 'Use your passkey (Touch ID) or Google to manage teams in this browser';
+    return button;
+  };
+  const respondToOwnership = async (team: Team, action: 'accept' | 'reject' | 'cancel') => {
+    const pending = team.ownershipRequest;
+    if (!pending) return;
+    try {
+      await request({ action, teamId: team.teamId, requestId: pending.requestId }, '/api/team/owner');
+      window.dispatchEvent(new CustomEvent(teamOwnershipChangedEvent));
+      await load();
+      if (current()) message.textContent = action === 'accept' ? (pending.recipientEmail === team.members.find(member => member.isSelf)?.email
+        ? 'You now own ' + team.teamName + '.' : pending.recipientEmail + ' now owns ' + team.teamName + '.') : '';
+    } catch (error) {
+      if (current()) message.textContent = error instanceof Error ? error.message : 'Ownership could not be changed.';
+    }
+  };
+  const ownershipPrompt = (team: Team): TeamOwnershipPrompt | undefined => {
+    const pending = team.ownershipRequest;
+    if (!pending) return;
+    const self = team.members.find(member => member.isSelf)?.email;
+    const who = (email: string) => email === self ? 'You' : email;
+    if (pending.canRespond) {
+      const text = pending.requesterEmail === pending.recipientEmail
+        ? pending.requesterEmail + ' has requested to become the owner'
+        : who(pending.requesterEmail) + ' has requested to transfer ownership to you';
+      return { text, actions: [
+        { label: 'Accept', primary: true, run: () => respondToOwnership(team, 'accept') },
+        { label: 'Reject', run: () => respondToOwnership(team, 'reject') },
+      ] };
+    }
+    if (pending.canCancel) return { text: 'Waiting for ' + pending.approverEmail + ' to accept', actions: [
+      { label: 'Cancel request', run: () => respondToOwnership(team, 'cancel') },
+    ] };
+    return { text: who(pending.requesterEmail) + ' asked ' + who(pending.recipientEmail) + ' to become the owner', actions: [] };
+  };
+  const ownerLine = (team: Team, className: string, withActions = false) => {
+    const text = ownerText(team);
+    const line = el('div', undefined, className + ' team-owner-line');
+    line.hidden = !text;
+    const owner = el('small', text);
+    if (text) owner.title = text;
+    append(line, owner);
+    const prompt = ownershipPrompt(team);
+    if (prompt) {
+      append(line, el('small', '(' + prompt.text + ')', 'team-owner-request'));
+      const buttons = el('span', undefined, 'team-owner-actions');
+      if (withActions) for (const item of prompt.actions) append(buttons, action(item.label, item.run));
+      buttons.querySelectorAll('button').forEach((button, index) => { if (prompt.actions[index]?.primary) button.classList.add('primary'); });
+      append(line, buttons);
+    }
+    return line;
+  };
   const paginate = (rows: HTMLElement[], controls: HTMLElement, label: string) => {
     const pageSize = 8;
     let page = 0;
@@ -388,7 +488,8 @@ export async function teamManagementBrowser(management: typeof managementCompone
     else if (location.hash.startsWith('#team=')) { try { selectedId = decodeURIComponent(location.hash.slice(6)); } catch { selectedId = ''; } }
     const selectedTeam = snapshot.teams.find(team => team.teamId === selectedId);
     if (!selectedTeam) navigation?.showTabs(null);
-    navigation?.showDetail?.(selectedId ? selectedTeam?.teamName ?? 'Team unavailable' : null, selectedTeam ? ownerText(selectedTeam) || undefined : undefined);
+    navigation?.showDetail?.(selectedId ? selectedTeam?.teamName ?? 'Team unavailable' : null, selectedTeam ? ownerText(selectedTeam) || undefined : undefined,
+      selectedTeam ? ownershipPrompt(selectedTeam) : undefined);
     scope.querySelector('#team-title')!.textContent = selectedId ? selectedTeam?.teamName ?? 'Team unavailable' : 'All Teams';
     (scope.querySelector('#team-back') as HTMLAnchorElement).hidden = selectedId === null;
     detailRender?.abort();
@@ -490,7 +591,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         createButton.className = 'primary team-create';
         append(root, createButton);
       } else {
-        append(root, el('p', 'Sign in to Aglit on your own phone or computer to manage teams.', 'team-dialog-note'));
+        append(root, confirmButton());
       }
       append(root, search);
       if (snapshot.partial) { const warning = el('p', 'Some team policies could not be read. Refresh before making changes; missing teams do not mean nobody has access.'); warning.setAttribute('role', 'alert'); append(root, warning); }
@@ -553,7 +654,9 @@ export async function teamManagementBrowser(management: typeof managementCompone
       return;
     }
     if (!selectedTeam) { append(root, el('p', 'This team is unavailable or you no longer have access to it.')); return; }
-    if (!navigation?.showDetail) append(root, ownerLine(selectedTeam, 'team-detail-owner'));
+    if (!navigation?.showDetail) append(root, ownerLine(selectedTeam, 'team-detail-owner', true));
+    if (!snapshot.humanSession && selectedTeam.members.some(member => member.isSelf && member.status === 'accepted' && member.role === 'team_admin'))
+      append(root, confirmButton());
     if (snapshot.partial) {
       const warning = el('p', 'Some team policies could not be read. Refresh before making changes; missing teams do not mean nobody has access.'); warning.setAttribute('role', 'alert'); append(root, warning);
     }
@@ -736,12 +839,6 @@ export async function teamManagementBrowser(management: typeof managementCompone
       const passwordsPanel = navigation?.mountPasswords ? addTab('passwords', 'Passwords') : undefined;
       const securityPanel = addTab('security', 'Security');
       const settingsPanel = addTab('settings', 'Settings');
-      const mountOwnership = navigation?.mountOwnership;
-      if (mountOwnership && snapshot.humanSession) {
-        lazyTabs.set('settings', () => mountSection(settingsPanel, (host, currentTeam, currentSignal) =>
-          mountOwnership(host, currentTeam, currentSignal, (title, detail, label) => confirm(title, el('p', detail), label),
-            async () => { await load(); })));
-      }
       lazyTabs.set('security', () => {
         if (navigation?.mountInviteLink && (team.inviteLink || team.inviteLinkUrl))
           mountSection(securityPanel, navigation.mountInviteLink);
@@ -972,21 +1069,49 @@ export async function teamManagementBrowser(management: typeof managementCompone
         }
         append(row, person, acceptance);
         const controls = el('td');
-        if (team.canManage && !member.isSelf && !member.isOwner && member.status !== 'revoked') {
+        // Admins (and the owner) pick the owner straight from an accepted member's role, including their own.
+        const canPickOwner = team.canManage && snapshot.humanSession && !snapshot.partial &&
+          !member.isOwner && member.status === 'accepted';
+        const canSetRole = team.canManage && !member.isSelf && !member.isOwner && member.status !== 'revoked';
+        if (canSetRole || canPickOwner) {
           const role = el('select');
           role.setAttribute('aria-label', 'Role for ' + member.email);
           const roleLabel = el('span', teamRoleLabel[member.role]);
           roleLabel.setAttribute('aria-hidden', 'true');
-          for (const value of TEAM_ROLES) {
+          for (const value of canSetRole ? TEAM_ROLES : [member.role]) {
             const option = el('option', teamRoleLabel[value] + ' — ' + teamRoleDescription[value]);
             option.value = value;
             role.append(option);
           }
+          if (canPickOwner) {
+            const option = el('option', 'Owner — Admin who owns the team and its computers');
+            option.value = 'owner';
+            role.append(option);
+          }
           role.value = member.role;
           role.onchange = async () => {
-            const selected = role.value as TeamRole;
+            const selected = role.value as TeamRole | 'owner';
             role.disabled = true;
             try {
+              if (selected === 'owner') {
+                const previous = team.members.find(person => person.isOwner);
+                const who = member.isSelf ? 'yourself' : member.email;
+                if (!await confirm('Make ' + who + ' the owner?', el('p', (member.isSelf
+                    ? (previous?.email ?? 'The owner') + ' will be asked to accept. '
+                    : member.email + ' will be asked to accept. ') +
+                    (previous ? (previous.isSelf ? 'You' : previous.email) + ' will stay an admin. ' : '') +
+                    'Team computers stay in the team and keep working as they are.'), 'Send request')) {
+                  role.value = member.role;
+                  return;
+                }
+                await request({ action: 'request', teamId: team.teamId, ownerEmail: member.email, expectedRevision: team.revision }, '/api/team/owner');
+                window.dispatchEvent(new CustomEvent(teamOwnershipChangedEvent));
+                await load();
+                if (current()) message.textContent = member.isSelf
+                  ? 'Asked ' + (previous?.email ?? 'the owner') + ' to accept.'
+                  : 'Asked ' + member.email + ' to accept ownership.';
+                return;
+              }
               if (selected === 'team_admin' && member.role !== 'team_admin' &&
                   !await confirm('Make ' + member.email + ' an admin?', el('p', 'Admins can manage the team and control team computers.'), 'Make admin')) {
                 role.value = member.role;

@@ -16,6 +16,11 @@ export function withNextHistoryDepth<T extends object>(state: T): T & { [DEPTH_K
   return { ...state, [DEPTH_KEY]: currentDepth() + 1 };
 }
 
+/** How many app pages sit behind the current history entry. */
+export function getAppHistoryDepth(): number {
+  return currentDepth();
+}
+
 /** True when an earlier page of this app is behind the current history entry. */
 export function canGoBackInApp(): boolean {
   return currentDepth() > 0;
