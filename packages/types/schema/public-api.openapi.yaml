@@ -8079,6 +8079,9 @@ components:
           type: string
         lastSeen:
           type: string
+        accountSignedOutAt:
+          type: string
+          description: Signed time at which this computer reported, with its own device key, that its Aglit account session ended. Present only while no later account heartbeat arrived. Presentation only; grants nothing.
         lastDesktopFrameUrl:
           type: string
         lastDesktopFrameUpdatedAt:

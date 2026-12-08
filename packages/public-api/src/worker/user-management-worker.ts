@@ -30,7 +30,7 @@ import { acceptedTeamNotificationRecipient } from './team-notification-recipient
 import { buildFcmData } from './fcm-notification-data';
 import { getCachedAPNsProviderToken } from './apns-provider-token-cache';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
-import { mergeDeviceTelemetry } from './device-telemetry';
+import { loadAccountSignedOutAt, mergeDeviceTelemetry } from './device-telemetry';
 import { loadCurrentDeviceTelemetries, writeCurrentDeviceTelemetry } from './device-telemetry-store';
 import { authorizedDevicesInTeam } from './remote-access/team-device-access';
 import {
@@ -6521,6 +6521,14 @@ const listAccountDevices = async (
     readOwnerEmails(),
   ]);
   const now = Date.now();
+  // Only an offline enrolled computer can have reported that its account session ended.
+  const accountSignedOut = await Promise.all(registrations.map((registration, index) => {
+    const identity = identities[index];
+    const device = mergeDeviceTelemetry(registration, [telemetry.get(registration.deviceId)]);
+    if (!identity || isRemoteDeviceHealthy(device, now)) return undefined;
+    return loadAccountSignedOutAt(c.env.SCOPED_REMOTE_DEVICES, { ...identity, deviceId: registration.deviceId }, device.lastSeen)
+      .catch(() => undefined);
+  }));
   const devices = registrations.map((registration, index) => {
     const device = mergeDeviceTelemetry(registration, [telemetry.get(registration.deviceId)]);
     const employee = projectEmployee(device);
@@ -6540,6 +6548,7 @@ const listAccountDevices = async (
       registeredAt: device.registeredAt,
       lastUpdated: device.lastUpdated,
       lastSeen: device.lastSeen,
+      ...(accountSignedOut[index] ? { accountSignedOutAt: accountSignedOut[index] } : {}),
       lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId),
       lastDesktopFrameUpdatedAt: device.lastSeen ?? device.lastUpdated,
       isHealthy: isRemoteDeviceHealthy(device, now),

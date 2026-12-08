@@ -14,6 +14,8 @@ export interface RemoteHeaderDeviceOption {
   attachedDevices?: components['schemas']['PublicApiRemoteDesktopDevice']['attachedDevices'];
   deviceName: string;
   appVersion?: string;
+  /** The computer reported that its Aglit account session ended. */
+  accountSignedOutAt?: string;
   desktopLabel?: components['schemas']['PublicApiRemoteDesktopDevice']['desktopLabel'];
   isDemoComputer?: boolean;
   agentEmailBoxes?: Array<{
@@ -221,6 +223,7 @@ const isDeviceOffline = (device: RemoteHeaderDeviceOption): boolean => {
 };
 
 const toDeviceMetaLine = (device: RemoteHeaderDeviceOption): string => {
+  if (device.accountSignedOutAt && isDeviceOffline(device)) return `Signed out — sign in on ${device.deviceName}`;
   if (isDeviceOffline(device)) {
     const lastSeen = formatDeviceLastSeen(device.lastSeen);
     return lastSeen ? `Offline • ${lastSeen}` : 'Offline';

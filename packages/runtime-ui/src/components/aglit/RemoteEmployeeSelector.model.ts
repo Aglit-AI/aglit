@@ -117,6 +117,7 @@ export const isDeviceOffline = (device: RemoteHeaderDeviceOption): boolean => {
 };
 
 const toDeviceMetaLine = (device: RemoteHeaderDeviceOption): string => {
+  if (device.accountSignedOutAt && isDeviceOffline(device)) return `Signed out — sign in on ${device.deviceName}`;
   if (isDeviceOffline(device)) {
     const lastSeen = formatDeviceLastSeen(device.lastSeen);
     return lastSeen ? `Offline • ${lastSeen}` : 'Offline';
