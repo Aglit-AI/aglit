@@ -297,8 +297,19 @@ export async function serveTeamModelPoolDispatch(req: Request, res: Response): P
     res.end();
     if (result.response.ok) await recordUsage(storage.userDataPath, teamId, usage.finish(), userEmail);
   } catch (error) {
-    console.warn('[TeamModelPool] Team dispatch failed', { teamId, error: error instanceof Error ? error.message : 'unknown' });
-    deny(res, 503, 'team_pool_unavailable', 'The Aglit Account Pool is unavailable.');
+    const reason = error instanceof Error ? error.message : 'unknown';
+    console.warn('[TeamModelPool] Team dispatch failed', { teamId, model: body.model, error: reason });
+    if (reason === 'preferred-unavailable' || reason === 'Model connection unavailable') {
+      // No pool account can run this model now (usage limit reached or signed out). Name the
+      // model and, when known, the reset, so the requester stops retrying and can switch model.
+      const model = typeof body.model === 'string' ? body.model : 'this model';
+      const { earliestExhaustedCodexQuotaReset } = await import('../../../electron/codex-account-quota');
+      const resetAt = /^gpt-/.test(model) ? earliestExhaustedCodexQuotaReset() : undefined;
+      if (resetAt !== undefined && !res.headersSent) res.setHeader('Retry-After', String(Math.ceil((resetAt - Date.now()) / 1000)));
+      deny(res, 429, 'team_pool_model_exhausted', 'Every Aglit Account Pool account that can run ' + model +
+        ' has reached its usage limit or is signed out' + (resetAt !== undefined ? ' until ' + new Date(resetAt).toISOString() : '') +
+        '. Choose another model, or add or reset an account.');
+    } else deny(res, 503, 'team_pool_unavailable', 'The Aglit Account Pool is unavailable.');
   } finally {
     cancellation.abort();
     res.off('close', close);
