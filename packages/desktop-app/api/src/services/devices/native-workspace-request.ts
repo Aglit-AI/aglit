@@ -36,7 +36,12 @@ export async function requestNativeWorkspace(storage: FileStorageManager, input:
   const request = prepareNativeRuntimeOperation(operation, target);
   if (target === originalDevice) return requestOriginal(request);
   const originalOwner = await currentModelOwner(storage);
-  const devices = await nativeRoster(storage);
+  // Only the account device list can time out here; label it so a slow Public API read is
+  // not mistaken for the target computer being slow (both used to read inventory_timeout).
+  const devices = await nativeRoster(storage).catch(error => {
+    if (error instanceof Error && error.name === 'TimeoutError') throw Object.assign(Error('Account device list timed out'), { code: 'ACCOUNT_DEVICES_TIMEOUT' });
+    throw error;
+  });
   const peer = devices.find(device => device.deviceId === target);
   if (!peer || typeof peer.publicKeyFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(peer.publicKeyFingerprint))
     throw Error('Enrolled peer identity required');

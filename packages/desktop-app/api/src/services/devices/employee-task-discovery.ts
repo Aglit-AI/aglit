@@ -3,7 +3,10 @@ import { container } from 'tsyringe';
 import { parseEmployeeTaskDiscoveryRequest, type EmployeeTaskDiscoveryRequest } from '@aglit-ai/types/employee-task-delegation';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
-import { privateEmployeeRoster, executePrivateEmployeeTool } from './private-employee-tools';
+import { privateEmployeeRoster, privateEmployeeRosterFor, executePrivateEmployeeTool, type PrivateEmployee } from './private-employee-tools';
+
+const TASK_READ_TIMEOUT_MS = 10_000;
+const TASK_READ_CONCURRENCY = 4;
 
 export async function readEmployeeTaskDiscovery(request: EmployeeTaskDiscoveryRequest) {
   const { delegation: scope, query } = parseEmployeeTaskDiscoveryRequest(request);
@@ -35,7 +38,10 @@ export async function listEmployeeTasks(args: Record<string, unknown>, context?:
   const limit = args.limit === undefined ? 50 : args.limit;
   if (!Number.isInteger(limit) || Number(limit) < 1 || Number(limit) > 100) throw Error('Invalid task limit');
   const storage = container.resolve(FileStorageManager);
-  const roster = await privateEmployeeRoster(storage, context);
+  // One employee's tasks need only that employee's computer, never every computer's roster.
+  const roster = typeof args.employee_id === 'string'
+    ? await privateEmployeeRosterFor(storage, context, args.employee_id)
+    : await privateEmployeeRoster(storage, context);
   const owners = roster.employees.filter(e => args.employee_id === undefined || e.employeeId === args.employee_id)
     .sort((a,b) => a.employeeId.localeCompare(b.employeeId) || a.deviceId.localeCompare(b.deviceId));
   if (current && Number(limit) < owners.length) throw Error('Current-work limit must cover the selected devices');
@@ -50,48 +56,80 @@ export async function listEmployeeTasks(args: Record<string, unknown>, context?:
   }
   const tasks: any[] = [], employees: any[] = [];
   const unavailable = [...roster.unavailable];
+  const firstIndex = index, firstCursor = cursor;
+  const pageLimit = current ? Math.min(3, Math.floor(Number(limit) / Math.max(1, owners.length))) : Number(limit);
+  // Each computer gets its own deadline and up to four are read at once, so one slow or
+  // offline computer is reported unavailable instead of holding every later computer.
+  let readsActive = 0;
+  const waiting: Array<() => void> = [];
+  const limited = async <T>(run: () => Promise<T>): Promise<T> => {
+    if (readsActive < TASK_READ_CONCURRENCY) readsActive++; else await new Promise<void>(resolve => waiting.push(resolve));
+    try { return await run(); } finally { const next = waiting.shift(); if (next) next(); else readsActive--; }
+  };
+  const readOwner = (owner: PrivateEmployee, ownerLimit: number, ownerCursor?: string) => limited(async () => {
+    context.abortSignal?.throwIfAborted();
+    const deadline = AbortSignal.timeout(TASK_READ_TIMEOUT_MS);
+    const ownerContext = { ...context, abortSignal: context.abortSignal ? AbortSignal.any([context.abortSignal, deadline]) : deadline };
+    const query: any = Object.fromEntries(['search','status','project_id'].filter(k => args[k] !== undefined).map(k => [k,args[k]]));
+    query.limit = ownerLimit;
+    if (ownerCursor) query.cursor = ownerCursor;
+    if (args.read_task) query.details = true;
+    if (current) query.current_only = true;
+    let page: any;
+    if (owner.local) page = await storage.queryTaskDiscovery({ employeeId: owner.employeeId, authorizedEmployeeIds: [owner.employeeId], query });
+    else {
+      const input: any = { action:'list', summary_only:true, ...Object.fromEntries(['search','status','project_id','limit','cursor'].filter(k => query[k] !== undefined).map(k => [k,query[k]])),
+        ...(current ? {prioritize_actionable:true} : {}) };
+      const data = privateToolData(await executePrivateEmployeeTool(storage, owner, 'p1_task', input, ownerContext));
+      if (!Array.isArray(data.tasks)) throw Error('Invalid private task list');
+      const remote = current ? data.tasks.filter((t: any) => ['active','paused'].includes(t.status)).slice(0,query.limit) : data.tasks;
+      page = { tasks: remote.map((task: any) => {
+        const execution = task.latestRunExecution;
+        const runId = typeof task.latestRunId === 'string' && task.latestRunId ? task.latestRunId : null;
+        const state = runId && execution?.runId === runId ? execution.state : null;
+        const live = state === 'starting' || state === 'running';
+        const active = live && execution.isActive === true;
+        const available = active || ['waiting', 'paused', 'succeeded', 'failed', 'cancelled'].includes(state);
+        return {
+          task_id:task.id,ticket_id:task.ticketId ?? '',name:task.name,status:task.status,parent_id:task.parentTaskId ?? '',kind:task.kind ?? 'task',
+          updated_at:Date.parse(task.updatedAt ?? task.createdAt) || 0,chat_session_id:task.latestRunChatSessionId ?? task.chatSessionId ?? '',
+          run_id:runId,run_state:available ? state : runId ? 'unavailable' : null,
+          run_is_active:active,run_availability:available ? 'available' : 'unavailable',
+          run_reason:available
+            ? (typeof execution.reason === 'string' ? execution.reason.slice(0, 240) : null)
+            : 'Use get_run to verify current execution',
+        };
+      }), has_more: !current && data.hasMore === true, next_cursor:data.nextCursor };
+      if (args.read_task && page.tasks.length === 1) {
+        const detail = privateToolData(await executePrivateEmployeeTool(storage, owner, 'p1_task', { action:'get',taskId:page.tasks[0].task_id }, ownerContext));
+        page.tasks[0].task_details = detail.task;
+      }
+    }
+    if (!Array.isArray(page.tasks) || page.tasks.length > query.limit || page.has_more && typeof page.next_cursor !== 'string')
+      throw Error('Invalid private employee task page');
+    return page;
+  });
+  type OwnerRead = { page?: any; error?: unknown };
+  const settle = (read: Promise<any>): Promise<OwnerRead> => read.then(page => ({ page }), error => ({ error }));
+  const reads = new Map<number, Promise<OwnerRead>>();
+  // Read ahead only as far as the parallel slots reach; a filled page stops the walk.
+  const prefetch = (from: number) => {
+    for (let at = from; at < Math.min(owners.length, from + TASK_READ_CONCURRENCY); at++)
+      if (!reads.has(at)) reads.set(at, settle(readOwner(owners[at], pageLimit, at === firstIndex ? firstCursor : undefined)));
+  };
   while (index < owners.length && tasks.length < Number(limit)) {
     context.abortSignal?.throwIfAborted();
     const owner = owners[index];
     const info = { employee_id: owner.employeeId, employee_name: owner.name, device_id: owner.deviceId };
-    const query: any = Object.fromEntries(['search','status','project_id'].filter(k => args[k] !== undefined).map(k => [k,args[k]]));
-    query.limit = current ? Math.min(3, Math.floor(Number(limit) / Math.max(1, owners.length))) : Number(limit) - tasks.length;
-    if (cursor) query.cursor = cursor;
-    if (args.read_task) query.details = true;
-    if (current) query.current_only = true;
-    try {
-      let page: any;
-      if (owner.local) page = await storage.queryTaskDiscovery({ employeeId: owner.employeeId, authorizedEmployeeIds: [owner.employeeId], query });
-      else {
-        const input: any = { action:'list', summary_only:true, ...Object.fromEntries(['search','status','project_id','limit','cursor'].filter(k => query[k] !== undefined).map(k => [k,query[k]])),
-          ...(current ? {prioritize_actionable:true} : {}) };
-        const data = privateToolData(await executePrivateEmployeeTool(storage, owner, 'p1_task', input, context));
-        if (!Array.isArray(data.tasks)) throw Error('Invalid private task list');
-        const remote = current ? data.tasks.filter((t: any) => ['active','paused'].includes(t.status)).slice(0,query.limit) : data.tasks;
-        page = { tasks: remote.map((task: any) => {
-          const execution = task.latestRunExecution;
-          const runId = typeof task.latestRunId === 'string' && task.latestRunId ? task.latestRunId : null;
-          const state = runId && execution?.runId === runId ? execution.state : null;
-          const live = state === 'starting' || state === 'running';
-          const active = live && execution.isActive === true;
-          const available = active || ['waiting', 'paused', 'succeeded', 'failed', 'cancelled'].includes(state);
-          return {
-            task_id:task.id,ticket_id:task.ticketId ?? '',name:task.name,status:task.status,parent_id:task.parentTaskId ?? '',kind:task.kind ?? 'task',
-            updated_at:Date.parse(task.updatedAt ?? task.createdAt) || 0,chat_session_id:task.latestRunChatSessionId ?? task.chatSessionId ?? '',
-            run_id:runId,run_state:available ? state : runId ? 'unavailable' : null,
-            run_is_active:active,run_availability:available ? 'available' : 'unavailable',
-            run_reason:available
-              ? (typeof execution.reason === 'string' ? execution.reason.slice(0, 240) : null)
-              : 'Use get_run to verify current execution',
-          };
-        }), has_more: !current && data.hasMore === true, next_cursor:data.nextCursor };
-        if (args.read_task && page.tasks.length === 1) {
-          const detail = privateToolData(await executePrivateEmployeeTool(storage, owner, 'p1_task', { action:'get',taskId:page.tasks[0].task_id }, context));
-          page.tasks[0].task_details = detail.task;
-        }
-      }
-      if (!Array.isArray(page.tasks) || page.tasks.length > query.limit || page.has_more && typeof page.next_cursor !== 'string')
-        throw Error('Invalid private employee task page');
+    const ownerCursor = index === firstIndex ? firstCursor : undefined;
+    prefetch(index);
+    let { page, error } = await reads.get(index)!;
+    // A read-ahead page larger than the room left is read again at the remaining size,
+    // so the next cursor resumes exactly where this page stops.
+    const room = current ? pageLimit : Number(limit) - tasks.length;
+    if (page && page.tasks.length > room) ({ page, error } = await settle(readOwner(owner, room, ownerCursor)));
+    context.abortSignal?.throwIfAborted();
+    if (page) {
       for (const task of page.tasks) tasks.push({ ...task, ...info, ticket_id:task.ticket_id || null,
         chat_session_id:task.chat_session_id || null,
         next_read:{tool:'p1_employee',action:'list_tasks',employee_id:owner.employeeId,search:task.task_id,read_task:true},
@@ -99,9 +137,11 @@ export async function listEmployeeTasks(args: Record<string, unknown>, context?:
           ...(!owner.local?{employee_id:owner.employeeId}:{}),...(task.chat_session_id?{session_id:task.chat_session_id}:{})}} });
       employees.push({ ...info, availability:'available',task_ids:page.tasks.map((t:any)=>t.task_id) });
       if (page.has_more) { cursor=page.next_cursor; break; }
-    } catch (error) {
-      context.abortSignal?.throwIfAborted();
-      unavailable.push({ ...info, availability:'unavailable', advisory:error instanceof Error ? error.message.slice(0,500) : 'Private task discovery unavailable' } as any);
+    } else {
+      const timedOut = error instanceof Error && error.name === 'TimeoutError';
+      unavailable.push({ ...info, availability:'unavailable', advisory:timedOut
+        ? `${owner.name} did not answer within ${TASK_READ_TIMEOUT_MS / 1000} s`
+        : error instanceof Error ? error.message.slice(0,500) : 'Private task discovery unavailable' } as any);
     }
     index++; cursor=undefined;
   }

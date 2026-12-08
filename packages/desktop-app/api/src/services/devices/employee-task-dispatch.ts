@@ -3,7 +3,7 @@ import { container } from 'tsyringe';
 import type { CallToolResult } from '@aglit-ai/types';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
-import { privateEmployeeRoster, executePrivateEmployeeTool, openPrivateEmployeeTaskRunWatch } from './private-employee-tools';
+import { privateEmployeeRosterFor, executePrivateEmployeeTool, openPrivateEmployeeTaskRunWatch } from './private-employee-tools';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { isEmployeeTaskReceiptId, linkEmployeeCompletionRun, safeEmployeeReferenceId,
   saveEmployeeTaskReference } from './employee-task-receipts';
@@ -18,7 +18,7 @@ const actions = new Set(['create','run','get','get_run','list_runs','update','ca
 // poller does several every 15s) overloaded the relay and slow peers, so their
 // roster reads timed out and teammates looked disconnected. Reuse a recent match.
 const ROUTE_TTL_MS = 60_000;
-const routes = new Map<string, { at: number; employee: Awaited<ReturnType<typeof privateEmployeeRoster>>['employees'][number] }>();
+const routes = new Map<string, { at: number; employee: Awaited<ReturnType<typeof privateEmployeeRosterFor>>['employees'][number] }>();
 export function clearEmployeeRouteCache() { routes.clear(); }
 async function target(args: Record<string, unknown>, context?: ToolExecutionContext) {
   if (!context?.employeeId || !context.sessionId || context.employeeTaskDelegation ||
@@ -27,12 +27,15 @@ async function target(args: Record<string, unknown>, context?: ToolExecutionCont
   const key = `${context.employeeId}:${args.employee_id}`;
   const cached = routes.get(key);
   if (cached && Date.now() - cached.at < ROUTE_TTL_MS) return { storage, employee: cached.employee, context };
-  const roster = await privateEmployeeRoster(storage, context);
+  // Only the destination computer is read; other computers being slow or offline cannot block it.
+  const roster = await privateEmployeeRosterFor(storage, context, args.employee_id);
   const matches = roster.employees.filter(e => e.employeeId === args.employee_id);
   if (matches.length > 1) throw Error('More than one authorized device reported this employee. Refresh the roster and verify the destination before continuing.');
   if (!matches.length) {
     routes.delete(key);
-    if (roster.unavailable.length) throw Error('The team roster could not be fully refreshed. Retry the roster lookup shortly and check unavailable devices; do not re-pair for this error.');
+    if (roster.unavailable.length) throw Error('The team roster could not be fully refreshed: ' +
+      roster.unavailable.map(entry => `${entry.device_name || entry.device_id || 'account devices'}: ${entry.advisory}`).join('; ').slice(0, 400) +
+      '. Retry shortly; do not re-pair for this error.');
     throw Error('The destination employee was not found on authorized devices. Refresh the roster and verify the employee ID.');
   }
   if (matches[0].local) throw Error('Use p1_task for local employee tasks');

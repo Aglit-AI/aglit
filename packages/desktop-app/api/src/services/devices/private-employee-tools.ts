@@ -78,9 +78,21 @@ async function request(storage: FileStorageManager, device: Device, employeeId: 
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid private employee response');
   return value as Record<string, any>;
 }
-/** Device inventory supplies routing; the existing paired, signed private channel supplies authority. */
+// A computer that failed its last roster read (offline, signed out, refusing its
+// key) cost every roster its whole deadline: on 2026-12-07 every directory, task
+// list and employee call on Agle waited 10-14 s for Iris and Joe. Report such a
+// computer unavailable from that failure while one background read re-checks it;
+// a read aimed at that computer alone always asks it directly.
+const FAILED_PEER_RECHECK_MS = 30_000;
+const failedPeers = new Map<string, { at: number; advisory: string; probing?: boolean }>();
+const failedPeerKey = (storage: FileStorageManager, device: Device) =>
+  JSON.stringify([storage.userDataPath, device.deviceId, device.publicKeyFingerprint]);
+const peerAdvisory = (error: unknown) => error instanceof Error ? error.message.slice(0, 500) : 'Private employee is unavailable';
+
+/** Device inventory supplies routing; the existing paired, signed private channel supplies authority.
+ * Each computer gets one deadline; the roster returns whatever answered and lists the rest as unavailable. */
 export async function privateEmployeeRoster(storage: FileStorageManager, context: ToolExecutionContext, enrolledTeam?: EnrollmentTeam, sourceDeviceId?: string,
-  limits: { timeoutMs: number; concurrency: number } = { timeoutMs: 12_000, concurrency: 4 }) {
+  limits: { timeoutMs: number; concurrency: number } = { timeoutMs: 8_000, concurrency: 4 }) {
   if (!context.employeeId) throw Error('Original employee session required');
   const ownDevice = getLocalSessionDeviceId();
   const local = await container.resolve(EmployeeManagementService).getAgent(context.employeeId, { skipProviderHydration: true });
@@ -92,55 +104,101 @@ export async function privateEmployeeRoster(storage: FileStorageManager, context
   try {
     const enrolled = enrolledTeam ? enrolledTeam.computers.map(peer => ({
       deviceId: peer.deviceId, publicKeyFingerprint: employeeDeviceFingerprint(peer.publicKey),
-    })) : await privateEmployeeDevices(storage);
+    })) : await privateEmployeeDevices(storage, context.abortSignal);
     team = enrolledTeam ?? await currentEnrollmentTeam(storage, ownDevice);
     devices = enrolled.filter(d => d.deviceId !== ownDevice && (!sourceDeviceId || d.deviceId === sourceDeviceId));
   }
   catch (error) {
+    context.abortSignal?.throwIfAborted();
     unavailable.push({device_id:'',employee_id:'',employee_name:null,availability:'unavailable',
       advisory:error instanceof Error ? error.message.slice(0,500) : 'Private device inventory unavailable'});
     return { employees, unavailable };
   }
   // Four reads at a time from a shared queue, not fixed batches: one offline or
-  // overloaded computer holds only its own slot until its timeout, instead of
+  // overloaded computer holds only its own slot until its deadline, instead of
   // delaying every later batch of teammates behind it.
   const queue = [...devices];
   // A computer whose app is restarting, or a single dropped relay request, fails one
-  // read and then answers. Read it once more before reporting its employees as
-  // unavailable. A refusal (pairing, revoked key, code required) is never retried.
+  // read and then answers. Read it once more inside the same deadline before reporting
+  // its employees as unavailable. A refusal (pairing, revoked key, code required) is never retried.
   const transient = (error: unknown) => {
     const message = error instanceof Error ? error.message : '';
     return !/enrollment_|authentication|denied|HTTP 40[0-9]|fingerprint|Invalid private employee/i.test(message);
   };
+  const recheck = (device: Device, key: string) => {
+    const failed = failedPeers.get(key);
+    if (!failed || failed.probing) return;
+    failed.probing = true;
+    void request(storage, device, undefined, 'listAgents', {}, AbortSignal.timeout(limits.timeoutMs), team).then(page => {
+      if (!Array.isArray(page.agents)) throw Error('Invalid private employee inventory');
+      if (failedPeers.get(key) === failed) failedPeers.delete(key);
+    }).catch(error => {
+      if (failedPeers.get(key) === failed) failedPeers.set(key, { at: Date.now(), advisory: peerAdvisory(error) });
+    });
+  };
   const readDevice = async (device: Device) => {
+    const key = failedPeerKey(storage, device);
+    const failed = sourceDeviceId ? undefined : failedPeers.get(key);
+    if (failed && Date.now() - failed.at < FAILED_PEER_RECHECK_MS) {
+      recheck(device, key);
+      unavailable.push({ device_id: device.deviceId, employee_id: '', employee_name: null, device_name: device.deviceName,
+        availability: 'unavailable', advisory: failed.advisory });
+      return;
+    }
+    const deadline = Date.now() + limits.timeoutMs;
     try {
       const read = () => {
-        const signal = context.abortSignal
-          ? AbortSignal.any([context.abortSignal, AbortSignal.timeout(limits.timeoutMs)]) : AbortSignal.timeout(limits.timeoutMs);
+        const budget = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
+        const signal = context.abortSignal ? AbortSignal.any([context.abortSignal, budget]) : budget;
         return request(storage, device, undefined, 'listAgents', {}, signal, team);
       };
-      const firstStarted = Date.now();
       const page = await read().catch(async error => {
         context.abortSignal?.throwIfAborted();
-        // A read that already used its whole budget is an offline computer, not a blip.
-        if (!transient(error) || Date.now() - firstStarted > limits.timeoutMs * 0.75) throw error;
-        await new Promise(resolve => setTimeout(resolve, 750));
+        // Too little of the deadline left for a second read: report the computer instead.
+        if (!transient(error) || deadline - Date.now() < 2_000) throw error;
+        await new Promise(resolve => setTimeout(resolve, 500));
         context.abortSignal?.throwIfAborted();
         return read();
       });
       if (!Array.isArray(page.agents) || page.agents.length > 100) throw Error('Invalid private employee inventory');
       for (const employee of page.agents) if (typeof employee.id === 'string' && typeof employee.name === 'string')
         employees.push({ employeeId: employee.id, name: employee.name, deviceId: device.deviceId, fingerprint: device.publicKeyFingerprint, local: false });
+      failedPeers.delete(key);
     } catch (error) {
       context.abortSignal?.throwIfAborted();
+      const advisory = peerAdvisory(error);
+      failedPeers.set(key, { at: Date.now(), advisory });
       unavailable.push({ device_id: device.deviceId, employee_id: '', employee_name: null, device_name: device.deviceName, availability: 'unavailable',
-        advisory: error instanceof Error ? error.message.slice(0, 500) : 'Private employee is unavailable' });
+        advisory });
     }
   };
   await Promise.all(Array.from({ length: Math.min(limits.concurrency, queue.length) }, async () => {
     for (let device = queue.shift(); device; device = queue.shift()) await readDevice(device);
   }));
   return { employees, unavailable };
+}
+
+type AccountDeviceRoute = Device & { employeeId?: unknown };
+/** One employee's computer only. The account catalog names the computer the team assigned
+ * to the employee; only that computer is read over the signed channel, which still decides.
+ * Every other computer is read only when the catalog cannot place the employee or that
+ * computer answered without it (the employee moved). An unreachable computer is reported,
+ * never replaced by waiting on the whole team. */
+export async function privateEmployeeRosterFor(storage: FileStorageManager, context: ToolExecutionContext, employeeId: string) {
+  const ownDevice = getLocalSessionDeviceId();
+  // The local employee needs no other computer at all.
+  if (employeeId === context.employeeId && ownDevice) return privateEmployeeRoster(storage, context, undefined, ownDevice);
+  const catalog = await privateEmployeeDevices(storage, context.abortSignal).catch(() => {
+    context.abortSignal?.throwIfAborted();
+    return undefined;
+  });
+  const assigned = (catalog as AccountDeviceRoute[] | undefined)?.filter(device =>
+    device.employeeId === employeeId && device.deviceId !== ownDevice) ?? [];
+  if (assigned.length === 1) {
+    const roster = await privateEmployeeRoster(storage, context, undefined, assigned[0].deviceId);
+    if (roster.unavailable.length || roster.employees.some(employee => employee.employeeId === employeeId)) return roster;
+  }
+  return privateEmployeeRoster(storage, context);
 }
 export class EmployeeTaskRunWatchRefused extends Error {}
 
