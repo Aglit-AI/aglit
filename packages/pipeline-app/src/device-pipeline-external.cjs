@@ -223,7 +223,12 @@ function createExternalNodeService(deps,options){
       }
       saveRow(row);return;
     }
-    const receipt=deps.read(path.join(row.attemptDirectory,'receipt.json'),null);
+    let receipt=deps.read(path.join(row.attemptDirectory,'receipt.json'),null);
+    // A dead supervisor whose final receipt rename failed left its outcome beside receipt.json.
+    if(receipt?.status==='running'&&row.kind==='command'){
+      try{const adopted=require('./device-pipeline-command.cjs').recoverStrandedReceipt(row.attemptDirectory,receipt);if(adopted)receipt=adopted;}
+      catch(error){options.onError?.(error);}
+    }
     // Status and log reads can arrive during source admission or immediately
     // after spawn. Only the controller that owns this exact launch can vouch
     // for it until its supervisor writes the first durable receipt.
