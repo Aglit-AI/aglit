@@ -301,7 +301,8 @@ async function main() {
   if (!installation.development && state.running && (!installation.miniComputer || command === 'status')) {
     if (['ui', 'init'].includes(command)) updates.ensureWorker(state.pid);
     else {
-      try { updates.ensureWorker(state.pid); } catch { /* An updater restart must not block the command. */ }
+      // An updater restart must not block the command, but it must not fail silently.
+      try { updates.ensureWorker(state.pid); } catch (error) { process.stderr.write(`aglit: automatic updates are not running: ${error.message}\n`); }
     }
   }
   if (command === 'projects-mount') {
