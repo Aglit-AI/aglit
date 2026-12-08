@@ -291,12 +291,25 @@ const resolveTeamPoolAccess = async (
   } catch {
     return proxyError(503, 'team_pool_unavailable', 'Team membership is temporarily unavailable.', { fallbackAllowed: false });
   }
-  if (teams.length !== 1) return undefined;
-  const [team] = teams;
-  if (teamEnrollmentOwner(team, proof.deviceId) !== proof.ownerUserId || !team.deviceIds.includes(proof.deviceId)) return undefined;
-  const record = await kv.get<ModelTeamPoolRecord>(`model-team:${team.teamId}`, { type: 'json', cacheTtlBypass: true } as any) ??
-    configuredTeamPoolGrant(c.env, team.teamId);
-  if (!record) return undefined;
+  // A computer can sit in more than one team (a personal team plus a managed one, or a stale placement).
+  // Only teams its verified owner enrolled it into count, and the pool applies when exactly one of them
+  // holds a grant, so an extra team never silently takes the granted models away.
+  const eligible = teams.filter(team =>
+    teamEnrollmentOwner(team, proof.deviceId) === proof.ownerUserId && team.deviceIds.includes(proof.deviceId));
+  const granted: { team: (typeof teams)[number]; record: ModelTeamPoolRecord }[] = [];
+  for (const team of eligible) {
+    const record = await kv.get<ModelTeamPoolRecord>(`model-team:${team.teamId}`, { type: 'json', cacheTtlBypass: true } as any) ??
+      configuredTeamPoolGrant(c.env, team.teamId);
+    if (record) granted.push({ team, record });
+  }
+  if (granted.length !== 1) {
+    // Logged so an empty team model picker can be traced to its cause without a device log.
+    if (teams.length) console.log('[ModelsWorker] Team pool not applied', {
+      deviceId: proof.deviceId, teams: teams.length, eligibleTeams: eligible.length, grantedTeams: granted.length,
+    });
+    return undefined;
+  }
+  const [{ team, record }] = granted;
   if (!validTeamPoolRecord(record, team.teamId))
     return proxyError(403, 'team_pool_unavailable', 'The Aglit Account Pool is not enabled for this team.', { fallbackAllowed: false });
   let allowed: Set<string>;
