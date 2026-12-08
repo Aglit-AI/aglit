@@ -68,6 +68,8 @@ export type ScopedRemoteTransportDependencies = {
   requestDevicePairingCode?(deviceId: string): Promise<string | null>;
   canAuthenticateDevice?(deviceId: string): boolean;
   getRegisteredDeviceFingerprint?(deviceId: string): string | null;
+  /** Loads the registered fingerprint when a computer enrolls without a code (team 2FA off). */
+  loadRegisteredDeviceFingerprint?(deviceId: string): Promise<string | null>;
   /** Optional authorization revision, distinct from desktop presentation/cache epochs. */
   getAuthorizationEpoch?(): number;
   rememberWarmChatRead(account: string, device: string, conversation: SessionConversation, current: () => boolean): void;
@@ -301,7 +303,7 @@ async function authenticate(
     assertAccount();
     return payload;
   };
-  const registeredFingerprint = dependencies.getRegisteredDeviceFingerprint?.(scope.deviceId) ?? null;
+  let registeredFingerprint = dependencies.getRegisteredDeviceFingerprint?.(scope.deviceId) ?? null;
   const needsPairing = !enrollmentOnly && !enrollment && !registeredFingerprint &&
     requiresRemoteDevicePairing(scope.deviceId, account);
   if (canProbeCachedPreview && !enrollment) {
@@ -325,6 +327,15 @@ async function authenticate(
       throw pairingRequiredError();
     }
     payload = await request(undefined, true);
+  }
+  if (needsPairing && payload?.requiresTwoFactor === false && payload.requiresKeyEnrollment === true &&
+      !payload.challenge) {
+    // The computer does not require 2FA (team 2FA off): enroll these keys without a code.
+    // The registered key from the signed-in account anchors the identity proof below.
+    registeredFingerprint = await dependencies.loadRegisteredDeviceFingerprint?.(scope.deviceId) ?? null;
+    assertAccount();
+    if (!registeredFingerprint) throw pairingRequiredError();
+    payload = await request(authBody);
   }
   if (payload?.requiresTwoFactor === true && payload.challenge?.challengeId) {
     if (enrollmentOnly || !dependencies.requestDevicePairingCode) {

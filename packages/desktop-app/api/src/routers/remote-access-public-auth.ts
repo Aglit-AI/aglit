@@ -733,7 +733,9 @@ const handleDeviceRemoteRouteAuthState = async (
     return true;
   }
 
-  const twoFactorRequired = requirePairing || await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
+  // pairDevice asks for a code only when this computer requires 2FA. With team 2FA off
+  // the browser enrolls its keys without a code (identity is still proven on POST).
+  const twoFactorRequired = await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
   if (!twoFactorRequired) {
     res.json({
       authenticated: false,

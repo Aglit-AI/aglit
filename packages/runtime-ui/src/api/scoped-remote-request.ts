@@ -7,6 +7,7 @@ import { getRemoteDeviceId } from '../config/api';
 import { localDeviceId } from './local-device-transport';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { bindScopedRemoteDevicePath, createScopedRemoteTransport, waitForScopedRequest } from './scoped-remote-transport';
+import { loadRegisteredDeviceFingerprint } from '../stores/remoteDeviceInventory';
 import {
   hasNativeDeviceTaskCancel, hasNativeDeviceTaskList, hasNativeNotificationDeviceActions, isNativeRemoteSessionContext,
   requestNativeDeviceTaskCancel, requestNativeDeviceTaskList, requestNativeNotificationDeviceAction,
@@ -17,6 +18,7 @@ import { buildRuntimeApiPath, RuntimeApiEndpoint } from '@aglit-ai/types';
 const transport = createScopedRemoteTransport({
   getRemotePublicApiAuthHeaders, getRemoteUserEmail,
   getScopeEpoch: () => useRemoteScopeStore.getState().cacheEpoch,
+  loadRegisteredDeviceFingerprint,
   rememberWarmChatRead, warmChatReadInvalidation, clearWarmChatReads, revokeWarmChatRead,
 });
 
