@@ -128,7 +128,7 @@ subprocess.run(['/bin/launchctl','kickstart',domain+'/'+label],check=True)
 print(started)
 `;
   const inventory=`process.stdout.write(JSON.stringify((${inspectCustomerCliBootstrapTree.toString()})(process.argv[1])))`;
-  const readiness=`const fs=require('node:fs'),path=require('node:path'),net=require('node:net'),crypto=require('node:crypto');const root=path.join(process.env.HOME,'Library/Application Support/Aglit Customer Guest'),profile=path.join(root,'profile');const owner=crypto.createHash('sha256').update(fs.readFileSync(path.join(profile,'native-local-owner.json'))).digest('hex');(async()=>{const deadline=Date.now()+30*60000;while(Date.now()<deadline){try{const status=await (${control.toString()})(path.join(profile,'ipc/sdk-ipc.json'),'status');if(status.running&&status.miniComputerOwnerSha256===owner&&status.bootstrapVersion===1){process.stdout.write('ready');return}}catch{}try{const state=JSON.parse(fs.readFileSync(path.join(root,'cli-bootstrap-state.json'),'utf8'));if(state.ownerSha256===owner&&state.state==='failed'&&Number.isFinite(state.updatedAt)&&state.updatedAt>=Number(process.argv[1]))throw Error('CLI setup failed: '+state.reason)}catch(error){if(error.message.startsWith('CLI setup failed:'))throw error}await new Promise(r=>setTimeout(r,1000))}throw Error('Original CLI Desktop remains pending')})().catch(error=>{process.stderr.write(error.message);process.exitCode=1});`;
+  const readiness=`const fs=require('node:fs'),path=require('node:path'),net=require('node:net'),crypto=require('node:crypto');const root=path.join(process.env.HOME,'Library/Application Support/Aglit Customer Guest'),profile=path.join(root,'profile');const owner=crypto.createHash('sha256').update(fs.readFileSync(path.join(profile,'native-local-owner.json'))).digest('hex');const legacy=()=>{try{return require('node:child_process').execFileSync('/bin/ps',['-axo','comm='],{encoding:'utf8',timeout:10000,maxBuffer:2*1024**2}).split('\\n').map(row=>row.trim()).some(row=>path.basename(row)==='Aglit AI'&&!row.startsWith(path.join(root,'cli-installation')+path.sep))}catch{return false}};(async()=>{const deadline=Date.now()+30*60000;let legacySince=0;while(Date.now()<deadline){if(legacy()){legacySince||=Date.now();if(Date.now()-legacySince>20000){process.stderr.write(JSON.stringify({kind:'aglit-customer-guest-install-failed-v1',status:1,step:'legacy-desktop'})+'\\n');process.exit(1)}}else legacySince=0;try{const status=await (${control.toString()})(path.join(profile,'ipc/sdk-ipc.json'),'status');if(status.running&&status.miniComputerOwnerSha256===owner&&status.bootstrapVersion===1){process.stdout.write('ready');return}}catch{}try{const state=JSON.parse(fs.readFileSync(path.join(root,'cli-bootstrap-state.json'),'utf8'));if(state.ownerSha256===owner&&state.state==='failed'&&Number.isFinite(state.updatedAt)&&state.updatedAt>=Number(process.argv[1]))throw Error('CLI setup failed: '+state.reason)}catch(error){if(error.message.startsWith('CLI setup failed:'))throw error}await new Promise(r=>setTimeout(r,1000))}throw Error('Original CLI Desktop remains pending')})().catch(error=>{process.stderr.write(error.message);process.exitCode=1});`;
   return 'set -eu; umask 077; '+customerMacHostTransportCommand()+'\nstarted="$(/usr/bin/python3 -I -c '+shellQuote(prepare)+' '+[vmId,JSON.stringify(d),JSON.stringify(transport),inventory].map(shellQuote).join(' ')+')"\n'+
     '"$HOME/Library/Application Support/Aglit Customer Guest/host-transport-v1/node" -e '+shellQuote(readiness)+' "$started"';
 }
@@ -150,6 +150,31 @@ const request=(action)=>(${control.toString()})(path.join(profile,'ipc/sdk-ipc.j
  } while(Date.now()<deadline);
  throw Error('Managed Chrome extension did not connect to its native host');
 })().catch(error=>{process.stderr.write(error.message);process.exitCode=1});`;
+  return 'set -eu; "$HOME/Library/Application Support/Aglit Customer Guest/host-transport-v1/node" -e '+shellQuote(program);
+}
+
+export type CustomerMacGuestAccountAction = 'status' | 'login' | 'host-access-grant' | 'browser-status';
+
+/** One account or access action in the original CLI mini computer runtime.
+ * The request arrives on stdin, so sign-in codes never appear in argv; only
+ * the runtime owned by this VM's enrollment answers it. */
+export function customerMacCliAccountCommand():string {
+  const program=`const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const profile=path.join(process.env.HOME,'Library/Application Support/Aglit Customer Guest/profile');
+const owner=crypto.createHash('sha256').update(fs.readFileSync(path.join(profile,'native-local-owner.json'))).digest('hex');
+const request=(action,fields)=>(${control.toString()})(path.join(profile,'ipc/sdk-ipc.json'),action,fields);
+let raw='';process.stdin.setEncoding('utf8');process.stdin.on('data',chunk=>{raw+=chunk;if(raw.length>16384)process.exit(2)});
+process.stdin.on('end',()=>(async()=>{
+ const input=JSON.parse(raw);
+ const allowed={status:[],login:['provider_id','email','code'],'host-access-grant':['grant','signature'],'browser-status':[]};
+ if(!input||!Object.hasOwn(allowed,input.action)||!input.fields||typeof input.fields!=='object'||
+   Object.entries(input.fields).some(([key,value])=>!allowed[input.action].includes(key)||typeof value!=='string'))throw Error('Unsupported guest account action');
+ const status=await request('status');
+ if(status.running!==true||status.miniComputerOwnerSha256!==owner||status.bootstrapVersion!==1)throw Error('Original CLI Desktop required');
+ const result=input.action==='status'?status:await request(input.action,input.fields);
+ const pick=value=>{const out={};for(const key of ['email','deviceId','enabled','connected','teamId','requireTwoFactor','hostAccessGrantVersion','miniComputerOwnerSha256','permissions','codeSent','opened','url','installed','connected','extensionId'])if(value&&Object.hasOwn(value,key))out[key]=value[key];return out};
+ process.stdout.write(JSON.stringify(pick(result)));
+})().catch(error=>{process.stderr.write(String(error.message).slice(0,512));process.exitCode=1}));`;
   return 'set -eu; "$HOME/Library/Application Support/Aglit Customer Guest/host-transport-v1/node" -e '+shellQuote(program);
 }
 

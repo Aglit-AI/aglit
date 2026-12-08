@@ -16,6 +16,8 @@ import {RemoteAccessService} from '../api/src/services/remote/remote-access-serv
 import {getDesktopBuildInfo} from '../api/src/build-info';
 import {getLocalSdkAuthorizationHeaders} from '../api/src/services/sdk/local-sdk-authorization';
 import {getComputerUseBrowserStatus,setupComputerUseBrowser} from './computer-use-browser-setup';
+import {createMiniComputerAccessGrantVerifier} from './mini-computer-host-access';
+import {getComputerUsePermissionStatus} from './computer-use-permissions';
 
 // A supervised mini computer runs two roots from the installed executable: this
 // generation and the supervisor that would start it again. Tell the supervisor
@@ -61,12 +63,14 @@ export function initializeMiniComputerCli(
     connected:Boolean(email&&config.enableAnywhereAccess&&access?.enabled&&access.tunnelUrl),
     provider:config.providerSettings?.chatProvider||null,mode:'headless',miniComputerOwnerSha256:runtime.ownerSha256,
     teamRegistrationVersion:1,nativeAccessApprovalVersion:1,
+    ...(process.platform==='darwin'?{hostAccessGrantVersion:1,permissions:await getComputerUsePermissionStatus().catch(()=>null)}:{}),
     requireTwoFactor:await settings.isAnywhereAccessTwoFactorRequired(),
     teamId:email?(await storage.get<{teamId?:string}>('computer-use','team'))?.teamId??null:null,
   };};
   // Same sign-in, registration and team actions as this machine. The VM's
   // control permissions are granted by its own setup, so none are checked here.
   const account=createComputerAccountControl({storage,settings,remote,status});
+  const verifyHostGrant=createMiniComputerAccessGrantVerifier({storage,owner:runtime.owner,ownerSha256:runtime.ownerSha256});
   const recovery=createComputerUseUpdateChatRecovery(storage);
   recovery.start(interruptedChats);
   app.on('before-quit', recovery.beforeQuit);
@@ -99,6 +103,8 @@ export function initializeMiniComputerCli(
     if (process.platform === 'darwin' && input.action === 'browser-setup')
       return setupComputerUseBrowser({managedStore:true});
     if (process.platform === 'darwin' && input.action === 'browser-status') return getComputerUseBrowserStatus();
+    if (process.platform === 'darwin' && input.action === 'host-access-grant')
+      return account.enableHostGranted(current => verifyHostGrant(input.grant, input.signature, current));
     if (COMPUTER_ACCOUNT_ACTIONS.includes(input.action)) return account.run(input, approvalSignal);
     return update(input.action);
   });

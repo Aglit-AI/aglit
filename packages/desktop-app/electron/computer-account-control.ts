@@ -381,5 +381,22 @@ export function createComputerAccountControl(deps: {
       managementUrl: `${getAppBaseUrl()}/?settings=teams` };
   }
 
-  return { account, publicRequest, disable, run };
+  /** Mini computer only: the physical host's VM custody already decided to
+   * enable access, so its verified grant replaces the guest's local dialog.
+   * The same owner checks as `enable` bind the change to the granted account. */
+  async function enableHostGranted(verify: (owner: { email: string; deviceId: string | null }) => Promise<void>): Promise<unknown> {
+    const original = await accessOwner();
+    await verify({ email: original.email, deviceId: original.deviceId || null });
+    if ((await settings.getSettings()).enableAnywhereAccess === true) return status();
+    const { enableNativeComputerUseAccess } = await import('../api/src/services/sdk/computer-use-control');
+    const result = await enableNativeComputerUseAccess(true, async owner => {
+      if (owner.userId !== original.userId || owner.deviceId !== original.deviceId ||
+          (await accessOwner()).key !== original.key)
+        throw Error('The signed-in account or registered computer changed during host setup.');
+    }) as { success?: boolean; error?: string };
+    if (result?.success !== true) throw Error(result?.error || 'Anywhere Access change failed');
+    return status();
+  }
+
+  return { account, publicRequest, disable, run, enableHostGranted };
 }
