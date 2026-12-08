@@ -21,6 +21,7 @@ import {
 } from '../utils/public-api-client';
 import { verifyRemoteWorkerEmailIdentity } from '../utils/remote-worker-identity';
 import { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER } from '../utils/remote-auth-headers';
+import { sessionAfterPermanentRefreshFailure } from '../services/user/account-session-refresh-failure';
 
 /**
  * Extended request interface with authenticated user session
@@ -55,19 +56,6 @@ type RefreshTokenResult =
   | { kind: 'success'; session: UserOAuthSession }
   | { kind: 'invalid'; status: number; message: string }
   | { kind: 'transient'; status?: number; message: string };
-
-const deactivateOAuthSession = (session: UserOAuthSession): UserOAuthSession => ({
-  ...session,
-  tokens: {
-    ...session.tokens,
-    refreshToken: undefined,
-  },
-  session: {
-    ...session.session,
-    isActive: false,
-    lastActivity: new Date().toISOString(),
-  },
-});
 
 /**
  * Create OAuth authentication middleware
@@ -190,10 +178,10 @@ export function createOAuthAuthMiddleware(config: OAuthAuthConfig) {
               matchingSession = refreshResult.session;
               console.log('✅ [OAuthAuth] Token refreshed successfully');
             } else if (refreshResult.kind === 'invalid') {
-              const deactivatedSession = deactivateOAuthSession(matchingSession);
+              const retiredSession = sessionAfterPermanentRefreshFailure(matchingSession, refreshResult.message);
               const updatedStorage = OAuthStorageHelper.addSession(
                 unifiedStorage,
-                deactivatedSession
+                retiredSession
               );
               await storageManager.put(OAuthStorageHelper.STORAGE_KEY, 'sessions', updatedStorage);
               console.warn('⚠️ [OAuthAuth] Refresh token is invalid, re-authentication required', {
