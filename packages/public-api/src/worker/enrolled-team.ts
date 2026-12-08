@@ -1,5 +1,6 @@
 import { enrolledComputerIdentities, enrolledComputerIdentity, type ComputerIdentityEnv } from './computer-identity';
 import { teamsForDevice } from './team-access-catalog';
+import { teamEnrollmentOwner } from './team-access-catalog-shared';
 import type { TeamAccessEnv } from './team-access-state';
 import { authorizedDevicesInTeam } from './remote-access/team-device-access';
 
@@ -18,7 +19,7 @@ export async function enrolledTeamForDevice(env: EnrolledTeamEnv, deviceId: stri
   if (!allowed.has(deviceId)) throw new Error('Employee team access denied');
   const keys = new Map<string, string>();
   const identities = await enrolledComputerIdentities(env, candidates.filter(id => allowed.has(id)));
-  for (const identity of identities) if (identity && identity.ownerUserId === team.ownerUserId) keys.set(identity.deviceId, identity.publicKey);
+  for (const identity of identities) if (identity && identity.ownerUserId === teamEnrollmentOwner(team, identity.deviceId)) keys.set(identity.deviceId, identity.publicKey);
   const employeeId = (id: string) => team.deviceEmployeeIds?.[id] ?? (team.managerDeviceId === id ? team.managerEmployeeId : undefined);
   return { team, keys, employeeId, ownerEmail: source.ownerEmail };
 }

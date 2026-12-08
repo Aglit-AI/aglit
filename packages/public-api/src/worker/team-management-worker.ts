@@ -5,6 +5,7 @@ import { Hono } from 'hono';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { isTeamRole } from '@aglit-ai/types';
 import { accountTeamDirectory, accountTeams, defaultAccountTeam, registeredTeamInvitationUrl, teamDefinition, type TeamDefinition } from './team-access-catalog';
+import { teamEnrollmentOwner } from './team-access-catalog-shared';
 import {
   isIndividualEmail, MAX_TEAM_POOL_ACCOUNTS, requestTeamAccountPool, requestTeamPolicy, requestTeamTaskIds, TeamPolicyError,
   defaultTeamInviteLinkPolicy, type TeamAccessEnv, type TeamAccountPoolReference, type TeamPolicyView,
@@ -297,7 +298,7 @@ teamManagementApp.post('/api/team/account-pool', async c => {
     return c.json({ error: 'Pool accounts must belong to current team computers' }, 409);
   for (let start = 0; start < devices.length; start += 8) {
     const enrolled = await enrolledComputerIdentities(c.env, devices.slice(start, start + 8), { requireEnabled: true });
-    if (enrolled.some(identity => !identity || identity.ownerUserId !== team.ownerUserId))
+    if (enrolled.some(identity => !identity || identity.ownerUserId !== teamEnrollmentOwner(team, identity.deviceId)))
       return c.json({ error: 'Pool accounts require an enrolled team computer' }, 403);
   }
   const operation = importing
@@ -325,7 +326,7 @@ teamManagementApp.post('/api/team/enrollment', async c => {
     for (const identity of identities) {
       // This endpoint discovers candidates for client pairing. Native devices authenticate
       // the actual issuer and enforce the approved roster for security changes.
-      if (!identity || identity.ownerUserId !== team.ownerUserId) continue;
+      if (!identity || identity.ownerUserId !== teamEnrollmentOwner(team, identity.deviceId)) continue;
       computers.push({ deviceId: identity.deviceId, publicKey: createPublicKey(identity.publicKey)
         .export({ type: 'spki', format: 'der' }).toString('base64') });
     }

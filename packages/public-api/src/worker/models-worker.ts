@@ -9,6 +9,7 @@ import {
 } from './native-browser-relay-contract';
 import type { DeviceAuthResult } from './third-party-api/device-signature-auth';
 import { teamsForDevice } from './team-access-catalog';
+import { teamEnrollmentOwner } from './team-access-catalog-shared';
 import { authorizedDevicesInTeam } from './remote-access/team-device-access';
 import type { ComputerIdentityEnv } from './computer-identity';
 import { fetchDeviceRequest } from './remote-access/private-device-transport';
@@ -288,7 +289,7 @@ const resolveTeamPoolAccess = async (
   }
   if (teams.length !== 1) return undefined;
   const [team] = teams;
-  if (team.ownerUserId !== proof.ownerUserId || !team.deviceIds.includes(proof.deviceId)) return undefined;
+  if (teamEnrollmentOwner(team, proof.deviceId) !== proof.ownerUserId || !team.deviceIds.includes(proof.deviceId)) return undefined;
   const record = await kv.get<ModelTeamPoolRecord>(`model-team:${team.teamId}`, { type: 'json', cacheTtlBypass: true } as any) ??
     configuredTeamPoolGrant(c.env, team.teamId);
   if (!record) return undefined;

@@ -1,5 +1,5 @@
 import type { DurableObjectState } from '@cloudflare/workers-types';
-import { TRANSFERRED_COMPUTER_ENROLLMENT, type EnrollmentIdentityLookup, type TeamDefinition } from './team-access-catalog-shared';
+import { TRANSFERRED_COMPUTER_ENROLLMENT, teamEnrollmentOwner, type EnrollmentIdentityLookup, type TeamDefinition } from './team-access-catalog-shared';
 import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
 import { createHash } from 'node:crypto';
 import { isTeamInvitationUuid } from '@aglit-ai/types';
@@ -31,8 +31,14 @@ export type TeamOwnershipCommit = {
   owner: TeamDirectoryActor;
   recipient: TeamDirectoryActor;
   deadline: number;
-  enrollments: { deviceId: string; fingerprint: string }[];
+  /** Each computer's current enrollment, which the owner change keeps. */
+  enrollments: { deviceId: string; fingerprint: string; ownerUserId: string }[];
 };
+
+// 2026-12-07: the Production Demo Team owner change rebound these computers' enrollments to the new
+// owner. Each is restored on its next enrollment check when its key still matches the rebound one.
+const OWNER_CHANGE_REPAIR = { teamId: '7bb635b1-3c9f-4a45-b082-02e3a63fbda8',
+  deviceIds: ['72e2ef70-d12d-45fb-ae50-cc321cca370f', '17c036d6-72ab-441a-bda2-0392b9a65235'] };
 
 /** A discovery directory. Every device or policy read still authorizes current membership. */
 export class AccountTeamDirectory {
@@ -77,15 +83,31 @@ export class AccountTeamDirectory {
       return invitationId;
     });
   }
+  private repairOwnerChange(identity: EnrollmentIdentityLookup) {
+    if (!OWNER_CHANGE_REPAIR.deviceIds.includes(identity.deviceId)) return;
+    const sql = this.ctx.storage.sql;
+    this.ctx.storage.transactionSync(() => {
+      const [row] = [...sql.exec<{ definition: string }>('SELECT definition FROM account_teams WHERE team_id = ?', OWNER_CHANGE_REPAIR.teamId)];
+      const team = row && JSON.parse(row.definition) as TeamDefinition;
+      if (!team?.ownerUserId || !team.ownership || !team.deviceIds.includes(identity.deviceId) ||
+          identity.ownerUserId === team.ownerUserId || teamEnrollmentOwner(team, identity.deviceId) === identity.ownerUserId) return;
+      if (!this.transfers.restoreOwnerChangeBinding(identity.deviceId, team.ownerUserId, identity.ownerUserId, identity.publicKeyFingerprint)) return;
+      team.enrollmentOwners = { ...team.enrollmentOwners, [identity.deviceId]: identity.ownerUserId };
+      sql.exec('UPDATE account_teams SET definition = ? WHERE team_id = ?', JSON.stringify(team), team.teamId);
+    });
+  }
+
   /** A computer transferred to another owner can no longer use its old owner's enrollment. */
   transferredEnrollment(ownerId: string, deviceId: string, fingerprint: string): string | null {
     this.initialize();
+    this.repairOwnerChange({ ownerUserId: ownerId, deviceId, publicKeyFingerprint: fingerprint });
     return this.transfers.mayUseIdentity(deviceId, ownerId, fingerprint) ? null : TRANSFERRED_COMPUTER_ENROLLMENT;
   }
 
   transferredEnrollments(identities: readonly EnrollmentIdentityLookup[]): (string | null)[] {
     if (!identities.length) return [];
     this.initialize();
+    for (const identity of identities) this.repairOwnerChange(identity);
     return this.transfers.mayUseIdentities(identities).map(allowed => allowed ? null : TRANSFERRED_COMPUTER_ENROLLMENT);
   }
 
@@ -145,7 +167,8 @@ export class AccountTeamDirectory {
           for (const device of devices) {
             const assigned = read('SELECT t.definition FROM account_teams t JOIN account_team_devices d ON d.team_id = t.team_id WHERE d.device_id = ?', device.deviceId);
             if (assigned.length > 1) throw Error('Computer has multiple team assignments');
-            if (assigned.some(previous => previous.ownerUserId !== actor.userId)) throw Error('Computer team owner differs');
+            if (assigned.some(previous => teamEnrollmentOwner(previous, device.deviceId) !== actor.userId))
+              throw Error('Computer team owner differs');
             if (assigned.length && assigned[0].teamId !== teamId) continue;
             if (!team.deviceIds.includes(device.deviceId)) team.deviceIds.push(device.deviceId);
             team.deviceNames = { ...team.deviceNames, [device.deviceId]: device.deviceName };
@@ -181,25 +204,28 @@ export class AccountTeamDirectory {
           if (source.ownerUserId !== owner.userId || owner.userId === recipient.userId ||
               !Number.isSafeInteger(deadline) || Date.now() >= deadline ||
               enrollments.length !== source.deviceIds.length || enrollments.length > 50) return [];
-          const selected = new Map(enrollments.map(row => [row.deviceId, row.fingerprint]));
+          const selected = new Map(enrollments.map(row => [row.deviceId, row]));
           if (selected.size !== source.deviceIds.length || source.deviceIds.some(deviceId => !selected.has(deviceId))) return [];
-          for (const [deviceId, fingerprint] of selected) {
+          for (const [deviceId, { fingerprint, ownerUserId }] of selected) {
             const assignment = [...sql.exec<{ team_id: string }>('SELECT team_id FROM account_team_devices WHERE device_id = ?', deviceId)];
             if (assignment.length !== 1 || assignment[0].team_id !== teamId || !/^[a-f0-9]{64}$/.test(fingerprint) ||
-                !this.transfers.mayUseIdentity(deviceId, owner.userId, fingerprint)) return [];
+                typeof ownerUserId !== 'string' || ownerUserId !== teamEnrollmentOwner(source, deviceId) ||
+                !this.transfers.mayUseIdentity(deviceId, ownerUserId, fingerprint)) return [];
           }
           const owned = read('SELECT definition FROM account_teams WHERE owner_user_id = ? LIMIT 101', recipient.userId);
           if (owned.length >= 100 || owned.some(team => team.teamName.trim().toLowerCase() === source.teamName.trim().toLowerCase()))
             return [];
+          // An owner change never rebinds a team computer: each keeps the enrollment and key it has.
+          const retained = [...selected].filter(([, row]) => row.ownerUserId !== recipient.userId)
+            .map(([deviceId, row]) => [deviceId, row.ownerUserId] as const);
           const next: TeamDefinition = {
             ...source,
             ownerUserId: recipient.userId,
             initialAdmins: [recipient.email],
             ownership: { version: (source.ownership?.version ?? 0) + 1, requestId, ownerEmail: recipient.email },
           };
-          // Switch the directory and reject each old enrollment in one transaction.
-          // The recipient can re-enroll each original device using its existing key.
-          for (const [deviceId, fingerprint] of selected) this.transfers.assignEnrollmentOwner(deviceId, recipient.userId, fingerprint);
+          if (retained.length) next.enrollmentOwners = Object.fromEntries(retained);
+          else delete next.enrollmentOwners;
           sql.exec('DELETE FROM account_personal_teams WHERE owner_user_id = ? AND team_id = ?', owner.userId, teamId);
           sql.exec('UPDATE account_teams SET owner_user_id = ?, definition = ? WHERE team_id = ?',
             recipient.userId, JSON.stringify(next), teamId);
@@ -245,11 +271,18 @@ export class AccountTeamDirectory {
           const name = sourceNames[deviceId] ?? deviceId, employeeId = sourceEmployees[deviceId] ?? operation.employeeId;
           delete sourceNames[deviceId];
           delete sourceEmployees[deviceId];
-          const remaining = { ...source, deviceIds: source.deviceIds.filter(id => id !== deviceId),
-            deviceNames: sourceNames, deviceEmployeeIds: sourceEmployees };
-          const destination = { ...target, deviceIds: [...target.deviceIds, deviceId],
+          const enrollmentOwner = teamEnrollmentOwner(source, deviceId);
+          const sourceOwners = { ...source.enrollmentOwners };
+          delete sourceOwners[deviceId];
+          const targetOwners = { ...target.enrollmentOwners };
+          if (enrollmentOwner && enrollmentOwner !== target.ownerUserId) targetOwners[deviceId] = enrollmentOwner;
+          const remaining: TeamDefinition = { ...source, deviceIds: source.deviceIds.filter(id => id !== deviceId),
+            deviceNames: sourceNames, deviceEmployeeIds: sourceEmployees, enrollmentOwners: sourceOwners };
+          const destination: TeamDefinition = { ...target, deviceIds: [...target.deviceIds, deviceId],
             deviceNames: { ...target.deviceNames, [deviceId]: name },
-            deviceEmployeeIds: { ...target.deviceEmployeeIds, ...(employeeId ? { [deviceId]: employeeId } : {}) } };
+            deviceEmployeeIds: { ...target.deviceEmployeeIds, ...(employeeId ? { [deviceId]: employeeId } : {}) },
+            enrollmentOwners: targetOwners };
+          for (const team of [remaining, destination]) if (!Object.keys(team.enrollmentOwners ?? {}).length) delete team.enrollmentOwners;
           sql.exec('UPDATE account_teams SET definition = ? WHERE team_id = ?', JSON.stringify(remaining), sourceTeamId);
           sql.exec('UPDATE account_teams SET definition = ? WHERE team_id = ?', JSON.stringify(destination), teamId);
           sql.exec('UPDATE account_team_devices SET team_id = ? WHERE team_id = ? AND device_id = ?', teamId, sourceTeamId, deviceId);
@@ -299,6 +332,11 @@ export class AccountTeamDirectory {
             sql.exec('INSERT INTO account_team_create_requests(owner_user_id,request_id,team_id,selection) VALUES (?,?,?,?)', actor.userId, requestId, old?.teamId ?? team.teamId, selection);
             if (old) return [old];
           }
+          // Enrollment owners are server-held; a saved definition keeps the registered ones.
+          const kept = Object.entries(read('SELECT definition FROM account_teams WHERE team_id = ?', team.teamId)[0]?.enrollmentOwners ?? {})
+            .filter(([deviceId, ownerId]) => team.deviceIds.includes(deviceId) && ownerId !== team.ownerUserId);
+          if (kept.length) team.enrollmentOwners = Object.fromEntries(kept);
+          else delete team.enrollmentOwners;
           const definition = JSON.stringify(team);
           const existing = [...sql.exec<{ owner_user_id: string; request_id: string; definition: string }>(
             'SELECT owner_user_id, request_id, definition FROM account_teams WHERE team_id = ?', team.teamId)][0];

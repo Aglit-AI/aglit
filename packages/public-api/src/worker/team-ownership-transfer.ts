@@ -2,7 +2,7 @@ import type { operations, components } from '@aglit-ai/types/generated/public-ap
 import { UserInformationService } from '../core/services/user-information-service';
 import type { TeamDirectoryActor } from './account-team-directory';
 import { accountTeamDirectory, teamDefinition } from './team-access-catalog';
-import type { TeamDefinition } from './team-access-catalog-shared';
+import { teamEnrollmentOwner, type TeamDefinition } from './team-access-catalog-shared';
 import { enrolledComputerIdentities, type ComputerIdentityEnv } from './computer-identity';
 import { isIndividualEmail, requestTeamPolicy, TeamPolicyError } from './team-access-state';
 import type { TeamOwnershipInput, TeamOwnershipPreparation } from './team-ownership-policy';
@@ -70,13 +70,15 @@ export async function manageTeamOwnershipTransfer(env: ComputerIdentityEnv, acto
     requestId: input.requestId });
   if (!prepared.completed) {
     const identities = await enrolledComputerIdentities(env, team.deviceIds, { requireEnabled: true });
-    const enrollments = identities.flatMap(identity => identity?.ownerUserId === prepared.input.owner.userId
-      ? [{ deviceId: identity.deviceId, fingerprint: identity.publicKeyFingerprint }] : []);
+    // Each computer keeps its own enrollment; the team owner need not have enrolled it.
+    const current = team;
+    const enrollments = identities.flatMap(identity => identity && identity.ownerUserId === teamEnrollmentOwner(current, identity.deviceId)
+      ? [{ deviceId: identity.deviceId, fingerprint: identity.publicKeyFingerprint, ownerUserId: identity.ownerUserId }] : []);
     if (enrollments.length !== team.deviceIds.length) {
       // A concurrent acceptance may have committed and invalidated the original
       // enrollments since this request received its policy claim.
       const latest = await teamDefinition(env, team.teamId);
-      if (latest?.ownership?.requestId !== input.requestId || latest.ownerUserId !== actor.userId)
+      if (!latest || latest.ownership?.requestId !== input.requestId || latest.ownerUserId !== actor.userId)
         throw new TeamPolicyError('Verify each enrolled team computer before transferring ownership', 409);
       team = latest;
     } else {

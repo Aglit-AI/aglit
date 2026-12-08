@@ -6,6 +6,7 @@ import { uniqueNamesGenerator } from 'unique-names-generator';
 import { enrolledComputerIdentity, type ComputerIdentityEnv } from './computer-identity';
 import { verifySquadCreationProof, type SignedSquadCreationScope } from './remote-access/squad-creation-proof';
 import type { TeamDefinition } from './team-access-catalog';
+import { teamEnrollmentOwner } from './team-access-catalog-shared';
 import type { TeamAccessDurableObject } from './team-access-durable-object';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { accountTeamDirectory, teamDefinition } from './team-access-catalog';
@@ -295,7 +296,7 @@ export async function readCurrentSquadParticipantEmails(
   if (!team || team.companyId !== scope.companyId ||
       team.teamId !== scope.teamId || !team.deviceIds.includes(target.deviceId)) return [];
   const signer = await enrolledComputerIdentity(env, target.deviceId, { requireEnabled: true });
-  if (!signer || signer.ownerUserId !== team.ownerUserId ||
+  if (!signer || signer.ownerUserId !== teamEnrollmentOwner(team, target.deviceId) ||
       signer.publicKeyFingerprint !== target.verifiedSignerFingerprint) return [];
   const stub = namespace.get(namespace.idFromName(`team-access:v1:${team.companyId}:${team.teamId}`)) as unknown as
     Pick<TeamAccessDurableObject, 'existingPolicy'>;
