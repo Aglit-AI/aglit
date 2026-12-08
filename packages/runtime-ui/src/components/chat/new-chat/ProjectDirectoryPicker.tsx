@@ -2,6 +2,7 @@ import { subscribePhoneSync } from '../../../services/mobile-folder-sync';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowUp, Check, Folder, Search } from 'lucide-react';
 import type { SharedProject } from './useNewChatProjectDirectory';
+import { ProjectConfirmationPrompt } from './ProjectConfirmation';
 import { p1_systemTools } from '../../../generated/tool-client';
 import { Dialog } from '../../Dialog';
 import { MiddleEllipsis } from '../../ui/MiddleEllipsis';
@@ -143,6 +144,7 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
       {!creating && loadingTeamProjects && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Loading projects…</p>}
       {!creating && !loadingTeamProjects && !shared.length && !teamError && <p className="text-sm text-[var(--aglit-color-secondary)]">{search ? 'No matching projects.' : onAddProject ? 'No synced projects yet.' : 'Add a project to start chats there.'}</p>}
       {preferenceError && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">{preferenceError}</p>}
+      {!creating && <ProjectConfirmationPrompt />}
       {teamError && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">{teamError}</p>}
       {!creating && supported === false && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">Connect to a computer that supports folder browsing to add an existing folder.</p>}
       {!creating && saving && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">Opening project…</p>}
