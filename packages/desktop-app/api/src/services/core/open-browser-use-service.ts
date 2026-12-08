@@ -410,17 +410,36 @@ export class OpenBrowserUseService {
           const world = await cdp('Page.createIsolatedWorld', { frameId: frame.id, worldName: 'aglit-saved-credential' });
           if (!Number.isSafeInteger(world.executionContextId)) return result('secure_field_unavailable');
           const expression = '(' + String(function (expectedOrigin: string, selector: string) {
-            if (location.origin !== expectedOrigin || !isSecureContext || window.top !== window) return null;
-            const matches = document.querySelectorAll(selector);
-            if (matches.length !== 1) return null;
-            const field = matches[0];
-            return field instanceof HTMLInputElement && field.type === 'password' &&
-              !field.disabled && !field.readOnly && field.getClientRects().length &&
-              getComputedStyle(field).visibility === 'visible' &&
-              (!field.form || new URL(field.form.action, document.URL).origin === expectedOrigin) ? field : null;
+            if (location.origin !== expectedOrigin || !isSecureContext || window.top !== window) return 'target_changed';
+            const visible = (element: Element) => element.getClientRects().length > 0 &&
+              getComputedStyle(element).visibility === 'visible' &&
+              (typeof element.checkVisibility !== 'function' || element.checkVisibility({ checkOpacity: true }));
+            const fields = Array.from(document.querySelectorAll(selector)).filter(
+              (field): field is HTMLInputElement => field instanceof HTMLInputElement && field.type === 'password' &&
+                !field.matches(':disabled') && !field.readOnly && visible(field) &&
+                (!field.form || new URL(field.form.action, document.URL).origin === expectedOrigin),
+            );
+            if (fields.length === 1) return fields[0];
+            if (fields.length > 1) return 'multiple_visible_matches';
+            for (const frame of Array.from(document.querySelectorAll('iframe, frame'))) {
+              if (!(frame instanceof HTMLIFrameElement || frame instanceof HTMLFrameElement) || !visible(frame)) continue;
+              const frameWindow = frame.contentWindow;
+              if (!frameWindow) continue;
+              try {
+                void frameWindow.location.href;
+              } catch (error) {
+                if (!(error instanceof DOMException) || error.name !== 'SecurityError') throw error;
+                return 'cross_origin_frame';
+              }
+            }
+            return 'no_visible_match';
           }) + ')(' + JSON.stringify(origin) + ',' + JSON.stringify(selector) + ')';
           const observed = await cdp('Runtime.evaluate', { expression, contextId: world.executionContextId });
-          objectId = text(record(observed.result).objectId);
+          if (observed.exceptionDetails) return result('secure_field_unavailable');
+          const candidate = record(observed.result);
+          if (candidate.value === 'target_changed' || candidate.value === 'no_visible_match' ||
+              candidate.value === 'multiple_visible_matches' || candidate.value === 'cross_origin_frame') return result(candidate.value);
+          objectId = text(candidate.objectId);
           if (!objectId) return result('secure_field_unavailable');
           const secret = await consume().catch(() => null);
           if (!secret?.password || secret.password.length > 8192) return result('credential_unavailable');
@@ -432,9 +451,10 @@ export class OpenBrowserUseService {
           const filled = await cdp('Runtime.callFunctionOn', {
             objectId, returnByValue: true, silent: true,
             functionDeclaration: String(function (this: HTMLInputElement, expectedOrigin: string, password: string) {
-              if (location.origin !== expectedOrigin || !isSecureContext || this.ownerDocument !== document ||
-                !this.isConnected || this.type !== 'password' || this.disabled || this.readOnly ||
+              if (location.origin !== expectedOrigin || !isSecureContext || window.top !== window || this.ownerDocument !== document ||
+                !this.isConnected || this.type !== 'password' || this.matches(':disabled') || this.readOnly ||
                 !this.getClientRects().length || getComputedStyle(this).visibility !== 'visible' ||
+                (typeof this.checkVisibility === 'function' && !this.checkVisibility({ checkOpacity: true })) ||
                 (this.form && new URL(this.form.action, document.URL).origin !== expectedOrigin)) return false;
               const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
               if (!setter) return false;
