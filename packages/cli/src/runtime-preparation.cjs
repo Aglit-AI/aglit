@@ -27,7 +27,13 @@ function snapshot(directory, visit) {
         throw Error('Candidate link escapes verified tree');
     }
     if (!stat.isFile() && !stat.isDirectory() && !stat.isSymbolicLink()) throw Error('Unsupported candidate entry');
-    digest.update(JSON.stringify([relative, ...fields.map(key => String(stat[key])),
+    // macOS adds com.apple.macl to a new app bundle a few seconds after its first
+    // launch (the execution warm-up), which moves the directory's ctime: both Agle and
+    // Brian failed their first 5.0.25152 preparation on it. A directory's entries are
+    // covered by the walk's names, and every file keeps its own ctime, so leave
+    // directory ctime out; file and link metadata stays complete.
+    digest.update(JSON.stringify([relative, ...fields.map(key =>
+      key === 'ctimeNs' && stat.isDirectory() ? null : String(stat[key])),
       stat.isSymbolicLink() ? fs.readlinkSync(file) : null]) + '\n');
     if (stat.isDirectory()) {
       for (const name of fs.readdirSync(file).sort()) walk(path.join(file, name), relative + '/' + name);
