@@ -37,7 +37,6 @@
     "access": "public"
   },
   "scripts": {
-    "postinstall": "node src/windows-command-shims.cjs",
     "build": "node ../../scripts/deploy/package-build-dependencies.cjs && node ../../scripts/sync/sync-native-codex-cli.cjs --check && node ../../scripts/sync/sync-cli-shared-identities.cjs --check && node ../../scripts/deploy/npm-package-release.cjs --check",
     "prepare:release": "node ../../scripts/deploy/package-build-dependencies.cjs",
     "deploy": "node ../../scripts/deploy/npm-package-release.cjs",

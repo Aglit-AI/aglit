@@ -177,7 +177,7 @@ function prepare(directory, {revision, bootstrap = false, typescript} = {}) {
   const cliCommand = process.env.AGLIT_CLI_COMMAND || 'aglit';
   need(['aglit', 'aglit-staging'].includes(cliCommand), 'RELEASE_CLI_COMMAND');
   manifest.bin = {[cliCommand]: 'bin/aglit.cjs'};
-  manifest.scripts = {postinstall: manifest.scripts.postinstall};
+  delete manifest.scripts;
   delete manifest.devDependencies;
   fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
   return manifest;
