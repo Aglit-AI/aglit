@@ -13,6 +13,43 @@ export type DeviceTelemetry = {
 export const deviceTelemetryKey = (deviceId: string): string =>
   `workspace-device:telemetry:${encodeURIComponent(deviceId)}`;
 
+type SignedOutDeviceIdentity = { deviceId: string; ownerUserId?: string; publicKeyFingerprint?: string };
+/** A computer whose Aglit account session ended can no longer send its account
+ * heartbeat. It reports that with its own enrolled device key instead, so the
+ * owner sees "Signed out" rather than a generic offline. The report carries
+ * nothing else, and is bound to this owner and key: re-enrollment starts clean. */
+const accountSignedOutKey = (device: SignedOutDeviceIdentity): string | null =>
+  device.ownerUserId && device.publicKeyFingerprint
+    ? `workspace-device:account-signed-out:${encodeURIComponent(device.deviceId)}:${encodeURIComponent(device.ownerUserId)}:${device.publicKeyFingerprint}`
+    : null;
+const ACCOUNT_SIGNED_OUT_TTL_SECONDS = 30 * 24 * 60 * 60;
+export const isAccountSignedOutReport = (value: unknown): value is { accountSession: 'signed-out' } =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value) &&
+  Object.keys(value as object).length === 1 && (value as { accountSession?: unknown }).accountSession === 'signed-out';
+
+/** Signed report time only; it never refreshes lastSeen, so the computer still reads offline. */
+export const recordAccountSignedOut = async (
+  kv: KVNamespace, device: SignedOutDeviceIdentity, timestamp: string
+): Promise<boolean> => {
+  const key = accountSignedOutKey(device);
+  if (!key || !Number.isFinite(Date.parse(timestamp))) return false;
+  await kv.put(key, timestamp, { expirationTtl: ACCOUNT_SIGNED_OUT_TTL_SECONDS });
+  return true;
+};
+
+/** The signed report time, while no later account heartbeat superseded it. */
+export const loadAccountSignedOutAt = async (
+  kv: KVNamespace | undefined, device: SignedOutDeviceIdentity, lastSeen: string | undefined
+): Promise<string | undefined> => {
+  const key = accountSignedOutKey(device);
+  if (!kv || !key) return undefined;
+  const at = (await kv.get(key, 'text'))?.trim();
+  const reported = at ? Date.parse(at) : NaN;
+  if (!at || !Number.isFinite(reported)) return undefined;
+  const seen = lastSeen ? Date.parse(lastSeen) : NaN;
+  return Number.isFinite(seen) && seen >= reported ? undefined : at;
+};
+
 const stringFields = [
   'modelName',
   'model',

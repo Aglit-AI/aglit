@@ -253,7 +253,8 @@ export async function readFleetHealth(localOnly: boolean, context?: ToolExecutio
         } else if (registrationById.get(owner.deviceId)?.isHealthy === false) {
           // The relay already reports this computer offline; asking it would only wait out the timeout.
           partial = true;
-          unavailable(owner.deviceId, name, 'Computer is offline');
+          unavailable(owner.deviceId, name, (registrationById.get(owner.deviceId) as { accountSignedOutAt?: string } | undefined)?.accountSignedOutAt
+            ? 'Signed out — sign in on ' + name : 'Computer is offline');
         } else {
           const timeout = AbortSignal.timeout(PEER_TIMEOUT_MS);
           const abortSignal = context.abortSignal ? AbortSignal.any([context.abortSignal, timeout]) : timeout;

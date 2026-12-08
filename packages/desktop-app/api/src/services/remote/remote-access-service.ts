@@ -628,6 +628,7 @@ export class RemoteAccessService extends EventEmitter {
   private localTailscaleOrigin: string | null = null;
   private privateRouteVerifiedAt = 0;
   private privateRouteFailedPhase: string | null = null;
+  private accountSignedOutReportedAt = 0;
   private userRemoteAccessHeartbeat: NodeJS.Timeout | null = null;
   private userRemoteAccessRegistrationAt: number | null = null;
   private userRemoteAccessRegistrationSignature: string | null = null;
@@ -2050,6 +2051,7 @@ export class RemoteAccessService extends EventEmitter {
         }
       }
       this.privateRouteFailedPhase = null;
+      this.accountSignedOutReportedAt = 0;
       if (!this.userRemoteAccessHeartbeat) this.startUserRemoteAccessHeartbeat();
       return policy.origin + '/remote-access?deviceId=' + encodeURIComponent(deviceId);
     } catch (error) {
@@ -2063,10 +2065,28 @@ export class RemoteAccessService extends EventEmitter {
       // Phase plus a masked reason: URLs, emails, ids and long tokens are removed.
       const reason = error instanceof Error ? error.message.replace(/https?:\/\/\S+/g, '<url>')
         .replace(/\S+@\S+/g, '<email>').replace(/[A-Za-z0-9_-]{20,}/g, '<id>').slice(0, 160) : typeof error;
+      const status = (error as {status?: unknown})?.status ?? (error as {statusCode?: unknown})?.statusCode;
       console.error('[RemoteAccess] Private route startup failed', {phase, name: error instanceof Error ? error.name : typeof error,
-        status: (error as {status?: unknown})?.status ?? (error as {statusCode?: unknown})?.statusCode, reason});
+        status, reason});
+      if (status === 401 && /session expired|sign in again/i.test(reason)) void this.reportAccountSignedOut().catch(() => undefined);
       throw error;
     }
+  }
+
+  /** The account heartbeat stops once the Aglit account session ends. This
+   * computer's own enrolled key still tells the account server why, at most
+   * every 5 min, so its owner's Console shows "Signed out" and a Notification
+   * asks for a sign-in here instead of a generic offline. Reports nothing else. */
+  private async reportAccountSignedOut(): Promise<void> {
+    if (this.isManagedRemoteAccessRuntime() || Date.now() - this.accountSignedOutReportedAt < 5 * 60_000) return;
+    this.accountSignedOutReportedAt = Date.now();
+    const deviceId = await this.getRegisteredDeviceId();
+    const appKey = await this.getOrGenerateAppRSAKeypair();
+    const target = new URL('devices/heartbeat', `${this.managementServiceUrl.replace(/\/+$/, '')}/`);
+    await signedManagedDeviceRequest({
+      baseUrl: target.origin, path: target.pathname, method: 'POST', deviceId, privateKey: appKey.privateKey,
+      body: { accountSession: 'signed-out' }, fetchImpl: (await getFetch()) as typeof fetch, timeoutMs: 10_000,
+    });
   }
 
   /** Publish a short verified window before the native updater stops this listener. */

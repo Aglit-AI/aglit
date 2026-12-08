@@ -848,6 +848,9 @@ const normalizeRemoteHeaderDevicesFromUserDeviceList = (
           ...(device.specs ? { specs: device.specs as RemoteHeaderDeviceOption['specs'] } : {}),
           ...(typeof device.enabled === 'boolean' ? { enabled: device.enabled } : {}),
           ...(typeof rawIsHealthy === 'boolean' ? { isHealthy: rawIsHealthy } : {}),
+          ...(typeof device.accountSignedOutAt === 'string' && device.accountSignedOutAt.trim()
+            ? { accountSignedOutAt: device.accountSignedOutAt.trim() }
+            : {}),
           ...(typeof device.lastSeen === 'string' && device.lastSeen.trim()
             ? { lastSeen: device.lastSeen.trim() }
             : {}),
