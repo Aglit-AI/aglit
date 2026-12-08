@@ -8,9 +8,15 @@ const { promisify } = require('node:util');
 const run = promisify(execFile);
 const need = (value, message) => { if (!value) throw Error(message); };
 
+// Transport failures only: never a limit, integrity or HTTP status failure,
+// and never once the caller's signal ended.
+function transientDownload(error, signal) {
+  return !signal.aborted && (error?.name === 'TypeError' ||
+    /terminated|ECONNRESET|ETIMEDOUT|EPIPE|socket|other side closed/i.test(String(error?.message) + ' ' + String(error?.cause?.code || error?.cause?.message || '')));
+}
 // Read a single payload from a verified npm tarball. Native tar writes only to
 // stdout: package paths, links and lifecycle scripts never write into the guest.
-async function packageFile(manifest, file, maximum, signal = AbortSignal.timeout(120000)) {
+async function packageFile(manifest, file, maximum, signal = AbortSignal.timeout(480000)) {
   const url = new URL(manifest.dist.tarball);
   need(url.protocol === 'https:' && url.hostname === 'registry.npmjs.org' && !url.port && !url.username && !url.password &&
     /^sha512-[A-Za-z0-9+/]{86}==$/.test(manifest.dist.integrity), 'Untrusted runtime npm package');
@@ -18,19 +24,31 @@ async function packageFile(manifest, file, maximum, signal = AbortSignal.timeout
   const directory = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'aglit-runtime-'));
   const archive = path.join(directory, 'package.tgz');
   try {
-    const response = await fetch(url, {redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(120000)])});
-    need(response.ok && response.body, 'Runtime npm download unavailable');
-    const fd = fs.openSync(archive, 'wx', 0o600), digest = crypto.createHash('sha512');
-    let size = 0;
-    try {
-      for await (const chunk of response.body) {
-        size += chunk.length; need(size <= maximum + 2 * 1024 ** 2, 'Runtime npm package exceeds limit');
-        digest.update(chunk);
-        let offset = 0;
-        while (offset < chunk.length) offset += fs.writeSync(fd, chunk, offset, chunk.length - offset);
+    // One dropped connection used to fail the whole update (Iris, 2026-12-08).
+    for (let attempt = 1; ; attempt++) {
+      const attemptSignal = AbortSignal.any([signal, AbortSignal.timeout(120000)]);
+      try {
+        const response = await fetch(url, {redirect: 'error', signal: attemptSignal});
+        need(response.ok && response.body, 'Runtime npm download unavailable');
+        fs.rmSync(archive, {force: true});
+        const fd = fs.openSync(archive, 'wx', 0o600), digest = crypto.createHash('sha512');
+        let size = 0;
+        try {
+          for await (const chunk of response.body) {
+            size += chunk.length; need(size <= maximum + 2 * 1024 ** 2, 'Runtime npm package exceeds limit');
+            digest.update(chunk);
+            let offset = 0;
+            while (offset < chunk.length) offset += fs.writeSync(fd, chunk, offset, chunk.length - offset);
+          }
+          need('sha512-' + digest.digest('base64') === manifest.dist.integrity, 'Runtime npm integrity differs');
+        } finally { fs.closeSync(fd); }
+        break;
+      } catch (error) {
+        if (attempt >= 4 || !transientDownload(error, signal)) throw error;
+        await new Promise(resolve => setTimeout(resolve, 2000 * attempt));
+        signal.throwIfAborted();
       }
-      need('sha512-' + digest.digest('base64') === manifest.dist.integrity, 'Runtime npm integrity differs');
-    } finally { fs.closeSync(fd); }
+    }
     const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/tar.exe') : '/usr/bin/tar';
     const {stdout} = await run(tar, ['-xOf', archive, 'package/' + file], {encoding: 'buffer', maxBuffer: maximum + 1, timeout: 30000, windowsHide: true});
     need(stdout.length > 0 && stdout.length <= maximum, 'Runtime payload exceeds limit');
@@ -183,18 +201,32 @@ async function registryArchive(dist, maximum, signal = AbortSignal.timeout(12000
     // Fetch the original registry package and verify its published integrity.
     signal.throwIfAborted();
   }
-  const response = await fetch(url, {redirect: 'error', signal});
-  need(response.ok && response.body, 'Aglit package download unavailable');
-  const digest = crypto.createHash('sha512'), chunks = [];
-  let total = 0;
-  for await (const bytes of response.body) {
-    total += bytes.length;
-    need(total <= maximum, 'npm archive exceeds limit');
-    digest.update(bytes);
-    chunks.push(bytes);
+  // A runtime is 17 parts of ~67 MB. One dropped connection ("terminated",
+  // "fetch failed") used to fail the whole update; on Iris's Wi-Fi that kept a
+  // device on a 4-day-old build. Retry only transport failures, never a limit,
+  // integrity or HTTP status failure, and never past the caller's signal.
+  let bytes;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await fetch(url, {redirect: 'error', signal});
+      need(response.ok && response.body, 'Aglit package download unavailable');
+      const digest = crypto.createHash('sha512'), chunks = [];
+      let total = 0;
+      for await (const chunk of response.body) {
+        total += chunk.length;
+        need(total <= maximum, 'npm archive exceeds limit');
+        digest.update(chunk);
+        chunks.push(chunk);
+      }
+      need('sha512-' + digest.digest('base64') === dist.integrity, 'npm archive integrity differs');
+      bytes = Buffer.concat(chunks, total);
+      break;
+    } catch (error) {
+      if (attempt >= 4 || !transientDownload(error, signal)) throw error;
+      await new Promise(resolve => setTimeout(resolve, 2000 * attempt));
+      signal.throwIfAborted();
+    }
   }
-  need('sha512-' + digest.digest('base64') === dist.integrity, 'npm archive integrity differs');
-  const bytes = Buffer.concat(chunks, total);
   if (cache && cachedFile) {
     try { writeRegistryCache(cache, cachedFile, bytes); }
     catch { /* Cache storage never invalidates a verified registry download. */ }
