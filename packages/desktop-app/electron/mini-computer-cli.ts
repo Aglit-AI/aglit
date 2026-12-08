@@ -58,7 +58,9 @@ export function initializeMiniComputerCli(
     return {
     product:'Aglit Mini Computer', running:true, pid:process.pid, version:app.getVersion(),
     bootstrapVersion:1,sourceCommit:getDesktopBuildInfo()?.gitCommit||null,fingerprint:getDesktopBuildInfo()?.fingerprint||null,
-    deviceId:config.remoteAccessDeviceId||null,email,
+    // The identity this runtime registers and the host grant is checked against;
+    // the saved setting can still hold an id from an earlier VM enrolment.
+    deviceId:await remote.getRegisteredDeviceId().catch(()=>null)||null,email,
     enabled:config.enableAnywhereAccess===true,
     connected:Boolean(email&&config.enableAnywhereAccess&&access?.enabled&&access.tunnelUrl),
     provider:config.providerSettings?.chatProvider||null,mode:'headless',miniComputerOwnerSha256:runtime.ownerSha256,
