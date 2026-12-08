@@ -461,6 +461,43 @@ teamManagementApp.post('/api/team/access', async c => {
     if (!moved) return c.json({ error: 'Computer assignment changed or this computer cannot move. Refresh both teams.' }, 409);
     return c.json(await inspect(c.env, moved, actor.email, actor.userId));
   }
+  if (body?.action === 'locate_device' || body?.action === 'bring_in_device') {
+    // A team owner may see and take in a computer enrolled by an accepted member of their team,
+    // wherever it is held, without the holding team's owner. The enrolling account stays its owner.
+    const { teamId, deviceId } = body;
+    const validId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(value);
+    if (Object.keys(body).sort().join(',') !== 'action,deviceId,teamId' || !validId(teamId) || !validId(deviceId))
+      return c.json({ error: 'Enter a valid computer ID.' }, 400);
+    const computerId = deviceId.trim().toLowerCase();
+    const [target, identity] = await Promise.all([teamDefinition(c.env, teamId),
+      enrolledComputerIdentity(c.env, computerId, { requireEnabled: true })]);
+    if (!target || target.ownerUserId !== actor.userId)
+      return c.json({ error: 'Only the team owner can bring in a computer.' }, 403);
+    const policy = await requestTeamPolicy<TeamPolicyView>(c.env, target, { action: 'view', email: actor.email });
+    if (!policy.canManage) return c.json({ error: 'Accepted team administrator required' }, 403);
+    const enrolledBy = identity?.ownerEmail?.trim().toLowerCase();
+    if (!identity || (identity.ownerUserId !== actor.userId && !(enrolledBy && policy.members.some(member =>
+        member.status === 'accepted' && member.email.trim().toLowerCase() === enrolledBy))))
+      return c.json({ error: 'No computer with that ID is enrolled by an accepted member of this team.' }, 404);
+    const [registration, holding] = await Promise.all([
+      c.env.USER_TUNNELS?.get<{ devices?: Array<{ deviceId: string; deviceName?: string; employeeId?: string; agentEmailBoxes?: Array<{ employeeId?: string }> }> }>(identity.ownerUserId, 'json'),
+      accountTeamDirectory(c.env, { action: 'device', deviceId: computerId }),
+    ]);
+    const device = registration?.devices?.find(entry => entry.deviceId === computerId);
+    const current = holding.length === 1 ? holding[0] : undefined;
+    const deviceName = current?.deviceNames?.[computerId] ?? device?.deviceName ?? computerId;
+    if (body.action === 'locate_device') {
+      return c.json({ deviceId: computerId, deviceName, enrolledBy: enrolledBy ?? actor.email,
+        currentTeam: current ? { teamId: current.teamId, teamName: current.teamName, managedByThisComputer: current.managerDeviceId === computerId } : null,
+        inThisTeam: current?.teamId === target.teamId });
+    }
+    const employees = new Set(device?.agentEmailBoxes?.map(box => box.employeeId).filter(validId));
+    const employeeId = device?.employeeId ?? (employees.size === 1 ? employees.values().next().value : undefined);
+    const [moved] = await accountTeamDirectory(c.env, { action: 'bring_in_device', actor, teamId, enrollmentOwnerUserId: identity.ownerUserId,
+      device: { deviceId: computerId, deviceName, ...(employeeId ? { employeeId } : {}) } });
+    if (!moved) return c.json({ error: 'This computer manages its current team, is already here, or its team changed. Refresh and try again.' }, 409);
+    return c.json(await inspect(c.env, moved, actor.email, actor.userId));
+  }
   const allowed = body?.action === 'set_role' && isTeamRole(body.role)
     ? ['action', 'teamId', 'expectedRevision', 'email', 'role']
     : ['invite', 'resend_invitation', 'retry_invitation', 'revoke'].includes(String(body?.action))

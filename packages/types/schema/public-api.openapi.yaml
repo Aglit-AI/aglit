@@ -1109,6 +1109,14 @@ paths:
                     deviceId: { type: string, minLength: 1, maxLength: 128 }
                 - type: object
                   additionalProperties: false
+                  description: Owner of teamId locates (locate_device) or brings in (bring_in_device) a computer enrolled by itself or an accepted member of teamId. The enrollment owner is preserved; no second owner approval is required.
+                  required: [action, teamId, deviceId]
+                  properties:
+                    action: { type: string, enum: [locate_device, bring_in_device] }
+                    teamId: { type: string, minLength: 1, maxLength: 128 }
+                    deviceId: { type: string, minLength: 1, maxLength: 128 }
+                - type: object
+                  additionalProperties: false
                   required: [action, teamId, expectedRevision, email]
                   properties:
                     action: { type: string, const: revoke }

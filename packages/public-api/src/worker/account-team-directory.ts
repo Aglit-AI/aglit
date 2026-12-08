@@ -22,8 +22,14 @@ export type TeamDirectoryOperation =
   | { action: 'email'; email: string }
   | { action: 'save'; actor: TeamDirectoryActor; requestId: string; team: TeamDefinition; create?: boolean }
   | { action: 'move_device'; actor: TeamDirectoryActor; sourceTeamId: string; teamId: string; deviceId: string; employeeId?: string }
+  /** Places the actor's enrolled computer in their Personal Team when it has no team. */
+  | { action: 'place_unassigned'; actor: TeamDirectoryActor; device: PlacedDevice }
+  /** The owner brings in a computer enrolled by an accepted member, from whichever team holds it. */
+  | { action: 'bring_in_device'; actor: TeamDirectoryActor; teamId: string; enrollmentOwnerUserId: string; device: PlacedDevice }
   | { action: 'index_members'; teamId: string; emails: string[]; revision: number }
   | { action: 'transfer_ownership'; input: TeamOwnershipCommit };
+
+export type PlacedDevice = { deviceId: string; deviceName: string; employeeId?: string };
 
 export type TeamOwnershipCommit = {
   teamId: string;
@@ -39,6 +45,10 @@ export type TeamOwnershipCommit = {
 // owner. Each is restored on its next enrollment check when its key still matches the rebound one.
 const OWNER_CHANGE_REPAIR = { teamId: '7bb635b1-3c9f-4a45-b082-02e3a63fbda8',
   deviceIds: ['72e2ef70-d12d-45fb-ae50-cc321cca370f', '17c036d6-72ab-441a-bda2-0392b9a65235'] };
+// 2026-12-07: deleting its team left Joe's demo computer with no team. It is placed once in the
+// Production Demo Team on its next heartbeat; its enrolling account stays its enrollment owner.
+const TEAMLESS_DEMO_REPAIR = { key: 'teamless-demo:2026-12-07', teamId: OWNER_CHANGE_REPAIR.teamId, devicePrefix: '4fe753f1-' };
+const MAX_TEAM_COMPUTERS = 50;
 
 /** A discovery directory. Every device or policy read still authorizes current membership. */
 export class AccountTeamDirectory {
@@ -64,7 +74,64 @@ export class AccountTeamDirectory {
     sql.exec('CREATE TABLE IF NOT EXISTS account_team_people_revisions (team_id TEXT PRIMARY KEY, revision INTEGER NOT NULL)');
     sql.exec('CREATE TABLE IF NOT EXISTS account_personal_teams (owner_user_id TEXT PRIMARY KEY, team_id TEXT NOT NULL UNIQUE)');
     sql.exec('CREATE TABLE IF NOT EXISTS account_team_create_requests (owner_user_id TEXT NOT NULL, request_id TEXT NOT NULL, team_id TEXT NOT NULL, selection TEXT NOT NULL, PRIMARY KEY(owner_user_id,request_id))');
+    sql.exec('CREATE TABLE IF NOT EXISTS account_directory_repairs (repair_key TEXT PRIMARY KEY, device_id TEXT NOT NULL)');
     this.initialized = true;
+  }
+  private definitions(query: string, ...args: string[]) {
+    return [...this.ctx.storage.sql.exec<{ definition: string }>(query, ...args)].map(row => JSON.parse(row.definition) as TeamDefinition);
+  }
+  private personalTeam(ownerUserId: string): TeamDefinition | undefined {
+    const mapping = [...this.ctx.storage.sql.exec<{ team_id: string }>('SELECT team_id FROM account_personal_teams WHERE owner_user_id = ?', ownerUserId)][0];
+    return this.definitions('SELECT definition FROM account_teams WHERE team_id = ? AND owner_user_id = ?',
+      mapping?.team_id ?? personalTeamId(ownerUserId), ownerUserId)[0];
+  }
+  /**
+   * Moves one computer into a team inside the caller's transaction, removing it from the team that
+   * holds it. The computer keeps its name, employee and enrollment owner. Callers check authority.
+   */
+  private relocate(deviceId: string, target: TeamDefinition, enrollmentOwner: string, device?: PlacedDevice): TeamDefinition {
+    const sql = this.ctx.storage.sql;
+    const source = this.definitions('SELECT t.definition FROM account_teams t JOIN account_team_devices d ON d.team_id = t.team_id WHERE d.device_id = ?', deviceId)[0];
+    let name = device?.deviceName, employeeId = device?.employeeId;
+    if (source) {
+      const names = { ...source.deviceNames }, employees = { ...source.deviceEmployeeIds }, owners = { ...source.enrollmentOwners };
+      name = names[deviceId] ?? name;
+      employeeId = employees[deviceId] ?? employeeId;
+      delete names[deviceId]; delete employees[deviceId]; delete owners[deviceId];
+      const remaining: TeamDefinition = { ...source, deviceIds: source.deviceIds.filter(id => id !== deviceId),
+        deviceNames: names, deviceEmployeeIds: employees, enrollmentOwners: owners };
+      if (!Object.keys(owners).length) delete remaining.enrollmentOwners;
+      sql.exec('UPDATE account_teams SET definition = ? WHERE team_id = ?', JSON.stringify(remaining), source.teamId);
+      sql.exec('DELETE FROM account_team_devices WHERE device_id = ?', deviceId);
+    }
+    const owners = { ...target.enrollmentOwners };
+    if (enrollmentOwner !== target.ownerUserId) owners[deviceId] = enrollmentOwner;
+    const destination: TeamDefinition = { ...target, deviceIds: [...target.deviceIds.filter(id => id !== deviceId), deviceId],
+      deviceNames: { ...target.deviceNames, [deviceId]: name ?? deviceId },
+      deviceEmployeeIds: { ...target.deviceEmployeeIds, ...(employeeId ? { [deviceId]: employeeId } : {}) },
+      enrollmentOwners: owners };
+    if (!Object.keys(owners).length) delete destination.enrollmentOwners;
+    sql.exec('UPDATE account_teams SET definition = ? WHERE team_id = ?', JSON.stringify(destination), target.teamId);
+    sql.exec('INSERT OR IGNORE INTO account_team_devices(team_id,device_id) VALUES (?,?)', target.teamId, deviceId);
+    return destination;
+  }
+  /** Whether a computer may leave the team holding it, given who enrolled it. */
+  private movable(deviceId: string, enrollmentOwner: string, targetTeamId: string) {
+    const held = this.definitions('SELECT t.definition FROM account_teams t JOIN account_team_devices d ON d.team_id = t.team_id WHERE d.device_id = ?', deviceId);
+    if (held.length > 1) return false;
+    const [source] = held;
+    return !source || (source.teamId !== targetTeamId && source.managerDeviceId !== deviceId &&
+      teamEnrollmentOwner(source, deviceId) === enrollmentOwner);
+  }
+  private repairTeamlessDemo(actor: TeamDirectoryActor, device: PlacedDevice) {
+    const sql = this.ctx.storage.sql;
+    if (!device.deviceId.startsWith(TEAMLESS_DEMO_REPAIR.devicePrefix) ||
+        [...sql.exec('SELECT 1 FROM account_directory_repairs WHERE repair_key = ?', TEAMLESS_DEMO_REPAIR.key)].length) return;
+    const target = this.definitions('SELECT definition FROM account_teams WHERE team_id = ?', TEAMLESS_DEMO_REPAIR.teamId)[0];
+    if (!target?.ownerUserId || target.deviceIds.length >= MAX_TEAM_COMPUTERS ||
+        !this.movable(device.deviceId, actor.userId, target.teamId)) return;
+    this.relocate(device.deviceId, target, actor.userId, device);
+    sql.exec('INSERT INTO account_directory_repairs(repair_key,device_id) VALUES (?,?)', TEAMLESS_DEMO_REPAIR.key, device.deviceId);
   }
   invitationId(teamId: string): string {
     this.initialize();
@@ -116,7 +183,8 @@ export class AccountTeamDirectory {
       login_personal: ['actor'], get_default: ['actor'], migrate_personal: ['actor', 'devices'], register_personal: ['actor', 'device'], retire: ['teamId', 'actor'], get: ['teamId'], device: ['deviceId'], email: ['email'], list: ['actor'],
       save: ['actor', 'requestId', 'team', 'create'], move_device: ['actor', 'sourceTeamId', 'teamId', 'deviceId', 'employeeId'],
       invitation: ['invitationId'], index_members: ['teamId', 'emails', 'revision'], rename: ['actor', 'teamId', 'teamName', 'expectedTeamName'],
-      transfer_ownership: ['input'],
+      transfer_ownership: ['input'], place_unassigned: ['actor', 'device'],
+      bring_in_device: ['actor', 'teamId', 'enrollmentOwnerUserId', 'device'],
     };
     if (!operation || typeof operation !== 'object' || !Object.hasOwn(fields, operation.action) ||
         Object.keys(operation).some(key => key !== 'action' && !fields[operation.action].includes(key)))
@@ -191,8 +259,37 @@ export class AccountTeamDirectory {
           sql.exec('DELETE FROM account_team_people_revisions WHERE team_id = ?', teamId);
           sql.exec('DELETE FROM account_personal_teams WHERE owner_user_id = ? AND team_id = ?', actor.userId, teamId);
           sql.exec('DELETE FROM account_teams WHERE team_id = ?', teamId);
+          // A deleted team's computers return to their enrolling account's Personal Team.
+          for (const deviceId of existing.deviceIds) {
+            const owner = teamEnrollmentOwner(existing, deviceId);
+            const personal = owner ? this.personalTeam(owner) : undefined;
+            if (!owner || !personal || personal.deviceIds.includes(deviceId) ||
+                [...sql.exec('SELECT 1 FROM account_team_devices WHERE device_id = ?', deviceId)].length) continue;
+            this.relocate(deviceId, personal, owner, { deviceId, deviceName: existing.deviceNames?.[deviceId] ?? deviceId,
+              employeeId: existing.deviceEmployeeIds?.[deviceId] });
+          }
         });
         return [];
+      }
+      case 'place_unassigned': {
+        const { actor, device } = operation;
+        if (!actor?.userId || !device?.deviceId || !device.deviceName) throw Error('Verified computer registration required');
+        return this.ctx.storage.transactionSync(() => {
+          this.repairTeamlessDemo(actor, device);
+          if ([...sql.exec('SELECT 1 FROM account_team_devices WHERE device_id = ?', device.deviceId)].length) return [];
+          const personal = this.personalTeam(actor.userId);
+          return personal ? [this.relocate(device.deviceId, personal, actor.userId, device)] : [];
+        });
+      }
+      case 'bring_in_device': {
+        const { actor, teamId, enrollmentOwnerUserId, device } = operation;
+        if (!actor?.userId || !enrollmentOwnerUserId || !device?.deviceId || !device.deviceName) return [];
+        return this.ctx.storage.transactionSync(() => {
+          const target = read('SELECT definition FROM account_teams WHERE team_id = ? AND owner_user_id = ?', teamId, actor.userId)[0];
+          if (!target || target.deviceIds.includes(device.deviceId) || target.deviceIds.length >= MAX_TEAM_COMPUTERS ||
+              !this.movable(device.deviceId, enrollmentOwnerUserId, teamId)) return [];
+          return [this.relocate(device.deviceId, target, enrollmentOwnerUserId, device)];
+        });
       }
       case 'transfer_ownership': {
         const { teamId, requestId, owner, recipient, deadline, enrollments } = operation.input;

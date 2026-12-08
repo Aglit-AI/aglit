@@ -527,11 +527,66 @@ export async function teamManagementBrowser(management: typeof managementCompone
         const cancel = el('button', movable.length ? 'Cancel' : 'Close');
         cancel.type = 'button'; cancel.onclick = () => dialog.close();
         const submit = el('button', 'Transfer computer', 'primary'); submit.type = 'submit'; submit.disabled = true;
+        // A computer enrolled by an accepted member may sit in a team this owner
+        // cannot see. Locate it by ID, then bring it in; its enrollment owner is kept.
+        type Located = { deviceId: string; deviceName: string; enrolledBy: string;
+          currentTeam: { teamId: string; teamName: string; managedByThisComputer: boolean } | null; inThisTeam: boolean };
+        const member = el('form'), idLabel = el('label', 'Computer ID enrolled by a member'), idInput = el('input');
+        idInput.required = true; idInput.autocomplete = 'off'; idInput.spellcheck = false;
+        idInput.placeholder = 'Computer ID';
+        append(idLabel, idInput);
+        const found = el('p'); found.setAttribute('aria-live', 'polite');
+        const memberError = el('p'); memberError.setAttribute('role', 'alert');
+        const find = el('button', 'Find computer'); find.type = 'submit';
+        const bring = el('button', 'Bring into ' + team.teamName, 'primary'); bring.type = 'button'; bring.hidden = true;
+        let located: Located | undefined;
+        idInput.oninput = () => { located = undefined; bring.hidden = true; found.textContent = ''; memberError.textContent = ''; };
+        member.onsubmit = async event => {
+          event.preventDefault();
+          const deviceId = idInput.value.trim().toLowerCase();
+          if (saving || !deviceId || !current()) return;
+          saving = true; find.disabled = true; memberError.textContent = ''; found.textContent = 'Looking up the computer…';
+          try {
+            located = await access.update({ action: 'locate_device', teamId: team.teamId, deviceId }) as unknown as Located;
+            const where = located.inThisTeam ? 'It is already in ' + team.teamName + '.'
+              : located.currentTeam ? 'It is in ' + located.currentTeam.teamName + '.' : 'It is not in any team.';
+            found.textContent = located.deviceName + ', enrolled by ' + located.enrolledBy + '. ' + where;
+            bring.hidden = located.inThisTeam || Boolean(located.currentTeam?.managedByThisComputer);
+            if (located.currentTeam?.managedByThisComputer)
+              memberError.textContent = 'This computer manages ' + located.currentTeam.teamName + ' and cannot leave it.';
+          } catch (failure) {
+            located = undefined; bring.hidden = true; found.textContent = '';
+            memberError.textContent = failure instanceof Error ? failure.message : 'Unable to find that computer.';
+          } finally { saving = false; find.disabled = false; }
+        };
+        bring.onclick = async () => {
+          if (saving || !located || !current()) return;
+          const target = located;
+          saving = true; bring.disabled = true; find.disabled = true; memberError.textContent = '';
+          bring.textContent = 'Bringing in…';
+          try {
+            await access.update({ action: 'bring_in_device', teamId: team.teamId, deviceId: target.deviceId });
+          } catch (failure) {
+            memberError.textContent = failure instanceof Error ? failure.message : 'Unable to confirm the change. Refresh Teams before trying again.';
+            return;
+          } finally {
+            saving = false; bring.disabled = false; find.disabled = false;
+            bring.textContent = 'Bring into ' + team.teamName;
+          }
+          dialog.close();
+          try {
+            await load();
+            if (current()) message.textContent = target.deviceName + ' joined ' + team.teamName + '.';
+          } catch {
+            if (current()) message.textContent = 'Computer added. Refresh Teams to see the updated roster.';
+          }
+        };
+        append(member, el('h3', 'Bring in a member’s computer'), idLabel, found, memberError, dialogActions(find, bring));
         if (movable.length) {
           append(form, label, detail, error, dialogActions(cancel, submit));
-          append(content, form);
+          append(content, form, member);
         } else {
-          append(content, el('p', 'There are no eligible computers to transfer to ' + team.teamName + '.'), dialogActions(cancel));
+          append(content, el('p', 'None of your other teams has a computer to transfer to ' + team.teamName + '.'), member, dialogActions(cancel));
         }
         picker.onchange = () => {
           const selected = movable.find(({ agent }) => agent.deviceId === picker.value);
