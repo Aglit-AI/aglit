@@ -48,6 +48,20 @@ export async function currentApplicationAuthorization(storage: FileStorageManage
  return {session,origin,credentials,token:applicationSessionCredential(origin,credentials)};
 }
 
+let lastSessionRejection = '';
+/** The message a signed-out computer shows: the account server's reason when it gave one. */
+export async function accountSessionRejectionMessage(response: Response): Promise<string> {
+ const body = await response.clone().json().catch(() => null) as {code?: unknown; reason?: unknown; message?: unknown; at?: unknown} | null;
+ const reason = body?.code === 'account_session_rejected' && typeof body.reason === 'string' ? body.reason : 'unknown';
+ const message = reason !== 'unknown' && typeof body?.message === 'string'
+  ? body.message + ' Sign in again.' : 'Aglit account session expired. Sign in again.';
+ if (lastSessionRejection !== reason) {
+  lastSessionRejection = reason;
+  console.warn('[AccountSession] Account server rejected this computer\'s sign-in', {reason, at: typeof body?.at === 'string' ? body.at : undefined});
+ }
+ return message;
+}
+
 export async function requireApplicationAuthorization(storage: FileStorageManager) {
  const authorization=await currentApplicationAuthorization(storage);
  if (!authorization?.session.user.id || !authorization.session.user.email)
