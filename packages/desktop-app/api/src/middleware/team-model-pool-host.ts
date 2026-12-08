@@ -99,6 +99,7 @@ class UsageMeter {
   private pending = '';
   private body = '';
   private total = 0;
+  private messageInputTokens = 0;
   /** `wholeBody` keeps a non-streaming JSON body (bounded) so its top-level usage can be read. */
   constructor(private readonly wholeBody: boolean) {}
   push(bytes: Uint8Array) { this.feed(this.decoder.decode(bytes, { stream: true })); }
@@ -116,10 +117,12 @@ class UsageMeter {
   }
   private read(json: string) {
     try {
-      const value = JSON.parse(json) as { usage?: unknown; response?: { usage?: unknown } };
-      const usage = (value?.response?.usage ?? value?.usage) as Record<string, unknown> | null | undefined;
+      const value = JSON.parse(json) as { type?: string; usage?: unknown; response?: { usage?: unknown }; message?: { usage?: unknown } };
+      const usage = (value?.type === 'message_start' ? value.message?.usage : value?.response?.usage ?? value?.usage) as Record<string, unknown> | null | undefined;
       const count = (key: string) => typeof usage?.[key] === 'number' && Number.isSafeInteger(usage[key]) && (usage[key] as number) > 0 ? usage[key] as number : 0;
-      this.total = Math.max(this.total, count('total_tokens') || count('input_tokens') + count('output_tokens'));
+      const inputTokens = count('input_tokens') + count('cache_creation_input_tokens') + count('cache_read_input_tokens');
+      if (value.type === 'message_start') this.messageInputTokens = inputTokens;
+      this.total = Math.max(this.total, count('total_tokens') || Math.max(inputTokens, this.messageInputTokens) + count('output_tokens'));
     } catch { /* not a JSON event */ }
   }
 }
@@ -199,6 +202,19 @@ export async function serveTeamModelPoolDispatch(req: Request, res: Response): P
     res.once('close', close);
     try {
       const body = JSON.parse(raw.toString('utf8'));
+      if (body?.catalog === 'hosted' && Object.keys(body).length === 1) {
+        const { userModelConnections } = await import('../services/provider/user-model-connections');
+        const service = await boundedRead(() => userModelConnections(storage));
+        const pool = await boundedRead(() => service.hostedPool(hosting.connectionId));
+        const models = pool.models.filter(model => /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(model.id))
+          .map(({ id, provider }) => ({ id, provider, ...(pool.claudeCodeModels?.includes(id) ? { claudeCode: true } : {}) }));
+        const current = (await boundedRead(() => readHosting(storage.userDataPath)))?.teams.find(team => team.teamId === teamId);
+        if (!models.length || getLocalSessionDeviceId() !== localDevice || current?.connectionId !== hosting.connectionId)
+          throw Error('Hosted pool catalog unavailable');
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(200).json({ models });
+        return true;
+      }
       if (!body || typeof body !== 'object' || Array.isArray(body) ||
           Object.keys(body).some(key => !['models', 'client_version'].includes(key)) ||
           !Array.isArray(body.models) || !body.models.length || body.models.length > 32 ||
@@ -263,6 +279,8 @@ export async function serveTeamModelPoolDispatch(req: Request, res: Response): P
     const { validateNativeModelResponse } = await import('../routers/model-connections-router');
     const { connection_id: _ignored, team_id: _team, ...request } = body;
     validateNativeModelResponse(request);
+    if ((request.metadata as { aglit_protocol?: string } | undefined)?.aglit_protocol === 'anthropic-messages' &&
+        (request.input as { model?: string } | undefined)?.model !== request.model) throw Error('Pool model mismatch');
     body = request;
   } catch {
     return deny(res, 400, 'team_pool_request_invalid', 'Invalid model request.');
@@ -277,9 +295,13 @@ export async function serveTeamModelPoolDispatch(req: Request, res: Response): P
     const { userModelConnections } = await import('../services/provider/user-model-connections');
     await prepareSelectedUserModelConnection(storage);
     const service = await userModelConnections(storage);
-    result = await service.dispatch({ ...body, connection_id: hosting.connectionId } as never, cancellation.signal);
+    result = hosting.connectionId.startsWith('local:team-pool:')
+      ? await (await service.hostedPool(hosting.connectionId, String(body.model))).dispatch(body as never, cancellation.signal)
+      : await service.dispatch({ ...body, connection_id: hosting.connectionId } as never, cancellation.signal);
     console.info('[TeamModelPool] Serving team dispatch', { teamId, teamDeviceId, userEmail: userEmail ?? null, model: body.model, status: result.response.status });
     res.status(result.response.status);
+    const retryAfter = result.response.headers.get('retry-after');
+    if (retryAfter && /^[\x20-\x7e]{1,64}$/.test(retryAfter)) res.setHeader('Retry-After', retryAfter);
     res.setHeader('Content-Type', result.response.headers.get('content-type') ?? 'application/json');
     res.setHeader('Cache-Control', 'no-store');
     const streaming = Boolean(result.response.headers.get('content-type')?.includes('text/event-stream'));

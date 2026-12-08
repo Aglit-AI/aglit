@@ -53,7 +53,7 @@ type ModelTeamPoolRecord = {
   poolDeviceId?: string;
   tier: 'demo' | 'business';
   enabled?: boolean;
-  models: string[];
+  models: string[] | 'hosted';
   modelProviders?: Record<string, TeamPoolModelProvider>;
   dailyTokenLimit: number;
   /**
@@ -74,6 +74,7 @@ type TeamPoolAccess = {
   poolDeviceId?: string;
   models: string[];
   modelProviders?: ModelTeamPoolRecord['modelProviders'];
+  claudeCodeModels?: Set<string>;
   dailyTokenLimit: number;
   /** Set only for pool-device grants with attributeUsers; signed into team-v2 dispatches. */
   user?: { email: string; dailyTokenLimit: number | null };
@@ -263,8 +264,9 @@ const validTeamPoolRecord = (record: ModelTeamPoolRecord | null | undefined, tea
     ? typeof record!.poolId === 'string' && TEAM_POOL_ID_PATTERN.test(record!.poolId) &&
       record!.poolId !== 'default' && !record!.poolId.startsWith('local') && !record!.poolId.startsWith('device')
     : record!.poolId === undefined && typeof record!.poolDeviceId === 'string' && DEVICE_ID_PATTERN.test(record!.poolDeviceId)) &&
-  Array.isArray(record!.models) && record!.models.length > 0 && record!.models.length <= 32 &&
-  record!.models.every(model => typeof model === 'string' && TEAM_POOL_MODEL_PATTERN.test(model)) &&
+  (record!.models === 'hosted' ? Boolean(record!.poolDeviceId) && record!.modelProviders === undefined :
+    Array.isArray(record!.models) && record!.models.length > 0 && record!.models.length <= 32 &&
+    record!.models.every(model => typeof model === 'string' && TEAM_POOL_MODEL_PATTERN.test(model))) &&
   Number.isSafeInteger(record!.dailyTokenLimit) && record!.dailyTokenLimit > 0 &&
   (record!.attributeUsers === undefined || typeof record!.attributeUsers === 'boolean') &&
   (record!.userDailyTokenLimit === undefined || record!.attributeUsers === true && record!.poolDeviceId !== undefined &&
@@ -320,17 +322,34 @@ const resolveTeamPoolAccess = async (
   }
   if (!allowed.has(proof.deviceId))
     return proxyError(403, 'team_device_unavailable', 'This computer is not a current member of the team.', { fallbackAllowed: false });
-  return {
+  const access: TeamPoolAccess = {
     teamId: team.teamId, teamName: team.teamName, deviceId: proof.deviceId,
     poolId: record.poolDeviceId ? `device:${record.poolDeviceId}` : record.poolId!,
     ...(record.poolDeviceId ? { poolDeviceId: record.poolDeviceId } : {}),
-    models: [...record.models], dailyTokenLimit: record.dailyTokenLimit,
+    models: Array.isArray(record.models) ? [...record.models] : [], dailyTokenLimit: record.dailyTokenLimit,
     modelProviders: record.modelProviders,
     // The device key proves the computer and its enrolled owner; that verified owner is the attributed user.
     ...(record.poolDeviceId && record.attributeUsers === true
       ? { user: { email: proof.ownerEmail.trim().toLowerCase(), dailyTokenLimit: record.userDailyTokenLimit ?? null } }
       : {}),
   };
+  if (record.models === 'hosted' && record.poolDeviceId) {
+    const unavailable = () => proxyError(503, 'team_pool_catalog_unavailable', 'The hosting computer has no available model catalog.', { fallbackAllowed: false });
+    const body = new TextEncoder().encode(JSON.stringify({ catalog: 'hosted' })).buffer;
+    const response = await dispatchToPoolDevice(c, { ...access, poolDeviceId: record.poolDeviceId }, body, 'catalog');
+    if (!response.ok) { await response.body?.cancel(); return unavailable(); }
+    try {
+      const { models } = await response.json() as { models: { id: string; provider: TeamPoolModelProvider; claudeCode?: boolean }[] };
+      if (!Array.isArray(models) || !models.length || models.length > 512 || models.some(model =>
+        typeof model?.id !== 'string' || !TEAM_POOL_MODEL_PATTERN.test(model.id) ||
+        !['codex', 'claude', 'gemini', 'grok'].includes(model.provider) || (model.claudeCode && model.provider !== 'claude')) ||
+        new Set(models.map(model => model.id)).size !== models.length) return unavailable();
+      access.models = models.map(model => model.id);
+      access.modelProviders = Object.fromEntries(models.map(model => [model.id, model.provider]));
+      access.claudeCodeModels = new Set(models.filter(model => model.claudeCode === true).map(model => model.id));
+    } catch { return unavailable(); }
+  }
+  return access;
 };
 
 /**
@@ -526,7 +545,8 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
       pool: teamPool.poolId, daily_token_limit: teamPool.dailyTokenLimit,
       models: teamPool.models.map(id => {
         const provider = teamPool.modelProviders?.[id];
-        return { id, provider: provider === 'claude' || provider === 'gemini' || provider === 'grok' ? provider : 'codex' };
+        return { id, provider: provider === 'claude' || provider === 'gemini' || provider === 'grok' ? provider : 'codex',
+          ...(teamPool.claudeCodeModels?.has(id) ? { claudeCode: true } : {}) };
       }),
     }, 200, { 'Cache-Control': 'no-store' });
   }
@@ -633,7 +653,9 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
           return proxyError(400, 'team_pool_request_invalid', 'Invalid native model catalog request.', { fallbackAllowed: false });
         // Only authenticated grant IDs enter this signed body. Native capability metadata
         // comes from the opted-in host's actual account, never synthesized at the gateway.
-        const body = new TextEncoder().encode(JSON.stringify({ models: teamPool.models,
+        const models = teamPool.models.filter(id => !teamPool.modelProviders?.[id] || teamPool.modelProviders[id] === 'codex');
+        if (!models.length) return proxyError(503, 'team_pool_catalog_unavailable', 'No native Codex catalog is available.', { fallbackAllowed: false });
+        const body = new TextEncoder().encode(JSON.stringify({ models,
           ...(clientVersion !== null ? { client_version: clientVersion } : {}) })).buffer as ArrayBuffer;
         return dispatchToPoolDevice(c, teamPool as TeamPoolAccess & { poolDeviceId: string }, body, 'catalog');
       }

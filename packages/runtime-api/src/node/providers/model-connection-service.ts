@@ -441,10 +441,19 @@ export class ModelConnectionService {
   /** Whether this model on an account pool is served by Claude Code logins (Claude Code harness, full proxy). */
   async poolRunsClaudeCode(connectionId: string, model: string): Promise<boolean> {
     await this.deps.assertOwner();
-    if (!connectionId.startsWith('local:team-pool:')) return false;
-    const pool = await this.deps.teamPool?.(connectionId, model);
+    const pool = connectionId === 'local:aglit-account-pool'
+      ? (await this.readLocalAccounts([connectionId])).find(connection => connection.id === connectionId)
+      : connectionId.startsWith('local:team-pool:') ? await this.deps.teamPool?.(connectionId, model) : undefined;
     await this.deps.assertOwner();
     return pool?.available === true && pool.claudeCodeModels?.includes(model) === true;
+  }
+  async hostedPool(connectionId: string, model?: string): Promise<LocalModelConnection> {
+    await this.deps.assertOwner();
+    if (!connectionId.startsWith('local:team-pool:')) throw unavailable();
+    const pool = await this.deps.teamPool?.(connectionId);
+    await this.deps.assertOwner();
+    if (!pool?.available || pool.id !== connectionId || (model && !pool.models.some(entry => entry.id === model))) throw unavailable();
+    return pool;
   }
   async detectedAccounts(connectionIds?: readonly string[]): Promise<LocalModelConnection[]> {
     return this.readLocalAccounts(connectionIds);
