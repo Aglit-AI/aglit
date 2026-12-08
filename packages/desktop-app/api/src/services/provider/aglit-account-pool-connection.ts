@@ -95,7 +95,10 @@ export async function aglitAccountPoolConnections(deps: {
     native_voice: false,
     available: true,
     // Served by the pool host; this computer holds no provider credential for it.
-    models: pool.models.map(model => ({ id: model.id, name: model.id, provider: 'codex', transport: 'private-endpoint' })),
+    models: pool.models.map(({ id, provider }) => ({
+      id, name: id, transport: 'private-endpoint',
+      provider: provider === 'claude' || provider === 'gemini' || provider === 'grok' ? provider : 'codex',
+    })),
     async dispatch(body, signal) {
       await deps.assertOwner();
       if (!models.includes(body.model) || signal.aborted) throw Error('Aglit Account Pool model unavailable');

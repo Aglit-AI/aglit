@@ -44,6 +44,8 @@ type ModelUserAccountRecord = ModelAccountSettings & {
  * Written only by an Aglit operator. Provider credentials never leave the pool host:
  * the team's devices receive inference responses, not OAuth tokens or API keys.
  */
+type TeamPoolModelProvider = 'codex' | 'claude' | 'gemini' | 'grok';
+
 type ModelTeamPoolRecord = {
   teamId: string;
   /** Exactly one: a model-proxy-service pool id, or the enrolled computer that hosts the pool. */
@@ -52,6 +54,7 @@ type ModelTeamPoolRecord = {
   tier: 'demo' | 'business';
   enabled?: boolean;
   models: string[];
+  modelProviders?: Record<string, TeamPoolModelProvider>;
   dailyTokenLimit: number;
   /**
    * Pool-device grants only: sign the requesting computer's verified owner email into each
@@ -70,6 +73,7 @@ type TeamPoolAccess = {
   poolId: string;
   poolDeviceId?: string;
   models: string[];
+  modelProviders?: ModelTeamPoolRecord['modelProviders'];
   dailyTokenLimit: number;
   /** Set only for pool-device grants with attributeUsers; signed into team-v2 dispatches. */
   user?: { email: string; dailyTokenLimit: number | null };
@@ -308,6 +312,7 @@ const resolveTeamPoolAccess = async (
     poolId: record.poolDeviceId ? `device:${record.poolDeviceId}` : record.poolId!,
     ...(record.poolDeviceId ? { poolDeviceId: record.poolDeviceId } : {}),
     models: [...record.models], dailyTokenLimit: record.dailyTokenLimit,
+    modelProviders: record.modelProviders,
     // The device key proves the computer and its enrolled owner; that verified owner is the attributed user.
     ...(record.poolDeviceId && record.attributeUsers === true
       ? { user: { email: proof.ownerEmail.trim().toLowerCase(), dailyTokenLimit: record.userDailyTokenLimit ?? null } }
@@ -506,7 +511,10 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
       object: 'aglit.team_model_pool', name: 'Aglit Account Pool',
       team: { id: teamPool.teamId, name: 'Managed Team' },
       pool: teamPool.poolId, daily_token_limit: teamPool.dailyTokenLimit,
-      models: teamPool.models.map(id => ({ id, provider: 'codex' })),
+      models: teamPool.models.map(id => {
+        const provider = teamPool.modelProviders?.[id];
+        return { id, provider: provider === 'claude' || provider === 'gemini' || provider === 'grok' ? provider : 'codex' };
+      }),
     }, 200, { 'Cache-Control': 'no-store' });
   }
   const allowlist: Awaited<ReturnType<typeof resolveAccountModelAccess>> = teamPool
