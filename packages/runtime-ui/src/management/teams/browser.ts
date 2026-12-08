@@ -80,7 +80,10 @@ export async function teamManagementBrowser(management: typeof managementCompone
     const response = await fetchTeam(route, { method: body ? 'POST' : 'GET', credentials: 'same-origin',
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(body ? 45000 : 30000)]) : AbortSignal.timeout(body ? 45000 : 30000), headers,
       body: body ? JSON.stringify(body) : undefined });
-    const data = await response.json() as { error?: string };
+    const data = await response.json() as { error?: string; code?: string };
+    // The server asks for "Confirm it's you" only when an action really needs it; keep the page.
+    if (response.status === 403 && data.code === 'human_team_session_required')
+      throw Object.assign(Error(data.error || 'Confirm it’s you to manage teams.'), { name: 'ConfirmIdentityRequired' });
     if (current() && (response.status === 401 || (response.status === 403 && clearOnForbidden))) root.replaceChildren();
     if (response.status === 401) throw Error('Sign in to manage your teams.');
     if (!response.ok) throw Error(data.error || 'Unable to load teams.');
@@ -88,9 +91,14 @@ export async function teamManagementBrowser(management: typeof managementCompone
   };
   if (!createAccessClient) throw Error('Teams runtime API unavailable');
   const access = createAccessClient(request);
+  const isConfirmIdentityRequired = (error: unknown) => error instanceof Error &&
+    (error.name === 'ConfirmIdentityRequired' || error.message === 'Confirm it’s you to manage teams.');
   const action = (label: string, run: () => Promise<void>) => actionButton(label, run, {
     before: () => { message.textContent = ''; },
-    onError: error => { message.textContent = error instanceof Error ? error.message : 'Team access update failed'; },
+    onError: error => {
+      message.textContent = error instanceof Error ? error.message : 'Team access update failed';
+      if (isConfirmIdentityRequired(error)) message.append(' ', confirmButton());
+    },
   });
   const personalOpen = new Set<string>();
   const warningDevices = new WeakMap<HTMLElement, Team['agents']>();
@@ -333,6 +341,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         dialog.close(); navigation.select(id, name.value.trim());
       } catch (failure) {
         error.textContent = failure instanceof Error ? failure.message : 'Team creation could not be confirmed. Refresh your teams before retrying.';
+        if (isConfirmIdentityRequired(failure)) error.append(' ', confirmButton());
       } finally {
         saving = false; save.disabled = false; cancel.disabled = false; name.disabled = false; manager.disabled = false; save.textContent = 'Create team';
       }
@@ -667,16 +676,12 @@ export async function teamManagementBrowser(management: typeof managementCompone
       const managers = snapshot.partial ? [] : snapshot.teams
         .filter(team => team.canManageDevices).flatMap(team => team.agents.filter(agent => agent.deviceId !== team.managerDeviceId)
           .map(agent => ({ ...agent, teamId: team.teamId })));
-      if (snapshot.humanSession) {
-        const createButton = create(managers);
-        createButton.className = 'primary team-create';
-        append(root, createButton);
-      } else {
-        append(root, confirmButton());
-      }
+      const createButton = create(managers);
+      createButton.className = 'primary team-create';
+      append(root, createButton);
       append(root, search);
       if (snapshot.partial) { const warning = el('p', 'Some team policies could not be read. Refresh before making changes; missing teams do not mean nobody has access.'); warning.setAttribute('role', 'alert'); append(root, warning); }
-      if (!snapshot.teams.length) append(root, el('p', snapshot.humanSession ? 'No teams yet. Create your first team.' : 'No teams yet.'));
+      if (!snapshot.teams.length) append(root, el('p', 'No teams yet. Create your first team.'));
       const list = el('nav'); list.className = 'team-list'; list.setAttribute('aria-label', 'Teams');
       const rows: { node: HTMLElement; text: string }[] = [];
       for (const team of snapshot.teams) {
@@ -736,8 +741,6 @@ export async function teamManagementBrowser(management: typeof managementCompone
     }
     if (!selectedTeam) { append(root, el('p', 'This team is unavailable or you no longer have access to it.')); return; }
     if (!navigation?.showDetail) append(root, ownerLine(selectedTeam, 'team-detail-owner', true));
-    if (!snapshot.humanSession && selectedTeam.members.some(member => member.isSelf && member.status === 'accepted' && member.role === 'team_admin'))
-      append(root, confirmButton());
     if (snapshot.partial) {
       const warning = el('p', 'Some team policies could not be read. Refresh before making changes; missing teams do not mean nobody has access.'); warning.setAttribute('role', 'alert'); append(root, warning);
     }
@@ -1151,7 +1154,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         append(row, person, acceptance);
         const controls = el('td');
         // Admins (and the owner) pick the owner straight from an accepted member's role, including their own.
-        const canPickOwner = team.canManage && snapshot.humanSession && !snapshot.partial &&
+        const canPickOwner = team.canManage && !snapshot.partial &&
           !member.isOwner && member.status === 'accepted';
         const canSetRole = team.canManage && !member.isSelf && !member.isOwner && member.status !== 'revoked';
         if (canSetRole || canPickOwner) {
