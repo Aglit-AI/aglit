@@ -905,36 +905,66 @@ paths:
         '403': { description: Only a non-admin can end their own membership }
         '409': { description: Refresh the changed invitation or membership }
   /api/team/owner:
-    post:
-      operationId: set_team_owner
-      summary: Make an accepted team member the team owner
-      description: The current owner or an accepted team admin, from a human session, picks another accepted member as owner in one step. The previous owner stays an admin. Team computers stay in the team and re-enroll under the new owner with their existing keys.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [teamId, ownerEmail, expectedRevision]
-              properties:
-                teamId: { type: string, minLength: 1, maxLength: 128 }
-                ownerEmail: { type: string, format: email, maxLength: 254 }
-                expectedRevision: { type: integer, minimum: 0 }
+    get:
+      operationId: list_team_owner_requests
+      summary: List pending team owner changes this account made or must answer
       responses:
         '200':
-          description: The team's owner after the change
+          description: Pending owner change requests across this account's teams
           content:
             application/json:
               schema:
                 type: object
                 additionalProperties: false
-                required: [ownerEmail]
+                required: [requests]
                 properties:
-                  ownerEmail: { type: string, format: email }
+                  requests:
+                    type: array
+                    items: { $ref: '#/components/schemas/TeamOwnershipRequest' }
+        '400': { description: Invalid query }
+        '401': { description: Sign-in required }
+    post:
+      operationId: manage_team_owner
+      summary: Request, accept, reject or cancel a team owner change
+      description: The current owner or an accepted team admin picks Owner for an accepted member. That member accepts; when an admin picks themselves, the current owner accepts. Accepting moves ownership at once; the previous owner stays an admin and team computers re-enroll under the new owner with their existing keys.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [action, teamId, ownerEmail, expectedRevision]
+                  properties:
+                    action: { type: string, const: request }
+                    teamId: { type: string, minLength: 1, maxLength: 128 }
+                    ownerEmail: { type: string, format: email, maxLength: 254 }
+                    expectedRevision: { type: integer, minimum: 0 }
+                - type: object
+                  additionalProperties: false
+                  required: [action, teamId, requestId]
+                  properties:
+                    action: { type: string, enum: [accept, reject, cancel] }
+                    teamId: { type: string, minLength: 1, maxLength: 128 }
+                    requestId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The pending request after this change, or null when none remains
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [request]
+                properties:
+                  request:
+                    oneOf:
+                      - { $ref: '#/components/schemas/TeamOwnershipRequest' }
+                      - { type: 'null' }
         '400': { description: Invalid owner change }
         '401': { description: Sign-in required }
-        '403': { description: The current owner or an accepted admin with a human session is required }
+        '403': { description: The owner, an accepted admin or the asked person with a human session is required }
         '409': { description: Membership, ownership or enrolled computers changed, or the new owner has a conflicting team name }
         '503': { description: Team state is temporarily unavailable }
   /api/team/computer-transfer:
@@ -6935,6 +6965,22 @@ components:
       required: [requestId]
       properties:
         requestId: { type: string, format: uuid }
+    TeamOwnershipRequest:
+      type: object
+      additionalProperties: false
+      required: [teamId, teamName, requestId, requesterEmail, ownerEmail, recipientEmail, approverEmail, requestedAt, expiresAt, canRespond, canCancel]
+      properties:
+        teamId: { type: string }
+        teamName: { type: string }
+        requestId: { type: string, format: uuid }
+        requesterEmail: { type: string, format: email, description: Who picked the new owner. }
+        ownerEmail: { type: string, format: email, description: Current owner. }
+        recipientEmail: { type: string, format: email, description: Proposed owner. }
+        approverEmail: { type: string, format: email, description: Who accepts or rejects. }
+        requestedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        canRespond: { type: boolean, description: This account accepts or rejects. }
+        canCancel: { type: boolean, description: This account made the request and may withdraw it. }
     TeamManagementTeam:
       type: object
       additionalProperties: false
@@ -6953,6 +6999,7 @@ components:
         invitationWarning: { type: string }
         inviteLink: { $ref: '#/components/schemas/TeamInviteLinkPolicy' }
         inviteLinkUrl: { type: string, format: uri }
+        ownershipRequest: { $ref: '#/components/schemas/TeamOwnershipRequest' }
         taskIds:
           type: object
           additionalProperties: false

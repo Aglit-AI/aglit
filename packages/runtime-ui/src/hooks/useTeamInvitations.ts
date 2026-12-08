@@ -6,6 +6,7 @@ import { createDesktopPublicApiClient } from '../lib/publicApiClient';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 
 import { invitationStreamEvent } from './useUserNotificationAttention';
+import { teamOwnershipChangedEvent } from '../management/teams/ownership-events';
 
 /** Account invitations remain available before a computer is connected. */
 export function useTeamInvitations(onAccepted?: () => void) {
@@ -20,9 +21,27 @@ export function useTeamInvitations(onAccepted?: () => void) {
       await cache.cancelQueries({ queryKey, exact: true });
       void cache.invalidateQueries({ queryKey, exact: true });
     };
+    const ownershipKey = ['team-ownership-requests', account];
+    const ownershipChanged = () => { void cache.invalidateQueries({ queryKey: ownershipKey, exact: true }); };
     window.addEventListener(invitationStreamEvent, changed);
-    return () => window.removeEventListener(invitationStreamEvent, changed);
+    window.addEventListener(invitationStreamEvent, ownershipChanged);
+    window.addEventListener(teamOwnershipChangedEvent, ownershipChanged);
+    return () => {
+      window.removeEventListener(invitationStreamEvent, changed);
+      window.removeEventListener(invitationStreamEvent, ownershipChanged);
+      window.removeEventListener(teamOwnershipChangedEvent, ownershipChanged);
+    };
   }, [cache, account]);
+  // Owner changes waiting on this person's Accept or Reject, across their teams.
+  const ownership = useQuery({
+    queryKey: ['team-ownership-requests', account],
+    enabled: Boolean(account),
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const result = await client.invoke('/team/owner', {}, { signal });
+      return ('requests' in result ? result.requests : []).filter(request => request.canRespond);
+    },
+  });
   const query = useQuery({
     queryKey: ['team-invitations', account],
     enabled: Boolean(account),
@@ -42,7 +61,16 @@ export function useTeamInvitations(onAccepted?: () => void) {
     loading: query.isFetching,
     resolved: Boolean(account) && query.isSuccess,
     error: query.isError ? 'Team invitations could not be loaded.' : '',
-    refresh: query.refetch,
+    refresh: async () => { void ownership.refetch(); return query.refetch(); },
+    ownershipRequests: account ? ownership.data ?? [] : [],
+    decideOwnership: async (request: { teamId: string; requestId: string }, action: 'accept' | 'reject') => {
+      await client.invoke('/team/owner', { action, teamId: request.teamId, requestId: request.requestId });
+      const queryKey = ['team-ownership-requests', account];
+      await cache.cancelQueries({ queryKey, exact: true });
+      cache.setQueryData<typeof ownership.data>(queryKey, current =>
+        current?.filter(entry => entry.requestId !== request.requestId));
+      window.dispatchEvent(new CustomEvent(teamOwnershipChangedEvent));
+    },
     decide: async (teamId: string, action: 'accept' | 'reject') => {
       if (action === 'accept') await client.invoke('/companies/teams/:teamId/accept', { teamId });
       else await client.invoke('/companies/teams/:teamId/reject', { teamId });

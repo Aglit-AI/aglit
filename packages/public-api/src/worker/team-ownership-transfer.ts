@@ -1,4 +1,4 @@
-import type { operations } from '@aglit-ai/types/generated/public-api-types';
+import type { components, operations } from '@aglit-ai/types/generated/public-api-types';
 import { UserInformationService } from '../core/services/user-information-service';
 import type { TeamDirectoryActor } from './account-team-directory';
 import { accountTeamDirectory, teamDefinition } from './team-access-catalog';
@@ -7,21 +7,29 @@ import { enrolledComputerIdentities, type ComputerIdentityEnv } from './computer
 import { isIndividualEmail, requestTeamPolicy, TeamPolicyError } from './team-access-state';
 import type { TeamOwnershipInput, TeamOwnershipPreparation } from './team-ownership-policy';
 
-type Request = operations['set_team_owner']['requestBody']['content']['application/json'];
+type Request = operations['manage_team_owner']['requestBody']['content']['application/json'];
+type Receipt = components['schemas']['TeamOwnershipRequest'];
 const validTeamId = (value: unknown): value is string =>
   typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(value);
+const validRequestId = (value: unknown): value is string =>
+  typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
 
-export function readSetOwnerRequest(body: unknown): Request {
+export function readOwnerRequest(body: unknown): Request {
   if (!body || typeof body !== 'object' || Array.isArray(body))
     throw new TeamPolicyError('Invalid owner change', 400);
   const candidate = body as Record<string, unknown>;
+  const keys = Object.keys(candidate).sort().join(',');
   if (!validTeamId(candidate.teamId)) throw new TeamPolicyError('Invalid team selector', 400);
-  if (Object.keys(candidate).sort().join(',') === 'expectedRevision,ownerEmail,teamId' &&
+  if (candidate.action === 'request' && keys === 'action,expectedRevision,ownerEmail,teamId' &&
       typeof candidate.ownerEmail === 'string' && isIndividualEmail(candidate.ownerEmail.trim().toLowerCase()) &&
       typeof candidate.expectedRevision === 'number' && Number.isSafeInteger(candidate.expectedRevision) &&
       candidate.expectedRevision >= 0) {
-    return { teamId: candidate.teamId, ownerEmail: candidate.ownerEmail.trim().toLowerCase(),
+    return { action: 'request', teamId: candidate.teamId, ownerEmail: candidate.ownerEmail.trim().toLowerCase(),
       expectedRevision: candidate.expectedRevision };
+  }
+  if ((candidate.action === 'accept' || candidate.action === 'reject' || candidate.action === 'cancel') &&
+      keys === 'action,requestId,teamId' && validRequestId(candidate.requestId)) {
+    return { action: candidate.action, teamId: candidate.teamId, requestId: candidate.requestId };
   }
   throw new TeamPolicyError('Invalid or unknown owner change inputs', 400);
 }
@@ -29,27 +37,41 @@ export function readSetOwnerRequest(body: unknown): Request {
 const policy = <T>(env: ComputerIdentityEnv, team: TeamDefinition, input: TeamOwnershipInput) =>
   requestTeamPolicy<T>(env, team, { action: 'ownership_transfer', email: input.actor.email, ownership: input });
 
-/** Make an accepted member the team owner in one request. Team computers stay in the team;
- * each re-enrolls under the new owner with its existing key. */
-export async function setTeamOwner(env: ComputerIdentityEnv, actor: TeamDirectoryActor, input: Request) {
-  let team = await teamDefinition(env, input.teamId);
-  if (!team?.ownerUserId) throw new TeamPolicyError('Team ownership unavailable');
-  if (!env.USER_REGISTRY) throw Error('Account registry unavailable');
-  const user = await new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID).getUserByEmail(input.ownerEmail);
-  if (!user || user.email.trim().toLowerCase() !== input.ownerEmail)
-    throw new TeamPolicyError('Choose an accepted team member', 409);
-  const recipient = { userId: user.id, email: input.ownerEmail };
+/** The pending owner change this person made, or is asked to accept, in one team. */
+export const readOwnershipRequest = (env: ComputerIdentityEnv, team: TeamDefinition, actor: TeamDirectoryActor) =>
+  policy<Receipt | null>(env, team, { actor, action: 'view_ownership_request' });
 
-  const prepared = await policy<TeamOwnershipPreparation>(env, team, { actor, action: 'prepare_set_owner',
-    recipient, expectedRevision: input.expectedRevision });
+/** Owner changes are a request and an answer. Picking Owner for someone asks them to accept;
+ * an admin who picks themselves asks the current owner. Accepting moves ownership at once:
+ * the previous owner stays an admin and team computers re-enroll under the new owner. */
+export async function manageTeamOwner(env: ComputerIdentityEnv, actor: TeamDirectoryActor, input: Request) {
+  const found = await teamDefinition(env, input.teamId);
+  if (!found?.ownerUserId) throw new TeamPolicyError('Team ownership unavailable');
+  let team: TeamDefinition = found;
+  if (input.action === 'request') {
+    if (!env.USER_REGISTRY) throw Error('Account registry unavailable');
+    const user = await new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID).getUserByEmail(input.ownerEmail);
+    if (!user || user.email.trim().toLowerCase() !== input.ownerEmail)
+      throw new TeamPolicyError('Choose an accepted team member', 409);
+    return { request: await policy<Receipt>(env, team, { actor, action: 'request_ownership',
+      recipient: { userId: user.id, email: input.ownerEmail }, expectedRevision: input.expectedRevision }) };
+  }
+  if (input.action === 'reject' || input.action === 'cancel') {
+    await policy<null>(env, team, { actor, action: input.action === 'reject' ? 'reject_ownership' : 'cancel_ownership',
+      requestId: input.requestId });
+    return { request: null };
+  }
+
+  const prepared = await policy<TeamOwnershipPreparation>(env, team, { actor, action: 'accept_ownership',
+    requestId: input.requestId });
   if (!prepared.completed) {
     const identities = await enrolledComputerIdentities(env, team.deviceIds, { requireEnabled: true });
     const enrollments = identities.flatMap(identity => identity?.ownerUserId === prepared.input.owner.userId
       ? [{ deviceId: identity.deviceId, fingerprint: identity.publicKeyFingerprint }] : []);
     if (enrollments.length !== team.deviceIds.length) {
-      // A concurrent request may already have committed this same change.
+      // A concurrent acceptance may already have committed this same change.
       const latest = await teamDefinition(env, team.teamId);
-      if (latest?.ownership?.requestId !== prepared.input.requestId || latest.ownerUserId !== recipient.userId)
+      if (latest?.ownership?.requestId !== input.requestId || latest.ownerUserId !== prepared.input.recipient.userId)
         throw new TeamPolicyError('Each team computer must be enabled and enrolled under the current owner before ownership changes', 409);
       team = latest;
     } else {
@@ -59,5 +81,5 @@ export async function setTeamOwner(env: ComputerIdentityEnv, actor: TeamDirector
     }
   }
   // Apply the committed owner to the team's roles before answering.
-  return policy<{ ownerEmail: string }>(env, team, { actor, action: 'view_owner' });
+  return { request: await readOwnershipRequest(env, team, actor) };
 }

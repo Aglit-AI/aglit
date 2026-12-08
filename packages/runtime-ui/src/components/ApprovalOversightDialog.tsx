@@ -261,6 +261,15 @@ export function NotificationAttentionDialog({
   const [sendingReply, setSendingReply] = useState(false);
   const [invitationBusy, setInvitationBusy] = useState<string | null>(null);
   const [invitationError, setInvitationError] = useState('');
+  const decideOwnership = async (request: { teamId: string; requestId: string }, action: 'accept' | 'reject') => {
+    if (inFlight.current || !teamInvitations) return;
+    inFlight.current = true;
+    setInvitationBusy(request.requestId);
+    setInvitationError('');
+    try { await teamInvitations.decideOwnership(request, action); }
+    catch (failure) { setInvitationError(failure instanceof Error ? failure.message : 'Unable to answer this ownership request. Reopen Notifications and try again.'); }
+    finally { inFlight.current = false; setInvitationBusy(null); }
+  };
   const decideInvitation = async (teamId: string, action: 'accept' | 'reject') => {
     if (inFlight.current || !teamInvitations) return;
     inFlight.current = true;
@@ -312,7 +321,7 @@ export function NotificationAttentionDialog({
   }, [isOpen, tab]);
 
   const attentionNotice = useTeammateNotice(attention.map(entry => entry.key), currentKey, handled);
-  type TaskCard = Exclude<AttentionEntry, { kind: 'invitation' | 'operational' }>;
+  type TaskCard = Exclude<AttentionEntry, { kind: 'invitation' | 'ownership' | 'operational' }>;
   const hiddenSetter = (entry: TaskCard) => entry.kind === 'request' ? setResolved
     : entry.kind === 'review' ? setHiddenReviews : setHiddenStuck;
   const hideCard = (entry: TaskCard) => {
@@ -434,6 +443,23 @@ export function NotificationAttentionDialog({
                 <button type="button" className={button} disabled={Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideInvitation(invitation.teamId, 'reject')}>Reject invitation</button>
               </div>
               {invitationBusy === invitation.teamId && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">Saving decision…</p>}
+              </NotificationActions>
+            </NotificationCardShell>;
+          }
+          if (selected.kind === 'ownership') {
+            const request = selected.row;
+            const text = request.requesterEmail === request.recipientEmail
+              ? `${request.requesterEmail} has requested to become the owner of ${request.teamName}.`
+              : `${request.requesterEmail} has requested to transfer ownership of ${request.teamName} to you.`;
+            return <NotificationCardShell key={selected.key}>
+              <NotificationCardHeader title={<span className="block truncate">{request.teamName}</span>}
+                status="Team ownership" identity={request.requesterEmail} at={request.requestedAt} />
+              <p className="text-sm leading-6">{text} The previous owner stays an admin.</p>
+              <NotificationActions><div className="flex flex-wrap gap-2">
+                <button type="button" className={button} disabled={Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideOwnership(request, 'accept')}>Accept</button>
+                <button type="button" className={button} disabled={Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideOwnership(request, 'reject')}>Reject</button>
+              </div>
+              {invitationBusy === request.requestId && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">Saving decision…</p>}
               </NotificationActions>
             </NotificationCardShell>;
           }

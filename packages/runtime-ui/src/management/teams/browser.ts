@@ -3,6 +3,7 @@ import type { TeamSecuritySnapshot } from './index';
 import { trackTopLoading } from '../../components/ui/top-loading-bar';
 import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
+import { teamOwnershipChangedEvent } from './ownership-events';
 import { TEAM_ROLES, type TeamRole } from '@aglit-ai/types';
 
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
@@ -18,6 +19,9 @@ const teamRoleDescription: Record<TeamRole, string> = {
   viewer: 'Read chats and watch desktops',
 };
 
+/** A pending owner change shown inline after "Owner: X", with its Accept/Reject (or Cancel) buttons. */
+export type TeamOwnershipPrompt = { text: string; actions: { label: string; primary?: boolean; run: () => Promise<void> }[] };
+
 type TeamMount = (host: HTMLElement, team: components['schemas']['TeamManagementTeam'], signal: AbortSignal) => void;
 type Team = components['schemas']['TeamManagementTeam'];
 type Squad = { id: string; name: string; memberEmails: string[] };
@@ -32,7 +36,7 @@ export type TeamDialogTabs = {
 };
 type TeamNavigation = {
   showTabs: (tabs: TeamDialogTabs | null) => void;
-  showDetail?: (name: string | null, owner?: string) => void;
+  showDetail?: (name: string | null, owner?: string, ownership?: TeamOwnershipPrompt) => void;
   focusActiveTab: () => void;
   selected: string | null;
   select: (id: string | null, name?: string) => void;
@@ -130,7 +134,55 @@ export async function teamManagementBrowser(management: typeof managementCompone
   });
   const counts = (team: Team) => team.members.filter(member => member.status === 'accepted').length + ' collaborators · ' + team.agents.length + ' employees';
   const ownerText = (team: Team) => { const owner = team.members.find(member => member.isOwner); return owner ? 'Owner: ' + (owner.isSelf ? 'You' : owner.email) : ''; };
-  const ownerLine = (team: Team, className: string) => { const text = ownerText(team); const line = el('small', text, className); line.hidden = !text; if (text) line.title = text; return line; };
+  const respondToOwnership = async (team: Team, action: 'accept' | 'reject' | 'cancel') => {
+    const pending = team.ownershipRequest;
+    if (!pending) return;
+    try {
+      await request({ action, teamId: team.teamId, requestId: pending.requestId }, '/api/team/owner');
+      window.dispatchEvent(new CustomEvent(teamOwnershipChangedEvent));
+      await load();
+      if (current()) message.textContent = action === 'accept' ? (pending.recipientEmail === team.members.find(member => member.isSelf)?.email
+        ? 'You now own ' + team.teamName + '.' : pending.recipientEmail + ' now owns ' + team.teamName + '.') : '';
+    } catch (error) {
+      if (current()) message.textContent = error instanceof Error ? error.message : 'Ownership could not be changed.';
+    }
+  };
+  const ownershipPrompt = (team: Team): TeamOwnershipPrompt | undefined => {
+    const pending = team.ownershipRequest;
+    if (!pending) return;
+    const self = team.members.find(member => member.isSelf)?.email;
+    const who = (email: string) => email === self ? 'You' : email;
+    if (pending.canRespond) {
+      const text = pending.requesterEmail === pending.recipientEmail
+        ? pending.requesterEmail + ' has requested to become the owner'
+        : who(pending.requesterEmail) + ' has requested to transfer ownership to you';
+      return { text, actions: [
+        { label: 'Accept', primary: true, run: () => respondToOwnership(team, 'accept') },
+        { label: 'Reject', run: () => respondToOwnership(team, 'reject') },
+      ] };
+    }
+    if (pending.canCancel) return { text: 'Waiting for ' + pending.approverEmail + ' to accept', actions: [
+      { label: 'Cancel request', run: () => respondToOwnership(team, 'cancel') },
+    ] };
+    return { text: who(pending.requesterEmail) + ' asked ' + who(pending.recipientEmail) + ' to become the owner', actions: [] };
+  };
+  const ownerLine = (team: Team, className: string, withActions = false) => {
+    const text = ownerText(team);
+    const line = el('div', undefined, className + ' team-owner-line');
+    line.hidden = !text;
+    const owner = el('small', text);
+    if (text) owner.title = text;
+    append(line, owner);
+    const prompt = ownershipPrompt(team);
+    if (prompt) {
+      append(line, el('small', '(' + prompt.text + ')', 'team-owner-request'));
+      const buttons = el('span', undefined, 'team-owner-actions');
+      if (withActions) for (const item of prompt.actions) append(buttons, action(item.label, item.run));
+      buttons.querySelectorAll('button').forEach((button, index) => { if (prompt.actions[index]?.primary) button.classList.add('primary'); });
+      append(line, buttons);
+    }
+    return line;
+  };
   const paginate = (rows: HTMLElement[], controls: HTMLElement, label: string) => {
     const pageSize = 8;
     let page = 0;
@@ -386,7 +438,8 @@ export async function teamManagementBrowser(management: typeof managementCompone
     else if (location.hash.startsWith('#team=')) { try { selectedId = decodeURIComponent(location.hash.slice(6)); } catch { selectedId = ''; } }
     const selectedTeam = snapshot.teams.find(team => team.teamId === selectedId);
     if (!selectedTeam) navigation?.showTabs(null);
-    navigation?.showDetail?.(selectedId ? selectedTeam?.teamName ?? 'Team unavailable' : null, selectedTeam ? ownerText(selectedTeam) || undefined : undefined);
+    navigation?.showDetail?.(selectedId ? selectedTeam?.teamName ?? 'Team unavailable' : null, selectedTeam ? ownerText(selectedTeam) || undefined : undefined,
+      selectedTeam ? ownershipPrompt(selectedTeam) : undefined);
     scope.querySelector('#team-title')!.textContent = selectedId ? selectedTeam?.teamName ?? 'Team unavailable' : 'All Teams';
     (scope.querySelector('#team-back') as HTMLAnchorElement).hidden = selectedId === null;
     detailRender?.abort();
@@ -551,7 +604,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
       return;
     }
     if (!selectedTeam) { append(root, el('p', 'This team is unavailable or you no longer have access to it.')); return; }
-    if (!navigation?.showDetail) append(root, ownerLine(selectedTeam, 'team-detail-owner'));
+    if (!navigation?.showDetail) append(root, ownerLine(selectedTeam, 'team-detail-owner', true));
     if (snapshot.partial) {
       const warning = el('p', 'Some team policies could not be read. Refresh before making changes; missing teams do not mean nobody has access.'); warning.setAttribute('role', 'alert'); append(root, warning);
     }
@@ -991,15 +1044,20 @@ export async function teamManagementBrowser(management: typeof managementCompone
               if (selected === 'owner') {
                 const previous = team.members.find(person => person.isOwner);
                 const who = member.isSelf ? 'yourself' : member.email;
-                if (!await confirm('Make ' + who + ' the owner?', el('p', (previous ? (previous.isSelf ? 'You' : previous.email) + ' will stay an admin. ' : '') +
-                    'Team computers stay in the team and reconnect under the new owner.'), 'Make owner')) {
+                if (!await confirm('Make ' + who + ' the owner?', el('p', (member.isSelf
+                    ? (previous?.email ?? 'The owner') + ' will be asked to accept. '
+                    : member.email + ' will be asked to accept. ') +
+                    (previous ? (previous.isSelf ? 'You' : previous.email) + ' will stay an admin. ' : '') +
+                    'Team computers stay in the team and reconnect under the new owner.'), 'Send request')) {
                   role.value = member.role;
                   return;
                 }
-                roleLabel.textContent = 'Owner';
-                await request({ teamId: team.teamId, ownerEmail: member.email, expectedRevision: team.revision }, '/api/team/owner');
+                await request({ action: 'request', teamId: team.teamId, ownerEmail: member.email, expectedRevision: team.revision }, '/api/team/owner');
+                window.dispatchEvent(new CustomEvent(teamOwnershipChangedEvent));
                 await load();
-                if (current()) message.textContent = member.email + ' now owns ' + team.teamName + '.';
+                if (current()) message.textContent = member.isSelf
+                  ? 'Asked ' + (previous?.email ?? 'the owner') + ' to accept.'
+                  : 'Asked ' + member.email + ' to accept ownership.';
                 return;
               }
               if (selected === 'team_admin' && member.role !== 'team_admin' &&

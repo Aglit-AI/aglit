@@ -21,7 +21,7 @@ import { createPublicKey } from 'node:crypto';
 import { listActiveAccountSessions, type PasskeyEnv } from '../services/passkey-service';
 import type { SessionAuthorityEnv } from '../services/session-authority';
 
-import { readSetOwnerRequest, setTeamOwner } from './team-ownership-transfer';
+import { manageTeamOwner, readOwnerRequest, readOwnershipRequest } from './team-ownership-transfer';
 
 function trustedTeamOrigin(request: Request): boolean {
   const target = new URL(request.url).origin;
@@ -56,9 +56,10 @@ function readTeamDeviceNames(env: TeamViewEnv, ownerUserId: string | undefined, 
 async function inspect(env: TeamViewEnv, team: TeamDefinition, email: string, userId: string, deviceNameReads: DeviceNameReads = new Map()): Promise<AccessTeam> {
   // The canonical view filters member details and derives current administration.
   const policy = await requestTeamPolicy<TeamPolicyView>(env, team, { action: 'view', email });
-  const [taskIds, currentDeviceNames] = await Promise.all([
+  const [taskIds, currentDeviceNames, ownershipRequest] = await Promise.all([
     requestTeamTaskIds(env, team, { action: 'read', email }),
     readTeamDeviceNames(env, team.ownerUserId, deviceNameReads),
+    team.ownerUserId ? readOwnershipRequest(env, team, { userId, email }).catch(() => null) : null,
   ]);
   const inviteLinkUrl = policy.inviteLinkEnabled ? await registeredTeamInvitationUrl(env, team.teamId) : undefined;
   return {
@@ -71,6 +72,7 @@ async function inspect(env: TeamViewEnv, team: TeamDefinition, email: string, us
     taskIds: { prefix: taskIds.prefix, nextNumber: taskIds.nextNumber, revision: taskIds.revision },
     ...(policy.canManage ? { inviteLink: policy.inviteLink ?? defaultTeamInviteLinkPolicy } : {}),
     ...(inviteLinkUrl ? { inviteLinkUrl } : {}),
+    ...(ownershipRequest ? { ownershipRequest } : {}),
     agents: team.deviceIds.filter(deviceId => !isProjectPhoneDeviceId(deviceId)).map(deviceId => ({ deviceId,
       name: currentDeviceNames.get(deviceId) ?? team.deviceNames?.[deviceId] ?? deviceId })),
     members: policy.members.map(member => ({ scope: 'team', isSelf: member.email === email,
@@ -102,13 +104,25 @@ teamManagementApp.onError((error, c) => (error instanceof TeamPolicyError ? unde
   console.error('[TeamAccess] Team management request failed:', c.req.method, new URL(c.req.url).pathname,
     error instanceof Error ? error.message : String(error)), c.json({ error: error instanceof TeamPolicyError ? error.message : 'Team access storage unavailable' },
   error instanceof TeamPolicyError ? error.status : 503)));
+teamManagementApp.get('/api/team/owner', async c => {
+  // Pending owner changes this account made or must answer, across its teams (Notifications).
+  const actor = getTeamManagementActor(c)!;
+  if ([...new URL(c.req.url).searchParams.keys()].length) return c.json({ error: 'Invalid owner request query' }, 400);
+  const catalog = (await accountTeams(c.env, actor)).slice(0, 100);
+  const requests = [];
+  for (let start = 0; start < catalog.length; start += 5) {
+    const results = await Promise.allSettled(catalog.slice(start, start + 5).map(team => readOwnershipRequest(c.env, team, actor)));
+    for (const result of results) if (result.status === 'fulfilled' && result.value) requests.push(result.value);
+  }
+  return c.json({ requests });
+});
 teamManagementApp.post('/api/team/owner', async c => {
   if (!trustedTeamOrigin(c.req.raw)) return c.json({ error: 'Same-origin owner change required' }, 403);
   const text = await c.req.text();
   if (text.length > 4096) return c.json({ error: 'Owner change too large' }, 400);
   let body: unknown;
   try { body = JSON.parse(text); } catch { return c.json({ error: 'Invalid owner change' }, 400); }
-  return c.json(await setTeamOwner(c.env, getTeamManagementActor(c)!, readSetOwnerRequest(body)));
+  return c.json(await manageTeamOwner(c.env, getTeamManagementActor(c)!, readOwnerRequest(body)));
 });
 teamManagementApp.post('/api/team/computer-transfer', async c => {
   if (!trustedTeamOrigin(c.req.raw)) return c.json({ error: 'Same-origin computer transfer required' }, 403);

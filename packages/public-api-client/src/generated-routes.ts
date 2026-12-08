@@ -551,13 +551,20 @@ export interface GeneratedPublicApiRoutes {
 };
   };
   '/team/owner': {
-    input: {
+    input: {} | {
+  "action": string;
   "teamId": string;
   "ownerEmail": string;
   "expectedRevision": number;
+} | {
+  "action": "accept" | "reject" | "cancel";
+  "teamId": string;
+  "requestId": string;
 };
     output: {
-  "ownerEmail": string;
+  "requests": components['schemas']['TeamOwnershipRequest'][];
+} | {
+  "request": components['schemas']['TeamOwnershipRequest'] | unknown;
 };
   };
   '/team/retire': {
@@ -1903,11 +1910,11 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
   },
   '/team/owner': {
     pathTemplate: '/team/owner',
-    method: 'POST',
-    methods: ["POST"],
+    method: 'GET',
+    methods: ["GET","POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["teamId","ownerEmail","expectedRevision"],
+    requestBodyKeys: null,
   },
   '/team/retire': {
     pathTemplate: '/team/retire',
