@@ -22,8 +22,10 @@ class SettingsLoadBoundary extends Component<{ children: ReactNode; onClose(): v
 }
 
 /** Settings loading and rendering failures stay inside their own dialog. */
-export function DeferredSettingsDialog<P extends object>({ load, dialogProps, onClose, title = 'Employee Settings' }: {
+export function DeferredSettingsDialog<P extends object>({ load, dialogProps, onClose, title = 'Employee Settings', headerIcon, loadingStatus }: {
   load(): Promise<{ default: ComponentType<P> }>; dialogProps: P; onClose(): void; title?: string;
+  /** Loading placeholder only: match the dialog that replaces it. */
+  headerIcon?: ReactNode; loadingStatus?: string;
 }) {
   const [attempt, setAttempt] = useState(0);
   const Content = useMemo(() => lazy(async () => {
@@ -35,6 +37,6 @@ export function DeferredSettingsDialog<P extends object>({ load, dialogProps, on
     } finally { clearTimeout(timer); }
   }), [load, attempt]) as ComponentType<P>;
   return <SettingsLoadBoundary key={attempt} title={title} onClose={onClose} onRetry={() => setAttempt(value => value + 1)}>
-    <Suspense fallback={<AgentSettingsLoadingDialog title={title} onClose={onClose} />}><Content {...dialogProps} /></Suspense>
+    <Suspense fallback={<AgentSettingsLoadingDialog title={title} headerIcon={headerIcon} status={loadingStatus} onClose={onClose} />}><Content {...dialogProps} /></Suspense>
   </SettingsLoadBoundary>;
 }
