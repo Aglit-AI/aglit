@@ -37,6 +37,7 @@ const ARTIFACTS = '.aglit-ai/pipelines/artifacts/mac-application';
 const INBOUND = path.join(os.homedir(), '.aglit-ai/pipelines/artifacts/mac-application-inbound');
 const STAGING_ROOT = path.join(os.homedir(), 'Library/Application Support/Aglit Computer Use (Staging)');
 const MAX_ARCHIVE = 128 * 1024 ** 2;
+const TRANSFER_BUDGET_MS = 20 * 60 * 1000;
 // Retry every 30 s for the first 20 min, then every 2 min. The backstop only
 // ends a process orphaned by a host that never goes idle.
 const FAST_RETRY_MS = 20 * 60 * 1000;
@@ -163,9 +164,27 @@ async function apply() {
   const partial = target + '.' + process.pid + '.partial';
   const started = Date.now();
   try {
-    const copied = spawnSync('/usr/bin/scp', ['-q', ...SSH_OPTIONS, builder + ':' + remote, partial],
-      {encoding: 'utf8', timeout: 5 * 60000});
-    if (copied.status !== 0) throw Error('Archive transfer failed: ' + (copied.stderr || '').trim().slice(0, 300));
+    // Devices on client-isolated Wi-Fi reach the builder only through a Tailscale
+    // relay, where one 65 MB copy can outlast any single timeout. Resume from the
+    // bytes already received until the whole archive arrives; the hash below
+    // still proves it.
+    const deadline = Date.now() + TRANSFER_BUDGET_MS;
+    let failure = '';
+    fs.writeFileSync(partial, '', {mode: 0o600});
+    for (let attempt = 1; fs.statSync(partial).size < size; attempt++) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw Error('Archive transfer failed after ' + (attempt - 1) + ' attempts (' + fs.statSync(partial).size + ' of ' + size + ' bytes): ' + failure);
+      const offset = fs.statSync(partial).size, out = fs.openSync(partial, 'a');
+      try {
+        const copied = spawnSync('/usr/bin/ssh', [...SSH_OPTIONS, '-o', 'ServerAliveInterval=15', builder,
+          '/usr/bin/tail -c +' + (offset + 1) + ' ' + remote], {stdio: ['ignore', out, 'pipe'], encoding: 'utf8', timeout: Math.min(remaining, 5 * 60000)});
+        if (copied.status !== 0) failure = copied.error?.code === 'ETIMEDOUT' ? 'attempt timed out' : (copied.stderr || '').trim().slice(0, 300) || 'exit ' + copied.status;
+      } finally { fs.closeSync(out); }
+      const received = fs.statSync(partial).size;
+      if (received > size) throw Error('Transferred archive is larger than the builder reported');
+      // Retry only a transfer that moved; an attempt that fails with nothing received is not a slow link.
+      if (received === offset && received < size) throw Error('Archive transfer failed: ' + failure);
+    }
     fs.chmodSync(partial, 0o600);
     if (crypto.createHash('sha256').update(fs.readFileSync(partial)).digest('hex') !== sha256) throw Error('Transferred archive hash differs');
     fs.rmSync(target, {force: true});
