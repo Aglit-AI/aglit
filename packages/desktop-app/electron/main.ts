@@ -3680,26 +3680,59 @@ const resolveKnownSdkXpcLaunchAgentLabels = (): string[] => {
   );
 };
 
-const bootoutKnownSdkXpcLaunchAgents = (): void => {
+// launchctl waits for the broker to exit, and the broker reaches back into this
+// process while it stops. Synchronous launchctl calls froze the main thread until
+// launchd's 5 s exit timeout, twice per start: ~10-20 s before the API listened
+// (measured 2026-12-08 on Staging Macs). Run broker changes off the main thread,
+// one at a time and in order.
+let sdkXpcLaunchctlQueue: Promise<void> = Promise.resolve();
+// Bumped by every start and stop; a queued load for an older config is skipped.
+let sdkXpcBrokerGeneration = 0;
+const runLaunchctl = (args: string[]): Promise<{ status: number | null; stderr: string }> =>
+  new Promise(resolve => {
+    let stderr = '';
+    let child: import('child_process').ChildProcess;
+    try {
+      child = spawn('launchctl', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    } catch (error) {
+      resolve({ status: null, stderr: error instanceof Error ? error.message : String(error) });
+      return;
+    }
+    const timer = setTimeout(() => child.kill('SIGKILL'), 15_000);
+    child.stderr?.on('data', chunk => {
+      if (stderr.length < 2000) stderr += String(chunk);
+    });
+    child.on('error', error => {
+      clearTimeout(timer);
+      resolve({ status: null, stderr: error.message });
+    });
+    child.on('close', status => {
+      clearTimeout(timer);
+      resolve({ status, stderr });
+    });
+  });
+const queueSdkXpcLaunchctl = (work: () => Promise<void>): Promise<void> => {
+  sdkXpcLaunchctlQueue = sdkXpcLaunchctlQueue.then(work).catch(error => {
+    console.warn('⚠️ [LocalSDK] SDK XPC launch agent change failed:', error);
+  });
+  return sdkXpcLaunchctlQueue;
+};
+
+const bootoutKnownSdkXpcLaunchAgents = async (): Promise<void> => {
   if (process.platform !== 'darwin') {
     return;
   }
-
-  try {
-    const uid = process.getuid?.();
-    if (uid == null) {
-      throw new Error('Unable to resolve current user id');
-    }
-    const domain = `gui/${uid}`;
-
-    for (const label of resolveKnownSdkXpcLaunchAgentLabels()) {
-      const plistPath = resolveSdkXpcLaunchAgentPathForLabel(label);
-      // Try both label and plist path to handle partially-loaded states.
-      spawnSync('launchctl', ['bootout', `${domain}/${label}`], { stdio: 'ignore' });
-      spawnSync('launchctl', ['bootout', domain, plistPath], { stdio: 'ignore' });
-    }
-  } catch (error) {
-    console.warn('⚠️ [LocalSDK] Failed to bootout SDK XPC launch agents:', error);
+  const uid = process.getuid?.();
+  if (uid == null) {
+    console.warn('⚠️ [LocalSDK] Failed to bootout SDK XPC launch agents: unable to resolve current user id');
+    return;
+  }
+  const domain = `gui/${uid}`;
+  for (const label of resolveKnownSdkXpcLaunchAgentLabels()) {
+    const plistPath = resolveSdkXpcLaunchAgentPathForLabel(label);
+    // Try both label and plist path to handle partially-loaded states.
+    await runLaunchctl(['bootout', `${domain}/${label}`]);
+    await runLaunchctl(['bootout', domain, plistPath]);
   }
 };
 
@@ -3778,7 +3811,7 @@ const buildSdkXpcLaunchAgentPlist = (options: {
 `;
 };
 
-const ensureSdkXpcLaunchAgent = (): void => {
+const ensureSdkXpcLaunchAgent = (generation: number): void => {
   if (!shouldUseXpcOnly()) {
     return;
   }
@@ -3851,26 +3884,25 @@ const ensureSdkXpcLaunchAgent = (): void => {
     return;
   }
 
-  try {
-    const uid = process.getuid?.();
-    if (uid == null) {
-      throw new Error('Unable to resolve current user id');
-    }
-    const domain = `gui/${uid}`;
-    spawnSync('launchctl', ['bootout', domain, plistPath], { stdio: 'ignore' });
-    const bootstrap = spawnSync('launchctl', ['bootstrap', domain, plistPath], {
-      stdio: 'pipe',
-    });
-    if (bootstrap.status !== 0) {
-      console.warn(
-        `⚠️ [LocalSDK] launchctl bootstrap failed: ${bootstrap.stderr?.toString() || ''}`
-      );
-    }
-    spawnSync('launchctl', ['kickstart', '-k', `${domain}/${label}`], { stdio: 'ignore' });
-    console.log(`🔐 [LocalSDK] SDK XPC launch agent ready (${serviceName})`);
-  } catch (error) {
-    console.warn('⚠️ [LocalSDK] Failed to bootstrap SDK XPC launch agent:', error);
+  const uid = process.getuid?.();
+  if (uid == null) {
+    console.warn('⚠️ [LocalSDK] Failed to bootstrap SDK XPC launch agent: unable to resolve current user id');
+    return;
   }
+  const domain = `gui/${uid}`;
+  void queueSdkXpcLaunchctl(async () => {
+    // A newer SDK config rewrote the plist; its own queued load applies it.
+    if (generation !== sdkXpcBrokerGeneration) return;
+    await bootoutKnownSdkXpcLaunchAgents();
+    // The plist sets RunAtLoad, so bootstrap starts the broker. A kickstart -k after
+    // it only killed and restarted the broker it had just started.
+    const bootstrap = await runLaunchctl(['bootstrap', domain, plistPath]);
+    if (bootstrap.status !== 0) {
+      console.warn(`⚠️ [LocalSDK] launchctl bootstrap failed: ${bootstrap.stderr}`);
+      await runLaunchctl(['kickstart', '-k', `${domain}/${label}`]);
+    }
+    console.log(`🔐 [LocalSDK] SDK XPC launch agent ready (${serviceName})`);
+  });
 };
 
 const resolveSdkConsentSocketPath = (): string => {
@@ -3955,7 +3987,7 @@ const shouldUseXpcOnly = (): boolean => {
   return process.env.AGLIT_SDK_XPC_ONLY !== '0';
 };
 
-const stopSdkXpcBroker = (): void => {
+const stopSdkXpcBrokerProcess = (): void => {
   if (sdkXpcBrokerProcess) {
     try {
       sdkXpcBrokerProcess.kill('SIGTERM');
@@ -3964,12 +3996,32 @@ const stopSdkXpcBroker = (): void => {
     }
     sdkXpcBrokerProcess = null;
   }
-  if (shouldUseXpcOnly()) {
-    bootoutKnownSdkXpcLaunchAgents();
-  }
   if (sdkXpcBrokerRestartTimer) {
     clearTimeout(sdkXpcBrokerRestartTimer);
     sdkXpcBrokerRestartTimer = null;
+  }
+};
+
+// Quit must not wait on launchd (see runLaunchctl). An update restart leaves the
+// broker loaded: the next runtime reloads it with its new socket config within
+// seconds, and a detached bootout could race that reload. Any other quit unloads
+// it from a detached launchctl that outlives this process.
+const stopSdkXpcBroker = (): void => {
+  stopSdkXpcBrokerProcess();
+  sdkXpcBrokerGeneration += 1;
+  if (!shouldUseXpcOnly() || process.platform !== 'darwin' || quitForUpdateInProgress) {
+    return;
+  }
+  const uid = process.getuid?.();
+  if (uid == null) {
+    return;
+  }
+  for (const label of resolveKnownSdkXpcLaunchAgentLabels()) {
+    try {
+      spawn('launchctl', ['bootout', `gui/${uid}/${label}`], { detached: true, stdio: 'ignore' }).unref();
+    } catch (error) {
+      console.warn('⚠️ [LocalSDK] Failed to unload SDK XPC launch agent:', error);
+    }
   }
 };
 
@@ -4133,8 +4185,8 @@ const startSdkXpcBroker = (): void => {
   if (!shouldUseXpcOnly()) {
     return;
   }
-  stopSdkXpcBroker();
-  ensureSdkXpcLaunchAgent();
+  stopSdkXpcBrokerProcess();
+  ensureSdkXpcLaunchAgent(++sdkXpcBrokerGeneration);
 };
 
 if (runtimeMode === 'bundled') {
