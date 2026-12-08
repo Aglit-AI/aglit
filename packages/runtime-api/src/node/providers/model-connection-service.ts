@@ -60,6 +60,24 @@ export type ModelConnectionDependencies = {
   remote(endpoint: RegisteredModelEndpoint, path: 'catalog' | 'responses', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response>;
 };
 const unavailable = () => Object.assign(Error('Model connection unavailable'), { code: 'MODEL_CONNECTION_UNAVAILABLE' });
+/** Accounts that just refused a model (pool host down, out of usage). Services are built
+ * per request, so this lives here. Selection skips a cooling account while another can
+ * serve the model, so later requests go straight to a working account. */
+const refusedUntil = new Map<string, number>();
+const refusalKey = (owner: string, id: string, model: string) => owner + '\n' + id + '\n' + model;
+function coolDown(owner: string, id: string, model: string, retryAfter: string | null | undefined) {
+  const seconds = Number(retryAfter);
+  const ms = Math.min(600_000, Math.max(15_000, Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 60_000));
+  if (refusedUntil.size >= 512) refusedUntil.delete(refusedUntil.keys().next().value!);
+  refusedUntil.set(refusalKey(owner, id, model), Date.now() + ms);
+}
+function coolingDown(owner: string, id: string, model: string) {
+  const key = refusalKey(owner, id, model), until = refusedUntil.get(key);
+  if (until === undefined) return false;
+  if (until > Date.now()) return true;
+  refusedUntil.delete(key);
+  return false;
+}
 /** How another computer uses this account: the declared provider row (provider/provider-sharing.cjs),
  * applied to what the account can issue. The catalog transport and publication derive from it. */
 export const localAccountHandling = (connection: Pick<LocalModelConnection, 'id' | 'models' | 'readCredential' | 'shareable'>) =>
@@ -492,11 +510,15 @@ export class ModelConnectionService {
     const local = serving ? await this.readLocalAccounts(chosen ? [chosen] : undefined)
       : chosen?.startsWith('remote:') ? [] : await this.local(chosen?.startsWith('local:') ? chosen : undefined, undefined, body.model);
     const localCandidates = local.filter(value => (value.expiresAt ?? Infinity) > Date.now());
-    const localSelection = selectModelConnection(localCandidates, chosen, body.model);
+    const cooled = <T extends ModelConnection>(list: readonly T[]): T[] => serving ? [...list] :
+      list.map(value => coolingDown(this.deps.ownerId, value.id, body.model) ? { ...value, available: false } : value);
+    const localSelection = selectModelConnection(cooled(localCandidates), chosen, body.model);
     // An unavailable local choice can rotate to an account another device shares.
     const candidates = serving || localSelection.status === 'selected'
       ? localCandidates : (await this.snapshot(body.model,{connectionId:chosen ?? undefined})).connections;
-    const selection = selectModelConnection(candidates, chosen, body.model);
+    const warm = selectModelConnection(cooled(candidates), chosen, body.model);
+    // Every account cooling down: try the normal choice rather than fail outright.
+    const selection = warm.status === 'selected' ? warm : selectModelConnection(candidates, chosen, body.model);
     if (selection.status !== 'selected') throw Object.assign(Error(selection.status), { code: selection.status === 'choice-required' ? 'MODEL_CONNECTION_CHOICE' : 'MODEL_CONNECTION_UNAVAILABLE' });
     const { connection_id: _, ...request } = body;
     await this.deps.assertOwner(); if (signal.aborted) throw unavailable();
@@ -508,7 +530,9 @@ export class ModelConnectionService {
       try { result = await attempt(); } catch (error) { failure = error; }
       const refused = !result || [429, 502, 503, 504].includes(result.response.status);
       const give = () => { if (result) return result; throw failure; };
-      if (serving || signal.aborted || !refused || rotations >= 3) return give();
+      if (serving || signal.aborted || !refused) return give();
+      coolDown(this.deps.ownerId, failedId, body.model, result?.response.headers.get('retry-after'));
+      if (rotations >= 3) return give();
       const tried = new Set([...avoid, failedId, ...(chosen ? [chosen] : [])]);
       const others = (await this.snapshot(body.model).catch(() => undefined))?.connections.filter(value =>
         !tried.has(value.id) && !value.connection_ids?.some(id => tried.has(id))) ?? [];
