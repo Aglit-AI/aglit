@@ -220,6 +220,37 @@ export async function executeComputerCatalogControl(input: Record<string, string
   });
 }
 
+/**
+ * Restart VMs whose engine died with a previous Desktop while they were running:
+ * the Desktop was killed (for example `taskkill /T` on the app), crashed, or the
+ * computer restarted. A VM's engine is a child of its Desktop, so a demo
+ * computer hosted here (Eglit's Production VM on 2026-12-07) otherwise stays off
+ * until someone starts it by hand. A VM that its guest or a person shut down is
+ * left stopped: its engine exited while the Desktop watched and removed the record.
+ */
+export async function resumeVmsInterruptedByHost(): Promise<Array<{ computer: VmComputer; result: VmResult }>> {
+  const profile = process.env.AGLIT_USER_DATA_PATH;
+  const platform = process.platform;
+  if (!profile || !isAbsolute(profile) || platform !== 'win32') return [];
+  const vm = desktopVmModule(profile, platform);
+  if (!vm?.interruptedByHost) return [];
+  const resumed: Array<{ computer: VmComputer; result: VmResult }> = [];
+  // The engine's leftover running record is the evidence, not the catalog: a
+  // vm-list after startup may already have recorded the dead engine as stopped.
+  for (const computer of new ComputerStore(profile).list().computers) {
+    if (computer.kind !== 'vm' || computer.platform !== platform || !['running', 'stopped'].includes(computer.state.status)) continue;
+    if (!await vm.interruptedByHost(computer)) continue;
+    let result: VmResult;
+    try {
+      result = await executeComputerCatalogControl({ action: 'computers-start', id: computer.id }) as VmResult;
+    } catch (error) {
+      result = { ok: false, code: 'engine-failed', reason: error instanceof Error ? error.message : 'The VM could not be started.' };
+    }
+    resumed.push({ computer, result });
+  }
+  return resumed;
+}
+
 async function serializeCatalogMutation<T>(profile: string, operation: () => Promise<T>): Promise<T> {
   const previous = pendingCatalogMutations.get(profile) ?? Promise.resolve();
   const mutation = previous.then(operation);

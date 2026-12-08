@@ -25,16 +25,20 @@ const RELAUNCH_READY_MS = 120000, RELAUNCH_PROBE_MS = 5000;
 // A stop that bypasses quit and exit handling counts as a crash and is
 // relaunched, within the cap below: kill -9, and macOS Force Quit (which sends
 // the same signal). To keep the app stopped, quit it normally.
-// Windows is excluded for now: its deploy and install scripts force-stop
-// processes (Stop-Process -Force, taskkill /F) without a quit, and whether
-// they can target a Computer Use runtime has not been checked.
+// Windows is included (2026-12-08): demo computers must come back by themselves.
+// Its managed deploy/install scripts stop only managed or release-root processes,
+// never a Computer Use runtime. A force stop (taskkill /F, Stop-Process -Force)
+// of the runtime by hand counts as a crash, like kill -9 on macOS. An update
+// that retires the runtime holds update-transaction.json, so it is never
+// mistaken for a crash.
 const livenessFile = path.join(installation.root, 'runtime-liveness.json');
 const crashFile = path.join(installation.root, 'crash-relaunches.json');
 const CRASH_GRACE_MS = 20000, CRASH_WINDOW_MS = 30 * 60000, CRASH_LIMIT = 3;
 function crashed(pid) {
   try {
     const value = updates.privateJson(livenessFile);
-    return process.platform !== 'win32' && value?.kind === 'aglit-computer-use-liveness-v1' && value.pid === pid && value.state === 'running';
+    if (['update-transaction.json', 'update-activation.json'].some(name => fs.existsSync(path.join(installation.root, name)))) return false;
+    return value?.kind === 'aglit-computer-use-liveness-v1' && value.pid === pid && value.state === 'running';
   } catch { return false; }
 }
 // A runtime that dies on every start is not restarted forever: at most

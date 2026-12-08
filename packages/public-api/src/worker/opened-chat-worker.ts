@@ -91,12 +91,15 @@ export function createOpenedChatWorker(requireAuth: MiddlewareHandler) {
       }
       const text = await c.req.text();
       let body: unknown;
-      try { body = text.length <= 256 ? JSON.parse(text) : null; } catch { body = null; }
-      const projectId = body && typeof body === 'object' && Object.keys(body).length === 1 && 'projectId' in body ? body.projectId : null;
-      if (typeof projectId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(projectId)) {
+      try { body = text.length <= 1024 ? JSON.parse(text) : null; } catch { body = null; }
+      const fields = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null;
+      const projectId = fields && Object.keys(fields).every(key => key === 'projectId' || key === 'projectName') ? fields.projectId : null;
+      const projectName = fields?.projectName;
+      if (typeof projectId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(projectId) ||
+          projectName !== undefined && (typeof projectName !== 'string' || !projectName.trim() || projectName.length > 100 || /[\u0000-\u001f\u007f]/.test(projectName))) {
         return c.json({ error: 'Invalid project' }, 400);
       }
-      await storage.saveNewChatProject(employeeId, projectId);
+      await storage.saveNewChatProject(employeeId, projectId, projectName);
       return c.json({ saved: true });
     } catch {
       return c.json({ error: 'New Chat preferences unavailable' }, 503);

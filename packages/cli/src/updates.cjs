@@ -49,6 +49,7 @@ function writeJson(file, value, prepareStage) {
     prepareStage?.(stage);
     fs.renameSync(stage, file);
   } finally { if (fs.existsSync(stage)) fs.unlinkSync(stage); }
+  installation.restoreWindowsOwnershipOnExit(file);
 }
 function packageDirectory(prefix) { return path.join(prefix, 'node_modules', '@aglit-ai', 'cli'); }
 function pointer(prefix, manifest, integrity = null) {
@@ -788,7 +789,10 @@ async function update({check = false, channel, cliFirst = false} = {}) {
     // A deferred attempt (signed-out Desktop, offline registry) must still collect
     // superseded generations; the selected, previous and pending ones stay pinned.
     collectSoftwareRetention(); throw error;
-  } finally { unlock(); }
+  } finally {
+    // An elevated (e.g. Windows OpenSSH) update must not leave Administrators-owned files.
+    try { installation.restoreWindowsUserOwnership(); } finally { unlock(); }
+  }
 }
 // Registry and owned local builds share the same native handoff, continuity
 // acknowledgement and rollback transaction. Local activation publishes nothing.
@@ -957,7 +961,7 @@ async function updateFromBuild(buildReceipt) {
       writeJson(path.join(installation.root, 'pending-update.json'), prepared);
     });
     return await activatePreparedUpdate({prepared, installed, cli: {version: current.current.version}, cancelled, selected, policy});
-  } finally { unlock(); }
+  } finally { try { installation.restoreWindowsUserOwnership(); } finally { unlock(); } }
 }
 
 async function stopWorker() {

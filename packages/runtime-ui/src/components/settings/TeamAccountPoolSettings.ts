@@ -15,6 +15,8 @@ type Account = RuntimeApi.ModelConnection;
 const key = ({ deviceId, connectionId }: Reference) => JSON.stringify([deviceId, connectionId]);
 const maxAccounts = 128;
 const employeesPerPage = 8;
+/** Operator-granted team pool, offered by each team computer's runtime (desktop aglit-account-pool-connection.ts). */
+const aglitAccountPoolId = 'local:aglit-account-pool';
 
 function saveError(error: unknown, fallback: string) {
   if (!(error instanceof Error)) return fallback;
@@ -80,7 +82,10 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
     const connections = [...catalogs.values()].flatMap(catalog => catalog.accounts ?? []);
     const remoteAccounts = new Map(connections.flatMap(account => account.kind === 'remote' && account.device_id && account.source_connection_id
       ? [[key({ deviceId: account.device_id, connectionId: account.source_connection_id }), account] as const] : []));
-    const pooled = [...new Map(connections.filter(account => account.available && account.id.startsWith('local:team-pool:'))
+    // Shared models = what every team computer can pick: accounts shared into the team pool plus the
+    // Aglit Account Pool an operator granted to the whole team.
+    const pooled = [...new Map(connections.filter(account => account.available &&
+        (account.id.startsWith('local:team-pool:') || account.id === aglitAccountPoolId))
       .flatMap(account => account.models.map(model => [model.provider + ':' + model.id, model] as const))).values()];
     if (pooled.length) {
       const models = el('details', undefined, 'team-pool-models');
@@ -108,7 +113,9 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
         for (const account of accounts) {
           if (account.kind !== 'local' || !account.models.length) continue;
           for (const id of account.connection_ids ?? [account.id]) {
-            if (id.startsWith('local:') && !id.startsWith('local:team-pool:') && !id.startsWith('local:pool:'))
+            // The granted Aglit Account Pool already belongs to the team; it is not a computer's account to share.
+            if (id.startsWith('local:') && !id.startsWith('local:team-pool:') && !id.startsWith('local:pool:') &&
+                id !== aglitAccountPoolId)
               visible.set(id, account);
           }
         }

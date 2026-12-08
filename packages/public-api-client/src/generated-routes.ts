@@ -713,6 +713,8 @@ export interface GeneratedPublicApiRoutes {
     output: {
   "employeeProjectId": string | null;
   "overallProjectId": string | null;
+  "employeeProjectName"?: string | null;
+  "overallProjectName"?: string | null;
 };
   };
   '/users/me/new-chat-project/:employeeId/use': {
@@ -720,6 +722,7 @@ export interface GeneratedPublicApiRoutes {
   "employeeId": string;
 } & {
   "projectId": string;
+  "projectName"?: string;
 };
     output: {
   "saved": boolean;
@@ -2117,7 +2120,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["projectId"],
+    requestBodyKeys: ["projectId","projectName"],
   },
   '/users/me/opened-chats': {
     pathTemplate: '/users/me/opened-chats',

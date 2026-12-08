@@ -99,8 +99,18 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   // Personal projects are untagged or tagged with the owner's personal team (the Worker's personalTeamId).
   const personalTeam = `personal:${createHash('sha256').update(owner.ownerId).digest('hex')}`;
   if (action === 'get_team_projects' && args.project_id !== undefined) {
-    if (!isOwner || typeof args.project_id !== 'string' ||
+    if (typeof args.project_id !== 'string' ||
         !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.project_id)) throw Error('Registered owner project required');
+    // A current team member opens the same team projects its listing shows (synced ones need a
+    // mount), on this computer's enrolled team only. Refusing them left every member's New Chat
+    // on a blank project picker.
+    let memberTeam: string | undefined;
+    if (!isOwner) {
+      if (args.challenge_id !== undefined) throw Error('Only the computer owner can confirm this computer with the project source.');
+      const team = await currentEnrollmentTeam(storage, deviceId, 'required').catch(() => null);
+      if (!team || teamId && team.teamId !== teamId) throw Error('Select a computer enrolled in this team.');
+      memberTeam = team.teamId;
+    }
     const sync = folderSync(storage);
     // Opening a project is a user action, so it may ask the source computer to confirm this
     // computer again (after a sign-out revoked its pairing). The retry carries that code.
@@ -115,9 +125,12 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
         : 'The project source must confirm this computer. Open the project again to request a security code.');
     });
     if (record.scope.ownerId !== owner.ownerId || record.scope.employeeId !== employeeId ||
-        (record.folder.team_id && record.folder.team_id !== teamId && record.folder.team_id !== personalTeam)) throw Error('Project is outside the selected employee or team');
+        (record.folder.team_id && record.folder.team_id !== teamId && record.folder.team_id !== personalTeam) ||
+        memberTeam && record.folder.team_id !== memberTeam) throw Error('Project is outside the selected employee or team');
     const selected = await sync.mounts.open(record);
     await assertOwner();
+    if (memberTeam && !await checkTeamEmailAccess(storage, String(callerEmail).trim().toLowerCase()).catch(() => false))
+      throw Error('Current team access to this computer is required.');
     return {action, success:true, selected, project_id:args.project_id, project_name:record.folder.name, projects:[selected]};
   }
   if (incidentAction && byProjectId) {

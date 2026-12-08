@@ -7228,6 +7228,15 @@ export class RemoteAccessService extends EventEmitter {
         if (!this.companyRelay) await this.enableUserRemoteAccess(userId);
         this.sharedRelayRetryDelayMs = 0;
         this.sharedRelayRetryAt = 0;
+        // Presence (lastSeen) is only written by registration and heartbeat. A relay
+        // computer must keep sending it while its relay is connected, or the Console
+        // marks it unreachable ten minutes after the Desktop started.
+        const registeredAt = this.userRemoteAccessRegistrationAt;
+        if (this.companyRelay?.transport.connected &&
+            (!registeredAt || Date.now() - registeredAt > USER_REMOTE_ACCESS_PRESENCE_REFRESH_MS) &&
+            (!this.userRemoteAccessRegistrationRetryAt || Date.now() >= this.userRemoteAccessRegistrationRetryAt)) {
+          await this.refreshUserRemoteAccessDevice(userId, undefined, { periodic: true });
+        }
       } catch (error) {
         this.sharedRelayRetryDelayMs = Math.min(300_000, Math.max(15_000, this.sharedRelayRetryDelayMs * 2));
         this.sharedRelayRetryAt = Date.now() + this.sharedRelayRetryDelayMs;
