@@ -84,21 +84,53 @@ async function ssh(connection, command, tty) {
   process.exitCode = code;
 }
 
-function readCode(email) {
+const CODE_PROMPT_MS = 10 * 60_000;
+
+// The prompt ends at its deadline, or as soon as the host Desktop or the VM
+// stops (an update quit saves the VM), instead of waiting on a dead session.
+function readCode(email, lifecycle) {
   if (!process.stdin.isTTY || !process.stderr.isTTY)
     throw Error(`Run aglit vm init --account ${email} from an interactive terminal on this host to enter the sign-in code.`);
   const rl = require('node:readline').createInterface({ input: process.stdin, output: process.stderr });
-  return new Promise(resolve => rl.question(`Enter the 6-digit Aglit sign-in code sent to ${email}: `, answer => { rl.close(); resolve(answer.trim()); }));
+  return new Promise((resolve, reject) => {
+    let done = false, checking = false;
+    const finish = (error, value) => {
+      if (done) return;
+      done = true; clearTimeout(timer); clearInterval(poll); rl.close();
+      if (error) { process.stderr.write('\n'); reject(error); } else resolve(value);
+    };
+    const timer = setTimeout(() => finish(Error('No sign-in code was entered within 10 minutes. Rerun aglit vm init to get a new code.')), CODE_PROMPT_MS);
+    const poll = setInterval(() => {
+      if (checking) return;
+      checking = true;
+      lifecycle().then(reason => { if (reason) finish(Error(reason)); }, () => {}).finally(() => { checking = false; });
+    }, 5000);
+    rl.once('close', () => finish(Error('Sign-in code entry was closed. Rerun aglit vm init to get a new code.')));
+    rl.question(`Enter the 6-digit Aglit sign-in code sent to ${email}: `, answer => finish(null, answer.trim()));
+  });
 }
 
 // The host finishes the guest's account, Anywhere Access and browser checks
 // through its VM custody, so nobody needs to work inside the VM.
 async function setupGuestAccount(configFile, id, values, log) {
+  const owner = await control(configFile, 'status').catch(() => null);
+  // A reason when the Desktop that owns this VM stopped or restarted, or the VM left running.
+  const lifecycle = async () => {
+    const current = await control(configFile, 'status').catch(() => null);
+    if (current?.running !== true || owner?.pid && current.pid !== owner.pid)
+      return `Aglit Desktop on this host stopped or restarted (for example, to install an update), which also stops the VM. Rerun aglit vm ${id} init.`;
+    const listed = await control(configFile, 'vm-list').catch(() => null);
+    const computer = Array.isArray(listed?.computers) ? listed.computers.find(entry => entry.id === id) : undefined;
+    if (listed && computer?.state?.status !== 'running')
+      return computer ? `The VM is ${computer.state.status} now. Rerun aglit vm ${id} init.` : 'The VM is no longer registered to this Desktop. Run aglit vm list.';
+    return null;
+  };
   const guest = async (guestAction, fields = {}) => {
-    const result = await control(configFile, 'vm-guest', { id, guest_action: guestAction, ...fields }).catch(error => {
+    const result = await control(configFile, 'vm-guest', { id, guest_action: guestAction, ...fields }).catch(async error => {
       if (/Unknown Computer Use command or field/.test(error.message))
         throw Object.assign(Error('Update Aglit Desktop on this host to set up the VM account from here.'), { unavailable: true });
-      throw error;
+      const reason = await lifecycle().catch(() => null);
+      throw reason ? Error(reason) : error;
     });
     if (result?.ok === false) throw Object.assign(Error(result.reason), { unavailable: result.code === 'not-available' });
     return result.guest;
@@ -111,7 +143,7 @@ async function setupGuestAccount(configFile, id, values, log) {
     await guest('login', { email: values.account });
     log(`Sent an Aglit sign-in code to ${values.account}.`);
     for (let attempt = 1; !state.email; attempt++) {
-      const code = await readCode(values.account);
+      const code = await readCode(values.account, lifecycle);
       if (!/^\d{6}$/.test(code)) { if (attempt >= 3) throw Error('Sign-in code required. Rerun aglit vm init to get a new code.'); continue; }
       try { await guest('login', { email: values.account, code }); state = await guest('status'); }
       catch (error) {
@@ -129,6 +161,8 @@ async function setupGuestAccount(configFile, id, values, log) {
   const deadline = Date.now() + 90_000;
   while (state.connected !== true && Date.now() < deadline) {
     await delay(2000);
+    const reason = await lifecycle();
+    if (reason) throw Error(reason);
     state = await guest('status');
   }
   const browser = await guest('browser-status');
