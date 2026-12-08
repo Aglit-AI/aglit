@@ -21,6 +21,7 @@ const SLEEP_SLACK_MS = 60_000;
 // in the smbfs login (Mike → Agle, 2026-12-06: one of three opens failed). Retry
 // transport failures before reporting them; confirmations and catalog refusals report at once.
 const FIRST_MOUNT_ATTEMPTS = 3;
+const HELD_MOUNT_MS = 60_000;
 let stopping = false;
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => { stopping = true; });
 process.once('disconnect', () => process.kill(process.pid, 'SIGTERM'));
@@ -43,12 +44,16 @@ process.once('message', async ({ groupId, authentication, foreground, phase }) =
           });
         }
         activePhase = 'transport';
+        const started = Date.now();
         const result = await sshCommand(invoke, source.device_id, {
           'smb-project': groupId, 'smb-port': String(await availablePort()),
           ...(directory ? { 'smb-directory': directory } : {}),
         }, undefined, undefined, !directory && !firstFailures && phase === 'transport' ? authentication : undefined, !directory && foreground);
         directory = result?.directory ?? directory;
-        lastMounted = Date.now(); attempt = 0;
+        lastMounted = Date.now();
+        // Only a mount that held resets the backoff; a share that drops right after mounting
+        // used to reconnect every second, each time through a new tunnel.
+        if (lastMounted - started >= HELD_MOUNT_MS) attempt = 0;
         // macOS unmounts an smbfs volume by itself on sleep, a network change or an
         // unresponsive server, which looks exactly like an eject: the folder's device
         // number falls back to its parent's. Treating that as a deliberate eject ended
