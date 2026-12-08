@@ -629,6 +629,7 @@ export class RemoteAccessService extends EventEmitter {
   private sharedRelayRetryAt = 0;
   private sharedRelayRetryDelayMs = 0;
   private privateDevelopmentReachable = false;
+  private privateRoutePolicyRefreshWarnedAt = 0;
   private privateRoutePolicy:
     | { origin: string; provider: 'tailscale'; tailnet: string; port: number }
     | { origin: string; provider: 'cloudflare' | 'custom' }
@@ -7604,8 +7605,23 @@ export class RemoteAccessService extends EventEmitter {
     const existingRelay = this.privateRoutePolicy?.provider === 'relay' ? this.privateRoutePolicy : null;
     const sharedRelay = existingRelay?.shared ? existingRelay : await this.discoverSharedRelayPolicy(userId);
     if (sharedRelay || selectedAccountServerOrigin() || this.canDiscoverPrivateEnvironmentTransport()) {
+      // Re-checks every minute re-read the server's transport policy. It is
+      // server configuration and rarely changes, so a failed re-read (a 5 s
+      // timeout on a loaded Mac) keeps the policy the route already uses
+      // instead of reporting a working route as unreachable.
+      const knownPolicy = this.privateRoutePolicy?.origin === new URL(this.managementServiceUrl).origin
+        ? this.privateRoutePolicy : null;
       const policy = sharedRelay ?? await this.discoverPrivateRoutePolicy().catch(error => {
-        console.error('[RemoteAccess] Private route startup failed', {phase: 'transport-policy'});
+        const reason = error instanceof Error ? `${error.name}: ${error.message}`.replace(/https?:\/\/\S+/g, '<url>').slice(0, 160)
+          : String(error);
+        if (knownPolicy) {
+          if (Date.now() - this.privateRoutePolicyRefreshWarnedAt > 15 * 60_000) {
+            this.privateRoutePolicyRefreshWarnedAt = Date.now();
+            console.warn('[RemoteAccess] Transport policy re-check failed; keeping the current route', {reason});
+          }
+          return knownPolicy;
+        }
+        console.error('[RemoteAccess] Private route startup failed', {phase: 'transport-policy', reason});
         throw error;
       }) ??
         (this.privateRoutePolicy?.provider === 'relay' ? this.privateRoutePolicy : null);
