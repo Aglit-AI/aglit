@@ -117,6 +117,7 @@ const SESSION_ACTIVITY_PERSIST_INTERVAL_MS = 15 * 1000; // 15 seconds
 // other tabs converge on the new credential.
 const SESSION_TOKEN_ROTATION_GRACE_MS = 60 * 1000;
 const MAX_PREVIOUS_SESSION_TOKEN_HASHES = 8;
+const MAX_CONCURRENT_CLIENT_SESSIONS_PER_SIGNING_KEY = 8;
 const CHALLENGE_LIFETIME_MS = 5 * 60 * 1000; // 5 minutes
 const MAX_CHALLENGE_ATTEMPTS = 6;
 const NONCE_CLEANUP_INTERVAL_MS = 60 * 1000; // Clean up expired nonces every minute
@@ -327,6 +328,8 @@ export class RemoteSessionService {
     const accountCutoff = await this.readAccountCutoff(normalizedEmail);
     if (approvalIssuedAt <= accountCutoff) return { success: false, reason: 'challenge_revoked' };
 
+    // Other browser clients (tabs, panes, viewers) that sign with the same enrolled key.
+    const otherClientSessions: StoredSession[] = [];
     for (const session of this.sessions.values()) {
       if (session.userEmail !== normalizedEmail || session.status !== 'active') {
         continue;
@@ -342,6 +345,14 @@ export class RemoteSessionService {
       }
       if (this.sessionApprovalTime(session) <= accountCutoff) {
         this.markSessionRevoked(session, 'account_cutoff');
+        continue;
+      }
+      // Each browser client (account, user agent and client instance) owns its own
+      // viewer session. A second client must not revoke or rotate the first one's
+      // session, or the first Console sees this computer as unreachable. Only the
+      // same client re-bootstrapping (below) may reuse or replace its session.
+      if (!sameDeviceFingerprint) {
+        otherClientSessions.push(session);
         continue;
       }
       // An earlier session may still be marked active after another process revoked it.
@@ -419,12 +430,12 @@ export class RemoteSessionService {
       this.clearNoncesForSession(session.sessionId);
       this.clearEncryptionKeyForSession(session.sessionId);
     }
-    if (validatedSigningKey) {
-      console.log('[RemoteSessionService] Revoked prior sessions for signing identity', {
-        userEmail: normalizedEmail,
-        signingKeyPrefix: validatedSigningKey.slice(0, 20),
-      });
-    }
+    // Bound how many concurrent clients one enrolled key keeps: the least recently
+    // used beyond the limit end, never the client that is signing in now.
+    otherClientSessions
+      .sort((a, b) => Date.parse(b.lastAccessedAt) - Date.parse(a.lastAccessedAt))
+      .slice(MAX_CONCURRENT_CLIENT_SESSIONS_PER_SIGNING_KEY - 1)
+      .forEach(session => this.markSessionRevoked(session, 'client_session_limit'));
 
     const token = this.generateSessionToken();
     const sessionId = randomUUID();
