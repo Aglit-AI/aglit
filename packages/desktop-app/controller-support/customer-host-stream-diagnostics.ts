@@ -22,12 +22,15 @@ function projectRtcState(input: any) {
     localProtocol: choice(v.localProtocol, ['udp','tcp']),
     remoteProtocol: choice(v.remoteProtocol, ['udp','tcp']),
   } : null;
-  const uuid = (v: any) => typeof v === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(v) ? v : null;
+  const sessionId = (value: unknown) => typeof value === 'string' && (
+    /^rdw-(?:watch-)?[a-z0-9]{1,11}-[a-z0-9]{1,8}$/.test(value) ||
+    /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value)
+  ) ? value : null;
   const quality = (value: any) => {
     if (!value || typeof value !== 'object') return null;
     const v = object(value), capture = object(v.capture), video = object(v.videoElement);
     return {
-      webrtcSessionId: uuid(v.webrtcSessionId),
+      webrtcSessionId: sessionId(v.webrtcSessionId),
       peerConnectionState: peer(v.peerConnectionState), iceConnectionState: ice(v.iceConnectionState),
       audio: Object.fromEntries(['inbound','outbound'].map(direction => [direction,
         (Array.isArray(object(v.audio)[direction]) ? object(v.audio)[direction] : []).slice(0, 4).map((row: any) => {
@@ -68,7 +71,7 @@ function projectRtcState(input: any) {
     host: quality(v.host), viewer: quality(v.viewer),
     hosts: (Array.isArray(v.hosts) ? v.hosts : []).slice(0, 8).map((entry: any) => {
       const h = object(entry);
-      return { webrtcSessionId: uuid(h.webrtcSessionId), connectionState: peer(h.connectionState),
+      return { webrtcSessionId: sessionId(h.webrtcSessionId), connectionState: peer(h.connectionState),
         iceConnectionState: ice(h.iceConnectionState), lastHostEventAt: number(h.lastHostEventAt),
         captureSettings: counters(h.captureSettings, ['width','height','frameRate']), lastHostQuality: quality(h.lastHostQuality) };
     }),
