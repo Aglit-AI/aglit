@@ -155,6 +155,24 @@ function refreshExistingRegistration(userData, node = process.execPath) {
   writeRegistration(userData, file, node, {...extension, id}, true);
   return true;
 }
+// A mini computer guest has one Aglit owner. A Chrome registration left by
+// another Aglit install of this user (its own open-browser-use wrapper) is moved
+// aside so the owner can register. Any other registration is preserved.
+function replaceRetiredAglitRegistration(userData) {
+  if (process.platform !== 'darwin') return false;
+  const file = nativeManifest('chrome');
+  if (!fs.existsSync(file)) return false;
+  const existing = read(file);
+  const wrapper = path.join(fs.realpathSync(userData), 'open-browser-use', 'native-host');
+  if (existing.name !== HOST || typeof existing.path !== 'string' || !path.isAbsolute(existing.path) || existing.path === wrapper ||
+      path.basename(existing.path) !== 'native-host' || path.basename(path.dirname(existing.path)) !== 'open-browser-use') return false;
+  if (fs.existsSync(existing.path)) {
+    const st = fs.lstatSync(existing.path);
+    if (!st.isFile() || st.size > 8192 || !fs.readFileSync(existing.path, 'utf8').includes('open-browser-use-native-host.cjs')) return false;
+  }
+  fs.renameSync(file, file + '.retired-' + Date.now());
+  return true;
+}
 function writeRegistration(userData, file, node, extension, existingOnly = false) {
   const root = path.join(fs.realpathSync(userData), 'open-browser-use');
   if (!existingOnly) {
@@ -197,4 +215,4 @@ function writeRegistration(userData, file, node, extension, existingOnly = false
   }
   return extension.id;
 }
-module.exports = { nativeHost: HOST, browserProfileAccessErrorCode, inspect, register, refreshExistingRegistration, nativeManifest, resolveConnection: require('./open-browser-use-native-host.cjs').resolveConnection, resolveMacChromeBundle: require('./open-browser-use-native-host.cjs').resolveMacChromeBundle };
+module.exports = { nativeHost: HOST, browserProfileAccessErrorCode, inspect, register, refreshExistingRegistration, replaceRetiredAglitRegistration, nativeManifest, resolveConnection: require('./open-browser-use-native-host.cjs').resolveConnection, resolveMacChromeBundle: require('./open-browser-use-native-host.cjs').resolveMacChromeBundle };
