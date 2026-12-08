@@ -32,6 +32,7 @@ import { beginTopLoading } from '../ui/top-loading-bar';
 import { ModelAccountSetup, openModelAccountSetupDesktop } from '../chat/shared/ChatModelPicker';
 import { Dialog } from '../Dialog';
 import { Users } from 'lucide-react';
+import { buildBrowserHostedLoginUrl } from '../../hooks/useAuth';
 import { DialogTabs } from '../DialogTabs';
 import { useNativeLocalDeviceId } from '../../hooks/useNativeLocalDeviceId';
 import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
@@ -199,6 +200,7 @@ export function ManagementSettings({ view, pipelineProjectId, pipelineDeviceId, 
       };
       void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, current, viewSignal, { selected, select: selectTeam, connect: (id, name) => setEnrollingTeam({ id, name }),
         showTabs: setTeamTabs, focusActiveTab,
+        signIn: () => window.location.assign(buildBrowserHostedLoginUrl('google')),
         showDetail: (name, owner, ownership) => onTeamDetail?.(name === null ? null : { name, owner, ownership, back: () => selectTeam(null) }),
         connectionWarning: id => warningsRef.current.get(id),
         computerLabel: (deviceId, employeeName) =>

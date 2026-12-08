@@ -11,7 +11,7 @@ export function hasHumanAccountSession(c: Context): boolean {
 export function authorizeHumanTeamAction(c: Context): Response | undefined {
   if (!getTeamManagementActor(c) || !hasHumanAccountSession(c)) {
     return c.json({
-      error: 'Sign in on your own device to manage teams.',
+      error: 'Confirm it’s you to manage teams.',
       code: 'human_team_session_required',
     }, 403);
   }

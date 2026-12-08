@@ -3037,6 +3037,47 @@ paths:
           description: Invalid request or credential
         '401':
           description: Authentication required or ticket expired
+  /api/users/me/session/confirm:
+    post:
+      operationId: post_api_users_me_session_confirm
+      summary: Confirm it's the person before team management
+      description: A computer-shared or legacy session asks for passkey verification; once verified this browser receives its own human session. Accounts without a passkey get passkey_unavailable and sign in with their provider instead.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: This session is already a person's own sign-in
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [confirmed]
+                properties:
+                  confirmed: { type: boolean, const: true }
+        '428':
+          description: Verify the passkey, then complete the ticket to receive this browser's session.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [code, message, verificationUrl, ticket, expiresIn]
+                properties:
+                  code: { type: string, const: passkey_required }
+                  message: { type: string }
+                  verificationUrl: { type: string, format: uri }
+                  ticket: { type: string, description: One-time completion secret retained only by the originating app. }
+                  expiresIn: { type: integer, enum: [300, 600] }
+        '400': { description: Invalid request }
+        '401': { description: Sign in again }
+        '403': { description: An own account session is required }
+        '409': { description: No passkey; sign in with the provider instead }
   /api/users/me/passkeys/enroll:
     post:
       operationId: post_api_users_me_passkeys_enroll
@@ -3211,6 +3252,47 @@ paths:
           description: Invalid request or credential
         '401':
           description: Authentication required or ticket expired
+  /me/session/confirm:
+    post:
+      operationId: post_root_me_session_confirm
+      summary: Confirm it's the person before team management
+      description: A computer-shared or legacy session asks for passkey verification; once verified this browser receives its own human session. Accounts without a passkey get passkey_unavailable and sign in with their provider instead.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: This session is already a person's own sign-in
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [confirmed]
+                properties:
+                  confirmed: { type: boolean, const: true }
+        '428':
+          description: Verify the passkey, then complete the ticket to receive this browser's session.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [code, message, verificationUrl, ticket, expiresIn]
+                properties:
+                  code: { type: string, const: passkey_required }
+                  message: { type: string }
+                  verificationUrl: { type: string, format: uri }
+                  ticket: { type: string, description: One-time completion secret retained only by the originating app. }
+                  expiresIn: { type: integer, enum: [300, 600] }
+        '400': { description: Invalid request }
+        '401': { description: Sign in again }
+        '403': { description: An own account session is required }
+        '409': { description: No passkey; sign in with the provider instead }
   /me/passkeys/enroll:
     post:
       operationId: post_root_me_passkeys_enroll

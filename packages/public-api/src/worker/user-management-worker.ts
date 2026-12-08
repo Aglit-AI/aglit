@@ -4,7 +4,7 @@ import { isDeviceDirectoryInventory } from '@aglit-ai/types/device-registration'
 import type { NativeBuiltinContext } from '../auth/native-builtin-context';
 import { accountAuthProviders, AuthProviderError, type AccountAuthIdentity } from '../auth/provider-spi';
 import { deploymentPolicy, secureAuthUrl, selfHostedIdentityProvisioningAllowed, type DeploymentEnv } from '../auth/deployment';
-import { gatePasskeyLogin, handlePasskeyPublic, handlePasskeyAccount } from './passkey-routes';
+import { confirmHumanSession, gatePasskeyLogin, handlePasskeyPublic, handlePasskeyAccount } from './passkey-routes';
 import { accountPasskeyPolicy, accountSessionCutoff, listActiveAccountSessions, revokeOtherAccountSessions, updateAccountOAuthRefreshBinding, type SessionActivity } from '../services/passkey-service';
 import { summarizeClientEdgeLocation } from './remote-access/client-edge-location';
 import { EmailLoginError, requestEmailLoginChallengeCode, verifyEmailLoginChallengeCode, normalizeEmailAddress, isValidEmailLoginCode } from './email-login-shared';
@@ -3095,6 +3095,7 @@ app.post('/auth/passkeys/complete', handlePasskeyPublic);
 app.get('/me/passkeys', handlePasskeyAccount);
 app.post('/me/passkeys/enroll', handlePasskeyAccount);
 app.post('/me/passkeys/disable', handlePasskeyAccount);
+app.post('/me/session/confirm', confirmHumanSession);
 
 type TelemetryLogLevel = 'info' | 'warn' | 'error';
 
@@ -3611,7 +3612,6 @@ app.post('/create-with-oauth', async c => {
     const authService = c.get('authService');
     const userService = c.get('userService');
 
-    let verifiedMobileGoogleLogin = false;
     const verifyNative = async (): Promise<AccountAuthIdentity | Response> => {
     // Resolve user info based on provider
     let userEmail: string;
@@ -3793,12 +3793,6 @@ app.post('/create-with-oauth', async c => {
           );
         }
 
-        // An ID token obtained by refreshing a desktop/web grant is still
-        // reusable provider material. Only a distinct configured mobile client
-        // can provide management sign-in through the native ID-token flow.
-        verifiedMobileGoogleLogin = [c.env.GOOGLE_LOGIN_IOS_CLIENT_ID, c.env.GOOGLE_LOGIN_ANDROID_CLIENT_ID]
-          .some(clientId => !!clientId && clientId !== c.env.GOOGLE_LOGIN_CLIENT_ID &&
-            (googleUserInfo.loginAudience === clientId || googleUserInfo.loginAuthorizedParty === clientId));
         userEmail = googleUserInfo.email;
         verifiedEmail = googleUserInfo.verified_email === true;
         userId = googleUserInfo.id;
@@ -4591,17 +4585,13 @@ app.post('/create-with-oauth', async c => {
             : provider === 'microsoft'
               ? accessToken || user.microsoftAccessToken
               : accessToken || user.xAccessToken;
-    // A resource access token can preserve legacy app access, but only fresh
-    // provider sign-in can create a session with human management authority.
     const googleAccessTokenExchange = provider === 'google' && !usedNativeGoogleLoginIdentityToken &&
       Boolean(requestBody.accessToken);
-    const reusableGoogleProof = googleAccessTokenExchange ||
-      (usedNativeGoogleLoginIdentityToken && !verifiedMobileGoogleLogin);
-    const desktopCallback = Boolean(requestBody.redirectUri && URL.canParse(requestBody.redirectUri) &&
-      /^\/oauth\/(?:google|facebook|microsoft|x|apple)\/callback\/?$/.test(new URL(requestBody.redirectUri).pathname));
+    // A person's own provider sign-in is a human session. Only a computer's own sign-in
+    // (shared with the agents on it) and a native non-browser runtime are not.
     const computerId = c.env.__aglitNativeBuiltin?.computerId ?? requestBody.computerId;
     const principal: SessionPrincipal | undefined = computerId ? { computerId }
-      : reusableGoogleProof || desktopCallback || c.env.__aglitNativeBuiltin?.browserSession === false ? undefined : 'human';
+      : c.env.__aglitNativeBuiltin?.browserSession === false ? undefined : 'human';
     const session = await authService.createSession(user, { principal });
     const returnProviderTokens = !googleAccessTokenExchange && (!computerId ||
       (provider === 'google' && requestBody.connectGoogleWorkspace === true && Boolean(accessToken)));
@@ -5312,7 +5302,7 @@ app.get('/me', requireAuth, async c => {
     const userService = c.get('userService');
     const user = await userService.getUserByEmail(authenticatedUser.email);
     if (user && user.id === authenticatedUser.id) {
-      const session = await authService.createSession(user, { legacyOAuthExchange: true });
+      const session = await authService.createSession(user, { legacyOAuthExchange: true, principal: 'human' });
       c.header(
         'Set-Cookie',
         `${authService.getSessionCookieName()}=${authService.toSessionCookieValue(session)}; ${authService.getSecureCookieOptions({ secure: true, sameSite: 'Lax' })}`,

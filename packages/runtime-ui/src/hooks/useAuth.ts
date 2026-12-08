@@ -116,7 +116,7 @@ const browserPublicApiClient = () => {
  return createPublicApiClient({baseUrl:resolvePublicApiBaseUrl(),credentials:selected?'omit':'include',...(selected?{fetch:accountServerFetch(selected)}:{}),resolveHeaders:()=>selected?browserAccountServerHeaders(selected):getRemotePublicApiAuthHeaders()});
 };
 
-const buildBrowserHostedLoginUrl = (provider: BrowserLoginProvider): string => {
+export const buildBrowserHostedLoginUrl = (provider: BrowserLoginProvider): string => {
   const current = window.location;
   const hostname = current.hostname.trim().toLowerCase();
   const usesAccountWebsite =

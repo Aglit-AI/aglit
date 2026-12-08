@@ -840,6 +840,12 @@ export interface GeneratedPublicApiRoutes {
   "accessTokenExpiresAt"?: unknown;
 };
   };
+  '/users/me/session/confirm': {
+    input: Record<string, unknown>;
+    output: {
+  "confirmed": boolean;
+};
+  };
   '/users/me/sessions': {
     input: {};
     output: {
@@ -1152,6 +1158,12 @@ export interface GeneratedPublicApiRoutes {
   "accessToken"?: unknown;
   "refreshToken"?: unknown;
   "accessTokenExpiresAt"?: unknown;
+};
+  };
+  '/me/session/confirm': {
+    input: Record<string, unknown>;
+    output: {
+  "confirmed": boolean;
 };
   };
   '/me/sessions': {
@@ -2204,6 +2216,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: null,
   },
+  '/users/me/session/confirm': {
+    pathTemplate: '/users/me/session/confirm',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: [],
+  },
   '/users/me/sessions': {
     pathTemplate: '/users/me/sessions',
     method: 'GET',
@@ -2571,6 +2591,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'root',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/me/session/confirm': {
+    pathTemplate: '/me/session/confirm',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: [],
   },
   '/me/sessions': {
     pathTemplate: '/me/sessions',

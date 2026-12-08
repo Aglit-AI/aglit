@@ -1,4 +1,4 @@
-import { ACCOUNT_PASSKEY_WEB_ORIGINS } from '@aglit-ai/types';
+import { ACCOUNT_PASSKEY_WEB_ORIGINS, type User } from '@aglit-ai/types';
 import type { Context, Next } from 'hono';
 import { accountPasskeyId, accountPasskeyPolicy, passkeyRequest } from '../services/passkey-service';
 import type { AuthorizationService, AuthSession } from '../services/authorization-service';
@@ -133,4 +133,28 @@ export async function handlePasskeyAccount(c: Context) {
     version: session.passkeyVersion, sessionId: session.sessionId, generation: session.sessionGeneration,
   });
   return new Response(result.body, { status: result.status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+}
+
+/** "Confirm it's you": a computer-shared or legacy session cannot manage teams, because
+ * agents on that computer share it. A passkey proves the person; this browser then gets
+ * its own human session. Accounts without a passkey sign in with their provider instead. */
+export async function confirmHumanSession(c: Context) {
+  noStore(c);
+  const context = c.get('authContext');
+  const sessionToken = c.get('sessionId');
+  if (!sessionToken || context?.isImpersonating || context?.source !== 'session')
+    return c.json({ error: 'Sign in to your own account first.' }, 403);
+  if (!await parse(c, [])) return c.json({ error: 'Invalid request' }, 400);
+  const session = await auth(c).validateSession(sessionToken, { throwOnUnavailable: true });
+  if (!session) return c.json({ error: 'Sign in again.' }, 401);
+  if (session.principal === 'human') return c.json({ confirmed: true });
+  const policy = await accountPasskeyPolicy(c.env, session.email, session);
+  // Without a passkey the new session would be usable at once, so only a provider sign-in may follow.
+  if (!policy.enabled) return c.json({ error: 'Sign in with Google to confirm it’s you.', code: 'passkey_unavailable' }, 409);
+  const userService = c.get('userService') as { getUserByEmail(email: string): Promise<User | null> };
+  const user = await userService.getUserByEmail(session.email);
+  if (!user || user.id !== session.userId) return c.json({ error: 'Sign in again.' }, 401);
+  // Unusable until the passkey verifies: it carries no passkey version yet.
+  const human = await auth(c).createSession(user, { principal: 'human' });
+  return issue(c, human, { sessionId: auth(c).toSessionCookieValue(human), csrfToken: human.csrfToken }, 'login');
 }

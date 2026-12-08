@@ -37,6 +37,8 @@ export type TeamDialogTabs = {
 type TeamNavigation = {
   showTabs: (tabs: TeamDialogTabs | null) => void;
   showDetail?: (name: string | null, owner?: string, ownership?: TeamOwnershipPrompt) => void;
+  /** Provider sign-in for "Confirm it's you" when the account has no passkey. */
+  signIn?: () => void;
   focusActiveTab: () => void;
   selected: string | null;
   select: (id: string | null, name?: string) => void;
@@ -134,6 +136,54 @@ export async function teamManagementBrowser(management: typeof managementCompone
   });
   const counts = (team: Team) => team.members.filter(member => member.status === 'accepted').length + ' collaborators · ' + team.agents.length + ' employees';
   const ownerText = (team: Team) => { const owner = team.members.find(member => member.isOwner); return owner ? 'Owner: ' + (owner.isSelf ? 'You' : owner.email) : ''; };
+  // "Confirm it's you": a computer-shared session (agents use it too) proves the person with
+  // a passkey, and this browser gets its own human session. No passkey: provider sign-in.
+  const decode = (value: string) => Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  const encode = (value: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(value))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const post = async (path: string, body: unknown) => {
+    const csrf = document.cookie.split(';').map(value => value.trim()).find(value => value.startsWith('aglit_csrf_token='));
+    const headers = new Headers(authHeaders());
+    headers.set('Content-Type', 'application/json');
+    if (csrf) headers.set('X-AGLIT-CSRF', decodeURIComponent(csrf.slice(csrf.indexOf('=') + 1)));
+    const response = await fetchTeam(path, { method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify(body),
+      signal: AbortSignal.timeout(60000) });
+    return { status: response.status, data: await response.json().catch(() => ({})) as Record<string, any> };
+  };
+  const confirmIdentity = async () => {
+    const start = await post('/api/users/me/session/confirm', {});
+    if (start.status === 200) { await load(); return; }
+    if (start.status === 409 && start.data.code === 'passkey_unavailable') {
+      if (navigation?.signIn) { navigation.signIn(); return; }
+      throw Error(start.data.error || 'Sign in with Google to confirm it’s you.');
+    }
+    if (start.status !== 428 || typeof start.data.verificationUrl !== 'string' || typeof start.data.ticket !== 'string')
+      throw Error(start.data.error || 'Could not confirm it’s you. Try again.');
+    if (!window.isSecureContext || !navigator.credentials) throw Error('This browser does not support passkeys.');
+    const verification = new URL(start.data.verificationUrl);
+    const base = verification.pathname.replace(/page$/, ''), ticket = verification.hash.slice(1);
+    const options = await post(base + 'options', { ticket });
+    if (options.status !== 200) throw Error(options.data.error || 'Passkey verification is unavailable.');
+    const publicKey = options.data.options;
+    publicKey.challenge = decode(publicKey.challenge);
+    publicKey.allowCredentials = (publicKey.allowCredentials ?? []).map((entry: { id: string }) => ({ ...entry, id: decode(entry.id) }));
+    const credential = await navigator.credentials.get({ publicKey }) as PublicKeyCredential | null;
+    if (!credential) throw Error('Passkey verification was canceled.');
+    const assertion = credential.response as AuthenticatorAssertionResponse;
+    const verified = await post(base + 'verify', { ticket, credential: { id: credential.id, rawId: encode(credential.rawId), type: credential.type,
+      response: { clientDataJSON: encode(assertion.clientDataJSON), authenticatorData: encode(assertion.authenticatorData),
+        signature: encode(assertion.signature), userHandle: assertion.userHandle ? encode(assertion.userHandle) : null },
+      clientExtensionResults: credential.getClientExtensionResults(), authenticatorAttachment: credential.authenticatorAttachment } });
+    if (verified.status !== 200) throw Error(verified.data.error || 'Passkey verification failed.');
+    const completed = await post(base + 'complete', { ticket: start.data.ticket });
+    if (completed.status !== 200) throw Error(completed.data.error || 'Could not confirm it’s you. Try again.');
+    await load();
+  };
+  const confirmButton = () => {
+    const button = action('Confirm it’s you', confirmIdentity);
+    button.classList.add('primary', 'team-confirm-identity');
+    button.title = 'Use your passkey (Touch ID) or Google to manage teams in this browser';
+    return button;
+  };
   const respondToOwnership = async (team: Team, action: 'accept' | 'reject' | 'cancel') => {
     const pending = team.ownershipRequest;
     if (!pending) return;
@@ -541,7 +591,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         createButton.className = 'primary team-create';
         append(root, createButton);
       } else {
-        append(root, el('p', 'Sign in to Aglit on your own phone or computer to manage teams.', 'team-dialog-note'));
+        append(root, confirmButton());
       }
       append(root, search);
       if (snapshot.partial) { const warning = el('p', 'Some team policies could not be read. Refresh before making changes; missing teams do not mean nobody has access.'); warning.setAttribute('role', 'alert'); append(root, warning); }
@@ -605,6 +655,8 @@ export async function teamManagementBrowser(management: typeof managementCompone
     }
     if (!selectedTeam) { append(root, el('p', 'This team is unavailable or you no longer have access to it.')); return; }
     if (!navigation?.showDetail) append(root, ownerLine(selectedTeam, 'team-detail-owner', true));
+    if (!snapshot.humanSession && selectedTeam.members.some(member => member.isSelf && member.status === 'accepted' && member.role === 'team_admin'))
+      append(root, confirmButton());
     if (snapshot.partial) {
       const warning = el('p', 'Some team policies could not be read. Refresh before making changes; missing teams do not mean nobody has access.'); warning.setAttribute('role', 'alert'); append(root, warning);
     }
