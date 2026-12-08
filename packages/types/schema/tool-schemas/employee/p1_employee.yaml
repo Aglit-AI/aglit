@@ -6,6 +6,7 @@ p1_employee:
     Enrolled device-key signatures, encryption and runtime approvals remain enforced. No company package, reporting-line ACL, mirrored manager task or extra workspace setup is required. Local tasks stay on p1_task. When an existing local task lacks a required device or this computer is overloaded, use reassign_task after checking the destination devices and capacity; preserve its original task/history instead of creating replacement work.
   x_aglit_ai_autoexecute:
     - team_security_status
+    - admit_team_computer
     - list_pending_approvals
     - approve_pending_tool
     - reject_pending_tool
@@ -28,6 +29,7 @@ p1_employee:
       - $ref: ./team_security.yaml#/$defs/TeamSecurityStatusInput
       - $ref: ./team_security.yaml#/$defs/TeamSecurityApplyInput
       - $ref: ./team_security.yaml#/$defs/ApplyTeamInviteLinkInput
+      - $ref: ./team_security.yaml#/$defs/AdmitTeamComputerInput
       - $ref: ./team_setup.yaml#/$defs/CreateTeamInput
       - $ref: ./team_setup.yaml#/$defs/TeamTaskIdsInput
       - $ref: ./registration.yaml#/$defs/P1EmployeeRemoveRegistrationInput
@@ -64,6 +66,7 @@ p1_employee:
         team_security_status: ./team_security.yaml#/$defs/TeamSecurityStatusInput
         apply_team_security: ./team_security.yaml#/$defs/TeamSecurityApplyInput
         apply_team_invite_link: ./team_security.yaml#/$defs/ApplyTeamInviteLinkInput
+        admit_team_computer: ./team_security.yaml#/$defs/AdmitTeamComputerInput
         create_team: ./team_setup.yaml#/$defs/CreateTeamInput
         team_task_ids: ./team_setup.yaml#/$defs/TeamTaskIdsInput
         remove_registration: ./registration.yaml#/$defs/P1EmployeeRemoveRegistrationInput
@@ -98,6 +101,7 @@ p1_employee:
     oneOf:
       - $ref: ./team_security.yaml#/$defs/TeamSecurityOutput
       - $ref: ./team_security.yaml#/$defs/ApplyTeamInviteLinkOutput
+      - $ref: ./team_security.yaml#/$defs/AdmitTeamComputerOutput
       - $ref: ./team_setup.yaml#/$defs/CreateTeamOutput
       - $ref: ./team_setup.yaml#/$defs/TeamTaskIdsOutput
       - $ref: ./registration.yaml#/$defs/P1EmployeeRemoveRegistrationOutput

@@ -165,6 +165,27 @@ export class EmployeeTool extends BaseTool {
         return this.createErrorResult(error instanceof Error ? error.message : 'Invite link could not be saved.');
       }
     }
+    if (args.action === 'admit_team_computer') {
+      if (!validateGeneratedToolInput('p1_employee', args).ok || !context?.employeeId || context.employeeTaskDelegation ||
+          (await container.resolve(EmployeeManagementService).getInstalledEmployee()).id !== context.employeeId)
+        return this.createErrorResult('Original team computer and valid admission inputs required');
+      // Only the team's current administrator, through an authenticated encrypted session.
+      const { remoteClientRequestContext } = await import('../../../../remote/remote-client-request-context');
+      const { RemoteSessionService } = await import('../../../../remote/remote-session-service');
+      const sessionId = remoteClientRequestContext.getStore();
+      const email = sessionId ? container.resolve(RemoteSessionService).getAdmittedSessionEmail(sessionId) : undefined;
+      if (!email) return this.createErrorResult('Open this team computer from the Console as the team owner to admit a computer.');
+      try {
+        await container.resolve(RemoteAccessService).assertTeamSecurityAdministrator(args.team_id as string, email);
+        const { issueTeamAdmission } = await import('../../../../remote/team-admission');
+        const deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
+        return this.createSuccessResult(await issueTeamAdmission(container.resolve<FileStorageManager>('StorageManager'), deviceId, {
+          teamId: args.team_id as string, joinerDeviceId: args.device_id as string,
+          joinerFingerprint: args.public_key_fingerprint as string }));
+      } catch (error) {
+        return this.createErrorResult(error instanceof Error ? error.message : 'The computer could not be admitted.');
+      }
+    }
     if (args.action === 'team_security_status' || args.action === 'apply_team_security') {
       if (!validateGeneratedToolInput('p1_employee',args).ok || !context?.employeeId || context.employeeTaskDelegation ||
           (await container.resolve(EmployeeManagementService).getInstalledEmployee()).id !== context.employeeId)
