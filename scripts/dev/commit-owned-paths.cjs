@@ -81,6 +81,13 @@ function buildCandidate(git, root, opts, tip, base, gitDir) {
     const source = opts.content[file] ?? path.join(root, file);
     const disk = opts.content[file] ? diskState(git, path.dirname(source), path.basename(source)) : diskState(git, root, file);
     if (opts.content[file] && !disk) throw Error(`Selected content source does not exist: ${file}`);
+    // A --content source is usually a temporary copy without the executable bit.
+    // Keep the path's own mode (working tree, else tip) so publishing it does not
+    // drop +x from files such as packages/cli/bin/aglit.cjs.
+    if (opts.content[file] && (disk.mode === '100644' || disk.mode === '100755')) {
+      const own = diskState(git, root, file)?.mode ?? modeAt(git, tip, file);
+      if (own === '100644' || own === '100755') disk.mode = own;
+    }
     if (disk?.mode === 'other') { conflicts.push(`${file} (not a regular file)`); continue; }
     const mine = disk?.blob ?? null;
     const tipBlob = blobAt(git, tip, file);
