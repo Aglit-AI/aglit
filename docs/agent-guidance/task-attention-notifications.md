@@ -2,7 +2,7 @@
 > Readable guide: [Tasks](../../.aglit/wiki/product/tasks.md). This file remains the working note.
 
 
-The Tasks board counts one card per task in “Paused, blocked or in review.” That includes explicit pauses and waits, unfinished dependencies, tasks with recorded attention evidence or pending requests, and tasks marked ready for review. The Notifications bell counts undismissed actions for the signed-in viewer: pending requests, stopped chats with unfinished work, reviewable tasks from authorized computers, and team invitations. A task merely being paused, blocked, or marked ready for review does not by itself create a notification. The board column is a work-status total, not a count of things the viewer needs to act on.
+The Tasks board’s **Needs attention · Whole team** column counts one card per task under the current board filters: explicit pauses and waits, unfinished dependencies, tasks with recorded attention evidence or pending requests, and tasks ready for review. The bell’s **For You** count is the number of undismissed actions available to the signed-in viewer: pending requests, stopped chats with unfinished work, reviewable tasks from authorized computers, and team invitations. Chat items respect each chat’s notification audience. Use the Tasks board link in **For You** to reach team tasks without adding them to your personal queue or changing anyone’s approval rights.
 
 
 `p1_task attention` is a paginated read of tasks owned by the authenticated caller or its assigned direct reports in the installed device team. Delegated callers see only their exact employee task. Unknown inputs fail before reads or mutations. IDs, role claims and cursor contents never grant access.

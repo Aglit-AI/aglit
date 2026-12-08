@@ -17,10 +17,33 @@ func require(_ condition: Bool, _ error: EngineFailure = .input) throws {
 }
 func matches(_ value: String, _ pattern: String) -> Bool { value.range(of: pattern, options: .regularExpression) != nil }
 func digest(_ bytes: Data) -> String { SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined() }
-func emit(_ phase: String, _ code: EngineFailure? = nil) {
+// A detached (launch-v2) engine outlives the Desktop that started it, so its
+// stdout may be a closed pipe: write with POSIX write and ignore EPIPE.
+// Attached Desktop watchers on the control socket receive the same events.
+var engineWatchers: [Int32] = []
+var lastEnginePhase = "starting"
+func writeAll(_ fd: Int32, _ data: Data) -> Bool {
+    data.withUnsafeBytes { raw in
+        var offset = 0
+        while offset < raw.count {
+            let n = Darwin.write(fd,raw.baseAddress!.advanced(by:offset),raw.count - offset)
+            if n < 0 && errno == EINTR { continue }
+            if n <= 0 { return false }
+            offset += n
+        }
+        return true
+    }
+}
+func engineEvent(_ phase: String, _ code: EngineFailure? = nil) -> Data? {
     var value: [String: Any] = ["kind":"aglit-mac-store-engine-event-v1","phase":phase,"pid":getpid()]
     if let code { value["code"] = code.rawValue }
-    if let data = try? JSONSerialization.data(withJSONObject:value,options:[.sortedKeys]) { FileHandle.standardOutput.write(data + Data([10])) }
+    return (try? JSONSerialization.data(withJSONObject:value,options:[.sortedKeys])).map { $0 + Data([10]) }
+}
+func emit(_ phase: String, _ code: EngineFailure? = nil) {
+    guard let line = engineEvent(phase,code) else { return }
+    if phase != "view-ready" && phase != "view-unavailable" { lastEnginePhase = phase }
+    _ = writeAll(STDOUT_FILENO,line)
+    engineWatchers = engineWatchers.filter { fd in if writeAll(fd,line) { return true }; close(fd); return false }
 }
 // Recovery notes go to a private append-only log inside the VM directory.
 // stdout carries only the event contract and any stderr byte is a contract
@@ -247,6 +270,25 @@ func sameEngine(_ pid: pid_t) throws {
           let ours = (ownInfo as? [String:Any])?[kSecCodeInfoUnique as String] as? Data else { throw EngineFailure.context }
     try require(!ours.isEmpty && ours == theirs,.context)
 }
+/// A validly signed Production or Staging Aglit Desktop process (any version).
+/// A detached engine accepts its controller and relay parent by signature,
+/// because the Desktop that launched it may have quit, updated or relaunched.
+func validDesktop(_ pid: pid_t) -> Bool {
+#if AGLIT_LOCAL_DESKTOP_VM
+    return false
+#elseif AGLIT_DIRECT_DESKTOP_VM
+    var code: SecCode?
+    guard pid > 1, SecCodeCopyGuestWithAttributes(nil,[kSecGuestAttributePid:pid] as CFDictionary,[],&code) == errSecSuccess, let code,
+          let production = try? directDesktopRequirement(vmParentIdentifier), let staging = try? directDesktopRequirement("ai.aglit.desktop.staging") else { return false }
+    return SecCodeCheckValidity(code,[],production) == errSecSuccess || SecCodeCheckValidity(code,[],staging) == errSecSuccess
+#else
+    return false
+#endif
+}
+func unixAddress(_ name: String) -> sockaddr_un {
+    var value = sockaddr_un(); value.sun_family = sa_family_t(AF_UNIX); value.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+    withUnsafeMutableBytes(of:&value.sun_path) { $0.copyBytes(from:Array(name.utf8)+[0]) }; return value
+}
 func agentAddress() -> sockaddr_un {
     var value = sockaddr_un(); value.sun_family = sa_family_t(AF_UNIX); value.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
     withUnsafeMutableBytes(of:&value.sun_path) { $0.copyBytes(from:Array("agent.sock".utf8)+[0]) }; return value
@@ -306,7 +348,8 @@ func connectAgent(_ request: [String:String]) throws {
     var socketBefore = stat(); try require(lstat("agent.sock",&socketBefore) == 0 && socketBefore.st_mode & S_IFMT == S_IFSOCK && socketBefore.st_uid == getuid() && socketBefore.st_mode & 0o077 == 0,.custody)
     let fd = socket(AF_UNIX,SOCK_STREAM,0); try require(fd >= 0,.custody); defer { close(fd) }
     var address = agentAddress(); let result = withUnsafePointer(to:&address) { $0.withMemoryRebound(to:sockaddr.self,capacity:1) { Darwin.connect(fd,$0,socklen_t(MemoryLayout<sockaddr_un>.size)) } }
-    try require(result == 0 && peerPid(fd) == expected && processParent(expected) == getppid(),.context); try sameEngine(expected)
+    let engineParent = try processParent(expected)
+    try require(result == 0 && peerPid(fd) == expected && (engineParent == getppid() || engineParent == 1),.context); try sameEngine(expected)
     var info = stat(); try require(fstat(3,&info) == 0 && info.st_mode & S_IFMT == S_IFSOCK && peerPid(3) == getppid(),.context)
     var value = request; value.removeValue(forKey:"vmDirectory"); value.removeValue(forKey:"enginePid"); value["kind"] = "aglit-mac-store-agent-relay-v1"
     let bytes = try JSONSerialization.data(withJSONObject:value,options:[.sortedKeys]) + Data([10])
@@ -316,6 +359,34 @@ func connectAgent(_ request: [String:String]) throws {
     let admission = try JSONSerialization.data(withJSONObject:receipt,options:[.sortedKeys])
     try admission.withUnsafeBytes { try require(write(3,$0.baseAddress,admission.count) == admission.count,.custody) }; close(3)
     try relayStdio(fd,parent:getppid())
+}
+/// Desktop's attach channel to a detached engine. Node cannot bind or connect
+/// the long absolute socket path, so this short-lived copy of the same engine
+/// connects relatively and relays the control stream to its Desktop parent.
+func controlEngine(_ request: [String:String]) throws {
+    try parentContext(); let parent = getppid()
+    guard let expected = Int32(request["enginePid"]!), expected > 1, ["status","watch","view","suspend"].contains(request["action"]!) else { throw EngineFailure.input }
+    let directory = request["vmDirectory"]!
+    let root = try customerVmRoot()
+    try require(directory == root + "/" + request["vmId"]! && URL(fileURLWithPath:directory).resolvingSymlinksInPath().path == directory && FileManager.default.changeCurrentDirectoryPath(directory),.custody)
+    var socketInfo = stat(); try require(lstat("engine-control.sock",&socketInfo) == 0 && socketInfo.st_mode & S_IFMT == S_IFSOCK && socketInfo.st_uid == getuid() && socketInfo.st_mode & 0o077 == 0,.custody)
+    let fd = socket(AF_UNIX,SOCK_STREAM,0); try require(fd >= 0,.custody); defer { close(fd) }
+    var address = unixAddress("engine-control.sock"); let result = withUnsafePointer(to:&address) { $0.withMemoryRebound(to:sockaddr.self,capacity:1) { Darwin.connect(fd,$0,socklen_t(MemoryLayout<sockaddr_un>.size)) } }
+    try require(result == 0 && peerPid(fd) == expected,.context); try sameEngine(expected)
+    let bytes = try JSONSerialization.data(withJSONObject:["kind":"aglit-mac-store-engine-control-v2","nonce":request["nonce"]!,"action":request["action"]!],options:[.sortedKeys]) + Data([10])
+    try require(writeAll(fd,bytes),.custody)
+    // Relay engine events until the engine closes the stream, the Desktop
+    // closes stdin, or the Desktop exits. Nothing here can stop the VM.
+    var buffer = [UInt8](repeating:0,count:4096)
+    while getppid() == parent {
+        var waiting = [pollfd(fd:STDIN_FILENO,events:Int16(POLLIN),revents:0),pollfd(fd:fd,events:Int16(POLLIN),revents:0)]
+        let ready = poll(&waiting,2,500); if ready < 0 && errno == EINTR { continue }; try require(ready >= 0,.custody)
+        if waiting[0].revents != 0 { let n = read(STDIN_FILENO,&buffer,buffer.count); if n <= 0 { return } }
+        if waiting[1].revents != 0 {
+            let n = read(fd,&buffer,buffer.count); if n <= 0 { return }
+            try require(writeAll(STDOUT_FILENO,Data(buffer[0..<n])),.custody)
+        }
+    }
 }
 func verifyOAuthLibrary() throws {
     try parentContext()
@@ -565,8 +636,13 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
     var displayWindow: NSWindow?
     var listener: Int32 = -1; var listenerStamp: stat?; var listenerSource: DispatchSourceRead?; var signals: [DispatchSourceSignal] = []
     var configurationDigest = ""; var vmId = ""; var control = Data(); var parent: pid_t = 0; var parentTimer: Timer?
+    // launch-v2: the VM keeps running when its Desktop quits, updates or crashes.
+    // It stops only on an explicit control request, a guest shutdown or SIGTERM.
+    var detached = false; var controlListener: Int32 = -1; var controlStamp: stat?; var controlSource: DispatchSourceRead?
     func launch(_ request: [String:String]) throws {
-        try parentContext(); parent = getppid(); nonce = request["nonce"]!; directory = request["vmDirectory"]!; vmId = request["vmId"]!; configurationDigest = request["configurationSha256"]!
+        try parentContext(); parent = getppid(); nonce = request["nonce"]!; detached = request["kind"] == "aglit-mac-store-engine-launch-v2"
+        if detached { signal(SIGPIPE,SIG_IGN); try require(validDesktop(parent),.context) }
+        directory = request["vmDirectory"]!; vmId = request["vmId"]!; configurationDigest = request["configurationSha256"]!
         let root = try customerVmRoot()
         try require(directory == root + "/" + request["vmId"]! && URL(fileURLWithPath:directory).resolvingSymlinksInPath().path == directory,.custody)
         var info = stat(); try require(lstat(directory,&info) == 0 && info.st_mode & S_IFMT == S_IFDIR && info.st_uid == getuid() && info.st_mode & 0o077 == 0,.custody)
@@ -652,12 +728,12 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
             // The customer app owns presentation. This helper runs the VM headlessly.
             emit("running")
             self.parentTimer = Timer.scheduledTimer(withTimeInterval:1,repeats:true) { _ in
-                do { try config.unchanged(); try bootstrap.unchanged(); if getppid() != self.parent { self.suspend() } }
+                do { try config.unchanged(); try bootstrap.unchanged(); if !self.detached && getppid() != self.parent { self.suspend() } }
                 catch { emit("failed",.custody); self.suspend() }
             }
             self.observeControl()
             for code in [SIGTERM,SIGINT] { signal(code,SIG_IGN); let source = DispatchSource.makeSignalSource(signal:code,queue:.main); source.setEventHandler { self.suspend() }; source.resume(); self.signals.append(source) }
-            do { try self.startAgentListener() } catch { emit("failed",.custody) }
+            do { try self.startAgentListener(); if self.detached { try self.startControlListener() } } catch { emit("failed",.custody) }
         }
         let savedPath = directory + "/state.vzvmsave"
         // A suspend writes the saved state before committing state.json. If the
@@ -743,7 +819,8 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
             let client = accept(fd,nil,nil); if client < 0 { return }
             DispatchQueue.global().async {
                 do {
-                    let pid = try peerPid(client); try require(try processParent(pid) == self.parent,.context)
+                    let pid = try peerPid(client); let peerParent = try processParent(pid)
+                    try require(peerParent == self.parent || (self.detached && validDesktop(peerParent)),.context)
                     try sameEngine(pid)
                     let header = try frame(readFrame(client),keys:["kind","nonce","vmId","configurationSha256"])
                     try require(header["kind"] == "aglit-mac-store-agent-relay-v1" && header["nonce"] == self.nonce && header["vmId"] == self.vmId && header["configurationSha256"] == self.configurationDigest,.context)
@@ -761,7 +838,63 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
         }
         listenerSource = source; source.resume()
     }
+    func startControlListener() throws {
+        // cwd is this VM directory (startAgentListener). Attached Desktops send
+        // status, watch, view or suspend; each peer must be a signed Desktop.
+        var existing = stat()
+        if lstat("engine-control.sock",&existing) == 0 {
+            try require(existing.st_mode & S_IFMT == S_IFSOCK && existing.st_uid == getuid() && existing.st_mode & 0o077 == 0 && unlink("engine-control.sock") == 0,.custody)
+        } else { try require(errno == ENOENT,.custody) }
+        let fd = socket(AF_UNIX,SOCK_STREAM,0); try require(fd >= 0,.custody)
+        var address = unixAddress("engine-control.sock")
+        let result = withUnsafePointer(to:&address) { $0.withMemoryRebound(to:sockaddr.self,capacity:1) { Darwin.bind(fd,$0,socklen_t(MemoryLayout<sockaddr_un>.size)) } }
+        guard result == 0 && listen(fd,8) == 0 else { close(fd); throw EngineFailure.custody }
+        controlListener = fd
+        var saved = stat(); try require(lstat("engine-control.sock",&saved) == 0 && saved.st_mode & S_IFMT == S_IFSOCK && saved.st_uid == getuid(),.custody); controlStamp = saved
+        try require(fcntl(fd,F_SETFL,fcntl(fd,F_GETFL) | O_NONBLOCK) == 0,.custody)
+        let source = DispatchSource.makeReadSource(fileDescriptor:fd,queue:.main)
+        source.setCancelHandler { close(fd) }
+        source.setEventHandler {
+            guard self.controlListener == fd else { return }
+            let client = accept(fd,nil,nil); if client < 0 { return }
+            DispatchQueue.global().async {
+                do {
+                    // The peer is a --control copy of this exact engine started by a signed Desktop.
+                    let pid = try peerPid(client); try require(validDesktop(try processParent(pid)),.context); try sameEngine(pid)
+                    let request = try frame(readFrame(client),keys:["kind","nonce","action"])
+                    try require(request["kind"] == "aglit-mac-store-engine-control-v2" && request["nonce"] == self.nonce,.context)
+                    DispatchQueue.main.async { self.serveControl(client,request["action"]!) }
+                } catch { close(client) }
+            }
+        }
+        controlSource = source; source.resume()
+    }
+    func serveControl(_ client: Int32, _ action: String) {
+        guard controlListener >= 0, let status = engineEvent(lastEnginePhase) else { close(client); return }
+        switch action {
+        case "status": _ = writeAll(client,status); close(client)
+        case "watch":
+            guard writeAll(client,status), fcntl(client,F_SETFL,fcntl(client,F_GETFL) | O_NONBLOCK) == 0 else { close(client); return }
+            engineWatchers.append(client)
+        case "suspend": close(client); suspend()
+#if AGLIT_DIRECT_DESKTOP_VM
+        case "view":
+            close(client)
+            guard !suspending, vm?.state == .running, let window = displayWindow, NSApp.setActivationPolicy(.regular) else { emit("view-unavailable"); return }
+            window.title = "Aglit Mini Computer"; window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps:true)
+            emit(window.isVisible ? "view-ready" : "view-unavailable")
+#endif
+        default: close(client)
+        }
+    }
+    func closeControlListener() {
+        guard controlListener >= 0 else { return }; controlListener = -1; controlSource?.cancel(); controlSource = nil
+        var current = stat()
+        if let saved = controlStamp, lstat(directory + "/engine-control.sock",&current) == 0, current.st_dev == saved.st_dev, current.st_ino == saved.st_ino { unlink(directory + "/engine-control.sock") }
+        controlStamp = nil
+    }
     func closeListener() throws {
+        closeControlListener()
         guard listener >= 0 else { return }; listener = -1; listenerSource?.cancel(); listenerSource = nil
         guard let saved = listenerStamp else { throw EngineFailure.custody }
         var current = stat(); try require(lstat(directory + "/agent.sock",&current) == 0 && current.st_dev == saved.st_dev && current.st_ino == saved.st_ino && current.st_mode & S_IFMT == S_IFSOCK && current.st_uid == getuid() && unlink(directory + "/agent.sock") == 0,.custody)
@@ -771,7 +904,8 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
         FileHandle.standardInput.readabilityHandler = { file in
             let bytes = file.availableData
             DispatchQueue.main.async {
-                if bytes.isEmpty { file.readabilityHandler = nil; self.suspend(); return }
+                // A detached engine outlives the Desktop that launched it.
+                if bytes.isEmpty { file.readabilityHandler = nil; if !self.detached { self.suspend() }; return }
                 self.control.append(bytes)
                 if self.control.count > 8192 { file.readabilityHandler = nil; emit("refused",.input); return }
                 while let end = self.control.firstIndex(of:10) {
@@ -840,11 +974,16 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
                 try inspectDesktopVM(request); return
             }
 #endif
+            if CommandLine.arguments[1] == "--control" {
+                let request = try frame(input(),keys:["kind","nonce","vmId","vmDirectory","configurationSha256","enginePid","action"])
+                try require(request["kind"] == "aglit-mac-store-engine-control-request-v2" && matches(request["nonce"]!,"^[a-f0-9]{64}$") && matches(request["vmId"]!,"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"))
+                signal(SIGPIPE,SIG_IGN); try controlEngine(request); return
+            }
             let connecting = CommandLine.arguments[1] == "--connect"
             try require(connecting || CommandLine.arguments[1] == "--run")
             var keys: Set<String> = ["kind","nonce","vmId","vmDirectory","configurationSha256"]; if connecting { keys.insert("enginePid") }
             let request = try frame(input(),keys:keys)
-            try require(request["kind"] == (connecting ? "aglit-mac-store-engine-connect-v1" : "aglit-mac-store-engine-launch-v1") && matches(request["nonce"]!,"^[a-f0-9]{64}$") && matches(request["configurationSha256"]!,"^[a-f0-9]{64}$") && matches(request["vmId"]!,"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"))
+            try require((connecting ? request["kind"] == "aglit-mac-store-engine-connect-v1" : ["aglit-mac-store-engine-launch-v1","aglit-mac-store-engine-launch-v2"].contains(request["kind"])) && matches(request["nonce"]!,"^[a-f0-9]{64}$") && matches(request["configurationSha256"]!,"^[a-f0-9]{64}$") && matches(request["vmId"]!,"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"))
             if connecting { try connectAgent(request); return }
             let engine = Engine(); let app = NSApplication.shared; app.setActivationPolicy(.prohibited); app.delegate = engine
             try engine.launch(request); withExtendedLifetime(engine) { app.run() }

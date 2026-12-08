@@ -18,7 +18,7 @@ export const NewChatAttachmentChip = React.memo(function NewChatAttachmentChip({
   onRemove,
 }: NewChatAttachmentChipProps) {
   return (
-    <div className="inline-flex max-w-full items-center gap-2 rounded-xl border border-sky-200 bg-white px-2.5 py-1.5 text-xs text-neutral-950 shadow-sm">
+    <div className="inline-flex max-w-full items-center gap-2 rounded-xl border border-[var(--aglit-new-chat-hairline-strong)] bg-[var(--aglit-new-chat-attachment-surface,var(--aglit-color-surface))] px-2.5 py-1.5 text-xs text-[var(--aglit-color-text)] shadow-sm">
       {iconSrc ? (
         <img
           src={iconSrc}
@@ -39,7 +39,7 @@ export const NewChatAttachmentChip = React.memo(function NewChatAttachmentChip({
       <button
         type="button"
         onClick={onRemove}
-        className="rounded-full p-0.5 text-neutral-600 transition-colors hover:bg-neutral-100 hover:text-neutral-950"
+        className="rounded-full p-0.5 text-[var(--aglit-color-secondary)] transition-colors hover:bg-[var(--aglit-new-chat-focus)] hover:text-[var(--aglit-color-text)]"
         aria-label="Remove attachment"
       >
         <X size={10} />

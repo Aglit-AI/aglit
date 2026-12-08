@@ -94,8 +94,8 @@ export function ApprovalOversightLauncher({
       <button
         type="button"
         className="aglit-remote-header-icon-button relative shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
-        aria-label={actionCount ? `Notifications, ${actionCount} actions need attention` : 'Notifications'}
-        title={actionCount ? `Notifications: ${actionCount} actions need attention` : 'Notifications'}
+        aria-label={actionCount ? `Notifications for you, ${actionCount} pending actions` : 'Notifications for you'}
+        title={actionCount ? `For you: ${actionCount} pending actions` : 'Notifications for you'}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => {

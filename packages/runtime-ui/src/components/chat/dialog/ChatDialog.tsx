@@ -7083,7 +7083,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   ) : null, [canShowTaskReview, linkedTaskId, persistedTaskMetadata?.status, ratingTaskId, reviewRead, confirmedReviewRead,
     employeeId, effectiveRemoteDeviceId,
     setRatingTaskId, refreshReviewStatus, showError]);
-  const handoffHistory = useHandoffHistory(sessionForTimeline, OLDER_SESSION_HISTORY_PAGE_SIZE);
+  const handoffHistory = useHandoffHistory(sessionForTimeline, OLDER_SESSION_HISTORY_PAGE_SIZE, hasOlderHistory);
   const displayedTimeline = useMemo(() => handoffHistory.messages.length || handoffHistory.tools.length
     ? {
         ...sessionForTimeline,
@@ -7138,14 +7138,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         showExampleChipsInEmptyState
         compactSizing={useUniversalWindowedSizing}
         hasOlderHistory={hasOlderHistory || handoffHistory.hasOlder}
-        loadingOlderHistory={loadingOlderHistory || activeHistoryState?.reconnectingOlder || handoffHistory.loading}
-        olderHistoryLoadFailed={activeHistoryState?.olderLoadFailed || Boolean(handoffHistory.unavailable)}
-        olderHistoryUnavailable={handoffHistory.unavailable}
-        olderHistoryReconnectingTo={activeHistoryState?.reconnectingOlder
-          ? agent?.name || currentSession?.agentName || 'computer' : handoffHistory.reconnectingTo}
+        // This chat's own older pages come first; the previous owner's history
+        // drives the header only once they are exhausted, so one state shows.
+        loadingOlderHistory={hasOlderHistory
+          ? loadingOlderHistory || activeHistoryState?.reconnectingOlder === true
+          : handoffHistory.loading}
+        olderHistoryLoadFailed={hasOlderHistory
+          ? activeHistoryState?.olderLoadFailed === true
+          : Boolean(handoffHistory.unavailable)}
+        olderHistoryUnavailable={hasOlderHistory ? null : handoffHistory.unavailable}
+        olderHistoryReconnectingTo={hasOlderHistory
+          ? activeHistoryState?.reconnectingOlder ? agent?.name || currentSession?.agentName || 'computer' : null
+          : handoffHistory.reconnectingTo}
         skippedHistoryHandoffIds={handoffHistory.skippedHandoffIds}
         olderHistoryVersion={handoffHistory.version}
-        onSkipOlderHistory={handoffHistory.canSkip ? handoffHistory.skip : undefined}
+        onSkipOlderHistory={!hasOlderHistory && handoffHistory.canSkip ? handoffHistory.skip : undefined}
         onLoadOlderHistory={hasOlderHistory ? loadOlderHistory : handoffHistory.retry}
         onReadingHistoryChange={props.onReadingHistoryChange}
         taskActionCard={taskActionCard}

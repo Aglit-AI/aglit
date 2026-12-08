@@ -27,6 +27,11 @@ account and starts guided setup. If the terminal cannot find `aglit` after
 installation, open a new terminal. Aglit checks for updates automatically
 while Desktop is running.
 
+On Windows, if an older npm install says PowerShell has disabled scripts,
+use the explicit launcher to update (`aglit.cmd update`, `aglit-dev.cmd update`,
+or `aglit-staging.cmd update`). Once updated, run the same `.cmd` launcher with
+`status` once to repair the old shim. You do not need to change the execution policy.
+
 ### Set up or edit this computer
 
 ```sh

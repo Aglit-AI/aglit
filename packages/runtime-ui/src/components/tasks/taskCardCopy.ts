@@ -1,4 +1,4 @@
-type TaskCardCopy = { outcome: string; next: string };
+type TaskCardCopy = { outcome: string; next?: string };
 
 export function taskCardCopy(raw: string): TaskCardCopy | null {
   if (/has no verified route for the requested model/i.test(raw)) return {
@@ -15,7 +15,6 @@ export function taskCardCopy(raw: string): TaskCardCopy | null {
   };
   if (/^task reassignment$|^reassigning task:/i.test(raw.trim())) return {
     outcome: 'Moving to another computer. The task has not started there yet.',
-    next: 'Nothing needed from you',
   };
   if (/replied without completing the task/i.test(raw)) return {
     outcome: 'The employee stopped before finishing and did not say why.',
@@ -23,11 +22,9 @@ export function taskCardCopy(raw: string): TaskCardCopy | null {
   };
   if (/queued its chat and is awaiting assistant execution/i.test(raw)) return {
     outcome: 'In line, not started yet.',
-    next: 'Nothing needed from you',
   };
   if (/waiting on a durable wake-up|durable wait scheduled/i.test(raw)) return {
     outcome: 'Paused until the next automatic check.',
-    next: 'Nothing needed from you',
   };
   const commitUpdate = /^(?:commit +)?[a-f0-9]{7,40}(?=[:\s]|$)[\s:–—-]*([^\n]*)/i.exec(raw.trim());
   if (commitUpdate) {

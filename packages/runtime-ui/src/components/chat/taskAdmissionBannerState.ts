@@ -1,5 +1,30 @@
 import { hasFutureTaskRun } from '../tasks/taskTriggerActivity';
 
+export function getDurableWaitCardCopy(condition: Record<string, unknown>, reason: unknown) {
+  if (condition.type !== 'wait_until') return null;
+  const until = condition.until as { type?: string; at?: string } | undefined;
+  if (until?.type === 'user_reply') return null;
+
+  const label = typeof condition.label === 'string' ? condition.label.trim() : '';
+  const text = (typeof reason === 'string' && reason.trim()) || (label ? `Waiting on ${label}` : 'Waiting to resume');
+  const scheduledAt = until?.type === 'time' && until.at ? Date.parse(until.at) : NaN;
+  const deadline = typeof condition.deadline_at === 'number' ? condition.deadline_at : NaN;
+  const time = Number.isFinite(scheduledAt)
+    ? (Number.isFinite(deadline) ? Math.min(scheduledAt, deadline) : scheduledAt)
+    : deadline;
+  const date = new Date(time);
+  const localTime = Number.isFinite(date.getTime())
+    ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date)
+    : null;
+  const resumeLabel = Number.isFinite(scheduledAt) && localTime
+    ? `Scheduled to resume ${localTime}`
+    : localTime
+      ? `Resumes when ready, or by ${localTime}`
+      : 'Resumes when ready';
+
+  return { text, resumeLabel };
+}
+
 export type TaskAdmissionBannerState = {
   visible: boolean;
   title: string;

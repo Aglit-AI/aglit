@@ -31,7 +31,7 @@ import { privateAccountDeviceChannel } from '../remote/private-account-device-ch
 import type { CallToolResult } from '@aglit-ai/types';
 import { privateEmployeeRoster, executePrivateEmployeeTool, type PrivateEmployee } from './private-employee-tools';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
-import { readTaskReassignment, writeTaskReassignment, taskReassignmentPath, readTaskReassignmentConfig, taskReassignmentActivity, readReassignmentModel, type TaskReassignment,
+import { readTaskReassignment, writeTaskReassignment, taskReassignmentPath, readTaskReassignmentConfig, taskReassignmentActivity, readReassignmentModel, readReassignmentSourceModel, type TaskReassignment,
   SINGLE_STAGE_BYTES, STAGE_PART_BYTES, MAX_CHUNKED_SNAPSHOT_BYTES, updateTaskReassignmentSettlement, getTaskReassignmentHistory } from './task-reassignment-state';
 
 import { requireReassignmentProject, REASSIGNMENT_PROJECT_NOT_READY } from './task-reassignment-project';
@@ -358,7 +358,7 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
           task: { ...task, status: handedStatus }, sourceEmployeeId: current.sourceEmployeeId,
           sourceSessionId: current.sourceSessionId, reason: current.reason, history, todos,
           ...(current.project ? { project: current.project } : {}),
-          reassignmentHistory: [...earlierHandoffs, taskReassignmentActivity(current, Date.now())],
+          reassignmentHistory: [...earlierHandoffs, taskReassignmentActivity(current, Date.now(), readReassignmentSourceModel(source))],
           ...(sourceConfig.useModelProxy === undefined ? {} : { useModelProxy: sourceConfig.useModelProxy }),
           ...(current.modelSettings ? { modelSettings: current.modelSettings } : {}),
         })));

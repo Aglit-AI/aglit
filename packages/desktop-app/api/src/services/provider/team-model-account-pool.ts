@@ -1,4 +1,5 @@
 import { providerCatalogFolder } from './provider-catalog-folder';
+import { unavailableModelAccount } from './model-account-unavailable';
 import { createHash, createPublicKey } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
@@ -611,8 +612,12 @@ async function resolveTeamPoolConnection(deps: TeamPoolConnectionDependencies, n
           }, 5000);
           try {
             const localAccount = ref.deviceId === deviceId ? (await deps.local([ref.connectionId]))
-              .find(value => value.id === ref.connectionId && value.available && (value.accountRevision ?? value.id) === account.revision) : undefined;
+              .find(value => value.id === ref.connectionId && value.shareable !== false && (value.accountRevision ?? value.id) === account.revision) : undefined;
             if (ref.deviceId === deviceId && !localAccount) throw Error('Model account changed');
+            if (localAccount && !localAccount.available) {
+              clearInterval(timer);
+              return unavailableModelAccount(localAccount.quota);
+            }
             const result = await (localAccount?.dispatch ?? accounts.get(account.id)!.run)(payload, combined);
             return { response: result.response, release: async () => { clearInterval(timer); await result.release(); } };
           } catch (error) {

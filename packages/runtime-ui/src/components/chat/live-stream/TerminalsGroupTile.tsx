@@ -44,8 +44,8 @@ const formatAge = (stream: LiveStream, now: number): string | null => {
 };
 
 /**
- * One strip tile for all of a chat's terminals. It shows the newest terminal with a
- * count badge; choosing it opens a list of the chat's terminals to pick from. The
+ * One strip tile for all of a chat's terminals. It shows the newest terminal;
+ * choosing it opens a list of the chat's terminals to pick from. The
  * list floats above the page so it works the same whether the strip is compact or
  * expanded, and with mouse, trackpad, touch and keyboard.
  */
@@ -171,13 +171,6 @@ export function TerminalsGroupTile({
         onExpand={() => setOpen(value => !value)}
         onOpenAudit={onOpenAudit ? () => onOpenAudit(latest) : undefined}
       />
-      <span
-        aria-label={`${streams.length} terminals`}
-        className="aglit-terminals-count pointer-events-none absolute right-1.5 top-1.5 z-20 inline-flex h-6 min-w-6 items-center justify-center gap-1 rounded-full bg-slate-950/85 px-2 text-xs font-semibold text-slate-50 shadow ring-1 ring-white/15"
-      >
-        <SquareTerminal className="h-3.5 w-3.5" aria-hidden="true" />
-        {streams.length}
-      </span>
       {open && anchor
         ? createPortal(
             <div

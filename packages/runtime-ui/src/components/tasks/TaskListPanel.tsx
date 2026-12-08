@@ -429,7 +429,7 @@ export function TaskListPanel({
                   ) : null}
                   {!compactRows && blockedByTaskIds.length > 0 ? (
                     <div className="mt-2 truncate text-xs font-medium text-red-600">
-                      Paused until the tasks it depends on are finished. Nothing needed from you
+                      Paused until the tasks it depends on are finished.
                     </div>
                   ) : null}
                 </div>
