@@ -1208,16 +1208,22 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const config = readSessionConfig(sessionPath);
       const task = await taskService.resolveTaskBySessionId(sessionId);
       if (!task && !config?.taskId && !config?.taskRunId) return 'not_task';
-      if (!task || !config || config.taskId !== task.id || typeof config.taskRunId !== 'string' ||
+      if (!task || !config || config.taskId && config.taskId !== task.id ||
         config.employeeId && config.employeeId !== employeeId ||
         customerGuestConsoleReceipt(request) || getRestrictedTeamRole(request) ||
         !['active', 'paused'].includes(task.status)) return 'unavailable';
-      const run = await container.resolve(DurableTaskRuntimeStore).get(config.taskRunId);
-      if (!run || run.taskId !== task.id || run.sessionId !== sessionId) return 'unavailable';
+      // Many task chats never recorded taskRunId in their session config. The durable store
+      // knows which run owns this exact session; without one, continueTaskRun restores it.
+      const runtime = container.resolve(DurableTaskRuntimeStore);
+      const owns = (candidate: Awaited<ReturnType<typeof runtime.get>>) =>
+        candidate && candidate.taskId === task.id && candidate.sessionId === sessionId ? candidate : null;
+      const run = owns(typeof config.taskRunId === 'string' ? await runtime.get(config.taskRunId) : null) ??
+        owns(await runtime.getActiveBySessionId(sessionId)) ??
+        owns(await runtime.getResumableBySessionId(sessionId));
       const { TaskExecutionService, getConfiguredTaskEmployeeId } = await import('../services/task/task-execution-service');
       if (getConfiguredTaskEmployeeId(task) !== employeeId) return 'unavailable';
       const continued = await container.resolve(TaskExecutionService).continueTaskRun(task, {
-        runId: run.id,
+        ...(run ? { runId: run.id } : {}),
         sessionId,
         message,
         clientMessageId,

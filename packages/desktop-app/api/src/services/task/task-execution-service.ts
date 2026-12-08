@@ -320,6 +320,16 @@ const DEFAULT_TASK_TICK_STALE_TIMEOUT_MS = 2 * 60_000;
 // the intended parallel task slots without oversubscribing the model proxy. Explicit
 // environment overrides remain available for deliberate throttling/load tests.
 const DEFAULT_MAX_AUTOMATIC_TASK_FAILURE_RETRIES = 3;
+// A transient failure (network, model account pool or peer device restarting) says nothing about
+// the task. Retry it soon and keep retrying with backoff; it never counts toward the retry limit.
+const TRANSIENT_FAILURE_RETRY_BASE_DELAY_MS = 2 * 60_000;
+const TRANSIENT_FAILURE_RETRY_MAX_DELAY_MS = 60 * 60_000;
+// A task run whose provider turn ended with a reply while the task is still open is parked
+// waiting for a person. Nothing resumed it, so chats sat idle until someone typed. Continue it
+// automatically, backing off while successive continues make no todo progress.
+const AUTO_CONTINUE_BASE_DELAY_MS = 2 * 60_000;
+const AUTO_CONTINUE_MAX_DELAY_MS = 60 * 60_000;
+const AUTO_CONTINUE_EVENT_LOOKBACK_MS = 30 * 24 * 60 * 60_000;
 const MS_PER_MINUTE = 60_000;
 const CRON_FIELDS = 5;
 const DEFAULT_EMAIL_ROUTER_STARTUP_REPLAY_GRACE_MS = 30_000;
@@ -1683,6 +1693,11 @@ export class TaskExecutionService {
   private dependencyBlockedDurableRunIds = new Set<string>();
   private includeFailedDurableRecoveryCandidates = true;
   private readonly reconciledFailedDurableRunIds = new Set<string>();
+  /** Failed runs whose automatic retry is due later; re-inspected once it is due. */
+  private readonly deferredFailedDurableRunRetryAt = new Map<string, number>();
+  /** Recovery candidates whose task is not active must not fence newly due tasks. */
+  private inactiveTaskDurableRunIds = new Set<string>();
+  private autoContinuePending = false;
   private inactiveGenerationLogAt = 0;
   private lastVerifiedActiveGeneration: ActiveRuntimeGenerationIdentity | null = null;
   private liveTaskProcessSessionIds = new Set<string>();
@@ -2838,6 +2853,7 @@ export class TaskExecutionService {
           attempt: run.attempt,
         });
       }
+      let deferredFailedRetryAt: number | null = null;
       try {
         if (run.attempt === 0) continue;
         let task: Task | null = null;
@@ -2995,9 +3011,17 @@ export class TaskExecutionService {
           ) {
             if (latestRun.status === 'failed') {
               const retryAt = await this.getAutomaticFailureRetryAt(task, latestRun, new Date());
-              if (!retryAt || retryAt.getTime() > Date.now()) continue;
+              if (!retryAt) continue;
+              if (retryAt.getTime() > Date.now()) {
+                deferredFailedRetryAt = retryAt.getTime();
+                continue;
+              }
             }
-            if ((await readTaskProviderLimitCooldown()).active) continue;
+            const limitCooldown = await readTaskProviderLimitCooldown();
+            if (limitCooldown.active) {
+              deferredFailedRetryAt = Math.max(limitCooldown.untilMs, Date.now() + 60_000);
+              continue;
+            }
             const resumed = await this.durableRuntime.resume(run.id);
             appendTaskSchedulerDebugLog('durable_runtime.interrupted_run_requeued', {
               taskId: run.taskId,
@@ -3321,7 +3345,16 @@ export class TaskExecutionService {
           });
         }
       } finally {
-        if (run.state === 'failed') this.reconciledFailedDurableRunIds.add(run.id);
+        if (run.state === 'failed') {
+          // A retry that is not due yet stays a candidate. Retiring it here left transient
+          // failures unretried until the next app restart.
+          if (deferredFailedRetryAt !== null) {
+            this.deferredFailedDurableRunRetryAt.set(run.id, deferredFailedRetryAt);
+          } else {
+            this.deferredFailedDurableRunRetryAt.delete(run.id);
+            this.reconciledFailedDurableRunIds.add(run.id);
+          }
+        }
         const durationMs = Date.now() - runStartedAt;
         if (logRunTiming || durationMs >= 100) {
           appendTaskSchedulerDebugLog('durable_runtime.maintenance_run_finished', {
@@ -3359,6 +3392,7 @@ export class TaskExecutionService {
       this.includeFailedDurableRecoveryCandidates = false;
     }
     const runs: DurableTaskRun[] = [];
+    const inactiveTaskRunIds = new Set<string>();
     let inspectedFailedRun = false;
     for (const run of candidates) {
       // Historical reconciliation may read a large session. Inspect at most one
@@ -3366,6 +3400,7 @@ export class TaskExecutionService {
       // work resumed during this pass can enter the next live recovery snapshot.
       if (run.state === 'failed') {
         if (inspectedFailedRun || this.reconciledFailedDurableRunIds.has(run.id)) continue;
+        if ((this.deferredFailedDurableRunRetryAt.get(run.id) ?? 0) > Date.now()) continue;
         inspectedFailedRun = true;
       }
       const task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
@@ -3373,8 +3408,10 @@ export class TaskExecutionService {
         if (run.state === 'failed') this.reconciledFailedDurableRunIds.add(run.id);
         continue;
       }
+      if (task?.status !== 'active') inactiveTaskRunIds.add(run.id);
       runs.push(run);
     }
+    this.inactiveTaskDurableRunIds = inactiveTaskRunIds;
     return runs;
   }
 
@@ -3390,6 +3427,7 @@ export class TaskExecutionService {
         .filter(run =>
           run.state === 'waiting' &&
           !this.dependencyBlockedDurableRunIds.has(run.id) &&
+          !this.inactiveTaskDurableRunIds.has(run.id) &&
           this.getRecoveredProviderRetry(run.id, now).retryAt <= now
         )
         .map(run => run.priority)
@@ -3662,6 +3700,8 @@ export class TaskExecutionService {
     if (!(await this.canContinueAutomaticScheduling())) return false;
     await this.resumeSatisfiedWaits();
     if (this.disposed) return true;
+    await this.autoContinueParkedReplies();
+    if (this.disposed) return true;
     appendTaskSchedulerDebugLog('tick.schedule', { source });
     await this.scanDueTasks();
     return this.isSchedulerIdle();
@@ -3676,7 +3716,7 @@ export class TaskExecutionService {
       const nextRunAt = task.nextRunAt ? Date.parse(task.nextRunAt) : NaN;
       return Number.isFinite(nextRunAt) && nextRunAt <= horizon;
     });
-    const idle = activeRuns === 0 && !busyTask;
+    const idle = activeRuns === 0 && !busyTask && !this.autoContinuePending;
     appendRepeatedTaskSchedulerDebugLog('tick.idle', {
       idle,
       activeRuns,
@@ -4458,8 +4498,34 @@ export class TaskExecutionService {
 
     let continuationReservation: { release(): void } | undefined;
     let queuedForCapacity = false;
+    // The run this reply belongs to is being started by another owner (durable maintenance, or a
+    // runtime that has not taken the scheduler lease yet right after an update). Never launch
+    // through its identity, but keep the reply: persist it for that provider's next turn instead
+    // of refusing the operator with 409.
+    const queueForStartingOwner = async (): Promise<boolean> => {
+      const current = await this.durableRuntime.get(run.id);
+      if (
+        current?.taskId !== task.id ||
+        current.sessionId !== sessionId ||
+        !['waiting', 'starting', 'running'].includes(current.state)
+      ) {
+        return false;
+      }
+      activeRun = current;
+      queuedForCapacity = true;
+      appendTaskSchedulerDebugLog('task.continuation.queued_for_starting_owner', {
+        taskId: task.id,
+        runId: current.id,
+        sessionId,
+        state: current.state,
+        ownerId: current.ownerId,
+      });
+      return true;
+    };
     // A failed requeue may mean another owner won the lease. Never launch through its identity.
-    if (!providerAlive && activeRun.state !== 'waiting') return null;
+    if (!providerAlive && activeRun.state !== 'waiting' && !(await queueForStartingOwner())) {
+      return null;
+    }
     if (!providerAlive && activeRun.state === 'waiting') {
       const admission = reserveAutomaticProviderStart({
         source: 'task-scheduler',
@@ -4482,10 +4548,11 @@ export class TaskExecutionService {
           );
           if (!activeRun || activeRun.ownerId !== this.leaseOwnerId) {
             continuationReservation.release();
-            return null;
+            continuationReservation = undefined;
+            if (!(await queueForStartingOwner())) return null;
           }
         } catch (error) {
-          continuationReservation.release();
+          continuationReservation?.release();
           throw error;
         }
       }
@@ -6106,6 +6173,173 @@ export class TaskExecutionService {
     }
   }
 
+  /**
+   * A task run is parked (`run.paused_for_input`, reason `reply`) when its provider turn ends with
+   * a message while the task is still open. Typical after an app update: the recovered turn hits
+   * a restarting peer ("fetch failed", "Session not found", "Employee not found on this
+   * computer"), reports it and stops. That park has no wake condition, so the chat sat idle until a
+   * person typed. Continue each such run in the same task and session. A person's stop, pause,
+   * clarification or registered wait is never overridden: those leave the task paused, a wait
+   * condition or reason on the row, or a stopped/cancelled session.
+   */
+  private async autoContinueParkedReplies(): Promise<void> {
+    const now = Date.now();
+    let pending = false;
+    try {
+      const parked = (await this.durableRuntime.listCapacityRuns(500)).filter(
+        run => run.state === 'paused' && run.sessionId && !run.waitCondition && !run.waitReason
+      ).sort((left, right) => right.updatedAt - left.updatedAt);
+      if (parked.length === 0) {
+        this.autoContinuePending = false;
+        return;
+      }
+      const replyParks = new Map<string, number>();
+      // Earlier continues per run, oldest first. Durable, so backoff survives app updates.
+      const continues = new Map<string, string[]>();
+      for (const type of ['run.paused_for_input', 'run.auto_continued']) {
+        let afterSequence = 0;
+        for (let page = 0; page < 50; page += 1) {
+          const events = await this.durableRuntime.listRecentEvents({
+            type,
+            since: now - AUTO_CONTINUE_EVENT_LOOKBACK_MS,
+            afterSequence,
+          });
+          for (const event of events) {
+            afterSequence = Math.max(afterSequence, event.sequence);
+            if (type === 'run.auto_continued') {
+              const todos = event.payload?.openTodos;
+              continues.set(event.runId, [
+                ...(continues.get(event.runId) ?? []),
+                typeof todos === 'string' ? todos : '',
+              ]);
+            } else if (event.payload?.terminalReason === 'reply') {
+              replyParks.set(event.runId, Math.max(replyParks.get(event.runId) ?? 0, event.createdAt));
+            }
+          }
+          if (events.length < 100) break;
+        }
+      }
+      const residentSessions = new Set(
+        getResidentProviderInvocations()
+          .filter(
+            invocation =>
+              !(invocation.status === 'stopped' && invocation.awaitingUserMessage === true)
+          )
+          .map(invocation => invocation.sessionId)
+      );
+      for (const run of parked) {
+        if (!(await this.canContinueAutomaticScheduling())) return;
+        const sessionId = run.sessionId!;
+        // Only a park written by the reply handoff. It is recorded in the same pass that pauses
+        // the row, so it is never older than the row's last state change by more than a moment.
+        const parkedAt = replyParks.get(run.id);
+        if (parkedAt === undefined || parkedAt < run.updatedAt - 60_000) continue;
+        if (residentSessions.has(sessionId) || wasSessionUserCancelled(sessionId)) continue;
+        const task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
+        if (!task || task.status !== 'active' || isTaskSchedulingDisabled(task)) continue;
+        const employeeId = getConfiguredTaskEmployeeId(task);
+        if (!employeeId) continue;
+        const terminal = readSessionTerminalReason(sessionId, employeeId);
+        if (terminal === 'stopped' || terminal === 'cancelled') continue;
+        const sessionPath = employeeStoragePath(
+          PathManager.getUserDataPath(), employeeId, 'sessions', sessionId
+        );
+        const todos = readRecoveryTodos(sessionPath);
+        const openTodos = createHash('sha256').update(JSON.stringify(
+          todos.filter(todo => todo.status === 'pending' || todo.status === 'in_progress')
+            .map(todo => todo.content)
+        )).digest('hex').slice(0, 16);
+        // Consecutive continues that left the same todos open.
+        const earlier = continues.get(run.id) ?? [];
+        let repeats = 0;
+        while (repeats < earlier.length && earlier[earlier.length - 1 - repeats] === openTodos) {
+          repeats += 1;
+        }
+        const delay = Math.min(
+          AUTO_CONTINUE_MAX_DELAY_MS,
+          AUTO_CONTINUE_BASE_DELAY_MS * 2 ** Math.min(repeats, 10)
+        );
+        pending = true;
+        if (now - Math.max(run.updatedAt, parkedAt) < delay) continue;
+        if ((await readTaskProviderLimitCooldown()).active) continue;
+        // Same measured-capacity gate as durable maintenance: a saturated computer keeps the run
+        // parked for the next pass instead of launching past its provider capacity.
+        const admissionProbe = reserveAutomaticProviderStart({
+          source: 'stale-recovery',
+          reservationId: `task-scheduler:${run.id}:auto-continue-probe`,
+          sessionIds: [sessionId],
+          taskIds: [run.taskId],
+          priority: run.priority,
+          suppressRejectionLog: true,
+        });
+        if (!admissionProbe.accepted && admissionProbe.reason === 'max_concurrency') continue;
+        if (admissionProbe.accepted) admissionProbe.reservation.release();
+        const content = buildRecoveryResumePrompt({
+          taskLabel: task.ticketId ? `${task.ticketId} ${task.name ?? ''}`.trim() : task.name || task.id,
+          todos,
+          previousResumes: repeats,
+        });
+        const messageId = `auto-continue:${run.id}:${run.updatedAt}`;
+        let resumed: DurableTaskRun | null = null;
+        try {
+          resumed = await this.resumeTaskRun(task, run.id, {
+            deferTick: true,
+            automaticWait: {
+              run,
+              recordWake: async () => {
+                this.pendingUserMessageService.queue(sessionId, content, {
+                  source: 'pending_todo_automation',
+                  displayMessage: content,
+                  idempotencyKey: messageId,
+                });
+              },
+            },
+          });
+        } catch (error) {
+          appendTaskSchedulerDebugLog('task.auto_continue.deferred', {
+            taskId: task.id,
+            runId: run.id,
+            sessionId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          continue;
+        }
+        if (!resumed) continue;
+        await this.durableRuntime.appendEvent({
+          runId: run.id,
+          type: 'run.auto_continued',
+          idempotencyKey: messageId,
+          payload: { taskId: task.id, sessionId, repeats, parkedAt, openTodos },
+        });
+        appendTaskSchedulerDebugLog('task.auto_continue.resumed', {
+          taskId: task.id,
+          ticketId: task.ticketId,
+          runId: run.id,
+          sessionId,
+          repeats,
+          parkedForMs: now - parkedAt,
+        });
+        void this.runTaskNow(task.id, {
+          triggerSource: 'manual',
+          runtime: { runId: run.id, sessionId },
+        }).catch(error => {
+          appendTaskSchedulerDebugLog('task.auto_continue.launch_failed', {
+            taskId: task.id,
+            runId: run.id,
+            sessionId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+      }
+    } catch (error) {
+      appendRepeatedTaskSchedulerDebugLog('task.auto_continue.sweep_failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      this.autoContinuePending = pending;
+    }
+  }
+
   private async scanDueTasks(): Promise<void> {
     let tasks = this.scheduledTaskSnapshot;
     const snapshotAgeMs = Date.now() - this.scheduledTaskSnapshotAt;
@@ -7468,6 +7702,18 @@ export class TaskExecutionService {
     return (
       this.isProviderLimitFailure(run) ||
       text.includes('account pool is unavailable') ||
+      // The pool computer or the network is restarting, typically during an app update.
+      text.includes('account pool did not answer') ||
+      text.includes('account pool could not serve') ||
+      text.includes('has no verified route') ||
+      text.includes('selected model account is unavailable') ||
+      text.includes('fetch failed') ||
+      text.includes('aborted due to timeout') ||
+      text.includes('the operation was aborted') ||
+      text.includes('socket hang up') ||
+      text.includes('econnreset') ||
+      text.includes('econnrefused') ||
+      text.includes('etimedout') ||
       text.includes('502 bad gateway') ||
       text.includes('503 service unavailable') ||
       text.includes('504 gateway timeout')
@@ -7481,6 +7727,8 @@ export class TaskExecutionService {
       text.includes('marked stale after runtime recovery') ||
       text.includes('process was dead') ||
       text.includes('stopped unexpectedly') ||
+      text.includes('lost its provider session') ||
+      text.includes('stayed marked running after the provider session ended') ||
       // Durable recovery resumes the same run and chat session once the failure retry backoff
       // and the shared provider-limit cooldown have passed.
       this.isTransientProviderFailure(run)
@@ -7603,11 +7851,18 @@ export class TaskExecutionService {
     // restart and durable recovery cannot shorten it, or move it forward on every tick.
     const failedAtMs = Date.parse(failure.finishedAt ?? failure.startedAt ?? '');
     const existingMs = Date.parse(task.nextRunAt ?? '');
+    const retryDelayMs = this.isTransientProviderFailure(failure)
+      ? Math.min(
+          TRANSIENT_FAILURE_RETRY_MAX_DELAY_MS,
+          TRANSIENT_FAILURE_RETRY_BASE_DELAY_MS *
+            2 ** Math.min(10, await this.countEarlierTransientFailures(task, failure))
+        )
+      : DEFAULT_TASK_FAILURE_RETRY_DELAY_MS;
     const failureRetryMs = Number.isFinite(failedAtMs)
-      ? failedAtMs + DEFAULT_TASK_FAILURE_RETRY_DELAY_MS
+      ? failedAtMs + retryDelayMs
       : Number.isFinite(existingMs)
         ? existingMs
-        : now.getTime() + DEFAULT_TASK_FAILURE_RETRY_DELAY_MS;
+        : now.getTime() + retryDelayMs;
     const retryAt = new Date(
       Math.max(failureRetryMs, Number.isFinite(existingMs) ? existingMs : 0)
     );
@@ -7615,6 +7870,21 @@ export class TaskExecutionService {
       task, failure.id, { nextRunAt: retryAt.toISOString() }
     );
     return updated ? retryAt : null;
+  }
+
+  /** Consecutive transient failures of this task before `failure`, newest first. */
+  private async countEarlierTransientFailures(task: Task, failure: TaskRunDetail): Promise<number> {
+    let count = 0;
+    try {
+      for (const run of await this.taskService.listTaskRuns(task.id)) {
+        if (run.id === failure.id) continue;
+        if (run.status !== 'failed' || !this.isTransientProviderFailure(run)) break;
+        count += 1;
+      }
+    } catch {
+      // Backoff only; an unreadable history retries at the base delay.
+    }
+    return count;
   }
 
   /**
@@ -7672,6 +7942,12 @@ export class TaskExecutionService {
     const maxRetries = this.getMaxAutomaticTaskFailureRetries();
     if (maxRetries <= 0) {
       return { hold: true, reason: 'automatic_retries_disabled' };
+    }
+    // Holding a transient failure paused the task for good once the pool or network stayed
+    // down across three attempts (for example while several computers update together). Its
+    // retry backs off instead.
+    if (currentFailure && this.isTransientProviderFailure(currentFailure)) {
+      return { hold: false };
     }
 
     let consecutiveFailures =
@@ -8533,7 +8809,9 @@ export class TaskExecutionService {
           await this.durableRuntime.appendEvent({
             runId: durableRun.id,
             type: 'run.paused_for_input',
-            idempotencyKey: `${durableRun.id}:paused-for-reply:${terminalReason.type === 'handoff' ? (terminalReason.timestamp ?? 'handoff') : 'final-message'}`,
+            // One event per park: an automatically continued run can park again on a later
+            // final message, and the continue sweep keys off this event.
+            idempotencyKey: `${durableRun.id}:paused-for-reply:${terminalReason.type === 'handoff' ? (terminalReason.timestamp ?? 'handoff') : 'final-message'}:${durableRun.updatedAt}`,
             payload: {
               taskId: task.id,
               sessionId: durableRun.sessionId,
