@@ -7,6 +7,7 @@ export type PendingRemoteNewChatLaunch = {
   employeeId: string | null;
   deviceId?: string | null;
   accountScopeKey?: string | null;
+  projectId?: string;
   message: string;
   attachments?: SendMessageAttachmentInput[] | null;
   clientMessageId: string | null;

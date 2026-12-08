@@ -3,8 +3,8 @@ import { isVisibleProjectDirectory, isVisibleRegisteredProject, projectName } fr
 import { useProjectEmployeeIdentity } from './useProjectEmployeeIdentity';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { p1_systemTools } from '../../../generated/tool-client';
-import { readNativeLocalDeviceId } from '../../../hooks/useNativeLocalDeviceId';
 import { useWebChatDockStore } from '../../../stores/webChatDockStore';
+import { newChatProjectSavedEvent, readNewChatProjectPreference } from './newChatProjectPreference';
 import { clearProjectConfirmation, projectConfirmationChallenge, setProjectConfirmation } from './ProjectConfirmation';
 
 const key = (scope: string) => `aglit.new-chat.project:${scope}`;
@@ -114,6 +114,8 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
   const identity = JSON.stringify([scope, employeeId, deviceId, teamId, reviewOnly]);
   const activeIdentity = useRef(identity);
   activeIdentity.current = identity;
+  const manualIdentity = useRef<string | null>(null);
+  const fallbackProject = useRef<string | undefined>(undefined);
   const path = selection.scope === scope ? selection.path : null;
   const projects = selection.scope === scope ? selection.projects : [];
 
@@ -177,7 +179,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
       const request = ++latestLoad;
       const version = revision.current;
       try {
-        const preferenceDevice = deviceId ?? (readLastUsedProject(account) ? readNativeLocalDeviceId() : null);
+        const preference = !reviewOnly && account ? readNewChatProjectPreference(account, employeeId) : null;
         const result = await p1_systemTools.system({action: 'get_team_projects', employee_id: employeeId, ...(teamId ? {team_id: teamId} : {})}, 'Load synced projects from Console',
           {employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false});
         if (!current || request !== latestLoad || version !== revision.current || activeIdentity.current !== identity) return;
@@ -191,15 +193,15 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
           // choice. The next authoritative catalog confirms or replaces it.
           if (catalog.current.scope !== scope || !catalog.current.projects.length) catalog.current = {scope, projects: shared};
           const known = catalog.current.projects;
-          const lastUsedDevice = await preferenceDevice;
+          const lastUsed = await preference;
           if (!current || request !== latestLoad || version !== revision.current || activeIdentity.current !== identity) return;
-          const lastUsed = lastUsedDevice ? readLastUsedProject(account, lastUsedDevice) : undefined;
+          if (!reviewOnly && manualIdentity.current === identity) return;
           const kept = known.find(project => saved.id ? project.id === saved.id
             : !!saved.path && (pathKey(project.path) === pathKey(saved.path) || project.mountedPath === saved.path))
-            ?? (lastUsed ? known.find(project => lastUsed.projectId ? project.id === lastUsed.projectId
-              : pathKey(project.path) === pathKey(lastUsed.path) || project.mountedPath === lastUsed.path) : undefined);
+            ?? known.find(project => project.id === lastUsed?.employeeProjectId)
+            ?? known.find(project => project.id === lastUsed?.overallProjectId);
           const keptPath = kept ? kept.mountedPath ?? (kept.requires_mount ? null : kept.path)
-            : saved.path ?? (lastUsed && isVisibleProjectDirectory(lastUsed.path) ? lastUsed.path : null);
+            : saved.path;
           setSelection(previous => previous.scope === scope && (previous.path || previous.label) ? previous
             : {scope, path: keptPath, label: kept?.name ?? (keptPath ? projectName(keptPath) : undefined), projects: readProjects(scope)});
           setFailure({scope, error: kept || keptPath ? '' : 'Projects are temporarily unavailable. Retry when sync reconnects.'});
@@ -209,18 +211,20 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         setSelection(previous => previous.scope === scope
           ? {...previous, projects: recentProjects(null, shared, readProjects(scope), true)}
           : {scope, path: null, projects: recentProjects(null, shared, readProjects(scope), true)});
+        if (!reviewOnly && manualIdentity.current === identity) return;
         setFailure({scope, error:''});
         const local = saved.path, rememberedId = saved.id;
         const remembered = shared.find(project => project.enabled && (rememberedId ? project.id === rememberedId : !!local &&
           (pathKey(project.path) === pathKey(local) || project.mountedPath === local)));
-        const preferenceDeviceId = await preferenceDevice;
-        const lastUsed = !remembered && preferenceDeviceId ? readLastUsedProject(account, preferenceDeviceId) : undefined;
-        const preferred = lastUsed ? shared.find(project => project.enabled && isVisibleRegisteredProject(project) &&
-          (lastUsed.projectId ? project.id === lastUsed.projectId
-            : pathKey(project.path) === pathKey(lastUsed.path) || project.mountedPath === lastUsed.path)) : undefined;
+        const lastUsed = await preference;
+        const available = shared.filter(project => !refusedRestores.current.has(JSON.stringify([identity, project.id])));
+        const preferred = [lastUsed?.employeeProjectId, lastUsed?.overallProjectId].map(projectId =>
+          available.find(project => project.id === projectId)).find(Boolean);
         if (!current || request !== latestLoad || version !== revision.current || activeIdentity.current !== identity) return;
-        const selected = (remembered ?? preferred)?.path ?? defaultProject(shared, readProjects(scope))?.path ?? null;
-        const project = shared.find(item => item.enabled && item.path === selected);
+        const restored = reviewOnly ? remembered : preferred;
+        const project = restored ?? defaultProject(reviewOnly ? shared : available, reviewOnly ? readProjects(scope) : []);
+        const selected = project?.path ?? null;
+        fallbackProject.current = restored ? undefined : project?.id;
         if (!reviewOnly && project?.requires_mount) {
           const restoreKey = JSON.stringify([identity, project.id]);
           if (refusedRestores.current.has(restoreKey)) {
@@ -241,10 +245,12 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
             catch (error) { failure = error; if (projectConfirmationChallenge(error)) break; }
           }
           if (failure) {
-            refusedRestores.current.add(restoreKey);
             if (live()) {
+              refusedRestores.current.add(restoreKey);
               setSelection({scope, path:null, projects:shared.map(item => item.path)});
-              setFailure({scope, error:offerConfirmation(project, failure) ?? (failure instanceof Error ? failure.message : 'The synced project is unavailable. Check that its source computer is online, then select it again.')});
+              const confirmation = offerConfirmation(project, failure);
+              setFailure({scope, error:confirmation ?? (failure instanceof Error ? failure.message : 'The synced project is unavailable. Check that its source computer is online, then select it again.')});
+              if (!confirmation && available.length > 1) setRefresh(value => value + 1);
             }
           }
         } else {
@@ -267,10 +273,11 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     const focus = () => { void reload(); };
     const visibility = () => { if (document.visibilityState !== 'hidden') void reload(); };
     window.addEventListener('focus', focus);
+    window.addEventListener(newChatProjectSavedEvent, focus);
     window.addEventListener('aglit-projects-changed',focus);
     document.addEventListener('visibilitychange', visibility);
     window.addEventListener('aglitMobileAppStateChange', visibility);
-    return () => { current = false; unsubscribe(); window.removeEventListener('focus', focus); window.removeEventListener('aglit-projects-changed',focus); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('aglitMobileAppStateChange', visibility); };
+    return () => { current = false; unsubscribe(); window.removeEventListener('focus', focus); window.removeEventListener(newChatProjectSavedEvent, focus); window.removeEventListener('aglit-projects-changed',focus); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('aglitMobileAppStateChange', visibility); };
   }, [scope, employeeId, deviceId, teamId, identity, persist, refresh, openShared, offerConfirmation, reviewOnly, account]);
 
   const register = useCallback((next: string, version: number) => {
@@ -312,45 +319,40 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     const project = catalog.current.scope === scope ? catalog.current.projects.find(item => item.path === next || item.mountedPath === next) : undefined;
     if (!isVisibleProjectDirectory(next) && (!project?.enabled || !isVisibleRegisteredProject(project))) return;
     const version = ++revision.current;
-    const rememberSelection = async () => {
-      if (!account) return;
-      const preferenceDevice = deviceId ?? await readNativeLocalDeviceId();
-      if (preferenceDevice && activeIdentity.current === identity && revision.current === version)
-        rememberLastUsedProject(account, preferenceDevice, next, project?.id);
-    };
+    manualIdentity.current = identity;
+    fallbackProject.current = undefined;
     pending.current = null;
     clearProjectConfirmation();
     if (!reviewOnly && project?.requires_mount) {
       setSelection({scope, path:null, label:project.name, projects:readProjects(scope)});
       setFailure({scope, error:''});
       refusedRestores.current.delete(JSON.stringify([identity, project.id]));
-      void openShared(project, version).then(rememberSelection).catch(error => {
+      void openShared(project, version).catch(error => {
         if (activeIdentity.current === identity && revision.current === version)
           setFailure({scope, error:offerConfirmation(project, error) ?? (error instanceof Error ? error.message : 'The shared project is unavailable.')});
       });
       return;
     }
-    void rememberSelection();
     persist(next, [next, ...readProjects(scope).filter(path => pathKey(path) !== pathKey(next))].slice(0, 20));
     setFailure({scope, error: ''});
     if (catalog.current.scope !== scope || !catalog.current.projects.some(project => pathKey(project.path) === pathKey(next))) register(next, version);
-  }, [scope, persist, register, identity, openShared, offerConfirmation, account, deviceId, reviewOnly]);
+  }, [scope, persist, register, identity, openShared, offerConfirmation, reviewOnly]);
   const clearDraftProject = useCallback(() => {
     if (reviewOnly || activeIdentity.current !== identity) return;
     revision.current++;
     pending.current = null;
+    manualIdentity.current = null;
+    fallbackProject.current = undefined;
     rememberedChoice.current = readChoice(scope, false);
-    // The next draft returns to the default project instead of starting without one.
-    const fallback = catalog.current.scope === scope ? defaultProject(catalog.current.projects, readProjects(scope)) : undefined;
-    const next = fallback ? fallback.mountedPath ?? (fallback.requires_mount ? null : fallback.path) : null;
-    setSelection(current => ({scope, path: next, label: fallback?.name, projects: current.scope === scope ? current.projects : readProjects(scope)}));
+    setSelection(current => ({scope, path: null, projects: current.scope === scope ? current.projects : readProjects(scope)}));
     setFailure({scope, error: ''});
-    if (fallback && !next) setRefresh(value => value + 1);
+    setRefresh(value => value + 1);
   }, [scope, identity, reviewOnly]);
   const label = selection.scope === scope ? selection.label : undefined;
   const project = path && catalog.current.scope === scope ? catalog.current.projects.find(project => project.enabled &&
     (pathKey(project.path) === pathKey(path) || project.mountedPath === path)) : undefined;
   const source = project?.source_device_id && project.source_employee_id
     ? {device_id:project.source_device_id, employee_id:project.source_employee_id} : undefined;
-  return [path, select, projects, failure.scope === scope ? failure.error : '', label, clearDraftProject, project?.id, source] as const;
+  const projectIdToRemember = project?.id === fallbackProject.current ? undefined : project?.id;
+  return [path, select, projects, failure.scope === scope ? failure.error : '', label, clearDraftProject, project?.id, source, projectIdToRemember] as const;
 }

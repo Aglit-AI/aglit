@@ -21,6 +21,21 @@ import {
 
 /** Private namespace RPC wrapper over the original state, with no public route. */
 export class TeamAccessDurableObject extends DurableObject {
+  async readNewChatProject(employeeId: string) {
+    const entries = await this.ctx.storage.get<string>(['new-chat:overall', `new-chat:employee:${employeeId}`]);
+    return {
+      overallProjectId: entries.get('new-chat:overall') ?? null,
+      employeeProjectId: entries.get(`new-chat:employee:${employeeId}`) ?? null,
+    };
+  }
+
+  async saveNewChatProject(employeeId: string, projectId: string) {
+    await this.ctx.storage.put({
+      'new-chat:overall': projectId,
+      [`new-chat:employee:${employeeId}`]: projectId,
+    });
+  }
+
   private readonly accountDirectory = new AccountTeamDirectory(this.ctx as unknown as ConstructorParameters<typeof AccountTeamDirectory>[0]);
   async directory(
     operation: TeamDirectoryOperation | TransferDirectoryOperation | EnrollmentTransferOperation

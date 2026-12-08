@@ -1,4 +1,6 @@
 import { type PendingAttachmentState, useAttachmentStore } from '../stores/attachmentStore';
+import { confirmNewChatProjectUse } from '../components/chat/new-chat/newChatProjectPreference';
+import type { getRuntimeAPI } from '../api/runtime-api';
 import {
   type PendingRemoteNewChatLaunch,
   useRemoteNewChatLaunchStore,
@@ -6,13 +8,17 @@ import {
 
 export const dispatchRemoteNewChatLaunch = async (
   launch: PendingRemoteNewChatLaunch,
-  send: () => Promise<{ success: boolean }>
+  send: () => Promise<{ success: boolean; sessionId?: string }>,
+  runtime: Pick<ReturnType<typeof getRuntimeAPI>, 'getChat'>
 ): Promise<void> => {
   const store = useRemoteNewChatLaunchStore.getState();
   store.setPendingLaunch(launch);
   try {
     const result = await send();
     if (!result?.success) throw new Error('Failed to persist the new chat message');
+    if (store.peekLaunch(launch.sessionId)) {
+      void confirmNewChatProjectUse(launch, runtime, result.sessionId ?? launch.sessionId);
+    }
     store.clearLaunch(launch.sessionId);
   } catch (error) {
     // A stop or expiry while in flight must not resurrect the launch.
