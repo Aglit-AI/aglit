@@ -53,6 +53,7 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   }
   private live(){this.deps.assertRuntime();if(this.closed||this.cancellation.signal.aborted||!isAdmittedMacVmRuntime(this.admission))throw denied()}
   inspectDesktop(){this.live();return this.consumer.inspectDesktop();}
+  hasSavedRunningState(){this.live();return this.consumer.hasSavedRunningState();}
   private sourceDevelopment(){return this.deps.sourceDevelopment&&getMacDevelopmentSourceCapability()?this.deps.sourceDevelopment:undefined}
   private async record(){this.live();const record=await this.consumer.current();if(!record||record.state!=='enrolled')throw denied();return record}
   private async archiveRoot(slot?:'repair'){
