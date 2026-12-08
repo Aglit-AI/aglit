@@ -5,7 +5,9 @@ export function hasHumanAccountSession(c: Context): boolean {
   const auth = c.get('authContext') as {
     source?: string; principal?: SessionPrincipal; isImpersonating?: boolean;
   } | undefined;
-  return auth?.source === 'session' && auth.principal === 'human' && auth.isImpersonating === false;
+  // A signed-in person is enough. Only a computer's own session, which the agents on that
+  // computer share, must confirm; older person sessions carry no principal at all.
+  return auth?.source === 'session' && typeof auth.principal !== 'object' && auth.isImpersonating === false;
 }
 
 export function authorizeHumanTeamAction(c: Context): Response | undefined {
