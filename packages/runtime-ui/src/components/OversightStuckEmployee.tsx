@@ -142,11 +142,6 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend, o
     <div data-swipe-ignore className={notificationMessageClass}>
       <p>Stopped with {row.openTodoCount} {row.openTodoCount === 1 ? 'step' : 'steps'} unfinished.</p>
       <p>{statusCopy?.outcome ?? 'The employee stopped before finishing; this card does not have a clear reason.'}</p>
-      {latestReply && <details>
-        <summary className="cursor-pointer">Details</summary>
-        <p className="whitespace-pre-wrap break-words">{latestReply}</p>
-        {row.lastReplyTruncated && <p>Open the task chat to read the full reply.</p>}
-      </details>}
       {preview}
       <p>{statusCopy?.next ?? 'You need to: press Resume on the task card, or send instructions from this notification.'}</p>
     </div>
