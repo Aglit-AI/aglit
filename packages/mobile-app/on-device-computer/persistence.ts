@@ -68,15 +68,9 @@ function nativeSnapshot(root: string, kind: MissingSnapshotKind | 'previews' | '
 const identityState = retainMobileRuntimeState('computer-identity-writes:v1', () => ({
   pending: Promise.resolve() as Promise<unknown>,
 }));
-/** Serialize first-open/key upgrades so concurrent callers retain one employee UUID. */
+/** Serialize first-open writes so concurrent callers retain one employee UUID. */
 function employeeIdentity(readValue: (key: string) => Promise<string | null>, writeValue: (key: string, value: string | null) => Promise<void>): Promise<string> {
   const pending = identityState.pending.catch(() => undefined).then(async () => {
-  const previous = await readValue('agent_id');
-  if (previous) {
-    await writeValue('employee_id', previous);
-    await writeValue('agent_id', null);
-    return previous;
-  }
   const saved = await readValue('employee_id');
   if (saved) return saved;
   const created = Crypto.randomUUID();
@@ -223,13 +217,10 @@ export async function openNativeSessionPersistence(computer?: LocalComputerRef, 
       sessions.load() as Promise<import('./sessionStore').NativeSessionSnapshot | null>, readValue('device_id')]);
     employeeId = identity; preloaded = { snapshot: saved };
     if (saved?.version === 1 && Array.isArray(saved.sessions) && saved.sessions.length > 0 && saved.sessions.length <= 100) {
-      const owners = new Set(saved.sessions.map(entry => {
-        const conversation = entry.conversation as typeof entry.conversation & {agentId?: string};
-        return conversation?.employeeId ?? conversation?.agentId;
-      }));
+      const owners = new Set(saved.sessions.map(entry => entry?.conversation?.employeeId));
       const original = owners.size === 1 ? [...owners][0] : undefined;
       if (original && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(original) &&
-          saved.sessions.every(entry => entry.conversation?.sessionContext?.deviceId === originalDeviceId) && original !== employeeId) {
+          saved.sessions.every(({ conversation }) => conversation && !('agentId' in conversation) && conversation.sessionContext?.deviceId === originalDeviceId) && original !== employeeId) {
         // This exact native account/computer still owns its original device and
         // saved chats. Repair the identity key; never reassign those chats.
         await writeValue('employee_id', original);

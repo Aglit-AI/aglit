@@ -166,7 +166,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
     const descriptor = await read(sourcePrefix + 'descriptor');
     if (!descriptor || await read(sourcePrefix + 'deleted') === 'yes') throw new Error('Original device-local employee unavailable');
     const value = JSON.parse(descriptor) as {id?: unknown; createdAt?: unknown; providerNamespace?: unknown};
-    const employeeId = await read(sourcePrefix + 'employee_id') ?? await read(sourcePrefix + 'agent_id');
+    const employeeId = await read(sourcePrefix + 'employee_id');
     const deviceId = await read(sourcePrefix + 'device_id');
     if (value.id !== source.id || value.createdAt !== source.createdAt || (value.providerNamespace ?? DEVICE_LOCAL_NAMESPACE) !== source.providerNamespace || employeeId !== source.employeeId || deviceId !== source.deviceId) throw new Error('Original device-local identity changed');
     const directory = `${FileSystem.documentDirectory}on-device-computers/${DEVICE_LOCAL_NAMESPACE}/${source.id}/`;
@@ -228,7 +228,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
         const other = await load(id);
         if ((computerStorageBinding(other).providerNamespace ?? other.accountNamespace) === providerNamespace) throw new SharedDeviceLocalProviderHome();
       }
-      const employeeId = await read(binding.keyPrefix + 'employee_id') ?? await read(binding.keyPrefix + 'agent_id');
+      const employeeId = await read(binding.keyPrefix + 'employee_id');
       const deviceId = await read(binding.keyPrefix + 'device_id'); current();
       if (!employeeId || !deviceId) throw new Error('Open the original employee before connecting it');
       return prepareGuestAdmission({id: ref.id, name: ref.name, createdAt: ref.createdAt, appearance: ref.appearance ?? 0, employeeId, deviceId, providerNamespace}, issuer, current, expectedOwnerNamespace);

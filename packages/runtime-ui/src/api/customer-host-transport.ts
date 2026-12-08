@@ -3,49 +3,6 @@ import type {CustomerHostChatReadScope,CustomerHostChatReadReceipt,CustomerHostM
 
 import type {CustomerHostRequest as NativeRequest,CustomerHostResponse as NativeResponse,CustomerHostStreamEvent as StreamEvent,CustomerHostVoiceQuery,CustomerHostVoiceEvent,CustomerHostVoiceFrame,CustomerHostConnectionState} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
 type HostBridge={environment?:'development'|'canary'|'production';supportsChatRead?():boolean;chatReadScope?():CustomerHostChatReadScope|null;mediaReadScope?():CustomerHostMediaReadScope|null;onMediaReadInvalidated?(listener:()=>void):()=>void;onChatReadInvalidated?(listener:()=>void):()=>void;openVoice?(query:CustomerHostVoiceQuery,listener:(event:CustomerHostVoiceEvent)=>void):Promise<{send(frame:CustomerHostVoiceFrame):Promise<void>;close():void}>;getConnectionState():Promise<CustomerHostConnectionState>;connect?():Promise<void>;request(input:NativeRequest):Promise<NativeResponse>;openStream(input:NativeRequest,listener:(event:StreamEvent)=>void):Promise<()=>void>};
-// A bridge's request schema is fixed for the lifetime of its preload.
-const legacyEmployeeParam = new WeakSet<HostBridge>();
-
-function legacyPathParams(request: NativeRequest): NativeRequest {
- const {employeeId, ...params} = request.pathParams;
- return {...request, pathParams: {...params, agentId: employeeId}};
-}
-
-// The Store v1 WebRTC routes name their employee query and body fields agentId.
-function legacyHostRequest(request: NativeRequest): NativeRequest {
- const result = Object.prototype.hasOwnProperty.call(request.pathParams, 'employeeId') ? legacyPathParams(request) : request;
- if (!configuredLocalAgent || !legacyRtcEmployeeQuery.has(result.operationId)) return result;
- const {employeeId, ...query} = result.query;
- const body = result.body;
- let nativeBody = body;
- if (legacyRtcEmployeeBody.has(result.operationId) && body && typeof body === 'object' && !Array.isArray(body)) {
-  const {employeeId: selected, ...fields} = body as Record<string, unknown>;
-  if (selected === configuredLocalAgent && !Object.prototype.hasOwnProperty.call(fields, 'agentId')) nativeBody = {...fields, agentId: selected};
- }
- return {...result, query: employeeId === configuredLocalAgent && !Object.prototype.hasOwnProperty.call(query, 'agentId')
-  ? {...query, agentId: employeeId} : result.query, ...(nativeBody === undefined ? {} : {body: nativeBody})};
-}
-
-const legacyRtcEmployeeBody = new Set(['connectRemoteDesktopWebRtcHost', 'createRemoteDesktopWebRtcSession',
- 'setRemoteDesktopWebRtcOffer', 'setRemoteDesktopWebRtcAnswer', 'addRemoteDesktopWebRtcIceCandidate']);
-const legacyRtcEmployeeQuery = new Set([...legacyRtcEmployeeBody, 'listRemoteDesktopWebRtcSessions',
- 'getRegisteredDeviceWebRtcVideo', 'getRegisteredDeviceWebRtcFrame', 'getRemoteDesktopWebRtcClipboard',
- 'getRemoteDesktopWebRtcEvents', 'getRemoteDesktopWebRtcSession', 'deleteRemoteDesktopWebRtcSession']);
-
-async function requestHost(bridge: HostBridge, request: NativeRequest, signal?: AbortSignal): Promise<NativeResponse> {
- try {
-  return await bridge.request(request);
- } catch (error) {
-  // Only the initial read can negotiate the v1 parameter name. The native
-  // validator reports this mismatch before dispatching anything to the guest.
-  if (request.operationId !== 'getAgent' || !Object.prototype.hasOwnProperty.call(request.pathParams, 'employeeId') ||
-      signal?.aborted || !String(error).endsWith('Exact operation parameters required')) throw error;
-  const result = await bridge.request(legacyPathParams(request));
-  if (result.status === 200) legacyEmployeeParam.add(bridge);
-  return result;
- }
-}
-
 let localView=false;
 let configuredLocalAgent:string|null=null;
 let observedBridge:HostBridge|null=null;
@@ -166,11 +123,10 @@ function bytes(value:string,maximum:number):Uint8Array {
 }
 export async function customerHostResponse(method:string,path:string,body:unknown,options:{signal?:AbortSignal;stream?:boolean;protectedChatRead?:boolean}={}):Promise<Response>{
  const bridge=customerHostBridge();if(!isCustomerHostGuestView()||!bridge)throw Error('Original native mini computer unavailable');
- if(options.signal?.aborted)throw new DOMException('Cancelled','AbortError');const canonical=await normalizeFormBody(operation(method,path,typeof FormData!=='undefined'&&body instanceof FormData?undefined:body),body);
- const request=legacyEmployeeParam.has(bridge)?legacyHostRequest(canonical):canonical;
+ if(options.signal?.aborted)throw new DOMException('Cancelled','AbortError');const request=await normalizeFormBody(operation(method,path,typeof FormData!=='undefined'&&body instanceof FormData?undefined:body),body);
  if(options.protectedChatRead&&(method.toUpperCase()!=='GET'||request.operationId!=='getChat'||options.stream))throw Error('Protected native getChat required');
  if(!options.stream){const protectedRead=options.protectedChatRead&&customerHostChatReadAvailable();
-  const result=await requestHost(bridge,protectedRead?{...request,chatRead:true}:request,options.signal);if(options.signal?.aborted)throw new DOMException('Cancelled','AbortError');
+  const result=await bridge.request(protectedRead?{...request,chatRead:true}:request);if(options.signal?.aborted)throw new DOMException('Cancelled','AbortError');
   if(!result||Object.keys(result).sort().join(',')!==(result.chatReadReceipt?'bodyBase64,chatReadReceipt,headers,status':'bodyBase64,headers,status')||!Number.isInteger(result.status)||result.status<200||result.status>599)throw Error('Native runtime response unavailable');
   const response=new Response([204,205,304].includes(result.status)?null:bytes(result.bodyBase64,8*1024*1024).buffer as ArrayBuffer,{status:result.status,headers:responseHeaders(result.headers)});
   if(result.chatReadReceipt){if(!options.protectedChatRead||!response.ok)throw Error('Unexpected native chat receipt');chatResponses.set(response,result.chatReadReceipt);}
