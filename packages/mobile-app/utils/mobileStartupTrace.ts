@@ -6,11 +6,11 @@ import { guardMobileWebViewScript } from './mobileWebViewSecurity';
 
 // The signed private Dev client can adopt Metro JavaScript built with dev=false.
 const devOrigin = Platform.OS === 'ios' ? MOBILE_PINNED_APP_ORIGIN : null;
-const stagingLogger = Platform.OS === 'ios' && Application.applicationId === 'ai.aglit.mobile.staging' &&
+const localLogger = Platform.OS === 'ios' &&
+  (Application.applicationId === 'ai.aglit.mobile' || Application.applicationId === 'ai.aglit.mobile.staging') &&
   typeof NativeModules.PushNotificationEnvironmentModule?.recordMobileStartupTiming === 'function'
   ? NativeModules.PushNotificationEnvironmentModule : null;
-// TestFlight records bounded local marks through iOS unified logging.
-const origin = devOrigin ?? (stagingLogger ? TRUSTED_MOBILE_WEB_ORIGIN : null);
+const origin = devOrigin ?? (localLogger ? TRUSTED_MOBILE_WEB_ORIGIN : null);
 export const mobileStartupTraceEnabled = origin !== null;
 const launch = devOrigin ? Math.random().toString(36).slice(2).padEnd(12, '0') : '';
 const startedAt = Date.now();
@@ -47,7 +47,7 @@ type TraceEvent = {
   desktopMs?: number;
 };
 
-const stagingResourceMetrics = [
+const resourceMetrics = [
   'requestMs', 'headersMs', 'responseMs', 'gatewayMs', 'gatewayAuthMs', 'upstreamMs', 'desktopMs',
 ] as const;
 
@@ -94,7 +94,7 @@ export function markMobileStartup(stage: string, fields: Omit<TraceEvent, 'stage
   if (!origin || sequence >= maxEvents || elapsed() >= timeoutMs + 2000) return;
   const entry = { ...fields, stage, atMs: elapsed(), sequence: ++sequence };
   if (devOrigin) pending.push(entry);
-  if (stagingLogger) {
+  if (localLogger) {
     const { atMs, phaseMs, webMs, ttfbMs, htmlMs, status, code, handoff } = entry;
     try {
       const metrics = {
@@ -104,7 +104,7 @@ export function markMobileStartup(stage: string, fields: Omit<TraceEvent, 'stage
         upstreamMs: entry.upstreamMs, desktopMs: entry.desktopMs, generation: entry.generation,
         handoff: handoff === undefined ? undefined : Number(handoff),
       };
-      stagingLogger.recordMobileStartupTiming(stage, Object.fromEntries(
+      localLogger.recordMobileStartupTiming(stage, Object.fromEntries(
         Object.entries(metrics).filter(([, value]) => typeof value === 'number')
       ));
     } catch { /* Instrumentation must not interrupt startup. */ }
@@ -125,7 +125,7 @@ export function receiveMobileStartupMark(value: unknown, generation: number) {
     document, webMs: Math.round(webMs), generation, reload: fields.reload === true,
   };
   for (const key of ['documentStartedAt', 'phaseMs', 'ttfbMs', 'htmlMs', 'status', 'assets', 'bytes',
-    'slowestAssetMs', 'assetWaitMs', 'assetBodyMs', ...stagingResourceMetrics] as const) {
+    'slowestAssetMs', 'assetWaitMs', 'assetBodyMs', ...resourceMetrics] as const) {
     const metric = fields[key];
     if (typeof metric === 'number' && Number.isSafeInteger(metric) && metric >= 0) event[key] = metric;
   }
@@ -153,7 +153,7 @@ export const mobileStartupTraceScript = origin ? guardMobileWebViewScript(`
   };
   mark('document-script');
   // Staging device logs contain route categories and timings only.
-  if (${Boolean(stagingLogger)} && typeof PerformanceObserver !== 'undefined') {
+  if (${Boolean(localLogger)} && typeof PerformanceObserver !== 'undefined') {
     try {
       var observedReads = 0;
       var observedForegroundReads = 0;

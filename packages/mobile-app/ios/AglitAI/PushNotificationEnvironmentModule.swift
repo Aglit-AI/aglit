@@ -38,7 +38,9 @@ class PushNotificationEnvironmentModule: NSObject {
 
   @objc(recordMobileStartupTiming:metrics:)
   func recordMobileStartupTiming(_ stage: String, metrics: NSDictionary) {
-    guard Bundle.main.bundleIdentifier == "ai.aglit.mobile.staging", mobileStartupStages.contains(stage) else {
+    let bundleIdentifier = Bundle.main.bundleIdentifier
+    guard (bundleIdentifier == "ai.aglit.mobile" || bundleIdentifier == "ai.aglit.mobile.staging"),
+          mobileStartupStages.contains(stage) else {
       return
     }
     let keys = [
