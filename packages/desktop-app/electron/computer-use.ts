@@ -215,16 +215,18 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   }
 
   async function status(includeRepairActivity = false) {
-    const config = await settings.getSettings();
-    const access = await remote.getUserRemoteAccessInfo({ repairManagedTunnel: false });
-    let email: string | null = null, userId: string | null = null, accountOrigin: string | null = null, accountSession: string | null = null;
-    try { const current = await account(); email = current.email; userId = current.userId; accountOrigin = current.origin; accountSession = current.session; } catch { /* Signed out is a real status. */ }
+    const [config, access, current, requireTwoFactor] = await Promise.all([
+      settings.getSettings(),
+      remote.getUserRemoteAccessInfo({ repairManagedTunnel: false }),
+      account().catch(() => null),
+      settings.isAnywhereAccessTwoFactorRequired(),
+    ]);
+    const { email = null, userId = null, origin: accountOrigin = null, session: accountSession = null } = current ?? {};
+    if (userId && config.remoteAccessDeviceId) recordDesktopStartupPhase('identity_restored');
     const employee = await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployee();
     const storedTeam = userId ? await storage.get<{ teamId?: string; accountUserId?: string }>('computer-use', 'team') : undefined;
     const teamOwner = storedTeam?.accountUserId ?? (storedTeam && (await storage.get<{ userId: string }>('computer-use', 'registration-owner'))?.userId);
     const teamId = teamOwner && teamOwner === userId ? storedTeam?.teamId : undefined;
-    const requireTwoFactor = await settings.isAnywhereAccessTwoFactorRequired();
-    if (userId && config.remoteAccessDeviceId) recordDesktopStartupPhase('identity_restored');
     const setupRepair = await (async () => {
       if (!userId || !accountOrigin) return { preservationAvailable: false, reason: 'model-owner-unavailable' };
       const model = await storage.modelConnections<{ preferred_connection_id: string | null }>('read', { ownerId: userId });
