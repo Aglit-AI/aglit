@@ -53,6 +53,8 @@ type TeamNavigation = {
   mountPasswords?: (host: HTMLElement, team: Team, signal: AbortSignal, onCount: (count: number | null, incomplete: boolean) => void) => { clear: () => void };
   securityStatus?: (team: Team) => Promise<TeamSecuritySnapshot>;
   changeSecurity?: (snapshot: TeamSecuritySnapshot, required: boolean, teamName: string) => Promise<TeamSecuritySnapshot>;
+  /** Asks an approved team computer to sign this computer into the team roster; returns what to do next. */
+  admitComputer?: (team: Team, deviceId: string) => Promise<string>;
   saveTaskPrefix?: (team: Team, prefix: string) => Promise<void>;
   createTeam?: (input: { name: string; requestId: string; deviceId: string }) => Promise<string>;
   /** The computer's own name with its employee and platform, for pickers. */
@@ -539,8 +541,10 @@ export async function teamManagementBrowser(management: typeof managementCompone
         const memberError = el('p'); memberError.setAttribute('role', 'alert');
         const find = el('button', 'Find computer'); find.type = 'submit';
         const bring = el('button', 'Bring into ' + team.teamName, 'primary'); bring.type = 'button'; bring.hidden = true;
+        // A computer already in the team but missing from its signed roster asks for a device-signed admission.
+        const admit = el('button', 'Trust in team roster'); admit.type = 'button'; admit.hidden = true;
         let located: Located | undefined;
-        idInput.oninput = () => { located = undefined; bring.hidden = true; found.textContent = ''; memberError.textContent = ''; };
+        idInput.oninput = () => { located = undefined; bring.hidden = true; admit.hidden = true; found.textContent = ''; memberError.textContent = ''; };
         member.onsubmit = async event => {
           event.preventDefault();
           const deviceId = idInput.value.trim().toLowerCase();
@@ -552,10 +556,11 @@ export async function teamManagementBrowser(management: typeof managementCompone
               : located.currentTeam ? 'It is in ' + located.currentTeam.teamName + '.' : 'It is not in any team.';
             found.textContent = located.deviceName + ', enrolled by ' + located.enrolledBy + '. ' + where;
             bring.hidden = located.inThisTeam || Boolean(located.currentTeam?.managedByThisComputer);
+            admit.hidden = !located.inThisTeam || !navigation?.admitComputer;
             if (located.currentTeam?.managedByThisComputer)
               memberError.textContent = 'This computer manages ' + located.currentTeam.teamName + ' and cannot leave it.';
           } catch (failure) {
-            located = undefined; bring.hidden = true; found.textContent = '';
+            located = undefined; bring.hidden = true; admit.hidden = true; found.textContent = '';
             memberError.textContent = failure instanceof Error ? failure.message : 'Unable to find that computer.';
           } finally { saving = false; find.disabled = false; }
         };
@@ -580,8 +585,29 @@ export async function teamManagementBrowser(management: typeof managementCompone
           } catch {
             if (current()) message.textContent = 'Computer added. Refresh Teams to see the updated roster.';
           }
+          if (!navigation?.admitComputer) return;
+          try {
+            const next = await navigation.admitComputer(team, target.deviceId);
+            if (current()) message.textContent = target.deviceName + ' joined ' + team.teamName + '. ' + next;
+          } catch (failure) {
+            if (current()) message.textContent = target.deviceName + ' joined ' + team.teamName + ', but the team computers do not trust it yet: ' +
+              (failure instanceof Error ? failure.message : 'the admission could not be confirmed') + ' Find it again and choose Trust in team roster.';
+          }
         };
-        append(member, el('h3', 'Bring in a member’s computer'), idLabel, found, memberError, dialogActions(find, bring));
+        admit.onclick = async () => {
+          if (saving || !located || !current() || !navigation?.admitComputer) return;
+          const target = located;
+          saving = true; admit.disabled = true; find.disabled = true; memberError.textContent = '';
+          admit.textContent = 'Asking team computers…';
+          try {
+            found.textContent = await navigation.admitComputer(team, target.deviceId);
+          } catch (failure) {
+            memberError.textContent = failure instanceof Error ? failure.message : 'The team computers could not confirm this admission.';
+          } finally {
+            saving = false; admit.disabled = false; find.disabled = false; admit.textContent = 'Trust in team roster';
+          }
+        };
+        append(member, el('h3', 'Bring in a member’s computer'), idLabel, found, memberError, dialogActions(find, admit, bring));
         if (movable.length) {
           append(form, label, detail, error, dialogActions(cancel, submit));
           append(content, form, member);

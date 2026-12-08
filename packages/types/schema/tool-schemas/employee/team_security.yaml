@@ -18,6 +18,28 @@ $defs:
         type: array
         items: {type: string}
       revision: {type: integer, minimum: 0}
+  AdmitTeamComputerInput:
+    type: object
+    additionalProperties: false
+    required: [action, team_id, device_id, public_key_fingerprint]
+    properties:
+      action: {type: string, const: admit_team_computer}
+      team_id: {type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$'}
+      device_id: {type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$'}
+      public_key_fingerprint: {type: string, pattern: '^[a-f0-9]{64}$'}
+  AdmitTeamComputerOutput:
+    type: object
+    additionalProperties: false
+    required: [action, teamId, deviceId, issuerDeviceId, issuerFingerprint, joinerNotified, peersNotified, peersTotal]
+    properties:
+      action: {type: string, const: team_admission}
+      teamId: {type: string}
+      deviceId: {type: string}
+      issuerDeviceId: {type: string}
+      issuerFingerprint: {type: string}
+      joinerNotified: {type: boolean}
+      peersNotified: {type: integer, minimum: 0}
+      peersTotal: {type: integer, minimum: 0}
   TeamSecurityStatusInput:
     type: object
     additionalProperties: false

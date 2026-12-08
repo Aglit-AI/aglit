@@ -25,8 +25,10 @@ export async function authenticateTeamEnrollmentBroadcast(req: Request, res: Res
     const storage = container.resolve<FileStorageManager>('StorageManager');
     const deviceId = await container.resolve<RemoteAccessService>('RemoteAccessService').getRegisteredDeviceId();
     const team = await currentEnrollmentTeam(storage, deviceId, true);
-    if (!team || team.teamId !== route[1]) return deny(403);
     const body = JSON.stringify(req.body), envelope = parseManagedDeviceEnvelope(req.body);
+    // A computer outside this roster may only offer this computer a signed team admission.
+    if (!team || team.teamId !== route[1] || !team.computers.some(peer => peer.deviceId === envelope.sourceDeviceId))
+      return await receiveAdmissionOffer(req, res, storage, deviceId, route[1], body, envelope, deny);
     if (body.length > 1500000 || envelope.targetDeviceId !== deviceId || envelope.path !== (req.originalUrl || req.url) ||
       envelope.method !== 'POST' || envelope.employeeId !== `team:${team.teamId}:${deviceId}`) return deny(403);
     const keys = new Map(team.computers.map(peer => [peer.deviceId, peer.publicKey]));
@@ -53,6 +55,10 @@ export async function authenticateTeamEnrollmentBroadcast(req: Request, res: Res
       const { receiveTeamSecurity } = await import('../services/remote/team-security');
       res.json(await receiveTeamSecurity(storage,deviceId,signed.deviceId,opened.payload)); return true;
     }
+    if ((opened.payload as { type?: unknown })?.type === 'team_admission') {
+      const { receiveTeamAdmissionFromPeer } = await import('../services/remote/team-admission');
+      res.json(await receiveTeamAdmissionFromPeer(storage, deviceId, signed.deviceId, opened.payload)); return true;
+    }
     if ((opened.payload as { type?: unknown })?.type === 'client_revocation') {
       await receiveClientKeyRevocation(storage, container.resolve(RemoteSessionService), opened.payload, signed.deviceId);
       res.json({ accepted: true });
@@ -75,4 +81,37 @@ export async function authenticateTeamEnrollmentBroadcast(req: Request, res: Res
     res.json({ accepted: true });
     return true;
   } catch { return deny(403); }
+}
+
+/** Joiner side of a device-signed team admission. The request is authenticated with the
+ * issuer key named in the signed admission; nothing is trusted until a person approves
+ * it on this computer's screen (team-admission.ts, Electron team-admission-prompt). */
+async function receiveAdmissionOffer(req: Request, res: Response, storage: FileStorageManager, deviceId: string, teamId: string,
+  body: string, envelope: ReturnType<typeof parseManagedDeviceEnvelope>, deny: (status: number) => boolean): Promise<boolean> {
+  if (body.length > 1500000 || envelope.targetDeviceId !== deviceId || envelope.path !== (req.originalUrl || req.url) ||
+    envelope.method !== 'POST' || envelope.employeeId !== `team:${teamId}:${deviceId}`) return deny(403);
+  const identity = await readRemoteDeviceIdentity(storage.userDataPath);
+  const opened = openManagedDeviceEnvelope(envelope, identity.key.export({ type: 'pkcs8', format: 'pem' }).toString(),
+    { method: 'POST', path: envelope.path });
+  const payload = opened.payload as { type?: unknown; admission?: unknown };
+  if (!payload || payload.type !== 'team_admission' || Object.keys(payload).sort().join(',') !== 'admission,type') return deny(403);
+  const { verifyTeamAdmission, offerTeamAdmission } = await import('../services/remote/team-admission');
+  const admission = verifyTeamAdmission(payload.admission);
+  if (admission.teamId !== teamId || admission.issuerDeviceId !== envelope.sourceDeviceId) return deny(403);
+  const issuerKey = createPublicKey({ key: Buffer.from(admission.issuerPublicKey, 'base64'), type: 'spki', format: 'der' })
+    .export({ type: 'spki', format: 'pem' }).toString();
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(req.headers)) if (typeof value === 'string') headers.set(name, value);
+  const signed = await verifyThirdPartyDeviceRequest({ request: new globalThis.Request(`https://team.invalid${envelope.path}`, { method: 'POST', headers }),
+    expectedPath: envelope.path, bodySha256: createHash('sha256').update(body).digest('hex'),
+    expectedSignatureVersion: 'v1', trustedPublicKeys: new Map([[admission.issuerDeviceId, issuerKey]]), env: {} });
+  if (!signed.ok || signed.deviceId !== admission.issuerDeviceId) return deny(403);
+  prepareRemoteChannelResponse(req, res, { kind: 'managed-device', requestNonce: envelope.requestId,
+    sealResponse: (value, status) => opened.response(value, status) });
+  admitPreparedRemoteChannel(req);
+  const guard = new RemoteRequestReplayGuard(path.join(storage.userDataPath, 'security', 'team-enrollment-nonces'));
+  await guard.cleanup();
+  if (!await guard.claim(signed.deviceId, String(req.headers['x-aglit-request-nonce']), Date.now() + 300000)) return deny(409);
+  res.json(await offerTeamAdmission(storage, deviceId, admission));
+  return true;
 }

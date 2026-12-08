@@ -7,6 +7,7 @@ import { RemoteDesktopHostService } from '../api/src/services/core/desktop/remot
 
 import {initializeMiniComputerCli} from './mini-computer-cli';
 import { initializeRemoteSecurityWindow } from './remote-security-window';
+import { initializeTeamAdmissionPrompt } from './team-admission-prompt';
 import { startRendererMemoryGovernor } from './renderer-memory-governor';
 import { formatTeamDisplayName } from '@aglit-ai/runtime-api/provider/teams';
 import { registerLocalFolderSyncCatalogRoute } from '../api/src/routers/folder-sync-catalog-router';
@@ -12168,6 +12169,8 @@ if (shouldRunRuntimeSupervisor) {
         const team = devices.find(device => device.deviceId === remoteAccessDeviceId)?.employeeTeam;
         if (typeof team?.name === 'string' && team.name.trim()) return formatTeamDisplayName(team.name, team.ownerEmail);
       });
+      initializeTeamAdmissionPrompt(container.resolve<FileStorageManager>('StorageManager'), async () =>
+        (await container.resolve(SystemSettingsService).getSettings()).remoteAccessDeviceId || undefined);
       await initializeComputerUse({
         permissions: getComputerUsePermissionStatus,
         readTransportStatus: readComputerUseTransportStatus,

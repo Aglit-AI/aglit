@@ -87,3 +87,34 @@ export function pruneEnrollmentTeam(storage: FileStorageManager, expected: Appro
   activations.set(storage, operation);
   return operation;
 }
+
+/** A device-signed admission (team-admission.ts) adds one computer to this approved
+ * roster. Only the issuer's own request or a verified admission from a current
+ * roster computer reaches here; the account registry never does. */
+export function admitEnrollmentComputer(storage: FileStorageManager, requestId: string,
+  computer: { deviceId: string; publicKey: string }) {
+  const operation = (activations.get(storage) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+    const current = await approvedEnrollmentTeam(storage);
+    if (!current || current.requestId !== requestId) throw Error('Approved team roster changed');
+    const existing = current.computers.find(peer => peer.deviceId === computer.deviceId);
+    if (existing) {
+      if (existing.publicKey !== computer.publicKey) throw Error('Team computer key changed');
+      return current;
+    }
+    if (current.computers.length >= 50) throw Error('A team can hold 50 computers');
+    const next = { ...current, computers: [...current.computers, { deviceId: computer.deviceId, publicKey: computer.publicKey }] };
+    await storage.put(database, 'current', next);
+    return next;
+  });
+  activations.set(storage, operation);
+  return operation;
+}
+
+/** The joiner installs a signed admission roster only after its local approval. */
+export function installAdmittedEnrollmentTeam(storage: FileStorageManager, team: ApprovedEnrollmentTeam) {
+  const operation = (activations.get(storage) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+    await storage.put(database, 'current', team);
+  });
+  activations.set(storage, operation);
+  return operation;
+}

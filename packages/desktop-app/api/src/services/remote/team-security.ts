@@ -363,6 +363,7 @@ export async function retryTeamSecurity(storage: FileStorageManager, deviceId: s
     serialized(storage, () => deliver(storage, deviceId)),
     recoverTeamSecurity(storage, deviceId),
     adoptTeamSecurity(storage, deviceId),
+    import('./team-admission').then(module => module.deliverTeamAdmissions(storage, deviceId)),
   ]);
 }
 export function applyTeamSecurity(storage: FileStorageManager, deviceId: string, certificate: Certificate) {
