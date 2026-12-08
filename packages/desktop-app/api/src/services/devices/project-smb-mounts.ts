@@ -12,6 +12,9 @@ type Challenge = { message: string; challengeId?: string; consoleUrl?: string; p
 export class ProjectSmbMounts {
   private mounts = new Map<string, Mount>();
   private failures = new Map<string, Challenge>();
+  // Consecutive failed opens per share. The remount pass runs every minute; a fixed 5 s
+  // block let it start a new worker (three tunnels and SMB logins) per failing share each pass.
+  private failureCounts = new Map<string, number>();
   constructor(private profile: string, private storage: import('../core/file-storage-manager').FileStorageManager) {}
 
   supports(record: FolderSyncRecord) {
@@ -117,8 +120,11 @@ export class ProjectSmbMounts {
       });
       child.once('message', async (message: { directory?: string; error?: string; challengeId?: string; consoleUrl?: string; phase?: ChallengePhase }) => {
         if (message.error) {
+          const count = (this.failureCounts.get(key) ?? 0) + 1;
+          this.failureCounts.set(key, count);
           this.failures.set(key, { message: message.error, challengeId: message.challengeId,
-            consoleUrl: message.consoleUrl, phase: message.phase, until: Date.now() + (message.challengeId ? 180000 : 5000) });
+            consoleUrl: message.consoleUrl, phase: message.phase,
+            until: Date.now() + (message.challengeId ? 180000 : Math.min(5000 * 2 ** (count - 1), 600000)) });
           reject(Error(message.error));
           return;
         }
@@ -129,6 +135,7 @@ export class ProjectSmbMounts {
             throw Error('Project volume is unavailable');
           mount.directory = message.directory;
           mount.volume = volume.dev;
+          this.failureCounts.delete(key);
           resolve(message.directory);
         } catch (error) { child.kill(); reject(error); }
       });

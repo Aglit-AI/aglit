@@ -6,6 +6,10 @@ const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const EJECT_TIMEOUT_MS = 15_000;
+// SMB logins tried over one live SSH forward before the worker opens a new tunnel,
+// and how long a mount must hold before its drop counts as a fresh failure.
+const SAME_TUNNEL_MOUNTS = 3;
+const HELD_MOUNT_MS = 60_000;
 const PROBE_TIMEOUT_MS = 2_000;
 // A wedged smbfs session can block stat/readdir indefinitely instead of failing with
 // ENOTCONN, so every health check on the mount must be time-bounded.
@@ -143,47 +147,76 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
       closed.then(() => false),
     ]);
     if (!ready) throw Error('The private SMB forward could not start');
-    // macOS reuses a live SMB session to the same user@host and ignores the port, so a second
-    // mount of this share (Dev beside Staging, or a remount beside a dead session) would log in
-    // to the old server with the new password: "Authentication error". A per-session loopback
-    // name (*.localhost resolves to 127.0.0.1, as on Windows) keeps every mount's session its own.
-    const host = 'aglit-project-' + require('node:crypto').randomBytes(8).toString('hex') + '.localhost';
-    const target = '//' + encodeURIComponent(user) + '@' + host + ':' + port + '/' + encodeURIComponent(share);
+    // The source starts this share once per tunnel. Keep its password for the life of the
+    // forward, so a failed or dropped SMB login is retried over the same tunnel instead of
+    // tearing it down and opening another (Miki, 2026-12-07: seven shares opened a new
+    // tunnel, key and source session on every drop and leaked their tunnel folders).
+    let password;
     if (secretFile) {
-      const password = await fs.readFile(secretFile, 'utf8');
+      password = await fs.readFile(secretFile, 'utf8');
       if (!/^[a-f0-9]{64}$/.test(password)) throw Error('Invalid private project credential');
       await fs.unlink(secretFile);
-      mount = spawn('/usr/bin/expect', ['-f', path.join(__dirname, 'smb-project-login.exp'), target, directory],
-        { stdio: ['pipe', 'inherit', 'pipe'] });
-      mount.stdin.on('error', () => {});
-      mount.stdin.end(password + '\n');
-    } else {
-      mount = spawn('/sbin/mount_smbfs', ['-s', '-o', 'sessionencrypt,soft,nosuid,nodev', target, directory],
-        { stdio: ['ignore', 'inherit', 'pipe'] });
     }
-    // Keep mount_smbfs's last words: a bare exit status hides auth, protocol and encryption failures.
-    let mountError = '';
-    mount.stderr.on('data', chunk => { mountError = (mountError + chunk).slice(-400); process.stderr.write(chunk); });
-    const mountDone = once(mount, 'close');
-    const result = await Promise.race([mountDone, closed.then(() => { mount?.kill(); return mountDone; })]);
-    mount = undefined;
-    if (result[0] !== 0) {
-      const detail = mountError.trim().split('\n').pop().replace(/\/\/\S*@\S*/g, '<share>').slice(0, 160);
-      throw Error('macOS could not mount the encrypted SMB share' + (detail ? ': ' + detail : ''));
-    }
-    mounted = true;
-    const volume = (await fs.stat(directory)).dev;
-    if (process.send) process.send({ directory });
-    else process.stdout.write(directory + '\n');
-    // Finder eject or a lost enrolled connection ends this mount session.
-    // An error or a hang (EFTO-503: Mike's aglit-smb-BN6Qap returned ENOTCONN on writes
-    // while `ls` of the root blocked) means the SMB session died behind a live forward;
-    // returning 'disconnected' lets the mount worker force-eject and remount in place.
-    while (ssh.exitCode === null && !ssh.signalCode) {
-      const current = await respondingDevice(directory, { list: true });
-      if (current === undefined) break;
-      if (current !== volume) { reason = 'ejected'; break; }
-      await delay(2000);
+    const forwardUp = () => ssh.exitCode === null && !ssh.signalCode;
+    for (let failures = 0; ;) {
+      // macOS reuses a live SMB session to the same user@host and ignores the port, so a second
+      // mount of this share (Dev beside Staging, or a remount beside a dead session) would log in
+      // to the old server with the new password: "Authentication error". A per-session loopback
+      // name (*.localhost resolves to 127.0.0.1, as on Windows) keeps every mount's session its own.
+      const host = 'aglit-project-' + require('node:crypto').randomBytes(8).toString('hex') + '.localhost';
+      const target = '//' + encodeURIComponent(user) + '@' + host + ':' + port + '/' + encodeURIComponent(share);
+      if (password) {
+        mount = spawn('/usr/bin/expect', ['-f', path.join(__dirname, 'smb-project-login.exp'), target, directory],
+          { stdio: ['pipe', 'inherit', 'pipe'] });
+        mount.stdin.on('error', () => {});
+        mount.stdin.end(password + '\n');
+      } else {
+        mount = spawn('/sbin/mount_smbfs', ['-s', '-o', 'sessionencrypt,soft,nosuid,nodev', target, directory],
+          { stdio: ['ignore', 'inherit', 'pipe'] });
+      }
+      // Keep mount_smbfs's last words: a bare exit status hides auth, protocol and encryption failures.
+      let mountError = '';
+      mount.stderr.on('data', chunk => { mountError = (mountError + chunk).slice(-400); process.stderr.write(chunk); });
+      const mountDone = once(mount, 'close');
+      const result = await Promise.race([mountDone, closed.then(() => { mount?.kill(); return mountDone; })]);
+      mount = undefined;
+      if (result[0] !== 0) {
+        const detail = mountError.trim().split('\n').pop().replace(/\/\/\S*@\S*/g, '<share>').slice(0, 160);
+        const error = Error('macOS could not mount the encrypted SMB share' + (detail ? ': ' + detail : ''));
+        if (!forwardUp() || ++failures >= SAME_TUNNEL_MOUNTS) throw error;
+        process.stderr.write(error.message + '; retrying over the same tunnel\n');
+        await delay(2000 * 2 ** (failures - 1));
+        if (!forwardUp()) throw error;
+        continue;
+      }
+      mounted = true;
+      const mountedAt = Date.now();
+      const volume = (await fs.stat(directory)).dev;
+      if (process.send) process.send({ directory });
+      else process.stdout.write(directory + '\n');
+      // Finder eject or a lost enrolled connection ends this mount session.
+      // An error or a hang (EFTO-503: Mike's aglit-smb-BN6Qap returned ENOTCONN on writes
+      // while `ls` of the root blocked) means the SMB session died behind a live forward.
+      let dead = false;
+      while (forwardUp()) {
+        const current = await respondingDevice(directory, { list: true });
+        if (current === undefined) { dead = true; break; }
+        if (current !== volume) { reason = 'ejected'; break; }
+        await delay(2000);
+      }
+      if (!dead || !forwardUp()) break;
+      // The forward is still up: clear the dead session and log in again over this tunnel.
+      // After repeated quick drops, return 'disconnected' so the worker opens a fresh tunnel.
+      if (Date.now() - mountedAt >= HELD_MOUNT_MS) failures = 0;
+      if (++failures >= SAME_TUNNEL_MOUNTS) break;
+      process.stderr.write('Project share session at ' + directory + ' stopped responding; remounting over the same tunnel\n');
+      if (!(await forceEject(directory).catch(() => false))) break;
+      await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+      await sealMountPoint(directory, true).catch(() => undefined);
+      await delay(2000 * 2 ** (failures - 1));
+      if (!forwardUp()) break;
+      await sealMountPoint(directory, false);
+      await setAsideStrandedWrites(directory);
     }
   } finally {
     try {
